@@ -97,8 +97,8 @@ import {
 /** `render_options` is optional so this component still renders for a surface
  *  that owns no terminal; both mounts pass it (`mount.ts`). `next_step_target` is where the opened row's
  *  next-step card goes: the rack page's canvas pane (a selector); absent, it sits under the row.
- *  `lead_decisions_target` is the same for an opened lead's DECISIONS card, and `plan_target` for the
- *  PLAN card of whatever the opened row follows. */
+ *  `lead_decisions_target` is the same for an opened lead's DECISIONS card. `plan_target` is the canvas
+ *  pane's slot for the PLAN card of whatever the opened row follows; absent, no plan card is drawn. */
 const props = defineProps<{
     transport: RackTransport;
     render_options?: TerminalRenderOptions;
@@ -2607,16 +2607,13 @@ onUnmounted(() => {
                             @decide="send_decision"
                         />
                     </Teleport>
-                    <!-- The plan the opened row follows: the canvas pane's slot when one is mounted
-                         (`plan_target`), else right under the row. After the decisions, which are
-                         the operator's to make. -->
-                    <Teleport
-                        v-if="row.focused && plan_view"
-                        defer
-                        :to="plan_target || 'body'"
-                        :disabled="!plan_target"
-                    >
-                        <PlanCard :class="{ row__card: !plan_target }" :card="plan_view" :origin="bridge_origin()" />
+                    <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after
+                         the decisions, which are the operator's to make. ONLY there: unlike the two
+                         cards beside it, it never falls back under the row. A decision or a next
+                         step is a thing to act on and has to be reachable everywhere; a plan is a
+                         readout, and the session list is not where the operator wants it. -->
+                    <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
+                        <PlanCard :card="plan_view" :origin="bridge_origin()" />
                     </Teleport>
                     <!-- The OPENED row's card: in the canvas pane when one is
                          mounted (`next_step_target`), else right under the row. A `none`

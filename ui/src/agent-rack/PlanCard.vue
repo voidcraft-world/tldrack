@@ -12,8 +12,8 @@
  * It owns no transport and no arithmetic: `plan-client.ts` builds `card` from what the bridge said.
  * The page is framed with no `allow-same-origin`, and the bridge serves it confined besides
  * (`bridge/tldrack/plans.py` `PAGE_POLICY`), so a plan's own markup can reach neither this page nor
- * the bridge. Placement (the canvas pane where one is mounted, under the row anywhere else) is the
- * rack's (`AgentRackComponent.vue`, the `<Teleport>`).
+ * the bridge. Placement (the canvas pane, and nowhere else) is the rack's: owned by
+ * `AgentRackComponent.vue`, the `<Teleport>` — see the note there.
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { plan_page_url, pr_label, step_tooltip, STATUS_MARKS, type CardRunStep, type CardStep, type PlanCard } from './plan-client.ts';
@@ -111,18 +111,22 @@ function now_words(step: CardStep): string {
                 <div v-for="phase in card.phases" :key="phase.id" class="plan__phase">
                     <span class="plan__phase-id" :title="`Phase ${phase.id} · ${phase.title}`">{{ phase.id }}</span>
                     <span class="plan__waves">
-                        <span v-for="(wave, index) in phase.waves" :key="index" class="plan__wave" :title="`Wave ${index + 1}`">
-                            <button
-                                v-for="step in wave"
-                                :key="step.id"
-                                type="button"
-                                :class="['plan__chip', `plan__chip--${step.status}`, { 'plan__chip--own': step.run?.own }]"
-                                :style="hue(step)"
-                                :title="step_tooltip(step)"
-                                :aria-label="step_tooltip(step)"
-                                @click.stop="open_page(step.id)"
-                            ><span class="plan__mark">{{ STATUS_MARKS[step.status] }}</span>{{ step.id }}</button>
-                        </span>
+                        <!-- Only the waves this phase has a step in: a rule per empty wave would fence a
+                             sparse row in. Each chip's tooltip still says its wave. -->
+                        <template v-for="(wave, index) in phase.waves" :key="index">
+                            <span v-if="wave.length > 0" class="plan__wave" :title="`Wave ${index + 1}`">
+                                <button
+                                    v-for="step in wave"
+                                    :key="step.id"
+                                    type="button"
+                                    :class="['plan__chip', `plan__chip--${step.status}`, { 'plan__chip--own': step.run?.own }]"
+                                    :style="hue(step)"
+                                    :title="step_tooltip(step)"
+                                    :aria-label="step_tooltip(step)"
+                                    @click.stop="open_page(step.id)"
+                                ><span class="plan__mark">{{ STATUS_MARKS[step.status] }}</span>{{ step.id }}</button>
+                            </span>
+                        </template>
                     </span>
                 </div>
             </div>
@@ -212,8 +216,8 @@ function now_words(step: CardStep): string {
     font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.72rem;
 }
 .plan__waves { display: flex; flex-wrap: wrap; gap: 3px 0; min-width: 0; }
-/* A wave's steps sit together; a rule marks where the next wave starts, also for an empty one. */
-.plan__wave { display: flex; flex-wrap: wrap; gap: 3px; min-height: 20px; padding: 0 4px; border-left: 1px solid rgba(244, 247, 255, 0.14); }
+/* A wave's steps sit together; a rule marks where the next wave starts. */
+.plan__wave { display: flex; flex-wrap: wrap; gap: 3px; min-height: 20px; padding: 0 5px; border-left: 1px solid rgba(244, 247, 255, 0.22); }
 .plan__wave:first-child { padding-left: 0; border-left: 0; }
 .plan__chip {
     display: inline-flex; align-items: center; gap: 2px; min-height: 20px; padding: 0 5px 0 3px;

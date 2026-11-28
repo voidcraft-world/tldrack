@@ -213,4 +213,13 @@ describe('the payload', () => {
     test('the plan card has its own slot in the canvas pane', () => {
         assert.equal(new Set([LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID, NEXT_STEP_SLOT_ID]).size, 3);
     });
+
+    // The session list stays a list: with no canvas pane the card is not drawn, never moved under the row.
+    test('the plan card is drawn in the canvas pane or not at all', () => {
+        const source = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
+        const at = source.indexOf('<PlanCard :card');
+        const teleport = source.slice(source.lastIndexOf('<Teleport', at), at + 120);
+        assert.match(teleport, /v-if="row\.focused && plan_view && plan_target"/);
+        assert.doesNotMatch(teleport, /row__card|:disabled/);
+    });
 });
