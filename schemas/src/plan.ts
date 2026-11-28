@@ -129,21 +129,38 @@ export const synced_plan_schema = z.object({
 export type SyncedPlan = z.infer<typeof synced_plan_schema>;
 
 /**
- * `POST /plan/ask`: NEW PLAN or IMPORT PLAN. The bridge writes the request itself from these fields and puts it
- * in `session`'s input with no Enter (`bridge/tldrack/plan_ask.py` owns the words and why a page cannot choose them).
+ * `POST /plan/ask`: NEW PLAN or IMPORT PLAN. The bridge writes the request itself from these fields, then puts it
+ * in `session`'s input with no Enter, or starts a session for it (`new_session`, in a saved launch directory) with
+ * the request as its first prompt. Exactly one of the two. `bridge/tldrack/plan_ask.py` owns the words, why a page
+ * cannot choose them, and why only the new session's door sends.
  */
 export const PLAN_ASK_KINDS = ['new', 'import'] as const;
-export const plan_ask_request_schema = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('new'), session: z.string().min(1).max(64), about: z.string().min(1).max(400) }),
-    z.object({ kind: z.literal('import'), session: z.string().min(1).max(64), path: z.string().min(1).max(512) }),
-]);
+const plan_ask_where = {
+    session: z.string().min(1).max(64).optional(),
+    new_session: z.strictObject({ cwd: z.string().min(1).max(4096).optional() }).optional(),
+};
+export const plan_ask_request_schema = z
+    .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('new'), about: z.string().min(1).max(400), ...plan_ask_where }),
+        z.object({ kind: z.literal('import'), path: z.string().min(1).max(512), ...plan_ask_where }),
+    ])
+    .refine((request) => (request.session === undefined) !== (request.new_session === undefined), {
+        message: 'name a session or ask for a new one, not both',
+    });
 export type PlanAskRequest = z.infer<typeof plan_ask_request_schema>;
-/** Its answer, at 200 or at a refusal: `text` is the line, so a page can offer it to copy when it could not go in. */
+/**
+ * Its answer, at 200 (drafted), 201 (`started`: a new session has it) or a refusal: `text` is the line, so a page
+ * can offer it to copy when it could not go anywhere.
+ */
 export const plan_ask_response_schema = z.object({
     ok: z.boolean(),
     session: z.string().optional(),
     text: z.string().max(4000).optional(),
     error: z.string().max(400).optional(),
+    started: z.boolean().optional(),
+    /** The account AUTO picked, and the directory it started in. */
+    profile: z.string().optional(),
+    cwd: z.string().optional(),
 });
 export type PlanAskResponse = z.infer<typeof plan_ask_response_schema>;
 

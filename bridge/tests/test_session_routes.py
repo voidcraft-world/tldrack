@@ -153,7 +153,7 @@ def test_requesting_origin_reports_none_when_absent(handler):
 from tldrack import main as main_module  # noqa: E402
 from tldrack.permission_ledger import PermissionLedger  # noqa: E402
 from tldrack.snapshot import PaneSessionCache  # noqa: E402
-from tldrack.profiles import Profile, ProfileRegistry  # noqa: E402
+from tldrack.profiles import PROMPT_KINDS, Profile, ProfileRegistry  # noqa: E402
 
 
 @pytest.fixture
@@ -437,6 +437,15 @@ def test_spawn_auto_launches_the_picked_profile_and_stamps_the_real_id(spawner, 
     assert spawner.recorded.body == {"ok": True, "session": "vc-2", "profile": "claude-a", "auto": True}
     (argv,) = calls
     assert argv[18:24] == [";", "set-option", "-t", "=vc-2:", "@vc_profile", "claude-a"]
+
+
+def test_spawn_auto_with_a_first_prompt_picks_among_the_clis_that_take_one(spawner, monkeypatch):
+    _record_tmux(monkeypatch)
+    asked = []
+    monkeypatch.setattr(ProfileRegistry, "pick_launch", lambda self, *_models, **kinds: asked.append(kinds) or "claude-a")
+    _with_body(spawner, {"name": "vc-2", "profile": "auto", "prompt": "hello"})._handle_spawn()
+    _with_body(spawner, {"name": "vc-3", "profile": "auto"})._handle_spawn()
+    assert asked == [{"kinds": PROMPT_KINDS}, {}]
 
 
 def test_spawn_auto_with_nothing_launchable_is_503_and_runs_nothing(spawner, monkeypatch):

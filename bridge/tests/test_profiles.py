@@ -23,6 +23,7 @@ from tldrack.profiles import (
     PERMISSION_MODE_OPTION,
     PERMISSION_MODES,
     PROFILE_OPTION,
+    PROMPT_KINDS,
     SHED_ENV,
     Profile,
     ProfileRegistry,
@@ -133,6 +134,20 @@ def test_pick_launch_walks_past_an_account_that_cannot_start_what_was_asked():
     assert registry.pick_launch() == "codex"  # nothing asked: the freest account
     assert registry.pick_launch(model="opus") == "b"  # a Codex account takes no launch model; spent goes last
     assert registry.pick_launch(model="no-such-model") == "codex"  # nobody can: the spawn refuses with a reason
+
+
+def test_pick_launch_with_a_first_prompt_walks_past_a_cli_that_takes_none():
+    registry = _registry(
+        [
+            Profile("ag", "AG", "antigravity", None, False),
+            Profile("codex", "CODEX", "codex", None, False),
+            Profile("a", "A", "claude", None, False),
+        ]
+    )
+    registry.set_launch_picker(lambda: {"id": "ag", "ranking": [{"id": "ag"}, {"id": "codex"}, {"id": "a"}]})
+    assert registry.pick_launch() == "ag"
+    assert registry.pick_launch(kinds=PROMPT_KINDS) == "codex"  # Codex takes a first prompt: any CLI that does
+    assert registry.pick_launch(model="opus", kinds=PROMPT_KINDS) == "a"
 
 
 def test_codex_keeps_its_args_and_model_label():

@@ -95,13 +95,15 @@ const VERB_TIMEOUT_MS = 8000;
 const RESTART_BRIDGE = 'Restart the bridge to use this';
 
 export type PlanAskResult =
-    | { ok: true; session: string; text: string }
+    /** `started`: a new session has the request as its first prompt; else it sits in `session`'s input. */
+    | { ok: true; session: string; text: string; started: boolean; profile: string | null; cwd: string | null }
     /** `text` is the request the bridge wrote, when it got that far: the page offers it to copy. */
     | { ok: false; error: string; text: string | null };
 
 /**
- * NEW PLAN or IMPORT PLAN: ask the bridge to put its request in a session's input, with no Enter.
- * The words are the bridge's, not this page's: owned by `bridge/tldrack/plan_ask.py` — see the note there.
+ * NEW PLAN or IMPORT PLAN: ask the bridge to put its request in a session's input, with no Enter, or to start a
+ * session with it as the first prompt. The words, and why only the second door sends: owned by
+ * `bridge/tldrack/plan_ask.py` — see the note there.
  */
 export async function post_plan_ask(
     base_url: BaseUrl,
@@ -119,7 +121,9 @@ export async function post_plan_ask(
         const body = parsed.success ? parsed.data : null;
         // The route's own 404 (no such session) carries the line; a bridge that predates the route carries nothing.
         if (response.status === 404 && !body?.text) return { ok: false, error: RESTART_BRIDGE, text: null };
-        if (response.ok && body?.ok && body.session && body.text) return { ok: true, session: body.session, text: body.text };
+        if (response.ok && body?.ok && body.session && body.text) {
+            return { ok: true, session: body.session, text: body.text, started: !!body.started, profile: body.profile ?? null, cwd: body.cwd ?? null };
+        }
         return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
     } catch {
         return { ok: false, error: 'the bridge did not answer', text: null };

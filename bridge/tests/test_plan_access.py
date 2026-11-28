@@ -18,6 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from lead_fakes import build, ok
+from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 from tldrack import main as main_module
 from tldrack import mission_cli, plan_ask, plan_cli, plan_doc, plan_page
 from tldrack.icons import SessionIconStore
@@ -28,6 +29,7 @@ from tldrack.models import SessionModelStore
 from tldrack.pane_typist import KEYS_REFUSED, draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import PlanStore, plan_key
+from tldrack.profiles import ProfileRegistry
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/plan-vectors.json").read_text(encoding="utf-8")
@@ -229,6 +231,76 @@ def test_ask_refuses_a_bad_field_an_unknown_session_and_another_site(bridge):
         == 403
     )
     assert drafted == []
+
+
+# ── NEW PLAN / IMPORT PLAN in a session started for it ──────────────────────
+
+
+def test_a_request_asks_for_a_new_session_or_names_one_never_both():
+    assert plan_ask.new_session_of({"session": "vc-3"}) is None
+    assert plan_ask.new_session_of({"new_session": {}}) == {"cwd": None}
+    assert plan_ask.new_session_of({"new_session": {"cwd": "/work/app"}}) == {"cwd": "/work/app"}
+    for payload, why in (
+        ({"session": "vc-3", "new_session": {}}, "not both"),
+        ({"new_session": {"cwd": "/a", "profile": "claude-a"}}, "only cwd"),
+        ({"new_session": "yes"}, "only cwd"),
+        ({"new_session": {"cwd": 3}}, "saved launch directory"),
+    ):
+        with pytest.raises(PlanError, match=why):
+            plan_ask.new_session_of(payload)
+
+
+def test_a_new_session_starts_on_auto_in_the_default_directory_with_the_request_as_its_first_prompt(spawner, monkeypatch):
+    calls = _record_tmux(monkeypatch)
+    # vc-1 is held (a tmux row), so the bridge mints the next generated name.
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-1": {"title": None, "attached": False, "cwd": None}})
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    monkeypatch.setattr(main_module, "draft_line", lambda *_args: pytest.fail("a new session is not drafted into"))
+    _with_body(spawner, {"kind": "new", "about": "a faster first load", "new_session": {}})._handle_plan_ask()
+    text = plan_ask.request_text("new", about="a faster first load")
+    assert spawner.recorded.status == 201, spawner.recorded.body
+    assert spawner.recorded.body == {
+        "ok": True,
+        "session": "vc-2",
+        "text": text,
+        "started": True,
+        "profile": "claude-a",
+        "cwd": str(spawner.tmp),
+    }
+    (argv,) = calls
+    assert argv[:7] == ["tmux", "new-session", "-d", "-s", "vc-2", "-c", str(spawner.tmp)]
+    assert text in argv[17] and "--permission-mode" not in argv[17]
+
+
+def test_a_new_session_goes_only_to_a_saved_directory_and_says_why_with_the_line(spawner, monkeypatch):
+    calls = _record_tmux(monkeypatch)
+    elsewhere = spawner.tmp / "elsewhere"
+    elsewhere.mkdir()
+    body = {"kind": "import", "path": "docs/old.md", "new_session": {"cwd": str(elsewhere)}}
+    _with_body(spawner, body)._handle_plan_ask()
+    assert spawner.recorded.status == 400 and "no longer saved" in spawner.recorded.body["error"]
+    assert spawner.recorded.body["text"] == plan_ask.request_text("import", path="docs/old.md") and calls == []
+
+
+def test_a_request_too_long_for_a_first_prompt_is_refused_with_the_line(spawner, monkeypatch):
+    calls = _record_tmux(monkeypatch)
+    _with_body(spawner, {"kind": "import", "path": "p" * plan_ask.PATH_MAX, "new_session": {}})._handle_plan_ask()
+    assert spawner.recorded.status == 400 and "too long to start a session" in spawner.recorded.body["error"]
+    assert len(spawner.recorded.body["text"]) > main_module.SPAWN_PROMPT_MAX and calls == []
+
+
+def test_no_account_that_takes_a_first_prompt_is_503_and_runs_nothing(spawner, monkeypatch):
+    calls = _record_tmux(monkeypatch)
+    monkeypatch.setattr(ProfileRegistry, "pick_launch", lambda self, *_asked, **_kinds: None)
+    _with_body(spawner, {"kind": "new", "about": "a faster first load", "new_session": {}})._handle_plan_ask()
+    assert spawner.recorded.status == 503 and "text" in spawner.recorded.body and calls == []
+
+
+def test_a_new_session_from_another_site_is_refused(spawner, monkeypatch):
+    calls = _record_tmux(monkeypatch)
+    spawner.headers = {"Origin": "https://evil.example"}
+    _with_body(spawner, {"kind": "new", "about": "a faster first load", "new_session": {}})._handle_plan_ask()
+    assert spawner.recorded.status == 403 and calls == []
 
 
 # ── a lead launched on a picked plan ────────────────────────────────────────

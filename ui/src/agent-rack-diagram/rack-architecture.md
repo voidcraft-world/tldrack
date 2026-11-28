@@ -248,6 +248,7 @@ flowchart TD
     card["Rack PLAN card<br/>count · chart · who holds what"]
     plans["PLANS page<br/>every plan · LEAD THIS PLAN · NEW · IMPORT"]
     draft["a session's input<br/>the request, no Enter"]
+    fresh["a new vc-N session<br/>AUTO, a saved directory, the request as its first prompt"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]
     runs["rack.sqlite<br/>run steps, plan_step"]
     cli --> lock --> file
@@ -255,6 +256,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| card
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
+    plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
     plans -->|"POST /lead/launch: a plan's key"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
