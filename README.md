@@ -14,7 +14,7 @@ finished turns ✅ done or ⚠️ needs you.
 <details>
 <summary><b>Explore the rack · annotated screenshot</b></summary>
 
-<a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="960" alt="Eight numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details and run progress."></a>
+<a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="960" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a>
 
 </details>
 
