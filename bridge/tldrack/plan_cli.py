@@ -1,0 +1,319 @@
+"""`tldrack plan …`: the only door to a plan file, for an agent, a worker or the operator.
+
+Every verb works on the file alone, so a plan can be written, checked and ticked with no bridge
+running. A verb that changes the file then pushes the result to the bridge (`plans.py`), which is how
+the rack's PLAN card moves on the tick. The CLI reads the file and sends its text; the bridge never
+opens a path an agent named (`lead/cli.py` states the same rule). A bridge that is down, or older
+than the route, is a line on stderr and never a failed tick: the file is the plan.
+
+Which file a verb means, the lock and the write: owned by `plan_file.py`. What a plan is: owned by
+`plan_doc.py`. The format as an author reads it: `plan_guide.py`.
+"""
+
+from __future__ import annotations
+
+import datetime
+import getpass
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
+
+import click
+
+from tldrack import plan_doc, plan_file, plan_page
+from tldrack.mission_cli import call as bridge_call
+from tldrack.mission_cli import own_session
+from tldrack.plan_doc import PlanError
+from tldrack.plan_guide import GUIDE
+from tldrack.plan_import import import_markdown
+
+T = TypeVar("T")
+
+PLAN_ENV = "TLDRACK_PLAN"
+MISSING = "this bridge has no plan routes yet: restart it (↻ › Restart bridge)"
+PUSH_TIMEOUT = 10
+
+plan_option = click.option(
+    "--plan",
+    "-p",
+    "plan_arg",
+    envvar=PLAN_ENV,
+    help=f"The plan file. Default: ${PLAN_ENV}, then the plan this session follows on the rack.",
+)
+
+
+def fail(err: PlanError) -> click.ClickException:
+    return click.ClickException(str(err))
+
+
+def resolve(plan_arg: str | None) -> Path:
+    """The plan file a verb means (`plan_file.py` § which copy)."""
+    if plan_arg:
+        path = plan_file.main_copy(Path(plan_arg))
+        if not path.is_file():
+            raise click.ClickException(f"no plan at {path}")
+        return path
+    session = own_session()
+    if session is not None:
+        try:
+            found = bridge_call("/plan/mine", {"session": session}, missing=MISSING).get("path")
+        except click.ClickException:
+            found = None
+        if isinstance(found, str) and Path(found).is_file():
+            return Path(found)
+    raise click.ClickException(f"name the plan: --plan <file> (or ${PLAN_ENV}). The rack knows no plan this session follows")
+
+
+def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> None:
+    """Push the plan as written. Never fails a tick (module note); `sync` passes `required`."""
+    body = {"path": str(path), "plan": plan, "page": page, "session": own_session()}
+    try:
+        bridge_call("/plan", body, missing=MISSING, timeout=PUSH_TIMEOUT)
+    except click.ClickException as err:
+        if required:
+            raise
+        click.echo(f"the rack was not told ({err.message}). The file is written; `tldrack plan sync` tells it later.", err=True)
+
+
+def changed(path: Path, mutate: Callable[[dict], T], *, restamp: bool = False) -> tuple[dict, T]:
+    """One locked change, then the push."""
+    try:
+        plan, page, result = plan_file.change(path, mutate, restamp=plan_page.stamp if restamp else None)
+    except PlanError as err:
+        raise fail(err) from err
+    tell_rack(path, plan, page)
+    return plan, result
+
+
+def who(name: str | None) -> str:
+    """Who a claim is for: `--as`, else this pane's session, else the account."""
+    return name or own_session() or getpass.getuser()
+
+
+def now_utc() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def today() -> str:
+    return datetime.date.today().isoformat()
+
+
+def load(path: Path) -> dict:
+    try:
+        return plan_doc.checked(plan_file.read_plan(path))
+    except PlanError as err:
+        raise fail(err) from err
+
+
+@click.group(name="plan")
+def plan() -> None:
+    """A tldrack plan: one HTML file that is the plan, ticked under a lock and drawn on the rack. `guide` has the format."""
+
+
+# ── writing a plan ───────────────────────────────────────────────────────────
+
+
+@plan.command()
+def guide() -> None:
+    """The format, for whoever writes a plan."""
+    click.echo(GUIDE, nl=False)
+
+
+@plan.command()
+@click.argument("file", type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--title", required=True, help="What the plan delivers, in one line.")
+@click.option("--force", is_flag=True, help="Replace a file that is already there.")
+def new(file: Path, title: str, force: bool) -> None:
+    """Write a new plan file: the smallest valid plan, shaped to fill in."""
+    path = file.expanduser().resolve()
+    if path.exists() and not force:
+        raise click.ClickException(f"{path} exists: --force replaces it")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        plan_file.write_page(path, plan_page.new_page(plan_doc.checked(plan_doc.empty_plan(title))))
+    except (PlanError, OSError) as err:
+        raise click.ClickException(str(err)) from err
+    click.echo(f"wrote {path}\nFill in the tldrack-plan block (`tldrack plan guide`), then: tldrack plan draw --plan {path}")
+
+
+@plan.command()
+@plan_option
+def check(plan_arg: str | None) -> None:
+    """Every problem with the plan, as `path: what is wrong`. Exit 1 when there is one."""
+    path = resolve(plan_arg)
+    try:
+        loaded = plan_file.read_plan(path)
+    except PlanError as err:
+        raise fail(err) from err
+    problems = plan_doc.validate(loaded)
+    if problems:
+        raise click.ClickException(f"{path}: {len(problems)} problem(s)\n" + "\n".join(f"  {problem}" for problem in problems))
+    click.echo(
+        f"ok: {len(loaded['steps'])} steps in {len(loaded['phases'])} phases, {max(plan_doc.waves(loaded).values())} waves"
+    )
+
+
+@plan.command()
+@plan_option
+def draw(plan_arg: str | None) -> None:
+    """Tidy the block, stamp the current page into the file, and tell the rack."""
+    path = resolve(plan_arg)
+    changed(path, lambda _plan: None, restamp=True)
+    click.echo(f"drew {path}")
+
+
+@plan.command()
+@plan_option
+def sync(plan_arg: str | None) -> None:
+    """Tell the rack what the file says now (after a hand edit). Changes nothing in the file."""
+    path = resolve(plan_arg)
+    with plan_file.locked(path):
+        try:
+            page = plan_file.read_page(path)
+        except PlanError as err:
+            raise fail(err) from err
+    try:
+        loaded = plan_doc.checked(plan_doc.read_island(page))
+    except PlanError as err:
+        raise fail(err) from err
+    tell_rack(path, loaded, page, required=True)
+    click.echo(f"synced {path}")
+
+
+@plan.command("import")
+@click.argument("source", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--out", required=True, type=click.Path(dir_okay=False, path_type=Path), help="The plan file to write.")
+@click.option("--force", is_flag=True, help="Replace a file that is already there.")
+def import_plan(source: Path, out: Path, force: bool) -> None:
+    """Convert an existing Markdown step plan, once. After it the Markdown is stale."""
+    target = out.expanduser().resolve()
+    if target.exists() and not force:
+        raise click.ClickException(f"{target} exists: --force replaces it")
+    origin = plan_file.main_copy(source)
+    try:
+        imported, warnings = import_markdown(origin.read_text(encoding="utf-8"))
+    except (PlanError, OSError, UnicodeDecodeError) as err:
+        raise click.ClickException(f"cannot import {origin}: {err}") from err
+    imported["imported_from"] = str(origin)
+    problems = plan_doc.validate(imported)
+    if problems:
+        raise click.ClickException(
+            f"{origin} does not convert to a valid plan; nothing was written. Fix the Markdown and import again:\n"
+            + "\n".join(f"  {problem}" for problem in problems)
+        )
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        page = plan_page.new_page(imported)
+        plan_file.write_page(target, page)
+    except (PlanError, OSError) as err:
+        raise click.ClickException(str(err)) from err
+    count = plan_doc.progress(imported)
+    click.echo(
+        f"wrote {target}\n"
+        f"{len(imported['steps'])} steps ({count['done']} done, {len(imported['steps']) - count['done']} not) in {len(imported['phases'])} phases, "
+        f"{len(imported['models'])} models, {len(imported.get('sections') or [])} sections"
+    )
+    for warning in warnings:
+        click.echo(f"  note: {warning}")
+    click.echo(f"{origin} is now stale: the new file is the plan. Tick steps with `tldrack plan done`, not in the Markdown.")
+    tell_rack(target, imported, page)
+
+
+# ── reading a plan ───────────────────────────────────────────────────────────
+
+
+@plan.command()
+@plan_option
+def status(plan_arg: str | None) -> None:
+    """The plan in the terminal: the count, what is ready, every step under its phase."""
+    path = resolve(plan_arg)
+    click.echo(f"{plan_doc.status_text(load(path))}\n\n{path}")
+
+
+@plan.command("next")
+@plan_option
+def next_steps(plan_arg: str | None) -> None:
+    """What can start now, with the model each step wants and the command for its brief."""
+    path = resolve(plan_arg)
+    click.echo(plan_doc.next_text(load(path), str(path)))
+
+
+@plan.command()
+@click.argument("step_id")
+@plan_option
+def brief(step_id: str, plan_arg: str | None) -> None:
+    """One step and the plan's rules: all a session needs to run it cold."""
+    path = resolve(plan_arg)
+    try:
+        click.echo(plan_doc.brief_text(load(path), step_id, str(path)))
+    except PlanError as err:
+        raise fail(err) from err
+
+
+# ── changing a step ──────────────────────────────────────────────────────────
+
+
+@plan.command()
+@click.argument("step_id")
+@click.option("--as", "name", help="Who holds the step. Default: this pane's session.")
+@plan_option
+def claim(step_id: str, name: str | None, plan_arg: str | None) -> None:
+    """Hold a ready step: it reads `doing` for this session."""
+    path = resolve(plan_arg)
+    holder = who(name)
+    _plan, took = changed(path, lambda loaded: plan_doc.claim(loaded, step_id, holder, now_utc()))
+    click.echo(f"{'claimed' if took else 'already holds'} {step_id} for {holder} in {path}")
+
+
+@plan.command()
+@click.argument("step_id")
+@click.argument("note", default="")
+@plan_option
+def done(step_id: str, note: str, plan_arg: str | None) -> None:
+    """Mark a step done with its proof (a PR, a branch). Refused while a step it follows is not done."""
+    path = resolve(plan_arg)
+    refuse_a_led_step(path, step_id)
+    before = {step["id"] for step in plan_doc.ready_steps(load(path))}
+    after, _ = changed(path, lambda loaded: plan_doc.mark_done(loaded, step_id, note, today()))
+    opened = [step["id"] for step in plan_doc.ready_steps(after) if step["id"] not in before]
+    click.echo(
+        f"done {step_id}{f' · {note}' if note else ''} in {path}" + (f"\nnow ready: {', '.join(opened)}" if opened else "")
+    )
+
+
+@plan.command()
+@click.argument("step_id")
+@click.option("--reason", required=True, help="Why the plan no longer owes it.")
+@plan_option
+def drop(step_id: str, reason: str, plan_arg: str | None) -> None:
+    """The plan no longer owes this step; what followed it stops waiting on it."""
+    path = resolve(plan_arg)
+    changed(path, lambda loaded: plan_doc.drop(loaded, step_id, reason))
+    click.echo(f"dropped {step_id} in {path}")
+
+
+@plan.command()
+@click.argument("step_id")
+@plan_option
+def reopen(step_id: str, plan_arg: str | None) -> None:
+    """Back to todo. Refused while a done step follows it."""
+    path = resolve(plan_arg)
+    changed(path, lambda loaded: plan_doc.reopen(loaded, step_id))
+    click.echo(f"reopened {step_id} in {path}")
+
+
+def refuse_a_led_step(path: Path, step_id: str) -> None:
+    """A step a LEAD run delivers is ticked by that run's verified close, never by its worker: owned by
+    `lead/plan_link.py` — see the note there. Asks the bridge; a bridge that is down refuses nothing."""
+    session = own_session()
+    if session is None:
+        return
+    try:
+        answer = bridge_call("/plan/led", {"session": session, "path": str(path), "step": step_id}, missing=MISSING)
+    except click.ClickException:
+        return
+    if answer.get("led"):
+        raise click.ClickException(
+            f"{step_id} is step {answer.get('run_step')} of LEAD run {answer.get('run')}: your lead closes it, and the close ticks "
+            "the plan. Finish with `tldrack lead ready`."
+        )

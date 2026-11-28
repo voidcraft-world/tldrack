@@ -77,6 +77,7 @@ from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.mission_cli import mission as mission_group
+from tldrack.plan_cli import plan as plan_group
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import MissionError, MissionNotFound, MissionStore, resolve_missions_path, standing_seeds
 from tldrack.session_costs import SessionCostStore, fix_cap_usd, parse_statusline_cost, resolve_costs_path, resolve_tmux_session
@@ -5524,6 +5525,7 @@ def decisions_status() -> None:
 
 
 main.add_command(mission_group)
+main.add_command(plan_group)
 main.add_command(lead_group)
 main.add_command(ledger_group)
 
