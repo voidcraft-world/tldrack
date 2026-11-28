@@ -30,6 +30,8 @@ from tldrack.attention import running_descendants
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
+from tldrack.lead import merge_policy as merges
+from tldrack.lead.merge_policy import MergePolicy
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
 from tldrack.lead.runs import FINAL, QUESTION_SHOWN, SPAWNABLE, LeadError, LeadRuns, branch_for, deps_met, next_actions
@@ -108,6 +110,11 @@ class Bridge:
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
     model_refusal: Callable[..., str | None] = lambda profile, model=None, subagent_model=None: None
+    # (pr url, the reviewed head, the repository root, method) -> (merged, why not): merge_policy.gh_merge.
+    merge_pr: Callable[[str, str, str, str], tuple[bool, str]] = lambda url, head, cwd, method: (
+        False,
+        "this bridge cannot merge",
+    )
 
 
 class LeadService:
@@ -123,6 +130,7 @@ class LeadService:
         routing_table: Callable[[], dict] = routing.load_routing,
         clock: Callable[[], float] = time.time,
         models: LeadModels | None = None,
+        merge_policy: MergePolicy | None = None,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
         self.run_root = run_root
@@ -130,6 +138,8 @@ class LeadService:
         self._clock = clock
         # None (a test-built service): no pair, so a launch names no model, as before lead/models.py.
         self.models = models
+        # None (a test-built service, or a bridge with no state directory): `get-approval`, as before the policy.
+        self.merge_policy = merge_policy
         self._roles: dict[str, tuple] = {}
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         self._lock = threading.Lock()
@@ -328,6 +338,37 @@ class LeadService:
     def _pair(self) -> dict:
         return self.models.pair() if self.models is not None else dict(NO_PAIR)
 
+    def _policy(self) -> dict:
+        """The merge policy NOW (lead/merge_policy.py § LIVE): read at every decision, never kept."""
+        if self.merge_policy is None:
+            return {"policy": merges.DEFAULT_POLICY, "method": merges.DEFAULT_METHOD, "set_by": None, "set_at": None}
+        return self.merge_policy.get()
+
+    def merge_policy_view(self, session: str | None = None) -> dict:
+        """`GET /lead/merge-policy[?session=]`: the record and the choices, and whether `session` is a lead
+        (the pane's chip is drawn only beside a lead)."""
+        record = self._policy()
+        view = {**record, "default": merges.DEFAULT_POLICY, "choices": list(merges.POLICIES)}
+        if session is not None:
+            self._refresh_roles(self._live())
+            role = self.role_of(session)
+            view["lead"] = bool(role and role[0] == "lead")
+        return view
+
+    def set_merge_policy(self, policy: object, via: str | None) -> tuple[int, dict]:
+        """`POST /lead/merge-policy {policy}`: the operator's, and main.py lets it through only with the
+        decision secret from a browser (merge_policy.py § WHAT COUNTS AS THE APPROVAL). No CLI verb reaches this."""
+        if self.merge_policy is None:
+            return 503, {"ok": False, "error": "this bridge keeps no merge policy"}
+        try:
+            record = self.merge_policy.set(policy, f"the operator ({via})" if via else None)
+        except ValueError as err:
+            return 400, {"ok": False, "error": str(err)}
+        for run in self.runs.runs():
+            self.runs.event(run["id"], "merge_policy", None, {"policy": record["policy"], "by": record["set_by"]})
+        self.bridge.on_change()
+        return 200, {"ok": True, **record}
+
     def verb_models(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         """`POST /lead/models {model?, worker_model?}` — the operator's standing pair (lead/models.py).
         Refused from a rack pane: an agent does not pick its own worker's model. A label, like every
@@ -433,6 +474,8 @@ class LeadService:
             # A line a flush is about to type is not news; `--json` below carries every one.
             queued=[item for item in view["queued"] if item["age"] >= WAITING_SHOWN_SECONDS],
             question_shown=QUESTION_SHOWN,
+            merges=merges.policy_line(self._policy()),
+            merge_waiting=merges.waiting_merges(run["id"], view["steps"], view["workers"]),
         )
         return 200, {
             "ok": True,
@@ -444,6 +487,7 @@ class LeadService:
                 {key: q[key] for key in ("id", "step_id", "blocking", "assumption", "text")} for q in view["questions"]
             ],
             "queued": [{**item, "id": f"T-{item['id']}"} for item in view["queued"]],
+            "merge_policy": self._policy()["policy"],
             "repo": run.get("repo"),
             "base": run["base"],
         }
@@ -861,6 +905,22 @@ class LeadService:
         code, why = decide_close(facts)
         if code is not None:
             return 409, {"ok": False, "code": code, "error": why}
+        merged = None
+        policy = self._policy()
+        worker = self._workers(run).get(step.get("branch") or "") or {}
+        if policy["policy"] == merges.AUTO_MERGE and facts.claim_head and merges.open_pr(worker):
+            # The lead reviewed it and every close check passed: the BRIDGE merges, then closes the worker
+            # (merge_policy.py owns the rule). A refusal changes nothing: no kill, no close.
+            if worker.get("ci") not in merges.CI_OK:
+                why = f"CI is {worker.get('ci') or 'not read yet'} on its PR: an auto-merge needs it passing or none"
+                return 409, {"ok": False, "code": "ci", "error": why}
+            if merges.reviewed_head(worker) != facts.claim_head:
+                return 409, {"ok": False, "code": "claim_unpublished", "error": "its PR does not carry the claimed commit yet"}
+            refusal = self._merge(run, step, worker, facts.claim_head, merges.authority(policy), policy["method"])
+            if refusal is not None:
+                why = f"its PR did not merge and was not forced ({refusal}): tell the worker to rebase, then close again"
+                return 409, {"ok": False, "code": "merge_refused", "error": why}
+            merged = merges.authority(policy)
         killed = False
         if facts.live:
             again = self._live().get(step["worker_session"])
@@ -879,6 +939,7 @@ class LeadService:
             "kind": step["kind"],
             "delivered": delivered,
             **({"merged_head": facts.merged_head} if not facts.claim_head and facts.merged_head else {}),
+            **({"merged_by_bridge": merged} if merged else {}),
         }
         self.runs.update_step(
             run["id"],
@@ -889,7 +950,33 @@ class LeadService:
             expect=(step["state"],),
             event=("closed", {"killed": killed, "delivered": delivered}),
         )
-        return 200, {"ok": True, "step": step["step_id"], "killed": killed, "delivered": delivered}
+        closed = {"ok": True, "step": step["step_id"], "killed": killed, "delivered": delivered}
+        return 200, {**closed, **({"merged": merged} if merged else {})}
+
+    def _merge(self, run: Mapping, step: Mapping, worker: Mapping, head: str, authority: str, method: str) -> str | None:
+        """Merge one step's PR at `head`, on `authority` (the policy's record, or a MERGE press). None once
+        merged, else why not. Either way the run's history says what happened and on whose word."""
+        url = str(worker.get("pr_url") or "")
+        match = merges.PR_URL_RE.fullmatch(url)
+        number = int(match.group(1)) if match else None
+        try:
+            root = self._repo_root(run)
+        except LeadError as err:
+            return str(err)
+        done, why = self.bridge.merge_pr(url, head, root, method)
+        detail = {
+            "number": number,
+            "head": head[:12],
+            "authority": authority,
+            "key": merges.merge_key(run["id"], step["step_id"], head),
+        }
+        if not done:
+            self.runs.event(run["id"], "merge_refused", step["step_id"], {**detail, "reason": why[:300]})
+            return why
+        self.runs.event(run["id"], "merged_by_bridge", step["step_id"], detail)
+        # The PR index learns of a merge on its next refresh; ask for one, so `--after` steps move now.
+        self._wt("POST", "/fetch", {}, repo=run.get("repo"))
+        return None
 
     def close_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> CloseFacts:
         row = live.get(step.get("worker_session") or "")
@@ -1105,7 +1192,11 @@ class LeadService:
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
                 }
             )
-        return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}
+        return {
+            "runs": out,
+            **({"models": self.models.view()} if self.models is not None else {}),
+            **({"merge_policy": self.merge_policy.view()} if self.merge_policy is not None else {}),
+        }
 
     def _refresh_roles(self, live: Mapping[str, dict]) -> None:
         identities = self.runs.lead_identities()
@@ -1137,7 +1228,11 @@ class LeadService:
         if role is None:
             return {}
         if role[0] == "lead":
-            return {"lead": {"run": role[1], "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0}}
+            # `merge_waiting`: PRs of its run that wait on the operator's MERGE. The rack draws the row as asking
+            # a question while it is above 0 (merge_policy.py § ONE POLICY, TWO VALUES).
+            waiting = len(self.inbox.rows_of(merges.SOURCE, role[1])) if role[1] else 0
+            decisions = len(self.inbox.open_rows(role[1])) if role[1] else 0
+            return {"lead": {"run": role[1], "open_decisions": decisions, "merge_waiting": waiting}}
         worker = {"run": role[1], "step": role[2]}
         # Legacy (step 6.8): the key was `crew` before 0.1.0. /snapshot is additive, so it is still written, for one release.
         return {"worker": worker, "crew": dict(worker)}
@@ -1195,6 +1290,7 @@ class LeadService:
             groups, trees = _PerRepo(self._groups), _PerRepo(self._trees)
             for run in runs:
                 changed |= self._observe_run(run, live, groups(run.get("repo")), trees(run.get("repo")))
+                changed |= self._merge_pass(run, groups(run.get("repo")))
         self._pin_lines(runs)
         typed = self._flush(live)
         for run in self.runs.runs():
@@ -1233,6 +1329,75 @@ class LeadService:
                 self.bridge.label_worker(step["worker_session"], f"{step['title']}\n{step['brief']}")
             changed = True
         return changed
+
+    def _merge_pass(self, run: Mapping, groups: Mapping[str, dict]) -> bool:
+        """One run's PRs that wait only on a merge, against the policy as it is NOW (merge_policy.py).
+
+        - An item whose PR merged, closed or moved to a new head is taken back: it asks nothing any more.
+        - A waiting PR the operator answered MERGE for is merged, once.
+        - Under `auto-merge`, a waiting PR whose step the lead already closed (reviewed) is merged, once,
+          and no item stays open: nothing waits on the operator.
+        - Else, under `get-approval`, it gets its inbox item, and the operator one push.
+        A merge is tried once per PR head (the run's events remember): a refusal waits for a new head."""
+        policy = self._policy()
+        workers = self._workers(run, groups)
+        waiting = {w["key"]: w for w in merges.waiting_merges(run["id"], self.runs.steps(run["id"]), workers)}
+        changed = False
+        for row in self.inbox.rows_of(merges.SOURCE, run["id"]):
+            if row["key"] not in waiting:
+                changed |= self.inbox.withdraw(
+                    row["key"], reason="its PR merged, closed or moved to a new commit", by="the bridge"
+                )
+        if not waiting:
+            return changed
+        tried = {e["detail"].get("key") for e in self.runs.events_of(run["id"], ("merged_by_bridge", "merge_refused"))}
+        pressed = {
+            row["key"] for row in self.inbox.rows_of(merges.SOURCE, run["id"], ("answered",)) if row["answer"] == merges.MERGE
+        }
+        for key, item in waiting.items():
+            if key in tried:
+                continue
+            step = self.runs.step(run["id"], item["step_id"])
+            worker = workers.get(step.get("branch") or "") or {}
+            if key in pressed:
+                self._merge(run, step, worker, item["head"], "the operator pressed MERGE", policy["method"])
+                changed = True
+            elif policy["policy"] == merges.AUTO_MERGE:
+                # Nothing waits on the operator under auto-merge: an item opened before the flip is taken back
+                # (a flip back to get-approval opens it again), and what the lead already closed merges now.
+                why = f"the policy is {merges.AUTO_MERGE}: its lead's close merges it"
+                changed |= self.inbox.withdraw(key, reason=why, by="the bridge")
+                if item["reviewed"] and item["ci"] in merges.CI_OK:
+                    self._merge(run, step, worker, item["head"], merges.authority(policy), policy["method"])
+                    changed = True
+            else:
+                changed |= self._ask_merge(run, item)
+        return changed
+
+    def _ask_merge(self, run: Mapping, item: Mapping) -> bool:
+        """One inbox item for one PR at one head, and one push when it is new. The key IS the question (PR,
+        step, commit): a row already there, open or answered NOT NOW, is never asked twice, and one the
+        bridge took back is opened again. The text holds only what cannot change under that key."""
+        existing = self.inbox.source_of(item["key"])
+        if existing is not None:
+            return existing["state"] == "withdrawn" and self.inbox.reopen(item["key"])
+        result = self.inbox.ask(
+            source=merges.SOURCE,
+            key=item["key"],
+            run_id=run["id"],
+            steps=item["blocks"],
+            blocking=True,
+            options=[merges.MERGE, merges.NOT_NOW],
+            session=run["lead_session"],
+            session_lineage=run["lead_identity"],
+            title=f"merge PR #{item['number']}: {item['title']}",
+            detail=f"LEAD {run['id']} step {item['step_id']}, commit {item['head'][:12]}. MERGE has the bridge merge "
+            f"exactly this commit; a PR that does not merge cleanly is not forced. {item['pr_url']}",
+        )
+        if result["outcome"] != "opened":
+            return False
+        self.bridge.notify("A PR waits for your merge", f"LEAD inbox: {result['key']}")
+        return True
 
     def _pin_lines(self, runs: list[dict]) -> None:
         """Pin each unpinned queued line (a Codex worker's brief) to its worker, once `observe` has recorded
