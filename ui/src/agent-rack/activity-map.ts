@@ -3,12 +3,42 @@
  * this view; a repeated snapshot is not another call. TLDRack's renderer owns drawing (`activity-map-renderer.ts`). */
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
-import { classify, clean, setupFrom } from './lot-map/map.ts';
 import type { BoardSize } from './activity-map-layout.ts';
 import { draw_activity_map } from './activity-map-renderer.ts';
-import type { Board, StationId } from './lot-map/types.ts';
 
-const SETUP = setupFrom({ coreName: 'AGENT', theme: 'dark', memoryServers: 'memory', colors: 'accent=#93ffd4' });
+export type StationId = 'agents' | 'browser' | 'files' | 'hooks' | 'memory' | 'model' | 'shell' | 'skills' | 'web' | 'you';
+
+interface Board {
+    counts: Partial<Record<StationId, number>>;
+    entries: { id: string; station: StationId; label: string; from: 'core'; startedAt: number; status: 'ok' }[];
+    model?: string;
+    context?: number;
+}
+
+const TOOL_STATIONS = new Map<string, StationId>([
+    ['Agent', 'agents'], ['Workflow', 'agents'], ['SendMessage', 'agents'], ['TaskStop', 'agents'],
+    ['Read', 'files'], ['Write', 'files'], ['Edit', 'files'], ['NotebookEdit', 'files'], ['Glob', 'files'], ['Grep', 'files'],
+    ['ToolSearch', 'skills'], ['Skill', 'skills'], ['AskUserQuestion', 'you'], ['SendUserFile', 'you'],
+    ['Artifact', 'web'], ['WebFetch', 'web'], ['WebSearch', 'web'],
+]);
+
+const MCP_STATIONS = new Map<string, StationId>([
+    ['memory', 'memory'], ['claude-in-chrome', 'browser'], ['terminal', 'shell'],
+    ['visualize', 'you'], ['plugin-authoring', 'skills'],
+]);
+
+function tool_station(tool: string): StationId {
+    const match = /^mcp__([^_].*?)__(.+)$/.exec(tool);
+    if (!match) return TOOL_STATIONS.get(tool) ?? 'shell';
+    const server = match[1];
+    return server.startsWith('ccd_') ? 'you' : MCP_STATIONS.get(server) ?? 'web';
+}
+
+function activity_label(value: string, limit: number): string {
+    const single_line = value.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069 ]+/gu, ' ').trim();
+    return single_line.length <= limit ? single_line : single_line.slice(0, limit - 1) + '…';
+}
+
 export const MAP_SAMPLE_LIMIT = 40;
 
 export interface ActivityMap {
@@ -34,7 +64,7 @@ export function map_station(row: RackSession): StationId | null {
     if (/apply_patch/.test(tool)) return 'files';
     if (activity.zone === 'codebase') return 'files';
     if (activity.zone === 'web' || activity.zone === 'aws') return 'web';
-    return classify(tool, {}, SETUP).station;
+    return tool_station(tool);
 }
 
 export function observe_activity(previous: ActivityMap | null, row: RackSession, now: number): ActivityMap {
@@ -46,12 +76,12 @@ export function observe_activity(previous: ActivityMap | null, row: RackSession,
         : row.state === 'free' ? 'Idle'
         : row.state === 'background' ? 'Background work'
         : row.state === 'unknown' ? 'Activity unavailable'
-        : clean(row.activity?.tool ?? 'Working', 80);
+        : activity_label(row.activity?.tool ?? 'Working', 80);
     const signature = JSON.stringify([row.state, row.live, row.activity ?? null]);
     const board: Board = {
         entries: prior?.board.entries ?? [],
         counts: prior?.board.counts ?? {},
-        ...(row.model_label ? { model: clean(row.model_label, 60) } : {}),
+        ...(row.model_label ? { model: activity_label(row.model_label, 60) } : {}),
         ...(typeof row.context_left === 'number' && Number.isFinite(row.context_left)
             ? { context: 100 - Math.max(0, Math.min(100, row.context_left)) } : {}),
     };
@@ -62,7 +92,7 @@ export function observe_activity(previous: ActivityMap | null, row: RackSession,
         }].slice(-MAP_SAMPLE_LIMIT);
         board.counts = { ...board.counts, [station]: (board.counts[station] ?? 0) + 1 };
     }
-    return { session: row.session, name: clean(row.auto_name || row.session, 80), state: row.state, active: station, signature, board, label };
+    return { session: row.session, name: activity_label(row.auto_name || row.session, 80), state: row.state, active: station, signature, board, label };
 }
 
 /** Render as an image document, never executable inline markup. SMIL is removed while stale,

@@ -46,4 +46,4 @@ No code below was copied into tldrack. Works that tldrack does contain, and thei
 
 | Work | Role |
 |---|---|
-| [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin (MIT) | The activity classification and data helpers behind the rack's activity view; vendored with their licence (see `NOTICE`). TLDRack draws its own board in `ui/src/agent-rack/activity-map-renderer.ts`. |
+| [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin (MIT) | Inspired the activity board’s station categories. |

@@ -75,7 +75,7 @@ No keys of its own. It reads two things the bridge provides:
 
 ## The rack strip
 
-The Canvas pane puts the 3D office first. A row beneath it shows the focused agent's lot-map on the
+The Canvas pane puts the 3D office first. A row beneath it shows the focused agent's activity map on the
 left and artifacts on the right when both exist; either uses the row alone otherwise. The map starts
 with 75% of the available width. Drag the vertical divider to change that share; the choice persists
 on this device. Double-click or Home resets it to 75%; Left/Right adjusts the focused divider.

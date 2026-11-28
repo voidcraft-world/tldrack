@@ -1,6 +1,6 @@
 /** The board fills its measured image viewport. Wide panes use a circuit; taller panes
  * put the current task above a tile grid. No fixed-aspect artwork or stretched text. */
-import type { StationId } from './lot-map/types.ts';
+import type { StationId } from './activity-map.ts';
 export interface BoardRect { x: number; y: number; width: number; height: number }
 export interface BoardTile extends BoardRect { id: StationId; side: 'left' | 'right' | 'grid'; column: number }
 export interface BoardSize { width: number; height: number }

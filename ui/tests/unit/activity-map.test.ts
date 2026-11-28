@@ -11,6 +11,12 @@ test('classifies the shared rack activity without reading commands or prompts', 
         ['Skill', 'computer', 'skills'], ['Agent', 'computer', 'agents'],
         ['functions.spawn_agent', 'computer', 'agents'], ['mcp__cua_repl__js', 'computer', 'browser'],
         ['mcp__memory__recall', 'computer', 'memory'], ['functions.apply_patch', 'computer', 'files'],
+        ['NotebookEdit', 'computer', 'files'], ['TaskStop', 'computer', 'agents'],
+        ['SendUserFile', 'computer', 'you'], ['Artifact', 'computer', 'web'],
+        ['mcp__claude-in-chrome__tab', 'computer', 'browser'], ['mcp__terminal__run', 'computer', 'shell'],
+        ['mcp__visualize__draw', 'computer', 'you'], ['mcp__ccd_demo__show', 'computer', 'you'],
+        ['mcp__plugin-authoring__check', 'computer', 'skills'], ['mcp__other__lookup', 'computer', 'web'],
+        ['mcp__other__', 'computer', 'shell'], ['constructor', 'computer', 'shell'],
         ['WebSearch', 'web', 'web'], ['AskUserQuestion', 'computer', 'you'],
     ]) {
         assert.equal(map_station({ ...row, activity: { tool, zone, detail: 'private' } }), expected);
@@ -29,8 +35,8 @@ test('counts observations, deduplicates polls and never fabricates tool outcomes
     assert.equal(second.board.counts.files, 1);
     const third = observe_activity(second, { ...active, activity: { ...active.activity, detail: 'other.ts' } }, 300);
     assert.equal(third.board.counts.files, 2);
-    assert.equal(third.board.entries[0].endedAt, undefined);
-    assert.ok(third.board.entries.every(entry => entry.status !== 'run'));
+    assert.equal('endedAt' in third.board.entries[0], false);
+    assert.ok(third.board.entries.every(entry => entry.status === 'ok'));
     assert.ok(!JSON.stringify(third.board).includes('private.ts'));
     const stopped = observe_activity(third, { ...active, state: 'free' }, 400);
     assert.equal(stopped.label, 'Idle');
@@ -102,4 +108,12 @@ test('session names and tool names are escaped, and context is absent when unava
     assert.ok(!svg.includes('<image href'));
     assert.ok(!svg.includes('never render'));
     assert.ok(svg.includes('CTX —'));
+});
+
+test('cleans control characters and limits display labels in snapshots', () => {
+    const map = observe_activity(null, { ...row, auto_name: ' A\n \u202e B ',
+        activity: { tool: 'tool\u0085name', zone: 'computer', detail: '' }, model_label: 'm'.repeat(61) }, 0);
+    assert.equal(map.name, 'A B');
+    assert.equal(map.label, 'tool name');
+    assert.equal(map.board.model, 'm'.repeat(59) + '…');
 });

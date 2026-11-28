@@ -20,15 +20,6 @@ supplies none.
 1. Vendored into this repository
 ========================================================================
 
-lot-map
-  Where:      ui/src/agent-rack/lot-map/ (map.ts, text.ts, types.ts)
-  Source:     https://github.com/alexeyw/lot-map at
-              2b48eb0deef33619f1b0efabc838024c44ac9ba5, with local changes
-              named in each file's header
-  Licence:    MIT. ui/src/agent-rack/lot-map/LICENSE
-  Copyright:  Copyright (c) 2026 Aleksei Volodin
-  Ships in:   the @tldrack/ui tarball (src/)
-
 Mermaid 12.2.0
   Where:      plugins/agent-canvas/agent_canvas/assets/vendor/mermaid/
               (mermaid.min.js.gz; VENDORED.md says how it was taken)

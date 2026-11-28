@@ -1,12 +1,11 @@
-/** TLDRack's activity board. Classification stays with lot-map; the rectangular layout,
+/** TLDRack's activity board. The rectangular layout,
  * current-tool connection, context gauge and observation trail are drawn here.
  * This is an SVG image document: escaped text only, no scripts or external resources.
  */
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { escape_html } from '../utils/trusted-html.ts';
-import type { ActivityMap } from './activity-map.ts';
+import type { ActivityMap, StationId } from './activity-map.ts';
 import { activity_board_layout, type BoardSize, type BoardTile } from './activity-map-layout.ts';
-import type { StationId } from './lot-map/types.ts';
 
 const STATIONS: Record<StationId, { label: string; glyph: string }> = {
     you: { label: 'You', glyph: 'U' }, memory: { label: 'Memory', glyph: 'M' },
