@@ -1134,6 +1134,16 @@ class LeadService:
         with self._lock:
             return self._roles.get(session)
 
+    def plan_path_of(self, session: str) -> str | None:
+        """The plan document of the run `session` leads or works in, or None for any other session."""
+        role = self.role_of(session)
+        if role is None or not role[1]:
+            return None
+        try:
+            return self.runs.run(role[1]).get("plan_path")
+        except LeadError:
+            return None
+
     def row_fields(self, row: Mapping) -> dict:
         """Additive /snapshot fields: `lead` on a lead row, `worker` on a worker row. Absent otherwise."""
         role = self.role_of(row.get("session") or "")

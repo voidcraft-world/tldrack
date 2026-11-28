@@ -78,6 +78,8 @@ from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
+from tldrack.plan_doc import PlanError
+from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import MissionError, MissionNotFound, MissionStore, resolve_missions_path, standing_seeds
 from tldrack.session_costs import SessionCostStore, fix_cap_usd, parse_statusline_cost, resolve_costs_path, resolve_tmux_session
@@ -961,7 +963,10 @@ def build_status_handler(
     find_ui: Callable[[], Path | None] | None = None,
     features: FeatureSwitches | None = None,
     updater: update_mod.Updater | None = None,
+    plans: PlanStore | None = None,
 ) -> type[BridgeHandler]:
+    # `plans` (plans.py) is the mirror of every plan the CLI pushed; absent, the plan routes answer 503,
+    # so a test-built handler never writes the operator's state directory.
     # `features` (features.py) is what the operator switched off on the Settings page. Absent, it is
     # read from the config role, which a test's own empty directories make "everything on".
     switches: FeatureSwitches = features if features is not None else FeatureSwitches()
@@ -2114,6 +2119,9 @@ def build_status_handler(
             "/lead/state": "_handle_lead_state",
             "/inbox": "_handle_inbox",
             "/decision-secret": "_handle_decision_secret",
+            # The plan mirror (plans.py): every pushed plan, and one plan's page, sandboxed.
+            "/plans": "_handle_plans",
+            "/plan/page": "_handle_plan_page",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2154,6 +2162,9 @@ def build_status_handler(
             "/hook": "_handle_hook",
             "/usage": "_handle_usage",
             "/status": "_handle_post_status",
+            # `tldrack plan`'s pushes and questions (plans.py; plan_cli.py is the caller).
+            "/plan": "_handle_plan_push",
+            "/plan/mine": "_handle_plan_mine",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -2220,6 +2231,8 @@ def build_status_handler(
                 "/lead/state",
                 "/inbox",
                 "/topic-labels",
+                "/plans",
+                "/plan/page",
             ):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", self.FRAME_POLICY)
@@ -3758,6 +3771,70 @@ def build_status_handler(
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
             self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload)))
 
+        # ── plans (plans.py) ──────────────────────────────────────────────────────────────────
+
+        def _caller_lineage(self, payload: dict) -> str | None:
+            """The lineage id of the session a CLI call came from (its pane first, as `_lead_caller`), or None."""
+            session = self._lead_caller(payload)
+            row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
+            return ((row or {}).get("lineage") or {}).get("id")
+
+        def _plan_mirror(self) -> PlanStore | None:
+            """The plan mirror, or None once it has answered 503 for a bridge built without one."""
+            if plans is None:
+                self._unavailable(plans, "plan mirror")
+            return plans
+
+        def _handle_plans(self) -> None:
+            mirror = self._plan_mirror()
+            if mirror is not None:
+                self._send_json(200, mirror.view())
+
+        def _handle_plan_page(self) -> None:
+            """GET /plan/page?plan=<key>: the pushed page, confined by its own response (plans.py `PAGE_POLICY`)."""
+            mirror = self._plan_mirror()
+            if mirror is None:
+                return
+            page = mirror.page((self._query().get("plan") or [""])[0])
+            if page is None:
+                self._send_json(404, {"error": "no page for that plan: `tldrack plan sync` pushes one"})
+                return
+            body = page.encode()
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Security-Policy", PAGE_POLICY)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _handle_plan_push(self) -> None:
+            """POST /plan {path, plan, page?}: the CLI's push after a write. Checked again here (plans.py)."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object(MAX_PLAN_BODY_BYTES) if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            try:
+                row = mirror.put(payload.get("path"), payload.get("plan"), payload.get("page"), self._caller_lineage(payload))
+            except PlanError as err:
+                self._send_json(400, {"ok": False, "error": str(err)})
+                return
+            self._send_json(200, {"ok": True, "key": row["key"]})
+
+        def _handle_plan_mine(self) -> None:
+            """POST /plan/mine: the plan file the calling session follows, or null. A LEAD and its workers
+            follow their run's plan; any other session the plan it last pushed (plans.py § who follows)."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object() if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            session = self._lead_caller(payload)
+            led = lead_service.plan_path_of(session) if lead_service is not None and session else None
+            found = mirror.plan_for_path(led) if led else mirror.plan_of_follower(self._caller_lineage(payload))
+            self._send_json(200, {"ok": True, "path": found["path"] if found else None, "key": found["key"] if found else None})
+
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""
             if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox"):
@@ -4238,6 +4315,7 @@ def build_status_handler(
     # The LEAD service: started by start_status_server only (its watcher types into panes), driven
     # directly by tests.
     StatusHandler.lead = lead_service
+    StatusHandler.plans = plans
     StatusHandler.inbox = decision_inbox
     StatusHandler.decision_secret = secret
     return StatusHandler
@@ -4305,6 +4383,7 @@ def start_status_server(
         loops=OpenLoops(resolve_attention_path()),
         signal_worker=True,
         rack_db=RackDb(rack_path),
+        plans=PlanStore(),
         settings=settings,
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,

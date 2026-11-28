@@ -17,6 +17,13 @@ export const PLAN_FORMAT = 'tldrack-plan/1';
 export const PLAN_STEP_STATES = ['todo', 'doing', 'done', 'dropped'] as const;
 export type PlanStepState = (typeof PLAN_STEP_STATES)[number];
 
+/**
+ * What a chip shows. A `todo` step reads `ready` or `waiting` by what it follows; the bridge works that
+ * out (`plan_doc.py` `step_status`) and sends it, so no page redoes the plan's arithmetic.
+ */
+export const PLAN_STEP_STATUSES = ['done', 'doing', 'ready', 'waiting', 'dropped'] as const;
+export type PlanStepStatus = (typeof PLAN_STEP_STATUSES)[number];
+
 /** One session each: a step larger than `L` is split. */
 export const PLAN_STEP_SIZES = ['XS', 'S', 'M', 'L'] as const;
 
@@ -105,6 +112,19 @@ export const synced_plan_schema = z.object({
     /** Whether `GET /plan/page?plan=<key>` has the page to show. */
     has_page: z.boolean(),
     plan: plan_schema,
+    /** Each step's wave and status by step id, and the counts: `done` out of `owed` (a dropped step is not owed). */
+    view: z.object({
+        wave: z.record(z.string(), z.number().int().min(1)),
+        status: z.record(z.string(), z.enum(PLAN_STEP_STATUSES)),
+        progress: z.object({
+            done: z.number().int(),
+            doing: z.number().int(),
+            ready: z.number().int(),
+            waiting: z.number().int(),
+            dropped: z.number().int(),
+            owed: z.number().int(),
+        }),
+    }),
 });
 export type SyncedPlan = z.infer<typeof synced_plan_schema>;
 

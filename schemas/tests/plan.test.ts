@@ -65,9 +65,18 @@ describe('the plan contract', () => {
 
   it('reads GET /plans', () => {
     const body = {
-      plans: [{ key: '0123456789abcdef', path: '/work/app/docs/plan.html', synced_at: 1764300000, followers: ['L-1'], has_page: true, plan: vectors.base }],
+      plans: [{
+        key: '0123456789abcdef', path: '/work/app/docs/plan.html', synced_at: 1764300000, followers: ['L-1'], has_page: true, plan: vectors.base,
+        view: {
+          wave: { '1.1': 1, '1.2': 2, '2.1': 2, '2.2': 3 },
+          status: { '1.1': 'done', '1.2': 'doing', '2.1': 'ready', '2.2': 'waiting' },
+          progress: { done: 1, doing: 1, ready: 1, waiting: 1, dropped: 0, owed: 4 },
+        },
+      }],
     };
-    assert.equal(plans_state_schema.parse(body).plans[0]!.plan.steps.length, 4);
+    const parsed = plans_state_schema.parse(body).plans[0]!;
+    assert.equal(parsed.plan.steps.length, 4);
+    assert.equal(parsed.view.status['2.1'], 'ready');
     assert.equal(plans_state_schema.safeParse({ plans: [{ ...body.plans[0], key: 'not-a-key' }] }).success, false);
   });
 });
