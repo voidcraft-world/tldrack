@@ -6,5 +6,13 @@
     "rack-demo-edited.webp": "81a474b10dde29f6c60e2e0b863f3d777d8b5287b48512957ee106d4cd6810ee",
     "rack-annotated-edited.webp": "f4185170d7aba60be1324bddf8937eea2c313a4a6732ced251a97570a1a3724c"
   },
-  "example_prompt": "Complete all phases of the design document. Run linters and end-to-end tests after all implementation waves are complete."
+  "example_prompt": "Complete all phases of the design document. Run linters and end-to-end tests after all implementation waves are complete.",
+  "live_screenshot": {
+    "method": "Lossless WebP of the supplied screenshot. The annotated version adds numbered markers and a legend.",
+    "source_sha256": "bd99d334d4922d0de780c8333b1815f17700b9e4b4716bacd1458f54a2f65d08",
+    "images": {
+      "rack-live.webp": "ac17fb94e9d33f870b1318db3b2df317f4eea7b5bdf06fbb46d4fedbe8205c51",
+      "rack-live-annotated-edited.webp": "f6054c10c7e5714bf17b49e8642125859c0babc9b5e842a205389527715b4e2e"
+    }
+  }
 }
