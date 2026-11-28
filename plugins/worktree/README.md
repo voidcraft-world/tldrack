@@ -73,7 +73,7 @@ No new plugin registration or model-based supervisor is required.
 |---|---|
 | `POST /group-create {parent_session, label, start_sha, workers?, auto_pr?, membership?, release?}` | `membership: "fixed"` (default; 1–32 `workers`) or `"open"` (0–64, grown by join). `release: "batch"` (default; sealed + all ready) or `"each"`. A lane is `{branch, publication_branch?, start_sha?}`. `200 {group}` · `400` invalid or a branch another group holds. |
 | `POST /group-join {id, branch, publication_branch?, start_sha?}` | One lane onto an OPEN group, validated as a create lane is. An exact repeat answers the group unchanged. `200 {group}` · `409` fixed, sealed, 64 already, or the branch joined with a different publication branch or start · `400` invalid, unknown group, a branch another group holds. `start_sha` is the commit the branch was cut from; the published-base guard checks it instead of the group's. |
-| `GET /groups` | `{groups, capabilities: {task_group_modes}}`. Worker rows carry `stage`, `head`, `pr_url`, `pr_status`, `pr_state` (`open` · `merged` · `closed`), `pr_head`, `landing` (`{how, pr, branch}` once its branch landed), and for `each` groups `ci` (`pending` · `passing` · `failing` · `none`) + `ci_head`. |
+| `GET /groups` | `{groups, capabilities: {task_group_modes}}`. Worker rows carry `stage`, `head`, `pr_url`, `pr_status`, `pr_state` (`open` · `merged` · `closed`), `pr_head`, `landing` (`{how, pr, branch, oid}` once its branch landed; `oid` is the tip that was judged), and for `each` groups `ci` (`pending` · `passing` · `failing` · `none`) + `ci_head`. |
 
 **release `each`** publishes a worker the tick it is ready (no error, no PR, `auto_pr` on), whatever
 its siblings are doing; the seal is not needed and one worker's failure stays on that worker. A worker
@@ -91,6 +91,12 @@ prepared) landed by the harbor's verdict, inside another branch's PR or any othe
 never published or followed again; a group whose every worker is delivered reads `complete`. The runner
 stamps `landing` each tick from `/state`'s verdict, and `/delete-branch` stamps it before a landed
 branch goes, so a CLEANUP never sends a group back to `blocked`. `task_groups.py` owns why.
+
+A stamp also needs a commit of the worker's own: the judged tip must hold a commit its `start_sha` lacks.
+A branch cut from `origin/<base>` while the local base is behind holds only merged PRs' commits, and is
+not landed. A later `ready` with a tested head the stamp did not prove removes the stamp
+(`landing_overruled`), and a stamp from before 2026-11-28 is re-judged once (`landing_repaired` when it
+goes). Owned by `task_groups.py` § Own work — see the note there.
 
 ## THE INVARIANT
 

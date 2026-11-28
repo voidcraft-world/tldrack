@@ -75,7 +75,7 @@ from worktree import brief as brief_mod
 from worktree import landing as landing_mod
 from worktree import pr as pr_mod
 from worktree import ship as ship_mod
-from worktree.task_groups import TaskGroupConflict, TaskGroups, delivered, new_group
+from worktree.task_groups import TaskGroupConflict, TaskGroups, delivered, needs_repair, new_group
 from worktree.task_group_runner import GroupRunner
 from worktree.dirty import DirtyTier
 from worktree.harbor import (
@@ -403,7 +403,7 @@ class WorktreePlugin:
         pending: dict[str, set[str]] = {}
         for group in self._groups.list():
             for worker in group["workers"]:
-                if not delivered(worker):
+                if not delivered(worker) or needs_repair(worker):
                     names = pending.setdefault(group.get("base", self._base), set())
                     names.update(
                         filter(
@@ -414,7 +414,7 @@ class WorktreePlugin:
             del self._group_content[base]
         if self._base in pending:
             taken, _rows, _trees, _probe, refs = self._git_snapshot()
-            self._groups.reconcile_landing(own_landings(self._state_landing(taken, refs, fetched_at)), self._base, self._base)
+            self._land_groups(self._state_landing(taken, refs, fetched_at), self._base)
         for base, names in pending.items():
             if base != self._base:
                 self._sync_group_landing(base, names, prs)
@@ -436,7 +436,24 @@ class WorktreePlugin:
                 self._repo_root, self._patch_ids, start_thread=lambda target: self._start_background(target, "worktree-content")
             )
         self._group_content[base].judge(rows, base=base, prs=prs)
-        self._groups.reconcile_landing(own_landings({row["branch"]: row for row in rows if "branch" in row}), base, self._base)
+        self._land_groups({row["branch"]: row for row in rows if "branch" in row}, base)
+
+    def _land_groups(self, judged: dict[str, dict], base: str) -> None:
+        """One sweep's verdict onto the groups on `base`: re-judge the stamps that need it, then stamp what
+        landed. Why a stamp needs a commit of the worker's own: owned by task_groups.py — see the note there."""
+        landings = own_landings(judged)
+        verdicts = {branch: verdict.get("landed") for branch, verdict in judged.items()}
+        for branch in self._groups.repair_landing(landings, verdicts, base, self._base, counted=self._own_work):
+            self._context.log(f"  worktree: {self._repo.label}: {branch} was stamped landed with no commit of its own; unstamped")
+        self._groups.reconcile_landing(landings, base, self._base, counted=self._own_work)
+
+    def _own_work(self, start: str, tip: str) -> bool | None:
+        """Does `tip` hold a commit `start` lacks (`task_groups.OwnWork`)? None when git could not count."""
+        code, out, _err = create_mod.run_bounded(
+            ["git", "-C", str(self._repo_root), "rev-list", "--count", f"{start}..{tip}"], landing_mod.GIT_TIMEOUT_SECONDS
+        )
+        count = (out or "").strip()
+        return int(count) > 0 if code == 0 and count.isdigit() else None
 
     def _managed(self, records: list[dict] | None = None) -> list[dict]:
         """Every worktree of OURS, newest git order preserved.
@@ -650,7 +667,7 @@ class WorktreePlugin:
         landing = {}
         for row in self._prove_landed([dict(ref) for ref in refs]):
             landed = branches_mod.landed_or_unknown(row, pr_known=fetched_at is not None)
-            landing[row["branch"]] = {"landed": landed, "landing": row.get("landing") if landed else None}
+            landing[row["branch"]] = {"landed": landed, "landing": row.get("landing") if landed else None, "oid": row.get("oid")}
         with self._cache_lock:
             self._landing_memo = (key, landing)
         return landing
@@ -2498,7 +2515,10 @@ class WorktreePlugin:
         # runner's next landing sweep would no longer find the branch.
         if row is not None and row.get("landed") is True:
             self._groups.reconcile_landing(
-                own_landings({branch: {"landed": True, "landing": row.get("landing")}}), self._base, self._base
+                own_landings({branch: {"landed": True, "landing": row.get("landing"), "oid": row.get("oid")}}),
+                self._base,
+                self._base,
+                counted=self._own_work,
             )
 
         # A forced delete of work nothing PROVED safe pins its tip first, and
@@ -2754,10 +2774,11 @@ def _cut_note(meta: dict) -> str:
 
 
 def own_landings(judged: dict[str, dict]) -> dict[str, dict]:
-    """`{branch: {how, pr}}` for each branch of `_state_landing`'s verdict whose OWN work landed
-    (`landing.work_landed`) — what delivers a group worker (`TaskGroups.reconcile_landing`)."""
+    """`{branch: {how, pr, oid}}` for each branch of `_state_landing`'s verdict whose OWN work landed
+    (`landing.work_landed`), `oid` the tip judged — what delivers a group worker
+    (`TaskGroups.reconcile_landing`)."""
     return {
-        branch: verdict["landing"]
+        branch: {**verdict["landing"], "oid": verdict.get("oid")}
         for branch, verdict in judged.items()
         if verdict.get("landed") is True and landing_mod.work_landed(verdict.get("landing"))
     }

@@ -94,6 +94,8 @@ class Runner:
             return 0, "", ""
         if command[3:4] == ["branch"]:
             return self.branch_delete
+        if command[3:5] == ["rev-list", "--count"]:
+            return 0, "1", ""  # a group worker's own commits since its start (task_groups.py § Own work)
         raise AssertionError(f"unscripted subprocess: {command}")
 
 
@@ -529,10 +531,13 @@ class TestLandedLanes:
         group = lane_group(plugin, OPEN, DIRTY)
         plugin._pr_index.replace(squash_index(), 1.0)
         monkeypatch.setattr(plugin, "_maybe_refresh_prs", lambda *args: None)
+        counted = []
+        monkeypatch.setattr(plugin, "_own_work", lambda start, tip: counted.append((start, tip)) or True)
         plugin._sync_group_prs()
         view = plugin._groups.get(group["id"])
         landed, fresh = view["workers"]
-        assert landed["landing"] == {"how": "pr", "pr": 77, "branch": OPEN} and "pr_state" not in landed
+        assert landed["landing"] == {"how": "pr", "pr": 77, "branch": OPEN, "oid": counted[0][1]}
+        assert counted == [(view["start_sha"], landed["landing"]["oid"])] and "pr_state" not in landed
         assert "landing" not in fresh, "an ancestor no PR names is not work of its own"
         assert plugin._groups.awaiting_delivery()
 
