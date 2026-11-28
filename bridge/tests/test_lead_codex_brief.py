@@ -41,6 +41,18 @@ def test_a_fresh_codex_worker_on_unknown_gets_its_brief_once(tmp_path):
     assert names == [(session, "art\nb")]
 
 
+def test_status_names_a_worker_as_the_rack_does(tmp_path):
+    """The operator's page shows the label, never `wt-lead-…`: status leads with the label (else the step's title)."""
+    service, fake, _ = build(tmp_path)
+    lead, _run = launch_and_start(service, fake, steps=())
+    session = _codex_step(service, fake, lead)
+    line = next(ln for ln in ok(service.handle("status", {}, lead))["text"].splitlines() if ln.startswith("A1"))
+    assert 'worker "art" (codex)' in line and line.endswith(f"[tmux {session}]")
+    service.bridge.worker_label = lambda name: "sprite-atlas" if name == session else None
+    text = ok(service.handle("status", {}, lead))["text"]
+    assert 'worker "sprite-atlas" (codex)' in text and "that is its row on their rack" in text
+
+
 def test_a_working_codex_holds_the_brief_and_status_names_why(tmp_path):
     service, fake, clock = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=())

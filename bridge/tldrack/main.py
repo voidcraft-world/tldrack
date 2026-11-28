@@ -2048,6 +2048,7 @@ def build_status_handler(
                 start_dir=start_dir,
                 label_lead=label_from_title,
                 label_worker=note_prompt,
+                worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
             ),
