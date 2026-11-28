@@ -19,6 +19,7 @@ const LEAVES = [
   'lead',
   'missions',
   'next-step',
+  'plan',
   'rack-metrics',
   'resource-lease',
   'session-lineage',

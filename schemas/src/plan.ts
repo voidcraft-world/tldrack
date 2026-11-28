@@ -1,0 +1,115 @@
+import { z } from 'zod';
+
+/**
+ * The tldrack plan's wire contract: the JSON block a plan file carries, and `GET /plans`.
+ *
+ * What a plan is, the rules a checker enforces beyond shape (ids that exist, no cycle, done only after
+ * what it follows) and why the file is the one owner: owned by `bridge/tldrack/plan_doc.py` — see the
+ * note there. This file only validates what crosses into the browser, so it drops a key it does not
+ * know where the Python checker refuses it: an older page must still draw a newer bridge's plan.
+ *
+ * Both validators read `tests/fixtures/plan-vectors.json`, so neither drifts from the other.
+ */
+
+export const PLAN_FORMAT = 'tldrack-plan/1';
+
+/** `doing` is a claimed step; `dropped` is one the plan no longer owes. */
+export const PLAN_STEP_STATES = ['todo', 'doing', 'done', 'dropped'] as const;
+export type PlanStepState = (typeof PLAN_STEP_STATES)[number];
+
+/** One session each: a step larger than `L` is split. */
+export const PLAN_STEP_SIZES = ['XS', 'S', 'M', 'L'] as const;
+
+/** A step or phase id: `24.2`, `1.A`, `S3`. */
+export const PLAN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/;
+/** A model's id, as a step names it: `fable`, `opus`, `codex`. */
+export const PLAN_MODEL_ID = /^[a-z][a-z0-9-]{0,31}$/;
+/** A plan's key on the bridge: a hash of its absolute path. */
+export const PLAN_KEY = /^[0-9a-f]{16}$/;
+
+const plan_id = z.string().regex(PLAN_ID);
+
+export const plan_model_schema = z.object({
+    id: z.string().regex(PLAN_MODEL_ID),
+    label: z.string().max(40).optional(),
+    /** What this model is for, in the plan's own words. */
+    use: z.string().max(300).optional(),
+});
+export type PlanModel = z.infer<typeof plan_model_schema>;
+
+export const plan_phase_schema = z.object({
+    id: plan_id,
+    title: z.string().min(1).max(160),
+    /** What the operator can see once the phase lands. */
+    delivers: z.string().max(1200).optional(),
+});
+export type PlanPhase = z.infer<typeof plan_phase_schema>;
+
+export const plan_step_schema = z.object({
+    id: plan_id,
+    phase: plan_id,
+    title: z.string().min(1).max(160),
+    model: z.string().regex(PLAN_MODEL_ID),
+    /** The steps that must be done first. A step's wave is its depth in this graph; it is never written. */
+    after: z.array(plan_id).max(24),
+    size: z.enum(PLAN_STEP_SIZES).nullable().optional(),
+    /** `operator`: the step waits for the operator, whatever its `after` says. */
+    gate: z.enum(['operator']).nullable().optional(),
+    risk: z.enum(['high']).nullable().optional(),
+    files: z.array(z.string().min(1).max(300)).max(40).optional(),
+    change: z.string().max(6000).optional(),
+    test: z.string().max(6000).optional(),
+    done_when: z.string().max(2000).optional(),
+    notes: z.string().max(2000).optional(),
+    state: z.enum(PLAN_STEP_STATES),
+    /** Who holds a `doing` step, and since when. */
+    claim: z.object({ by: z.string().min(1).max(120), at: z.string().max(40) }).nullable().optional(),
+    /** Present exactly when the step is `done`: the day, and the proof (a PR, a branch). */
+    done: z.object({ at: z.string().max(40), note: z.string().max(400) }).nullable().optional(),
+});
+export type PlanStep = z.infer<typeof plan_step_schema>;
+
+/** Background prose the page draws under the steps: what is true today, the decisions. */
+export const plan_section_schema = z.object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    title: z.string().min(1).max(160),
+    markdown: z.string().max(40_000),
+});
+export type PlanSection = z.infer<typeof plan_section_schema>;
+
+export const plan_schema = z.object({
+    format: z.literal(PLAN_FORMAT),
+    title: z.string().min(1).max(160),
+    summary: z.string().max(1200).optional(),
+    /** The only models a step may name, in the order the chart's legend lists them. */
+    models: z.array(plan_model_schema).min(1).max(12),
+    /** Printed in every step's brief. */
+    rules: z.string().max(12_000).optional(),
+    phases: z.array(plan_phase_schema).min(1).max(40),
+    steps: z.array(plan_step_schema).min(1).max(200),
+    sections: z.array(plan_section_schema).max(24).optional(),
+    /** The file an import read. A run started on that file follows this plan. */
+    imported_from: z.string().max(4096).optional(),
+});
+export type Plan = z.infer<typeof plan_schema>;
+
+/** One plan as the bridge last heard it from the CLI (`bridge/tldrack/plans.py`). */
+export const synced_plan_schema = z.object({
+    key: z.string().regex(PLAN_KEY),
+    /** The plan file, in its repository's main checkout. */
+    path: z.string().min(1).max(4096),
+    /** Epoch seconds of the last push. */
+    synced_at: z.number(),
+    /** The lineage ids of the sessions following this plan outside a LEAD run. */
+    followers: z.array(z.string().min(1).max(80)).max(64),
+    /** Whether `GET /plan/page?plan=<key>` has the page to show. */
+    has_page: z.boolean(),
+    plan: plan_schema,
+});
+export type SyncedPlan = z.infer<typeof synced_plan_schema>;
+
+/** `GET /plans`. Absent on an older bridge (404): the surfaces grow nothing. */
+export const plans_state_schema = z.object({
+    plans: z.array(synced_plan_schema).max(64),
+});
+export type PlansState = z.infer<typeof plans_state_schema>;
