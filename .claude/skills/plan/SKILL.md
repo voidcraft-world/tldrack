@@ -53,6 +53,13 @@ tldrack plan done 1.2 "PR #7"     # done, with its proof
   the file.
 - `done` is refused while a step it follows is not done. That is the plan's order, not a bug.
 
+## From the rack
+
+The operator reaches plans without a command. **PLANS** (beside TRAINING in the canvas pane) lists every
+plan the rack knows, opens each one's page and starts a lead on one. Its **NEW PLAN** and **IMPORT PLAN**
+buttons put a request in a session's input for the operator to send: if such a request reaches you, it
+is the operator's, and it ends with "show me the plan and wait". Do that. Do not start a step.
+
 ## Under a LEAD
 
 The lead adds each step with `tldrack lead step add S1 --plan-step 1.2`. Its worker does not tick
@@ -64,6 +71,7 @@ done with the PR. `tldrack plan done` on such a step is refused for that reason.
 `tldrack plan import docs/old-plan.md --out docs/plans/<name>.html` converts `### [ ] 1.1 · Title`
 steps and their `- **Key:** value` bullets once, and prints what it counted and what it had to cut.
 After it the Markdown is stale. A run already started on that Markdown follows the new plan.
+`tldrack lead start --plan old-plan.md` runs the same conversion by itself, beside the original.
 
 ## Pitfalls
 

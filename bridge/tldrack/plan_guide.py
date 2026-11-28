@@ -79,5 +79,10 @@ RUNNING A PLAN
 AN EXISTING MARKDOWN PLAN
     tldrack plan import docs/old-plan.md --out docs/plans/<name>.html
     Converts `### [ ] 1.1 · Title` steps and their `- **Key:** value` bullets once. After it the
-    Markdown is stale: the new file is the plan.
+    Markdown is stale: the new file is the plan. `tldrack lead start --plan old-plan.md` does the
+    same by itself.
+
+ON THE RACK
+    The operator sees every plan on the PLANS page and the one a session follows as its PLAN card.
+    A plan is listed from the first `tldrack plan` verb that touches it.
 """

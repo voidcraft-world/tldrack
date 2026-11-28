@@ -235,7 +235,8 @@ flowchart TD
 ## Plans
 
 A plan is one HTML file whose JSON block is the plan. `tldrack plan` is its only writer and pushes
-every change to the bridge, which never opens the file. The rack draws the plan the opened row follows.
+every change to the bridge, which never opens the file. The rack draws the plan the opened row follows,
+and the PLANS page lists them all.
 
 ```mermaid
 flowchart TD
@@ -245,11 +246,16 @@ flowchart TD
     mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
     page["GET /plan/page<br/>sandboxed, no network"]
     card["Rack PLAN card<br/>count · chart · who holds what"]
+    plans["PLANS page<br/>every plan · LEAD THIS PLAN · NEW · IMPORT"]
+    draft["a session's input<br/>the request, no Enter"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]
     runs["rack.sqlite<br/>run steps, plan_step"]
     cli --> lock --> file
     cli -->|"POST /plan after every write"| mirror
     mirror -->|"GET /plans poll"| card
+    mirror -->|"GET /plans poll"| plans
+    plans -->|"POST /plan/ask: a kind and one field"| draft
+    plans -->|"POST /lead/launch: a plan's key"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file
