@@ -40,6 +40,22 @@ it is a merge whose other parent, the one on the tip's side, is the head of a
 PR merged into the base, that PR shipped it. One `rev-list --ancestry-path`
 per tip, kept by tip for good: the base's first-parent history only grows.
 
+── A tip the REMOTE base holds is an ancestor too ─────────────────────────────
+Everything above measures against the checkout's LOCAL base. A new worktree is cut
+from `origin/<base>`, and when the operator merges on the host and pulls later, the
+local base is behind it. A branch seconds old then holds commits the local base
+lacks, every one of them a merged PR's, and rung 3 proved it `commits`: the rack
+offered CLEAN on a session that had not started, and a LEAD's task group stamped
+five fresh workers landed (2026-11-27). The proofs were right about the commits and
+wrong about whose they were.
+So a tip that `refs/remotes/origin/<base>` already holds is judged BEFORE the content
+rungs, as what it is: an `ancestor`, of the base as origin has it, with no PR
+(`cut_from_remote_base`; the plugin marks the row, one cached ancestry answer per
+tip). It carries nothing of its own, which is exactly `work_landed`'s refusing case.
+A branch whose own PR shipped its tip never gets here: `branches.landed` proved it
+first, by name. One commit on top and the tip is no longer on the remote base, so the
+row is an open branch again and the content rungs judge it as before.
+
 ── `contained_in` is not landed, and says so ─────────────────────────────────
 A branch whose tip is an ancestor of another NOT-landed branch's tip loses
 nothing when deleted: its commits stay on the other one. That is not "in main",
@@ -144,6 +160,9 @@ LOG_FORMAT = FIELD_SEP.join(("%H", "%h", "%P", "%ct", "%s"))
 DIFF_OPTIONS = ("--no-renames", "--no-ext-diff", "--no-color")
 
 LANDING_HOWS = ("ancestor", "pr", "squash", "commits")
+
+#: The row key the plugin sets on a branch whose tip the REMOTE base already holds (the module's note).
+CUT_FROM_REMOTE_BASE = "cut_from_remote_base"
 
 #: Recorded for a commit or diff git would not hash (an empty patch, a
 #: binary-only one). An ANSWER — so it is never asked again — that matches
@@ -727,6 +746,9 @@ class ContentTier(BackgroundTier):
                         ancestors.append(row["oid"])
                 row["landing"] = {"how": "ancestor" if ancestor else "pr", "pr": number}
                 row["content"] = "skipped"
+            elif row.get(CUT_FROM_REMOTE_BASE) is True and not row.get("is_base"):
+                # On the base as origin has it, by no PR: the module's note, § A tip the REMOTE base holds.
+                row.update({"landed": True, "landing": {"how": "ancestor", "pr": None}, "content": "skipped"})
             elif row.get("is_base") or not isinstance(row.get("ahead"), int) or row["ahead"] <= 0:
                 row["landing"] = None
                 row["content"] = "skipped"
@@ -1104,7 +1126,9 @@ def work_landed(landing: dict | None) -> bool:
     agent mid-turn. Every other proof is of commits the base did not have by
     tip (`pr`, `squash`, `commits`), so it carried work; an `ancestor` only
     with the merged PR that shipped its tip, or whose merge commit carried it
-    in (`ContentTier.judge` attaches either).
+    in (`ContentTier.judge` attaches either). "The base" is the remote's too:
+    a branch cut from an `origin/<base>` the local base is behind is the same
+    bare `ancestor` (the module's note, § A tip the REMOTE base holds).
     A branch merged into the base by hand, with no PR, therefore keeps its PR
     button — the harbor's CLEANUP still takes it.
     """
