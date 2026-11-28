@@ -7,18 +7,12 @@ finished turns ✅ done or ⚠️ needs you.
   <a href="docs/images/tldrack-infographic-v4.webp"><img src="docs/images/tldrack-infographic-v4.webp" width="832" alt="TLDRack: a LEAD and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also illustrates the planned rack-script API."></a>
 </p>
 
-<p align="center">
-  <a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="960" alt="A live TLDRack session with the selected LEAD and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a>
-</p>
-
-<details>
-<summary><b>Explore the rack · annotated screenshot</b></summary>
-
-<a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="960" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a>
-
-</details>
-
 <table>
+  <tr><th>TLDRack</th><th>TLDRack · annotated</th></tr>
+  <tr>
+    <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected LEAD and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
+    <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
+  </tr>
   <tr><th>THE LOOP</th><th>ROC · local model review</th></tr>
   <tr>
     <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="The loop: agent hooks report to the bridge, a local model reviews finished turns, and operator grades tune it locally."></a></td>
