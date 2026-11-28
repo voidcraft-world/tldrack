@@ -26,19 +26,6 @@ finished turns ✅ done or ⚠️ needs you.
 Edited screenshots show demo content and configured host controls; rack scripts are planned.
 [Image workflow](.claude/skills/readme-images/SKILL.md) · [ROC methods and caveats](docs/VERIFIER.md).
 
-<details>
-<summary><b>Laya review · desktop and Android</b></summary>
-
-<table>
-  <tr><th>Desktop</th><th>Android</th></tr>
-  <tr>
-    <td align="center"><a href="docs/img/laya-review-desktop.webp"><img src="docs/img/thumbs/laya-review-desktop.webp" width="410" alt="Laya review on the desktop: a session's prompt, closing message, local-model score and tap-only grade buttons."></a></td>
-    <td align="center"><a href="docs/img/laya-review-android.webp"><img src="docs/img/thumbs/laya-review-android.webp" width="124" alt="Laya review on Android: grade counts, a finished turn with its score, and tap-only grade buttons."></a></td>
-  </tr>
-</table>
-
-</details>
-
 ## Quickstart (macOS)
 
 You need git, tmux, ttyd, Node 22.18+, uv, and a logged-in Claude Code or Codex CLI.
