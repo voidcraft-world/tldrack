@@ -28,3 +28,14 @@ test('the office relay carries a read answer\'s mark like any other status glyph
     assert.equal(parse_status_emoji('✅📖'), '✅📖');
     assert.equal(parse_status_emoji('📖☑️'), undefined);
 });
+
+test('a lead whose run waits on a MERGE reads as asking, whatever its own session does', () => {
+    const waiting = { run: 'R7', open_decisions: 1, merge_waiting: 1 };
+    assert.equal(session_status_emoji({ state: 'free', lead: waiting }, 100), '🙋');
+    assert.equal(session_status_emoji({ state: 'busy', lead: waiting }, 100), '🙋');
+    assert.equal(session_status_emoji({ state: 'free', fresh: true, lead: waiting }, 100), '🙋');
+    assert.equal(session_status_emoji({ state: 'free', dim: true, lead: waiting }, 100), '💀', 'a dead row stays dead');
+    // The last such PR merged: the row goes back. An older bridge sends no count at all.
+    assert.equal(session_status_emoji({ state: 'busy', lead: { run: 'R7', open_decisions: 0, merge_waiting: 0 } }, 100), '🤔');
+    assert.equal(session_status_emoji({ state: 'free', lead: { run: 'R7', open_decisions: 2 } }, 100), '○');
+});

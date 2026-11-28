@@ -12,6 +12,7 @@ import {
     deferred_count,
     handle_lead_action,
     launch_lead,
+    lead_waits_on_operator,
     led_run,
     open_decisions,
     parse_decision_request,
@@ -20,6 +21,8 @@ import {
     post_decision,
     run_progress,
     with_decision_secret,
+    withdrawn_decisions,
+    withdrawn_note,
     type Decision,
     type LeadRun,
     type SecretResult,
@@ -88,6 +91,25 @@ describe('parse_lead_state', () => {
 
     test('a bad run is dropped alone', () => {
         assert.deepEqual(parse_lead_state({ runs: [run(), { id: 'broken' }] }), { runs: [run()] });
+    });
+
+    test('the merge policy and a run\'s withdrawn decisions ride along; an older bridge sends neither', () => {
+        const gone = { key: 'D-1', title: 'Blocked', steps: ['S2'], reason: 'PR 412 merged', by: 'lead lead-1', at: 5 };
+        const policy = { policy: 'auto-merge', set_by: 'the operator (http://127.0.0.1:7682)', set_at: 9 };
+        const state = parse_lead_state({ runs: [{ ...run(), withdrawn: [{ ...gone, run_id: 'R7' }] }], merge_policy: { ...policy, choices: [] } });
+        assert.deepEqual(state?.merge_policy, policy);
+        assert.deepEqual(withdrawn_decisions(state!.runs[0]), [gone]);
+        assert.equal(withdrawn_note(gone), 'withdrawn by lead lead-1: PR 412 merged');
+        assert.equal(withdrawn_note({ ...gone, by: null, reason: null }), 'withdrawn by its asker');
+        assert.deepEqual(withdrawn_decisions(run()), []);
+        assert.equal(parse_lead_state({ runs: [], merge_policy: { policy: 'yolo' } })?.merge_policy, undefined);
+    });
+
+    test('a lead waits on the operator while a PR of its run waits on a MERGE', () => {
+        assert.equal(lead_waits_on_operator({ run: 'R7', open_decisions: 1, merge_waiting: 1 }), true);
+        assert.equal(lead_waits_on_operator({ run: 'R7', open_decisions: 3, merge_waiting: 0 }), false);
+        assert.equal(lead_waits_on_operator({ run: 'R7', open_decisions: 3 }), false);
+        assert.equal(lead_waits_on_operator(undefined), false);
     });
 });
 

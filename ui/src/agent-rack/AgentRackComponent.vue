@@ -132,7 +132,15 @@ import type { RackSearchHit } from './chat-search.ts';
 import { create_rack_metric_recorder } from './rack-metrics.ts';
 import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
-import { led_run, open_decisions, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
+import {
+    led_run,
+    open_decisions,
+    withdrawn_decisions,
+    type Decision,
+    type DecisionRequest,
+    type LeadRun,
+    type WithdrawnDecision,
+} from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import {
     card_press,
@@ -1129,14 +1137,15 @@ function send_mission(request: MissionRequest): void {
 
 // ── LEAD decisions ──────────────────────────────────────────────────────
 //
-// The opened lead row's run, while a decision of it waits on the operator: the DECISIONS card,
-// teleported like the next-step card. No open decision, no card — never an empty box.
-const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() => {
+// The opened lead row's run, while a decision of it waits on the operator or one was taken back in the
+// last day: the DECISIONS card, teleported like the next-step card. Neither, no card — never an empty box.
+const lead_card = computed<{ run: LeadRun; decisions: Decision[]; withdrawn: WithdrawnDecision[] } | null>(() => {
     const data = payload.value;
     if (!data?.lead || !data.focused) return null;
     const run = led_run(data.lead, data.sessions.find((row) => row.session === data.focused)?.lead);
     const decisions = run ? open_decisions(run) : [];
-    return run && decisions.length > 0 ? { run, decisions } : null;
+    const withdrawn = run ? withdrawn_decisions(run) : [];
+    return run && decisions.length + withdrawn.length > 0 ? { run, decisions, withdrawn } : null;
 });
 function send_decision(request: DecisionRequest): void {
     send('lead_decision', undefined, JSON.stringify(request));
@@ -2561,6 +2570,7 @@ onUnmounted(() => {
                             :class="{ row__card: !lead_decisions_target }"
                             :run="lead_card.run"
                             :decisions="lead_card.decisions"
+                            :withdrawn="lead_card.withdrawn"
                             :frozen="frozen"
                             @decide="send_decision"
                         />

@@ -20,6 +20,7 @@ import {
     decision_secret_response_schema,
     lead_launch_request_schema,
     lead_launch_response_schema,
+    lead_merge_policy_schema,
     lead_models_schema,
     lead_run_schema,
     type Decision,
@@ -27,13 +28,14 @@ import {
     type LeadRun,
     type LeadState,
     type SessionLead,
+    type WithdrawnDecision,
 } from '@tldrack/schemas/lead.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
-export type { Decision, LeadModels, LeadRun, LeadState, SessionLead };
+export type { Decision, LeadModels, LeadRun, LeadState, SessionLead, WithdrawnDecision };
 
 export const LEAD_POLL_MS = 4000;
 /** The bridge answers 201 once tmux holds the lead's session; the agent boots after. */
@@ -50,12 +52,14 @@ export function parse_lead_state(body: unknown): LeadState | null {
     const runs = (body as { runs?: unknown } | null)?.runs;
     if (!Array.isArray(runs)) return null;
     const models = lead_models_schema.safeParse((body as { models?: unknown }).models);
+    const merge_policy = lead_merge_policy_schema.safeParse((body as { merge_policy?: unknown }).merge_policy);
     return {
         runs: runs.slice(0, 32).flatMap((run) => {
             const parsed = lead_run_schema.safeParse(run);
             return parsed.success ? [parsed.data] : [];
         }),
         ...(models.success ? { models: models.data } : {}),
+        ...(merge_policy.success ? { merge_policy: merge_policy.data } : {}),
     };
 }
 
@@ -96,6 +100,24 @@ export function led_run(state: LeadState | undefined | null, lead: SessionLead |
 /** The decisions waiting on the operator now: open, and not deferred. */
 export function open_decisions(run: LeadRun): Decision[] {
     return run.decisions.filter((decision) => decision.state === 'open' && !decision.deferred);
+}
+
+/** What the lead or the bridge took back in the last day (`inbox.py` § WITHDRAWN); `[]` on an older bridge. */
+export function withdrawn_decisions(run: LeadRun): WithdrawnDecision[] {
+    return run.withdrawn ?? [];
+}
+
+/** `withdrawn by lead vc-3: PR 412 merged`: one line, in the bridge's own words for who. */
+export function withdrawn_note(row: WithdrawnDecision): string {
+    return `withdrawn by ${row.by ?? 'its asker'}${row.reason ? `: ${row.reason}` : ''}`;
+}
+
+/**
+ * Is a lead's row asking the operator something the session's own state cannot say? True while a PR of its run
+ * waits on a MERGE. Owned by the bridge's `lead/merge_policy.py` — see the note there.
+ */
+export function lead_waits_on_operator(lead: SessionLead | undefined | null): boolean {
+    return (lead?.merge_waiting ?? 0) > 0;
 }
 
 export function deferred_count(run: LeadRun): number {

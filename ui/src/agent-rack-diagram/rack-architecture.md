@@ -207,7 +207,9 @@ flowchart TD
 
 A LEAD runs a planned feature through worker sessions and never does the work itself. The
 bridge watches the workers at zero tokens and wakes the lead once per event. Only the operator answers a
-decision, from the rack's DECISIONS card.
+decision, from the rack's DECISIONS card. Who merges a step's pull request is the operator's policy, set
+from the chip in a lead's pane: the operator (a MERGE item on the card), or the bridge once the lead has
+closed the step. The lead never merges.
 
 ```mermaid
 flowchart TD
@@ -230,6 +232,12 @@ flowchart TD
     store -->|"GET /lead/state poll"| card
     secret --> card
     card -->|"POST /inbox/answer · defer"| store
+    chip["Lead pane › MERGE chip<br/>get-approval · auto-merge"]
+    merge["bridge: gh pr merge<br/>the reviewed commit, never forced"]
+    secret --> chip
+    chip -->|"POST /lead/merge-policy"| store
+    watcher -->|"a PR waits on a merge: one item, one push"| card
+    store -->|"MERGE pressed, or auto-merge and the lead closed it"| merge --> group
 ```
 
 ## Session ledger

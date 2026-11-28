@@ -313,7 +313,11 @@ def test_persona_chips_load_from_the_bridge_catalog_once_the_terminal_opens():
         url="http://localhost:7681/?arg=attach:codex",
         reply={"session": "codex", "persona": None, "personas": CATALOG},
     )
-    assert result["uploads"] == [{"url": "http://localhost:7792/persona?session=codex", "body": None}]
+    assert result["uploads"] == [
+        {"url": "http://localhost:7792/persona?session=codex", "body": None},
+        {"url": "http://localhost:7792/lead/merge-policy?session=codex", "body": None},
+    ]
+    assert not [n for n in result["notices"] if "GET APPROVAL" in n or "AUTO-MERGE" in n], "not a lead: no MERGE chip"
     assert "⚡ SHIP" in result["notices"] and "⧉ SPRAWL" in result["notices"]
     assert "MODE" in result["notices"] and "▮▯" in result["notices"] and "▮▮" in result["notices"]
     assert result["checked"] == [] and result["pasted"] == []
@@ -326,13 +330,25 @@ def test_the_bridges_pick_is_the_one_checked_mode():
 
 def test_persona_chip_picks_for_this_session_and_never_types():
     result = run_paste(persona="SPRAWL", reply={"persona": None, "personas": CATALOG})
-    assert result["uploads"][1] == {"url": "http://localhost:7792/persona", "body": {"session": "codex", "persona": "sprawl"}}
+    assert result["uploads"][2] == {"url": "http://localhost:7792/persona", "body": {"session": "codex", "persona": "sprawl"}}
     assert result["pasted"] == []
 
 
 def test_pressing_the_active_persona_turns_it_off():
     result = run_paste(persona="SHIP", reply={"persona": "ship", "personas": CATALOG})
-    assert result["uploads"][1]["body"] == {"session": "codex", "persona": None}
+    assert result["uploads"][2]["body"] == {"session": "codex", "persona": None}
+
+
+def test_a_leads_pane_draws_the_merge_chip_and_a_press_flips_the_policy_with_the_secret():
+    # Who merges a LEAD step's PR: owned by tldrack/lead/merge_policy.py — see the note there.
+    reply = {"personas": CATALOG, "persona": None, "lead": True, "policy": "get-approval", "secret": "s" * 43}
+    drawn = run_paste(persona="", reply=reply)
+    assert "✋ GET APPROVAL" in drawn["notices"]
+    pressed = run_paste(persona="MERGE", reply=reply)
+    assert pressed["uploads"][2] == {"url": "http://localhost:7792/decision-secret", "body": None}
+    assert pressed["uploads"][3] == {"url": "http://localhost:7792/lead/merge-policy", "body": {"policy": "auto-merge"}}
+    assert pressed["pasted"] == [], "nothing is typed into the lead's pane"
+    assert "⇥ AUTO-MERGE" in run_paste(persona="", reply={**reply, "policy": "auto-merge"})["notices"]
 
 
 def test_no_session_in_the_url_draws_no_chips():
