@@ -135,6 +135,7 @@ import { create_rack_metric_recorder } from './rack-metrics.ts';
 import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
 import PlanCard from './PlanCard.vue';
+import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { led_run, open_decisions, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
@@ -1155,6 +1156,13 @@ const plan_view = computed<PlanCardView | null>(() => {
     const data = payload.value;
     const row = data?.focused ? data.sessions.find((session) => session.session === data.focused) : undefined;
     return row ? plan_card(followed_plan(data?.plans, data?.lead, row)) : null;
+});
+// The one row with no plan that still gets a line: a lead with no run yet, which is asking for a plan
+// right now (`PlanPick.vue`). Only while the bridge serves plans at all.
+const plan_pick = computed<boolean>(() => {
+    const data = payload.value;
+    const row = data?.focused ? data.sessions.find((session) => session.session === data.focused) : undefined;
+    return !!data?.plans && !!row?.lead && !row.lead.run && !plan_view.value;
 });
 function send_decision(request: DecisionRequest): void {
     send('lead_decision', undefined, JSON.stringify(request));
@@ -2614,6 +2622,9 @@ onUnmounted(() => {
                          readout, and the session list is not where the operator wants it. -->
                     <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
                         <PlanCard :card="plan_view" :origin="bridge_origin()" />
+                    </Teleport>
+                    <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
+                        <PlanPick />
                     </Teleport>
                     <!-- The OPENED row's card: in the canvas pane when one is
                          mounted (`next_step_target`), else right under the row. A `none`
