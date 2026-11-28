@@ -150,6 +150,7 @@ from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
 from tldrack.inbox import Inbox, InboxError
 from tldrack.lead.close import run_git
+from tldrack.lead.merge_policy import MergePolicy, gh_merge
 from tldrack.lead.models import LeadModels
 from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
@@ -2029,6 +2030,7 @@ def build_status_handler(
             gate=SubscriptionGate(profiles),
             run_root=rack_db.path.parent / "runs",
             models=LeadModels(),
+            merge_policy=MergePolicy(),
             bridge=LeadBridge(
                 rows=lambda: snapshot_payload().get("sessions") or [],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
@@ -2039,6 +2041,7 @@ def build_status_handler(
                     name, profile_id, prompt, lambda: lineage, "LEAD launch", model=model, subagent_model=subagent_model
                 ),
                 model_refusal=profiles.model_refusal,
+                merge_pr=gh_merge,
                 kill=lambda session: kill_session_now(session, "the LEAD's verified close"),
                 restamp=restamp_lineage,
                 worktree=lambda: capability("worktree"),
@@ -2110,6 +2113,7 @@ def build_status_handler(
             "/ledger/threads": "_handle_ledger_history",
             "/ledger/rack-search": "_handle_rack_search",
             "/lead/state": "_handle_lead_state",
+            "/lead/merge-policy": "_handle_merge_policy",
             "/inbox": "_handle_inbox",
             "/decision-secret": "_handle_decision_secret",
         }
@@ -2156,6 +2160,7 @@ def build_status_handler(
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
             **{f"/inbox/{verb}": "_handle_inbox_verb" for verb in ("answer", "defer", "dismiss")},
+            "/lead/merge-policy": "_handle_merge_policy_set",
         }
 
         def snapshot_payload(self) -> dict:
@@ -2216,6 +2221,7 @@ def build_status_handler(
                 "/rack-metrics",
                 "/decision-secret",
                 "/lead/state",
+                "/lead/merge-policy",
                 "/inbox",
                 "/topic-labels",
             ):
@@ -2226,7 +2232,8 @@ def build_status_handler(
         def send_header(self, keyword: str, value: str) -> None:
             # The core's preflight allows Content-Type only; an operator verb also carries the decision
             # secret (decision_secret.py), a non-safelisted header the browser preflights.
-            if keyword == "Access-Control-Allow-Headers" and urlsplit(self.path).path.startswith("/inbox/"):
+            path = urlsplit(self.path).path
+            if keyword == "Access-Control-Allow-Headers" and (path.startswith("/inbox/") or path == "/lead/merge-policy"):
                 value = f"{value}, {SECRET_HEADER}"
             super().send_header(keyword, value)
 
@@ -3719,6 +3726,35 @@ def build_status_handler(
         def _handle_lead_state(self) -> None:
             if not self._unavailable(lead_service, "LEAD store"):
                 self._send_json(200, lead_service.state_view())
+
+        def _handle_merge_policy(self) -> None:
+            """GET /lead/merge-policy[?session=] — who merges a LEAD step's PR (lead/merge_policy.py), and
+            whether `session` is a lead: the pane's chip is drawn only beside one."""
+            service = lead_service
+            if service is None:
+                self._unavailable(service, "LEAD store")
+                return
+            session = (parse_qs(urlparse(self.path).query).get("session") or [None])[0]
+            self._send_json(200, service.merge_policy_view(session))
+
+        def _handle_merge_policy_set(self) -> None:
+            """POST /lead/merge-policy {policy} — the operator's, with the decision secret from a browser page,
+            like an inbox answer: the stored policy is a standing authorization to merge."""
+            if not self._origin_allowed():
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:  # asked first: a caller without the secret learns nothing else
+                self._send_json(403, {"ok": False, "error": why})
+                return
+            service = lead_service
+            if service is None:
+                self._unavailable(service, "LEAD store")
+                return
+            payload = self._read_json_object(1024)
+            if payload is None:
+                return
+            via = browser_origin(self.headers, self._allows_origin)
+            self._send_json(*service.set_merge_policy(payload.get("policy"), via))
 
         def _handle_inbox(self) -> None:
             inbox = decision_inbox

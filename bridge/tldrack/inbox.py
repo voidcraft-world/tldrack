@@ -241,6 +241,18 @@ class Inbox:
             )
         return True
 
+    def reopen(self, key: str) -> bool:
+        """A WITHDRAWN row is open again: what it asked is a question once more (a PR that left the
+        merge list and came back at the same commit). Never an answered or dismissed row: those are the
+        operator's word."""
+        with self.db.write() as conn:
+            cur = conn.execute(
+                "UPDATE decisions SET state = 'open', answer = NULL, answered_at = NULL, answered_via = NULL "
+                "WHERE key = ? AND state = 'withdrawn'",
+                (key,),
+            )
+            return cur.rowcount == 1
+
     def withdrawn_rows(self, run_id: str | None = None, *, within: float = WITHDRAWN_SHOWN_SECONDS) -> list[dict]:
         """Rows withdrawn in the last `within` seconds, newest first: `{key, run_id, session, title, steps,
         blocking, reason, by, at}`."""
@@ -264,6 +276,20 @@ class Inbox:
                     "at": r["answered_at"],
                 }
                 for r in conn.execute(sql + " ORDER BY answered_at DESC", args)
+            ]
+
+    def rows_of(self, source: str, run_id: str, states: Iterable[str] = ("open",)) -> list[dict]:
+        """One source's rows of a run in the given states, oldest first: `{key, state, answer, title}`.
+        What a source reads to act on its own questions (lead/merge_policy.py)."""
+        wanted = list(states)
+        marks = ", ".join("?" for _ in wanted)
+        with self.db.read() as conn:
+            return [
+                {"key": r["key"], "state": r["state"], "answer": r["answer"], "title": r["title"]}
+                for r in conn.execute(
+                    f"SELECT * FROM decisions WHERE source = ? AND run_id = ? AND state IN ({marks}) ORDER BY opened_at",
+                    (source, run_id, *wanted),
+                )
             ]
 
     def source_of(self, key: str) -> dict | None:
@@ -408,16 +434,19 @@ class Inbox:
                 )
             ]
 
-    def parked_steps(self, run_id: str) -> set[str]:
-        """Steps an open (or deferred) BLOCKING decision holds. Computed, never stored."""
+    def parked_steps(self, run_id: str, ignoring: Iterable[str] = ()) -> set[str]:
+        """Steps an open (or deferred) BLOCKING decision holds. Computed, never stored. `ignoring` names
+        decisions that hold nothing any more (lead/service.py `_parked` owns which)."""
+        skip = set(ignoring)
         with self.db.read() as conn:
             return {
                 r[0]
                 for r in conn.execute(
-                    "SELECT s.step_id FROM decision_steps s JOIN decisions d ON d.key = s.decision_key "
+                    "SELECT s.step_id, d.key FROM decision_steps s JOIN decisions d ON d.key = s.decision_key "
                     "WHERE d.run_id = ? AND d.state = 'open' AND d.blocking = 1",
                     (run_id,),
                 )
+                if r[1] not in skip
             }
 
     def blocking_for_step(self, run_id: str, step_id: str) -> list[str]:

@@ -92,6 +92,7 @@ WAKING = frozenset(
         "failed",
         "never_started",
         "undelivered",
+        "merge_refused",
     }
 )
 
@@ -532,6 +533,18 @@ class LeadRuns:
             ]
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
+
+    def events_of(self, run_id: str, kinds: Iterable[str]) -> list[dict]:
+        """Every event of the given kinds, oldest first: what a once-only act checks before it acts again."""
+        wanted = list(kinds)
+        marks = ", ".join("?" for _ in wanted)
+        with self.db.read() as conn:
+            return [
+                _row(r)
+                for r in conn.execute(
+                    f"SELECT * FROM lead_events WHERE run_id = ? AND kind IN ({marks}) ORDER BY id", (run_id, *wanted)
+                )
+            ]
 
     def history(self, run_id: str, limit: int = 40) -> list[dict]:
         with self.db.read() as conn:

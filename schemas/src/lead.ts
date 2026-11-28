@@ -74,6 +74,30 @@ export const decision_schema = z.object({
 });
 export type Decision = z.infer<typeof decision_schema>;
 
+/**
+ * A decision its asker took back in the last day: the lead (`lead escalate --withdraw`), or the bridge for a merge
+ * item whose PR merged or moved. Not an answer. Owned by the bridge's `inbox.py` § WITHDRAWN.
+ */
+export const withdrawn_decision_schema = z.object({
+    key: z.string().min(1).max(80),
+    title: z.string().min(1).max(200),
+    steps: z.array(z.string()).max(64),
+    reason: z.string().max(400).nullable(),
+    /** Who withdrew it, in the bridge's words: `lead <session>` or `the bridge`. */
+    by: z.string().max(240).nullable(),
+    at: z.number().nullable(),
+});
+export type WithdrawnDecision = z.infer<typeof withdrawn_decision_schema>;
+
+/** Who merges a LEAD step's pull request. Owned by the bridge's `lead/merge_policy.py` — see the note there. */
+export const LEAD_MERGE_POLICIES = ['get-approval', 'auto-merge'] as const;
+export const lead_merge_policy_schema = z.object({
+    policy: z.enum(LEAD_MERGE_POLICIES),
+    set_by: z.string().max(240).nullable(),
+    set_at: z.number().nullable(),
+});
+export type LeadMergePolicy = z.infer<typeof lead_merge_policy_schema>;
+
 const lead_run_fields = z.object({
     id: z.string().min(1).max(40),
     title: z.string().max(200),
@@ -91,6 +115,8 @@ const lead_run_fields = z.object({
     worker_model: z.string().max(80).nullable().optional(),
     /** Open and deferred decisions of this run, newest first. */
     decisions: z.array(decision_schema).max(64),
+    /** Decisions taken back in the last day, newest first. Absent on an older bridge. */
+    withdrawn: z.array(withdrawn_decision_schema).max(256).optional(),
 });
 export const lead_run_schema = z.preprocess(renamed_lead_fields, lead_run_fields);
 export type LeadRun = z.infer<typeof lead_run_fields>;
@@ -121,6 +147,8 @@ export const lead_state_schema = z.object({
     runs: z.array(lead_run_schema).max(32),
     /** Absent on a bridge that keeps no pair. */
     models: lead_models_schema.optional(),
+    /** Absent on an older bridge, or one that keeps no policy: read as `get-approval`. */
+    merge_policy: lead_merge_policy_schema.optional(),
 });
 export type LeadState = z.infer<typeof lead_state_schema>;
 
@@ -167,6 +195,8 @@ export const decision_answer_response_schema = z.object({
 export const session_lead_schema = z.object({
     run: z.string().min(1).max(40).nullable(),
     open_decisions: z.number().int().min(0),
+    /** PRs of its run waiting on the operator's MERGE: above 0 the row reads as asking. Absent on an older bridge. */
+    merge_waiting: z.number().int().min(0).optional(),
 });
 export type SessionLead = z.infer<typeof session_lead_schema>;
 export const session_worker_schema = z.object({

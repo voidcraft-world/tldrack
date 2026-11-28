@@ -2,14 +2,16 @@ import {
     ANSWER_READ_EMOJI, ANSWER_TO_READ_EMOJI, DEAD_SESSION_EMOJI, FRESH_SESSION_EMOJI, STOP_FAILURE_EMOJI, WORK_DONE_EMOJI,
     answer_read_shown, answer_to_read_shown, display_state_emoji, fresh_session_shown, stop_failure_phase, stop_failure_shown, work_done_shown,
 } from '../../config/terminal-status-flags.ts';
+import { lead_waits_on_operator } from '../../agent-rack/lead-client.ts';
 import { SERVICE_SESSION_EMOJI, shows_service_mark } from './service-sessions.ts';
 import type { RackRow } from './multi-terminal-layout.ts';
 
-/** One precedence for the rack and 3D bots: dead, cut off, fresh, service, unread answer,
+/** One precedence for the rack and 3D bots: dead, cut off, a lead whose run waits on the operator's
+ *  MERGE (it reads as asking, whatever its own session is doing), fresh, service, unread answer,
  *  completed work, then ordinary state. The office relay resolves this before projecting
  *  away the verdict metadata, so a done turn is not mistaken for completed work. */
 export function session_status_emoji(
-    row: Partial<Pick<RackRow, 'session' | 'state' | 'dim' | 'stop_failure' | 'fresh' | 'exited' | 'work_done'>>,
+    row: Partial<Pick<RackRow, 'session' | 'state' | 'dim' | 'stop_failure' | 'fresh' | 'exited' | 'work_done' | 'lead'>>,
     now_s: number,
 ): string {
     const dead = row.dim === true;
@@ -17,6 +19,7 @@ export function session_status_emoji(
     if (row.stop_failure && stop_failure_shown(row.state, row.stop_failure, dead)) {
         return STOP_FAILURE_EMOJI[stop_failure_phase(row.stop_failure, now_s)];
     }
+    if (lead_waits_on_operator(row.lead)) return display_state_emoji('attention');
     if (fresh_session_shown(row.state, row.fresh, dead)) return FRESH_SESSION_EMOJI;
     if (row.exited || shows_service_mark(row.session, row.state)) return SERVICE_SESSION_EMOJI;
     if (answer_to_read_shown(row.state, row.work_done, dead)) return ANSWER_TO_READ_EMOJI;

@@ -96,11 +96,24 @@ def test_the_preflight_allows_the_secret_header_on_operator_verbs_only(server):
     status, headers = allowed("/inbox/answer")
     assert status == 204 and "X-VC-Decision-Secret" in headers and "Content-Type" in headers
     assert "X-VC-Decision-Secret" not in allowed("/spawn")[1]
+    assert "X-VC-Decision-Secret" in allowed("/lead/merge-policy")[1]
+
+
+def test_the_merge_policy_is_set_with_the_secret_from_a_browser_only(server):
+    # The stored policy is a standing authorization to merge (lead/merge_policy.py): the same gate as an answer.
+    port, _ = server
+    body = {"policy": "auto-merge"}
+    assert call(port, "POST", "/lead/merge-policy", body)[0] == 403, "curl from an agent's shell"
+    assert call(port, "POST", "/lead/merge-policy", body, BROWSER)[0] == 403, "no secret"
+    assert call(port, "POST", "/lead/merge-policy", body, {"X-VC-Decision-Secret": SECRET})[0] == 403, "no Origin"
+    status, answer = call(port, "POST", "/lead/merge-policy", body, {**BROWSER, "X-VC-Decision-Secret": SECRET})
+    assert status == 503 and "LEAD store" in answer["error"], "through the gate; this handler was built with no profiles"
 
 
 def test_no_agent_door_answers():
     assert not {"answer", "defer", "dismiss"} & set(LEAD_VERBS)
     assert not {"answer", "defer", "dismiss"} & set(lead_cli.commands)
+    assert not {name for name in (*LEAD_VERBS, *lead_cli.commands) if "merge" in name}, "no agent door merges or sets the policy"
 
 
 def test_refusal_helpers_are_pure():

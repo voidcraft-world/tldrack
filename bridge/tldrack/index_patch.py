@@ -609,6 +609,75 @@ INJECTED_SCRIPT = r"""
         persona_row.style.display = 'flex';
     }
 
+    /* MERGE, under the MODE rows of a LEAD's pane only: who merges its run's pull requests. One chip
+       that reads the policy and flips it on a press. The policy, its two values and why the flip carries
+       the decision secret: bridge/tldrack/lead/merge_policy.py. Any other pane draws nothing. */
+    var MERGE_HUES = { 'get-approval': '#7fa8e8', 'auto-merge': '#e0a650' };
+    var merge_chip = null;
+    var merge_policy = null;
+    var merge_busy = false;
+
+    function paint_merge_policy(view) {
+        if (!view || !view.lead || !persona_row) {
+            if (merge_chip) merge_chip.style.display = 'none';
+            return;
+        }
+        if (!merge_chip) {
+            merge_chip = document.createElement('button');
+            merge_chip.setAttribute('aria-label', 'MERGE mode');
+            merge_chip.style.cssText = 'font:inherit;background:transparent;border:0;border-top:1px solid #2b4446;margin-top:3px;padding:4px 6px 2px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px;width:100%;text-align:left;';
+            merge_chip.addEventListener('click', flip_merge_policy);
+            persona_row.appendChild(merge_chip);
+            persona_row.style.display = 'flex';
+        }
+        merge_policy = view.policy;
+        var auto = merge_policy === 'auto-merge';
+        merge_chip.style.display = 'flex';
+        merge_chip.style.color = MERGE_HUES[merge_policy] || PERSONA_DIM;
+        merge_chip.textContent = (auto ? '⇥ AUTO-MERGE' : '✋ GET APPROVAL');
+        merge_chip.title = (auto
+            ? 'The bridge merges a step once its lead reviewed and closed it (CI passing or none). '
+            : 'Only you merge: a PR that waits shows in the inbox with a MERGE button. ')
+            + 'Press to switch to ' + (auto ? 'get-approval' : 'auto-merge') + '. Applies to the next merge, mid-run too.';
+    }
+
+    function load_merge_policy() {
+        var session = arg_session();
+        if (!session || !persona_row) return;
+        fetch(attachment_url('/lead/merge-policy') + '?session=' + encodeURIComponent(session), {
+            signal: AbortSignal.timeout(10000)
+        }).then(function (response) {
+            if (!response.ok) return;  // an older bridge, or one with no LEAD store: no chip
+            return response.json().then(paint_merge_policy);
+        }).catch(function () { /* bridge down: the chip waits for the next focus */ });
+    }
+
+    function flip_merge_policy() {
+        if (merge_busy || !merge_policy) return;
+        merge_busy = true;
+        var next = merge_policy === 'auto-merge' ? 'get-approval' : 'auto-merge';
+        fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) }).then(function (response) {
+            return response.json().then(function (result) {
+                if (!response.ok || !result.secret) throw new Error(result.error || 'Merge policy not changed — reload the page');
+                return fetch(attachment_url('/lead/merge-policy'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': result.secret },
+                    body: JSON.stringify({ policy: next }),
+                    signal: AbortSignal.timeout(10000)
+                });
+            });
+        }).then(function (response) {
+            return response.json().then(function (result) {
+                if (!response.ok) throw new Error(result.error || 'Merge policy not changed');
+                paint_merge_policy({ lead: true, policy: result.policy });
+                image_result(result.policy === 'auto-merge'
+                    ? 'AUTO-MERGE: the bridge merges what this lead closes'
+                    : 'GET APPROVAL: only you merge, from the inbox');
+            });
+        }).catch(function (error) { image_result(error.message); })
+            .finally(function () { merge_busy = false; });
+    }
+
     function load_personas() {
         var session = arg_session();
         if (!session || !persona_row) return;
@@ -622,6 +691,7 @@ INJECTED_SCRIPT = r"""
                 paint_personas();
             });
         }).catch(function () { /* bridge down: the chips wait for the next focus */ });
+        load_merge_policy();
     }
 
     function install_personas() {

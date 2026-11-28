@@ -7,7 +7,9 @@ Two rules shape all of it:
   runs itself. So a wake never holds state, and a compacted lead loses nothing.
 - **Labelled data, never authority.** A worker reads its lead's words as its lead's, and every text
   says so: only the operator's own prompt in a session authorizes anything on the hard floor.
-  Evidence is never authorization.
+  Evidence is never authorization. A merge is on that floor for every agent; the one way a run's PR
+  merges without the operator's own hand is the bridge acting on the operator's stored policy: owned
+  by lead/merge_policy.py — see the note there.
 """
 
 from __future__ import annotations
@@ -131,6 +133,12 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"{step}'s worker never started (idle since it appeared)"
     if kind == "undelivered":
         return f"{step} never got your tell T-{d.get('queued')} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
+    if kind == "merged_by_bridge":
+        return f"{step} PR {d.get('number')} merged by the bridge ({d.get('authority')})"
+    if kind == "merge_refused":
+        return f"{step} PR {d.get('number')} did not merge ({d.get('reason')}): tell the worker to rebase, then close again"
+    if kind == "merge_policy":
+        return f"merge policy is now {d.get('policy')}"
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
@@ -199,6 +207,8 @@ def status_text(
     repo: str | None = None,
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
+    merges: str | None = None,
+    merge_waiting: Iterable[Mapping[str, Any]] = (),
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -222,7 +232,18 @@ def status_text(
         else ""
     )
     lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    if merges:
+        lines.append(merges)
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
+    waiting = list(merge_waiting)
+    if waiting:
+        lines += ["", "PRS WAITING ON A MERGE (the operator's, from the inbox; nothing for you to do)"]
+        lines += [
+            f"  {w['step_id']} PR {w['number']}"
+            + (f" · holds {', '.join(w['blocks'])}" if w["blocks"] else "")
+            + ("" if w["reviewed"] else " · not closed yet: review it and close")
+            for w in waiting
+        ]
     if questions:
         lines += ["", "WORKER QUESTIONS (yours to answer)"]
         lines += [

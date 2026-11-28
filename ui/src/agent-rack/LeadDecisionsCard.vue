@@ -3,7 +3,9 @@
  * The DECISIONS card: the opened lead's open decisions, one line each — the title, then
  * `BLOCKS S2` or `ASSUMING <what the lead is doing meanwhile>` — and the operator's answers: KEEP
  * (non-blocking only), one button per option or ANSWER in words, and DEFER. What each verb does to
- * the run: owned by `bridge/tldrack/lead/runs.py` — see the note there.
+ * the run: owned by `bridge/tldrack/lead/runs.py` — see the note there. A merge item is a decision like
+ * any other: its MERGE option is the press the bridge merges on (`bridge/tldrack/lead/merge_policy.py`).
+ * Under them, what the lead or the bridge took back in the last day, with who and why: read-only.
  *
  * It owns no transport. A press emits one `DecisionRequest`; the rack sends it through its payload
  * owner, which adds the decision secret (`lead-client.ts`). KEEP and an option ARM first (`KEEP?`):
@@ -24,9 +26,11 @@ import {
     type DecisionStance,
     type DeferPreset,
     type LeadRun,
+    type WithdrawnDecision,
+    withdrawn_note,
 } from './lead-client.ts';
 
-const props = defineProps<{ run: LeadRun; decisions: Decision[]; frozen: boolean }>();
+const props = defineProps<{ run: LeadRun; decisions: Decision[]; withdrawn?: WithdrawnDecision[]; frozen: boolean }>();
 const emit = defineEmits<{ (event: 'decide', request: DecisionRequest): void }>();
 
 /** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
@@ -210,6 +214,12 @@ function stance_title(line: CardLine): string {
                 >{{ preset.label }}</button>
             </div>
         </div>
+        <div v-for="row in withdrawn ?? []" :key="row.key" class="lead__item lead__item--gone">
+            <div class="lead__line">
+                <span class="lead__title" :title="row.title">{{ row.title }}</span>
+                <span class="lead__stance" :title="row.steps.length > 0 ? `Its steps are free again: ${row.steps.join(', ')}` : 'Nothing is parked by it'">{{ withdrawn_note(row) }}</span>
+            </div>
+        </div>
     </section>
 </template>
 
@@ -242,6 +252,11 @@ function stance_title(line: CardLine): string {
     gap: 4px;
     min-width: 0;
 }
+/* Taken back, not waiting: read-only, and quieter than what still asks. */
+.lead__item--gone {
+    opacity: 0.6;
+}
+
 .lead__item + .lead__item {
     padding-top: 6px;
     border-top: 1px solid rgba(244, 247, 255, 0.08);

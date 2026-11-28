@@ -258,6 +258,8 @@ export interface RackRow {
     next_step?: NextStep;
     /** Carried from {@link RackSession.stop_failure}. */
     stop_failure?: StopFailure;
+    /** Carried from {@link RackSession.lead}: a lead whose run waits on a MERGE reads as asking. */
+    lead?: SessionLead;
     /** Carried from {@link RackSession.fresh}. */
     fresh?: true;
     /** Carried from {@link RackSession.starred}. */
@@ -613,6 +615,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.work_done ? { work_done: entry.work_done } : {}),
                     ...(entry.live && entry.next_step ? { next_step: entry.next_step } : {}),
                     ...(entry.stop_failure ? { stop_failure: entry.stop_failure } : {}),
+                    ...(entry.lead ? { lead: entry.lead } : {}),
                     ...(entry.fresh ? { fresh: true as const } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.live && entry.exited ? { exited: entry.exited } : {}),
