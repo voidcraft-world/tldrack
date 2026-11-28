@@ -19,6 +19,7 @@ tldrack profiles [--install-hooks ID]      # the launch profiles, and each one's
 tldrack notify [--init] [--test]           # phone push: state, make a topic, send a test
 tldrack permissions | next-step [--mode off|shadow|live] | decisions import|status
 tldrack mission … | lead … | ledger ingest|status|export|search|audience
+tldrack plan guide|new|check|draw|status|next|brief|claim|done|drop|reopen|sync|import   # a plan file; works with no bridge
 tldrack laya install|status|--help        # every word after `laya` goes to the checkout's plugins/laya/cli.py
 ```
 
@@ -261,6 +262,21 @@ Nine things that must not be simplified:
 - **A run leads one repository** (`lead start --repo <key or path>`; default the lead's working directory, else the worktree plugin's first): stored on the run (`rack_db.py` V4), sent as `repo` on every worktree-plugin call, and workers branch from that repository's origin branch chosen with `--base` (default `main`), which also targets the group's PRs. Owned by `lead/service.py` `_resolve_repo`.
 
 Tests: `tests/test_lead_*.py`, `tests/test_inbox*.py`, `tests/test_hook_lead.py`, `tests/test_pane_typist.py` (fakes in `tests/lead_fakes.py`).
+
+## Plans
+
+A plan is one self-contained `.html` file: a JSON block that IS the plan, and a renderer stamped into the file that draws the page from it. The format, its rules and why the file owns its state: `tldrack/plan_doc.py`. As an author reads it: `tldrack plan guide` (`plan_guide.py`).
+
+- **`tldrack plan …` (`plan_cli.py`) is a plan's only writer, and works with no bridge running.** Which copy a path means (the main checkout's, also from a linked worktree), the `flock` every change takes (lock files under `<state>/plan-locks/`, never beside the plan) and the atomic write: `plan_file.py`.
+- **The bridge never opens a plan file.** After every write the CLI pushes the plan and its page: `POST /plan {path, plan, page}`, checked again on arrival. `plans.py` keeps that mirror in `<state>/plans/`, and who follows each plan by lineage id. A bridge that is down is a line on stderr, never a failed tick.
+- `GET /plans` serves every mirrored plan with `view` (each step's wave and status, and the counts), so no page redoes the arithmetic. `POST /plan/mine` answers the plan the calling session follows; `POST /plan/led` whether a step of the caller's LEAD run delivers a plan step.
+- **`GET /plan/page?plan=<key>` serves the pushed page confined**: `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; …` on the response (`plans.py` `PAGE_POLICY`), so it has an opaque origin and no network in a frame or a new tab. It is a document an agent wrote; never loosen that policy to make a page work.
+- **The renderer** is `plan_page/renderer.css` and `renderer.js`, copied into each plan between marker comments; `tldrack plan draw` restamps it. It builds nodes and never sets HTML. Its wave and status arithmetic is `plan_doc.py`'s, pinned by `tests/test_plan_page.py`, which runs the page's script under node.
+- **A LEAD run and its plan** (`lead/plan_link.py`): tied by the run's `plan_path` (the plan there, or the one imported from it); a run step to a plan step by `plan_step` (`lead step add --plan-step`, `rack_db.py` V6), else the id its title opens with. The lead's CLI reconciles after `status`, `spawn`, `close` and `abandon`: one idempotent pass, so a missed tick heals on the next status. `/lead/state` serves `plan_key` and `plan_step`.
+- `plan_import.py` reads an existing Markdown step plan once (`tldrack plan import`).
+- Both validators, `plan_doc.validate` and `schemas/src/plan.ts`, read `schemas/tests/fixtures/plan-vectors.json`. The checker refuses an unknown key; the browser's schema drops it, so an older page still draws a newer plan.
+
+Tests: `tests/test_plan_doc.py`, `test_plan_page.py`, `test_plan_import.py`, `test_plan_cli.py` (the lock under 24 writers), `test_plans.py` (the routes over real HTTP), `test_lead_plan.py`.
 
 ## Agent ops and the session ledger
 

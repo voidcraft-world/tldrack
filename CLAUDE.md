@@ -84,6 +84,11 @@ A session here starts with no memory. What follows is everything durable it need
   outright, with every route path: a frozen copy of the rack UI still reads them.
 - Installed agent hooks post to `/hook`; live rack state streams on `/events`; a plugin mounts at
   `/plugin/<name>/…`.
+- **A plan is one HTML file** whose data is a JSON block (`tldrack plan guide` has the format,
+  `.claude/skills/plan/SKILL.md` the method). `tldrack plan` is its only writer: every change locks the
+  file, writes the MAIN checkout's copy also from a worktree, and pushes the result to the bridge, which
+  never opens the file itself. The rack draws the plan the opened row follows as the PLAN card. A LEAD
+  run ticks its plan through its verified closes, never a worker's hand. Owner: `bridge/tldrack/plan_doc.py`.
 - **On-disk data** defaults to `~/.config/tldrack`, `~/.local/state/tldrack` and
   `~/.local/share/tldrack`. A machine with older directories maps them in one `paths.json`; nothing is
   migrated.
