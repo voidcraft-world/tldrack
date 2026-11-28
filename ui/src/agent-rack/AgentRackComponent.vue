@@ -20,7 +20,7 @@
  * Row content comes from the shared pure module (`build_rack_rows`), so the
  * ordering, overflow and dead-session rules are one set, under unit tests.
  */
-import { defineAsyncComponent, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { defineAsyncComponent, computed, nextTick, useId, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import {
     build_rack_rows,
@@ -111,7 +111,7 @@ const payload = ref<RackPayload | null>(null);
 import { mdiCheck, mdiClose, mdiCog, mdiOfficeBuildingOutline, mdiPause, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
-import TaskGroupDisclosure from './TaskGroupDisclosure.vue';
+import TaskGroupBar from './TaskGroupBar.vue';
 import FamilyFoldLine from './FamilyFoldLine.vue';
 import MissionBar from './MissionBar.vue';
 import { mission_row_title, type MissionRequest } from './missions-client.ts';
@@ -165,7 +165,11 @@ const DIRECTORY_FOLDS_KEY = 'tldrack:rack-directory-folds';
 function read_sidebar_choice(key: string): string | null {
     try { return localStorage.getItem(key); } catch { return null; }
 }
-const density = ref(read_sidebar_choice(DENSITY_KEY) === 'comfortable' ? 'comfortable' : 'compact');
+function read_density(): 'compact' | 'comfortable' | 'dense' {
+    const saved = read_sidebar_choice(DENSITY_KEY);
+    return saved === 'comfortable' || saved === 'compact' ? saved : 'dense';
+}
+const density = ref(read_density());
 /** SESSION STATS, in the ⚙ tray: the counts of what the list already shows (sessions in the head,
  *  working and completed under it, the number on each band and directory). Off by default: on a
  *  rack of a handful every one of them restates rows that are in plain sight, and each is a number
@@ -325,7 +329,7 @@ function toggle_complete(): void {
     }
 }
 function on_storage(event: StorageEvent): void {
-    if (event.key === DENSITY_KEY || event.key === null) density.value = read_sidebar_choice(DENSITY_KEY) === 'comfortable' ? 'comfortable' : 'compact';
+    if (event.key === DENSITY_KEY || event.key === null) density.value = read_density();
     if (event.key === SERVICES_OPEN_KEY || event.key === null) services_open.value = read_sidebar_choice(SERVICES_OPEN_KEY) !== '0';
     if (event.key === DIRECTORY_FOLDS_KEY || event.key === null) directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
     if (event.key === COMPLETE_OPEN_KEY) complete_open.value = read_complete_open();
@@ -1557,6 +1561,19 @@ const shown_rows = computed<RackRow[]>(() => {
             .filter((row) => complete_open.value || !row.complete || row.kind === 'cohort');
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
+const pr_panel_prefix = useId();
+const row_groups = computed(() => {
+    const groups = payload.value?.task_groups;
+    const parents = new Map<string, { groups: ReturnType<typeof groups_for_parent>; blocked: number }>();
+    if (groups?.length) {
+        for (const row of shown_rows.value) {
+            if (!row.node_id) continue;
+            const own = groups_for_parent(groups, row.node_id);
+            if (own.length) parents.set(row.node_id, { groups: own, blocked: own.reduce((sum, group) => sum + group.blockers, 0) });
+        }
+    }
+    return parents;
+});
 // A suggested next step that reached the screen is reported `shown`, once per hash (§ suggested next step).
 watch(shown_rows, report_shown, { immediate: true });
 // The box's text goes to the host on every keystroke; the host debounces (`chat-search.ts`). A host
@@ -1835,7 +1852,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <div :class="['rack fui-panel', { 'rack--compact': density === 'compact' }]">
+    <div :class="['rack fui-panel', { 'rack--compact': density !== 'comfortable', 'rack--dense': density === 'dense' }]">
         <div class="rack__body">
         <header class="rack__head">
             <span class="fui-techtext rack__title">TLDRack <span v-if="session_stats === 'on'" class="rack__session-count">{{ session_count }} {{ session_count === 1 ? 'session' : 'sessions' }}</span></span>
@@ -1926,7 +1943,7 @@ onUnmounted(() => {
             <div class="rack__render">
                 <label class="fui-techtext rack__render-label" for="rack-density">SESSION DENSITY</label>
                 <select id="rack-density" v-model="density" class="rack__render-select">
-                    <option value="compact">Compact</option><option value="comfortable">Comfortable</option>
+                    <option value="comfortable">Comfortable</option><option value="compact">Compact</option><option value="dense">Extra compact</option>
                 </select>
                 <!-- One unit, so a narrow tray wraps the label WITH its control, never away from it. -->
                 <span class="rack__render-pair">
@@ -2339,7 +2356,7 @@ onUnmounted(() => {
                              child's mark would widen it for every row and move the lead's mark
                              with it. This spacer clears that step plus `--rack-depth-name-step`,
                              so a name keeps its family indent past its own mark. -->
-                        <span v-if="row.depth" class="row__indent" aria-hidden="true" />
+                        <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
                         <!-- The fold: one glyph button; its count lives in the folded line (`FamilyFoldLine.vue`).
                              ← folds and → opens while it has focus, as in a tree. -->
                         <button v-if="row.node_id && row.child_count" type="button"
@@ -2394,6 +2411,7 @@ onUnmounted(() => {
                                 @click.stop="on_name_click(row, $event)"
                             >{{ row.auto_name || row.session }}</button>
                             <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                            <span v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked" class="fui-tag fui-tag--warn">{{ row_groups.get(row.node_id)!.blocked }} blocked</span>
                             <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
                             </span>
@@ -2421,7 +2439,7 @@ onUnmounted(() => {
                             </span>
                         </template>
 
-                        <span v-if="row.actions.length && editing !== row.session" class="row__actions">
+                        <span v-if="(row.actions.length || (row.node_id && row_groups.has(row.node_id))) && editing !== row.session" class="row__actions">
                             <button
                                 v-if="shows_star(row)"
                                 type="button"
@@ -2448,6 +2466,17 @@ onUnmounted(() => {
                                 :title="worktree_buttons.get(row.session)!.title"
                                 @click.stop="on_worktree_click(row.session)"
                             >{{ worktree_buttons.get(row.session)!.label }}</button>
+                            <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                <button type="button" class="row__btn" :popovertarget="pr_panel_prefix + row.node_id"
+                                    aria-label="Worker pull requests" title="Worker pull requests" @click.stop>PRs</button>
+                                <div :id="pr_panel_prefix + row.node_id" popover="auto" role="region"
+                                    aria-label="Worker pull requests" class="worker-prs" @click.stop @contextmenu.stop>
+                                    <strong>Worker pull requests</strong>
+                                    <TaskGroupBar v-for="group in row_groups.get(row.node_id)!.groups" :key="group.id"
+                                        :group="group" :disabled="frozen" expanded
+                                        @control="(id, action) => send('group_control', id, action)" />
+                                </div>
+                            </template>
                             <template v-for="action in visible_actions(row)" :key="action">
                                 <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
                                      Not a `RackActionId` for the PR button's reason above. -->
@@ -2628,9 +2657,6 @@ onUnmounted(() => {
                 <span v-else class="row__text">{{ row.kind === 'cohort' ? band_label(row) : row.text }}</span>
                 <FamilyFoldLine v-if="row.kind === 'session' && row.node_id && fold_readouts.has(row.node_id)"
                     class="row__line2" :readout="fold_readouts.get(row.node_id)!" />
-                <TaskGroupDisclosure v-else-if="row.node_id" class="row__group"
-                    :groups="groups_for_parent(payload.task_groups, row.node_id)" :disabled="frozen"
-                    @control="(id, action) => send('group_control', id, action)" />
             </li>
         </ul>
 
@@ -3055,7 +3081,7 @@ onUnmounted(() => {
     grid-template-columns: auto minmax(0, 1fr) auto;
     /* What "wide enough for the MODEL readout" is measured against. */
     container: rack-list / inline-size;
-    /* A LEAD can grow when its worker details open inside a scrolling list. */
+    /* Attention messages and folded family summaries may need a second line. */
     grid-auto-rows: max-content;
     align-content: start;
     column-gap: 9px;
@@ -3324,7 +3350,7 @@ onUnmounted(() => {
 .rack--compact .rack__body { gap: 8px; }
 .rack--compact .rack__attention { padding-top: 2px; padding-bottom: 4px; }
 @media (pointer: coarse) { .rack--compact .row--session { min-height: 44px; } }
-.row__indent { flex: 0 0 auto; width: var(--rack-depth-indent); }
+.row__indent { flex: 0 0 auto; width: var(--rack-depth-indent); text-align: right; color: var(--family-color); }
 /* After the name: muted and smaller, so the name is what the eye lands on. */
 .row--session .row__text { flex-basis: 100%; order: 3; font-size: 12px; color: var(--rack-muted); }
 .row--service .row__text { flex: 0 1 auto; order: 0; white-space: normal; overflow-wrap: anywhere; }
@@ -3436,7 +3462,6 @@ onUnmounted(() => {
 .row__rename--bad { border-color: #f8c146; }
 
 /* The second line: under the NAME, out to the row's end. */
-.row__group { grid-column: 2 / -1; white-space: normal; }
 .row__line2 {
     grid-column: 2 / -1;
     min-width: 0;
@@ -3586,12 +3611,23 @@ span.mark__open-work { cursor: default; }
     display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 5px;
     border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent); border-radius: 5px;
     background: var(--rack-raised); box-shadow: 0 2px 8px #0005; opacity: 0; pointer-events: none; }
-.row:hover .row__actions, .row:focus-within .row__actions, .row__actions:has(.row__btn--armed) { opacity: 1; pointer-events: auto; }
+.row:hover .row__actions, .row:focus-within .row__actions, .row__actions:has(.row__btn--armed, :popover-open) { opacity: 1; pointer-events: auto; }
 .row__star-mark { display: inline-flex; flex: 0 0 auto; color: var(--rack-star); }
 .row__star-mark svg { width: 12px; height: 12px; fill: currentColor; }
 @media (hover: none) {
     .row__actions { position: static; transform: none; flex: 0 0 100%; justify-content: flex-end;
         opacity: 1; pointer-events: auto; background: transparent; border: 0; box-shadow: none; padding: 2px 0; }
+}
+
+.worker-prs {
+    box-sizing: border-box; width: min(22rem, calc(100vw - 16px)); max-height: min(50dvh, 26rem);
+    padding: 12px; overflow: auto; white-space: normal; overflow-wrap: anywhere;
+    background: var(--rack-raised); color: var(--rack-text); border: 1px solid var(--rack-muted);
+    border-radius: 6px; box-shadow: 0 4px 18px #0006;
+}
+@supports (position-area: bottom) {
+    .worker-prs { inset: auto; margin: 4px 0; position-area: bottom span-right;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
 }
 
 /* PR / CLEAN sit in the same row strip as ✕ but act on the BRANCH (push it,
@@ -3680,6 +3716,13 @@ span.mark__open-work { cursor: default; }
 .row__who { color: var(--rack-muted); }
 .rack :is(button, input):focus-visible { outline: 2px solid var(--color-accent-green, #93ffd4); outline-offset: 2px; }
 @media (pointer: coarse) { .rack__create-toggle, .rack__profile-setting button { min-height: 44px; } }
+@media (hover: hover) and (pointer: fine) {
+    .rack--dense .row--session { min-height: 26px; padding-block: 1px; row-gap: 2px; }
+    .rack--dense .row--cohort { margin-top: 2px; padding-block: 2px; }
+    .rack--dense .row__directory-toggle { padding-block: 1px; }
+    .rack--dense .row__family-toggle { min-height: 24px; }
+    .rack--dense .row--session:not(.row--service, .row--focused) .row__main > .row__text { display: none; }
+}
 </style>
 
 <style scoped>
@@ -3690,7 +3733,6 @@ span.mark__open-work { cursor: default; }
     border-left-color: color-mix(in srgb, var(--family-color) 56%, transparent);
 }
 .row--family { border-top: 1px solid color-mix(in srgb, var(--family-color) 22%, transparent); }
-.row--session:has(.row__group) { row-gap: 0; }
 .row__family-toggle { flex-shrink: 0; cursor: pointer; min-width: 28px; min-height: 28px; padding: 0 4px; gap: 2px; }
 .row__family-toggle .fui-key { margin-left: 0; }
 .row__family-toggle--folded { color: var(--color-accent-green, #93ffd4); }
