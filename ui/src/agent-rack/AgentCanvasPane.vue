@@ -26,6 +26,7 @@ import { TRAINING_PAGE } from '../config/pages.ts';
 import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
+    PLAN_SLOT_ID,
     canvas_layout_label,
     parse_canvas_hello,
     type CanvasHello,
@@ -265,9 +266,10 @@ function nudge(delta: number): void {
                 </CanvasDetailsRow>
             </CanvasResizableSection>
             <!-- The opened row's cards land here (the rack teleports them in): a lead's open decisions,
-                 then the suggested next step. Empty, a slot takes no height. The cards are the rack's,
+                 the plan it follows, then the suggested next step. Empty, a slot takes no height. The cards are the rack's,
                  not the plugin page's, and the agent's own canvas doc below is untouched. -->
             <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
+            <div :id="PLAN_SLOT_ID" class="canvas__next" />
             <div :id="NEXT_STEP_SLOT_ID" class="canvas__next" />
             <CanvasResizableSection v-show="document_visible" section="document" label="Canvas content"
                 default_height="clamp(240px, 70cqw, 480px)" @dragging="section_dragging">

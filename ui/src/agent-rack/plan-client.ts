@@ -1,0 +1,269 @@
+/**
+ * The rack's side of a tldrack plan: the mirror it polls, which plan an opened row follows, and
+ * the PLAN card's model.
+ *
+ * What a plan is, its rules and why its file owns its state: owned by
+ * `bridge/tldrack/plan_doc.py` — see the note there. The bridge half is `bridge/tldrack/plans.py`
+ * (the mirror) and `lead/plan_link.py` (a LEAD run and its plan); the wire is `schemas/src/plan.ts`.
+ *
+ * NOTHING HERE DOES THE PLAN'S ARITHMETIC. A step's wave and its status arrive worked out (`view`
+ * on each plan), and which plan step a run step delivers arrives on the run step (`plan_step`). This
+ * file only joins what the bridge said, so the card cannot disagree with the plan's own page.
+ *
+ * A poll, not a snapshot key, like `lead-client.ts`: `GET /plans` on an older bridge answers 404,
+ * which grows no card.
+ *
+ * Free of the DOM: it runs under bare `node --test`.
+ */
+import type { LeadRun, LeadState, LeadStep, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
+import { synced_plan_schema, type PlansState, type PlanStepStatus, type SyncedPlan } from '@tldrack/schemas/plan.ts';
+import { run_progress } from './lead-client.ts';
+import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
+
+export type { PlansState, PlanStepStatus, SyncedPlan };
+
+export const PLANS_POLL_MS = 4000;
+/** The hues a plan's models cycle through, in the order the plan lists its models (the page's `--m0`…). */
+export const PLAN_HUES = 8;
+/** How many steps the card's NOW list names before it says how many more. */
+const NOW_SHOWN = 8;
+
+// ── state ───────────────────────────────────────────────────────────────────
+
+/** `/plans`'s body, or null when it is not one. A plan this page cannot read is dropped alone. */
+export function parse_plans_state(body: unknown): PlansState | null {
+    const plans = (body as { plans?: unknown } | null)?.plans;
+    if (!Array.isArray(plans)) return null;
+    return {
+        plans: plans.slice(0, 64).flatMap((plan) => {
+            const parsed = synced_plan_schema.safeParse(plan);
+            return parsed.success ? [parsed.data] : [];
+        }),
+    };
+}
+
+export function plans_signature(state: PlansState | null): string {
+    return state ? JSON.stringify(state) : '';
+}
+
+export function fetch_plans_state(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<PlansState | null> {
+    return fetch_plugin_state(base_url, '/plans', parse_plans_state, fetch_impl);
+}
+
+export interface PlansPollerDeps extends PollerIoDeps {
+    base_url: BaseUrl;
+    on_change: () => void;
+    wanted: () => boolean;
+    poll_interval_ms?: number;
+}
+
+export type PlansPoller = PluginPoller<PlansState>;
+
+export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
+    return create_plugin_poller({
+        ...deps,
+        fetch: (do_fetch) => fetch_plans_state(deps.base_url, do_fetch),
+        signature: plans_signature,
+        poll_interval_ms: deps.poll_interval_ms ?? PLANS_POLL_MS,
+    });
+}
+
+/**
+ * The plan's own page on the bridge (`GET /plan/page`), which serves it confined. `synced_at` rides
+ * along so a frame showing an older push reloads when the plan moves; `step` opens at that step.
+ */
+export function plan_page_url(origin: string, plan: Pick<SyncedPlan, 'key' | 'synced_at'>, step?: string): string {
+    const url = new URL('/plan/page', origin);
+    url.search = new URLSearchParams({ plan: plan.key, at: String(Math.floor(plan.synced_at)) }).toString();
+    if (step) url.hash = `step-${step.replace(/[^A-Za-z0-9]+/g, '-')}`;
+    return url.href;
+}
+
+// ── which plan a row follows ────────────────────────────────────────────────
+
+/** What the card needs of an opened row. */
+export interface PlanRow {
+    lineage?: { id: string } | null;
+    lead?: SessionLead | null;
+    worker?: SessionWorker | null;
+}
+
+export interface FollowedPlan {
+    /** The run the row leads or works in. Null for a session following a plan on its own. */
+    run: LeadRun | null;
+    /** The run step a worker row works. */
+    own_step: string | null;
+    /** The tldrack plan, or null when the run's document is not one. */
+    plan: SyncedPlan | null;
+}
+
+/**
+ * What an opened row follows: a LEAD and its workers follow their run's plan (`run.plan_key`); any
+ * other session the plan it last pushed (its lineage id in `followers`). Null when neither.
+ */
+export function followed_plan(plans: PlansState | null | undefined, lead: LeadState | null | undefined, row: PlanRow): FollowedPlan | null {
+    const run_id = row.lead?.run ?? row.worker?.run ?? null;
+    const run = run_id ? (lead?.runs.find((candidate) => candidate.id === run_id) ?? null) : null;
+    if (run) {
+        const plan = run.plan_key ? (plans?.plans.find((candidate) => candidate.key === run.plan_key) ?? null) : null;
+        return { run, own_step: row.worker?.step ?? null, plan };
+    }
+    const lineage = row.lineage?.id;
+    const plan = lineage ? (plans?.plans.find((candidate) => candidate.followers.includes(lineage)) ?? null) : null;
+    return plan ? { run: null, own_step: null, plan } : null;
+}
+
+// ── the card ────────────────────────────────────────────────────────────────
+
+/** A run step as the card shows it: who is on it and what the PR says. */
+export interface CardRunStep {
+    step_id: string;
+    title: string;
+    state: LeadStep['state'];
+    parked: boolean;
+    worker_session: string | null;
+    pr_url: string | null;
+    ci: LeadStep['ci'];
+    /** The opened row is this step's worker. */
+    own: boolean;
+}
+
+export interface CardStep {
+    id: string;
+    title: string;
+    model: string;
+    /** Index into the plan's model hues, `0` to `PLAN_HUES - 1`. */
+    hue: number;
+    wave: number;
+    status: PlanStepStatus;
+    gate: boolean;
+    /** Who holds it, or its proof: one short line for the tooltip and the NOW list. */
+    note: string;
+    run: CardRunStep | null;
+}
+
+export interface CardPhase {
+    id: string;
+    title: string;
+    /** The phase's steps, one list per wave, `waves` long: a wave the phase has no step in is empty. */
+    waves: CardStep[][];
+}
+
+export interface PlanCardModel {
+    kind: 'plan';
+    plan: SyncedPlan;
+    title: string;
+    done: number;
+    owed: number;
+    /** Every step in file order: the bar's segments. */
+    steps: CardStep[];
+    waves: number;
+    phases: CardPhase[];
+    /** What is moving: every step being worked, then what is ready. */
+    now: CardStep[];
+    /** Steps `now` left out. */
+    more: number;
+    run: { id: string; title: string; closed: number; total: number } | null;
+}
+
+/** A LEAD whose document is not a tldrack plan: the run's own steps, and how to get the chart. */
+export interface RunCardModel {
+    kind: 'run';
+    run: { id: string; title: string; closed: number; total: number; plan_path: string | null };
+    steps: CardRunStep[];
+}
+
+export type PlanCard = PlanCardModel | RunCardModel;
+
+function card_run_step(step: LeadStep, own_step: string | null): CardRunStep {
+    return {
+        step_id: step.step_id,
+        title: step.title,
+        state: step.state,
+        parked: step.parked,
+        worker_session: step.worker_session,
+        pr_url: step.pr_url,
+        ci: step.ci,
+        own: step.step_id === own_step,
+    };
+}
+
+/** The opened row's card, or null for a row that follows nothing. */
+export function plan_card(followed: FollowedPlan | null): PlanCard | null {
+    if (!followed) return null;
+    const { run, own_step, plan } = followed;
+    const progress = run ? run_progress(run) : null;
+    if (!plan) {
+        if (!run || !progress) return null;
+        return {
+            kind: 'run',
+            run: { id: run.id, title: run.title, closed: progress.closed, total: progress.total, plan_path: run.plan_path },
+            steps: run.steps.map((step) => card_run_step(step, own_step)),
+        };
+    }
+    const hue_of = new Map(plan.plan.models.map((model, index) => [model.id, index % PLAN_HUES]));
+    const label_of = new Map(plan.plan.models.map((model) => [model.id, model.label || model.id]));
+    // The run step that delivers each plan step; a finished one loses to one still in flight.
+    const run_of = new Map<string, LeadStep>();
+    for (const step of run?.steps ?? []) {
+        if (!step.plan_step) continue;
+        const held = run_of.get(step.plan_step);
+        if (!held || held.state === 'closed' || held.state === 'abandoned') run_of.set(step.plan_step, step);
+    }
+    const steps: CardStep[] = plan.plan.steps.map((step) => {
+        const delivered = run_of.get(step.id);
+        const note = step.state === 'done' ? [step.done?.at, step.done?.note].filter(Boolean).join(' · ') : (step.claim?.by ?? '');
+        return {
+            id: step.id,
+            title: step.title,
+            model: label_of.get(step.model) ?? step.model,
+            hue: hue_of.get(step.model) ?? 0,
+            wave: plan.view.wave[step.id] ?? 1,
+            status: plan.view.status[step.id] ?? 'waiting',
+            gate: step.gate === 'operator',
+            note,
+            run: delivered ? card_run_step(delivered, own_step) : null,
+        };
+    });
+    const waves = Math.max(1, ...steps.map((step) => step.wave));
+    const by_id = new Map(steps.map((step) => [step.id, step]));
+    const phases: CardPhase[] = plan.plan.phases.flatMap((phase) => {
+        const mine = plan.plan.steps.filter((step) => step.phase === phase.id).map((step) => by_id.get(step.id)!);
+        if (mine.length === 0) return [];
+        return [{ id: phase.id, title: phase.title, waves: Array.from({ length: waves }, (_, index) => mine.filter((step) => step.wave === index + 1)) }];
+    });
+    // What is moving, the opened worker's own step first; then what could start.
+    const moving = steps.filter((step) => step.status === 'doing' || (step.run && step.run.state !== 'closed' && step.run.state !== 'abandoned' && step.status !== 'done'));
+    const ready = steps.filter((step) => step.status === 'ready' && !moving.includes(step));
+    const ordered = [...moving.filter((step) => step.run?.own), ...moving.filter((step) => !step.run?.own), ...ready];
+    return {
+        kind: 'plan',
+        plan,
+        title: plan.plan.title,
+        done: plan.view.progress.done,
+        owed: plan.view.progress.owed,
+        steps,
+        waves,
+        phases,
+        now: ordered.slice(0, NOW_SHOWN),
+        more: Math.max(0, ordered.length - NOW_SHOWN),
+        run: run && progress ? { id: run.id, title: run.title, closed: progress.closed, total: progress.total } : null,
+    };
+}
+
+export const STATUS_MARKS: Readonly<Record<PlanStepStatus, string>> = { done: '✓', doing: '◐', ready: '▶', waiting: '·', dropped: '✕' };
+
+/** One step in words, for a chip's tooltip. */
+export function step_tooltip(step: CardStep): string {
+    const run = step.run ? `${step.run.step_id} ${step.run.state}${step.run.parked ? ' (parked)' : ''}` : '';
+    return [`${step.id} · ${step.title}`, step.model, `wave ${step.wave}`, step.gate ? 'with the operator' : '', step.status, step.note, run]
+        .filter(Boolean)
+        .join(' · ');
+}
+
+/** `owner/repo#12` out of a pull request's URL, or the URL's last path part. */
+export function pr_label(url: string): string {
+    const match = /\/pull\/(\d+)/.exec(url);
+    return match ? `PR #${match[1]}` : (url.split('/').filter(Boolean).pop() ?? url);
+}

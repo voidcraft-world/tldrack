@@ -37,6 +37,9 @@ export const CANVAS_COLUMN_RATIO = 0.3;
 export const NEXT_STEP_SLOT_ID = 'rack-next-step-slot';
 /** The same, for an opened lead's DECISIONS card (`LeadDecisionsCard.vue`), above the next step. */
 export const LEAD_DECISIONS_SLOT_ID = 'rack-lead-decisions-slot';
+/** The same, for the plan the opened row follows (`PlanCard.vue`): under the decisions, which are the
+ *  operator's to make, and above the next step. */
+export const PLAN_SLOT_ID = 'rack-plan-slot';
 
 /** The `postMessage` type the canvas page posts to the rack (`kit.js` `hello`). */
 export const CANVAS_MESSAGE_TYPE = 'tldrack-agent-canvas';

@@ -1,0 +1,266 @@
+<script setup lang="ts">
+/**
+ * The PLAN card: the plan the opened row follows, drawn without being asked for.
+ *
+ * A tldrack plan (`kind: 'plan'`): the count and a bar with one segment per step, the chart (phases
+ * down, waves across, one chip per step in its model's hue), and NOW, the steps being worked with
+ * who holds each, its PR and its CI. The title opens the plan's own page; a chip opens it at that step.
+ *
+ * A LEAD whose document is not a tldrack plan (`kind: 'run'`) still gets a card: its run's steps,
+ * and the one command that draws the chart.
+ *
+ * It owns no transport and no arithmetic: `plan-client.ts` builds `card` from what the bridge said.
+ * The page is framed with no `allow-same-origin`, and the bridge serves it confined besides
+ * (`bridge/tldrack/plans.py` `PAGE_POLICY`), so a plan's own markup can reach neither this page nor
+ * the bridge. Placement (the canvas pane where one is mounted, under the row anywhere else) is the
+ * rack's (`AgentRackComponent.vue`, the `<Teleport>`).
+ */
+import { computed, nextTick, ref, watch } from 'vue';
+import { plan_page_url, pr_label, step_tooltip, STATUS_MARKS, type CardRunStep, type CardStep, type PlanCard } from './plan-client.ts';
+
+const props = defineProps<{ card: PlanCard; origin: string }>();
+
+const dialog = ref<HTMLDialogElement | null>(null);
+/** The step the page is open at; `''` is the top of the page, null is closed. */
+const open_at = ref<string | null>(null);
+
+const plan = computed(() => (props.card.kind === 'plan' ? props.card : null));
+const page_url = computed(() => (plan.value?.plan.has_page ? plan_page_url(props.origin, plan.value.plan) : null));
+const frame_url = computed(() =>
+    plan.value?.plan.has_page && open_at.value !== null ? plan_page_url(props.origin, plan.value.plan, open_at.value || undefined) : null);
+const percent = computed(() => {
+    const [done, total] = props.card.kind === 'plan' ? [props.card.done, props.card.owed] : [props.card.run.closed, props.card.run.total];
+    return total > 0 ? Math.round((done / total) * 100) : 0;
+});
+
+async function open_page(step = ''): Promise<void> {
+    if (!plan.value?.plan.has_page) return;
+    open_at.value = step;
+    await nextTick();
+    dialog.value?.showModal();
+}
+function close(): void {
+    dialog.value?.close();
+    open_at.value = null;
+}
+watch(() => (props.card.kind === 'plan' ? props.card.plan.key : null), close);
+
+function hue(step: CardStep): Record<string, string> {
+    return { '--plan-hue': `var(--plan-m${step.hue})` };
+}
+/** A run step's state in the card's words: what the operator would call it. */
+function run_words(step: CardRunStep): string {
+    const words = [step.parked ? 'parked' : step.state, step.worker_session ?? ''].filter(Boolean);
+    return words.join(' · ');
+}
+function now_words(step: CardStep): string {
+    if (step.run) return run_words(step.run);
+    return [step.status === 'ready' && step.gate ? 'ready · with you' : step.status, step.note].filter(Boolean).join(' · ');
+}
+</script>
+
+<template>
+    <section class="plan" :aria-label="card.kind === 'plan' ? `Plan: ${card.title}` : `Run ${card.run.id}`" @click.stop>
+        <header class="plan__head">
+            <template v-if="card.kind === 'plan'">
+                <button
+                    type="button"
+                    class="plan__title"
+                    :disabled="!card.plan.has_page"
+                    :title="card.plan.has_page ? `Open the plan: ${card.plan.path}` : `${card.plan.path} — no page yet: tldrack plan sync`"
+                    @click.stop="open_page()"
+                ><span class="plan__tag fui-techtext">PLAN</span> {{ card.title }}</button>
+                <span class="plan__count" :title="`${card.done} of ${card.owed} steps done`">{{ card.done }} / {{ card.owed }}</span>
+                <a
+                    v-if="page_url"
+                    class="plan__out"
+                    :href="page_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open the plan in a new tab"
+                    title="Open in a new tab"
+                >↗</a>
+            </template>
+            <template v-else>
+                <span class="plan__title plan__title--plain" :title="card.run.title || card.run.id">
+                    <span class="plan__tag fui-techtext">RUN</span> {{ card.run.title || card.run.id }}
+                </span>
+                <span class="plan__count" :title="`${card.run.closed} of ${card.run.total} steps closed`">{{ card.run.closed }} / {{ card.run.total }}</span>
+            </template>
+        </header>
+
+        <!-- One segment per step: where the plan stands, at a glance. -->
+        <div
+            v-if="card.kind === 'plan'"
+            class="plan__bar"
+            role="progressbar"
+            aria-valuemin="0"
+            :aria-valuemax="card.owed"
+            :aria-valuenow="card.done"
+            :aria-label="`${card.done} of ${card.owed} steps done`"
+        >
+            <span v-for="step in card.steps" :key="step.id" :class="['plan__seg', `plan__seg--${step.status}`]" :title="step_tooltip(step)" />
+        </div>
+        <div v-else class="fui-meter" role="progressbar" aria-valuemin="0" :aria-valuemax="card.run.total" :aria-valuenow="card.run.closed">
+            <span class="fui-meter__fill" :style="{ width: `${percent}%` }" />
+        </div>
+
+        <template v-if="card.kind === 'plan'">
+            <!-- The chart: a phase per row, its steps grouped by wave. -->
+            <div class="plan__chart" :aria-label="`${card.phases.length} phases across ${card.waves} waves`">
+                <div v-for="phase in card.phases" :key="phase.id" class="plan__phase">
+                    <span class="plan__phase-id" :title="`Phase ${phase.id} · ${phase.title}`">{{ phase.id }}</span>
+                    <span class="plan__waves">
+                        <span v-for="(wave, index) in phase.waves" :key="index" class="plan__wave" :title="`Wave ${index + 1}`">
+                            <button
+                                v-for="step in wave"
+                                :key="step.id"
+                                type="button"
+                                :class="['plan__chip', `plan__chip--${step.status}`, { 'plan__chip--own': step.run?.own }]"
+                                :style="hue(step)"
+                                :title="step_tooltip(step)"
+                                :aria-label="step_tooltip(step)"
+                                @click.stop="open_page(step.id)"
+                            ><span class="plan__mark">{{ STATUS_MARKS[step.status] }}</span>{{ step.id }}</button>
+                        </span>
+                    </span>
+                </div>
+            </div>
+
+            <!-- NOW: what is being worked and by whom, then what could start. -->
+            <ul v-if="card.now.length > 0" class="plan__now">
+                <li v-for="step in card.now" :key="step.id" :class="['plan__row', { 'plan__row--own': step.run?.own }]">
+                    <span :class="['plan__mark', `plan__mark--${step.status}`]">{{ STATUS_MARKS[step.status] }}</span>
+                    <span class="plan__row-id">{{ step.id }}</span>
+                    <span class="plan__row-title" :title="step.title">{{ step.title }}</span>
+                    <span class="plan__row-words" :title="now_words(step)">{{ now_words(step) }}</span>
+                    <a v-if="step.run?.pr_url" class="plan__pr" :href="step.run.pr_url" target="_blank" rel="noopener noreferrer" :title="step.run.pr_url">{{ pr_label(step.run.pr_url) }}</a>
+                    <span v-if="step.run?.pr_url && step.run.ci" :class="['plan__ci', `plan__ci--${step.run.ci}`]" :title="`CI ${step.run.ci}`">{{ step.run.ci }}</span>
+                </li>
+                <li v-if="card.more > 0" class="plan__more">and {{ card.more }} more</li>
+            </ul>
+            <p v-if="card.run" class="plan__foot" :title="card.run.title || card.run.id">
+                this run · {{ card.run.id }} · {{ card.run.closed }} / {{ card.run.total }} steps closed
+            </p>
+        </template>
+
+        <template v-else>
+            <ul class="plan__now">
+                <li v-for="step in card.steps" :key="step.step_id" :class="['plan__row', { 'plan__row--own': step.own }]">
+                    <span class="plan__row-id">{{ step.step_id }}</span>
+                    <span class="plan__row-title" :title="step.title">{{ step.title }}</span>
+                    <span class="plan__row-words" :title="run_words(step)">{{ run_words(step) }}</span>
+                    <a v-if="step.pr_url" class="plan__pr" :href="step.pr_url" target="_blank" rel="noopener noreferrer" :title="step.pr_url">{{ pr_label(step.pr_url) }}</a>
+                    <span v-if="step.pr_url && step.ci" :class="['plan__ci', `plan__ci--${step.ci}`]" :title="`CI ${step.ci}`">{{ step.ci }}</span>
+                </li>
+            </ul>
+            <p class="plan__foot plan__foot--hint" :title="card.run.plan_path ?? ''">
+                Not a tldrack plan, so there is no chart. <code>tldrack plan import</code> converts its Markdown.
+            </p>
+        </template>
+
+        <dialog ref="dialog" class="plan__dialog fui-panel" aria-label="The plan" @close="open_at = null">
+            <header>
+                <strong>{{ card.kind === 'plan' ? card.title : '' }}</strong>
+                <button type="button" class="fui-btn" @click="close">Close ✕</button>
+            </header>
+            <iframe v-if="frame_url" :src="frame_url" title="The plan" sandbox="allow-scripts" referrerpolicy="no-referrer" />
+        </dialog>
+    </section>
+</template>
+
+<style scoped>
+/* Graphite chrome, like the DECISIONS card beside it. The hues here are the plan's own: one per model
+   on a chip's edge, and the four step states. */
+.plan {
+    --plan-m0: #86b4ff; --plan-m1: #5cd3c6; --plan-m2: #b9a6ff; --plan-m3: #f0b65a;
+    --plan-m4: #f29ac6; --plan-m5: #a5d86b; --plan-m6: #d9a984; --plan-m7: #b9b5ac;
+    --plan-done: #62d59c; --plan-doing: #f0b65a; --plan-ready: #86b4ff;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px 8px;
+    border-left: 2px solid rgba(244, 247, 255, 0.28);
+    background: var(--rack-raised, #383c42);
+    color: var(--rack-text, #edf0f3);
+    font-size: 12.5px;
+    cursor: default;
+}
+.plan__head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.plan__title {
+    flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.plan__title:hover:not(:disabled) { text-decoration: underline; }
+.plan__title:disabled, .plan__title--plain { cursor: default; }
+.plan__tag { font-size: 0.68rem; letter-spacing: 0.12em; color: var(--rack-muted, #b5bdc6); margin-right: 4px; }
+.plan__count { flex: none; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-variant-numeric: tabular-nums; }
+.plan__out { flex: none; color: var(--color-accent-green, #93ffd4); text-decoration: none; padding: 0 2px; }
+
+.plan__bar { display: flex; gap: 1px; height: 8px; }
+.plan__seg { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: rgba(244, 247, 255, 0.1); }
+.plan__seg--done { background: var(--plan-done); }
+.plan__seg--doing { background: var(--plan-doing); }
+.plan__seg--ready { background: color-mix(in srgb, var(--plan-ready) 55%, transparent); }
+.plan__seg--dropped { background: transparent; outline: 1px dashed rgba(244, 247, 255, 0.2); outline-offset: -1px; }
+
+.plan__chart { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.plan__phase { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.plan__phase-id {
+    flex: none; min-width: 2.2em; padding-top: 2px; text-align: right; color: var(--rack-muted, #b5bdc6);
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.72rem;
+}
+.plan__waves { display: flex; flex-wrap: wrap; gap: 3px 0; min-width: 0; }
+/* A wave's steps sit together; a rule marks where the next wave starts, also for an empty one. */
+.plan__wave { display: flex; flex-wrap: wrap; gap: 3px; min-height: 20px; padding: 0 4px; border-left: 1px solid rgba(244, 247, 255, 0.14); }
+.plan__wave:first-child { padding-left: 0; border-left: 0; }
+.plan__chip {
+    display: inline-flex; align-items: center; gap: 2px; min-height: 20px; padding: 0 5px 0 3px;
+    border: 1px solid rgba(244, 247, 255, 0.14); border-left: 3px solid var(--plan-hue); border-radius: 3px;
+    background: rgba(244, 247, 255, 0.04); color: var(--rack-muted, #b5bdc6);
+    font: 0.72rem ui-monospace, 'SF Mono', Menlo, monospace; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.plan__chip:hover { border-color: rgba(244, 247, 255, 0.4); border-left-color: var(--plan-hue); }
+.plan__chip--done { background: color-mix(in srgb, var(--plan-done) 20%, transparent); color: var(--rack-text, #edf0f3); }
+.plan__chip--doing { background: color-mix(in srgb, var(--plan-doing) 26%, transparent); color: var(--rack-text, #edf0f3); }
+.plan__chip--ready { border-color: color-mix(in srgb, var(--plan-ready) 70%, transparent); border-left-color: var(--plan-hue); color: var(--rack-text, #edf0f3); }
+.plan__chip--dropped { border-style: dashed; text-decoration: line-through; }
+.plan__chip--own { outline: 1px solid var(--rack-text, #edf0f3); outline-offset: 1px; }
+.plan__mark { display: inline-block; width: 1em; text-align: center; }
+.plan__chip--done .plan__mark, .plan__mark--done { color: var(--plan-done); }
+.plan__chip--doing .plan__mark, .plan__mark--doing { color: var(--plan-doing); }
+.plan__chip--ready .plan__mark, .plan__mark--ready { color: var(--plan-ready); }
+
+.plan__now { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 4px 0 0; list-style: none; border-top: 1px solid rgba(244, 247, 255, 0.08); }
+.plan__row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.plan__row--own { font-weight: 600; }
+.plan__row-id { flex: none; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+.plan__row-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan__row-words {
+    flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.72rem; color: var(--rack-muted, #b5bdc6);
+}
+.plan__pr { flex: none; color: var(--color-accent-green, #93ffd4); text-decoration: none; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.72rem; }
+.plan__pr:hover { text-decoration: underline; }
+.plan__ci { flex: none; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.68rem; letter-spacing: 0.04em; color: var(--rack-muted, #b5bdc6); }
+.plan__ci--passing { color: var(--plan-done); }
+.plan__ci--failing { color: #f8c146; }
+.plan__more, .plan__foot { margin: 0; color: var(--rack-muted, #b5bdc6); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The one line that tells the operator what to do: it wraps instead of ending in an ellipsis. */
+.plan__foot--hint { white-space: normal; overflow: visible; }
+.plan__foot code { font: inherit; font-family: ui-monospace, 'SF Mono', Menlo, monospace; color: var(--rack-text, #edf0f3); }
+
+.plan__dialog { box-sizing: border-box; width: min(1280px, calc(100vw - 32px)); height: calc(100dvh - 32px);
+    max-width: none; max-height: none; padding: 12px; color: var(--rack-text); background: var(--rack-surface); }
+.plan__dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.plan__dialog::backdrop { background: #25272bcc; }
+.plan__dialog header { display: flex; align-items: center; gap: 12px; }
+.plan__dialog header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan__dialog button { min-height: 32px; padding: 0 12px; color: inherit; }
+.plan__dialog iframe { flex: 1; min-height: 0; width: 100%; border: 0; border-radius: 4px; background: #0e1013; }
+@media (pointer: coarse) {
+    .plan__chip { min-height: 30px; padding: 0 8px 0 5px; }
+    .plan__title, .plan__out, .plan__dialog button { min-height: 44px; }
+}
+</style>

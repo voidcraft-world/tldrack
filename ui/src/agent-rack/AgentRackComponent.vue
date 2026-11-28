@@ -97,13 +97,15 @@ import {
 /** `render_options` is optional so this component still renders for a surface
  *  that owns no terminal; both mounts pass it (`mount.ts`). `next_step_target` is where the opened row's
  *  next-step card goes: the rack page's canvas pane (a selector); absent, it sits under the row.
- *  `lead_decisions_target` is the same for an opened lead's DECISIONS card. */
+ *  `lead_decisions_target` is the same for an opened lead's DECISIONS card, and `plan_target` for the
+ *  PLAN card of whatever the opened row follows. */
 const props = defineProps<{
     transport: RackTransport;
     render_options?: TerminalRenderOptions;
     metrics_visible?: boolean;
     next_step_target?: string | null;
     lead_decisions_target?: string | null;
+    plan_target?: string | null;
 }>();
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions] }>();
 
@@ -132,6 +134,9 @@ import type { RackSearchHit } from './chat-search.ts';
 import { create_rack_metric_recorder } from './rack-metrics.ts';
 import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
+import PlanCard from './PlanCard.vue';
+import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
+import { bridge_origin } from '../config/bridge-origin.ts';
 import { led_run, open_decisions, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import {
@@ -1141,6 +1146,15 @@ const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() =>
     const run = led_run(data.lead, data.sessions.find((row) => row.session === data.focused)?.lead);
     const decisions = run ? open_decisions(run) : [];
     return run && decisions.length > 0 ? { run, decisions } : null;
+});
+// ── the PLAN card ───────────────────────────────────────────────────────
+//
+// What the opened row follows: its run's plan for a lead or a worker, else the plan the session last
+// pushed. Drawn without being asked for, and gone for a row that follows nothing: never an empty box.
+const plan_view = computed<PlanCardView | null>(() => {
+    const data = payload.value;
+    const row = data?.focused ? data.sessions.find((session) => session.session === data.focused) : undefined;
+    return row ? plan_card(followed_plan(data?.plans, data?.lead, row)) : null;
 });
 function send_decision(request: DecisionRequest): void {
     send('lead_decision', undefined, JSON.stringify(request));
@@ -2592,6 +2606,17 @@ onUnmounted(() => {
                             :frozen="frozen"
                             @decide="send_decision"
                         />
+                    </Teleport>
+                    <!-- The plan the opened row follows: the canvas pane's slot when one is mounted
+                         (`plan_target`), else right under the row. After the decisions, which are
+                         the operator's to make. -->
+                    <Teleport
+                        v-if="row.focused && plan_view"
+                        defer
+                        :to="plan_target || 'body'"
+                        :disabled="!plan_target"
+                    >
+                        <PlanCard :class="{ row__card: !plan_target }" :card="plan_view" :origin="bridge_origin()" />
                     </Teleport>
                     <!-- The OPENED row's card: in the canvas pane when one is
                          mounted (`next_step_target`), else right under the row. A `none`
