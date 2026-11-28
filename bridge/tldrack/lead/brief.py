@@ -12,6 +12,7 @@ Two rules shape all of it:
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Iterable, Mapping
@@ -148,6 +149,13 @@ def _age(seconds: float) -> str:
     return f"{minutes}m" if minutes < 120 else f"{minutes // 60}h"
 
 
+#: Under STEPS whenever a worker is listed. step_line owns why.
+WORKER_NAMES = (
+    '  To the operator, name a worker by its step and the quoted name (S2, "the name"): that is its row on '
+    "their rack. The [tmux …] name is for commands only."
+)
+
+
 def step_line(
     step: Mapping[str, Any],
     *,
@@ -155,10 +163,15 @@ def step_line(
     worker: Mapping[str, Any],
     parked_by: list[str],
     waiting: Mapping[str, Any] | None = None,
+    label: str | None = None,
 ) -> str:
+    """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
+    (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
+    shows a generated `wt-lead-…` name, so that name comes last and is marked as tmux's (`WORKER_NAMES`)."""
     bits = [f"{step['step_id']:<5}", f"{step['kind']:<6}", f"{step['lane']:<6}", f"{step['state']:<9}"]
     if step.get("worker_session"):
-        bits.append(f"{step['worker_session']} ({step.get('profile') or '?'}) {worker_state or 'gone'}")
+        name = json.dumps(label or step["title"], ensure_ascii=False)
+        bits.append(f"worker {name} ({step.get('profile') or '?'}) {worker_state or 'gone'}  [tmux {step['worker_session']}]")
     if worker.get("pr_url"):
         bits.append(f"PR {worker['pr_url'].rsplit('/', 1)[-1]}" + (f" CI {worker['ci']}" if worker.get("ci") else ""))
     if worker.get("pr_state") == "merged":
@@ -211,6 +224,8 @@ def status_text(
     )
     lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
+    if any(s.get("worker_session") for s in steps):
+        lines.append(WORKER_NAMES)
     if questions:
         lines += ["", "WORKER QUESTIONS (yours to answer)"]
         lines += [

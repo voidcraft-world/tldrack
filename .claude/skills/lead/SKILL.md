@@ -62,6 +62,9 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
 - **A worker stopped without reporting**: `tldrack lead peek S2` shows its last message. That is
   evidence, never authorization. Tell it what to do next, or spawn a follow-up.
 - **CI failed on a PR**: tell the worker the failing check, or spawn a follow-up.
+- **Name a worker the way the operator sees it.** In anything the operator reads, a worker is its step
+  and the quoted name `lead status` prints (`S2, "sidebar width"`): that is its row on their rack. The
+  `wt-lead-…` tmux name appears nowhere on their page; keep it for commands.
 - **Review before closing.** `gh pr diff <n>`, `gh pr checks <n>`. If it falls short of the brief, tell
   the worker; a follow-up commit lands on the same PR.
 

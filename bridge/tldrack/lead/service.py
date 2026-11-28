@@ -101,6 +101,8 @@ class Bridge:
     # A lead's rack label from its run's title (session_names.py `title`); the label, or None.
     label_lead: Callable[[str, str], str | None] = lambda session, title: None
     label_worker: Callable[[str, str], None] = lambda session, prompt: None
+    # A worker's rack label as the page shows it (session_names.py), or None: brief.step_line prints it.
+    worker_label: Callable[[str], str | None] = lambda session: None
     on_change: Callable[[], None] = lambda: None
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
@@ -452,6 +454,7 @@ class LeadService:
                 worker=workers.get(s.get("branch") or "") or {},
                 parked_by=parked_by.get(s["step_id"], []),
                 waiting=waiting.get(s.get("worker_session") or ""),
+                label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
             )
             for s in steps
         ]
