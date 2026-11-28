@@ -78,6 +78,7 @@ from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
+from tldrack.lead import plan_link
 from tldrack.plan_doc import PlanError
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.lead.cli import lead as lead_group
@@ -2165,6 +2166,7 @@ def build_status_handler(
             # `tldrack plan`'s pushes and questions (plans.py; plan_cli.py is the caller).
             "/plan": "_handle_plan_push",
             "/plan/mine": "_handle_plan_mine",
+            "/plan/led": "_handle_plan_led",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -3733,7 +3735,9 @@ def build_status_handler(
 
         def _handle_lead_state(self) -> None:
             if not self._unavailable(lead_service, "LEAD store"):
-                self._send_json(200, lead_service.state_view())
+                state = lead_service.state_view()
+                # Which plan each run follows, and which plan step each run step delivers (lead/plan_link.py).
+                self._send_json(200, plan_link.annotate(state, plans.plan_for_path) if plans is not None else state)
 
         def _handle_inbox(self) -> None:
             inbox = decision_inbox
@@ -3834,6 +3838,26 @@ def build_status_handler(
             led = lead_service.plan_path_of(session) if lead_service is not None and session else None
             found = mirror.plan_for_path(led) if led else mirror.plan_of_follower(self._caller_lineage(payload))
             self._send_json(200, {"ok": True, "path": found["path"] if found else None, "key": found["key"] if found else None})
+
+        def _handle_plan_led(self) -> None:
+            """POST /plan/led {path, step}: does an unfinished step of the caller's LEAD run deliver this plan
+            step? Then the run's verified close ticks it, never a hand (lead/plan_link.py owns why)."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object() if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            session = self._lead_caller(payload)
+            role = lead_service.role_of(session) if lead_service is not None and session else None
+            answer: dict = {"ok": True, "led": False}
+            if lead_service is not None and role is not None and role[1]:
+                found = mirror.plan_for_path(lead_service.plan_path_of(session or ""))
+                named = mirror.plan_for_path(payload.get("path"))
+                step_id = payload.get("step")
+                if found is not None and named is not None and found["key"] == named["key"] and isinstance(step_id, str):
+                    run_step = plan_link.led_step(lead_service.runs.steps(role[1]), found["plan"], step_id)
+                    if run_step is not None:
+                        answer = {"ok": True, "led": True, "run": role[1], "run_step": run_step["step_id"]}
+            self._send_json(200, answer)
 
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""

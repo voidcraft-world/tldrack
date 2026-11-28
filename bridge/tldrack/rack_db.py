@@ -176,7 +176,13 @@ _SCHEMA_V5 = """
 ALTER TABLE lead_runs ADD COLUMN base TEXT NOT NULL DEFAULT 'main';
 """
 
-MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5)
+#: The step of the run's plan a run step delivers: owned by lead/plan_link.py — see the note there. NULL (a step
+#: added before V6, or with no `--plan-step`) is read off the step's title instead.
+_SCHEMA_V6 = """
+ALTER TABLE lead_steps ADD COLUMN plan_step TEXT;
+"""
+
+MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

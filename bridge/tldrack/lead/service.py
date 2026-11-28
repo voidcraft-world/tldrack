@@ -588,6 +588,7 @@ class LeadService:
                 kind=item.get("kind", "change"),
                 lane=item.get("lane", "claude"),
                 after=item.get("after") or (),
+                plan_step=item.get("plan_step"),
             )
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
@@ -1085,6 +1086,8 @@ class LeadService:
                         "branch": s.get("branch"),
                         "pr_url": w.get("pr_url"),
                         "ci": w.get("ci") if w.get("pr_url") else None,
+                        # As stored. The handler fills it from the title when the run's plan is known (lead/plan_link.py).
+                        "plan_step": s.get("plan_step"),
                     }
                 )
             lead = self._lead_row(run, live)

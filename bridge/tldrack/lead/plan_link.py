@@ -1,0 +1,107 @@
+"""A LEAD run and the plan it follows: which step is which, and how the plan hears what the run did.
+
+A run is tied to its plan by `plan_path`, which every run already stores: the plan at that path, or
+the plan imported from it (`plans.py` `plan_for_path`). A run step is tied to a plan step by
+`plan_step_of`, the ONE join, used by `/lead/state` (so the page never guesses) and by `reconcile`:
+
+1. the `plan_step` stored when the step was added (`lead step add --plan-step 24.2`);
+2. else the step's title, when it opens with exactly one of the plan's step ids (`24.2 A load timeline`,
+   `03.1 · A budget per stage`). That is how leads titled steps before the link existed, so a run already
+   in flight joins its plan without being restarted.
+
+THE PLAN HEARS IT FROM THE RUN, NOT FROM THE WORKER. `reconcile` reads the run's steps as the bridge
+holds them and moves the plan to match:
+
+- a step with a worker on it (spawning to published) claims its plan step for that worker;
+- a **closed** step marks its plan step done, with the PR as the proof;
+- an abandoned step gives back the claim its worker held.
+
+`lead/close.py` verifies a close against the pushed branch or the merged PR, so "done" in a plan a
+LEAD runs means verified, which a worker's own tick could not. That is why `led_step` exists: `tldrack
+plan done` on a step a run delivers is refused, and the close ticks it instead.
+
+It is one idempotent pass and not a hook on each verb: the lead's CLI runs it after `status`,
+`spawn`, `close` and `abandon`, and a pass that found nothing to do writes nothing. A crash between
+the bridge's close and the tick therefore heals on the next `lead status`. The CLI runs it, not the
+bridge: the bridge never opens the plan file (`plans.py` owns why).
+
+A closed step whose plan step still follows something unfinished is reported and left: the plan's
+order is the plan's (`plan_doc.mark_done`), and the tick lands once what it follows does.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+
+from tldrack import plan_doc
+from tldrack.plan_doc import PlanError
+
+#: A worker is on the step, or its work is waiting on the lead.
+ACTIVE = ("spawning", "working", "ready", "published", "reopened")
+_LEADING_ID = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,15})(?=$|[\s·:—–])")
+
+
+def plan_step_of(run_step: Mapping, plan: Mapping) -> str | None:
+    """The plan step this run step delivers, or None (module note: the one join)."""
+    ids = {step["id"] for step in plan.get("steps") or []}
+    stored = run_step.get("plan_step")
+    if isinstance(stored, str) and stored in ids:
+        return stored
+    lead = _LEADING_ID.match(str(run_step.get("title") or ""))
+    if lead is None:
+        return None
+    return next((token for token in (lead.group(1), lead.group(1).rstrip("._-")) if token in ids), None)
+
+
+def annotate(state: dict, plan_for_path: Callable[[object], dict | None]) -> dict:
+    """`/lead/state` with each run's `plan_key` and each step's `plan_step` filled in (additive keys)."""
+    for run in state.get("runs") or []:
+        found = plan_for_path(run.get("plan_path"))
+        run["plan_key"] = found["key"] if found else None
+        for step in run.get("steps") or []:
+            step["plan_step"] = plan_step_of(step, found["plan"]) if found else None
+    return state
+
+
+def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
+    """The run step that delivers `plan_step_id` and is not finished, or None: a tick by hand is then fine."""
+    return next(
+        (
+            step
+            for step in run_steps
+            if step.get("state") not in ("closed", "abandoned") and plan_step_of(step, plan) == plan_step_id
+        ),
+        None,
+    )
+
+
+def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> list[str]:
+    """Move `plan` to match the run (module note). Returns one line per change or per tick it had to leave."""
+    said: list[str] = []
+    for run_step in run_steps:
+        plan_step_id = plan_step_of(run_step, plan)
+        if plan_step_id is None:
+            continue
+        step = plan_doc.step_of(plan, plan_step_id)
+        state, worker = run_step.get("state"), run_step.get("worker_session")
+        holder = (step.get("claim") or {}).get("by")
+        try:
+            if state == "closed" and step["state"] == "dropped":
+                said.append(
+                    f"plan: {plan_step_id} not ticked (the plan dropped it: `tldrack plan reopen {plan_step_id}` to record the work)"
+                )
+            elif state == "closed" and step["state"] != "done":
+                proof = run_step.get("pr_url") or run_step.get("branch") or f"run step {run_step.get('step_id')}"
+                plan_doc.mark_done(plan, plan_step_id, str(proof), today)
+                said.append(f"plan: {plan_step_id} done · {proof}")
+            elif state in ACTIVE and step["state"] in ("todo", "doing"):
+                by = str(worker or f"run step {run_step.get('step_id')}")
+                if plan_doc.claim(plan, plan_step_id, by, now, force=True):
+                    said.append(f"plan: {plan_step_id} doing · {by}")
+            elif state == "abandoned" and step["state"] == "doing" and holder and holder == worker:
+                plan_doc.reopen(plan, plan_step_id)
+                said.append(f"plan: {plan_step_id} back to todo ({run_step.get('step_id')} was abandoned)")
+        except PlanError as err:
+            said.append(f"plan: {plan_step_id} not ticked ({err})")
+    return said

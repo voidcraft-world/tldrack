@@ -567,8 +567,10 @@ def next_text(plan: Mapping, plan_path: str) -> str:
     return "\n".join(lines)
 
 
-def brief_text(plan: Mapping, step_id: str, plan_path: str) -> str:
-    """One step and the plan's rules: everything a session needs to run it cold, and nothing else of the plan."""
+def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False, rules: bool = True) -> str:
+    """One step and the plan's rules: everything a session needs to run it cold, and nothing else of the plan.
+    `led` is a LEAD worker's brief: its lead's verified close ticks the step, so it is told to report, not to
+    tick. `rules=False` leaves the rules out and says where they are, for a brief that must stay short."""
     step = step_of(plan, step_id)
     phase = next((row for row in plan["phases"] if row["id"] == step["phase"]), {"id": step["phase"], "title": ""})
     state = {row["id"]: row["state"] for row in plan["steps"]}
@@ -591,12 +593,17 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str) -> str:
     for key, title in (("change", "Change"), ("test", "Test"), ("done_when", "Done when"), ("notes", "Notes")):
         if step.get(key):
             lines += ["", f"{title}: {step[key]}"]
-    if plan.get("rules"):
+    if plan.get("rules") and rules:
         lines += ["", "## Rules for every step", plan["rules"]]
-    lines += [
-        "",
-        f'When the done-when line holds: tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}',
-    ]
+    elif plan.get("rules"):
+        lines += ["", f"The plan's rules for every step: tldrack plan brief {step['id']} --plan {plan_path}"]
+    if led:
+        lines += [
+            "",
+            "When the done-when line holds: finish with `tldrack lead ready`. Your lead's close ticks the plan; do not tick it.",
+        ]
+    else:
+        lines += ["", f'When the done-when line holds: tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}']
     return "\n".join(lines)
 
 
