@@ -125,6 +125,12 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"{step}'s worker is gone"
     if kind == "failed":
         return f"{step} failed to start"
+    if kind == "never_started":
+        return f"{step}'s worker never started (idle since it appeared)"
+    if kind == "undelivered":
+        return f"{step} never got your tell T-{d.get('queued')} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
+    if kind == "withdrawn":
+        return f"{d.get('decision')} withdrawn"
     if kind == "cap":
         return f"worker cap {d.get('from')} → {d.get('to')}"
     return f"{step or ''} {kind}".strip()
@@ -163,6 +169,8 @@ def step_line(
         bits.append(f"PR {worker['pr_url'].rsplit('/', 1)[-1]}" + (f" CI {worker['ci']}" if worker.get("ci") else ""))
     if worker.get("pr_state") == "merged":
         bits.append("merged")
+    if (step.get("close_facts") or {}).get("delivered") == "by hand":
+        bits.append("delivered by hand (no ready report)")
     if worker.get("stage") and worker.get("stage") not in ("ready", "queued"):
         bits.append(f"stage {worker['stage']}" + (f": {worker.get('note')}" if worker.get("note") else ""))
     if step["after"]:
@@ -187,6 +195,8 @@ def status_text(
     orphans: Iterable[Mapping[str, Any]] = (),
     worker_live: int = 0,
     repo: str | None = None,
+    queued: Iterable[Mapping[str, Any]] = (),
+    question_shown: int = 600,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -214,8 +224,17 @@ def status_text(
     if questions:
         lines += ["", "WORKER QUESTIONS (yours to answer)"]
         lines += [
-            f"  {q['id']} {q['step_id']} {'BLOCKING' if q['blocking'] else 'assuming: ' + str(q['assumption'])} · {q['text']}"
+            f"  {q['id']} {q['step_id']} {'BLOCKING' if q['blocking'] else 'assuming: ' + str(q['assumption'])} · "
+            + _shown(q, question_shown)
             for q in questions
+        ]
+    queued = list(queued)
+    if queued:
+        lines += ["", f"QUEUED FOR A WORKER (typed in order when its pane is safe; `{CLI} drop T-…` takes one back)"]
+        lines += [
+            f"  T-{item['id']} {item['step_id']} {item['kind']} waiting {_age(item['age'])}: "
+            f"{item.get('hold') or 'not tried yet'} · {item['text'][:100]}"
+            for item in queued
         ]
     if open_decisions:
         lines += ["", "DECISIONS WAITING ON THE OPERATOR"]
@@ -229,6 +248,8 @@ def status_text(
             verdict = (
                 "dismissed: decide it yourself"
                 if d["state"] == "dismissed"
+                else f"withdrawn by the lead: {d['answer']}"
+                if d["state"] == "withdrawn"
                 else ("assumption held" if d.get("contradicts") is False else f"→ {d['answer']}")
             )
             lines.append(f"  {d['key']} {d['title']} · {verdict}")
@@ -241,6 +262,23 @@ def status_text(
     for a in actions:
         target = a.get("question") or a.get("step") or ""
         lines.append(f"  {a['verb']} {target} — {a['why']}".rstrip())
+    return "\n".join(lines)
+
+
+def _shown(question: Mapping[str, Any], limit: int) -> str:
+    """A worker question as `lead status` prints it: whole, or its start and where the rest is."""
+    text = str(question["text"])
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}… ({len(text)} characters: `{CLI} question {question['id']}` prints all of it)"
+
+
+def question_text(question: Mapping[str, Any]) -> str:
+    """`lead question Q-…`: one worker question, whole."""
+    how = "BLOCKING" if question["blocking"] else f"assuming: {question['assumption']}"
+    lines = [f"{question['id']} · step {question['step_id']} · {how} · {question['state']}", "", str(question["text"])]
+    if question.get("resolution"):
+        lines += ["", f"Answered ({question.get('source') or 'the lead'}): {question['resolution']}"]
     return "\n".join(lines)
 
 

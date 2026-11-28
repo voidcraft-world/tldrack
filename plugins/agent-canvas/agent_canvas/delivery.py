@@ -11,7 +11,10 @@ safety is what the pane is showing at that moment:
   `attention` — unless the attention is the one THIS plugin raised for a
   canvas question, which it recognises by its own message.
 - a DRAFT in the input box: our keys would append to the user's half-written
-  prompt and submit both.
+  prompt and submit both. Claude Code's own prompt SUGGESTION is not one: it is
+  drawn dim and goes at the first key, so the pane is captured with its escape
+  sequences and the draft reader drops dim text. Owned by the bridge's
+  tldrack/pane_typist.py § A SUGGESTION IS NOT A DRAFT — see the note there.
 - a bare SHELL: the answer would run as a command.
 - a WORKING agent: Claude Code would queue it, but "answered while it was
   still writing the question" is not an answer to that question.
@@ -22,6 +25,7 @@ watcher retries until the pane is safe (`watcher.py`).
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from html.parser import HTMLParser
 
@@ -35,15 +39,62 @@ QUESTION_MAX = 120
 
 _RULE_MIN = 10
 
+#: One escape sequence of a `capture-pane -e` capture: an SGR (its parameters are group 1), any other
+#: CSI, an OSC, or a two-byte escape.
+_ESCAPE = re.compile(r"\x1b(?:\[([0-9;:]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+#: SGR codes that take arguments: a `2` after one is a colour mode, not dim.
+_SGR_COLOUR = ("38", "48", "58")
+
 
 # jscpd:ignore-start
 # A declared cross-package port: owned by plugins/README.md — see the note there.
+# `plain`, `_dim_after` and `undimmed` are copied from the bridge's tldrack/pane_typist.py.
+def plain(pane_text: str) -> str:
+    """A capture with its escape sequences removed: what `capture-pane -p` alone prints."""
+    return _ESCAPE.sub("", pane_text)
+
+
+def _dim_after(params: str, dim: bool) -> bool:
+    codes = params.split(";")
+    index = 0
+    while index < len(codes):
+        code = codes[index]
+        if code.split(":")[0] in _SGR_COLOUR:
+            mode = codes[index + 1] if ":" not in code and index + 1 < len(codes) else ""
+            index += {"5": 3, "2": 5}.get(mode, 1)
+            continue
+        if code == "2":
+            dim = True
+        elif code in ("", "0", "22"):
+            dim = False
+        index += 1
+    return dim
+
+
+def undimmed(pane_text: str) -> str:
+    """`plain`, minus every character drawn dim. Line breaks are kept whatever their style, so line N
+    here is line N of `plain`; the dim state is tracked over the whole capture, never per line."""
+    out: list[str] = []
+    dim = False
+    at = 0
+    for match in _ESCAPE.finditer(pane_text):
+        chunk = pane_text[at : match.start()]
+        out.append("\n" * chunk.count("\n") if dim else chunk)
+        at = match.end()
+        if match.group(1) is not None:
+            dim = _dim_after(match.group(1), dim)
+    chunk = pane_text[at:]
+    out.append("\n" * chunk.count("\n") if dim else chunk)
+    return "".join(out)
+
+
 def looks_ready(pane_text: object) -> bool:
     """Has Claude drawn its input box? Copied from
     plugins/worktree/worktree/create.py `looks_ready` — see the note
     there (plugins cannot import each other; plugins/README.md)."""
     if not isinstance(pane_text, str) or not pane_text.strip():
         return False
+    pane_text = plain(pane_text)
     if any(char in pane_text for char in "│╭╰┌└") and ">" in pane_text:
         return True
     lines = pane_text.splitlines()
@@ -63,27 +114,32 @@ def _is_rule(line: str) -> bool:
 
 
 def input_box_draft(pane_text: object) -> str:
-    """The text sitting in Claude's input box, `""` when it is empty.
+    """The text TYPED in Claude's input box, `""` when it is empty or holds only
+    a dim suggestion (the module's note).
 
     The box is the LAST caret line directly under a rule, running down to the
     next rule — a multi-line draft continues on the lines below the caret.
-    Whitespace includes the NBSP Claude pads an empty caret line with.
+    Whitespace includes the NBSP Claude pads an empty caret line with. A capture
+    without its escape sequences is read as before: nothing in it is known dim.
     """
     if not isinstance(pane_text, str):
         return ""
-    lines = pane_text.splitlines()
+    lines = plain(pane_text).splitlines()
+    typed = undimmed(pane_text).splitlines()
+    if len(typed) != len(lines):
+        typed = lines
     start = None
     for index in range(1, len(lines)):
         if _is_rule(lines[index - 1]) and lines[index].lstrip().startswith(("❯", ">")):
             start = index
     if start is None:
         return ""
-    first = lines[start].lstrip()[1:]
-    body = [first]
-    for line in lines[start + 1 :]:
-        if _is_rule(line):
+    first = typed[start].lstrip()
+    body = [first[1:] if first.startswith(("❯", ">")) else first]
+    for index in range(start + 1, len(lines)):
+        if _is_rule(lines[index]):
             break
-        body.append(line)
+        body.append(typed[index])
     return " ".join(" ".join(body).replace(" ", " ").split())
 
 

@@ -11,6 +11,17 @@ closed worker loses nothing.
 A worker whose session is already GONE can still be closed: there is nothing to kill, so the session
 checks (state, questions in its terminal, descendants) have nothing to say, while the name check,
 the tree and the claim still decide. That is how a worker that crashed after its PR opened is put away.
+
+── DELIVERED BY HAND ─────────────────────────────────────────────────────────
+A change step normally closes on its CLAIM: the tested commit its worker reported with `lead ready`,
+found on the pushed branch. When that door is shut (2026-11-27: every `ready` of a run was refused,
+so the operator pushed each branch and the PRs were opened and merged by hand) there is no claim, and
+the close used to refuse for good; the steps ended `abandoned` with their work on the base.
+So a step with NO claim also closes when its own branch has a MERGED pull request and the worktree's
+clean HEAD is that PR's head: nothing in the tree is newer than what merged. Both facts are the
+bridge's (the group's PR index, `git rev-parse`), never the worker's word. The close record says
+`delivered: "by hand"`, and `lead status` prints it, so the run's report does not read as a normal
+publication. The same proof lets a step already `abandoned` for this reason be closed after all.
 """
 
 from __future__ import annotations
@@ -48,6 +59,10 @@ class CloseFacts:
     #: Is the tree's HEAD on that tip too (nothing left unpushed)? None: could not tell.
     head_published: bool | None = None
     report_ok: bool = False
+    #: With no claim: the head of the step's own MERGED pull request, and whether the tree's HEAD is that
+    #: commit (None: could not tell). § DELIVERED BY HAND.
+    merged_head: str | None = None
+    head_at_merge: bool | None = None
 
 
 def decide_close(f: CloseFacts) -> tuple[str | None, str]:
@@ -74,8 +89,14 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
         if not f.report_ok:
             return "no_report", "no saved report (tldrack lead report <file>)"
         return None, "closed"
+    if not f.claim_head and f.merged_head:
+        if f.head_at_merge is None:
+            return "git_error", "could not read the worktree's HEAD"
+        if not f.head_at_merge:
+            return "unmerged_commits", "the worktree's HEAD is not the commit its merged PR carried"
+        return None, "closed"
     if not f.claim_head:
-        return "no_claim", "the worker has not reported ready with a tested commit"
+        return "no_claim", "the worker has not reported ready with a tested commit, and its branch has no merged PR"
     if f.claim_published is None or f.head_published is None:
         return "git_error", "could not read the pushed branch"
     if not f.claim_published:
@@ -84,6 +105,16 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
         return "unpublished_commits", "the worktree has commits after the claim that are not pushed"
     return None, "closed"
 
+
+def delivery(f: CloseFacts) -> str:
+    """How a step that passes `decide_close` was delivered, for its close record: `report`, `ready` (the
+    worker's claim) or `by hand` (§ DELIVERED BY HAND)."""
+    if f.kind == "report":
+        return "report"
+    return "ready" if f.claim_head else BY_HAND
+
+
+BY_HAND = "by hand"
 
 # ── the git half, injectable ────────────────────────────────────────────────
 
@@ -112,6 +143,14 @@ def tree_clean(path: Path | None, git: Runner = run_git) -> bool | None:
         return None
     code, out = git(["git", "-C", str(path), "status", "--porcelain"])
     return None if code else out == ""
+
+
+def head_is(path: Path | None, commit: str, git: Runner = run_git) -> bool | None:
+    """Is the worktree's HEAD exactly `commit`? None when git could not say."""
+    if path is None or not path.is_dir():
+        return None
+    code, head = git(["git", "-C", str(path), "rev-parse", "HEAD"])
+    return None if code or not head else head == commit
 
 
 def _ancestor(path: Path, older: str, newer: str, git: Runner) -> bool | None:

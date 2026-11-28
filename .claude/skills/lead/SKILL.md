@@ -50,7 +50,22 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
 
 - **A worker asked (Q-…).** Answer it ONCE, from the plan or an earlier decision, and cite where:
   `tldrack lead tell S2 "Use 410: the plan's § API says deleted worlds are gone for good." --from "plan § API" --question Q-3f2a`.
-  Only when the plan and the answered decisions cannot settle it, escalate.
+  Only when the plan and the answered decisions cannot settle it, escalate. `lead status` shows the
+  start of a long question; `tldrack lead question Q-3f2a` (or `status --json`) prints all of it. Read the
+  whole question before you answer it.
+- **A tell is typed only when the worker's pane is safe**, and `lead tell` answers at once whether it went
+  or waits and why (`hold`), with its id (`T-…`). `lead status` § QUEUED lists what still waits.
+  - It no longer holds: `tldrack lead drop T-12`.
+  - Your new tell replaces the earlier ones: `tldrack lead tell S2 "…" --supersede`.
+  - A tell that waits 20 minutes is dropped, never typed late, and you are woken (`S2 never got your tell`):
+    say it again only if it still holds.
+  Never type into a worker's pane yourself (`tmux send-keys`): that is what the typist exists to prevent.
+- **A decision you escalated is moot** (the block it described is gone): take it back, so its steps
+  unpark and the operator's inbox says why: `tldrack lead escalate --withdraw D-2ab84403 --reason "PR 412 merged"`.
+  Only your own run's escalations, never one the operator has answered.
+- **A worker never started** (`S2's worker never started`): its brief did not reach it. QUEUED says whether
+  the brief still waits and what holds it (a trust prompt, a shell question, a draft); if nothing waits,
+  `tldrack lead tell S2 "Run tldrack lead brief and start."`.
 - **Escalate only a real decision** — product direction, money, a security or data-model call, a
   preference with no dominant answer. If nearly every operator would answer the same, it is a
   default: decide it and say so. Decide whether it blocks:
@@ -71,6 +86,11 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
 worker only after checking it itself: free, no open question, no running children, clean worktree, the
 claimed commit on the pushed branch (or a report step's report saved). A refusal names what is missing. You
 never kill a session yourself.
+
+A change step whose worker never got a `ready` through, but whose own PR has MERGED, also closes: the
+worktree must be clean and its HEAD the merged PR's head. NEXT offers it (`its PR merged with no ready
+report`), the step line then reads `delivered by hand`, and a step you already abandoned for this reason can
+be closed the same way. Say so in your end report: that work was not published by the bridge.
 
 When every step is closed or abandoned (`tldrack lead abandon S3 --reason "…"`), finish with
 `tldrack lead end --report "<what landed, the PR links, what is left>"` and tell the operator.

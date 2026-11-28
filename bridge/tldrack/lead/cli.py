@@ -144,9 +144,27 @@ def spawn(step_id: str, follow_up: bool) -> None:
 @click.argument("text")
 @click.option("--from", "source", help='Where the answer comes from: "plan §3", a decision key.')
 @click.option("--question", help="The worker question this answers (Q-…).")
-def tell(step_id: str, text: str, source: str | None, question: str | None) -> None:
-    """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's."""
-    show(post("tell", {"step": step_id, "text": text, "from": source, "question": question}))
+@click.option("--supersede", is_flag=True, help="Drop your earlier tells still waiting for this worker: this one replaces them.")
+def tell(step_id: str, text: str, source: str | None, question: str | None, supersede: bool) -> None:
+    """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's.
+    The answer says whether it was typed or waits, and why; a tell that waits 20 minutes is dropped and you
+    are told, never typed late."""
+    show(post("tell", {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}))
+
+
+@lead.command()
+@click.argument("queued")
+def drop(queued: str) -> None:
+    """Take back one line still waiting for a worker (T-…, from `lead status` § QUEUED)."""
+    show(post("drop", {"queued": queued}))
+
+
+@lead.command()
+@click.argument("question_id")
+@click.option("--json", "as_json", is_flag=True)
+def question(question_id: str, as_json: bool) -> None:
+    """One worker question, whole (Q-…): `lead status` shows only the start of a long one."""
+    show(post("question", {"question": question_id}), as_json=as_json)
 
 
 @lead.command()
@@ -157,6 +175,8 @@ def tell(step_id: str, text: str, source: str | None, question: str | None) -> N
 @click.option("--blocking", is_flag=True)
 @click.option("--assume", help="What the work does meanwhile (non-blocking).")
 @click.option("--option", "options", multiple=True, help="An answer the operator can press (2–6).")
+@click.option("--withdraw", help="Take back a decision YOU opened that is now moot (D-…); needs --reason.")
+@click.option("--reason", help="Why the withdrawn decision no longer needs the operator.")
 def escalate(
     question: str | None,
     title: str | None,
@@ -165,8 +185,18 @@ def escalate(
     blocking: bool,
     assume: str | None,
     options: tuple[str, ...],
+    withdraw: str | None,
+    reason: str | None,
 ) -> None:
-    """A real decision for the operator's inbox. Answer what you can from the plan first."""
+    """A real decision for the operator's inbox. Answer what you can from the plan first.
+    `--withdraw D-… --reason "…"` takes back one of yours that events have settled; its steps unpark."""
+    if withdraw is not None:
+        if not reason:
+            raise click.UsageError('--withdraw needs --reason "why it is moot"')
+        show(post("escalate", {"withdraw": withdraw, "reason": reason}))
+        return
+    if reason is not None:
+        raise click.UsageError("--reason goes with --withdraw")
     body = {
         "question": question,
         "title": title,
@@ -182,7 +212,8 @@ def escalate(
 @click.argument("step_id")
 def close(step_id: str) -> None:
     """End a worker session once the bridge verifies its work (free, no question, no children, clean
-    tree, the claimed commit on its pushed branch or a saved report)."""
+    tree, the claimed commit on its pushed branch or a saved report). A change step with no `ready`
+    report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand)."""
     show(post("close", {"step": step_id}))
 
 

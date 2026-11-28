@@ -10,6 +10,7 @@ refuses a step that already has a worker, is closed or is parked), never against
                                          └─(report) report→ reported ─close→ closed
     any live state ─contradicted assumption→ reopened ─tell / spawn --follow-up→ working / spawning
     spawning ─create failed→ failed ─spawn→ spawning          any ─abandon→ abandoned
+    working ─its PR merged with no `ready`→ closed, and so may an `abandoned` step (close.py § DELIVERED BY HAND)
 `parked` is not a state: it is computed from the inbox (an open blocking decision links the step).
 
 ── EVENTS ────────────────────────────────────────────────────────────────────
@@ -71,8 +72,27 @@ MAX_PARALLEL = 8
 MAX_STEPS = 64
 MAX_BRIEF = 12000
 MAX_REPORT_BYTES = 512 * 1024
-#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait` and a held assumption do not.
-WAKING = frozenset({"ready", "ci", "merged", "stopped", "blocked", "asked", "gone", "answered", "dismissed", "failed"})
+#: A worker's question, stored whole. `lead status` prints its first `QUESTION_SHOWN` characters and
+#: `lead question Q-…` (or `status --json`) the rest: a question cut mid-sentence was answered wrong.
+MAX_QUESTION = 8000
+QUESTION_SHOWN = 600
+#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait`, `withdrawn` and a held assumption do not.
+WAKING = frozenset(
+    {
+        "ready",
+        "ci",
+        "merged",
+        "stopped",
+        "blocked",
+        "asked",
+        "gone",
+        "answered",
+        "dismissed",
+        "failed",
+        "never_started",
+        "undelivered",
+    }
+)
 
 
 class LeadError(InboxError):
@@ -424,7 +444,7 @@ class LeadRuns:
     # ── worker questions ────────────────────────────────────────────────────────
 
     def ask(self, run_id: str, step_id: str, session: str, text: object, *, blocking: bool, assumption: object = None) -> dict:
-        question = flat(text, 1000)
+        question = flat(text, MAX_QUESTION)
         if not question:
             raise LeadError("a question needs text")
         assumed = None if blocking else flat(assumption, 400) or None
@@ -603,8 +623,19 @@ def next_actions(
                 actions.append({"verb": "close", "step": sid, "why": f"PR open, CI {ci}"})
         elif state == "reported" and (row is None or row.get("state") == "free"):
             actions.append({"verb": "close", "step": sid, "why": "report saved"})
+        elif (
+            state == "working"
+            and worker.get("pr_state") == "merged"
+            and worker.get("stage") != "ready"
+            and (row is None or row.get("state") == "free")
+        ):
+            actions.append({"verb": "close", "step": sid, "why": "its PR merged with no ready report (published by hand)"})
         elif state == "working" and row is None and s.get("worker_lineage"):
             actions.append({"verb": "spawn --follow-up", "step": sid, "why": "its worker session is gone"})
+        elif state == "working" and row is not None and (s.get("observed") or {}).get("never_started"):
+            if not (s.get("observed") or {}).get("started"):
+                why = "its worker is idle and never started: QUEUED says whether its brief still waits; else tell it to run `tldrack lead brief`"
+                actions.append({"verb": "tell", "step": sid, "why": why})
     if steps and all(s["state"] in FINAL for s in steps):
         actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
     return actions

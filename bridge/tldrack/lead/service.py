@@ -27,15 +27,15 @@ from typing import Any
 
 from tldrack import routing
 from tldrack.attention import running_descendants
-from tldrack.inbox import Inbox, InboxError
+from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
-from tldrack.lead.close import CloseFacts, decide_close, publication, tree_clean
+from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
-from tldrack.lead.runs import FINAL, SPAWNABLE, LeadError, LeadRuns, branch_for, deps_met, next_actions
+from tldrack.lead.runs import FINAL, QUESTION_SHOWN, SPAWNABLE, LeadError, LeadRuns, branch_for, deps_met, next_actions
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
-from tldrack.pane_typist import UNSUBMITTED, PaneTypist
+from tldrack.pane_typist import STALE, UNSUBMITTED, PaneTypist
 
 BODY_MAX = 600 * 1024
 #: Every `POST /lead/<verb>`; each is a `verb_<name>` method below. `launch` is the operator's (the rack's
@@ -48,6 +48,8 @@ LEAD_VERBS = (
     "step",
     "spawn",
     "tell",
+    "drop",
+    "question",
     "escalate",
     "close",
     "peek",
@@ -78,6 +80,7 @@ GIT_TIMEOUT = 30
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
 WAITING_SHOWN_SECONDS = 60.0
+QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 
 
 @dataclass
@@ -427,12 +430,20 @@ class LeadService:
             actions=view["next"],
             worker_live=view["worker_live"],
             repo=self._repo_line(run),
+            # A line a flush is about to type is not news; `--json` below carries every one.
+            queued=[item for item in view["queued"] if item["age"] >= WAITING_SHOWN_SECONDS],
+            question_shown=QUESTION_SHOWN,
         )
         return 200, {
             "ok": True,
             "run": run["id"],
             "text": text,
             "next": view["next"],
+            # Whole, never cut: `--json` is what a lead reads when the text above shortened one.
+            "questions": [
+                {key: q[key] for key in ("id", "step_id", "blocking", "assumption", "text")} for q in view["questions"]
+            ],
+            "queued": [{**item, "id": f"T-{item['id']}"} for item in view["queued"]],
             "repo": run.get("repo"),
             "base": run["base"],
         }
@@ -469,7 +480,26 @@ class LeadService:
             "worker_live": worker_live,
             "worker_rows": worker_rows,
             "parked": parked,
+            "queued": self._queued(steps),
         }
+
+    def _queued(self, steps: list[dict]) -> list[dict]:
+        """Every line waiting for one of these steps' workers, oldest first: `{id, step_id, kind, age, hold,
+        text}`. What `lead status` lists, so a lead sees a held tell and can take it back (`lead drop`)."""
+        by_session = {s["worker_session"]: s["step_id"] for s in steps if s.get("worker_session") and s["state"] not in FINAL}
+        now = self._clock()
+        return [
+            {
+                "id": item["id"],
+                "step_id": by_session[item["session"]],
+                "kind": item["kind"],
+                "age": now - item["queued_at"],
+                "hold": item["hold"],
+                "text": item["text"],
+            }
+            for item in self.typist.pending()
+            if item["session"] in by_session
+        ]
 
     def _waiting(self) -> dict[str, dict]:
         """Per session, the oldest queued line held past `WAITING_SHOWN_SECONDS`, with its `age`: a stuck
@@ -631,7 +661,6 @@ class LeadService:
             status, body = self._wt("POST", "/group-join", join, repo=run.get("repo"))
             if status >= 400:
                 return self._spawn_failed(run, step, body.get("error") or "could not join the run's task group")
-        cli = self.bridge.kind_of(profile)
         request = {
             "branch": branch,
             "profile": profile,
@@ -645,8 +674,6 @@ class LeadService:
         if worker_model:
             request["model"] = worker_model
         prompt = brief.worker_prompt(run, step)
-        if cli == "claude":
-            request["prompt"] = prompt
         # A respawn's new brief replaces any the last attempt never delivered, or both would go.
         self.typist.drop_pending(session, "superseded", kind="brief")
         status, body = self._wt("POST", "/create", request, repo=run.get("repo"))
@@ -655,9 +682,12 @@ class LeadService:
         session = body.get("session") or session
         if session != f"wt-{branch.replace('/', '-')}":
             self.runs.update_step(run["id"], step["step_id"], worker_session=session)
-        if cli != "claude":
-            # Unpinned: /create mints the worker's lineage in its job; `_pin_lines` pins it once seen.
-            self.typist.queue(session, None, "brief", prompt)
+        # EVERY worker's first line goes through the typist, Claude's too: `/create` is sent no prompt. The
+        # plugin's own first-prompt typing has no queue behind it, so a brief that met a shell's update
+        # question or a trust prompt was gone, and nothing said so (2026-11-27). Here it waits, held for a
+        # reason `lead status` prints, and is typed once the pane is the agent's empty input.
+        # Unpinned: /create mints the worker's lineage in its job; `_pin_lines` pins it once seen.
+        self.typist.queue(session, None, "brief", prompt)
         return 202, {
             "ok": True,
             "step": step["step_id"],
@@ -722,17 +752,53 @@ class LeadService:
         qid = payload.get("question")
         if isinstance(qid, str) and qid:
             self.runs.settle_question(qid, state="resolved", resolution=text[:1000], source=source)
-        self.typist.queue(
+        superseded = 0
+        if payload.get("supersede"):
+            # The lead says this tell replaces what it said before: the older ones are never typed.
+            superseded = self.typist.drop_pending(step["worker_session"], "superseded", kind="tell")
+        queued_id = self.typist.queue(
             step["worker_session"], self._identity(worker), "tell", brief.tell_line(run, step["step_id"], text, source)
         )
         if step["state"] == "reopened":
             self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
         self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source})
         self._flush(live)
-        return 202, {"ok": True, "queued": True}
+        waiting = [item for item in self.typist.pending(step["worker_session"])]
+        mine = next((item for item in waiting if item["id"] == queued_id), None)
+        return 202, {
+            "ok": True,
+            "queued": True,
+            "id": f"T-{queued_id}",
+            "delivered": mine is None,
+            **({"superseded": superseded} if superseded else {}),
+            # Still waiting: why, and how many older lines go first. A lead reads this at once, not an hour on.
+            **({"hold": mine["hold"], "ahead": sum(1 for item in waiting if item["id"] < queued_id)} if mine is not None else {}),
+        }
+
+    def verb_drop(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead drop T-…`: take back one line still waiting for a worker of this run (pane_typist.py § QUEUED)."""
+        _, run = self._lead(caller, self._live())
+        match = QUEUED_ID_RE.fullmatch(str(payload.get("queued") or ""))
+        if match is None:
+            raise LeadError("name the queued line: T-… (`lead status` lists them)")
+        sessions = {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}
+        dropped = self.typist.drop(int(match.group(1)), "dropped by the lead", sessions=sessions)
+        if dropped is None:
+            raise LeadError(f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, or in its input)", 409)
+        return 200, {"ok": True, "dropped": match.group(0), "text": dropped["text"]}
+
+    def verb_question(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead question Q-…`: one worker question of this run, whole (`lead status` shortens a long one)."""
+        _, run = self._lead(caller, self._live())
+        question = self.runs.question(str(payload.get("question") or ""))
+        if question["run_id"] != run["id"]:
+            raise LeadError("no such question in this run", 404)
+        return 200, {"ok": True, "question": question, "text": brief.question_text(question)}
 
     def verb_escalate(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
+        if payload.get("withdraw") is not None:
+            return self._withdraw(run, payload)
         qid = payload.get("question")
         question = self.runs.question(qid) if isinstance(qid, str) and qid else None
         blocking = payload.get("blocking")
@@ -763,11 +829,35 @@ class LeadService:
                 self.runs.settle_question(question["id"], state="escalated", decision_key=result["key"])
         return (201 if result["outcome"] == "opened" else 200), {"ok": True, **result}
 
+    def _withdraw(self, run: Mapping, payload: Mapping[str, Any]) -> tuple[int, dict]:
+        """`lead escalate --withdraw D-… --reason "…"`: the lead takes back an escalation of its OWN run that
+        is moot (inbox.py § WITHDRAWN). Never another source's row, never one already answered."""
+        key = payload.get("withdraw")
+        reason = flat(payload.get("reason"), MAX_REASON)
+        if not isinstance(key, str) or not key:
+            raise LeadError("name the decision to withdraw: D-…")
+        if not reason:
+            raise LeadError('say why it is moot: --reason "…"')
+        row = self.inbox.source_of(key)
+        if row is None or row["source"] != "lead" or row["run_id"] != run["id"]:
+            raise LeadError(f"{key} is not a decision this run's lead opened", 404)
+        if row["state"] != "open":
+            raise LeadError(f"{key} is already {row['state']}", 409)
+        if not self.inbox.withdraw(key, reason=reason, by=f"lead {run['lead_session']}"):
+            raise LeadError(f"{key} is no longer open", 409)
+        self.runs.event(run["id"], "withdrawn", None, {"decision": key, "reason": reason, "steps": row["steps"]})
+        return 200, {"ok": True, "key": key, "outcome": "withdrawn", "unparked": row["steps"]}
+
     def verb_close(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
+        if step["state"] == "closed":
+            raise LeadError(f"{step['step_id']} is already closed", 409)
         facts = self.close_facts(run, step, live)
+        if step["state"] == "abandoned" and (facts.claim_head or not facts.merged_head):
+            # Only the by-hand proof reopens the record (close.py § DELIVERED BY HAND).
+            raise LeadError(f"{step['step_id']} is abandoned, and its branch has no merged PR to close it on", 409)
         code, why = decide_close(facts)
         if code is not None:
             return 409, {"ok": False, "code": code, "error": why}
@@ -781,7 +871,15 @@ class LeadService:
                 if status >= 400:
                     return 500, {"ok": False, "error": body.get("error") or "the kill failed"}
                 killed = bool(body.get("killed"))
-        record = {"claim": facts.claim_head, "killed": killed, "at": self._clock(), "kind": step["kind"]}
+        delivered = delivery(facts)
+        record = {
+            "claim": facts.claim_head,
+            "killed": killed,
+            "at": self._clock(),
+            "kind": step["kind"],
+            "delivered": delivered,
+            **({"merged_head": facts.merged_head} if not facts.claim_head and facts.merged_head else {}),
+        }
         self.runs.update_step(
             run["id"],
             step["step_id"],
@@ -789,9 +887,9 @@ class LeadService:
             closed_at=self._clock(),
             close_facts=record,
             expect=(step["state"],),
-            event=("closed", {"killed": killed}),
+            event=("closed", {"killed": killed, "delivered": delivered}),
         )
-        return 200, {"ok": True, "step": step["step_id"], "killed": killed}
+        return 200, {"ok": True, "step": step["step_id"], "killed": killed, "delivered": delivered}
 
     def close_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> CloseFacts:
         row = live.get(step.get("worker_session") or "")
@@ -824,6 +922,10 @@ class LeadService:
             facts.claim_head = worker["head"]
             branch = worker.get("publication_branch") or step.get("branch")
             facts.claim_published, facts.head_published = publication(path, branch, facts.claim_head, worker, self.bridge.git)
+        elif worker.get("pr_state") == "merged" and SHA_RE.fullmatch(str(worker.get("pr_head") or "")):
+            # No claim, but its own PR merged: close.py § DELIVERED BY HAND.
+            facts.merged_head = worker["pr_head"]
+            facts.head_at_merge = head_is(path, facts.merged_head, self.bridge.git)
         return facts
 
     @staticmethod
@@ -999,6 +1101,8 @@ class LeadService:
                     "lead_model": run.get("lead_model"),
                     "worker_model": run.get("worker_model"),
                     "decisions": self.inbox.open_rows(run["id"]),
+                    # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
+                    "withdrawn": self.inbox.withdrawn_rows(run["id"]),
                 }
             )
         return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}
@@ -1154,7 +1258,14 @@ class LeadService:
         return self.bridge.kind_of(row.get("profile")) if isinstance(row.get("profile"), str) else None
 
     def _flush(self, live: Mapping[str, dict]) -> list[dict]:
-        return self.typist.flush(live, self._cli_of)
+        typed = self.typist.flush(live, self._cli_of)
+        for item in self.typist.take_dropped():
+            # A tell held past its age was dropped, never typed late (pane_typist.py § QUEUED): its lead hears.
+            step = self.runs.worker_step(item["session"])
+            if step is not None and item.get("kind") == "tell":
+                detail = {"queued": item["id"], "why": item.get("hold"), "age": item.get("age"), "reason": STALE}
+                self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
+        return typed
 
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:
         events = self.runs.unwoken(run["id"])

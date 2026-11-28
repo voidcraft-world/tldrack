@@ -62,8 +62,9 @@ def workspace_for_session(session: str) -> Path | None:
 
 
 def capture(session: str) -> str | None:
-    """The pane's visible rows, or None when the session is gone."""
-    code, out, _err = run_bounded(["tmux", "capture-pane", "-p", "-t", pane_target(session)])
+    """The pane's visible rows with their escape sequences (`-e`), or None when the session is gone.
+    Why the styles are kept: owned by delivery.py — see the note there."""
+    code, out, _err = run_bounded(["tmux", "capture-pane", "-p", "-e", "-t", pane_target(session)])
     return out if code == 0 else None
 
 
