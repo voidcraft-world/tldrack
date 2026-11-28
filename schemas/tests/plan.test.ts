@@ -91,6 +91,14 @@ describe('getting at plans from the rack', () => {
     assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: '' }).success, false);
   });
 
+  it('a request names a session or asks for a new one, never both and never neither', () => {
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'new', about: 'x', new_session: {} }).success);
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'import', path: 'docs/old.md', new_session: { cwd: '/work/app' } }).success);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', about: 'x' }).success, false);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', about: 'x', session: 'vc-3', new_session: {} }).success, false);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', about: 'x', new_session: { profile: 'claude-a' } }).success, false);
+  });
+
   it('a launch names a plan by its key, never by a path', () => {
     assert.equal(lead_launch_request_schema.parse({ profile: 'auto', plan: '0123456789abcdef' }).plan, '0123456789abcdef');
     assert.equal(lead_launch_request_schema.safeParse({ profile: 'auto', plan: '/work/app/docs/plan.html' }).success, false);

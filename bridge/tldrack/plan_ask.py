@@ -1,10 +1,23 @@
-"""NEW PLAN and IMPORT PLAN: a request the rack writes for the operator and puts in an agent's draft.
+"""NEW PLAN and IMPORT PLAN: a request the rack writes for the operator and hands to an agent.
 
 Writing or converting a plan is file work, and the bridge reads no file an agent or a page named
-(`plans.py` owns why). So the rack's two plan buttons do not do the work. They ask an agent to: the
-bridge composes one line and puts it in the chosen session's input WITHOUT pressing Enter
-(`pane_typist.draft_line`). The operator reads it, changes it if they like, and sends it. Nothing
-runs that they did not send.
+(`plans.py` owns why). So the rack's two plan buttons do not do the work. They ask an agent to, through
+one of two doors, and in both nothing runs that the operator did not send:
+
+- **A live session.** The bridge composes one line and puts it in that session's input WITHOUT
+  pressing Enter (`pane_typist.draft_line`). The operator reads it, changes it if they like, and
+  sends it there.
+- **A NEW SESSION**, the page's default (`new_session_of`). Writing a plan reads a lot of code, and
+  that reading belongs in a context of its own, not on top of whatever another session was doing.
+  The line becomes the new session's FIRST PROMPT, so it is sent as the session starts: the press that
+  starts it is the operator's send, which is why the page arms it (two presses, like LEAD THIS PLAN).
+  The bridge picks everything else, none of it from the request: the account by AUTO among the CLIs
+  that take a first prompt (`profiles.PROMPT_KINDS`), the directory from the operator's saved launch
+  directories (`launch_directories.py`; the request may name one of those, never another), the
+  permission mode the profile's own default, and a generated `vc-N` name (`session_names.py`
+  `next_generated_name`), so the rack labels the session from that first prompt. A line too long
+  for a first prompt (`main.SPAWN_PROMPT_MAX`; only a very long IMPORT path) is refused with the line,
+  to send in a live session instead.
 
 The line is built HERE, from a closed set of templates and two short fields, never taken whole from
 the request. A page on an allowed origin can therefore ask for one of these two requests and nothing
@@ -81,6 +94,22 @@ def request_text(kind: object, *, about: object = None, path: object = None) -> 
     if kind == "import":
         return IMPORT.format(path=path_for_prompt(path, PATH_MAX, "the plan document's path"))
     raise PlanError(f"kind must be one of {', '.join(KINDS)}")
+
+
+def new_session_of(payload: dict) -> dict | None:
+    """The request's `new_session` ({cwd?}) when it asks for one, else None; a PlanError when it is malformed or
+    also names a session. `cwd` is only checked for shape here: `launch_directories.resolve` decides (module note)."""
+    fresh = payload.get("new_session")
+    if fresh is None:
+        return None
+    if payload.get("session") is not None:
+        raise PlanError("name a session or ask for a new one, not both")
+    if not isinstance(fresh, dict) or set(fresh) - {"cwd"}:
+        raise PlanError("new_session takes only cwd")
+    cwd = fresh.get("cwd")
+    if cwd is not None and not isinstance(cwd, str):
+        raise PlanError("new_session.cwd must be a saved launch directory")
+    return {"cwd": cwd}
 
 
 def refusal_for_lead(kind: object, is_lead: bool) -> str | None:

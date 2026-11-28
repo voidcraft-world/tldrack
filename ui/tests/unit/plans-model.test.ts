@@ -5,7 +5,19 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
 import { post_plan_ask, post_plan_forget, type PlansState, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
 import * as pages from '../../src/config/pages.ts';
-import { ago, ask_targets, place_of, plan_tiles, session_label, type PlanSessionRow } from '../../src/plans/plans-model.ts';
+import {
+    NEW_SESSION,
+    ago,
+    ask_request,
+    ask_targets,
+    directory_label,
+    initial_directory,
+    initial_target,
+    place_of,
+    plan_tiles,
+    session_label,
+    type PlanSessionRow,
+} from '../../src/plans/plans-model.ts';
 import type { LeadRun, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
 
@@ -93,6 +105,35 @@ describe('the PLANS page', () => {
         assert.equal(session_label({ session: 'vc-1' }), 'vc-1');
     });
 
+    test('the picker starts on a new session unless the last pick is still on offer', () => {
+        const targets = ask_targets(SESSIONS);
+        assert.equal(initial_target(null, targets), NEW_SESSION);
+        assert.equal(initial_target('vc-3', targets), 'vc-3');
+        assert.equal(initial_target('vc-9', targets), NEW_SESSION);
+        assert.equal(initial_target(NEW_SESSION, targets), NEW_SESSION);
+        assert.ok(!/^[A-Za-z0-9_-]+$/.test(NEW_SESSION), 'no tmux session name can be the new-session value');
+    });
+
+    test('a press asks for a new session in a directory, or names a live one, never both', () => {
+        assert.deepEqual(ask_request('new', '  a faster load ', NEW_SESSION, '/work/app'), { kind: 'new', about: 'a faster load', new_session: { cwd: '/work/app' } });
+        assert.deepEqual(ask_request('import', 'docs/old.md', NEW_SESSION, null), { kind: 'import', path: 'docs/old.md', new_session: {} });
+        assert.deepEqual(ask_request('new', 'x', 'vc-3', '/work/app'), { kind: 'new', about: 'x', session: 'vc-3' });
+    });
+
+    test('a new session starts in the last directory while it is still saved, else the default', () => {
+        const state = {
+            directories: [{ label: 'app', path: '/work/app' }, { label: 'site', path: '/work/site' }],
+            default_path: '/work/app',
+            bridge_path: '/work/app',
+        };
+        assert.equal(initial_directory(null, '/work/site'), null);
+        assert.equal(initial_directory(state, null), '/work/app');
+        assert.equal(initial_directory(state, '/work/site'), '/work/site');
+        assert.equal(initial_directory(state, '/gone'), '/work/app');
+        assert.equal(directory_label(state, '/work/site'), 'site');
+        assert.equal(directory_label(null, '/work/site'), '/work/site');
+    });
+
     test('a path reads as its file and the two folders above it', () => {
         assert.deepEqual(place_of('/work/app/docs/plans/load.html'), { file: 'load.html', folder: 'docs/plans' });
         assert.deepEqual(place_of('load.html'), { file: 'load.html', folder: '' });
@@ -119,8 +160,19 @@ describe('the PLANS page\'s verbs', () => {
     test('NEW PLAN sends two fields and gets back the line the bridge wrote', async () => {
         const sent: Sent[] = [];
         const result = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'a faster load' }, fake_fetch(200, { ok: true, session: 'vc-3', text: 'Write a tldrack plan…' }, sent));
-        assert.deepEqual(result, { ok: true, session: 'vc-3', text: 'Write a tldrack plan…' });
+        assert.deepEqual(result, { ok: true, session: 'vc-3', text: 'Write a tldrack plan…', started: false, profile: null, cwd: null });
         assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/plan/ask', body: { kind: 'new', session: 'vc-3', about: 'a faster load' } }]);
+    });
+
+    test('a new session comes back started, with the account and the directory', async () => {
+        const sent: Sent[] = [];
+        const answer = { ok: true, session: 'vc-4', text: 'Write a tldrack plan…', started: true, profile: 'claude-a', cwd: '/work/app' };
+        const result = await post_plan_ask(base_url, { kind: 'new', about: 'a faster load', new_session: { cwd: '/work/app' } }, fake_fetch(201, answer, sent));
+        assert.deepEqual(result, { ok: true, session: 'vc-4', text: 'Write a tldrack plan…', started: true, profile: 'claude-a', cwd: '/work/app' });
+        assert.deepEqual(sent[0]!.body, { kind: 'new', about: 'a faster load', new_session: { cwd: '/work/app' } });
+        const none = await post_plan_ask(base_url, { kind: 'new', about: 'x', new_session: {} },
+            fake_fetch(503, { ok: false, error: 'no account can start a session right now', text: 'Write…' }, []));
+        assert.deepEqual(none, { ok: false, error: 'no account can start a session right now', text: 'Write…' });
     });
 
     test('a request that could not go in keeps its reason and its line, to copy', async () => {

@@ -1,6 +1,6 @@
 import pytest
 
-from tldrack.session_names import SessionNameStore, parse_names, prompt_name
+from tldrack.session_names import MAX_GENERATED, SessionNameStore, is_generated, next_generated_name, parse_names, prompt_name
 
 
 @pytest.mark.parametrize(
@@ -175,3 +175,10 @@ def test_a_reopened_lead_takes_its_label_back(tmp_path):
     names = SessionNameStore(tmp_path / "names.json")
     names.adopt(f"{LEAD}-2", "laya-data")
     assert names.get_all() == {f"{LEAD}-2": "laya-data"}
+
+
+def test_a_bridge_minted_name_is_the_lowest_free_generated_one():
+    assert next_generated_name([]) == "vc-1"
+    assert next_generated_name(["vc-1", "vc-3", "notes", None]) == "vc-2"
+    assert is_generated(next_generated_name(["vc-1"]))
+    assert next_generated_name(f"vc-{n}" for n in range(1, MAX_GENERATED + 1)) is None

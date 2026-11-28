@@ -9,8 +9,9 @@
  *
  * Free of the DOM: it runs under bare `node --test`.
  */
+import type { LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
 import type { LeadRun, LeadState } from '@tldrack/schemas/lead.ts';
-import { plan_card, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
+import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
 export interface PlanSessionRow {
@@ -95,6 +96,37 @@ export interface AskTarget {
     label: string;
     /** A lead does not write files, so NEW PLAN is not offered to it (`bridge/tldrack/plan_ask.py`). */
     lead: boolean;
+}
+
+/**
+ * The picker's value for "start a session for it", the default. `+` is outside a tmux session name's charset
+ * (`[A-Za-z0-9_-]`), so no live session can ever be mistaken for it.
+ */
+export const NEW_SESSION = '+new';
+
+/** What the picker starts on: the last pick while it is still offered, else a new session. */
+export function initial_target(remembered: string | null, targets: readonly AskTarget[]): string {
+    return remembered && targets.some((item) => item.session === remembered) ? remembered : NEW_SESSION;
+}
+
+/**
+ * The body for one press. A new session goes to `cwd` when the page could read the saved directories, else to
+ * the bridge's own default (an empty `new_session`): the bridge refuses any directory that is not saved.
+ */
+export function ask_request(kind: 'new' | 'import', field: string, target: string, cwd: string | null): PlanAskRequest {
+    const where = target === NEW_SESSION ? { new_session: cwd ? { cwd } : {} } : { session: target };
+    return kind === 'new' ? { kind, about: field.trim(), ...where } : { kind, path: field.trim(), ...where };
+}
+
+/** The directory a new session starts in: the last one picked while it is still saved, else the saved default. */
+export function initial_directory(state: LaunchDirectories | null, remembered: string | null): string | null {
+    if (!state) return null;
+    return remembered && state.directories.some((row) => row.path === remembered) ? remembered : state.default_path;
+}
+
+/** A saved directory's label, for the notice after a start; the path itself when it is not in the list. */
+export function directory_label(state: LaunchDirectories | null, path: string): string {
+    return state?.directories.find((row) => row.path === path)?.label ?? path;
 }
 
 /** The live sessions a request can be put to, by name. A worker is left out: it has one step to do. */

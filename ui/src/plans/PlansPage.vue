@@ -6,14 +6,19 @@
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
  * - **Lead**: LEAD THIS PLAN starts a lead that already has the plan, so it does not ask for one. It
  *   starts an agent on an account, so it takes two presses.
- * - **Make**: NEW PLAN and IMPORT PLAN put a request in a session's input and stop. The bridge writes
- *   that request and presses no Enter (`bridge/tldrack/plan_ask.py` owns the words and why this page
- *   cannot choose them); the operator reads it in the session and sends it. When it cannot go in
- *   (the agent is mid-turn, a draft is in the way) the page says why and offers the line to copy.
+ * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
+ *   owns the words, why this page cannot choose them, and why the two doors differ) to an agent.
+ *   By default to a NEW SESSION, started in one of the saved launch directories with the request as
+ *   its first prompt: that sends it, and starts an agent on an account, so it takes two presses like
+ *   LEAD. Or to a live session, into its input with no Enter, for the operator to read and send there.
+ *   When it cannot go anywhere (the agent is mid-turn, a draft is in the way, no account is free) the
+ *   page says why and offers the line to copy.
  *
  * Nothing is kept in the page: three reads are polled (`/plans`, `/lead/state`, `/snapshot`), so a
- * reload shows the same. What is a tile and who is on it: `plans-model.ts`.
+ * reload shows the same; the saved directories are read when a form opens. Only the last session and
+ * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
+import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
@@ -24,12 +29,31 @@ import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
 import { parse_session_row } from '../engine/terminal/terminal-status-logic.ts';
-import { ask_targets, plan_tiles, type PlanSessionRow, type PlanTile } from './plans-model.ts';
+import {
+    NEW_SESSION,
+    ask_request,
+    ask_targets,
+    directory_label,
+    initial_directory,
+    initial_target,
+    plan_tiles,
+    type PlanSessionRow,
+    type PlanTile,
+} from './plans-model.ts';
 
 const POLL_MS = 4000;
 /** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
 const ARM_MS = 4000;
 const LAST_SESSION_KEY = 'tldrack:plans-ask-session';
+const LAST_DIRECTORY_KEY = 'tldrack:plans-ask-directory';
+
+/** A remembered pick is a convenience: a browser that keeps no storage just starts on the defaults. */
+function remembered(key: string): string | null {
+    try { return localStorage.getItem(key); } catch { return null; }
+}
+function remember(key: string, value: string): void {
+    try { localStorage.setItem(key, value); } catch { /* the next visit starts on the defaults */ }
+}
 
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const page = (name: string): string => new URL(name, window.location.href).href;
@@ -83,36 +107,77 @@ const total = computed(() => tiles.value.running.length + tiles.value.finished.l
 const form = ref<'new' | 'import' | null>(null);
 const about = ref('');
 const doc_path = ref('');
-const target = ref(localStorage.getItem(LAST_SESSION_KEY) ?? '');
+const picked_target = ref(remembered(LAST_SESSION_KEY));
 const sending = ref(false);
 
 /** A lead does not write files, so it is not offered a plan to write. */
 const targets = computed(() => ask_targets(sessions.value).filter((item) => form.value !== 'new' || !item.lead));
+/** The last pick while it is still on offer, else a new session (`plans-model.ts`). */
+const target = computed({
+    get: () => initial_target(picked_target.value, targets.value),
+    set: (value: string) => { picked_target.value = value; },
+});
+const fresh = computed(() => target.value === NEW_SESSION);
+
+/** The saved launch directories, read when a form opens; null on a bridge that has none to say. */
+const directories = ref<LaunchDirectories | null>(null);
+const picked_directory = ref(remembered(LAST_DIRECTORY_KEY));
+const directory = computed({
+    get: () => initial_directory(directories.value, picked_directory.value) ?? '',
+    set: (value: string) => { picked_directory.value = value; },
+});
+
+async function read_directories(): Promise<void> {
+    const state = await fetch_plugin_state(base_url, '/launch-directories', (body) => {
+        const parsed = launch_directories_schema.safeParse(body);
+        return parsed.success ? parsed.data : null;
+    });
+    if (state) directories.value = state;
+}
+
 const ready = computed(() => {
     const field = form.value === 'new' ? about.value : doc_path.value;
-    return !sending.value && field.trim().length > 0 && targets.value.some((item) => item.session === target.value);
+    return !sending.value && field.trim().length > 0 && (fresh.value || targets.value.some((item) => item.session === target.value));
 });
+const START_KEY = 'ask\u0000new-session';
+const start_armed = computed(() => arm.armed.value === START_KEY);
 
 function open_form(kind: 'new' | 'import'): void {
     form.value = form.value === kind ? null : kind;
     notice.value = null;
+    arm.disarm();
+    if (form.value) void read_directories();
+}
+
+/** A new session starts an agent on an account and sends the request, so it is armed; a draft is not. */
+function press_send(): void {
+    if (!ready.value) return;
+    if (fresh.value) arm.press(START_KEY, () => void send_ask());
+    else void send_ask();
 }
 
 async function send_ask(): Promise<void> {
     if (!ready.value || !form.value) return;
     sending.value = true;
     copied.value = false;
-    const request = form.value === 'new'
-        ? { kind: 'new' as const, session: target.value, about: about.value.trim() }
-        : { kind: 'import' as const, session: target.value, path: doc_path.value.trim() };
-    const result = await post_plan_ask(base_url, request);
+    const kind = form.value;
+    const where = target.value;
+    const cwd = fresh.value ? directory.value || null : null;
+    const result = await post_plan_ask(base_url, ask_request(kind, kind === 'new' ? about.value : doc_path.value, where, cwd));
     sending.value = false;
-    localStorage.setItem(LAST_SESSION_KEY, target.value);
+    remember(LAST_SESSION_KEY, where);
+    if (cwd) remember(LAST_DIRECTORY_KEY, cwd);
     if (result.ok) {
-        notice.value = { text: `In ${result.session}'s input. Read it there, change it if you like, and press Enter.`, bad: false, copy: null };
+        const work = kind === 'new' ? 'writing the plan' : 'converting the document';
+        const place = result.cwd ? ` in ${directory_label(directories.value, result.cwd)}` : '';
+        const account = result.profile ? ` on ${result.profile}` : '';
+        notice.value = result.started
+            ? { text: `Started ${result.session}${account}${place}: it is ${work} and stops before any step. It shows here at its first save.`, bad: false, copy: null }
+            : { text: `In ${result.session}'s input. Read it there, change it if you like, and press Enter.`, bad: false, copy: null };
         form.value = null;
         about.value = '';
         doc_path.value = '';
+        void poll();
     } else {
         notice.value = { text: result.error, bad: true, copy: result.text };
     }
@@ -167,17 +232,17 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
             <span class="fui-tag">{{ total }}</span>
             <span class="plans__grow"></span>
             <button type="button" class="board-btn" :class="{ 'is-on': form === 'new' }" :aria-expanded="form === 'new'"
-                title="Ask a session to write a new plan. The request goes into its input; you send it." @click="open_form('new')">
+                title="Ask an agent to write a new plan: a new session by default, or one already on the rack." @click="open_form('new')">
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>NEW PLAN
             </button>
             <button type="button" class="board-btn" :class="{ 'is-on': form === 'import' }" :aria-expanded="form === 'import'"
-                title="Ask a session to convert a plan document you already have. The request goes into its input; you send it." @click="open_form('import')">
+                title="Ask an agent to convert a plan document you already have: a new session by default, or one already on the rack." @click="open_form('import')">
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>IMPORT PLAN
             </button>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
         </header>
 
-        <form v-if="form" class="fui-panel plans__form" @submit.prevent="send_ask">
+        <form v-if="form" class="fui-panel plans__form" @submit.prevent="press_send">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <label class="plans__field plans__field--wide">
                 <b>{{ form === 'new' ? 'What should it plan?' : 'Which document?' }}</b>
@@ -189,17 +254,32 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
             <label class="plans__field">
                 <b>Which session?</b>
                 <select v-model="target">
-                    <option value="" disabled>pick one</option>
+                    <option :value="NEW_SESSION">＋ a new session</option>
                     <option v-for="item in targets" :key="item.session" :value="item.session">{{ item.label }}{{ item.lead ? ' · lead' : '' }}</option>
                 </select>
             </label>
-            <button type="submit" class="board-btn plans__send" :disabled="!ready">
-                <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ sending ? 'SENDING…' : 'PUT IN ITS INPUT' }}
+            <label v-if="fresh" class="plans__field">
+                <b>In which directory?</b>
+                <select v-if="directories" v-model="directory">
+                    <option v-for="row in directories.directories" :key="row.path" :value="row.path" :title="row.path">{{ row.label }}</option>
+                </select>
+                <select v-else disabled><option>the bridge's default</option></select>
+            </label>
+            <button type="submit" class="board-btn plans__send" :class="{ 'plans__send--armed': start_armed }" :disabled="!ready"
+                :title="fresh ? (start_armed ? 'Press again: this starts an agent on one of your accounts and sends the request' : 'Start a session with this as its first prompt') : 'Put the request in its input, with no Enter'">
+                <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ sending ? 'SENDING…' : fresh ? (start_armed ? 'START IT?' : 'START A SESSION') : 'PUT IN ITS INPUT' }}
             </button>
             <p class="plans__hint">
-                {{ form === 'new'
-                    ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
-                    : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.' }}
+                <template v-if="fresh">
+                    {{ form === 'new'
+                        ? 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it writes the plan and stops before starting it. Two presses, because it starts an agent.'
+                        : 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it converts the document into a tldrack plan beside it and stops. A relative path is read from the directory above. Two presses, because it starts an agent.' }}
+                </template>
+                <template v-else>
+                    {{ form === 'new'
+                        ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
+                        : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.' }}
+                </template>
             </p>
         </form>
 
@@ -217,7 +297,7 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
             The bridge did not answer with its plans. If it is running, it predates this page: restart it.
         </p>
         <p v-else-if="total === 0" class="plans__empty">
-            No plans yet. <b>NEW PLAN</b> asks a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have.
+            No plans yet. <b>NEW PLAN</b> starts a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have.
             A plan appears here the first time any <code>tldrack plan</code> verb touches it.
         </p>
 
@@ -282,6 +362,8 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
 }
 .plans__field input:focus-visible, .plans__field select:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 1px; }
 .plans__send { min-height: 36px; }
+/* The armed amber every armed control on the rack wears (`.plans__btn--armed` below). */
+.plans .plans__send--armed { color: #1d1d1f; background: #f8c146; border-color: #f8c146; }
 .plans__hint { flex: 1 1 100%; margin: 0; font-size: 0.85rem; color: var(--fui-text-dim); }
 
 .plans__notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }

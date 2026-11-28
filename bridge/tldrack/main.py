@@ -174,6 +174,7 @@ from tldrack.features import CODE_WATCH, LEDGER_INGEST, PUBLIC_STATUS, FeatureSw
 from tldrack.profiles import (
     AUTO_PROFILE_ID,
     PROFILE_ID_RE,
+    PROMPT_KINDS,
     ProfileRegistry,
     auth_status,
     install_hooks,
@@ -214,7 +215,7 @@ from tldrack.transcript import (
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
 from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_path
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
-from tldrack.session_names import SessionNameStore, is_generated, resolve_names_path, valid_title
+from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
 from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
 from tldrack.ws_proxy import (
@@ -291,7 +292,7 @@ def spawn_prompt_error(prompt: object, kind: str) -> str | None:
         return "prompt must be one line"
     if prompt.lstrip().startswith("-"):
         return "prompt must not start with '-' (the CLI would read a flag)"
-    if kind not in ("claude", "codex"):
+    if kind not in PROMPT_KINDS:
         return f"a {kind} profile takes no prompt"
     return None
 
@@ -2012,6 +2013,37 @@ def build_status_handler(
             body["prompt"] = True
         return 201, body
 
+    # Two presses landing together must not mint the same `vc-N`: the name is picked and taken under this.
+    plan_session_lock = threading.Lock()
+
+    def start_plan_session(text: str, fresh: dict) -> tuple[int, dict]:
+        """NEW PLAN / IMPORT PLAN into a session started for it: `text` is its first prompt. AUTO among the
+        accounts whose CLI takes one, a saved launch directory, a generated name (plan_ask.py § A NEW
+        SESSION owns why each). Every refusal carries the line, so the page can offer it to copy."""
+        if profiles is None:
+            return 503, {"ok": False, "error": "this bridge has no launch profiles", "text": text}
+        if len(text) > SPAWN_PROMPT_MAX:
+            too_long = "that request is too long to start a session with: pick a live session, or copy it"
+            return 400, {"ok": False, "error": too_long, "text": text}
+        try:
+            cwd = launch_directories.resolve(fresh.get("cwd"))
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc), "text": text}
+        profile_id = profiles.pick_launch(kinds=PROMPT_KINDS)
+        if profile_id is None:
+            return 503, {"ok": False, "error": "no account can start a session right now", "text": text}
+        with plan_session_lock:
+            taken = set(list_tmux_sessions()) | {row.get("session") for row in snapshot_payload().get("sessions") or []}
+            name = next_generated_name(taken)
+            if name is None:
+                return 409, {"ok": False, "error": "no free session name is left", "text": text}
+            status, body = spawn_session_now(
+                name, profile_id, text, lambda: profiles.prepare_lineage(None), "PLANS page", auto=True, cwd=cwd
+            )
+        if status >= 400:
+            return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
+        return 201, {"ok": True, "session": name, "text": text, "started": True, "profile": body.get("profile"), "cwd": cwd}
+
     def restamp_lineage(session: str, stamp: dict) -> bool:
         """Set a live session's `@vc_lineage` (lead adopt: the fresh lead wears its run's identity)."""
         try:
@@ -2405,9 +2437,13 @@ def build_status_handler(
             auto = profile_id == AUTO_PROFILE_ID
             if auto:
                 # The freest account, picked now (launch_pick.py). The stamp,
-                # the echo and the log all name the REAL profile.
-                profile_id = profiles.pick_launch(
-                    payload.get("model"), payload.get("subagent_model"), payload.get("permission_mode")
+                # the echo and the log all name the REAL profile. A first prompt
+                # rules out the accounts whose CLI cannot take one.
+                asked = (payload.get("model"), payload.get("subagent_model"), payload.get("permission_mode"))
+                profile_id = (
+                    profiles.pick_launch(*asked)
+                    if payload.get("prompt") is None
+                    else profiles.pick_launch(*asked, kinds=PROMPT_KINDS)
                 )
                 if profile_id is None:
                     self._send_json(503, {"ok": False, "error": "no launchable agent profile for auto"})
@@ -3879,10 +3915,11 @@ def build_status_handler(
             self._send_json(200, {"ok": True})
 
         def _handle_plan_ask(self) -> None:
-            """POST /plan/ask {session, kind: new|import, about?, path?}: put a NEW PLAN or IMPORT PLAN request
-            in that session's input, with no Enter. What is written, and why the request cannot choose the
-            words: plan_ask.py. When the line cannot go in now, the answer says why and carries the line, so
-            the page can offer it to copy."""
+            """POST /plan/ask {kind: new|import, about?, path?, session | new_session: {cwd?}}: a NEW PLAN or
+            IMPORT PLAN request, put in a live session's input with no Enter, or handed to a session started
+            for it as its first prompt. What is written, why the request cannot choose the words, and why a new
+            session is the one door that sends: plan_ask.py. When the line cannot go anywhere now, the answer
+            says why and carries the line, so the page can offer it to copy."""
             if not self._origin_allowed():
                 return
             payload = self._read_json_object()
@@ -3890,8 +3927,13 @@ def build_status_handler(
                 return
             try:
                 text = plan_ask.request_text(payload.get("kind"), about=payload.get("about"), path=payload.get("path"))
+                fresh = plan_ask.new_session_of(payload)
             except PlanError as err:
                 self._send_json(400, {"ok": False, "error": str(err)})
+                return
+            if fresh is not None:
+                status, body = start_plan_session(text, fresh)
+                self._send_json(status, body)
                 return
             session = payload.get("session")
             row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)

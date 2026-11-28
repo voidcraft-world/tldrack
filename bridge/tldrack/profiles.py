@@ -59,6 +59,9 @@ from tldrack.codex_usage import CodexUsageReader
 
 PROFILE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 PROFILE_KINDS = ("claude", "codex", antigravity_hooks.KIND, "shell")
+#: The CLIs that take a first prompt on their command line (`/spawn`'s `prompt`). A plain shell has no
+#: CLI to hand it to; Antigravity's takes none.
+PROMPT_KINDS = ("claude", "codex")
 
 #: The id a client sends for "the freest account" (`launch_pick.py`), never a
 #: profile of its own — a configured row under it is refused.
@@ -1072,30 +1075,40 @@ class ProfileRegistry:
         accounts but not the sessions."""
         self._launch_picker = picker
 
-    def pick_launch(self, model: object = None, subagent_model: object = None, permission_mode: object = None) -> str | None:
+    def pick_launch(
+        self,
+        model: object = None,
+        subagent_model: object = None,
+        permission_mode: object = None,
+        *,
+        kinds: tuple[str, ...] | None = None,
+    ) -> str | None:
         """The profile id `"auto"` means right now, or None when nothing is
         launchable (or this host never set a picker). The scoring is owned by
         `launch_pick.py`; plugins reach it through here.
 
-        A launch that asks for a model or a permission mode gets the freest
-        account that can START it: the pick's ranking is walked in order, past
-        every profile that would refuse (a Codex account takes no launch model,
-        so before this walk an `auto` worker answered 400 most of the
-        time). When none can, the plain pick is returned and the spawn refuses
-        with that profile's own reason."""
+        A launch that asks for a model or a permission mode, or one that only
+        some CLIs can take (`kinds`: a first prompt needs `PROMPT_KINDS`), gets
+        the freest account that can START it: the pick's ranking is walked in
+        order, past every profile that would refuse (a Codex account takes no
+        launch model, so before this walk an `auto` worker answered 400 most
+        of the time). When none can, the plain pick is returned and the spawn
+        refuses with that profile's own reason."""
         if self._launch_picker is None:
             return None
         pick = self._launch_picker()
         chosen = pick.get("id") if isinstance(pick, dict) else None
         if not isinstance(chosen, str) or chosen not in self._by_id or self.launch_refusal(chosen):
             return None
-        if model is None and subagent_model is None and permission_mode is None:
+        if model is None and subagent_model is None and permission_mode is None and kinds is None:
             return chosen
         ranking = pick.get("ranking") if isinstance(pick.get("ranking"), list) else []
         rows = [row for row in ranking if isinstance(row, dict) and row.get("id") in self._by_id]
         ordered = [chosen, *(row["id"] for row in rows if not row.get("spent")), *(row["id"] for row in rows if row.get("spent"))]
         for candidate in dict.fromkeys(ordered):
             if self.launch_refusal(candidate):
+                continue
+            if kinds is not None and self.kind_of(candidate) not in kinds:
                 continue
             if self.model_refusal(candidate, model, subagent_model) is not None:
                 continue

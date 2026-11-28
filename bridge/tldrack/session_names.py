@@ -32,6 +32,7 @@ import hashlib
 import itertools
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from tldrack import paths
@@ -52,6 +53,19 @@ NAMES_FILE = "session-names.json"
 
 def resolve_names_path() -> Path:
     return paths.state_file(NAMES_FILE)
+
+
+#: Past this many `vc-N`, a bridge-minted name gives up instead of guessing (`next_generated_name`).
+MAX_GENERATED = 999
+
+
+def next_generated_name(taken: Iterable[object]) -> str | None:
+    """The lowest `vc-N` no session holds, the name `+ NEW` would ask for, so a session the bridge starts on
+    its own is a generated name the rack labels from its first prompt. `taken` must hold store-only rows
+    too: their names are still claimed. The page's twin: `ui/src/engine/terminal/multi-terminal-layout.ts`
+    `next_session_name`. None when all MAX_GENERATED are held."""
+    held = set(taken)
+    return next((f"vc-{n}" for n in range(1, MAX_GENERATED + 1) if f"vc-{n}" not in held), None)
 
 
 INTRO = re.compile(
