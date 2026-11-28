@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.inbox import InboxError, flat
+from tldrack.lead.close import delivered
 from tldrack.rack_db import RackDb
 
 RUN_ID_RE = re.compile(r"R\d{4}-[0-9a-f]{4}")
@@ -126,6 +127,11 @@ def deps_met(step: Mapping[str, Any], steps: Mapping[str, Mapping[str, Any]], me
         if other["kind"] == "report" and other["state"] != "closed":
             return False
     return True
+
+
+def merged_steps(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Mapping]) -> set[str]:
+    """The steps `deps_met` counts as merged: each whose task-group worker (`workers`, by branch) is delivered."""
+    return {s["step_id"] for s in steps if delivered(workers.get(s.get("branch") or "") or {})}
 
 
 def _row(r: sqlite3.Row) -> dict:
@@ -597,7 +603,7 @@ def next_actions(
     `live` maps a step id to its worker's live snapshot row (absent or None: no live worker); `workers`
     maps a branch to its task-group worker. Every verb this suggests is re-checked by its route."""
     by_id = {s["step_id"]: s for s in steps}
-    merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
+    merged = merged_steps(steps, workers)
     actions: list[dict] = []
     for q in questions:
         actions.append(
@@ -638,7 +644,7 @@ def next_actions(
             actions.append({"verb": "close", "step": sid, "why": "report saved"})
         elif (
             state == "working"
-            and worker.get("pr_state") == "merged"
+            and delivered(worker)
             and worker.get("stage") != "ready"
             and (row is None or row.get("state") == "free")
         ):

@@ -23,6 +23,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from tldrack.lead.close import delivered
+
 TICK_SECONDS = 5.0
 #: A worker that has not appeared this long after its spawn claim failed to start.
 SPAWN_GRACE_SECONDS = 600.0
@@ -49,6 +51,7 @@ def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any]) -> di
         "ci_head": worker.get("ci_head"),
         "pr_head": worker.get("pr_head"),
         "pr_state": worker.get("pr_state"),
+        "delivered": delivered(worker),
     }
 
 
@@ -108,7 +111,10 @@ def observe(
     ci = facts["ci"]
     if ci in ("passing", "failing") and ci != prev.get("ci") and facts["pr_url"]:
         events.append(("ci", {"ci": ci}))
-    if facts["pr_state"] == "merged" and prev.get("pr_state") != "merged":
+    # `delivered`, or a merged `pr_state` in facts stored before that key: close.py § DELIVERED.
+    if (facts.get("delivered") or facts["pr_state"] == "merged") and not (
+        prev.get("delivered") or prev.get("pr_state") == "merged"
+    ):
         events.append(("merged", {"pr": facts["pr_url"]}))
 
     prev_live, prev_state = prev.get("worker_live"), prev.get("worker_state")

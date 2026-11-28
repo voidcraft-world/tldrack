@@ -105,6 +105,14 @@ worker only after checking it itself: free, no open question, no running childre
 claimed commit on the pushed branch (or a report step's report saved). A refusal names what is missing. You
 never kill a session yourself.
 
+An open question is one of the worker's own (answer it) or a BLOCKING decision (the operator's). A decision
+you asked with `--assume` never holds a close: close the step, and an answer that overturns the assumption
+reopens it. A step whose PR merged and whose worktree the harbor already cleaned still closes; nothing
+needs abandoning.
+
+The operator has never seen a key. When you tell them a decision waits, say its title and what you assumed,
+and where to answer it (the rack's inbox): never `D-3f2a…` alone.
+
 A change step whose worker never got a `ready` through, but whose own PR has MERGED, also closes: the
 worktree must be clean and its HEAD the merged PR's head. NEXT offers it (`its PR merged with no ready
 report`), the step line then reads `delivered by hand`, and a step you already abandoned for this reason can

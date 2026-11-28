@@ -90,6 +90,22 @@ def test_a_change_dependency_waits_for_the_merge(tmp_path):
     assert fake.worktree.creates[-1]["base"] is not None, "a fresh worker branches from origin/main"
 
 
+def test_a_landed_dependency_counts_as_merged(tmp_path):
+    """lead/close.py § DELIVERED: the plugin's landing stamp, with `pr_state` still `open`."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("step", {"id": "S2", "title": "t", "brief": "b", "after": ["S1"]}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    service.tick()
+    assert service.handle("spawn", {"step": "S2"}, lead)[0] == 409
+    fake.worktree.worker(branch)["landing"] = {"how": "pr", "pr": 7, "branch": branch, "oid": "a" * 40}
+    assert {"verb": "spawn", "step": "S2", "why": "dependencies met"} in ok(service.handle("status", {}, lead))["next"]
+    ok(service.handle("spawn", {"step": "S2"}, lead))
+
+
 def test_parallel_cap_parked_steps_and_live_worker_are_refused(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1", "S2", "S3"), parallel=2)

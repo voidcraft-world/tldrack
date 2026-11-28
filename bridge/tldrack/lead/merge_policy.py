@@ -52,6 +52,7 @@ from typing import Any
 
 from tldrack import paths
 from tldrack.atomic_store import atomic_write
+from tldrack.lead.close import delivered
 
 PATH_ENV = "TLDRACK_LEAD_MERGE_POLICY_PATH"
 FILE_NAME = "lead-merge-policy.json"
@@ -146,9 +147,15 @@ def policy_line(record: Mapping[str, Any]) -> str:
 
 
 def open_pr(worker: Mapping[str, Any] | None) -> bool:
-    """A PR the run's task group holds that has neither merged nor closed."""
+    """A PR the run's task group holds that has neither closed nor been delivered. Delivered is close.py's
+    one meaning of merged (§ DELIVERED): work the harbor landed has nothing left to merge, even while
+    GitHub still calls its PR open."""
     worker = worker or {}
-    return bool(PR_URL_RE.fullmatch(str(worker.get("pr_url") or ""))) and worker.get("pr_state") not in ("merged", "closed")
+    return (
+        bool(PR_URL_RE.fullmatch(str(worker.get("pr_url") or "")))
+        and worker.get("pr_state") != "closed"
+        and not delivered(worker)
+    )
 
 
 def reviewed_head(worker: Mapping[str, Any]) -> str | None:
@@ -187,7 +194,7 @@ def waiting_merges(run_id: str, steps: Sequence[Mapping[str, Any]], workers: Map
         if other is None:
             return False
         if other["kind"] == "change":
-            return worker_of(other).get("pr_state") == "merged"
+            return delivered(worker_of(other))
         return other["state"] == "closed"
 
     blocks: dict[str, list[str]] = {}

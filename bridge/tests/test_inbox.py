@@ -71,9 +71,16 @@ def test_blocking_parks_exactly_its_steps_until_answered(world):
     _, inbox, _, run_id = world
     key = ask(inbox, run_id, blocking=True, assumption=None, steps=["S2", "S3"])["key"]
     assert inbox.parked_steps(run_id) == {"S2", "S3"}
-    assert inbox.open_for_step(run_id, "S2") == [key] and inbox.open_for_step(run_id, "S1") == []
+    assert inbox.blocking_for_step(run_id, "S2") == [key] and inbox.blocking_for_step(run_id, "S1") == []
     inbox.answer(key, "text", "go")
-    assert inbox.parked_steps(run_id) == set()
+    assert inbox.parked_steps(run_id) == set() and inbox.blocking_for_step(run_id, "S2") == []
+
+
+def test_a_question_with_an_assumption_parks_and_holds_nothing(world):
+    _, inbox, _, run_id = world
+    key = ask(inbox, run_id, steps=["S2"])["key"]
+    assert [row["key"] for row in inbox.open_rows(run_id)] == [key], "still the operator's to answer"
+    assert inbox.parked_steps(run_id) == set() and inbox.blocking_for_step(run_id, "S2") == []
 
 
 def test_keep_holds_the_assumption_and_reopens_nothing(world):

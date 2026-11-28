@@ -79,6 +79,17 @@ def test_events_fire_on_transitions_only():
     assert [k for k, _ in run_observe(step("published", observed=f4), f5)[1]] == ["merged"]
 
 
+def test_a_landing_stamp_wakes_the_lead_as_a_merge_exactly_once():
+    """lead/close.py § DELIVERED: a PR that merged can leave `pr_state` at `open` with only the stamp to say so."""
+    pr = {"stage": "ready", "head": "a" * 40, "pr_url": "https://github.com/o/r/pull/1", "pr_state": "open"}
+    opened, landed = facts(**pr), facts(**pr, landing={"how": "pr", "pr": 1})
+    assert [k for k, _ in run_observe(step("published", observed=opened), landed)[1]] == ["merged"]
+    merged = facts(**{**pr, "pr_state": "merged"}, landing={"how": "pr", "pr": 1})
+    assert run_observe(step("published", observed=landed), merged)[1] == [], "the PR index catching up is not news"
+    stored_before = {k: v for k, v in facts(**{**pr, "pr_state": "merged"}).items() if k != "delivered"}
+    assert run_observe(step("published", observed=stored_before), merged)[1] == [], "nor is the key arriving"
+
+
 def test_stopped_and_gone():
     busy = facts("busy", stage="implement")
     free = facts("free", stage="implement")
