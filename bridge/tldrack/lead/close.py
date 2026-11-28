@@ -21,11 +21,34 @@ So a step with NO claim also closes when its own branch has a MERGED pull reques
 clean HEAD is that PR's head: nothing in the tree is newer than what merged. Both facts are the
 bridge's (the group's PR index, `git rev-parse`), never the worker's word. The close record says
 `delivered: "by hand"`, and `lead status` prints it, so the run's report does not read as a normal
-publication. The same proof lets a step already `abandoned` for this reason be closed after all.
+publication. A step already `abandoned` can be closed after all once its work is on the base
+(`delivered`): abandoning was the only way past a close that refused merged work, here and in § A GONE
+TREE. It passes the same table as any other step.
+
+── DELIVERED ─────────────────────────────────────────────────────────────────
+A worker's work is on the base when its own PR merged OR its branch landed: the worktree plugin's rule,
+and its two facts (`pr_state`, the `landing` stamp). plugins/worktree/worktree/task_groups.py § Delivered
+owns why either counts. The lead read only `pr_state`, and a PR whose head moved past the worker's claim
+(GitHub's "Update branch") never matches the plugin's PR index: 2026-11-28, a step whose PR had merged
+still read `open`, and only its stamp said it had landed. So every reader here asks `delivered`: the
+close, the dependencies of the next spawn, the `merged` wake.
+Once the pushed branch is deleted, the commit that stands in for its tip is `delivered_tip`: the merged
+PR's head, or the tip the stamp kept. A stamp that kept none (its branch was gone before stamps kept
+one) is trusted only when it names the worker's own PR, whose head the plugin recorded.
+
+── A GONE TREE ───────────────────────────────────────────────────────────────
+The harbor's CLEAN removes a worker's tree and branch once its work lands, and the operator may remove
+them sooner. The close then refused for good (`git could not read the worktree`, 2026-11-28), so a
+merged step could only be abandoned. A tree that is gone holds nothing uncommitted and has no HEAD of
+its own: the dirty check has nothing to say, the step's branch in the repository stands in for HEAD (a
+branch that is gone too leaves nothing unpushed), and git answers from the main checkout. The claim is
+judged exactly as before. Gone is git's own answer, a `git worktree list` that names no directory for
+the branch, never the plugin's silence: a list nobody could read is "could not tell", and refuses.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -34,6 +57,7 @@ from pathlib import Path
 GIT_TIMEOUT = 20
 #: The state words /snapshot serves; only `free` lets a session be closed.
 CLOSABLE_STATE = "free"
+SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 @dataclass
@@ -51,18 +75,24 @@ class CloseFacts:
     state: str | None = None
     open_questions: list[str] = field(default_factory=list)
     children_running: int = 0
-    #: True clean, False dirty, None git could not tell (refuses).
+    #: True clean, False dirty, None git could not tell (refuses). Not asked of a tree that is gone.
     tree_clean: bool | None = None
+    #: No worktree holds the step's branch any more (§ A GONE TREE).
+    tree_gone: bool = False
     claim_head: str | None = None
-    #: Is the claim on the pushed branch tip (or the merged PR's head)? None: could not tell.
+    #: Is the claim on the pushed branch tip (or, that branch deleted, the delivered tip)? None: could not tell.
     claim_published: bool | None = None
-    #: Is the tree's HEAD on that tip too (nothing left unpushed)? None: could not tell.
+    #: Is the tree's HEAD (a gone tree: its branch, if any) on that tip too, so nothing is left unpushed?
+    #: None: could not tell.
     head_published: bool | None = None
     report_ok: bool = False
-    #: With no claim: the head of the step's own MERGED pull request, and whether the tree's HEAD is that
-    #: commit (None: could not tell). § DELIVERED BY HAND.
+    #: With no claim: the commit its delivery proved (`delivered_tip`), and whether the tree's HEAD (a gone
+    #: tree: its branch, if any) is that commit (None: could not tell). § DELIVERED BY HAND.
     merged_head: str | None = None
     head_at_merge: bool | None = None
+    #: Is the worker's work on the base (`delivered`)? Not a check: what lets an `abandoned` step be closed
+    #: after all, on the same table as any other.
+    on_base: bool = False
 
 
 def decide_close(f: CloseFacts) -> tuple[str | None, str]:
@@ -81,19 +111,20 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
         return "open_question", f"open questions: {', '.join(f.open_questions)}"
     if f.live and f.children_running:
         return "children_running", f"{f.children_running} of its own sessions still run"
-    if f.tree_clean is None:
+    if not f.tree_gone and f.tree_clean is None:
         return "git_error", "git could not read the worktree"
-    if not f.tree_clean:
+    if not f.tree_gone and not f.tree_clean:
         return "dirty", "the worktree has uncommitted changes"
+    where = "branch" if f.tree_gone else "worktree"
     if f.kind == "report":
         if not f.report_ok:
             return "no_report", "no saved report (tldrack lead report <file>)"
         return None, "closed"
     if not f.claim_head and f.merged_head:
         if f.head_at_merge is None:
-            return "git_error", "could not read the worktree's HEAD"
+            return "git_error", f"could not read the {where}'s HEAD"
         if not f.head_at_merge:
-            return "unmerged_commits", "the worktree's HEAD is not the commit its merged PR carried"
+            return "unmerged_commits", f"the {where}'s HEAD is not the commit its merged PR carried"
         return None, "closed"
     if not f.claim_head:
         return "no_claim", "the worker has not reported ready with a tested commit, and its branch has no merged PR"
@@ -102,7 +133,7 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
     if not f.claim_published:
         return "claim_unpublished", "the claimed commit is not on the pushed branch or PR head"
     if not f.head_published:
-        return "unpublished_commits", "the worktree has commits after the claim that are not pushed"
+        return "unpublished_commits", f"the {where} has commits after the claim that are not pushed"
     return None, "closed"
 
 
@@ -115,6 +146,25 @@ def delivery(f: CloseFacts) -> str:
 
 
 BY_HAND = "by hand"
+
+
+def delivered(worker: Mapping) -> bool:
+    """Is this task-group worker's work on the base (§ DELIVERED)?"""
+    return worker.get("pr_state") == "merged" or bool(worker.get("landing"))
+
+
+def delivered_tip(worker: Mapping) -> str | None:
+    """The commit the worktree plugin proved on the base for this worker (§ DELIVERED), or None: not
+    delivered, or delivered with no commit anybody kept."""
+    stamp = worker.get("landing")
+    tip = None
+    if worker.get("pr_state") == "merged":
+        tip = worker.get("pr_head")
+    elif isinstance(stamp, Mapping):
+        own_pr = stamp.get("how") == "pr" and str(stamp.get("pr")) == str(worker.get("pr_url") or "").rsplit("/", 1)[-1]
+        tip = stamp.get("oid") or (worker.get("pr_head") if own_pr else None)
+    return tip if isinstance(tip, str) and SHA_RE.fullmatch(tip) else None
+
 
 # ── the git half, injectable ────────────────────────────────────────────────
 
@@ -136,46 +186,92 @@ def run_git(argv: list[str]) -> tuple[int, str]:
     return done.returncode, done.stdout.strip()
 
 
-def tree_clean(path: Path | None, git: Runner = run_git) -> bool | None:
-    """`git status --porcelain`, untracked files included. A failure is None, never clean: a pr.py
-    helper reads a git failure as clean, which is right for a button and wrong for a kill."""
-    if path is None or not path.is_dir():
+@dataclass(frozen=True)
+class Tree:
+    """Where git reads a worker's work: its worktree and that tree's HEAD, or, the tree `gone`, the
+    repository's main checkout and the step's branch (§ A GONE TREE)."""
+
+    path: Path
+    head: str = "HEAD"
+    gone: bool = False
+
+
+def find_tree(listed: Path | None, root: Path | None, branch: str | None, git: Runner = run_git) -> Tree | None:
+    """The tree of a step's branch: the directory the worktree plugin lists, else the one git lists, else
+    gone. None when nobody could say (no main checkout to ask, or `git worktree list` failed)."""
+    if listed is not None and listed.is_dir():
+        return Tree(listed)
+    if root is None or not branch:
         return None
-    code, out = git(["git", "-C", str(path), "status", "--porcelain"])
+    code, out = git(["git", "-C", str(root), "worktree", "list", "--porcelain"])
+    if code:
+        return None
+    path: Path | None = None
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree "))
+        elif line == f"branch refs/heads/{branch}" and path is not None and path.is_dir():
+            return Tree(path)
+    return Tree(root, head=f"refs/heads/{branch}", gone=True)
+
+
+def tree_clean(tree: Tree | None, git: Runner = run_git) -> bool | None:
+    """`git status --porcelain`, untracked files included. A failure is None, never clean: a pr.py
+    helper reads a git failure as clean, which is right for a button and wrong for a kill. A gone tree is
+    not asked (None): `decide_close` reads `tree_gone` first."""
+    if tree is None or tree.gone:
+        return None
+    code, out = git(["git", "-C", str(tree.path), "status", "--porcelain"])
     return None if code else out == ""
 
 
-def head_is(path: Path | None, commit: str, git: Runner = run_git) -> bool | None:
-    """Is the worktree's HEAD exactly `commit`? None when git could not say."""
-    if path is None or not path.is_dir():
+def tree_head(tree: Tree, git: Runner = run_git) -> tuple[bool, str | None]:
+    """(could git say, the commit). A gone tree's HEAD is its branch in the repository, and (True, None)
+    when that branch is gone too. `for-each-ref` because it exits 0 on a missing ref: a `rev-parse` that
+    fails cannot tell a missing branch from a git that timed out."""
+    if not tree.gone:
+        code, head = git(["git", "-C", str(tree.path), "rev-parse", "HEAD"])
+        return (False, None) if code or not head else (True, head)
+    code, out = git(["git", "-C", str(tree.path), "for-each-ref", "--format=%(refname) %(objectname)", tree.head])
+    if code:
+        return False, None
+    # A pattern also matches refs UNDER it (`<branch>/x`): only the exact name is this branch.
+    return True, next((line.split()[1] for line in out.splitlines() if line.split()[:1] == [tree.head]), None)
+
+
+def head_is(tree: Tree | None, commit: str, git: Runner = run_git) -> bool | None:
+    """Is the tree's HEAD exactly `commit`, or (a gone tree whose branch is gone too) is there no HEAD
+    left to differ? None when git could not say."""
+    if tree is None:
         return None
-    code, head = git(["git", "-C", str(path), "rev-parse", "HEAD"])
-    return None if code or not head else head == commit
+    known, head = tree_head(tree, git)
+    return None if not known else head is None or head == commit
 
 
 def _ancestor(path: Path, older: str, newer: str, git: Runner) -> bool | None:
+    if older == newer:
+        return True  # its own ancestor, and true of a commit this repository no longer holds
     code, _ = git(["git", "-C", str(path), "merge-base", "--is-ancestor", older, newer])
     return True if code == 0 else False if code == 1 else None
 
 
 def publication(
-    path: Path | None, branch: str | None, claim: str | None, worker: Mapping, git: Runner = run_git
+    tree: Tree | None, branch: str | None, claim: str | None, worker: Mapping, git: Runner = run_git
 ) -> tuple[bool | None, bool | None]:
-    """(claim on the pushed tip, HEAD on the pushed tip). The tip is the remote branch as
-    `ls-remote` sees it now; after a merge deleted the branch, the merged PR's head stands in."""
-    if path is None or not branch or not claim or not path.is_dir():
+    """(claim on the pushed tip, HEAD on the pushed tip). The tip is the remote branch as `ls-remote`
+    sees it now; after a merge deleted the branch, `delivered_tip` stands in."""
+    if tree is None or not branch or not claim:
         return None, None
-    code, out = git(["git", "-C", str(path), "ls-remote", "origin", f"refs/heads/{branch}"])
+    where = tree.path
+    code, out = git(["git", "-C", str(where), "ls-remote", "origin", f"refs/heads/{branch}"])
     if code:
         return None, None
-    tip = out.split()[0] if out else None
-    if tip is None and worker.get("pr_state") == "merged":
-        tip = worker.get("pr_head")
+    tip = out.split()[0] if out else delivered_tip(worker)
     if not tip:
         return False, False
-    if git(["git", "-C", str(path), "cat-file", "-e", f"{tip}^{{commit}}"])[0]:
-        git(["git", "-C", str(path), "fetch", "--no-tags", "origin", f"refs/heads/{branch}"])
-    code, head = git(["git", "-C", str(path), "rev-parse", "HEAD"])
-    if code:
+    if git(["git", "-C", str(where), "cat-file", "-e", f"{tip}^{{commit}}"])[0]:
+        git(["git", "-C", str(where), "fetch", "--no-tags", "origin", f"refs/heads/{branch}"])
+    known, head = tree_head(tree, git)
+    if not known:
         return None, None
-    return _ancestor(path, claim, tip, git), _ancestor(path, head, tip, git)
+    return _ancestor(where, claim, tip, git), True if head is None else _ancestor(where, head, tip, git)

@@ -6,6 +6,7 @@ behaviour the service reads, so a test states the world it needs in a few lines.
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from pathlib import Path
 
@@ -113,7 +114,10 @@ def repo_row(key: str, path: str, *, default: bool = False, label: str | None = 
 
 class FakeGit:
     """`clean`, the remote `tips` per branch, the `heads` per tree and which commits contain which. `mains` is
-    origin/main per repository root (`git -C <root>`), MAIN for any other; `calls` is every argv."""
+    origin/main per repository root (`git -C <root>`), MAIN for any other; `calls` is every argv.
+
+    `worktrees` is what `git worktree list` names beyond the main checkout (branch → directory), `branches`
+    the repository's local branches (branch → tip); `fail_worktrees` makes that list unreadable."""
 
     def __init__(self) -> None:
         self.mains: dict[str, str] = {}
@@ -123,12 +127,24 @@ class FakeGit:
         self.head = H1
         self.ancestry: set[tuple[str, str]] = set()
         self.fail_status = False
+        self.worktrees: dict[str, str] = {}
+        self.branches: dict[str, str] = {}
+        self.fail_worktrees = False
 
     def __call__(self, argv: list[str]) -> tuple[int, str]:
         self.calls.append(list(argv))
         args = argv[3:] if argv[:2] == ["git", "-C"] else argv[1:]
         if args[:2] == ["status", "--porcelain"]:
             return (1, "") if self.fail_status else (0, "" if self.clean else " M x.py")
+        if args[:3] == ["worktree", "list", "--porcelain"]:
+            blocks = [f"worktree {argv[2]}\nHEAD {MAIN}\nbranch refs/heads/main"]
+            blocks += [f"worktree {path}\nHEAD {H1}\nbranch refs/heads/{branch}" for branch, path in self.worktrees.items()]
+            return (1, "") if self.fail_worktrees else (0, "\n\n".join(blocks))
+        if args[:1] == ["for-each-ref"]:
+            # As git: the pattern matches the ref itself and every ref under it.
+            wanted = args[-1].removeprefix("refs/heads/")
+            names = [b for b in self.branches if b == wanted or b.startswith(wanted + "/")]
+            return 0, "\n".join(f"refs/heads/{b} {self.branches[b]}" for b in names)
         if args[:1] == ["ls-remote"]:
             branch = args[2].removeprefix("refs/heads/")
             tip = self.tips.get(branch)
@@ -280,3 +296,12 @@ def publish(fake: FakeBridge, branch: str, head: str = H1, ci: str = "passing") 
         stage="ready", head=head, pr_url="https://github.com/o/r/pull/7", ci=ci, ci_head=head, pr_head=head, pr_state="open"
     )
     fake.git.tips[branch] = head
+
+
+def clean_up(fake: FakeBridge, branch: str, *, keep_branch: str | None = None) -> None:
+    """The harbor's CLEAN after a merge: the pushed branch deleted, the worktree removed, and the local
+    branch too unless `keep_branch` names the tip it is left at."""
+    shutil.rmtree(fake.worktree.trees.pop(branch)["path"])
+    fake.git.tips.pop(branch, None)
+    if keep_branch:
+        fake.git.branches[branch] = keep_branch

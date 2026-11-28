@@ -16,7 +16,8 @@ run on each wake (`lead status`).
 
 ── BLOCKING, ASSUMPTIONS, CONTRADICTION ──────────────────────────────────────
 A blocking row parks the steps it links (`decision_steps`) until it is answered or dismissed; a
-deferral keeps them parked. A non-blocking row MUST carry the assumption the work goes on under.
+deferral keeps them parked. A non-blocking row MUST carry the assumption the work goes on under, and
+parks and holds nothing (`blocking_for_step`).
 Whether an answer contradicts that assumption is the operator's own press, never a model's reading:
 KEEP, or the option equal to the assumption, holds it; anything else contradicts it. The reaction
 (reopening the linked steps) runs INSIDE the answer's transaction, through the listeners a source
@@ -419,14 +420,21 @@ class Inbox:
                 )
             }
 
-    def open_for_step(self, run_id: str, step_id: str) -> list[str]:
-        """Keys of open or deferred decisions that link this step (the verified close's check 5)."""
+    def blocking_for_step(self, run_id: str, step_id: str) -> list[str]:
+        """Keys of the open or deferred BLOCKING decisions that link this step: what holds its verified
+        close (lead/close.py), and what `parked_steps` parks it for.
+
+        A non-blocking row holds nothing. Its work goes on under the assumption, and closing the worker is
+        part of going on: an answer that overturns the assumption reopens the step whatever state it
+        reached, `closed` included (lead/runs.py `REOPENABLE`). Until 2026-11-28 this counted every open
+        row, so a lead that escalated with `--assume` could not close the step until the operator
+        answered, and it may not answer its own question."""
         with self.db.read() as conn:
             return [
                 r[0]
                 for r in conn.execute(
                     "SELECT d.key FROM decision_steps s JOIN decisions d ON d.key = s.decision_key "
-                    "WHERE d.run_id = ? AND s.step_id = ? AND d.state = 'open'",
+                    "WHERE d.run_id = ? AND s.step_id = ? AND d.state = 'open' AND d.blocking = 1",
                     (run_id, step_id),
                 )
             ]

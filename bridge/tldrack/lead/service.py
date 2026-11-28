@@ -29,10 +29,31 @@ from tldrack import routing
 from tldrack.attention import running_descendants
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
-from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
+from tldrack.lead.close import (
+    SHA_RE,
+    CloseFacts,
+    decide_close,
+    delivered,
+    delivered_tip,
+    delivery,
+    find_tree,
+    head_is,
+    publication,
+    tree_clean,
+)
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
-from tldrack.lead.runs import FINAL, QUESTION_SHOWN, SPAWNABLE, LeadError, LeadRuns, branch_for, deps_met, next_actions
+from tldrack.lead.runs import (
+    FINAL,
+    QUESTION_SHOWN,
+    SPAWNABLE,
+    LeadError,
+    LeadRuns,
+    branch_for,
+    deps_met,
+    merged_steps,
+    next_actions,
+)
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
 from tldrack.pane_typist import STALE, UNSUBMITTED, PaneTypist
@@ -71,7 +92,6 @@ AGENT_TOOLS = frozenset({"Agent", "Task"})
 FORK_TYPE = "fork"
 NO_PAIR = {"model": None, "worker_model": None}
 WORKER_STAGES = ("research", "implement", "validate", "blocked", "failed")
-SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,200}")
 GIT_TIMEOUT = 30
 #: Every worker, Claude or Codex, starts in the CLI's automatic-approval mode, so the operator never
@@ -609,8 +629,7 @@ class LeadService:
         workers = self._workers(run, groups)
         steps = self.runs.steps(run["id"])
         if not follow_up:
-            merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
-            if not deps_met(step, {s["step_id"]: s for s in steps}, merged):
+            if not deps_met(step, {s["step_id"]: s for s in steps}, merged_steps(steps, workers)):
                 raise LeadError(f"{step['step_id']} waits for {', '.join(step['after'])}", 409)
         worker_live = sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
         if worker_live >= run["parallel_max"]:
@@ -855,8 +874,8 @@ class LeadService:
         if step["state"] == "closed":
             raise LeadError(f"{step['step_id']} is already closed", 409)
         facts = self.close_facts(run, step, live)
-        if step["state"] == "abandoned" and (facts.claim_head or not facts.merged_head):
-            # Only the by-hand proof reopens the record (close.py § DELIVERED BY HAND).
+        if step["state"] == "abandoned" and not facts.on_base:
+            # Only work that reached the base reopens the record (close.py § DELIVERED BY HAND, § A GONE TREE).
             raise LeadError(f"{step['step_id']} is abandoned, and its branch has no merged PR to close it on", 409)
         code, why = decide_close(facts)
         if code is not None:
@@ -879,6 +898,7 @@ class LeadService:
             "kind": step["kind"],
             "delivered": delivered,
             **({"merged_head": facts.merged_head} if not facts.claim_head and facts.merged_head else {}),
+            **({"tree": "gone"} if facts.tree_gone else {}),
         }
         self.runs.update_step(
             run["id"],
@@ -896,9 +916,12 @@ class LeadService:
         lineage = (row or {}).get("lineage") or {}
         children = running_descendants(live.values()).get(step.get("worker_session") or "", 0) if row else 0
         questions = [q["id"] for q in self.runs.questions(run["id"]) if q["step_id"] == step["step_id"]]
-        questions += self.inbox.open_for_step(run["id"], step["step_id"])
-        tree = self._trees(run.get("repo")).get(step.get("branch") or "") or {}
-        path = Path(tree["path"]) if tree.get("path") else None
+        questions += self.inbox.blocking_for_step(run["id"], step["step_id"])
+        listed = self._trees(run.get("repo")).get(step.get("branch") or "") or {}
+        path = Path(listed["path"]) if listed.get("path") else None
+        # The main checkout is asked only when the plugin lists no directory: close.py § A GONE TREE.
+        root = None if path is not None and path.is_dir() else self._main_checkout(run)
+        tree = find_tree(path, root, step.get("branch"), self.bridge.git)
         facts = CloseFacts(
             run_open=run["state"] == "open",
             step_known=True,
@@ -912,21 +935,30 @@ class LeadService:
             state=(row or {}).get("state"),
             open_questions=questions,
             children_running=children,
-            tree_clean=tree_clean(path, self.bridge.git),
+            tree_clean=tree_clean(tree, self.bridge.git),
+            tree_gone=bool(tree and tree.gone),
         )
         if step["kind"] == "report":
             facts.report_ok = self._report_ok(step)
             return facts
         worker = self._workers(run).get(step.get("branch") or "") or {}
+        facts.on_base = delivered(worker)
         if worker.get("stage") == "ready" and SHA_RE.fullmatch(str(worker.get("head") or "")):
             facts.claim_head = worker["head"]
             branch = worker.get("publication_branch") or step.get("branch")
-            facts.claim_published, facts.head_published = publication(path, branch, facts.claim_head, worker, self.bridge.git)
-        elif worker.get("pr_state") == "merged" and SHA_RE.fullmatch(str(worker.get("pr_head") or "")):
-            # No claim, but its own PR merged: close.py § DELIVERED BY HAND.
-            facts.merged_head = worker["pr_head"]
-            facts.head_at_merge = head_is(path, facts.merged_head, self.bridge.git)
+            facts.claim_published, facts.head_published = publication(tree, branch, facts.claim_head, worker, self.bridge.git)
+        elif tip := delivered_tip(worker):
+            # No claim, but its work is on the base: close.py § DELIVERED BY HAND.
+            facts.merged_head = tip
+            facts.head_at_merge = head_is(tree, tip, self.bridge.git)
         return facts
+
+    def _main_checkout(self, run: Mapping) -> Path | None:
+        """The run's repository, for a git question no worktree can answer; None when nothing names it."""
+        try:
+            return Path(self._repo_root(run))
+        except LeadError:
+            return None
 
     @staticmethod
     def _report_ok(step: Mapping) -> bool:

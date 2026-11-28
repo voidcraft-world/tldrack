@@ -18,6 +18,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tldrack.lead.close import delivered
+
 
 SKILL_ENV = "TLDRACK_LEAD_SKILL"
 
@@ -167,8 +169,8 @@ def step_line(
         bits.append(f"{step['worker_session']} ({step.get('profile') or '?'}) {worker_state or 'gone'}")
     if worker.get("pr_url"):
         bits.append(f"PR {worker['pr_url'].rsplit('/', 1)[-1]}" + (f" CI {worker['ci']}" if worker.get("ci") else ""))
-    if worker.get("pr_state") == "merged":
-        bits.append("merged")
+    if delivered(worker):
+        bits.append("merged" if worker.get("pr_state") == "merged" else "landed")
     if (step.get("close_facts") or {}).get("delivered") == "by hand":
         bits.append("delivered by hand (no ready report)")
     if worker.get("stage") and worker.get("stage") not in ("ready", "queued"):
