@@ -1,0 +1,178 @@
+import test, { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+
+import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
+import { post_plan_ask, post_plan_forget, type PlansState, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
+import * as pages from '../../src/config/pages.ts';
+import { ago, ask_targets, place_of, plan_tiles, session_label, type PlanSessionRow } from '../../src/plans/plans-model.ts';
+import type { LeadRun, LeadStep } from '@tldrack/schemas/lead.ts';
+import type { Plan } from '@tldrack/schemas/plan.ts';
+
+const BASE = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: Plan }).base;
+const NOW = 1_764_300_000;
+const L1 = '11111111-1111-4111-8111-111111111111';
+
+function synced(key: string, path: string, more: Partial<SyncedPlan> = {}): SyncedPlan {
+    return {
+        key, path, synced_at: NOW - 3 * 3600, followers: [], has_page: true, plan: structuredClone(BASE),
+        view: {
+            wave: { '1.1': 1, '1.2': 2, '2.1': 2, '2.2': 3 },
+            status: { '1.1': 'done', '1.2': 'doing', '2.1': 'ready', '2.2': 'waiting' },
+            progress: { done: 1, doing: 1, ready: 1, waiting: 1, dropped: 0, owed: 4 },
+        },
+        ...more,
+    };
+}
+
+function finished(key: string, path: string): SyncedPlan {
+    const plan = synced(key, path, { synced_at: NOW - 9 * 86_400 });
+    plan.view.status = { '1.1': 'done', '1.2': 'done', '2.1': 'done', '2.2': 'dropped' };
+    plan.view.progress = { done: 3, doing: 0, ready: 0, waiting: 0, dropped: 1, owed: 3 };
+    return plan;
+}
+
+function step(step_id: string, more: Partial<LeadStep> = {}): LeadStep {
+    return {
+        step_id, title: step_id, kind: 'change', lane: 'claude', state: 'working', parked: false, worker_session: null,
+        worker_live: false, profile: null, branch: null, pr_url: null, ci: null, ...more,
+    };
+}
+
+function run(key: string | null, more: Partial<LeadRun> = {}): LeadRun {
+    return {
+        id: 'R7', title: 'Wave 2', state: 'open', lead_session: 'lead-1', lead_live: true, profile: null, plan_path: '/p',
+        plan_key: key, created_at: 0, steps: [], decisions: [], ...more,
+    };
+}
+
+const A = 'aaaaaaaaaaaaaaaa';
+const B = 'bbbbbbbbbbbbbbbb';
+const SESSIONS: PlanSessionRow[] = [
+    { session: 'lead-1', state: 'free', lead: { run: 'R7' } },
+    { session: 'wt-r7-s2', state: 'busy', worker: { run: 'R7', step: 'S2' } },
+    { session: 'vc-3', state: 'free', auto_name: 'docs-voice', lineage: { id: L1 } },
+    { session: 'vc-9', state: 'unknown' },
+];
+
+describe('the PLANS page', () => {
+    test('lists every plan, what is running apart from what is finished', () => {
+        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html'), finished(B, '/work/app/docs/plans/old.html')] };
+        const tiles = plan_tiles(plans, null, [], NOW);
+        assert.deepEqual(tiles.running.map((tile) => tile.file), ['load.html']);
+        assert.deepEqual(tiles.finished.map((tile) => tile.file), ['old.html']);
+        const [tile] = tiles.running;
+        assert.deepEqual([tile!.folder, tile!.pushed, tile!.card.done, tile!.card.owed], ['docs/plans', '3 h ago', 1, 4]);
+        assert.equal(tiles.finished[0]!.pushed, '9 d ago');
+    });
+
+    test('names who is on a plan: the run\'s lead and live workers, then whoever follows it', () => {
+        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html', { followers: [L1, 'gone-lineage'] })] };
+        const steps = [step('S2', { worker_session: 'wt-r7-s2', worker_live: true }), step('S3', { worker_session: 'wt-r7-s3', worker_live: false })];
+        const [tile] = plan_tiles(plans, { runs: [run(A, { steps })] }, SESSIONS, NOW).running;
+        assert.deepEqual(tile!.on_it, ['lead-1', 'wt-r7-s2', 'vc-3']);
+        assert.equal(tile!.run?.id, 'R7');
+        assert.equal(tile!.card.run?.id, 'R7');
+    });
+
+    test('an ended run, or a run on another plan, leaves LEAD THIS PLAN open', () => {
+        const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html')] };
+        assert.equal(plan_tiles(plans, { runs: [run(A, { state: 'ended' })] }, SESSIONS, NOW).running[0]!.run, null);
+        assert.equal(plan_tiles(plans, { runs: [run(B)] }, SESSIONS, NOW).running[0]!.run, null);
+    });
+
+    test('with nothing mirrored there is nothing to list', () => {
+        assert.deepEqual(plan_tiles(null, null, SESSIONS, NOW), { running: [], finished: [] });
+    });
+
+    test('a request can go to any live session but a worker, and a lead is marked', () => {
+        assert.deepEqual(ask_targets(SESSIONS), [
+            { session: 'vc-3', label: 'docs-voice (vc-3)', lead: false },
+            { session: 'lead-1', label: 'lead-1', lead: true },
+        ]);
+        assert.equal(session_label({ session: 'vc-1' }), 'vc-1');
+    });
+
+    test('a path reads as its file and the two folders above it', () => {
+        assert.deepEqual(place_of('/work/app/docs/plans/load.html'), { file: 'load.html', folder: 'docs/plans' });
+        assert.deepEqual(place_of('load.html'), { file: 'load.html', folder: '' });
+    });
+
+    test('a span of time in the shortest true words', () => {
+        assert.deepEqual([5, 59, 60, 3599, 3600, 86_399, 86_400, 30 * 86_400].map(ago), [
+            'just now', 'just now', '1 min ago', '59 min ago', '1 h ago', '23 h ago', '1 d ago', '30 d ago',
+        ]);
+        assert.equal(ago(Number.NaN), 'just now');
+    });
+});
+
+interface Sent { url: string; body: unknown }
+function fake_fetch(status: number, body: unknown, sent: Sent[]): typeof fetch {
+    return (async (url: string, init?: RequestInit) => {
+        sent.push({ url, body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+}
+const base_url = (path: string): string => `http://127.0.0.1:7791${path}`;
+
+describe('the PLANS page\'s verbs', () => {
+    test('NEW PLAN sends two fields and gets back the line the bridge wrote', async () => {
+        const sent: Sent[] = [];
+        const result = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'a faster load' }, fake_fetch(200, { ok: true, session: 'vc-3', text: 'Write a tldrack plan…' }, sent));
+        assert.deepEqual(result, { ok: true, session: 'vc-3', text: 'Write a tldrack plan…' });
+        assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/plan/ask', body: { kind: 'new', session: 'vc-3', about: 'a faster load' } }]);
+    });
+
+    test('a request that could not go in keeps its reason and its line, to copy', async () => {
+        const held = await post_plan_ask(base_url, { kind: 'import', session: 'vc-3', path: 'docs/old.md' },
+            fake_fetch(409, { ok: false, error: 'not put in vc-3: a draft is in the input box', text: 'Convert this plan…' }, []));
+        assert.deepEqual(held, { ok: false, error: 'not put in vc-3: a draft is in the input box', text: 'Convert this plan…' });
+        const gone = await post_plan_ask(base_url, { kind: 'new', session: 'gone', about: 'x y z' }, fake_fetch(404, { ok: false, error: 'no such live session', text: 'Write…' }, []));
+        assert.deepEqual(gone, { ok: false, error: 'no such live session', text: 'Write…' });
+    });
+
+    test('an older bridge, or none, is said plainly', async () => {
+        const older = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'x y z' }, fake_fetch(404, { error: 'not found' }, []));
+        assert.deepEqual(older, { ok: false, error: 'Restart the bridge to use this', text: null });
+        const down = await post_plan_ask(base_url, { kind: 'new', session: 'vc-3', about: 'x y z' }, (async () => { throw new Error('refused'); }) as typeof fetch);
+        assert.deepEqual(down, { ok: false, error: 'the bridge did not answer', text: null });
+    });
+
+    test('FORGET names the plan by key', async () => {
+        const sent: Sent[] = [];
+        assert.deepEqual(await post_plan_forget(base_url, A, fake_fetch(200, { ok: true }, sent)), { ok: true });
+        assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/plan/forget', body: { key: A } }]);
+        assert.deepEqual(await post_plan_forget(base_url, A, fake_fetch(404, { ok: false, error: 'no such plan on this bridge' }, [])), {
+            ok: false, error: 'no such plan on this bridge',
+        });
+    });
+
+    test('LEAD THIS PLAN names the plan by its key, never by a path', async () => {
+        const sent: Sent[] = [];
+        const result = await post_lead_launch(base_url, { profile: 'auto', plan: A }, fake_fetch(201, { ok: true, session: 'lead-x', profile: 'claude', run: null }, sent));
+        assert.equal(result.ok, true);
+        assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/lead/launch', body: { profile: 'auto', plan: A } }]);
+        assert.equal(parse_lead_launch_request(JSON.stringify({ profile: 'auto', plan: '/work/app/docs/plan.html' })), null);
+    });
+});
+
+describe('the app\'s pages', () => {
+    test('every page in pages.ts has its file, is built, and ships', () => {
+        const names: string[] = Object.values(pages);
+        assert.ok(names.includes('plans.html'));
+        const vite = readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
+        const shipped = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { files: string[] }).files;
+        for (const name of names) {
+            assert.ok(existsSync(new URL(`../../${name}`, import.meta.url)), `${name} is missing`);
+            assert.ok(vite.includes(`page('${name}')`), `${name} is not a Vite input`);
+            assert.ok(shipped.includes(name), `${name} is not in package.json files`);
+        }
+    });
+
+    test('the PLANS button sits in the canvas pane beside TRAINING, not in the session list', () => {
+        const pane = readFileSync(new URL('../../src/agent-rack/AgentCanvasPane.vue', import.meta.url), 'utf8');
+        assert.ok(pane.indexOf('@click="open_training">TRAINING') < pane.indexOf('@click="open_plans">PLANS'));
+        const rack = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
+        assert.equal(rack.includes('PLANS_PAGE'), false);
+    });
+});

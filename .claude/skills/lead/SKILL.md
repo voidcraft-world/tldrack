@@ -52,6 +52,9 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
 
 When the run's plan is a tldrack plan, the steps are already written. Do not rewrite them as briefs:
 
+- If your first prompt already names a plan (the operator pressed LEAD THIS PLAN), start on it. Do not ask.
+- A Markdown plan with `### [ ] 1.1 · Title` steps needs nothing from you: `lead start --plan plan.md`
+  converts it to `plan.plan.html` beside it and says so. Tell the operator in one line that it did.
 - `tldrack plan next` lists what can start now and the model each step wants.
 - `tldrack lead step add S1 --plan-step 1.2` adds that plan step: its title, its brief (the step and the
   plan's rules) and its `--after` come from the plan. Give `--title`, `--brief-file` or `--after` only to

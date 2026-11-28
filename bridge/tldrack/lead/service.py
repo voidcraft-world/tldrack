@@ -27,6 +27,8 @@ from typing import Any
 
 from tldrack import routing
 from tldrack.attention import running_descendants
+from tldrack import plan_ask
+from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
@@ -384,7 +386,17 @@ class LeadService:
             raise LeadError(refusal)
         models = {key: value for key, value in (("model", pair["model"]), ("subagent_model", pair["worker_model"])) if value}
         name = lead_name(profile, self._clock(), live)
-        status, body = self.bridge.spawn(name, profile, brief.launch_prompt(run["id"] if run else None), lineage, **models)
+        # A plan the operator picked (the PLANS page): its path, as the handler read it from the mirror. The
+        # mirror takes any path a local caller pushed, and this one is about to sit in a command a lead will
+        # run, so it passes the allow-list for a path in a prompt first (plan_ask.py owns the rule and the why).
+        plan_path = payload.get("plan_path") if run is None else None
+        if plan_path is not None:
+            try:
+                plan_path = plan_ask.path_for_prompt(plan_path, plan_ask.PATH_MAX, "that plan's path", absolute=True)
+            except PlanError as err:
+                raise LeadError(f"{err}. Start the lead without a plan and name it yourself") from err
+        first = brief.launch_prompt(run["id"] if run else None, plan_path)
+        status, body = self.bridge.spawn(name, profile, first, lineage, **models)
         if status >= 400:
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
         self.runs.note_lead(lineage["id"], name, profile)

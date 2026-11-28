@@ -16,12 +16,20 @@
  * Free of the DOM: it runs under bare `node --test`.
  */
 import type { LeadRun, LeadState, LeadStep, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
-import { synced_plan_schema, type PlansState, type PlanStepStatus, type SyncedPlan } from '@tldrack/schemas/plan.ts';
+import {
+    plan_ask_response_schema,
+    synced_plan_schema,
+    type PlanAskRequest,
+    type PlansState,
+    type PlanStepStatus,
+    type SyncedPlan,
+} from '@tldrack/schemas/plan.ts';
+import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { run_progress } from './lead-client.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
-export type { PlansState, PlanStepStatus, SyncedPlan };
+export type { PlanAskRequest, PlansState, PlanStepStatus, SyncedPlan };
 
 export const PLANS_POLL_MS = 4000;
 /** The hues a plan's models cycle through, in the order the plan lists its models (the page's `--m0`…). */
@@ -78,6 +86,65 @@ export function plan_page_url(origin: string, plan: Pick<SyncedPlan, 'key' | 'sy
     url.search = new URLSearchParams({ plan: plan.key, at: String(Math.floor(plan.synced_at)) }).toString();
     if (step) url.hash = `step-${step.replace(/[^A-Za-z0-9]+/g, '-')}`;
     return url.href;
+}
+
+// ── the PLANS page's verbs ──────────────────────────────────────────────────
+
+const VERB_TIMEOUT_MS = 8000;
+/** 404 has one meaning on this bridge: it predates the route. */
+const RESTART_BRIDGE = 'Restart the bridge to use this';
+
+export type PlanAskResult =
+    | { ok: true; session: string; text: string }
+    /** `text` is the request the bridge wrote, when it got that far: the page offers it to copy. */
+    | { ok: false; error: string; text: string | null };
+
+/**
+ * NEW PLAN or IMPORT PLAN: ask the bridge to put its request in a session's input, with no Enter.
+ * The words are the bridge's, not this page's: owned by `bridge/tldrack/plan_ask.py` — see the note there.
+ */
+export async function post_plan_ask(
+    base_url: BaseUrl,
+    request: PlanAskRequest,
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+): Promise<PlanAskResult> {
+    try {
+        const response = await fetch_impl(base_url('/plan/ask'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(request),
+            signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
+        });
+        const parsed = plan_ask_response_schema.safeParse(await response.json().catch(() => null));
+        const body = parsed.success ? parsed.data : null;
+        // The route's own 404 (no such session) carries the line; a bridge that predates the route carries nothing.
+        if (response.status === 404 && !body?.text) return { ok: false, error: RESTART_BRIDGE, text: null };
+        if (response.ok && body?.ok && body.session && body.text) return { ok: true, session: body.session, text: body.text };
+        return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
+    } catch {
+        return { ok: false, error: 'the bridge did not answer', text: null };
+    }
+}
+
+/** FORGET: drop a plan from the rack's list. Its file is not touched, and the next `tldrack plan` verb brings it back. */
+export async function post_plan_forget(
+    base_url: BaseUrl,
+    key: string,
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+): Promise<{ ok: boolean; error?: string }> {
+    try {
+        const response = await fetch_impl(base_url('/plan/forget'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key }),
+            signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
+        });
+        if (response.ok) return { ok: true };
+        const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+        return { ok: false, error: typeof body?.error === 'string' ? body.error.slice(0, 200) : `bridge responded ${response.status}` };
+    } catch {
+        return { ok: false, error: 'the bridge did not answer' };
+    }
 }
 
 // ── which plan a row follows ────────────────────────────────────────────────
