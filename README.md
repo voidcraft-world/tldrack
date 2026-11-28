@@ -15,7 +15,7 @@ finished turns ✅ done or ⚠️ needs you.
   </tr>
   <tr><th>THE LOOP</th><th>ROC · local model review</th></tr>
   <tr>
-    <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="The loop: agent hooks report to the bridge, a local model reviews finished turns, and operator grades tune it locally."></a></td>
+    <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="A local or subscription model suggests session names, which you grade as correct or incorrect. Agent hooks report finished turns to the bridge, and your turn grades tune the local review model."></a></td>
     <td align="center"><a href="docs/evals/figures/roc.light.png"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/roc.dark.png">
       <img src="docs/evals/figures/roc.light.png" width="410" alt="ROC curves on held-out turns, one per voter; the served fine-tune is bold. Most labels were model-written.">
