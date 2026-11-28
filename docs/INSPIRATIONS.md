@@ -2,8 +2,9 @@
 
 tldrack learned from the work below. Each row names what it took from that work.
 
-No code below was copied into tldrack. Works that tldrack does contain, and their licences, are in
-[`NOTICE`](../NOTICE); what it downloads or calls at run time is in [`lab/NOTICE`](../lab/NOTICE).
+No code below was copied into tldrack, except where a row says so. Works that tldrack does contain,
+and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at run time is in
+[`lab/NOTICE`](../lab/NOTICE).
 
 ## Agent orchestrators
 
@@ -44,6 +45,6 @@ No code below was copied into tldrack. Works that tldrack does contain, and thei
 
 ## The layout
 
-| Work | Role |
+| Work | What tldrack took from it |
 |---|---|
-| [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin (MIT) | The activity classification and data helpers behind the rack's activity view; vendored with their licence (see `NOTICE`). TLDRack draws its own board in `ui/src/agent-rack/activity-map-renderer.ts`. |
+| [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin (MIT) | The activity board's ten stations and which tool belongs to which. Earlier versions vendored its classifier whole; `ui/src/agent-rack/activity-map.ts` still adapts its tool table and carries its licence (see `NOTICE`). TLDRack draws its own board in `ui/src/agent-rack/activity-map-renderer.ts`. |

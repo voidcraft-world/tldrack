@@ -17,15 +17,16 @@ supplies none.
 
 
 ========================================================================
-1. Vendored into this repository
+1. Vendored into, or adapted in, this repository
 ========================================================================
 
-lot-map
-  Where:      ui/src/agent-rack/lot-map/ (map.ts, text.ts, types.ts)
+lot-map (adapted portions)
+  Where:      ui/src/agent-rack/activity-map.ts: the ten stations, the
+              tool-to-station table and the MCP tool-name pattern. Earlier
+              versions vendored map.ts, text.ts and types.ts whole
   Source:     https://github.com/alexeyw/lot-map at
-              2b48eb0deef33619f1b0efabc838024c44ac9ba5, with local changes
-              named in each file's header
-  Licence:    MIT. ui/src/agent-rack/lot-map/LICENSE
+              2b48eb0deef33619f1b0efabc838024c44ac9ba5
+  Licence:    MIT. The notice is the header of that file
   Copyright:  Copyright (c) 2026 Aleksei Volodin
   Ships in:   the @tldrack/ui tarball (src/)
 
