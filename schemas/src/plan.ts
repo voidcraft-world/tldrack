@@ -128,6 +128,25 @@ export const synced_plan_schema = z.object({
 });
 export type SyncedPlan = z.infer<typeof synced_plan_schema>;
 
+/**
+ * `POST /plan/ask`: NEW PLAN or IMPORT PLAN. The bridge writes the request itself from these fields and puts it
+ * in `session`'s input with no Enter (`bridge/tldrack/plan_ask.py` owns the words and why a page cannot choose them).
+ */
+export const PLAN_ASK_KINDS = ['new', 'import'] as const;
+export const plan_ask_request_schema = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('new'), session: z.string().min(1).max(64), about: z.string().min(1).max(400) }),
+    z.object({ kind: z.literal('import'), session: z.string().min(1).max(64), path: z.string().min(1).max(512) }),
+]);
+export type PlanAskRequest = z.infer<typeof plan_ask_request_schema>;
+/** Its answer, at 200 or at a refusal: `text` is the line, so a page can offer it to copy when it could not go in. */
+export const plan_ask_response_schema = z.object({
+    ok: z.boolean(),
+    session: z.string().optional(),
+    text: z.string().max(4000).optional(),
+    error: z.string().max(400).optional(),
+});
+export type PlanAskResponse = z.infer<typeof plan_ask_response_schema>;
+
 /** `GET /plans`. Absent on an older bridge (404): the surfaces grow nothing. */
 export const plans_state_schema = z.object({
     plans: z.array(synced_plan_schema).max(64),

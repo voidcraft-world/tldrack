@@ -222,4 +222,12 @@ describe('the payload', () => {
         assert.match(teleport, /v-if="row\.focused && plan_view && plan_target"/);
         assert.doesNotMatch(teleport, /row__card|:disabled/);
     });
+
+    test('a lead with no run yet gets one line pointing at PLANS, and only in the canvas pane', () => {
+        const source = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
+        assert.match(source, /<Teleport v-else-if="row\.focused && plan_pick && plan_target" defer :to="plan_target">\s*<PlanPick \/>/);
+        assert.match(source, /return !!data\?\.plans && !!row\?\.lead && !row\.lead\.run && !plan_view\.value;/);
+        const pick = readFileSync(new URL('../../src/agent-rack/PlanPick.vue', import.meta.url), 'utf8');
+        assert.match(pick, /PLANS_PAGE/);
+    });
 });

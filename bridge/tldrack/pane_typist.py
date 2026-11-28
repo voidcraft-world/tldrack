@@ -4,6 +4,10 @@ Who uses it: the LEAD's wake (lead/watcher.py), `lead tell` from a lead to its w
 every LEAD worker gets, Claude or Codex (lead/service.py `verb_spawn` owns why the worktree plugin types
 none of them). Nothing else should grow a fourth copy of this.
 
+One more caller puts a line in the input and STOPS (`draft_line`): a request the operator asked
+for with a button (plan_ask.py). It passes every check below and presses no Enter, so the operator
+reads the line and sends it themselves. It carries no rack marker, because it IS their prompt.
+
 ── WHEN IT IS SAFE ───────────────────────────────────────────────────────────
 The canvas reply's rule (plugins/agent-canvas/agent_canvas/delivery.py), widened to Codex:
 the row is `free` (never busy, background, at a question, or unknown), the agent's input is on
@@ -306,6 +310,38 @@ def submit(
     return False
 
 
+def put_in_input(session: str, cli: str | None, text: str, run: Callable[[list[str]], bool] = _tmux) -> bool:
+    """The keys, and no Enter. Claude: `send-keys -l` (the canvas and worktree path). Codex: a bracketed
+    paste (the Codex launch path), which its composer takes as one paste, not keystrokes."""
+    target = f"={session}:"
+    if cli == "codex":
+        steps = [
+            ["tmux", "set-buffer", "-b", "vc-typist", "--", text],
+            ["tmux", "paste-buffer", "-p", "-d", "-b", "vc-typist", "-t", target],
+        ]
+    else:
+        steps = [["tmux", "send-keys", "-t", target, "-l", "--", text]]
+    return all(run(argv) for argv in steps)
+
+
+def draft_line(
+    session: str,
+    cli: str | None,
+    state: object,
+    text: str,
+    *,
+    run: Callable[[list[str]], bool] = _tmux,
+    capture: Callable[[str], str | None] = capture_pane,
+) -> str | None:
+    """Put one line in an agent's input and stop: no Enter (module note). None once it is there, else
+    why it is not: the same holds as a typed line (§ WHEN IT IS SAFE), so it never lands in a shell,
+    on a trust prompt, in a running turn or on top of a draft."""
+    hold = decide_typing(cli, state, capture(session))
+    if hold is not None:
+        return hold
+    return None if put_in_input(session, cli, one_line(text), run) else KEYS_REFUSED
+
+
 def type_line(
     session: str,
     cli: str,
@@ -315,19 +351,10 @@ def type_line(
     capture: Callable[[str], str | None] = capture_pane,
     sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
-    """Claude: `send-keys -l` (the canvas and worktree path). Codex: a bracketed paste (the
-    Codex launch path), which its composer takes as one paste, not keystrokes. Then `submit`.
+    """`put_in_input`, then `submit`.
     None once the line has provably left the input; `KEYS_REFUSED` when nothing went in (safe to type
     again); `UNSUBMITTED` once the keys went in, whatever happened after (never type it again)."""
-    target = f"={session}:"
-    if cli == "codex":
-        steps = [
-            ["tmux", "set-buffer", "-b", "vc-typist", "--", text],
-            ["tmux", "paste-buffer", "-p", "-d", "-b", "vc-typist", "-t", target],
-        ]
-    else:
-        steps = [["tmux", "send-keys", "-t", target, "-l", "--", text]]
-    if not all(run(argv) for argv in steps):
+    if not put_in_input(session, cli, text, run):
         return KEYS_REFUSED
     entered = submit(
         session,

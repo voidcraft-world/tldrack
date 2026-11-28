@@ -393,6 +393,8 @@ export interface LeadLaunchRequest {
     profile: string;
     /** A run id: RESUME that run under a new lead. */
     resume?: string;
+    /** LEAD THIS PLAN: the key of a mirrored plan the new lead starts on (`plan-client.ts`). */
+    plan?: string;
 }
 
 /** The `'lead'` action's JSON value, re-validated on every hop; null for anything else. */

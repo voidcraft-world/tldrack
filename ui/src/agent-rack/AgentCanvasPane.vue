@@ -22,7 +22,7 @@ import type { OfficeAction, OfficeRack } from '../engine/terminal/agent-office-l
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
-import { TRAINING_PAGE } from '../config/pages.ts';
+import { PLANS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
 import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
@@ -52,6 +52,11 @@ function toggle_office(): void {
  *  (`config/pages.ts`). It finds the bridge the way every sibling page does (`rack-remote.ts` `resolve_page_bridge`). */
 function open_training(): void {
     window.open(new URL(TRAINING_PAGE, window.location.href).href, 'tldrack-training');
+}
+/** PLANS: every plan the rack knows, with the buttons to write, convert and lead one, in its own window like
+ *  TRAINING. Here and not in the session list: the list of plans is a place to go, not a row to watch. */
+function open_plans(): void {
+    window.open(new URL(PLANS_PAGE, window.location.href).href, 'tldrack-plans');
 }
 
 const props = defineProps<{
@@ -233,6 +238,9 @@ function nudge(delta: number): void {
             <button class="fui-btn canvas__view-toggle" type="button"
                 title="Laya training: start a retrain, watch it, and read any model's results (opens a window)"
                 @click="open_training">TRAINING</button>
+            <button class="fui-btn canvas__view-toggle" type="button"
+                title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
+                @click="open_plans">PLANS</button>
             <span
                 v-if="question"
                 class="fui-tag fui-tag--warn canvas__ask"

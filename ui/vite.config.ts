@@ -31,6 +31,7 @@ export default defineConfig({
                 evals: page('evals.html'),
                 settings: page('settings.html'),
                 training: page('training.html'),
+                plans: page('plans.html'),
             },
         },
     },

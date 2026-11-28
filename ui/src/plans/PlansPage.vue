@@ -1,0 +1,314 @@
+<script setup lang="ts">
+/**
+ * PLANS: every plan the rack knows, in one place, with the three things an operator does to one.
+ *
+ * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
+ *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
+ * - **Lead**: LEAD THIS PLAN starts a lead that already has the plan, so it does not ask for one. It
+ *   starts an agent on an account, so it takes two presses.
+ * - **Make**: NEW PLAN and IMPORT PLAN put a request in a session's input and stop. The bridge writes
+ *   that request and presses no Enter (`bridge/tldrack/plan_ask.py` owns the words and why this page
+ *   cannot choose them); the operator reads it in the session and sends it. When it cannot go in
+ *   (the agent is mid-turn, a draft is in the way) the page says why and offers the line to copy.
+ *
+ * Nothing is kept in the page: three reads are polled (`/plans`, `/lead/state`, `/snapshot`), so a
+ * reload shows the same. What is a tile and who is on it: `plans-model.ts`.
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+
+import PlanCard from '../agent-rack/PlanCard.vue';
+import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
+import { fetch_plans_state, post_plan_ask, post_plan_forget, type PlansState } from '../agent-rack/plan-client.ts';
+import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
+import { useArmedAction } from '../composables/useArmedAction.ts';
+import { bridge_origin } from '../config/bridge-origin.ts';
+import { RACK_PAGE } from '../config/pages.ts';
+import { parse_session_row } from '../engine/terminal/terminal-status-logic.ts';
+import { ask_targets, plan_tiles, type PlanSessionRow, type PlanTile } from './plans-model.ts';
+
+const POLL_MS = 4000;
+/** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
+const ARM_MS = 4000;
+const LAST_SESSION_KEY = 'tldrack:plans-ask-session';
+
+const base_url = (path: string): string => `${bridge_origin()}${path}`;
+const page = (name: string): string => new URL(name, window.location.href).href;
+
+const plans = ref<PlansState | null>(null);
+const lead = ref<LeadState | null>(null);
+const sessions = ref<PlanSessionRow[]>([]);
+/** False once a poll came back empty-handed: an older bridge, or none. */
+const reachable = ref(true);
+const now = ref(Date.now() / 1000);
+const arm = useArmedAction(ARM_MS);
+
+/** One line under the header: what the last press did, or why it did not. */
+const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(null);
+const copied = ref(false);
+
+function parse_sessions(body: unknown): PlanSessionRow[] | null {
+    const rows = (body as { sessions?: unknown } | null)?.sessions;
+    if (!Array.isArray(rows)) return null;
+    return rows.flatMap((raw) => {
+        const row = parse_session_row(raw);
+        return row ? [row as PlanSessionRow] : [];
+    });
+}
+
+async function poll(): Promise<void> {
+    const [next_plans, next_lead, next_sessions] = await Promise.all([
+        fetch_plans_state(base_url),
+        fetch_lead_state(base_url),
+        fetch_plugin_state(base_url, '/snapshot', parse_sessions),
+    ]);
+    reachable.value = next_plans !== null;
+    if (next_plans) plans.value = next_plans;
+    lead.value = next_lead;
+    if (next_sessions) sessions.value = next_sessions;
+    now.value = Date.now() / 1000;
+}
+
+let timer: number | null = null;
+onMounted(() => {
+    void poll();
+    timer = window.setInterval(() => { if (!document.hidden) void poll(); }, POLL_MS);
+});
+onBeforeUnmount(() => { if (timer !== null) window.clearInterval(timer); });
+
+const tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
+const total = computed(() => tiles.value.running.length + tiles.value.finished.length);
+
+// ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
+
+const form = ref<'new' | 'import' | null>(null);
+const about = ref('');
+const doc_path = ref('');
+const target = ref(localStorage.getItem(LAST_SESSION_KEY) ?? '');
+const sending = ref(false);
+
+/** A lead does not write files, so it is not offered a plan to write. */
+const targets = computed(() => ask_targets(sessions.value).filter((item) => form.value !== 'new' || !item.lead));
+const ready = computed(() => {
+    const field = form.value === 'new' ? about.value : doc_path.value;
+    return !sending.value && field.trim().length > 0 && targets.value.some((item) => item.session === target.value);
+});
+
+function open_form(kind: 'new' | 'import'): void {
+    form.value = form.value === kind ? null : kind;
+    notice.value = null;
+}
+
+async function send_ask(): Promise<void> {
+    if (!ready.value || !form.value) return;
+    sending.value = true;
+    copied.value = false;
+    const request = form.value === 'new'
+        ? { kind: 'new' as const, session: target.value, about: about.value.trim() }
+        : { kind: 'import' as const, session: target.value, path: doc_path.value.trim() };
+    const result = await post_plan_ask(base_url, request);
+    sending.value = false;
+    localStorage.setItem(LAST_SESSION_KEY, target.value);
+    if (result.ok) {
+        notice.value = { text: `In ${result.session}'s input. Read it there, change it if you like, and press Enter.`, bad: false, copy: null };
+        form.value = null;
+        about.value = '';
+        doc_path.value = '';
+    } else {
+        notice.value = { text: result.error, bad: true, copy: result.text };
+    }
+}
+
+async function copy(text: string): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(text);
+        copied.value = true;
+    } catch {
+        notice.value = { text: 'The browser would not copy it. Select the line below and copy it by hand.', bad: true, copy: text };
+    }
+}
+
+// ── a plan's own buttons ────────────────────────────────────────────────────
+
+async function copy_path(tile: PlanTile): Promise<void> {
+    await copy(tile.plan.path);
+    notice.value = { text: `Copied ${tile.plan.path}`, bad: false, copy: null };
+}
+
+function lead_plan(tile: PlanTile): void {
+    arm.press(`lead\u0000${tile.plan.key}`, () => {
+        void post_lead_launch(base_url, { profile: 'auto', plan: tile.plan.key }).then((result) => {
+            notice.value = result.ok
+                ? { text: `Lead started: ${result.session}. It is on the rack now, and it already has this plan.`, bad: false, copy: null }
+                : { text: `Lead not started: ${result.error}`, bad: true, copy: null };
+            void poll();
+        });
+    });
+}
+
+function forget_plan(tile: PlanTile): void {
+    arm.press(`forget\u0000${tile.plan.key}`, () => {
+        void post_plan_forget(base_url, tile.plan.key).then((result) => {
+            notice.value = result.ok
+                ? { text: `Forgot ${tile.file}. Its file is untouched; any tldrack plan verb on it lists it again.`, bad: false, copy: null }
+                : { text: `Not forgotten: ${result.error ?? 'the bridge refused'}`, bad: true, copy: null };
+            void poll();
+        });
+    });
+}
+
+const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.value === `${kind}\u0000${tile.plan.key}`;
+</script>
+
+<template>
+    <div class="nv-board plans">
+        <header class="nv-head fui-panel plans__head">
+            <span class="fui-corner tl"></span><span class="fui-corner br"></span>
+            <strong class="fui-techtext plans__title">PLANS</strong>
+            <span class="fui-tag">{{ total }}</span>
+            <span class="plans__grow"></span>
+            <button type="button" class="board-btn" :class="{ 'is-on': form === 'new' }" :aria-expanded="form === 'new'"
+                title="Ask a session to write a new plan. The request goes into its input; you send it." @click="open_form('new')">
+                <span class="fui-corner tl"></span><span class="fui-corner br"></span>NEW PLAN
+            </button>
+            <button type="button" class="board-btn" :class="{ 'is-on': form === 'import' }" :aria-expanded="form === 'import'"
+                title="Ask a session to convert a plan document you already have. The request goes into its input; you send it." @click="open_form('import')">
+                <span class="fui-corner tl"></span><span class="fui-corner br"></span>IMPORT PLAN
+            </button>
+            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
+        </header>
+
+        <form v-if="form" class="fui-panel plans__form" @submit.prevent="send_ask">
+            <span class="fui-corner tl"></span><span class="fui-corner br"></span>
+            <label class="plans__field plans__field--wide">
+                <b>{{ form === 'new' ? 'What should it plan?' : 'Which document?' }}</b>
+                <input v-if="form === 'new'" v-model="about" type="text" maxlength="400" autocomplete="off"
+                    placeholder="moving parsing off the main thread" />
+                <input v-else v-model="doc_path" type="text" maxlength="512" autocomplete="off" spellcheck="false"
+                    placeholder="docs/plans/old-plan.md" />
+            </label>
+            <label class="plans__field">
+                <b>Which session?</b>
+                <select v-model="target">
+                    <option value="" disabled>pick one</option>
+                    <option v-for="item in targets" :key="item.session" :value="item.session">{{ item.label }}{{ item.lead ? ' · lead' : '' }}</option>
+                </select>
+            </label>
+            <button type="submit" class="board-btn plans__send" :disabled="!ready">
+                <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ sending ? 'SENDING…' : 'PUT IN ITS INPUT' }}
+            </button>
+            <p class="plans__hint">
+                {{ form === 'new'
+                    ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
+                    : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.' }}
+            </p>
+        </form>
+
+        <p v-if="notice" class="fui-callout plans__notice" :class="{ 'fui-callout--warn': notice.bad }" :role="notice.bad ? 'alert' : 'status'">
+            {{ notice.text }}
+            <template v-if="notice.copy">
+                <button type="button" class="board-btn plans__copy" @click="copy(notice.copy)">
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ copied ? 'COPIED' : 'COPY THE REQUEST' }}
+                </button>
+                <code class="plans__line">{{ notice.copy }}</code>
+            </template>
+        </p>
+
+        <p v-if="!reachable" class="fui-callout fui-callout--warn" role="alert">
+            The bridge did not answer with its plans. If it is running, it predates this page: restart it.
+        </p>
+        <p v-else-if="total === 0" class="plans__empty">
+            No plans yet. <b>NEW PLAN</b> asks a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have.
+            A plan appears here the first time any <code>tldrack plan</code> verb touches it.
+        </p>
+
+        <section v-if="tiles.running.length > 0" class="plans__group" aria-label="Plans still running">
+            <h2 class="plans__h fui-techtext">IN PROGRESS · {{ tiles.running.length }}</h2>
+            <div class="plans__grid">
+                <article v-for="tile in tiles.running" :key="tile.plan.key" class="plans__tile">
+                    <PlanCard :card="tile.card" :origin="bridge_origin()" />
+                    <div class="plans__meta" :title="tile.plan.path">
+                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span><span>pushed {{ tile.pushed }}</span>
+                        <span v-if="tile.on_it.length > 0">on it: {{ tile.on_it.join(', ') }}</span>
+                    </div>
+                    <div class="plans__acts">
+                        <button type="button" class="plans__btn" :class="{ 'plans__btn--armed': armed('lead', tile) }" :disabled="!!tile.run"
+                            :title="tile.run ? `LEAD run ${tile.run.id} is already on this plan` : armed('lead', tile) ? 'Press again: this starts an agent on one of your accounts' : 'Start a lead that already has this plan'"
+                            @click="lead_plan(tile)">{{ tile.run ? `LEAD ${tile.run.id}` : armed('lead', tile) ? 'START A LEAD?' : 'LEAD THIS PLAN' }}</button>
+                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">COPY PATH</button>
+                        <button type="button" class="plans__btn plans__btn--quiet" :class="{ 'plans__btn--armed': armed('forget', tile) }"
+                            :title="armed('forget', tile) ? 'Press again to drop it from this list' : 'Drop it from this list. The file is not touched.'"
+                            @click="forget_plan(tile)">{{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}</button>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <details v-if="tiles.finished.length > 0" class="plans__group">
+            <summary class="plans__h fui-techtext">DONE · {{ tiles.finished.length }}</summary>
+            <div class="plans__grid">
+                <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
+                    <PlanCard :card="tile.card" :origin="bridge_origin()" />
+                    <div class="plans__meta" :title="tile.plan.path">
+                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span><span>pushed {{ tile.pushed }}</span>
+                    </div>
+                    <div class="plans__acts">
+                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">COPY PATH</button>
+                        <button type="button" class="plans__btn plans__btn--quiet" :class="{ 'plans__btn--armed': armed('forget', tile) }"
+                            :title="armed('forget', tile) ? 'Press again to drop it from this list' : 'Drop it from this list. The file is not touched.'"
+                            @click="forget_plan(tile)">{{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}</button>
+                    </div>
+                </article>
+            </div>
+        </details>
+    </div>
+</template>
+
+<style scoped>
+.plans { --fui-accent: rgba(157, 218, 255, 0.9); }
+.plans__head { position: relative; }
+.plans__title { font-size: 0.95rem; color: var(--fui-text); }
+.plans__grow { flex: 1 1 auto; }
+.plans a.board-btn { text-decoration: none; }
+.plans :deep(.board-btn.is-on) { background: color-mix(in srgb, var(--fui-accent) 20%, transparent); border-color: var(--fui-accent); }
+.plans .board-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.plans__form { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; padding: 14px 16px; }
+.plans__field { display: flex; flex-direction: column; gap: 5px; min-width: 220px; font-size: 0.9rem; }
+.plans__field--wide { flex: 1 1 420px; }
+.plans__field b { font-size: 0.8rem; letter-spacing: 0.04em; color: var(--fui-text); }
+.plans__field input, .plans__field select {
+    min-height: 36px; padding: 6px 10px; color: var(--fui-text); background: rgba(255, 255, 255, 0.05);
+    border: 1px solid color-mix(in srgb, var(--fui-accent) 45%, transparent); border-radius: 3px; font: inherit; font-size: 1rem;
+}
+.plans__field input:focus-visible, .plans__field select:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 1px; }
+.plans__send { min-height: 36px; }
+.plans__hint { flex: 1 1 100%; margin: 0; font-size: 0.85rem; color: var(--fui-text-dim); }
+
+.plans__notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.plans__line { flex: 1 1 100%; padding: 8px 10px; font: 0.82rem/1.5 var(--fui-mono, ui-monospace, monospace); color: var(--fui-text);
+    background: rgba(255, 255, 255, 0.05); border-radius: 3px; overflow-wrap: anywhere; user-select: all; }
+.plans__empty { margin: 8px 2px; max-width: 76ch; color: var(--fui-text-dim); }
+.plans__empty b { color: var(--fui-text); }
+
+.plans__group { min-width: 0; }
+.plans__h { margin: 6px 2px 10px; font-size: 0.75rem; letter-spacing: 0.12em; color: var(--fui-slate, #b5bdc6); }
+summary.plans__h { cursor: pointer; }
+.plans__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 14px; align-items: start; }
+.plans__tile { display: flex; flex-direction: column; min-width: 0; border-radius: 4px; overflow: hidden; background: var(--rack-raised, #383c42); }
+.plans__meta { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 10px 2px; font-size: 0.8rem; color: var(--rack-muted, #b5bdc6); }
+.plans__meta b { color: var(--rack-text, #edf0f3); font-weight: 600; }
+.plans__acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 10px; }
+.plans__btn {
+    min-height: 28px; padding: 0 10px; color: var(--rack-text, #edf0f3); background: rgba(244, 247, 255, 0.06);
+    border: 1px solid rgba(244, 247, 255, 0.22); border-radius: 3px; cursor: pointer;
+    font: 0.72rem ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: 0.08em;
+}
+.plans__btn:hover:not(:disabled) { border-color: rgba(244, 247, 255, 0.5); }
+.plans__btn:disabled { opacity: 0.55; cursor: default; }
+.plans__btn--quiet { color: var(--rack-muted, #b5bdc6); margin-left: auto; }
+/* The armed amber every armed control on the rack wears: look at this before the second press. */
+.plans__btn--armed { color: #1d1d1f; background: #f8c146; border-color: #f8c146; }
+@media (pointer: coarse) {
+    .plans__btn { min-height: 44px; padding: 0 14px; }
+}
+</style>

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { lead_run_schema, lead_step_schema } from '../src/lead.ts';
-import { PLAN_STEP_STATES, plan_schema, plans_state_schema } from '../src/plan.ts';
+import { lead_launch_request_schema } from '../src/lead.ts';
+import { PLAN_STEP_STATES, plan_ask_request_schema, plan_schema, plans_state_schema } from '../src/plan.ts';
 
 /**
  * The plan contract against the vectors the bridge's checker reads too (`bridge/tests/test_plan_doc.py`).
@@ -78,6 +79,22 @@ describe('the plan contract', () => {
     assert.equal(parsed.plan.steps.length, 4);
     assert.equal(parsed.view.status['2.1'], 'ready');
     assert.equal(plans_state_schema.safeParse({ plans: [{ ...body.plans[0], key: 'not-a-key' }] }).success, false);
+  });
+});
+
+describe('getting at plans from the rack', () => {
+  it('a plan request is one of two kinds, each with its own field', () => {
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: 'a faster first load' }).success);
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'import', session: 'vc-3', path: 'docs/old.md' }).success);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', path: 'docs/old.md' }).success, false);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'run', session: 'vc-3', about: 'x' }).success, false);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: '' }).success, false);
+  });
+
+  it('a launch names a plan by its key, never by a path', () => {
+    assert.equal(lead_launch_request_schema.parse({ profile: 'auto', plan: '0123456789abcdef' }).plan, '0123456789abcdef');
+    assert.equal(lead_launch_request_schema.safeParse({ profile: 'auto', plan: '/work/app/docs/plan.html' }).success, false);
+    assert.equal(lead_launch_request_schema.parse({ profile: 'auto' }).plan, undefined);
   });
 });
 

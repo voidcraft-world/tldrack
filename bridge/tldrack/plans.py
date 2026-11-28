@@ -6,6 +6,10 @@ is the plan's only writer, and after every write it pushes the plan and its page
 (`POST /plan`). So this store is a mirror, kept in the state directory because losing it loses
 nothing: the next `tldrack plan` verb, or `tldrack plan sync`, puts it back.
 
+It is also the rack's LIST of plans (the PLANS page), so nothing here ages out: a plan finished months
+ago is still a document the operator wants to find. A plan leaves when the operator forgets it
+(`forget`, which never touches the file) or when the cap pushes the least recently pushed one out.
+
 What it answers:
 
 - `GET /plans`: every mirrored plan with `view`, each step's wave and status and the counts, computed
@@ -42,10 +46,10 @@ from tldrack import paths, plan_doc
 from tldrack.atomic_store import atomic_write
 from tldrack.plan_doc import PlanError
 
-MAX_PLANS = 64
+#: The mirror is also the rack's list of plans (the PLANS page), so it is sized as a library: a
+#: finished plan stays findable until the operator forgets it (`forget`) or the cap pushes it out.
+MAX_PLANS = 200
 MAX_FOLLOWERS = 64
-#: A plan nobody has pushed for this long is forgotten: its file is unchanged, and a push brings it back.
-MAX_AGE_SECONDS = 90 * 24 * 3600
 #: The page as pushed. `plan_file.MAX_PAGE_BYTES` is the same number on the writing side.
 MAX_PAGE_BYTES = 1024 * 1024
 #: `POST /plan`: the page, the plan and JSON's escaping of both.
@@ -126,9 +130,6 @@ class PlanStore:
             pass
 
     def _prune(self) -> None:
-        cutoff = self._clock() - MAX_AGE_SECONDS
-        for key in [key for key, row in self._plans.items() if row["synced_at"] < cutoff]:
-            self._forget(key)
         for key in sorted(self._plans, key=lambda key: self._plans[key]["synced_at"])[: max(0, len(self._plans) - MAX_PLANS)]:
             self._forget(key)
 
@@ -166,6 +167,18 @@ class PlanStore:
             self._prune()
             self._save()
             return self._row(key)
+
+    def forget(self, key: object) -> bool:
+        """Drop one plan from the mirror: the operator's FORGET on the PLANS page. The plan file is not
+        touched, and the next `tldrack plan` verb on it puts it back. False when there was none."""
+        if not isinstance(key, str) or not KEY.fullmatch(key):
+            return False
+        with self._lock:
+            if key not in self._plans:
+                return False
+            self._forget(key)
+            self._save()
+            return True
 
     # ── reads ───────────────────────────────────────────────────────────────
 
