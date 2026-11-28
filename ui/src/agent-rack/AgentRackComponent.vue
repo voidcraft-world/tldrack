@@ -167,7 +167,7 @@ function read_sidebar_choice(key: string): string | null {
 }
 function read_density(): 'compact' | 'comfortable' | 'dense' {
     const saved = read_sidebar_choice(DENSITY_KEY);
-    return saved === 'comfortable' || saved === 'dense' ? saved : 'compact';
+    return saved === 'comfortable' || saved === 'compact' ? saved : 'dense';
 }
 const density = ref(read_density());
 /** SESSION STATS, in the ⚙ tray: the counts of what the list already shows (sessions in the head,
