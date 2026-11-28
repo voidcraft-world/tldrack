@@ -20,7 +20,7 @@ watch(() => [props.agent, props.stale] as const, () => {
     if (map.value?.session !== props.agent.session) map.value = null;
     if (props.stale) return;
     observed_at.value = Date.now();
-    map.value = observe_activity(map.value, props.agent, observed_at.value);
+    map.value = observe_activity(map.value, props.agent);
 }, { immediate: true });
 const source = computed(() => map.value ? activity_map_image(
     map.value, observed_at.value, !props.stale && props.agent.state === 'busy' && !reduced_motion.value, viewport.value,
