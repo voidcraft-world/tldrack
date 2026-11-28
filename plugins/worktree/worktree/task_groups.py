@@ -21,6 +21,26 @@ like a merge it is final: the worker counts 100%, is never a blocker, its report
 freezes, and nothing publishes it again, so resuming a paused group cannot open a
 PR for work already on the base. Final also means a tree CLEANUP removed later
 cannot send its group back to `blocked`.
+
+── Own work: what the worker committed after its `start_sha` ──────────────────
+The harbor's verdict is about every commit the BASE lacks, and the base it measures
+against is the checkout's local branch. A worker branch is cut from `origin/<base>`,
+so when the operator merges on the host and pulls later, a branch seconds old holds
+commits the local base lacks, every one of them a merged PR's: the verdict read
+`{how: "commits"}` and the worker was stamped before its agent had typed a word.
+Five of five workers spawned after a run's first merges, 2026-11-27; each one's
+`ready` was then refused for good ("publication is already claimed").
+So a stamp also needs a commit of the worker's OWN (`own_work`): the judged tip is
+not its `launch_base`, and `launch_base..tip` is not empty. Zero own commits is never
+landed, whatever the base; a tip nobody can read stamps nothing. The stamp keeps the
+tip it proved (`oid`), which is what lets two things undo it:
+- a later `ready` whose tested head is NOT that tip (`report`): the worker committed
+  after the stamp, and a worker reporting real commits beats a sweep's inference. The
+  stamp moves to `landing_overruled` and the worker publishes like any other.
+- `repair_landing`, for the stamps made before 2026-11-28, which carry no `oid`: each
+  is judged once more against the live sweep and kept (it gains its `oid`), kept as
+  unverifiable (`kept`: the branch is gone, so nothing can say), or removed
+  (`landing_repaired` records what was there).
 """
 
 from __future__ import annotations
@@ -32,6 +52,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from worktree.names import validate_branch, validate_existing_branch, session_name_for
@@ -62,6 +83,42 @@ def release_of(group: dict) -> str:
 def launch_base(group: dict, worker: dict) -> str:
     """The commit a worker's branch was cut from: its own when it joined later, else the group's."""
     return worker.get("start_sha") or group["start_sha"]
+
+
+#: `(launch base, tip) -> does tip hold a commit launch base lacks?`; None when git could not say.
+OwnWork = Callable[[str, str], "bool | None"]
+
+
+def own_work(group: dict, worker: dict, tip: object, counted: OwnWork | None = None) -> bool | None:
+    """Does `tip` hold a commit this worker made (the module's note, § Own work)? False for the commit
+    its branch was cut from; None when the tip is unknown or git could not count. Without `counted`
+    (a caller with no repository) any other tip is taken as work."""
+    if not isinstance(tip, str) or not SHA.fullmatch(tip):
+        return None
+    start = launch_base(group, worker)
+    if tip == start:
+        return False
+    return counted(start, tip) if counted is not None else True
+
+
+def needs_repair(worker: dict) -> bool:
+    """A stamp from before stamps kept their tip, not yet re-judged (`TaskGroups.repair_landing`)."""
+    stamp = worker.get("landing") or {}
+    return bool(stamp) and not stamp.get("oid") and not stamp.get("kept")
+
+
+def outruns_landing(group: dict, worker: dict, body: dict) -> bool:
+    """Is this `ready` a tested head the worker's landing stamp did not prove? Only then does a report
+    undo a stamp (§ Own work). A merged PR, a publication in flight and a stamp that keeps no tip stay final."""
+    stamp = worker.get("landing") or {}
+    head = body.get("head")
+    return (
+        body.get("stage") == "ready"
+        and worker["pr_status"] != "opening"
+        and worker.get("pr_state") != "merged"
+        and bool(stamp.get("oid"))
+        and head not in (stamp["oid"], launch_base(group, worker))
+    )
 
 
 def delivered(worker: dict) -> bool:
@@ -257,15 +314,25 @@ class TaskGroups:
             self.change(group["id"], update, only_if_changed=True)
 
     def awaiting_delivery(self) -> bool:
-        """Is any worker of any group still undelivered? The plugin asks before it pays for a landing sweep."""
-        return any(not delivered(w) for g in self.list() for w in g["workers"])
+        """Is any worker of any group still undelivered, or its stamp still to re-judge? The plugin asks
+        before it pays for a landing sweep."""
+        return any(not delivered(w) or needs_repair(w) for g in self.list() for w in g["workers"])
 
-    def reconcile_landing(self, landings: dict[str, dict], base: str = "main", default_base: str = "main"):
+    def reconcile_landing(
+        self,
+        landings: dict[str, dict],
+        base: str = "main",
+        default_base: str = "main",
+        *,
+        counted: OwnWork | None = None,
+    ):
         """Stamp `landing` on every undelivered worker whose branch, or the
-        publication branch it prepared, is in `landings`: `{branch: {how, pr}}`
-        for each branch whose OWN work the harbor proved on the base
-        (`landing.work_landed`). Final once stamped (the module's note). A
-        publication in flight is left to finish; the next pass stamps it."""
+        publication branch it prepared, is in `landings`: `{branch: {how, pr, oid}}`
+        for each branch the harbor proved on the base (`landing.work_landed`),
+        `oid` the tip it judged. A worker is stamped only for a commit of its OWN
+        (`own_work`; `counted` asks git). Final once stamped, but for the two ways
+        the module's note names. A publication in flight is left to finish; the
+        next pass stamps it."""
         if not landings:
             return
         for group in self.list():
@@ -281,12 +348,58 @@ class TaskGroups:
                     if found is None:
                         continue
                     landing = landings[found]
+                    if not own_work(current, worker, landing.get("oid"), counted):
+                        continue
                     worker.update(
-                        landing={"how": landing.get("how"), "pr": landing.get("pr"), "branch": found},
+                        landing={"how": landing.get("how"), "pr": landing.get("pr"), "branch": found, "oid": landing["oid"]},
                         error=None,
                     )
 
             self.change(group["id"], update, only_if_changed=True)
+
+    def repair_landing(
+        self,
+        landings: dict[str, dict],
+        verdicts: dict[str, bool | None],
+        base: str = "main",
+        default_base: str = "main",
+        *,
+        counted: OwnWork | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> Iterable[str]:
+        """Re-judge, once, every stamp that keeps no tip (`needs_repair`; the module's note, § Own work).
+        `verdicts` is the sweep's `landed` for every branch it was asked about (True, False, or None for
+        "cannot say yet", which waits); `landings` as `reconcile_landing` takes them. Returns the
+        branches whose stamp was removed."""
+        removed: set[str] = set()
+        for group in self.list():
+            if group.get("base", default_base) != base or not any(needs_repair(w) for w in group["workers"]):
+                continue
+
+            def update(current):
+                for worker in current["workers"]:
+                    if not needs_repair(worker):
+                        continue
+                    stamp = worker["landing"]
+                    name = stamp.get("branch") or worker["branch"]
+                    if name not in verdicts:
+                        stamp["kept"] = "branch gone"
+                        continue
+                    if verdicts[name] is None:
+                        continue
+                    landing = landings.get(name)
+                    earned = own_work(current, worker, landing.get("oid"), counted) if landing else False
+                    if earned is None:
+                        continue
+                    if earned:
+                        stamp["oid"] = landing["oid"]
+                        continue
+                    del worker["landing"]
+                    worker["landing_repaired"] = {"how": stamp.get("how"), "pr": stamp.get("pr"), "at": clock()}
+                    removed.add(worker["branch"])
+
+            self.change(group["id"], update, only_if_changed=True)
+        return sorted(removed)
 
     def get(self, group_id: str) -> dict:
         with self.lock, closing(self._connect()) as db, db:
@@ -374,8 +487,10 @@ class TaskGroups:
             worker = next((w for w in group["workers"] if w["branch"] == body.get("branch")), None)
             if worker is None:
                 raise ValueError("branch is not a member of this group")
-            if worker["pr_status"] == "opening" or delivered(worker):
+            if (worker["pr_status"] == "opening" or delivered(worker)) and not outruns_landing(group, worker, body):
                 raise ValueError("publication is already claimed; worker report is frozen")
+            if worker.get("landing"):
+                worker["landing_overruled"] = {**worker.pop("landing"), "by": body["head"], "at": time.time()}
             publication = body.get(
                 "publication_branch",
                 worker.get("publication_branch", worker.get("approved_publication_branch", worker["branch"])),
