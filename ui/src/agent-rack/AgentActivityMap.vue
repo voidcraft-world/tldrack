@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import lot_map_license from './lot-map/LICENSE?raw';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { activity_map_image, observe_activity, type ActivityMap } from './activity-map.ts';
@@ -21,7 +20,7 @@ watch(() => [props.agent, props.stale] as const, () => {
     if (map.value?.session !== props.agent.session) map.value = null;
     if (props.stale) return;
     observed_at.value = Date.now();
-    map.value = observe_activity(map.value, props.agent, observed_at.value);
+    map.value = observe_activity(map.value, props.agent);
 }, { immediate: true });
 const source = computed(() => map.value ? activity_map_image(
     map.value, observed_at.value, !props.stale && props.agent.state === 'busy' && !reduced_motion.value, viewport.value,
@@ -44,7 +43,6 @@ onBeforeUnmount(() => { resize?.disconnect(); preference?.removeEventListener('c
         <img ref="diagram" v-if="source" class="activity-map__image" :src="source" :alt="`Activity map: ${map?.label}`" />
         <p v-if="stale" class="activity-map__readout">Waiting for fresh session data</p>
         <footer class="activity-map__foot">
-            <a href="https://github.com/alexeyw/lot-map" target="_blank" rel="noopener noreferrer" :title="lot_map_license">Classification: lot-map · MIT</a>
             <span title="Last activity from rack snapshots. Counts are changes observed while this view is open, not tool-call totals. Exact tool timing, errors and hooks are unavailable.">{{ compact ? 'ⓘ' : 'Observed activity ⓘ' }}</span>
         </footer>
     </section>
@@ -52,11 +50,10 @@ onBeforeUnmount(() => { resize?.disconnect(); preference?.removeEventListener('c
 
 <style scoped>
 .activity-map { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; background: #2d3035; }
-.activity-map__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; font-size: 0.78rem; }
+.activity-map__foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 8px; font-size: 0.78rem; }
 .activity-map__image { display: block; width: 100%; min-height: 0; flex: 1 1 auto; object-fit: contain; }
 .activity-map__readout { margin: 0; padding: 0 8px; font-size: 0.78rem; overflow-wrap: anywhere; }
 .activity-map__foot { flex-wrap: wrap; opacity: 0.8; }
-.activity-map__foot a { color: inherit; }
 .activity-map--compact { height: 100%; overflow: hidden; }
 .activity-map--compact .activity-map__image { height: 0; flex: 1 1 0; }
 .activity-map--compact .activity-map__readout { padding: 0 6px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

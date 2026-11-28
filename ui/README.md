@@ -70,8 +70,9 @@ view starts an extra process sampler or network poller.
 The selected session's activity view uses TLDRack's own rectangular SVG board: grouped tool tiles,
 one current-activity connection, a context-use meter and a short trail of observed category changes.
 The neutral-gray board measures its pane and redistributes the tiles when either dimension changes;
-wide panes use a circuit layout, while taller panes use a grid. `src/agent-rack/activity-map-renderer.ts` owns drawing;
-lot-map supplies the classification helpers and retains its MIT attribution in the view and `NOTICE`.
+wide panes use a circuit layout, while taller panes use a grid. `src/agent-rack/activity-map-renderer.ts` draws the board.
+`src/agent-rack/activity-map.ts` assigns stations from session state, activity zone and tool name; its
+stations and tool table are adapted from lot-map (MIT), and that file's header carries the notice.
 The input remains sampled last activity, so counts are observations, never tool-call totals or timings.
 
 ## The evals page

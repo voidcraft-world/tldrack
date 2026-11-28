@@ -1,12 +1,11 @@
-/** TLDRack's activity board. Classification stays with lot-map; the rectangular layout,
+/** TLDRack's activity board. The rectangular layout,
  * current-tool connection, context gauge and observation trail are drawn here.
  * This is an SVG image document: escaped text only, no scripts or external resources.
  */
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { escape_html } from '../utils/trusted-html.ts';
-import type { ActivityMap } from './activity-map.ts';
+import type { ActivityMap, StationId } from './activity-map.ts';
 import { activity_board_layout, type BoardSize, type BoardTile } from './activity-map-layout.ts';
-import type { StationId } from './lot-map/types.ts';
 
 const STATIONS: Record<StationId, { label: string; glyph: string }> = {
     you: { label: 'You', glyph: 'U' }, memory: { label: 'Memory', glyph: 'M' },
@@ -18,10 +17,12 @@ const STATIONS: Record<StationId, { label: string; glyph: string }> = {
 const INK = '#e4e6e9';
 const MUTED = '#b2b5bc';
 const EDGE = '#585c64';
-function clip(text: string, length: number): string {
+/** Cut on code points: a UTF-16 cut can leave half an emoji, and a data URI cannot encode half of one. */
+export function truncate(text: string, length: number): string {
     const characters = Array.from(text);
-    return escape_html(characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : text);
+    return characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : text;
 }
+function clip(text: string, length: number): string { return escape_html(truncate(text, length)); }
 function number(value: number | undefined): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
@@ -78,12 +79,9 @@ export function draw_activity_map(map: ActivityMap, animate: boolean, size: Boar
     const core_font = Math.min(20, Math.max(12, core.height * 0.22));
     const core_label_y = short_core ? core.y + core.height / 2 + core_font * 0.35 : core.y + core.height * 0.54;
     const core_limit = Math.max(6, Math.floor((core.width - 30) / (core_font * 0.55)));
-    const history: StationId[] = [];
-    for (const entry of map.board.entries) {
-        if (history.at(-1) !== entry.station) history.push(entry.station);
-    }
+    const changes = map.board.trail.filter((station, i, all) => station !== all[i - 1]);
     const trail_count = Math.max(1, Math.min(6, Math.floor((width - margin * 2 - 50) / 76)));
-    const trail = history.slice(-trail_count);
+    const trail = changes.slice(-trail_count);
     const trail_y = height - layout.footer / 2 + 4;
     const trail_width = (width - margin * 2 - 50) / trail_count;
     const title = map.name || map.session;
