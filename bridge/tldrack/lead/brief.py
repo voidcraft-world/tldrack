@@ -41,13 +41,19 @@ ROLE = (
 )
 
 
-def launch_prompt(resume_run: str | None) -> str:
+def launch_prompt(resume_run: str | None, plan_path: str | None = None) -> str:
+    """A lead's first line. `plan_path` is a plan the operator picked on the PLANS page: the lead starts
+    on it instead of asking for one. The handler takes that path from its own mirror, never the request, and
+    `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here."""
     if resume_run:
         return f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}: read {SKILL}, then run `{CLI} status`.'
-    return (
-        f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` '
-        "first, then ask the operator for the plan."
-    )
+    opening = f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` first'
+    if plan_path:
+        return (
+            f"{opening}. The operator picked the plan, so do not ask for one: start a run on {plan_path} "
+            f"(`{CLI} start --plan '{plan_path}' --title '<short title>'`), then add the steps `tldrack plan next` lists."
+        )
+    return f"{opening}, then ask the operator for the plan."
 
 
 def worker_prompt(run: Mapping[str, Any], step: Mapping[str, Any]) -> str:

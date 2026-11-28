@@ -136,6 +136,9 @@ export type LeadState = z.infer<typeof lead_state_schema>;
 export const lead_launch_request_schema = z.object({
     profile: z.string().min(1).max(40),
     resume: z.string().min(1).max(40).optional(),
+    /** LEAD THIS PLAN: the key of a plan the bridge mirrors (`plan.ts`). The lead starts on it instead of asking.
+     *  A key, never a path: only the bridge's own mirror names the file (`lead/plan_link.py` `picked_plan`). */
+    plan: z.string().regex(/^[0-9a-f]{16}$/).optional(),
     ...model_pair_fields,
 });
 export const lead_launch_response_schema = z.object({

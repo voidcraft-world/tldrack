@@ -64,6 +64,23 @@ def annotate(state: dict, plan_for_path: Callable[[object], dict | None]) -> dic
     return state
 
 
+def picked_plan(payload: dict, get_plan: Callable[[object], dict | None] | None) -> bool:
+    """LEAD THIS PLAN: a launch that names a mirrored plan by `plan`, its key. Rewrites `payload` in place
+    so the launch carries that plan's `plan_path`, and answers False when the key names no plan.
+
+    The page never names a path. A path the request carried is dropped first, so the only path that can
+    reach a lead's first prompt is one this bridge's own mirror holds."""
+    payload.pop("plan_path", None)
+    key = payload.pop("plan", None)
+    if key is None:
+        return True
+    found = get_plan(key) if get_plan is not None else None
+    if found is None:
+        return False
+    payload["plan_path"] = found["path"]
+    return True
+
+
 def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
     """The run step that delivers `plan_step_id` and is not finished, or None: a tick by hand is then fine."""
     return next(

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import click
 
-from tldrack import plan_doc, plan_file
+from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
 from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import call as bridge_call
@@ -25,6 +25,7 @@ from tldrack.mission_cli import require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
 from tldrack.plan_doc import PlanError
+from tldrack.plan_import import import_markdown
 
 MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridge)"
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
@@ -61,14 +62,72 @@ def blocking_flags(blocking: bool, assume: str | None) -> dict:
 # ── the run's plan (lead/plan_link.py owns the why) ──────────────────────────
 
 
-def tldrack_plan(named: str) -> tuple[str, str] | None:
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+
+def converted(source: Path, markdown: str) -> Path | None:
+    """A Markdown step plan named at `lead start`, converted beside itself as `<name>.plan.html`, or None.
+
+    A lead is started on a document the operator already has, and for a plan with steps that document was
+    Markdown until the format existed. Asking for an import first would be one more thing to remember, so
+    the start does it: one new file next to the original, which is never changed, and one line saying so.
+    It converts only what reads as a step plan and validates (`plan_import.py`); anything else is a plain
+    document and the run starts on it exactly as before, with a line saying why when steps were found but
+    did not convert. A conversion already there is used, never redone: its ticks are the plan's now."""
+    try:
+        imported, warnings = import_markdown(markdown)
+    except PlanError:
+        return None  # prose, not a step plan
+    target = source.with_name(f"{source.stem}.plan.html")
+    if target.exists():
+        try:
+            earlier = plan_file.read_plan(target)
+        except PlanError:
+            earlier = {}
+        if earlier.get("imported_from") == str(source):
+            click.echo(f"plan: using {target}, converted from this document earlier")
+            return target
+        click.echo(
+            f"plan: not converted, {target} exists and is not this document's plan. The run starts on the Markdown.", err=True
+        )
+        return None
+    imported["imported_from"] = str(source)
+    problems = plan_doc.validate(imported)
+    if problems:
+        click.echo(
+            f"plan: not converted ({len(problems)} problem(s); `tldrack plan import` lists them). The run starts on the Markdown.",
+            err=True,
+        )
+        return None
+    try:
+        plan_file.write_page(target, plan_page.new_page(imported))
+    except PlanError as err:
+        click.echo(f"plan: not converted ({err}). The run starts on the Markdown.", err=True)
+        return None
+    count = plan_doc.progress(imported)
+    noted = f", {len(warnings)} note(s) from `tldrack plan import`" if warnings else ""
+    click.echo(
+        f"plan: converted {source.name} to {target} ({len(imported['steps'])} steps, {count['done']} done{noted}). "
+        "That file is the plan now; the Markdown is stale."
+    )
+    return target
+
+
+def tldrack_plan(named: str, *, convert: bool = True) -> tuple[str, str] | None:
     """`lead start --plan <file>` on a tldrack plan: its main-checkout path and its data as text, once
-    checked and pushed to the rack. None for any other document, which starts a run exactly as before."""
+    checked and pushed to the rack. A Markdown step plan is converted first (`converted`). None for any
+    other document, which starts a run exactly as before."""
     if named == "-":
         return None
     path = plan_file.main_copy(Path(named))
-    if not path.is_file() or plan_doc.ISLAND_OPEN not in read_text(str(path)):
+    if not path.is_file():
         return None
+    document = read_text(str(path))
+    if plan_doc.ISLAND_OPEN not in document:
+        made = converted(path, document) if convert and path.suffix.lower() in MARKDOWN_SUFFIXES else None
+        if made is None:
+            return None
+        path = made
     try:
         page = plan_file.read_page(path)
         loaded = plan_doc.checked(plan_doc.read_island(page))
@@ -175,10 +234,12 @@ def status(as_json: bool) -> None:
     "Default: the one your session works in, else the plugin's first.",
 )
 @click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
-def start(plan: str, title: str, parallel: int, repo: str | None, base: str) -> None:
+@click.option("--no-import", "no_import", is_flag=True, help="Do not convert a Markdown step plan into a tldrack plan first.")
+def start(plan: str, title: str, parallel: int, repo: str | None, base: str, no_import: bool) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
-    pushed to the rack first, and the run then ticks it (lead/plan_link.py)."""
-    standard = tldrack_plan(plan)
+    pushed to the rack first, and the run then ticks it (lead/plan_link.py). A Markdown plan with
+    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import."""
+    standard = tldrack_plan(plan, convert=not no_import)
     path: str | None
     if standard is not None:
         path, text = standard

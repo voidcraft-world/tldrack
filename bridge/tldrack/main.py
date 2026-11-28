@@ -78,7 +78,9 @@ from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
+from tldrack import plan_ask
 from tldrack.lead import plan_link
+from tldrack.pane_typist import draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.lead.cli import lead as lead_group
@@ -2167,6 +2169,9 @@ def build_status_handler(
             "/plan": "_handle_plan_push",
             "/plan/mine": "_handle_plan_mine",
             "/plan/led": "_handle_plan_led",
+            # The PLANS page's verbs (plans.py, plan_ask.py).
+            "/plan/forget": "_handle_plan_forget",
+            "/plan/ask": "_handle_plan_ask",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -3773,6 +3778,9 @@ def build_status_handler(
             if payload is None:
                 return
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
+            if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
+                self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})
+                return
             self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload)))
 
         # ── plans (plans.py) ──────────────────────────────────────────────────────────────────
@@ -3858,6 +3866,47 @@ def build_status_handler(
                     if run_step is not None:
                         answer = {"ok": True, "led": True, "run": role[1], "run_step": run_step["step_id"]}
             self._send_json(200, answer)
+
+        def _handle_plan_forget(self) -> None:
+            """POST /plan/forget {key}: drop one plan from the mirror (the PLANS page). Its file is not touched."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object() if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            if not mirror.forget(payload.get("key")):
+                self._send_json(404, {"ok": False, "error": "no such plan on this bridge"})
+                return
+            self._send_json(200, {"ok": True})
+
+        def _handle_plan_ask(self) -> None:
+            """POST /plan/ask {session, kind: new|import, about?, path?}: put a NEW PLAN or IMPORT PLAN request
+            in that session's input, with no Enter. What is written, and why the request cannot choose the
+            words: plan_ask.py. When the line cannot go in now, the answer says why and carries the line, so
+            the page can offer it to copy."""
+            if not self._origin_allowed():
+                return
+            payload = self._read_json_object()
+            if payload is None:
+                return
+            try:
+                text = plan_ask.request_text(payload.get("kind"), about=payload.get("about"), path=payload.get("path"))
+            except PlanError as err:
+                self._send_json(400, {"ok": False, "error": str(err)})
+                return
+            session = payload.get("session")
+            row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
+            if row is None or not isinstance(session, str):
+                self._send_json(404, {"ok": False, "error": "no such live session", "text": text})
+                return
+            role = lead_service.role_of(session) if lead_service is not None else None
+            refusal = plan_ask.refusal_for_lead(payload.get("kind"), role is not None and role[0] == "lead")
+            if refusal is None:
+                cli = profiles.kind_of(row.get("profile")) if profiles is not None else None
+                refusal = draft_line(session, cli, row.get("state"), text)
+            if refusal is not None:
+                self._send_json(409, {"ok": False, "error": f"not put in {session}: {refusal}", "text": text})
+                return
+            self._send_json(200, {"ok": True, "session": session, "text": text})
 
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""
