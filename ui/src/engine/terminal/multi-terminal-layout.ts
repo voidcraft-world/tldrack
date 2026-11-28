@@ -216,6 +216,7 @@ export interface RowSegment {
 }
 
 export interface RackRow {
+    lead?: SessionLead;
     node_id?: string;
     ancestors?: string[];
     depth?: number;
@@ -617,6 +618,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.live && entry.next_step ? { next_step: entry.next_step } : {}),
                     ...(entry.stop_failure ? { stop_failure: entry.stop_failure } : {}),
                     ...(entry.fresh ? { fresh: true as const } : {}),
+                    ...(entry.lead ? { lead: entry.lead } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.live && entry.exited ? { exited: entry.exited } : {}),
                     ...(entry.island ? { island: entry.island } : {}),

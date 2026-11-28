@@ -7,11 +7,9 @@ import {
     CANVAS_UNDER_RATIO,
     DEFAULT_CANVAS_LAYOUT,
     RAIL_KEEP_PX,
-    canvas_layout_label,
     canvas_page_url,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
-    next_canvas_layout,
     parse_canvas_hello,
     parse_canvas_layout,
     parse_canvas_sizes,
@@ -23,14 +21,7 @@ test('layout: a stored value round-trips, anything else is the default', () => {
     assert.equal(parse_canvas_layout('off'), 'off');
     assert.equal(parse_canvas_layout(null), DEFAULT_CANVAS_LAYOUT);
     assert.equal(parse_canvas_layout('sideways'), DEFAULT_CANVAS_LAYOUT);
-    assert.equal(DEFAULT_CANVAS_LAYOUT, 'under');
-});
-
-test('layout: the chip cycles through every placement and back', () => {
-    assert.equal(next_canvas_layout('under'), 'column');
-    assert.equal(next_canvas_layout('column'), 'off');
-    assert.equal(next_canvas_layout('off'), 'under');
-    assert.equal(canvas_layout_label('column'), 'COLUMN');
+    assert.equal(DEFAULT_CANVAS_LAYOUT, 'column');
 });
 
 test('page url: only for a valid focused session, encoded, origin trailing slash tolerated', () => {

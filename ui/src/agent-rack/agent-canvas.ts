@@ -4,10 +4,8 @@
  * this file is the rack's half, pure, so `node --test` runs it directly.
  *
  * Three layouts, one persisted setting:
- *   - `under`  — the list column splits into two rows, canvas below. The
- *                default: it fills the rail's dead space and costs the
- *                terminal no width.
- *   - `column` — a third column to the RIGHT of the terminal. Right, never
+ *   - `under`  — the list column splits into two rows, canvas below.
+ *   - `column` — the default third column to the RIGHT of the terminal. Right, never
  *                between rail and terminal: the terminal iframe's origin must
  *                stay on the device-pixel grid (`useDevicePixelRail.ts`), and
  *                a column after it changes its width, never its origin.
@@ -21,7 +19,7 @@ export type CanvasLayout = (typeof CANVAS_LAYOUTS)[number];
 export const CANVAS_LAYOUT_KEY = 'tldrack:agent-canvas-layout';
 export const CANVAS_SIZE_KEY = 'tldrack:agent-canvas-size';
 
-export const DEFAULT_CANVAS_LAYOUT: CanvasLayout = 'under';
+export const DEFAULT_CANVAS_LAYOUT: CanvasLayout = 'column';
 
 /** The canvas's floors. Below these a canvas stops being readable. */
 export const CANVAS_MIN_UNDER_PX = 140;
@@ -49,15 +47,6 @@ const SESSION_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function parse_canvas_layout(raw: unknown): CanvasLayout {
     return (CANVAS_LAYOUTS as readonly unknown[]).includes(raw) ? (raw as CanvasLayout) : DEFAULT_CANVAS_LAYOUT;
-}
-
-export function next_canvas_layout(layout: CanvasLayout): CanvasLayout {
-    return CANVAS_LAYOUTS[(CANVAS_LAYOUTS.indexOf(layout) + 1) % CANVAS_LAYOUTS.length];
-}
-
-/** The chip's readout — the layout it is IN, never the one a click goes to. */
-export function canvas_layout_label(layout: CanvasLayout): string {
-    return { under: 'UNDER', column: 'COLUMN', off: 'OFF' }[layout];
 }
 
 /** The canvas page for one session, or null when there is nothing to frame. */

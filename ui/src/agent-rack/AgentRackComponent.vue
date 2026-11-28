@@ -101,6 +101,7 @@ import {
  *  pane's slot for the PLAN card of whatever the opened row follows; absent, no plan card is drawn. */
 const props = defineProps<{
     transport: RackTransport;
+    open_history?: (query: string) => void;
     render_options?: TerminalRenderOptions;
     metrics_visible?: boolean;
     next_step_target?: string | null;
@@ -110,7 +111,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions] }>();
 
 const payload = ref<RackPayload | null>(null);
-import { mdiCheck, mdiClose, mdiCog, mdiOfficeBuildingOutline, mdiPause, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
+import { mdiCheck, mdiClose, mdiCog, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
 import TaskGroupBar from './TaskGroupBar.vue';
@@ -2235,7 +2236,11 @@ onUnmounted(() => {
         <div v-if="session_view === 'list'" class="rack__search">
             <input v-model="session_search" type="search" aria-label="Find a session by name or by what was said"
                 placeholder="Find a session — name or chat…" autocomplete="off" spellcheck="false"
+                @keydown.enter="open_history?.(session_search)"
                 @keydown.esc.stop="session_search = ''" />
+            <button v-if="open_history && session_search.trim()" class="fui-btn" type="button"
+                title="Search all conversations, including closed sessions (Enter)"
+                @click="open_history(session_search)">Search history</button>
             <!-- ★ N: only the starred sessions. Drawn only while something is starred. -->
             <button v-if="starred_total" type="button"
                 :class="['fui-btn', 'rack__icon', 'rack__star-filter', { 'rack__star-filter--on': starred_only }]"
@@ -2393,6 +2398,9 @@ onUnmounted(() => {
                             class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd></button>
                         <span v-if="row.child_count && row.attention_count && !is_folded(row)" class="fui-tag"
                             :title="'Sessions in this family waiting for you'">{{ row.attention_count }} need you</span>
+                        <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
+                        </span>
                         <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
 
                         <!-- Inline rename. `.stop` on click and keydown is load-bearing:
@@ -3332,7 +3340,12 @@ onUnmounted(() => {
 /* A hairline between neighbours instead of a box round every name. */
 .row--session + .row--session { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035); }
 .row--session:hover { background: rgba(255, 255, 255, 0.06); }
-.row--focused { border-left-color: var(--color-accent-green, #93ffd4); background: rgba(147, 255, 212, 0.08); }
+.row--focused {
+    outline: 1px solid var(--color-accent-green, #93ffd4);
+    outline-offset: -1px;
+    border-left-color: var(--color-accent-green, #93ffd4);
+    background: rgba(147, 255, 212, 0.08);
+}
 .row--dim { opacity: 0.55; }
 /* Note lines are context, not targets — indented and never clickable. */
 .row--note { padding-left: calc(var(--rack-mark-w) + 17px + var(--rack-depth-indent)); font-size: 12.5px; opacity: 0.5; cursor: default; }
@@ -3644,8 +3657,9 @@ span.mark__open-work { cursor: default; }
     border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent); border-radius: 5px;
     background: var(--rack-raised); box-shadow: 0 2px 8px #0005; opacity: 0; pointer-events: none; }
 .row:hover .row__actions, .row:focus-within .row__actions, .row__actions:has(.row__btn--armed, :popover-open) { opacity: 1; pointer-events: auto; }
-.row__star-mark { display: inline-flex; flex: 0 0 auto; color: var(--rack-star); }
-.row__star-mark svg { width: 12px; height: 12px; fill: currentColor; }
+.row__lead-mark, .row__star-mark { display: inline-flex; flex: 0 0 auto; }
+.row__star-mark { color: var(--rack-star); }
+.row__lead-mark svg, .row__star-mark svg { width: 12px; height: 12px; fill: currentColor; }
 @media (hover: none) {
     .row__actions { position: static; transform: none; flex: 0 0 100%; justify-content: flex-end;
         opacity: 1; pointer-events: auto; background: transparent; border: 0; box-shadow: none; padding: 2px 0; }

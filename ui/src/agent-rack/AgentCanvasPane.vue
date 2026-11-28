@@ -27,7 +27,6 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
-    canvas_layout_label,
     parse_canvas_hello,
     type CanvasHello,
     type CanvasLayout,
@@ -72,7 +71,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    (event: 'cycle'): void;
     (event: 'select', session: string): void;
     /** A verb from the office's right-click menu (`agent-office/office-menu.ts`). */
     (event: 'office_action', action: OfficeAction, session: string): void;
@@ -223,24 +221,8 @@ function nudge(delta: number): void {
             @keydown.left.prevent="!horizontal && nudge(16)"
             @keydown.right.prevent="!horizontal && nudge(-16)"
         ></div>
-        <header class="canvas__head">
-            <span class="fui-techtext canvas__title">▤ CANVAS</span>
-            <!-- Always in the row, so the buttons beside it never shift: with no live agent open it is off and says why. -->
-            <button class="fui-btn canvas__view-toggle" type="button"
-                :disabled="!map_available"
-                :aria-pressed="map_open"
-                :title="!map_available ? 'The activity map is one live agent’s: open one in the list to see it' : office_on ? 'Show or hide the compact activity map below the 3D office' : 'Show or hide the compact activity map'"
-                @click="toggle_map">MAP</button>
-            <button class="fui-btn canvas__view-toggle" type="button"
-                :aria-pressed="office_on"
-                :title="office_on ? 'Hide the 3D office' : 'Show the 3D office'"
-                @click="toggle_office">3D view</button>
-            <button class="fui-btn canvas__view-toggle" type="button"
-                title="Laya training: start a retrain, watch it, and read any model's results (opens a window)"
-                @click="open_training">TRAINING</button>
-            <button class="fui-btn canvas__view-toggle" type="button"
-                title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
-                @click="open_plans">PLANS</button>
+        <div class="canvas__content" tabindex="0"
+            :aria-label="office_on ? '3D office, artifacts, activity map and canvas content' : 'Artifacts, activity map and canvas content'">
             <span
                 v-if="question"
                 class="fui-tag fui-tag--warn canvas__ask"
@@ -248,22 +230,31 @@ function nudge(delta: number): void {
             >
                 🙋 {{ question }}
             </span>
-            <button
-                class="canvas__layout"
-                type="button"
-                :title="`Canvas placement: ${canvas_layout_label(layout)} — click for the next (under the list · a column · off)`"
-                @click="emit('cycle')"
-            >
-                {{ canvas_layout_label(layout) }}
-            </button>
-        </header>
-        <div class="canvas__content" tabindex="0"
-            :aria-label="office_on ? '3D office, artifacts, activity map and canvas content' : 'Artifacts, activity map and canvas content'">
-            <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
-                @dragging="section_dragging">
-                <AgentOfficeView embedded :rack="rack" :stale="stale" @select="emit('select', $event)"
-                    @action="(action, session) => emit('office_action', action, session)" />
-            </CanvasResizableSection>
+            <div class="canvas__office" :class="{ 'canvas__office--on': office_on }">
+                <div class="canvas__tools" role="group" aria-label="View controls">
+                    <!-- Always in the row, so the buttons beside it never shift: with no live agent open it is off and says why. -->
+                    <button class="fui-btn canvas__view-toggle" type="button"
+                        :disabled="!map_available"
+                        :aria-pressed="map_open"
+                        :title="!map_available ? 'The activity map is one live agent’s: open one in the list to see it' : office_on ? 'Show or hide the compact activity map below the 3D office' : 'Show or hide the compact activity map'"
+                        @click="toggle_map">MAP</button>
+                    <button class="fui-btn canvas__view-toggle" type="button"
+                        :aria-pressed="office_on"
+                        :title="office_on ? 'Hide the 3D office' : 'Show the 3D office'"
+                        @click="toggle_office">3D view</button>
+                    <button class="fui-btn canvas__view-toggle" type="button"
+                        title="Laya training: start a retrain, watch it, and read any model's results (opens a window)"
+                        @click="open_training">TRAINING</button>
+                    <button class="fui-btn canvas__view-toggle" type="button"
+                        title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
+                        @click="open_plans">PLANS</button>
+                </div>
+                <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
+                    @dragging="section_dragging">
+                    <AgentOfficeView embedded :rack="rack" :stale="stale" @select="emit('select', $event)"
+                        @action="(action, session) => emit('office_action', action, session)" />
+                </CanvasResizableSection>
+            </div>
             <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"
                 default_height="clamp(280px, 75cqw, 420px)" @dragging="section_dragging">
                 <CanvasDetailsRow :map_visible="map_visible" :artifacts_visible="artifacts_visible" @dragging="section_dragging">
@@ -323,50 +314,27 @@ function nudge(delta: number): void {
     border-left: 1px solid rgba(147, 255, 212, 0.18);
 }
 
-.canvas__head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
-    border-bottom: 1px solid rgba(147, 255, 212, 0.1);
-    flex: 0 0 auto;
-    min-width: 0;
+.canvas__office { position: relative; }
+.canvas__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; }
+.canvas__office--on .canvas__tools {
+    position: absolute; z-index: 3; top: 8px; left: 8px; right: 60px; padding: 0;
+    pointer-events: none;
 }
-.canvas__title {
-    font-size: 0.68rem;
-    letter-spacing: 0.12em;
-    flex: 0 0 auto;
-}
+.canvas__tools button { pointer-events: auto; }
 .canvas__ask {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.canvas__layout {
-    margin-left: auto;
-    flex: 0 0 auto;
-    cursor: pointer;
-    background: transparent;
-    color: var(--color-accent-green, #93ffd4);
-    border: 1px solid rgba(147, 255, 212, 0.35);
-    border-radius: 2px;
-    padding: 1px 8px;
-    font: inherit;
-    font-size: 0.68rem;
-    letter-spacing: 0.12em;
-}
-.canvas__layout:hover {
-    background: rgba(147, 255, 212, 0.16);
-}
-
 /* No `:empty` styling: Teleport keeps its own (empty) anchor text nodes in the target, so the slot
    is never `:empty` even with no card. The card carries its own edge and fill. */
 .canvas__next {
     flex: 0 0 auto;
     min-width: 0;
 }
-.canvas__view-toggle { flex: 0 0 auto; min-height: 28px; }
+.canvas__view-toggle { flex: 0 0 auto; min-height: 32px; }
 .canvas__view-toggle[aria-pressed="true"] { color: var(--color-accent-green, #93ffd4); }
 .canvas__view-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
 .canvas__view-toggle:disabled[aria-pressed="true"] { color: inherit; }

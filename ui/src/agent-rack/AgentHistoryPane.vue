@@ -5,9 +5,9 @@ import {
     type HistoryConversation, type HistoryHit, type HistorySearch,
 } from './history-client.ts';
 
-const props = defineProps<{ bridge_origin: string }>();
+const props = defineProps<{ bridge_origin: string; initial_query?: string }>();
 const emit = defineEmits<{ (event: 'close'): void }>();
-const query = ref('');
+const query = ref(props.initial_query ?? '');
 const scope = ref<number | null>(null);
 const result = ref<HistorySearch | null>(null);
 const conversation = ref<HistoryConversation | null>(null);

@@ -49,6 +49,13 @@ test('a session row carries its state and every action', () => {
     assert.deepEqual(rows[0].actions, ['focus', 'rename', 'kill']);
 });
 
+test('a lead with no workers or current run keeps its role on the sidebar row', () => {
+    const lead = { run: null, open_decisions: 0 };
+    const [row] = build_rack_rows(input({ sessions: [session({ session: 'planner', lead })] }));
+    assert.deepEqual(row.lead, lead);
+    assert.equal(row.child_count, 0);
+});
+
 test('the focused session is marked and drops its now-meaningless focus action', () => {
     const rows = build_rack_rows(
         input({ sessions: [session({ session: 'main' })], focused: 'main' }),
