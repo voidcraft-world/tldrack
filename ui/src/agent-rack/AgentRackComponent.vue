@@ -1237,9 +1237,7 @@ const worktree_by_session = computed<Map<string, WorktreeRow>>(() => {
     // Every managed row under its own derived name first — a row mid-create has
     // no tmux session yet and must still be findable by the ladder below.
     for (const row of worktrees) map.set(row.session, row);
-    // Then a live session standing INSIDE a managed worktree under some other
-    // tmux name (`claude -w` in a `+ NEW` pane; `EnterWorktree` mid-session),
-    // joined by cwd. `worktree_for_session` owns the rule.
+    // Session-to-worktree matching: owned by rack-view.ts.
     for (const session of payload.value?.sessions ?? []) {
         if (map.has(session.session)) continue;
         const row = worktree_for_session(session, worktrees);
@@ -1304,7 +1302,7 @@ const known_branches = computed<ReadonlySet<string>>(() => {
 // modal blocks the page.
 const WORKTREE_ARM_MS = 4000;
 /** The armed worktree button, keyed by KIND too — `worktree_button_view` owns why. */
-const armed_worktree = ref<{ session: string; kind: WorktreeButtonKind } | null>(null);
+const armed_worktree = ref<{ session: string; path: string; kind: WorktreeButtonKind } | null>(null);
 let worktree_arm_timer: ReturnType<typeof setTimeout> | null = null;
 
 function disarm_worktree(): void {
@@ -1321,7 +1319,7 @@ const worktree_buttons = computed<Map<string, WorktreeButtonView>>(() => {
     const map = new Map<string, WorktreeButtonView>();
     const armed = armed_worktree.value;
     for (const [session, row] of worktree_by_session.value) {
-        map.set(session, worktree_button_view(row, armed?.session === session ? armed.kind : null));
+        map.set(session, worktree_button_view(row, armed?.session === session && armed.path === row.path ? armed.kind : null));
     }
     return map;
 });
@@ -1329,7 +1327,7 @@ const worktree_buttons = computed<Map<string, WorktreeButtonView>>(() => {
 /** Is this row's worktree button armed AS the kind it shows now? */
 function worktree_armed(session: string): boolean {
     const armed = armed_worktree.value;
-    return armed?.session === session && armed.kind === worktree_buttons.value.get(session)?.kind;
+    return armed?.session === session && armed.path === worktree_by_session.value.get(session)?.path && armed.kind === worktree_buttons.value.get(session)?.kind;
 }
 
 /**
@@ -1341,7 +1339,8 @@ function worktree_armed(session: string): boolean {
 function on_worktree_click(session: string): void {
     if (frozen.value) return;
     const view = worktree_buttons.value.get(session);
-    if (!view || view.press === 'none') return;
+    const row = worktree_by_session.value.get(session);
+    if (!view || !row || view.press === 'none') return;
     if (view.press === 'open') {
         disarm_worktree();
         if (view.url) window.open(view.url, '_blank', 'noopener');
@@ -1349,11 +1348,11 @@ function on_worktree_click(session: string): void {
     }
     if (worktree_armed(session)) {
         disarm_worktree();
-        send(view.kind, session);
+        send(view.kind, session, row.path);
         return;
     }
     disarm_worktree();
-    armed_worktree.value = { session, kind: view.kind };
+    armed_worktree.value = { session, path: row.path, kind: view.kind };
     worktree_arm_timer = setTimeout(() => {
         worktree_arm_timer = null;
         armed_worktree.value = null;

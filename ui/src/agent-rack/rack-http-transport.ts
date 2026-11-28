@@ -27,6 +27,7 @@ import {
     build_rack_payload,
     cleaning_sessions,
     live_sessions,
+    worktree_button_kind,
     worktree_for_session,
     type WorktreeRow,
 } from '../engine/terminal/rack-view.ts';
@@ -554,17 +555,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 return;
             }
             if ((action === 'pr' || action === 'cleanup') && session) {
-                // `session` is the rack row's session name; the plugin keys on
-                // the BRANCH, so translate through the state we already hold
-                // rather than making the caller know both — by name, then by the
-                // session's cwd, the join the button was drawn from
-                // (`rack-view.ts::worktree_for_session`).
                 const snapshot_row = ingestor.last_snapshot()?.sessions.find((r) => r.session === session);
-                const row = worktree_for_session(
-                    { session, cwd: snapshot_row?.cwd },
-                    worktrees.state()?.worktrees,
-                );
-                if (!row) return;
+                const row = worktree_for_session(snapshot_row ?? { session }, worktrees.state()?.worktrees);
+                if (!row || worktree_button_kind(row) !== action || (value && row.path !== value)) return;
                 if (action === 'pr') void make_pr(row);
                 else void make_cleanup(row, session);
                 return;
