@@ -28,10 +28,7 @@ WHAT WINS ON THE ROW (`row_field`). The hook cwd, when it stands in a linked tre
 the agent is there. Otherwise the held evidence, resolved now. A main checkout, a submodule, a tree
 since removed: no `work_tree` at all.
 
-WHAT IT IS NOT: STANDING IN THE TREE. It moves the island (where the agent's edits land, and so its
-COMPLETE band), never the PR / CLEAN buttons. Those join by where the session stands
-(`rack-view.ts` `worktree_for_session`, `next_step.worktree_for`), because CLEAN kills the pressed row's
-session, and an agent working in a tree from main is not the tree's to kill.
+The rack’s PR and CLEAN lookup is owned by `rack-view.ts::worktree_for_session`.
 
 KEPT ACROSS A RESTART (`SessionWorkTreeStore`): an idle session sends no hook after a restart, and an
 island that vanished on every restart would be the 2026-11-04 bug of verdicts.py again. Forgotten

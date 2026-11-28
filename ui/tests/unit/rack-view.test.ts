@@ -567,6 +567,24 @@ const LANDED = (extra: Partial<WorktreeRow> = {}): WorktreeRow => ({
     landed: true, landing: { how: 'squash', pr: 102 }, ...extra,
 });
 
+test('a session on main can clean its recorded landed checkout by exact branch and path', () => {
+    const main = '/workspace/project';
+    const path = '/workspace/worktrees/fix-nav';
+    const session = { session: 'agent-3', cwd: main, work_tree: { path, main, branch: 'fix/nav', by: 'added' as const } };
+    const tree = LANDED({ path: '~/worktrees/fix-nav' });
+    assert.equal(worktree_for_session(session, [tree]), tree);
+    assert.deepEqual([...attach_only_sessions([session], [tree.path])], ['agent-3']);
+    assert.ok(cleaning_sessions([session], [{ ...tree, cleanup_status: 'running' }]).has('agent-3'));
+    for (const other of [
+        { ...tree, dirty: true }, { ...tree, landed: false }, { ...tree, path: '~/worktrees' },
+        { ...tree, branch: 'fix/replacement' }, { ...tree, pr_status: 'opening' as const },
+    ]) {
+        assert.equal(worktree_for_session(session, [other]), undefined);
+    }
+    const standing = WT('another', main);
+    assert.equal(worktree_for_session(session, [tree, standing]), standing);
+});
+
 test('the button is CLEAN once landed, and PR while the branch is not — or unknown', () => {
     assert.equal(worktree_button_kind(LANDED()), 'cleanup');
     assert.equal(worktree_button_kind(LANDED({ dirty: null })), 'cleanup', 'unswept dirt: the worker re-checks it');

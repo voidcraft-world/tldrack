@@ -44,7 +44,7 @@ import {
 } from './terminal-status-logic.ts';
 import type { RackSession, SessionIsland } from './multi-terminal-layout.ts';
 import { attach_only_arg } from './session-name.ts';
-import { longest_containing_root, path_contains } from './path-containment.ts';
+import { longest_containing_root, path_contains, same_dir } from './path-containment.ts';
 import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
 import { exited_readout, is_service_session, service_for_session, service_readout, type DevServiceRow } from './service-sessions.ts';
@@ -171,8 +171,7 @@ export interface WorktreeIsland {
     unlisted?: true;
 }
 
-/** Where a session works, for the island join: its `work_tree`, else its cwd. Never the PR / CLEAN join, which
- *  keys on where it STANDS (`worktree_for_session`): CLEAN kills the pressed row's session. */
+/** The linked checkout recorded by the bridge, or the current directory. */
 export function work_location(session: { cwd?: string | null; work_tree?: WorkTree | null }): string | null {
     return session.work_tree?.path ?? session.cwd ?? null;
 }
@@ -751,7 +750,7 @@ export interface RackViewInput {
 }
 
 /**
- * Sessions that must be addressed `attach:` because their cwd is inside a
+ * Sessions that must be addressed `attach:` because they work in a
  * non-main worktree — the `attach_only` half of the payload.
  *
  * `pane_arg` already protects the plugin-MANAGED rows by session name. That
@@ -759,52 +758,46 @@ export interface RackViewInput {
  * itself) exposed to the same bug: kill the agent working there, click its row,
  * and ttyd's attach-or-create quietly rebuilds the session in the main
  * checkout. The plugin lists every non-main worktree path on `/state`, and
- * this joins them to the snapshot by cwd containment.
+ * this joins them to the snapshot by work location.
  *
  * The main checkout is never in `worktree_paths` (the plugin excludes it), so
- * a main-checkout session keeps the creating form `+ NEW` depends on.
+ * a session working only in the main checkout keeps the creating form `+ NEW` depends on.
  */
 export function attach_only_sessions(
-    rows: readonly { session: string; cwd?: string | null }[],
+    rows: readonly { session: string; cwd?: string | null; work_tree?: WorkTree | null }[],
     worktree_paths: readonly string[],
 ): Set<string> {
     const out = new Set<string>();
     if (worktree_paths.length === 0) return out;
     for (const row of rows) {
-        const cwd = row.cwd;
-        if (!cwd) continue;
-        if (worktree_paths.some((root) => path_contains(root, cwd))) out.add(row.session);
+        const location = work_location(row);
+        if (!location) continue;
+        if (worktree_paths.some((root) => path_contains(root, location))) out.add(row.session);
     }
     return out;
 }
 
 /**
- * The managed worktree a session STANDS IN — the join the PR button and the
- * `pr` action key on.
- *
- * By name first: the plugin derives `wt-<slug>` from the branch and ships it,
- * so a session the rack's `+ WORKTREE` (or `wt create` from a shell) made
- * matches outright. Then by cwd containment against the rows' `path`, longest
- * root winning (`path-containment.ts` `longest_containing_root`): a `+ NEW` pane that
- * ran `claude -w`, or a session that called `EnterWorktree`, carries an
- * ordinary tmux name and its only tell is where it is. The bridge reports where
- * CLAUDE is, not where the pane's shell is (`snapshot.apply_hook_cwds`), so the
- * cwd here is trustworthy for that case.
- *
- * Absent or empty `worktrees` (no plugin answered) is `undefined`, and the
- * name-only behaviour this replaces is a strict subset of the result.
+ * Name and cwd retain their existing PR and CLEAN targets. From outside a managed
+ * tree, offer CLEAN when the recorded checkout matches its path and branch and
+ * the plugin reports that its work has landed. A recorded island alone grants no PR action.
  */
 export function worktree_for_session(
-    session: { session: string; cwd?: string | null },
+    session: { session: string; cwd?: string | null; work_tree?: WorkTree | null },
     worktrees: readonly WorktreeRow[] | undefined,
 ): WorktreeRow | undefined {
     if (!worktrees || worktrees.length === 0) return undefined;
     const by_name = worktrees.find((row) => row.session === session.session);
     if (by_name) return by_name;
     const cwd = session.cwd;
-    if (!cwd) return undefined;
-    const root = longest_containing_root(cwd, worktrees.map((row) => row.path));
-    return root === null ? undefined : worktrees.find((row) => row.path === root);
+    if (cwd) {
+        const root = longest_containing_root(cwd, worktrees.map((row) => row.path));
+        if (root !== null) return worktrees.find((row) => row.path === root);
+    }
+    const tree = session.work_tree;
+    if (!tree?.branch) return undefined;
+    return worktrees.find((row) => row.branch === tree.branch && same_dir(row.path, tree.path)
+        && worktree_button_kind(row) === 'cleanup');
 }
 
 /**
