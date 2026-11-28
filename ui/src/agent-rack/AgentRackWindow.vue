@@ -58,6 +58,7 @@ import {
     DEFAULT_CANVAS_LAYOUT,
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
+    PLAN_SLOT_ID,
     canvas_page_url,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
@@ -826,6 +827,7 @@ onBeforeUnmount(() => {
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
+                        :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @update:render_options="apply_render"
                     >
                         <template #settings="{ open }"><slot name="settings" :open="open" :bridge_origin="remote?.bridge_origin" /></template>

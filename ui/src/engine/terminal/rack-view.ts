@@ -4,6 +4,7 @@ import type { ClosedSession, RestorableSession } from '@tldrack/schemas/closed-s
 import type { RackSearchHit } from '@tldrack/schemas/agent-history.ts';
 import type { NextStepMode } from '@tldrack/schemas/next-step.ts';
 import type { LeadState } from '@tldrack/schemas/lead.ts';
+import type { PlansState } from '@tldrack/schemas/plan.ts';
 /**
  * The ONE place a bridge snapshot becomes something a rack surface can draw.
  *
@@ -493,6 +494,11 @@ export interface RackPayload {
      * structural gating as `missions`. Polled by `agent-rack/lead-client.ts::create_lead_poller`.
      */
     lead?: LeadState;
+    /**
+     * Every plan the bridge mirrors (`GET /plans`): the opened row's PLAN card. Absent on a bridge that
+     * predates it, and absent grows no card. Polled by `agent-rack/plan-client.ts::create_plans_poller`.
+     */
+    plans?: PlansState;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -635,6 +641,7 @@ export function to_rack_session(
         } } : {}),
         ...(row.next_step ? { next_step: row.next_step } : {}),
         ...(row.lead ? { lead: row.lead } : {}),
+        ...(row.worker ? { worker: row.worker } : {}),
         ...(row.stop_failure ? { stop_failure: row.stop_failure } : {}),
         ...(row.fresh === true ? { fresh: true as const } : {}),
         ...(row.starred !== undefined ? { starred: row.starred } : {}),
@@ -747,6 +754,8 @@ export interface RackViewInput {
     chat_search?: ChatSearchView;
     /** Omit where the bridge did not answer — see `RackPayload.lead`. */
     lead?: LeadState;
+    /** Omit where the bridge did not answer — see `RackPayload.plans`. */
+    plans?: PlansState;
 }
 
 /**
@@ -971,6 +980,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.closed !== undefined) payload.closed = input.closed;
     if (input.chat_search !== undefined) payload.chat_search = input.chat_search;
     if (input.lead !== undefined) payload.lead = input.lead;
+    if (input.plans !== undefined) payload.plans = input.plans;
     return payload;
 }
 

@@ -51,6 +51,8 @@ const lead_step_fields = z.object({
     branch: z.string().nullable(),
     pr_url: z.string().nullable(),
     ci: z.enum(['pending', 'passing', 'failing', 'none']).nullable(),
+    /** The step of the run's tldrack plan this step delivers (`plan.ts`), or null. Absent on an older bridge. */
+    plan_step: z.string().max(16).nullable().optional(),
 });
 export const lead_step_schema = z.preprocess(renamed_lead_fields, lead_step_fields);
 export type LeadStep = z.infer<typeof lead_step_fields>;
@@ -84,6 +86,8 @@ const lead_run_fields = z.object({
     profile: z.string().nullable(),
     base: z.string().min(1).max(255).optional(),
     plan_path: z.string().nullable(),
+    /** The key of the tldrack plan this run follows (`plan.ts` `GET /plans`), or null for any other document. */
+    plan_key: z.string().max(16).nullable().optional(),
     created_at: z.number(),
     steps: z.array(lead_step_schema).max(64),
     /** The model pair this run STARTED with (see `lead_models_schema`). Absent on an older bridge. */

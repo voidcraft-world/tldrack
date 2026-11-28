@@ -232,6 +232,30 @@ flowchart TD
     card -->|"POST /inbox/answer · defer"| store
 ```
 
+## Plans
+
+A plan is one HTML file whose JSON block is the plan. `tldrack plan` is its only writer and pushes
+every change to the bridge, which never opens the file. The rack draws the plan the opened row follows.
+
+```mermaid
+flowchart TD
+    file["plan.html in the main checkout<br/>a JSON block: phases, steps, after, a model per step"]
+    cli["tldrack plan<br/>claim · done · draw · import"]
+    lock["flock per plan<br/>one writer at a time"]
+    mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
+    page["GET /plan/page<br/>sandboxed, no network"]
+    card["Rack PLAN card<br/>count · chart · who holds what"]
+    lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]
+    runs["rack.sqlite<br/>run steps, plan_step"]
+    cli --> lock --> file
+    cli -->|"POST /plan after every write"| mirror
+    mirror -->|"GET /plans poll"| card
+    mirror --> page --> card
+    runs -->|"GET /lead/state: plan_key, plan_step"| card
+    runs --> lead -->|"claims and ticks through the same lock"| file
+    lead -->|"POST /plan"| mirror
+```
+
 ## Session ledger
 
 Every conversation kept past the agent CLI's own cleanup, and the human decisions in it as rows. It

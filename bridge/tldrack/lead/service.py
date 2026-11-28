@@ -588,6 +588,7 @@ class LeadService:
                 kind=item.get("kind", "change"),
                 lane=item.get("lane", "claude"),
                 after=item.get("after") or (),
+                plan_step=item.get("plan_step"),
             )
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
@@ -1085,6 +1086,8 @@ class LeadService:
                         "branch": s.get("branch"),
                         "pr_url": w.get("pr_url"),
                         "ci": w.get("ci") if w.get("pr_url") else None,
+                        # As stored. The handler fills it from the title when the run's plan is known (lead/plan_link.py).
+                        "plan_step": s.get("plan_step"),
                     }
                 )
             lead = self._lead_row(run, live)
@@ -1133,6 +1136,16 @@ class LeadService:
     def role_of(self, session: str) -> tuple | None:
         with self._lock:
             return self._roles.get(session)
+
+    def plan_path_of(self, session: str) -> str | None:
+        """The plan document of the run `session` leads or works in, or None for any other session."""
+        role = self.role_of(session)
+        if role is None or not role[1]:
+            return None
+        try:
+            return self.runs.run(role[1]).get("plan_path")
+        except LeadError:
+            return None
 
     def row_fields(self, row: Mapping) -> dict:
         """Additive /snapshot fields: `lead` on a lead row, `worker` on a worker row. Absent otherwise."""

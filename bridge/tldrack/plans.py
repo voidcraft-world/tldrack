@@ -1,0 +1,222 @@
+"""The rack's copy of each plan: the last one the CLI pushed, and who follows it.
+
+A plan is a file (`plan_doc.py` owns what one is, and why the file owns its state). The bridge never
+opens that file: a path an agent named is not something this process reads. Instead `tldrack plan`
+is the plan's only writer, and after every write it pushes the plan and its page here
+(`POST /plan`). So this store is a mirror, kept in the state directory because losing it loses
+nothing: the next `tldrack plan` verb, or `tldrack plan sync`, puts it back.
+
+What it answers:
+
+- `GET /plans`: every mirrored plan with `view`, each step's wave and status and the counts, computed
+  here by `plan_doc.view` so the page draws without redoing the plan's arithmetic.
+- `GET /plan/page?plan=<key>`: the pushed page, served sandboxed (`PAGE_POLICY`). It is a document an
+  agent wrote, so it gets an opaque origin, no network and no way to call this bridge, whatever its
+  script does. The same reasoning as the artifact viewer's (`plugins/agent-canvas`), one layer down:
+  here the response header carries the sandbox, so a new tab is confined exactly as a frame is.
+- which plan a session follows (`plan_of_follower`), and which plan a path means (`plan_for_path`,
+  which also answers the file an import read, so a LEAD run started on the old Markdown follows the
+  plan that replaced it).
+
+WHO FOLLOWS. A session follows the plan it last pushed. It is recorded by its lineage id, never its
+name: a rename then needs no migration, and a new session under a reused name does not inherit a
+plan. A session with no lineage stamp (one the rack did not start) is not recorded; its pushes still
+land. A LEAD and its workers are tied to their plan through the run instead (`lead/plan_link.py`).
+
+Everything pushed is checked again on arrival (`plan_doc.validate`, the size caps): the CLI is the
+usual caller, never the only possible one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from tldrack import paths, plan_doc
+from tldrack.atomic_store import atomic_write
+from tldrack.plan_doc import PlanError
+
+MAX_PLANS = 64
+MAX_FOLLOWERS = 64
+#: A plan nobody has pushed for this long is forgotten: its file is unchanged, and a push brings it back.
+MAX_AGE_SECONDS = 90 * 24 * 3600
+#: The page as pushed. `plan_file.MAX_PAGE_BYTES` is the same number on the writing side.
+MAX_PAGE_BYTES = 1024 * 1024
+#: `POST /plan`: the page, the plan and JSON's escaping of both.
+MAX_PLAN_BODY_BYTES = 3 * 1024 * 1024
+KEY = re.compile(r"[0-9a-f]{16}")
+LINEAGE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+PAGE_POLICY = (
+    "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+    "img-src data:; base-uri 'none'; form-action 'none'"
+)
+
+
+def resolve_plans_dir() -> Path:
+    override = os.environ.get("TLDRACK_PLANS_DIR")
+    return Path(override) if override else paths.state_dir() / "plans"
+
+
+def plan_key(path: str) -> str:
+    """A plan's key: a hash of its absolute path (`plan_file.plan_key` is the same on the CLI's side)."""
+    return hashlib.sha256(path.encode()).hexdigest()[:16]
+
+
+def same_file(left: str, right: str) -> bool:
+    return left == right or os.path.realpath(left) == os.path.realpath(right)
+
+
+class PlanStore:
+    def __init__(self, root: Path | None = None, *, clock: Callable[[], float] = time.time) -> None:
+        self._root = root if root is not None else resolve_plans_dir()
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._plans: dict[str, dict] = self._load()
+
+    # ── the file ────────────────────────────────────────────────────────────
+
+    def _index(self) -> Path:
+        return self._root / "index.json"
+
+    def _page_file(self, key: str) -> Path:
+        return self._root / f"{key}.html"
+
+    def _load(self) -> dict[str, dict]:
+        """What survived the last run. A file this cannot read is dropped whole: the plans are on disk
+        in their repositories, and the next push restores each."""
+        try:
+            raw = json.loads(self._index().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        rows = raw.get("plans") if isinstance(raw, dict) else None
+        out: dict[str, dict] = {}
+        for key, row in (rows if isinstance(rows, dict) else {}).items():
+            if (
+                isinstance(row, dict)
+                and KEY.fullmatch(key)
+                and isinstance(row.get("path"), str)
+                and plan_key(row["path"]) == key
+                and isinstance(row.get("synced_at"), (int, float))
+                and not plan_doc.validate(row.get("plan"))
+            ):
+                followers = [item for item in row.get("followers") or [] if isinstance(item, str) and LINEAGE.fullmatch(item)]
+                out[key] = {
+                    "path": row["path"],
+                    "synced_at": row["synced_at"],
+                    "followers": followers[:MAX_FOLLOWERS],
+                    "plan": row["plan"],
+                }
+        return out
+
+    def _save(self) -> None:
+        atomic_write(self._index(), json.dumps({"version": 1, "plans": self._plans}, ensure_ascii=False), "the plan mirror")
+
+    def _forget(self, key: str) -> None:
+        self._plans.pop(key, None)
+        try:
+            self._page_file(key).unlink()
+        except OSError:
+            pass
+
+    def _prune(self) -> None:
+        cutoff = self._clock() - MAX_AGE_SECONDS
+        for key in [key for key, row in self._plans.items() if row["synced_at"] < cutoff]:
+            self._forget(key)
+        for key in sorted(self._plans, key=lambda key: self._plans[key]["synced_at"])[: max(0, len(self._plans) - MAX_PLANS)]:
+            self._forget(key)
+
+    # ── writes ──────────────────────────────────────────────────────────────
+
+    def put(self, path: object, plan: object, page: object = None, follower: str | None = None) -> dict:
+        """Take a push. Refuses, with a sentence, anything that is not an absolute path, a valid plan and
+        (when given) a page that fits. `follower` is the pushing session's lineage id."""
+        if not isinstance(path, str) or not path or len(path) > 4096 or not os.path.isabs(path):
+            raise PlanError("path must be the plan file's absolute path")
+        problems = plan_doc.validate(plan)
+        if problems:
+            raise PlanError("not a valid plan: " + "; ".join(problems[:5]))
+        assert isinstance(plan, dict)
+        if len(plan_doc.dumps(plan).encode()) > plan_doc.MAX_PLAN_BYTES:
+            raise PlanError(f"the plan is over {plan_doc.MAX_PLAN_BYTES // 1024} KiB")
+        if page is not None and (not isinstance(page, str) or len(page.encode()) > MAX_PAGE_BYTES):
+            raise PlanError(f"page must be text of at most {MAX_PAGE_BYTES // 1024} KiB")
+        key = plan_key(path)
+        with self._lock:
+            followers = list((self._plans.get(key) or {}).get("followers") or [])
+            if follower is not None and LINEAGE.fullmatch(follower):
+                for other in self._plans.values():  # a session follows one plan: the one it last pushed
+                    if follower in other["followers"]:
+                        other["followers"].remove(follower)
+                followers = [*(item for item in followers if item != follower), follower][-MAX_FOLLOWERS:]
+            self._plans[key] = {
+                "path": path,
+                "synced_at": self._clock(),
+                "followers": followers,
+                "plan": plan_doc.canonical(plan),
+            }
+            if page is not None:
+                atomic_write(self._page_file(key), page, "the plan page")
+            self._prune()
+            self._save()
+            return self._row(key)
+
+    # ── reads ───────────────────────────────────────────────────────────────
+
+    def _row(self, key: str) -> dict:
+        row = self._plans[key]
+        return {
+            "key": key,
+            "path": row["path"],
+            "synced_at": row["synced_at"],
+            "followers": list(row["followers"]),
+            "has_page": self._page_file(key).is_file(),
+            "plan": row["plan"],
+            "view": plan_doc.view(row["plan"]),
+        }
+
+    def view(self) -> dict:
+        """`GET /plans`: every mirrored plan, the newest push first."""
+        with self._lock:
+            keys = sorted(self._plans, key=lambda key: self._plans[key]["synced_at"], reverse=True)
+            return {"plans": [self._row(key) for key in keys]}
+
+    def get(self, key: object) -> dict | None:
+        with self._lock:
+            return self._row(key) if isinstance(key, str) and key in self._plans else None
+
+    def page(self, key: object) -> str | None:
+        """The page pushed for `key`, or None. `key` is checked by shape before it names a file."""
+        if not isinstance(key, str) or not KEY.fullmatch(key):
+            return None
+        with self._lock:
+            if key not in self._plans:
+                return None
+            try:
+                return self._page_file(key).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+
+    def plan_for_path(self, path: object) -> dict | None:
+        """The plan `path` means: the plan at that path, else the plan imported from it (module note)."""
+        if not isinstance(path, str) or not path:
+            return None
+        with self._lock:
+            for key, row in self._plans.items():
+                if same_file(row["path"], path):
+                    return self._row(key)
+            imported = [key for key, row in self._plans.items() if same_file(row["plan"].get("imported_from") or "", path)]
+            newest = max(imported, key=lambda key: self._plans[key]["synced_at"], default=None)
+            return self._row(newest) if newest is not None else None
+
+    def plan_of_follower(self, lineage_id: object) -> dict | None:
+        if not isinstance(lineage_id, str):
+            return None
+        with self._lock:
+            return next((self._row(key) for key, row in self._plans.items() if lineage_id in row["followers"]), None)

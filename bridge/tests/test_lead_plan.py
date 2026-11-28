@@ -1,0 +1,335 @@
+"""A LEAD run and its plan: the one join, the reconcile, the stored column, and the lead's CLI.
+
+The service is the real one over fakes (`lead_fakes.py`); the CLI talks to `Rack`, which stands in for
+the bridge and holds the run as `/lead/state` would serve it.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sqlite3
+from pathlib import Path
+
+import click
+import pytest
+from click.testing import CliRunner
+
+from lead_fakes import build, launch_and_start, ok
+from tldrack import mission_cli, plan_cli, plan_doc, plan_page, rack_db
+from tldrack.lead import cli as lead_cli
+from tldrack.lead import plan_link
+
+VECTORS = json.loads(
+    (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/plan-vectors.json").read_text(encoding="utf-8")
+)
+
+
+def base() -> dict:
+    return copy.deepcopy(VECTORS["base"])
+
+
+def run_step(step_id: str, title: str, state: str = "pending", **more: object) -> dict:
+    return {"step_id": step_id, "title": title, "state": state, "worker_session": None, "pr_url": None, "branch": None, **more}
+
+
+# ── the one join ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "step, expected",
+    [
+        (run_step("S1", "anything", plan_step="2.1"), "2.1"),
+        (run_step("S1", "2.1 Move parsing to a worker"), "2.1"),
+        (run_step("S1", "2.1 · Move parsing"), "2.1"),
+        (run_step("S1", "2.1: Move parsing"), "2.1"),
+        (run_step("S1", "2.1. Move parsing"), "2.1"),
+        (run_step("S1", "  1.2 — A budget"), "1.2"),
+        (run_step("S1", "2.1"), "2.1"),
+        (run_step("S1", "2.10 Something else"), None),
+        (run_step("S1", "Move parsing (2.1)"), None),
+        (run_step("S1", "9.9 Not in the plan"), None),
+        (run_step("S1", "2.1 Move parsing", plan_step="9.9"), "2.1"),
+        (run_step("S1", ""), None),
+    ],
+)
+def test_a_run_step_names_its_plan_step_or_its_title_opens_with_it(step, expected):
+    assert plan_link.plan_step_of(step, base()) == expected
+
+
+def test_lead_state_gains_the_plan_key_and_each_steps_plan_step():
+    state = {
+        "runs": [
+            {"id": "R1", "plan_path": "/a/plan.html", "steps": [run_step("S1", "2.1 Move parsing"), run_step("S2", "Tidy up")]},
+            {"id": "R2", "plan_path": "/tmp/prose.md", "steps": [run_step("S1", "2.1 Looks like one")]},
+        ]
+    }
+    found = {"key": "0123456789abcdef", "plan": base()}
+    out = plan_link.annotate(state, lambda path: found if path == "/a/plan.html" else None)
+    assert out["runs"][0]["plan_key"] == "0123456789abcdef"
+    assert [step["plan_step"] for step in out["runs"][0]["steps"]] == ["2.1", None]
+    assert out["runs"][1]["plan_key"] is None and out["runs"][1]["steps"][0]["plan_step"] is None
+
+
+# ── the reconcile ───────────────────────────────────────────────────────────
+
+NOW, TODAY = "2026-11-28T10:00:00Z", "2026-11-28"
+
+
+def test_a_worker_on_a_step_claims_it_and_a_close_ticks_it_with_the_pr():
+    plan = base()
+    steps = [run_step("S3", "2.1 Move parsing", "working", worker_session="wt-r1-s3")]
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == ["plan: 2.1 doing · wt-r1-s3"]
+    assert plan_doc.step_of(plan, "2.1")["claim"] == {"by": "wt-r1-s3", "at": NOW}
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == []
+
+    steps = [run_step("S3", "2.1 Move parsing", "closed", worker_session="wt-r1-s3", pr_url="https://github.com/o/r/pull/7")]
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == ["plan: 2.1 done · https://github.com/o/r/pull/7"]
+    assert plan_doc.step_of(plan, "2.1")["done"] == {"at": TODAY, "note": "https://github.com/o/r/pull/7"}
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == [] and plan_doc.validate(plan) == []
+
+
+def test_a_close_with_no_pr_is_proved_by_its_branch_and_a_new_worker_takes_the_claim_over():
+    plan = base()
+    steps = [
+        run_step("S2", "1.2 A budget", "working", worker_session="wt-new"),
+        run_step("S3", "2.1 Move parsing", "closed", branch="lead/r1-s3"),
+    ]
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == ["plan: 1.2 doing · wt-new", "plan: 2.1 done · lead/r1-s3"]
+    assert plan_doc.step_of(plan, "1.2")["claim"]["by"] == "wt-new"
+
+
+def test_a_closed_step_whose_plan_step_still_waits_is_left_and_said_then_heals():
+    plan = base()
+    late = [run_step("S4", "2.2 Pick the default", "closed", pr_url="https://github.com/o/r/pull/9")]
+    (line,) = plan_link.reconcile(plan, late, now=NOW, today=TODAY)
+    assert line.startswith("plan: 2.2 not ticked (2.2 follows 1.2, 2.1")
+    assert plan_doc.step_of(plan, "2.2")["state"] == "todo" and plan_doc.validate(plan) == []
+    every = [
+        run_step("S2", "1.2 A budget", "closed", pr_url="https://github.com/o/r/pull/2"),
+        run_step("S3", "2.1 Move parsing", "closed", pr_url="https://github.com/o/r/pull/3"),
+        *late,
+    ]
+    assert len(plan_link.reconcile(plan, every, now=NOW, today=TODAY)) == 3
+    assert plan_doc.progress(plan)["done"] == 4
+
+
+def test_an_abandoned_step_gives_back_only_its_own_workers_claim():
+    plan = base()
+    plan_link.reconcile(plan, [run_step("S3", "2.1 Move parsing", "working", worker_session="wt-r1-s3")], now=NOW, today=TODAY)
+    gone = [run_step("S3", "2.1 Move parsing", "abandoned", worker_session="wt-r1-s3")]
+    assert plan_link.reconcile(plan, gone, now=NOW, today=TODAY) == ["plan: 2.1 back to todo (S3 was abandoned)"]
+    assert plan_doc.step_of(plan, "2.1")["state"] == "todo"
+    # 1.2 is held by someone this run did not start: an abandoned step with another worker leaves it.
+    assert (
+        plan_link.reconcile(plan, [run_step("S2", "1.2 A budget", "abandoned", worker_session="wt-x")], now=NOW, today=TODAY)
+        == []
+    )
+    assert plan_doc.step_of(plan, "1.2")["claim"]["by"] == "wt-budget"
+
+
+def test_pending_failed_and_unlinked_steps_change_nothing():
+    plan = base()
+    steps = [
+        run_step("S1", "2.1 Move parsing", "pending"),
+        run_step("S2", "2.1 Move parsing", "failed"),
+        run_step("S3", "Tidy", "closed"),
+    ]
+    assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == [] and plan == base()
+
+
+def test_a_plan_step_a_run_delivers_is_led_until_that_run_step_finishes():
+    plan = base()
+    steps = [run_step("S3", "2.1 Move parsing", "working"), run_step("S9", "1.2 A budget", "closed")]
+    assert plan_link.led_step(steps, plan, "2.1")["step_id"] == "S3"
+    assert plan_link.led_step(steps, plan, "1.2") is None and plan_link.led_step(steps, plan, "2.2") is None
+
+
+# ── the stored column ───────────────────────────────────────────────────────
+
+
+def test_a_step_keeps_its_plan_step_and_lead_state_serves_it(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("step", {"id": "S1", "title": "A load timeline", "brief": "do it", "plan_step": "24.2"}, lead))
+    ok(service.handle("step", {"id": "S2", "title": "24.3 A budget", "brief": "do it"}, lead))
+    assert [step["plan_step"] for step in service.runs.steps(run_id)] == ["24.2", None]
+    (run,) = service.state_view()["runs"]
+    assert [step["plan_step"] for step in run["steps"]] == ["24.2", None]
+    status, body = service.handle("step", {"id": "S3", "title": "t", "brief": "b", "plan_step": "not an id"}, lead)
+    assert status == 400 and "a plan step is an id" in body["error"]
+
+
+def test_a_rack_db_from_before_the_column_gains_it_and_keeps_its_steps(tmp_path):
+    path = tmp_path / "rack.sqlite"
+    conn = sqlite3.connect(path, isolation_level=None)
+    for script in rack_db.MIGRATIONS[:5]:
+        conn.executescript(script)
+    conn.execute("PRAGMA user_version = 5")
+    conn.execute(
+        "INSERT INTO lead_runs (id, title, lead_identity, parallel_max, spawn_cap, state, created_at) VALUES ('R0001-abcd', 't', 'x', 2, 4, 'open', 0)"
+    )
+    conn.execute(
+        "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state)"
+        " VALUES ('R0001-abcd', 'S1', 1, '24.2 A load timeline', 'b', 'change', 'claude', '[]', 'working')"
+    )
+    conn.close()
+    with rack_db.RackDb(path).read() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION == 6
+        assert [tuple(row) for row in conn.execute("SELECT step_id, title, plan_step FROM lead_steps")] == [
+            ("S1", "24.2 A load timeline", None)
+        ]
+
+
+# ── the lead's CLI ──────────────────────────────────────────────────────────
+
+
+class Rack:
+    """The bridge as the lead's CLI sees it: the run as `/lead/state` serves it, and the plan routes."""
+
+    def __init__(self, plan_path: Path | None) -> None:
+        self.plan_path = plan_path
+        self.steps: list[dict] = []
+        self.calls: list[tuple[str, dict | None]] = []
+
+    def __call__(self, path: str, body: dict | None = None, **_kwargs: object) -> dict:
+        self.calls.append((path, body))
+        if path == "/lead/state":
+            plan = plan_doc.read_island(self.plan_path.read_text(encoding="utf-8")) if self.plan_path else None
+            steps = [{**step, "plan_step": plan_link.plan_step_of(step, plan) if plan else None} for step in self.steps]
+            return {"runs": [{"id": "R1", "lead_session": "lead-one", "state": "open", "steps": steps}]}
+        if path == "/plan/mine":
+            return {"path": str(self.plan_path) if self.plan_path else None}
+        if path == "/lead/step":
+            return {"ok": True, "run": "R1", "added": [body["id"]]}
+        return {"ok": True, "text": f"{path} ok"}
+
+    def sent(self, path: str) -> list[dict]:
+        return [body for called, body in self.calls if called == path and body is not None]
+
+
+@pytest.fixture
+def plan_path(tmp_path) -> Path:
+    path = tmp_path / "plan.html"
+    path.write_text(plan_page.new_page(base()), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def rack(plan_path, monkeypatch) -> Rack:
+    stand_in = Rack(plan_path)
+    for module in (lead_cli, plan_cli):
+        monkeypatch.setattr(module, "bridge_call", stand_in)
+    monkeypatch.setattr(lead_cli, "require_session", lambda: "lead-one")
+    monkeypatch.setattr(plan_cli, "own_session", lambda: "lead-one")
+    monkeypatch.setattr(mission_cli, "own_session", lambda: "lead-one")
+    return stand_in
+
+
+def lead(*args: object):
+    return CliRunner().invoke(lead_cli.lead, [str(arg) for arg in args], catch_exceptions=False)
+
+
+def on_disk(path: Path) -> dict:
+    return plan_doc.read_island(path.read_text(encoding="utf-8"))
+
+
+def test_start_on_a_tldrack_plan_checks_it_pushes_it_and_sends_its_data(plan_path, rack):
+    assert lead("start", "--plan", plan_path, "--title", "Wave 2").exit_code == 0
+    (push,) = rack.sent("/plan")
+    assert push["path"] == str(plan_path) and push["plan"] == on_disk(plan_path)
+    (start,) = rack.sent("/lead/start")
+    assert start["plan_path"] == str(plan_path) and json.loads(start["plan_text"])["format"] == plan_doc.FORMAT
+
+
+def test_start_refuses_a_tldrack_plan_the_checker_refuses(plan_path, rack):
+    plan = on_disk(plan_path)
+    plan["steps"][2]["after"] = ["9.9"]
+    plan_path.write_text(plan_doc.write_island(plan_path.read_text(encoding="utf-8"), plan), encoding="utf-8")
+    result = lead("start", "--plan", plan_path, "--title", "Wave 2")
+    assert result.exit_code == 1 and "tldrack plan check" in result.output and 'unknown step "9.9"' in result.output
+    assert rack.sent("/lead/start") == []
+
+
+def test_start_on_any_other_document_is_what_it_always_was(tmp_path, rack):
+    prose = tmp_path / "plan.md"
+    prose.write_text("# Do the thing\n", encoding="utf-8")
+    assert lead("start", "--plan", prose, "--title", "T").exit_code == 0
+    assert rack.sent("/plan") == []
+    assert rack.sent("/lead/start")[0] == {
+        "session": "lead-one", "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T", "parallel": 3, "base": "main",
+    }  # fmt: skip
+
+
+def test_a_step_from_a_plan_step_takes_its_title_brief_and_after(plan_path, rack):
+    rack.steps = [run_step("S2", "1.2 · A budget per stage", "working")]
+    assert lead("step", "add", "S4", "--plan-step", "2.2").exit_code == 1  # 2.1 is not done and not in the run
+    rack.steps.append(run_step("S3", "2.1 · Move parsing to a worker", "pending"))
+    assert lead("step", "add", "S4", "--plan-step", "2.2").exit_code == 0
+    (sent,) = rack.sent("/lead/step")
+    assert sent["title"] == "2.2 · Pick the default" and sent["plan_step"] == "2.2" and sent["after"] == ["S2", "S3"]
+    assert sent["brief"].startswith("# Step 2.2 · Pick the default") and "## Rules for every step" in sent["brief"]
+    assert "finish with `tldrack lead ready`" in sent["brief"] and "tldrack plan done" not in sent["brief"]
+
+
+def test_a_done_dependency_needs_no_run_step_and_what_is_given_wins(plan_path, rack, tmp_path):
+    own = tmp_path / "brief.md"
+    own.write_text("my own brief", encoding="utf-8")
+    assert lead("step", "add", "S3", "--plan-step", "2.1", "--title", "Mine", "--brief-file", own).exit_code == 0
+    (sent,) = rack.sent("/lead/step")
+    assert (sent["title"], sent["brief"], sent["after"], sent["plan_step"]) == ("Mine", "my own brief", [], "2.1")
+
+
+def test_a_step_with_no_plan_step_still_needs_its_title_and_brief(rack, tmp_path):
+    assert lead("step", "add", "S1").exit_code == 2
+    own = tmp_path / "brief.md"
+    own.write_text("b", encoding="utf-8")
+    assert lead("step", "add", "S1", "--title", "T", "--brief-file", own).exit_code == 0
+    assert "plan_step" not in rack.sent("/lead/step")[0]
+
+
+def test_a_brief_too_long_for_a_step_points_at_the_rules_instead(plan_path, rack):
+    plan = on_disk(plan_path)
+    plan["rules"] = "r" * 11_900
+    plan_path.write_text(plan_doc.write_island(plan_path.read_text(encoding="utf-8"), plan), encoding="utf-8")
+    assert lead("step", "add", "S3", "--plan-step", "2.1").exit_code == 0
+    brief = rack.sent("/lead/step")[0]["brief"]
+    assert len(brief) < 12_000 and "rrrr" not in brief and f"tldrack plan brief 2.1 --plan {plan_path}" in brief
+
+
+def test_spawn_close_and_status_keep_the_plan_in_step_with_the_run(plan_path, rack):
+    rack.steps = [run_step("S3", "2.1 · Move parsing", "spawning", worker_session="wt-r1-s3")]
+    spawned = lead("spawn", "S3")
+    assert spawned.exit_code == 0 and "plan: 2.1 doing · wt-r1-s3" in spawned.output
+    assert on_disk(plan_path)["steps"][2]["state"] == "doing"
+    rack.steps[0].update(state="closed", pr_url="https://github.com/o/r/pull/7")
+    closed = lead("close", "S3")
+    assert "plan: 2.1 done · https://github.com/o/r/pull/7" in closed.output
+    assert on_disk(plan_path)["steps"][2]["done"]["note"] == "https://github.com/o/r/pull/7"
+    assert [push["plan"]["steps"][2]["state"] for push in rack.sent("/plan")] == ["doing", "done"]
+    before = plan_path.read_bytes()
+    quiet = lead("status")
+    assert "plan:" not in quiet.output and plan_path.read_bytes() == before and len(rack.sent("/plan")) == 2
+
+
+def test_a_tick_the_cli_missed_heals_on_the_next_status(plan_path, rack):
+    rack.steps = [run_step("S3", "2.1 · Move parsing", "closed", pr_url="https://github.com/o/r/pull/7")]
+    assert "plan: 2.1 done" in lead("status").output and on_disk(plan_path)["steps"][2]["state"] == "done"
+
+
+def test_a_run_with_no_tldrack_plan_reconciles_nothing_and_says_nothing(rack):
+    rack.plan_path = None
+    rack.steps = [run_step("S3", "2.1 · Move parsing", "closed")]
+    result = lead("status")
+    assert result.exit_code == 0 and "plan" not in result.output and rack.sent("/plan") == []
+
+
+def test_a_bridge_without_the_plan_routes_never_breaks_a_lead_verb(plan_path, rack, monkeypatch):
+    def older(path: str, body: dict | None = None, **_kwargs: object) -> dict:
+        if path.startswith("/plan"):
+            raise click.ClickException(plan_cli.MISSING)
+        return rack(path, body)
+
+    monkeypatch.setattr(lead_cli, "bridge_call", older)
+    result = lead("status")
+    assert result.exit_code == 0 and result.output.strip() == "/lead/status ok"

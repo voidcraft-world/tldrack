@@ -17,9 +17,14 @@ from pathlib import Path
 
 import click
 
-from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_PARALLEL
+from tldrack import plan_doc, plan_file
+from tldrack.lead import plan_link
+from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import call as bridge_call
 from tldrack.mission_cli import require_session
+from tldrack.plan_cli import MISSING as PLAN_MISSING
+from tldrack.plan_cli import now_utc, tell_rack, today
+from tldrack.plan_doc import PlanError
 
 MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridge)"
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
@@ -53,6 +58,96 @@ def blocking_flags(blocking: bool, assume: str | None) -> dict:
     return {"blocking": blocking, "assume": assume}
 
 
+# ── the run's plan (lead/plan_link.py owns the why) ──────────────────────────
+
+
+def tldrack_plan(named: str) -> tuple[str, str] | None:
+    """`lead start --plan <file>` on a tldrack plan: its main-checkout path and its data as text, once
+    checked and pushed to the rack. None for any other document, which starts a run exactly as before."""
+    if named == "-":
+        return None
+    path = plan_file.main_copy(Path(named))
+    if not path.is_file() or plan_doc.ISLAND_OPEN not in read_text(str(path)):
+        return None
+    try:
+        page = plan_file.read_page(path)
+        loaded = plan_doc.checked(plan_doc.read_island(page))
+    except PlanError as err:
+        raise click.ClickException(
+            f"{path} is a tldrack plan the checker refuses (`tldrack plan check --plan {path}`):\n{err}"
+        ) from err
+    tell_rack(path, loaded, page)
+    return str(path), plan_doc.dumps(loaded)
+
+
+def own_run() -> dict | None:
+    """The open run this session leads, as `/lead/state` shows it: its steps with their plan steps."""
+    session = require_session()
+    runs = bridge_call("/lead/state", missing=MISSING).get("runs") or []
+    return next((run for run in runs if run.get("lead_session") == session), None)
+
+
+def own_plan() -> tuple[Path, dict]:
+    """The tldrack plan this session's run follows."""
+    path = bridge_call("/plan/mine", {"session": require_session()}, missing=PLAN_MISSING).get("path")
+    if not path:
+        raise click.ClickException(
+            "this run does not follow a tldrack plan: `lead start --plan <plan.html>`, or `tldrack plan import` its Markdown"
+        )
+    try:
+        return Path(path), plan_doc.checked(plan_file.read_plan(Path(path)))
+    except PlanError as err:
+        raise click.ClickException(str(err)) from err
+
+
+def from_plan_step(
+    plan_step: str, title: str | None, brief_file: str | None, after: tuple[str, ...]
+) -> tuple[str, str, list[str]]:
+    """A run step's title, brief and `after` from the plan step it delivers; each one given on the command line wins."""
+    path, loaded = own_plan()
+    try:
+        step = plan_doc.step_of(loaded, plan_step)
+        brief = plan_doc.brief_text(loaded, plan_step, str(path), led=True)
+        if len(brief) > MAX_BRIEF:
+            brief = plan_doc.brief_text(loaded, plan_step, str(path), led=True, rules=False)
+    except PlanError as err:
+        raise click.ClickException(str(err)) from err
+    deps = list(after)
+    if not deps:
+        in_run = {row["plan_step"]: row["step_id"] for row in (own_run() or {}).get("steps") or [] if row.get("plan_step")}
+        for dep in step["after"]:
+            if dep in in_run:
+                deps.append(in_run[dep])
+            elif plan_doc.step_of(loaded, dep)["state"] not in plan_doc.SETTLED:
+                raise click.ClickException(
+                    f"{plan_step} follows {dep}, which is not done and is not a step of this run. Add it first "
+                    f"(`tldrack lead step add <id> --plan-step {dep}`), or say what this step waits on with --after"
+                )
+    return title or f"{step['id']} · {step['title']}"[:200], read_text(brief_file) if brief_file else brief, deps
+
+
+def reconcile_plan() -> None:
+    """Make the plan say what the run did, after a verb that may have moved the run (lead/plan_link.py).
+    Best effort and quiet: a run with no tldrack plan, or a bridge without the routes, is nothing to say."""
+    try:
+        path = bridge_call("/plan/mine", {"session": require_session()}, missing=PLAN_MISSING).get("path")
+        run = own_run() if path else None
+    except click.ClickException:
+        return
+    if not path or run is None:
+        return
+    try:
+        loaded, page, said = plan_file.change(
+            Path(path), lambda plan: plan_link.reconcile(plan, run.get("steps") or [], now=now_utc(), today=today())
+        )
+    except PlanError as err:
+        click.echo(f"plan not reconciled: {err}", err=True)
+        return
+    if said:
+        tell_rack(Path(path), loaded, page)
+        click.echo("\n".join(said))
+
+
 @click.group(name="lead")
 def lead() -> None:
     """The LEAD launch: a lead runs a planned feature through worker sessions."""
@@ -66,6 +161,8 @@ def lead() -> None:
 def status(as_json: bool) -> None:
     """Everything a wake needs: the run, the steps, questions, decisions, what is new, NEXT."""
     show(post("status"), as_json=as_json)
+    if not as_json:
+        reconcile_plan()
 
 
 @lead.command()
@@ -79,9 +176,15 @@ def status(as_json: bool) -> None:
 )
 @click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
 def start(plan: str, title: str, parallel: int, repo: str | None, base: str) -> None:
-    """Start a run from a plan. The bridge keeps a frozen copy and its hash."""
-    path = None if plan == "-" else str(Path(plan).expanduser().resolve())
-    body = {"plan_text": read_text(plan), "plan_path": path, "title": title, "parallel": parallel, "base": base}
+    """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
+    pushed to the rack first, and the run then ticks it (lead/plan_link.py)."""
+    standard = tldrack_plan(plan)
+    path: str | None
+    if standard is not None:
+        path, text = standard
+    else:
+        path, text = (None if plan == "-" else str(Path(plan).expanduser().resolve())), read_text(plan)
+    body: dict = {"plan_text": text, "plan_path": path, "title": title, "parallel": parallel, "base": base}
     if repo is not None:
         body["repo"] = repo_arg(repo)
     show(post("start", body))
@@ -109,9 +212,12 @@ def step() -> None:
 
 @step.command("add")
 @click.argument("step_id")
-@click.option("--title", required=True)
+@click.option("--title", help="Required unless --plan-step gives it.")
+@click.option("--brief-file", help="The worker's brief: its slice of the plan, the files it owns, its acceptance test.")
 @click.option(
-    "--brief-file", required=True, help="The worker's brief: its slice of the plan, the files it owns, its acceptance test."
+    "--plan-step",
+    help="The step of the run's tldrack plan this step delivers (24.2). Title, brief and --after come from it "
+    "unless given, and the step's verified close ticks the plan.",
 )
 @click.option(
     "--kind",
@@ -122,13 +228,17 @@ def step() -> None:
 )
 @click.option("--lane", type=click.Choice(["claude", "codex", "any"]), default="claude", show_default=True)
 @click.option("--after", multiple=True, help="A step that must land first (repeat).")
-def step_add(step_id: str, title: str, brief_file: str, kind: str, lane: str, after: tuple[str, ...]) -> None:
-    show(
-        post(
-            "step",
-            {"id": step_id, "title": title, "brief": read_text(brief_file), "kind": kind, "lane": lane, "after": list(after)},
-        )
-    )
+def step_add(
+    step_id: str, title: str | None, brief_file: str | None, plan_step: str | None, kind: str, lane: str, after: tuple[str, ...]
+) -> None:
+    if plan_step:
+        name, brief, deps = from_plan_step(plan_step, title, brief_file, after)
+    elif title and brief_file:
+        name, brief, deps = title, read_text(brief_file), list(after)
+    else:
+        raise click.UsageError("give --title and --brief-file, or --plan-step for a step of the run's tldrack plan")
+    body = {"id": step_id, "title": name, "brief": brief, "kind": kind, "lane": lane, "after": deps}
+    show(post("step", {**body, "plan_step": plan_step} if plan_step else body))
 
 
 @lead.command()
@@ -137,6 +247,7 @@ def step_add(step_id: str, title: str, brief_file: str, kind: str, lane: str, af
 def spawn(step_id: str, follow_up: bool) -> None:
     """Start a worker session for a step: its own worktree, routed profile, parent = you."""
     show(post("spawn", {"step": step_id, "follow_up": follow_up}))
+    reconcile_plan()
 
 
 @lead.command()
@@ -215,6 +326,7 @@ def close(step_id: str) -> None:
     tree, the claimed commit on its pushed branch or a saved report). A change step with no `ready`
     report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand)."""
     show(post("close", {"step": step_id}))
+    reconcile_plan()
 
 
 @lead.command()
@@ -229,6 +341,7 @@ def peek(step_id: str) -> None:
 @click.option("--reason", required=True)
 def abandon(step_id: str, reason: str) -> None:
     show(post("abandon", {"step": step_id, "reason": reason}))
+    reconcile_plan()
 
 
 @lead.command()

@@ -16,7 +16,7 @@
  */
 import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
-import type { SessionLead } from '@tldrack/schemas/lead.ts';
+import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
 import {
@@ -137,6 +137,9 @@ export interface RackSession {
     /** A LEAD session: the run it leads (`RackPayload.lead` holds it) and its open decisions — the
      *  opened row's DECISIONS card (`agent-rack/LeadDecisionsCard.vue`). Absent on every other row. */
     lead?: SessionLead;
+    /** A worker session: the run and the step it works, which is how its row finds the plan that run
+     *  follows (`agent-rack/PlanCard.vue`). Absent on every other row. */
+    worker?: SessionWorker;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the
      *  mark that replaces 💬/○ (`stop_failure_shown` decides where). Absent otherwise. */
     stop_failure?: StopFailure;

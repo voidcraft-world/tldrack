@@ -1,0 +1,89 @@
+{
+  "_note": "Read by schemas/tests/plan.test.ts and bridge/tests/test_plan_doc.py. A case is `base` with each `set` pair [path, value] applied, or its own `plan`. `problem` is a piece of the checker's message. `shape` true: the shape itself is wrong, so the browser's schema refuses it too. `shape` false: only the checker's rules refuse it.",
+  "base": {
+    "format": "tldrack-plan/1",
+    "title": "A faster first load",
+    "summary": "Measure the load, then move the slow part off the main thread.",
+    "models": [
+      { "id": "fable", "label": "Fable", "use": "designs a contract other steps build on" },
+      { "id": "opus", "label": "Opus", "use": "follows a contract that is written" }
+    ],
+    "rules": "A fresh worktree per step. Test only what you touched.",
+    "phases": [
+      { "id": "1", "title": "Measure", "delivers": "A timeline that says who held the load." },
+      { "id": "2", "title": "Build" }
+    ],
+    "steps": [
+      {
+        "id": "1.1", "phase": "1", "title": "A load timeline", "model": "fable", "after": [], "size": "M",
+        "files": ["src/load.ts"], "change": "Record each stage.", "test": "The timeline test.", "done_when": "The page prints a timeline.",
+        "state": "done", "done": { "at": "2026-11-20", "note": "PR #1" }
+      },
+      {
+        "id": "1.2", "phase": "1", "title": "A budget per stage", "model": "opus", "after": ["1.1"], "size": "S",
+        "state": "doing", "claim": { "by": "wt-budget", "at": "2026-11-21T10:00:00Z" }
+      },
+      { "id": "2.1", "phase": "2", "title": "Move parsing to a worker", "model": "opus", "after": ["1.1"], "size": "L", "state": "todo" },
+      {
+        "id": "2.2", "phase": "2", "title": "Pick the default", "model": "opus", "after": ["1.2", "2.1"], "size": "XS",
+        "gate": "operator", "state": "todo"
+      }
+    ]
+  },
+  "valid": [
+    { "name": "the base plan", "set": [] },
+    {
+      "name": "the smallest plan",
+      "plan": {
+        "format": "tldrack-plan/1",
+        "title": "One step",
+        "models": [{ "id": "opus" }],
+        "phases": [{ "id": "A", "title": "Only" }],
+        "steps": [{ "id": "A.1", "phase": "A", "title": "Do it", "model": "opus", "after": [], "state": "todo" }]
+      }
+    },
+    {
+      "name": "background sections and an import alias",
+      "set": [
+        [["sections"], [{ "id": "what-is-true", "title": "What is true today", "markdown": "| Claim | Evidence |\n|---|---|\n| slow | measured |" }]],
+        [["imported_from"], "/work/app/docs/plan.md"]
+      ]
+    },
+    {
+      "name": "a done step may follow a dropped one",
+      "set": [
+        [["steps", 0, "state"], "dropped"],
+        [["steps", 0, "done"], null],
+        [["steps", 1, "state"], "done"],
+        [["steps", 1, "claim"], null],
+        [["steps", 1, "done"], { "at": "2026-11-22", "note": "PR #2" }]
+      ]
+    },
+    { "name": "a null size and a high risk", "set": [[["steps", 2, "size"], null], [["steps", 2, "risk"], "high"]] }
+  ],
+  "invalid": [
+    { "name": "another format version", "set": [[["format"], "tldrack-plan/9"]], "problem": "format", "shape": true },
+    { "name": "a state the format does not have", "set": [[["steps", 2, "state"], "finished"]], "problem": "state", "shape": true },
+    { "name": "a step id with a space", "set": [[["steps", 2, "id"], "2 1"]], "problem": "id", "shape": true },
+    { "name": "no models", "set": [[["models"], []]], "problem": "models", "shape": true },
+    { "name": "steps that are not a list", "set": [[["steps"], {}]], "problem": "steps", "shape": true },
+    { "name": "a size larger than one session", "set": [[["steps", 2, "size"], "XL"]], "problem": "size", "shape": true },
+    { "name": "after that is not a list", "set": [[["steps", 2, "after"], "1.1"]], "problem": "after", "shape": true },
+    { "name": "a title that is not text", "set": [[["title"], 7]], "problem": "title", "shape": true },
+    { "name": "two steps with one id", "set": [[["steps", 2, "id"], "1.2"]], "problem": "duplicate", "shape": false },
+    { "name": "after names a step that does not exist", "set": [[["steps", 2, "after"], ["9.9"]]], "problem": "unknown step", "shape": false },
+    { "name": "a phase that does not exist", "set": [[["steps", 2, "phase"], "7"]], "problem": "unknown phase", "shape": false },
+    { "name": "a model the plan does not list", "set": [[["steps", 2, "model"], "haiku"]], "problem": "unknown model", "shape": false },
+    { "name": "a loop", "set": [[["steps", 0, "after"], ["2.2"]]], "problem": "loop", "shape": false },
+    { "name": "a step after itself", "set": [[["steps", 2, "after"], ["2.1"]]], "problem": "loop", "shape": false },
+    {
+      "name": "done before what it follows",
+      "set": [[["steps", 3, "state"], "done"], [["steps", 3, "done"], { "at": "2026-11-23", "note": "PR #9" }]],
+      "problem": "is not done",
+      "shape": false
+    },
+    { "name": "done with no record of it", "set": [[["steps", 0, "done"], null]], "problem": "needs done", "shape": false },
+    { "name": "a done record on a step that is not done", "set": [[["steps", 2, "done"], { "at": "2026-11-23", "note": "PR #9" }]], "problem": "only a done step", "shape": false },
+    { "name": "a key the format does not have", "set": [[["steps", 2, "done-when"], "soon"]], "problem": "unknown key", "shape": false }
+  ]
+}

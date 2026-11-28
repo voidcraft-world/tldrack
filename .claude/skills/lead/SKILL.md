@@ -33,6 +33,8 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
    write it to a file outside the repo first (`$TMPDIR/plan.md`) and pass that.
 2. `tldrack lead start --plan <file> --title "<short title>" [--parallel 3] [--repo <key or path>]`.
    The run leads the repository you work in (else the worktree plugin's first); `--repo` names another the plugin serves, and `lead status` prints which.
+   A **tldrack plan** (an `.html` file with a `tldrack-plan` block, `tldrack plan guide`) is checked and shown on the
+   rack as the run starts, and the run then ticks it for you: see "A tldrack plan" below.
 3. Split the plan into steps. Prefer independent steps: each one is its own PR. Per step:
    `tldrack lead step add S1 --title "…" --brief-file <file> [--kind report] [--lane claude|codex|any] [--after S0]`.
    - The brief is the worker's whole world: the slice of the plan, the files it owns, what it must
@@ -45,6 +47,20 @@ Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
    the account (`~/.config/tldrack/routing.json`), briefs the worker and parents it to you.
    The operator can change the worker cap mid-run: `tldrack lead cap <n>` (lowering it kills no
    worker; it only holds new spawns).
+
+## A tldrack plan
+
+When the run's plan is a tldrack plan, the steps are already written. Do not rewrite them as briefs:
+
+- `tldrack plan next` lists what can start now and the model each step wants.
+- `tldrack lead step add S1 --plan-step 1.2` adds that plan step: its title, its brief (the step and the
+  plan's rules) and its `--after` come from the plan. Give `--title`, `--brief-file` or `--after` only to
+  override one.
+- You never tick the plan. `lead status`, `spawn`, `close` and `abandon` each bring it in line with the
+  run: a spawned step reads doing, a closed step reads done with its PR. A `plan: …` line says what moved.
+- A worker does not tick it either; `tldrack plan done` on a step of your run is refused. The close is the tick.
+- `plan: 2.2 not ticked (…)` means the plan step still follows something unfinished. It lands by itself
+  once that does.
 
 ## While it runs
 

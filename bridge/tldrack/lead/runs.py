@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.inbox import InboxError, flat
+from tldrack.plan_doc import PLAN_ID
 from tldrack.rack_db import RackDb
 
 RUN_ID_RE = re.compile(r"R\d{4}-[0-9a-f]{4}")
@@ -298,6 +299,7 @@ class LeadRuns:
         kind: object = "change",
         lane: object = "claude",
         after: Iterable[str] = (),
+        plan_step: object = None,
     ) -> dict:
         if not isinstance(step_id, str) or not STEP_ID_RE.fullmatch(step_id):
             raise LeadError("a step id is a short token such as S1")
@@ -313,6 +315,9 @@ class LeadRuns:
         if len(text) > MAX_BRIEF:
             raise LeadError(f"a brief is at most {MAX_BRIEF} characters; point at the plan for the rest")
         deps = list(dict.fromkeys(after))
+        # The plan step this step delivers (lead/plan_link.py). Shape only: the bridge does not hold the plan file.
+        if plan_step is not None and (not isinstance(plan_step, str) or not PLAN_ID.fullmatch(plan_step)):
+            raise LeadError("a plan step is an id from the plan, such as 24.2")
         with self.db.write() as conn:
             run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
             if run is None or run["state"] != "open":
@@ -326,9 +331,9 @@ class LeadRuns:
             if missing:
                 raise LeadError(f"after names unknown steps: {', '.join(missing)} (add them first)")
             conn.execute(
-                "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state) "
-                "VALUES (?,?,?,?,?,?,?,?, 'pending')",
-                (run_id, step_id, len(known), name, text, kind, lane, json.dumps(deps)),
+                "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state, plan_step) "
+                "VALUES (?,?,?,?,?,?,?,?, 'pending', ?)",
+                (run_id, step_id, len(known), name, text, kind, lane, json.dumps(deps), plan_step),
             )
             conn.execute("UPDATE lead_runs SET spawn_cap = ? WHERE id = ?", (spawn_cap(len(known) + 1), run_id))
         return self.step(run_id, step_id)

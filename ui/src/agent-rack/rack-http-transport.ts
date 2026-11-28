@@ -58,6 +58,7 @@ import { create_closed_list } from './closed-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { create_chat_search } from './chat-search.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
+import { create_plans_poller } from './plan-client.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { RemoteConfig } from './rack-remote.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';
@@ -193,6 +194,12 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
+    /** Every plan the bridge mirrors (`plan-client.ts`). */
+    const plans = create_plans_poller({
+        base_url: url,
+        on_change: () => emit(),
+        wanted: () => !document.hidden,
+    });
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
     const chat_search = create_chat_search({ base_url: url, on_change: () => emit() });
     /** The ↺ list: closes and reboot restores. Read only when opened or when a snapshot count moves (`closed-client.ts`). */
@@ -268,6 +275,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             closed: closed_list.view(),
             chat_search: chat_search.view(),
             lead: lead.state() ?? undefined,
+            plans: plans.state() ?? undefined,
         });
     }
 
@@ -630,6 +638,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices.stop();
             missions.stop();
             lead.stop();
+            plans.stop();
             chat_search.dispose();
         },
     };
@@ -651,6 +660,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     devices.start();
     missions.start();
     lead.start();
+    plans.start();
 
     return transport;
 }

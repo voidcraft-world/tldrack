@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+import { lead_run_schema, lead_step_schema } from '../src/lead.ts';
+import { PLAN_STEP_STATES, plan_schema, plans_state_schema } from '../src/plan.ts';
+
+/**
+ * The plan contract against the vectors the bridge's checker reads too (`bridge/tests/test_plan_doc.py`).
+ * A `shape: false` case is one only the checker's rules refuse: this schema must still accept it, or the
+ * page would lose a plan the bridge is about to explain.
+ */
+
+type Path = (string | number)[];
+interface Case {
+  name: string;
+  set?: [Path, unknown][];
+  plan?: unknown;
+  problem?: string;
+  shape?: boolean;
+}
+interface Vectors {
+  base: unknown;
+  valid: Case[];
+  invalid: Case[];
+}
+
+const vectors = JSON.parse(readFileSync(new URL('./fixtures/plan-vectors.json', import.meta.url), 'utf8')) as Vectors;
+
+/** The case's plan: its own, or the base with each `set` pair applied. */
+function plan_of(item: Case): unknown {
+  if (item.plan !== undefined) return item.plan;
+  const plan = structuredClone(vectors.base) as Record<string | number, unknown>;
+  for (const [path, value] of item.set ?? []) {
+    let at = plan;
+    for (const key of path.slice(0, -1)) at = at[key] as Record<string | number, unknown>;
+    at[path.at(-1)!] = value;
+  }
+  return plan;
+}
+
+describe('the plan contract', () => {
+  for (const item of vectors.valid) {
+    it(`accepts ${item.name}`, () => {
+      const parsed = plan_schema.safeParse(plan_of(item));
+      assert.ok(parsed.success, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+    });
+  }
+
+  for (const item of vectors.invalid) {
+    it(`${item.shape ? 'refuses' : 'leaves to the checker'}: ${item.name}`, () => {
+      assert.equal(plan_schema.safeParse(plan_of(item)).success, !item.shape);
+    });
+  }
+
+  it('drops a key it does not know instead of refusing the plan', () => {
+    const plan = plan_of({ name: 'extra', set: [[['next_format_key'], 1]] });
+    const parsed = plan_schema.parse(plan);
+    assert.equal('next_format_key' in parsed, false);
+  });
+
+  it('names the four states a step can be in', () => {
+    assert.deepEqual([...PLAN_STEP_STATES], ['todo', 'doing', 'done', 'dropped']);
+  });
+
+  it('reads GET /plans', () => {
+    const body = {
+      plans: [{
+        key: '0123456789abcdef', path: '/work/app/docs/plan.html', synced_at: 1764300000, followers: ['L-1'], has_page: true, plan: vectors.base,
+        view: {
+          wave: { '1.1': 1, '1.2': 2, '2.1': 2, '2.2': 3 },
+          status: { '1.1': 'done', '1.2': 'doing', '2.1': 'ready', '2.2': 'waiting' },
+          progress: { done: 1, doing: 1, ready: 1, waiting: 1, dropped: 0, owed: 4 },
+        },
+      }],
+    };
+    const parsed = plans_state_schema.parse(body).plans[0]!;
+    assert.equal(parsed.plan.steps.length, 4);
+    assert.equal(parsed.view.status['2.1'], 'ready');
+    assert.equal(plans_state_schema.safeParse({ plans: [{ ...body.plans[0], key: 'not-a-key' }] }).success, false);
+  });
+});
+
+describe('a LEAD run that follows a plan', () => {
+  const step = {
+    step_id: 'S1', title: '1.2 A budget per stage', kind: 'change', lane: 'claude', state: 'working', parked: false,
+    worker_session: 'wt-budget', worker_live: true, profile: null, branch: 'lead/r1-s1', pr_url: null, ci: null,
+  };
+  const run = {
+    id: 'R1128-a592', title: 'Wave 2', state: 'open', lead_session: 'lead-one', lead_live: true, profile: null,
+    plan_path: '/work/app/docs/plan.html', created_at: 1764300000, steps: [], decisions: [],
+  };
+
+  it('carries the plan step and the plan key', () => {
+    assert.equal(lead_step_schema.parse({ ...step, plan_step: '1.2' }).plan_step, '1.2');
+    assert.equal(lead_run_schema.parse({ ...run, plan_key: '0123456789abcdef' }).plan_key, '0123456789abcdef');
+  });
+
+  it('still reads a bridge that sends neither', () => {
+    assert.equal(lead_step_schema.parse(step).plan_step, undefined);
+    assert.equal(lead_run_schema.parse(run).plan_key, undefined);
+  });
+});

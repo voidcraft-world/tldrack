@@ -1,0 +1,225 @@
+import test, { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+    followed_plan,
+    parse_plans_state,
+    plan_card,
+    plan_page_url,
+    plans_signature,
+    pr_label,
+    step_tooltip,
+    type PlanCardModel,
+    type PlansState,
+    type RunCardModel,
+    type SyncedPlan,
+} from '../../src/agent-rack/plan-client.ts';
+import { LEAD_DECISIONS_SLOT_ID, NEXT_STEP_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
+import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
+import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
+import type { LeadRun, LeadState, LeadStep } from '@tldrack/schemas/lead.ts';
+import type { Plan } from '@tldrack/schemas/plan.ts';
+
+// The plan the bridge's checker and the schema both test against (schemas/tests/fixtures).
+const BASE = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: Plan }).base;
+const KEY = '0123456789abcdef';
+const LINEAGE = '11111111-1111-4111-8111-111111111111';
+
+function synced(overrides: Partial<SyncedPlan> = {}): SyncedPlan {
+    return {
+        key: KEY,
+        path: '/work/app/docs/plan.html',
+        synced_at: 1764300000.5,
+        followers: [],
+        has_page: true,
+        plan: structuredClone(BASE),
+        view: {
+            wave: { '1.1': 1, '1.2': 2, '2.1': 2, '2.2': 3 },
+            status: { '1.1': 'done', '1.2': 'doing', '2.1': 'ready', '2.2': 'waiting' },
+            progress: { done: 1, doing: 1, ready: 1, waiting: 1, dropped: 0, owed: 4 },
+        },
+        ...overrides,
+    };
+}
+
+function run_step(step_id: string, title: string, state: LeadStep['state'], more: Partial<LeadStep> = {}): LeadStep {
+    return {
+        step_id, title, kind: 'change', lane: 'claude', state, parked: false, worker_session: null,
+        worker_live: false, profile: null, branch: null, pr_url: null, ci: null, ...more,
+    };
+}
+
+function run(steps: LeadStep[], more: Partial<LeadRun> = {}): LeadRun {
+    return {
+        id: 'R7', title: 'Wave 2', state: 'open', lead_session: 'lead-1', lead_live: true, profile: null,
+        plan_path: '/work/app/docs/plan.html', plan_key: KEY, created_at: 0, steps, decisions: [], ...more,
+    };
+}
+
+const PLANS: PlansState = { plans: [synced()] };
+
+describe('GET /plans', () => {
+    test('a plan this page cannot read is dropped alone', () => {
+        const state = parse_plans_state({ plans: [synced(), { ...synced(), key: 'nope' }, 7] });
+        assert.equal(state?.plans.length, 1);
+        assert.equal(parse_plans_state({ plans: 'x' }), null);
+        assert.equal(parse_plans_state(null), null);
+    });
+
+    test('the signature moves when a step does', () => {
+        const moved = synced();
+        moved.view.status['2.1'] = 'doing';
+        assert.notEqual(plans_signature(PLANS), plans_signature({ plans: [moved] }));
+        assert.equal(plans_signature(null), '');
+    });
+
+    test('the page url stays on the bridge, reloads on a new push and can open at a step', () => {
+        const url = new URL(plan_page_url('http://127.0.0.1:7791/', synced()));
+        assert.equal(url.origin, 'http://127.0.0.1:7791');
+        assert.equal(url.pathname, '/plan/page');
+        assert.equal(url.searchParams.get('plan'), KEY);
+        assert.equal(url.searchParams.get('at'), '1764300000');
+        assert.equal(new URL(plan_page_url('http://127.0.0.1:7791', synced(), '2.1')).hash, '#step-2-1');
+    });
+});
+
+describe('which plan a row follows', () => {
+    const lead: LeadState = { runs: [run([run_step('S3', '2.1 · Move parsing', 'working')])] };
+
+    test('a lead and its worker follow their run\'s plan', () => {
+        const as_lead = followed_plan(PLANS, lead, { lead: { run: 'R7', open_decisions: 0 } });
+        assert.equal(as_lead?.plan?.key, KEY);
+        assert.equal(as_lead?.own_step, null);
+        const as_worker = followed_plan(PLANS, lead, { worker: { run: 'R7', step: 'S3' } });
+        assert.equal(as_worker?.plan?.key, KEY);
+        assert.equal(as_worker?.own_step, 'S3');
+    });
+
+    test('a run whose document is not a tldrack plan is still followed, with no plan', () => {
+        const prose: LeadState = { runs: [run([], { plan_key: null, plan_path: '/tmp/plan.md' })] };
+        const found = followed_plan(PLANS, prose, { lead: { run: 'R7', open_decisions: 0 } });
+        assert.equal(found?.run?.id, 'R7');
+        assert.equal(found?.plan, null);
+    });
+
+    test('any other session follows the plan it last pushed, by lineage', () => {
+        const plans: PlansState = { plans: [synced({ followers: [LINEAGE] })] };
+        assert.equal(followed_plan(plans, null, { lineage: { id: LINEAGE } })?.plan?.key, KEY);
+        assert.equal(followed_plan(plans, null, { lineage: { id: '22222222-2222-4222-8222-222222222222' } }), null);
+        assert.equal(followed_plan(plans, null, {}), null);
+        assert.equal(followed_plan(undefined, undefined, { lineage: { id: LINEAGE } }), null);
+    });
+
+    test('a row whose run the page has not heard of yet follows nothing', () => {
+        assert.equal(followed_plan(PLANS, { runs: [] }, { lead: { run: 'R7', open_decisions: 0 } }), null);
+    });
+});
+
+describe('the PLAN card', () => {
+    test('draws the plan as the bridge worked it out: the count, the bar, phases by wave', () => {
+        const card = plan_card({ run: null, own_step: null, plan: synced() }) as PlanCardModel;
+        assert.equal(card.kind, 'plan');
+        assert.deepEqual([card.title, card.done, card.owed, card.waves], ['A faster first load', 1, 4, 3]);
+        assert.deepEqual(card.steps.map((step) => `${step.id}:${step.status}:w${step.wave}:h${step.hue}`), [
+            '1.1:done:w1:h0', '1.2:doing:w2:h1', '2.1:ready:w2:h1', '2.2:waiting:w3:h1',
+        ]);
+        assert.deepEqual(card.phases.map((phase) => [phase.id, phase.waves.map((wave) => wave.map((step) => step.id))]), [
+            ['1', [['1.1'], ['1.2'], []]],
+            ['2', [[], ['2.1'], ['2.2']]],
+        ]);
+        assert.equal(card.run, null);
+    });
+
+    test('NOW names what is held and by whom, then what could start', () => {
+        const card = plan_card({ run: null, own_step: null, plan: synced() }) as PlanCardModel;
+        assert.deepEqual(card.now.map((step) => [step.id, step.status, step.note]), [['1.2', 'doing', 'wt-budget'], ['2.1', 'ready', '']]);
+        assert.equal(card.more, 0);
+        assert.equal(card.steps[0]!.note, '2026-11-20 · PR #1');
+        assert.equal(card.steps[3]!.gate, true);
+    });
+
+    test('under a lead each step carries its run step, and the opened worker\'s own step leads', () => {
+        const steps = [
+            run_step('S2', '1.2 · A budget', 'published', { plan_step: '1.2', worker_session: 'wt-r7-s2', pr_url: 'https://github.com/o/r/pull/12', ci: 'passing' }),
+            run_step('S3', '2.1 · Move parsing', 'working', { plan_step: '2.1', worker_session: 'wt-r7-s3' }),
+            run_step('S9', 'Tidy the docs', 'closed'),
+        ];
+        const card = plan_card({ run: run(steps), own_step: 'S3', plan: synced() }) as PlanCardModel;
+        assert.deepEqual(card.run, { id: 'R7', title: 'Wave 2', closed: 1, total: 3 });
+        assert.deepEqual(card.now.map((step) => step.id), ['2.1', '1.2']);
+        assert.equal(card.now[0]!.run?.own, true);
+        const budget = card.steps[1]!;
+        assert.deepEqual([budget.run?.step_id, budget.run?.state, budget.run?.pr_url, budget.run?.ci], ['S2', 'published', 'https://github.com/o/r/pull/12', 'passing']);
+        assert.equal(card.steps[0]!.run, null);
+    });
+
+    test('a step re-run after an abandoned try shows the try in flight', () => {
+        const steps = [
+            run_step('S3', '2.1', 'abandoned', { plan_step: '2.1' }),
+            run_step('S5', '2.1 again', 'working', { plan_step: '2.1', worker_session: 'wt-r7-s5' }),
+        ];
+        const card = plan_card({ run: run(steps), own_step: null, plan: synced() }) as PlanCardModel;
+        assert.equal(card.steps[2]!.run?.step_id, 'S5');
+    });
+
+    test('a long list is cut and counted', () => {
+        const plan = synced();
+        plan.plan.steps = Array.from({ length: 12 }, (_, index) => ({
+            id: `1.${index}`, phase: '1', title: `Step ${index}`, model: 'opus', after: [], state: 'todo' as const,
+        }));
+        plan.view.wave = Object.fromEntries(plan.plan.steps.map((step) => [step.id, 1]));
+        plan.view.status = Object.fromEntries(plan.plan.steps.map((step) => [step.id, 'ready' as const]));
+        const card = plan_card({ run: null, own_step: null, plan }) as PlanCardModel;
+        assert.equal(card.now.length, 8);
+        assert.equal(card.more, 4);
+    });
+
+    test('a lead on a document that is not a tldrack plan gets its run\'s steps', () => {
+        const steps = [run_step('S1', 'First', 'closed'), run_step('S2', 'Second', 'working', { worker_session: 'wt-r7-s2' }), run_step('S3', 'Third', 'abandoned')];
+        const card = plan_card({ run: run(steps, { plan_key: null, plan_path: '/tmp/plan.md' }), own_step: 'S2', plan: null }) as RunCardModel;
+        assert.equal(card.kind, 'run');
+        assert.deepEqual(card.run, { id: 'R7', title: 'Wave 2', closed: 1, total: 2, plan_path: '/tmp/plan.md' });
+        assert.deepEqual(card.steps.map((step) => [step.step_id, step.state, step.own]), [['S1', 'closed', false], ['S2', 'working', true], ['S3', 'abandoned', false]]);
+    });
+
+    test('a row that follows nothing has no card', () => {
+        assert.equal(plan_card(null), null);
+        assert.equal(plan_card({ run: null, own_step: null, plan: null }), null);
+    });
+
+    test('a chip says everything in its tooltip', () => {
+        const steps = [run_step('S2', '1.2', 'working', { plan_step: '1.2', parked: true })];
+        const card = plan_card({ run: run(steps), own_step: null, plan: synced() }) as PlanCardModel;
+        assert.equal(step_tooltip(card.steps[1]!), '1.2 · A budget per stage · Opus · wave 2 · doing · wt-budget · S2 working (parked)');
+        assert.equal(step_tooltip(card.steps[3]!), '2.2 · Pick the default · Opus · wave 3 · with the operator · waiting');
+    });
+
+    test('a pull request reads as its number', () => {
+        assert.equal(pr_label('https://github.com/o/r/pull/412'), 'PR #412');
+        assert.equal(pr_label('https://example.com/changes/abc/'), 'abc');
+    });
+});
+
+describe('the payload', () => {
+    test('carries the plans, and a worker row its run and step', () => {
+        const row = { ...parse_session_row({ session: 'w-1', state: 'busy', worker: { run: 'R7', step: 'S3' }, lineage: { id: LINEAGE } })!, display: 'busy' as const };
+        const payload = build_rack_payload({ rows: [row], focused: 'w-1', reachable: true, max_sessions: 20, plans: PLANS });
+        assert.deepEqual(payload.sessions[0]!.worker, { run: 'R7', step: 'S3' });
+        assert.equal(payload.plans?.plans.length, 1);
+        assert.equal('plans' in build_rack_payload({ rows: [row], focused: 'w-1', reachable: true, max_sessions: 20 }), false);
+    });
+
+    test('the plan card has its own slot in the canvas pane', () => {
+        assert.equal(new Set([LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID, NEXT_STEP_SLOT_ID]).size, 3);
+    });
+
+    // The session list stays a list: with no canvas pane the card is not drawn, never moved under the row.
+    test('the plan card is drawn in the canvas pane or not at all', () => {
+        const source = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
+        const at = source.indexOf('<PlanCard :card');
+        const teleport = source.slice(source.lastIndexOf('<Teleport', at), at + 120);
+        assert.match(teleport, /v-if="row\.focused && plan_view && plan_target"/);
+        assert.doesNotMatch(teleport, /row__card|:disabled/);
+    });
+});
