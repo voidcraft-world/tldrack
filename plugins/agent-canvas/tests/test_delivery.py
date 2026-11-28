@@ -88,3 +88,16 @@ def test_no_choice_or_no_reply_button_asks_nothing():
 def test_void_tags_inside_a_choice_do_not_unbalance_it():
     html = '<div class="choice"><p>Pick<br>one</p><input><button data-reply="a">A</button></div><p>after</p>'
     assert pending_question(html) == "Pick one"
+
+
+# `tmux capture-pane -p -e` of Claude Code's input box, as tmux wrote it on 2026-11-28 (rules cut short).
+RULE = "\x1b[38;5;244m────────────────"
+SUGGESTED = "\n".join((RULE, "\x1b[39m❯\xa0\x1b[2mrun tldrack lead ready now\x1b[0m", RULE)) + "\n"
+TYPED = "\n".join((RULE, "\x1b[39m❯\xa0refactor the registry", RULE)) + "\n"
+
+
+def test_a_dim_suggestion_is_not_a_draft_and_typed_text_is():
+    assert input_box_draft(SUGGESTED) == ""
+    assert decide_delivery("free", None, SUGGESTED) == ("send", None)
+    assert input_box_draft(TYPED) == "refactor the registry"
+    assert decide_delivery("free", None, TYPED) == ("queue", "a draft is in the input box")

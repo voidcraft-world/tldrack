@@ -8,6 +8,14 @@ is what makes a bridge restart neither replay an event (the old facts are still 
 
 Events fire on TRANSITIONS only, from a known earlier value: a step first seen already merged is
 recorded, not announced twice. Nothing fires for a heartbeat, a busy worker, or a pending check.
+
+ONE event is about something that did NOT happen: `never_started`. A worker that is alive and idle
+`NEVER_STARTED_SECONDS` after it first appeared, and has never run a turn, lost its brief (2026-11-27:
+one was typed into a shell's update prompt, others sat in the input with no Enter, and the watcher
+said nothing because nothing changed). `started` latches the first time the row shows a turn (busy,
+background, attention, or free on a row the bridge no longer calls `fresh`), so the event fires once
+per spawn and never for a worker that has worked. A bridge restart forgets `fresh`, so a row that
+was idle before it reads as started: the event errs to silence, never to a false alarm.
 """
 
 from __future__ import annotations
@@ -19,6 +27,10 @@ TICK_SECONDS = 5.0
 #: A worker that has not appeared this long after its spawn claim failed to start.
 SPAWN_GRACE_SECONDS = 600.0
 WORKING = ("busy", "background")
+#: Row states that prove a turn ran (`attention`: a question or a permission prompt is a turn too).
+TURN_STATES = ("busy", "background", "attention")
+#: Alive, idle and never started this long after first seen: the lead is told (the module's note).
+NEVER_STARTED_SECONDS = 120.0
 
 
 def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any]) -> dict:
@@ -28,6 +40,7 @@ def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any]) -> di
         "worker_state": (row or {}).get("state") if row else None,
         "worker_lineage": lineage.get("id"),
         "worker_parent": lineage.get("parent_id"),
+        "fresh": bool((row or {}).get("fresh")),
         "stage": worker.get("stage"),
         "note": worker.get("note") or "",
         "head": worker.get("head"),
@@ -111,7 +124,21 @@ def observe(
     ):
         events.append(("stopped", {}))
 
-    observed = {**facts, "worker_live": live}
+    turn_shown = facts["worker_state"] in TURN_STATES or (facts["worker_state"] == "free" and not facts.get("fresh"))
+    started = bool(prev.get("started")) or (live and turn_shown) or stage not in (None, "queued")
+    seen_at = prev.get("seen_at") or (now if live else None)
+    never_started = bool(prev.get("never_started"))
+    if (
+        live
+        and not started
+        and not never_started
+        and state in ("working", "reopened")
+        and seen_at is not None
+        and now - seen_at > NEVER_STARTED_SECONDS
+    ):
+        never_started = True
+        events.append(("never_started", {}))
+    observed = {**facts, "worker_live": live, "started": started, "seen_at": seen_at, "never_started": never_started}
     if observed != dict(prev):
         updates["observed"] = observed
     return updates, events

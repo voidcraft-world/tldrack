@@ -22,6 +22,13 @@ KEEP, or the option equal to the assumption, holds it; anything else contradicts
 (reopening the linked steps) runs INSIDE the answer's transaction, through the listeners a source
 registers (lead/runs.py), which is why the inbox and the runs share one file (rack_db.py).
 
+── WITHDRAWN ─────────────────────────────────────────────────────────────────
+The asker may take back an OPEN question it no longer needs (`withdraw`): the block it described is
+gone, so nothing is left for the operator to decide. It is not an answer and no listener runs; the row
+keeps who withdrew it and why, the inbox shows that for a day (`withdrawn_rows`), and the steps it
+parked are free the moment it stops being open. Before this a moot blocking question kept its step
+parked until the operator dismissed it (2026-11-27).
+
 ── DEFER ─────────────────────────────────────────────────────────────────────
 `defer_until` hides a row from the open list until that time. `due()` returns each row whose time
 has passed exactly once (`resurfaced_at`), so the caller can push one pointer for it.
@@ -49,6 +56,8 @@ MAX_OPTION = 60
 MAX_OPTIONS = 6
 MAX_LINKED_STEPS = 64
 MAX_DEFER_SECONDS = 30 * 24 * 3600
+#: How long a withdrawn row stays on the inbox's `withdrawn` list (§ WITHDRAWN).
+WITHDRAWN_SHOWN_SECONDS = 24 * 3600
 SOURCE_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
 STEP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
@@ -217,14 +226,50 @@ class Inbox:
             raise InboxError("options must be distinct, non-empty labels")
         return labels
 
-    def withdraw(self, key: str, *, session: str | None = None) -> bool:
-        """The asker takes back an open question it no longer needs. Answered rows stay."""
+    def withdraw(self, key: str, *, session: str | None = None, reason: object = None, by: str | None = None) -> bool:
+        """The asker takes back an open question it no longer needs (§ WITHDRAWN). Answered rows stay.
+        `reason` and `by` (who withdrew it) are kept on the row, in the answer's columns."""
         with self.db.write() as conn:
             row = conn.execute("SELECT * FROM decisions WHERE key = ?", (key,)).fetchone()
             if row is None or row["state"] != "open" or (session is not None and row["session"] != session):
                 return False
-            conn.execute("UPDATE decisions SET state = 'withdrawn' WHERE key = ?", (key,))
+            conn.execute(
+                "UPDATE decisions SET state = 'withdrawn', answer = ?, answer_kind = NULL, answered_at = ?, "
+                "answered_via = ? WHERE key = ?",
+                (flat(reason, MAX_REASON) or None, self._clock(), by, key),
+            )
         return True
+
+    def withdrawn_rows(self, run_id: str | None = None, *, within: float = WITHDRAWN_SHOWN_SECONDS) -> list[dict]:
+        """Rows withdrawn in the last `within` seconds, newest first: `{key, run_id, session, title, steps,
+        blocking, reason, by, at}`."""
+        since = self._clock() - within
+        sql = "SELECT * FROM decisions WHERE state = 'withdrawn' AND answered_at >= ?"
+        args: tuple = (since,)
+        if run_id is not None:
+            sql += " AND run_id = ?"
+            args = (since, run_id)
+        with self.db.read() as conn:
+            return [
+                {
+                    "key": r["key"],
+                    "run_id": r["run_id"],
+                    "session": r["session"],
+                    "title": r["title"],
+                    "steps": _steps_of(conn, r["key"]),
+                    "blocking": bool(r["blocking"]),
+                    "reason": r["answer"],
+                    "by": r["answered_via"],
+                    "at": r["answered_at"],
+                }
+                for r in conn.execute(sql + " ORDER BY answered_at DESC", args)
+            ]
+
+    def source_of(self, key: str) -> dict | None:
+        """`{source, run_id, state, steps}` of one row: what an asker's own verb checks before it acts."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT source, run_id, state FROM decisions WHERE key = ?", (key,)).fetchone()
+            return {**dict(row), "steps": _steps_of(conn, key)} if row is not None else None
 
     # ── the operator: answer, defer, dismiss (secret-gated at the route) ───────
 
@@ -341,7 +386,8 @@ class Inbox:
         return rows if include_deferred else [r for r in rows if not r["deferred"]]
 
     def resolved_rows(self, run_id: str) -> list[dict]:
-        """Every answered or dismissed row of a run, oldest first, with what was said."""
+        """Every answered, dismissed or withdrawn row of a run, oldest first, with what was said (for a
+        withdrawn row, `answer` is the asker's reason)."""
         with self.db.read() as conn:
             return [
                 {
@@ -355,7 +401,8 @@ class Inbox:
                     "steps": _steps_of(conn, r["key"]),
                 }
                 for r in conn.execute(
-                    "SELECT * FROM decisions WHERE run_id = ? AND state IN ('answered', 'dismissed') ORDER BY answered_at",
+                    "SELECT * FROM decisions WHERE run_id = ? AND state IN ('answered', 'dismissed', 'withdrawn') "
+                    "ORDER BY answered_at",
                     (run_id,),
                 )
             ]

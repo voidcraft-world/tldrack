@@ -1,8 +1,8 @@
 """Typing one line into an agent's pane, only when that is safe — the bridge's own typist.
 
-Who uses it: the LEAD's wake (lead/watcher.py), `lead tell` from a lead to its worker, and the brief a
-Codex worker gets (the worktree plugin types first prompts for Claude only). Nothing else should
-grow a fourth copy of this.
+Who uses it: the LEAD's wake (lead/watcher.py), `lead tell` from a lead to its worker, and the brief
+every LEAD worker gets, Claude or Codex (lead/service.py `verb_spawn` owns why the worktree plugin types
+none of them). Nothing else should grow a fourth copy of this.
 
 ── WHEN IT IS SAFE ───────────────────────────────────────────────────────────
 The canvas reply's rule (plugins/agent-canvas/agent_canvas/delivery.py), widened to Codex:
@@ -11,6 +11,16 @@ screen, and nothing is drafted in it. Typing into a draft would send the operato
 line; typing into a shell would run the text. Claude's box is the ruled `❯` frame; Codex's empty
 composer shows its placeholder (`COMPOSER`), which disappears the moment anyone types, so the
 placeholder being there IS the no-draft check. A trust prompt on screen always holds.
+
+── A SUGGESTION IS NOT A DRAFT ───────────────────────────────────────────────
+Claude Code fills an idle input with a prompt suggestion: `❯ Try "refactor registry.ts"` on a new
+conversation, and after a turn its guess at the next prompt (`❯ run tldrack lead ready again`).
+Nobody typed it, and it goes the moment a key is pressed, but as plain text it reads exactly like a
+draft: a `lead tell` waited 115 minutes behind one on 2026-11-27, and its lead typed round the
+typist with raw `send-keys`. What tells the two apart is how they are drawn: the suggestion is DIM
+(SGR 2), typed text is not. So the pane is captured with its escape sequences (`capture-pane -e`),
+every check but one reads it stripped (`plain`), and the draft reader drops what is drawn dim
+(`undimmed`). The rules of the box are a grey colour, not dim, so the frame survives both.
 
 ONE exception to `free`: a BRIEF (`FIRST_BRIEF_KIND`, the first line into a worker the bridge itself
 just spawned) may also go on `unknown`. A fresh Codex reports no hook before its first turn, and
@@ -31,6 +41,14 @@ older than `MAX_AGE_SECONDS` are dropped too. Lines go in order per session: a h
 ones behind it, so a tell never overtakes the brief it builds on. Why a line is held is kept in
 memory (`pending()`'s `hold`), so `lead status` can name a stuck one.
 
+A TELL goes stale much sooner (`STALE_SECONDS`): an answer held for an hour lands on a worker that
+has moved on, after instructions that replaced it, and the worker cannot tell which holds
+(2026-11-27, 76 minutes late). A stale tell is dropped, never typed, and handed to its owner
+(`take_dropped`), which tells the lead so it can say it again if it still holds. A line already in
+the input (`UNSUBMITTED`) is never dropped for age: the worker can see it. A brief keeps the long
+limit: it is the worker's whole task, and nothing replaces it. The owner can also drop one waiting
+line itself (`drop`).
+
 ── SUBMITTED, OR IT SAYS SO ──────────────────────────────────────────────────
 A line counts as delivered only once the pane shows it left the input (`submit`; the confirm is
 ported from create.py `send_prompt`). A line left sitting in the input is never typed again (that
@@ -46,6 +64,7 @@ open-work loop open, and ledger/relay.py files it as machine-typed, not as a hum
 
 from __future__ import annotations
 
+import re
 import subprocess
 import threading
 import time
@@ -56,6 +75,9 @@ from tldrack.rack_db import RackDb
 RACK_TAGS = ("<rack-wake", "<lead-message")
 LINE_MAX = 2000
 MAX_AGE_SECONDS = 24 * 3600
+#: The age at which a waiting line of a kind is dropped as stale instead (§ QUEUED).
+STALE_SECONDS = {"tell": 20 * 60}
+STALE = "stale"
 COMPOSER = "Ask Codex to do anything"
 TRUST_MARKERS = ("Do you trust", "trust the files", "Trust this")
 #: What a running turn draws, lowercased: Claude's spinner `(… esc to interrupt)` and Codex's status
@@ -83,8 +105,55 @@ def one_line(text: str) -> str:
     return flat if len(flat) <= LINE_MAX else flat[: LINE_MAX - 1] + "…"
 
 
+#: One escape sequence of a `capture-pane -e` capture: an SGR (its parameters are group 1), any other
+#: CSI, an OSC, or a two-byte escape.
+_ESCAPE = re.compile(r"\x1b(?:\[([0-9;:]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+#: SGR codes that take arguments: a `2` after one is a colour mode, not dim.
+_SGR_COLOUR = ("38", "48", "58")
+
+
 # jscpd:ignore-start
 # A declared cross-package port: owned by plugins/README.md — see the note there.
+def plain(pane_text: str) -> str:
+    """A capture with its escape sequences removed: what `capture-pane -p` alone prints."""
+    return _ESCAPE.sub("", pane_text)
+
+
+def _dim_after(params: str, dim: bool) -> bool:
+    codes = params.split(";")
+    index = 0
+    while index < len(codes):
+        code = codes[index]
+        if code.split(":")[0] in _SGR_COLOUR:
+            mode = codes[index + 1] if ":" not in code and index + 1 < len(codes) else ""
+            index += {"5": 3, "2": 5}.get(mode, 1)
+            continue
+        if code == "2":
+            dim = True
+        elif code in ("", "0", "22"):
+            dim = False
+        index += 1
+    return dim
+
+
+def undimmed(pane_text: str) -> str:
+    """`plain`, minus every character drawn dim (§ A SUGGESTION IS NOT A DRAFT). Line breaks are kept
+    whatever their style, so line N here is line N of `plain`. tmux carries a style across a line
+    break, so the dim state is tracked over the whole capture, never per line."""
+    out: list[str] = []
+    dim = False
+    at = 0
+    for match in _ESCAPE.finditer(pane_text):
+        chunk = pane_text[at : match.start()]
+        out.append("\n" * chunk.count("\n") if dim else chunk)
+        at = match.end()
+        if match.group(1) is not None:
+            dim = _dim_after(match.group(1), dim)
+    chunk = pane_text[at:]
+    out.append("\n" * chunk.count("\n") if dim else chunk)
+    return "".join(out)
+
+
 def claude_ready(pane_text: str) -> bool:
     """Has Claude drawn its input box? Copied from plugins/worktree/worktree/create.py
     `looks_ready` — see the note there (plugins cannot import the core, nor the core a plugin)."""
@@ -106,20 +175,26 @@ def _is_rule(line: str) -> bool:
 
 
 def claude_draft(pane_text: str) -> str:
-    """The text in Claude's input box (the last caret line under a rule, down to the next rule).
+    """The text TYPED in Claude's input box (the last caret line under a rule, down to the next rule):
+    a dim suggestion is not in it (§ A SUGGESTION IS NOT A DRAFT). Takes a capture with or without its
+    escape sequences; without them nothing is known to be dim.
     Copied from plugins/agent-canvas/agent_canvas/delivery.py `input_box_draft` — the same port."""
-    lines = pane_text.splitlines()
+    lines = plain(pane_text).splitlines()
+    typed = undimmed(pane_text).splitlines()
+    if len(typed) != len(lines):
+        typed = lines
     start = None
     for index in range(1, len(lines)):
         if _is_rule(lines[index - 1]) and lines[index].lstrip().startswith(("❯", ">")):
             start = index
     if start is None:
         return ""
-    body = [lines[start].lstrip()[1:]]
-    for line in lines[start + 1 :]:
-        if _is_rule(line):
+    first = typed[start].lstrip()
+    body = [first[1:] if first.startswith(("❯", ">")) else first]
+    for index in range(start + 1, len(lines)):
+        if _is_rule(lines[index]):
             break
-        body.append(line)
+        body.append(typed[index])
     return " ".join(" ".join(body).replace(" ", " ").split())
 
 
@@ -134,25 +209,28 @@ def decide_typing(cli: str | None, state: object, pane_text: object, *, first_br
         return f"the agent is {state or 'unknown'}"
     if not isinstance(pane_text, str) or not pane_text.strip():
         return "the pane could not be read"
-    if any(marker in pane_text for marker in TRUST_MARKERS):
+    text = plain(pane_text)
+    if any(marker in text for marker in TRUST_MARKERS):
         return "a trust prompt is on screen"
-    if unknown and WORKING_MARKER in pane_text.lower():
+    if unknown and WORKING_MARKER in text.lower():
         return "a turn is running in the pane"
     if cli == "claude":
-        if not claude_ready(pane_text):
+        if not claude_ready(text):
             return "no Claude input box in the pane"
         if claude_draft(pane_text):
             return "a draft is in the input box"
         return None
     if cli == "codex":
-        return None if COMPOSER in pane_text else "no empty Codex composer in the pane"
+        return None if COMPOSER in text else "no empty Codex composer in the pane"
     return "not an agent pane"
 
 
 def capture_pane(session: str) -> str | None:
+    """The pane's visible rows WITH their escape sequences (`-e`): the draft reader needs the styles
+    (§ A SUGGESTION IS NOT A DRAFT), and every other reader strips them (`plain`)."""
     try:
         done = subprocess.run(
-            ["tmux", "capture-pane", "-p", "-t", f"={session}:"],
+            ["tmux", "capture-pane", "-p", "-e", "-t", f"={session}:"],
             capture_output=True,
             text=True,
             timeout=TMUX_TIMEOUT,
@@ -181,21 +259,22 @@ def submitted(cli: str | None, pane_text: object) -> bool:
     Codex's placeholder (`COMPOSER`) on screen, or Claude's box drawn with no draft in it."""
     if not isinstance(pane_text, str) or not pane_text.strip():
         return False
-    if WORKING_MARKER in pane_text.lower():
+    text = plain(pane_text)
+    if WORKING_MARKER in text.lower():
         return True
     if cli == "codex":
-        return COMPOSER in pane_text
-    return claude_ready(pane_text) and not claude_draft(pane_text)
+        return COMPOSER in text
+    return claude_ready(text) and not claude_draft(pane_text)
 
 
 def still_drafted(cli: str | None, text: str, pane_text: object) -> bool:
     """Is OUR line still sitting in the input, unsent? Only then is one more Enter safe: on any other
     screen (an approval prompt, a menu) an Enter would answer it."""
-    if not isinstance(pane_text, str) or any(marker in pane_text for marker in TRUST_MARKERS):
+    if not isinstance(pane_text, str) or any(marker in plain(pane_text) for marker in TRUST_MARKERS):
         return False
     head = one_line(text)[:SUBMIT_HEAD_CHARS]
     if cli == "codex":
-        line = _codex_input_head(pane_text)
+        line = _codex_input_head(plain(pane_text))
         return line.startswith("[Pasted Content") or (bool(head) and line.startswith(head))
     draft = claude_draft(pane_text)
     return draft.startswith("[Pasted text") or (bool(draft) and draft.startswith(head))
@@ -278,6 +357,7 @@ class PaneTypist:
         self._resubmit = resubmit or (lambda session, cli, text: submit(session, cli, text, capture=self._capture))
         self._holds: dict[int, str] = {}  # queued id → why the last flush held it (in memory)
         self._unsubmitted: set[int] = set()  # typed into the input, never seen to leave it: never retyped
+        self._dropped: list[dict] = []  # stale lines the owner has not taken yet (`take_dropped`)
         self._holds_lock = threading.Lock()
 
     def try_now(self, session: str, cli: str | None, state: object, text: str, *, first_brief: bool = False) -> str | None:
@@ -332,6 +412,31 @@ class PaneTypist:
         with self.db.write() as conn:
             return int(conn.execute(sql, args).rowcount)
 
+    def drop(self, item_id: int, reason: str, *, sessions: set[str] | None = None) -> dict | None:
+        """Drop ONE waiting line by its id, when it is for one of `sessions` (None: any). The line, or
+        None when no such line waits. A line already in the input is left: dropping it here would
+        leave its text sitting in the worker's box with nobody pressing Enter or clearing it."""
+        with self._holds_lock:
+            if item_id in self._unsubmitted:
+                return None
+        with self.db.write() as conn:
+            row = conn.execute(
+                "SELECT * FROM typed_queue WHERE id = ? AND delivered_at IS NULL AND dropped IS NULL", (item_id,)
+            ).fetchone()
+            if row is None or (sessions is not None and row["session"] not in sessions):
+                return None
+            conn.execute("UPDATE typed_queue SET dropped = ? WHERE id = ?", (reason, item_id))
+        with self._holds_lock:
+            self._holds.pop(item_id, None)
+        return dict(row)
+
+    def take_dropped(self) -> list[dict]:
+        """The lines `flush` dropped as stale since the last call, each with the `hold` that kept it
+        waiting. Handed over once: the owner tells whoever queued them."""
+        with self._holds_lock:
+            taken, self._dropped = self._dropped, []
+        return taken
+
     def pending(self, session: str | None = None) -> list[dict]:
         """Waiting lines, oldest first; each carries `hold`, why the last flush held it (None: not tried
         since this bridge started)."""
@@ -370,12 +475,21 @@ class PaneTypist:
                 continue
             row = rows.get(session)
             drop = None
-            if now - item["queued_at"] > MAX_AGE_SECONDS:
+            age = now - item["queued_at"]
+            with self._holds_lock:
+                in_input = item["id"] in self._unsubmitted
+                last_hold = self._holds.get(item["id"])
+            if age > MAX_AGE_SECONDS:
                 drop = "expired"
+            elif age > STALE_SECONDS.get(item["kind"], MAX_AGE_SECONDS) and not in_input:
+                drop = STALE
             elif row is not None and item["lineage"] and ((row.get("lineage") or {}).get("id") != item["lineage"]):
                 drop = "name reused"
             if drop is not None:
                 self._settle(item["id"], "dropped", drop)
+                if drop == STALE:
+                    with self._holds_lock:
+                        self._dropped.append({**item, "hold": last_hold, "age": age})
                 continue
             done_sessions.add(session)
             if not item["lineage"]:

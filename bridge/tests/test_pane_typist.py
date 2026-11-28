@@ -7,15 +7,19 @@ from tldrack.ledger.claude_fold import origin_of
 from tldrack.pane_typist import (
     COMPOSER,
     KEYS_REFUSED,
+    STALE,
+    STALE_SECONDS,
     SUBMIT_TRIES,
     UNSUBMITTED,
     PaneTypist,
     claude_draft,
     decide_typing,
     one_line,
+    plain,
     still_drafted,
     submitted,
     type_line,
+    undimmed,
 )
 from tldrack.rack_db import RackDb
 
@@ -332,3 +336,113 @@ def test_refused_keys_leave_the_line_to_be_typed_again(tmp_path):
     assert typist.pending()[0]["hold"] == KEYS_REFUSED
     typist.flush(_codex_rows(state="free"), lambda row: "codex")
     assert sends == [LINE, LINE] and typist.pending() == []
+
+
+# ── a suggestion is not a draft ───────────────────────────────────────────────
+# `tmux capture-pane -p -e` of Claude Code's input box, as tmux wrote it on 2026-11-28 (the rules cut to
+# 16 columns). The suggestions are from idle worker panes; the draft was typed into a throwaway session.
+
+RULE = "\x1b[38;5;244m────────────────"
+STATUS = "\x1b[39m  \x1b[38;5;246m83% left · wk 28%\x1b[39m"
+
+
+def box(caret_line: str) -> str:
+    return "\n".join((RULE, caret_line, RULE, STATUS)) + "\n"
+
+
+EMPTY = box("\x1b[39m❯\xa0")
+SUGGESTED = box("\x1b[39m❯\xa0\x1b[2mrun tldrack lead ready now\x1b[0m")
+TRY = box('\x1b[39m❯\xa0\x1b[2mTry "refactor registry.ts"\x1b[0m')
+DRAFTED = box("\x1b[39m❯\xa0refactor the registry")
+
+
+def test_a_dim_suggestion_is_not_a_draft_and_typed_text_is():
+    assert plain(SUGGESTED).splitlines()[1] == "❯\xa0run tldrack lead ready now", "as plain text it reads like a draft"
+    for pane in (EMPTY, SUGGESTED, TRY):
+        assert claude_draft(pane) == ""
+        assert decide_typing("claude", "free", pane) is None
+        assert submitted("claude", pane)
+    assert claude_draft(DRAFTED) == "refactor the registry"
+    assert decide_typing("claude", "free", DRAFTED) == "a draft is in the input box"
+    assert not submitted("claude", DRAFTED) and still_drafted("claude", "refactor the registry", DRAFTED)
+    assert not still_drafted("claude", "run tldrack lead ready now", SUGGESTED), "no Enter into a suggestion"
+
+
+def test_a_draft_typed_over_a_suggestion_keeps_only_what_was_typed():
+    pane = box("\x1b[39m❯\xa0fix the\x1b[2m nav bar and ship it\x1b[0m")
+    assert claude_draft(pane) == "fix the"
+
+
+def test_dim_is_tracked_across_lines_and_never_mistaken_for_a_colour():
+    # tmux carries a style over a line break: a suggestion that wraps stays dim on its second row.
+    wrapped = "\n".join((RULE, "\x1b[39m❯\xa0\x1b[2mrun the affected", "tests again\x1b[0m", RULE)) + "\n"
+    assert claude_draft(wrapped) == ""
+    assert undimmed(wrapped).count("\n") == plain(wrapped).count("\n")
+    # `38;5;2` and `38;2;…` are colours whose arguments hold a 2; `22` and `0` end dim.
+    assert undimmed("\x1b[38;5;2mgreen\x1b[38;2;2;2;2mrgb\x1b[48;5;2mbg") == "greenrgbbg"
+    assert undimmed("\x1b[1;2mdim\x1b[22mback\x1b[2mdim\x1b[mreset") == "backreset"
+    assert plain("\x1b]0;title\x07a\x1b[2Kb\x1b[2mc") == "abc"
+
+
+def test_the_empty_codex_composer_is_read_through_its_styles():
+    pane = "\x1b[1m›\x1b[0m\x1b[48;2;69;69;69m \x1b[2mAsk Codex to do anything\x1b[0m\n"
+    assert decide_typing("codex", "free", pane) is None and submitted("codex", pane)
+
+
+# ── a held tell goes stale ────────────────────────────────────────────────────
+
+
+def test_a_stale_tell_is_dropped_and_handed_to_its_owner_but_a_brief_waits(tmp_path):
+    now = [1000.0]
+    sent = []
+    typist = PaneTypist(
+        RackDb(tmp_path / "rack.sqlite"),
+        capture=lambda s: DRAFTED,
+        send=lambda s, cli, text: sent.append(text),
+        clock=lambda: now[0],
+    )
+    brief_id = typist.queue("wt-a", "L1", "brief", "<lead-message/> the brief")
+    tell_id = typist.queue("wt-b", "L2", "tell", "<lead-message/> use 410")
+    rows = {
+        "wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}},
+        "wt-b": {"live": True, "state": "free", "lineage": {"id": "L2"}},
+    }
+    typist.flush(rows, lambda row: "claude")
+    assert typist.take_dropped() == []
+    now[0] += STALE_SECONDS["tell"] + 1
+    assert typist.flush(rows, lambda row: "claude") == [] and sent == []
+    (dropped,) = typist.take_dropped()
+    assert (dropped["id"], dropped["hold"]) == (tell_id, "a draft is in the input box") and dropped["age"] > STALE_SECONDS["tell"]
+    assert typist.take_dropped() == [], "handed over once"
+    assert [item["id"] for item in typist.pending()] == [brief_id], "a brief is the worker's whole task"
+    with typist.db.read() as conn:
+        assert conn.execute("SELECT dropped FROM typed_queue WHERE id = ?", (tell_id,)).fetchone()[0] == STALE
+
+
+def test_a_line_already_in_the_input_never_goes_stale(tmp_path):
+    now = [1000.0]
+    typist = PaneTypist(
+        RackDb(tmp_path / "rack.sqlite"),
+        capture=lambda s: EMPTY,
+        send=lambda s, cli, text: UNSUBMITTED,
+        clock=lambda: now[0],
+        resubmit=lambda s, cli, text: False,
+    )
+    tell_id = typist.queue("wt-b", "L2", "tell", "<lead-message/> use 410")
+    rows = {"wt-b": {"live": True, "state": "free", "lineage": {"id": "L2"}}}
+    typist.flush(rows, lambda row: "claude")
+    typist._capture = lambda s: box("\x1b[39m❯\xa0<lead-message/> use 410")
+    now[0] += STALE_SECONDS["tell"] + 1
+    typist.flush(rows, lambda row: "claude")
+    assert typist.take_dropped() == [] and [item["id"] for item in typist.pending()] == [tell_id]
+    assert typist.drop(tell_id, "dropped by the lead") is None, "its text is in the worker's box"
+
+
+def test_drop_takes_one_waiting_line_of_the_named_sessions(tmp_path):
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: None)
+    first = typist.queue("wt-a", "L1", "tell", "one")
+    second = typist.queue("wt-a", "L1", "tell", "two")
+    assert typist.drop(first, "dropped by the lead", sessions={"wt-other"}) is None
+    assert typist.drop(first, "dropped by the lead", sessions={"wt-a"})["text"] == "one"
+    assert typist.drop(first, "again") is None
+    assert [item["id"] for item in typist.pending()] == [second]

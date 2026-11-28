@@ -3721,10 +3721,13 @@ def build_status_handler(
                 self._send_json(200, lead_service.state_view())
 
         def _handle_inbox(self) -> None:
-            if self._unavailable(decision_inbox, "decision inbox"):
+            inbox = decision_inbox
+            if inbox is None:
+                self._unavailable(inbox, "decision inbox")
                 return
             run = (parse_qs(urlparse(self.path).query).get("run") or [None])[0]
-            self._send_json(200, {"decisions": decision_inbox.open_rows(run)})
+            # Additive `withdrawn`: what an asker took back in the last day, with its reason (inbox.py § WITHDRAWN).
+            self._send_json(200, {"decisions": inbox.open_rows(run), "withdrawn": inbox.withdrawn_rows(run)})
 
         def _handle_decision_secret(self) -> None:
             why = secret_refusal(self.headers, self._allows_origin)
