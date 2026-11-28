@@ -1061,6 +1061,31 @@ def dirty_sweep(
     return result
 
 
+def remote_base_tip(repo_root: Path | str, base: str, remote: str = "origin") -> str | None:
+    """The commit `refs/remotes/<remote>/<base>` names, read off git's own files: the loose ref, else
+    `packed-refs`. No fork, because the `/state` sweep asks on every pass and a fork there is paid by every
+    poll. None when there is no such ref, the file is not a full id (a symbolic ref), or `.git` is a
+    worktree's pointer file rather than the main checkout's directory: unknown, and the caller proves nothing
+    from it."""
+    name = f"refs/remotes/{remote}/{base}"
+    git_dir = Path(repo_root, ".git")
+    try:
+        loose = (git_dir / name).read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        loose = None
+    if loose is not None:
+        return loose if is_full_oid(loose) else None
+    try:
+        packed = (git_dir / "packed-refs").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in packed.splitlines():
+        oid, _, ref = line.partition(" ")
+        if ref == name and is_full_oid(oid):
+            return oid
+    return None
+
+
 def fetch_head_mtime(repo_root: Path | str) -> float | None:
     """When ANY fetch last landed — the CLI's included — from `.git/FETCH_HEAD`.
     None when there is no such file (never fetched, or `.git` is a worktree's

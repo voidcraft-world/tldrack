@@ -511,6 +511,7 @@ def fresh_worker_plugin(repo, tmp_path, monkeypatch):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
     pr = {"number": 7, "state": "merged", "base_ref": "main", "head_oid": shipped, "merged_at": stamp, "url": "https://x/7"}
     monkeypatch.setattr(plugin._pr_index, "snapshot", lambda: (time.time(), {"batch/lane-0": pr}))
+    monkeypatch.setattr(plugin._pr_index, "get", {"batch/lane-0": pr}.get)
     group = plugin._groups.create(
         new_group(
             {
@@ -634,3 +635,33 @@ def test_the_sweep_repairs_the_stamps_of_2026_11_27(repo, tmp_path, monkeypatch)
     worker = plugin._groups.get(group["id"])["workers"][0]
     assert not worker.get("landing") and worker["landing_repaired"]["how"] == "commits"
     plugin._groups.report(group["id"], {"branch": "lead/fresh", "stage": "research"})
+
+
+# ── The same branch, with no group: the rack's CLEAN reads the harbor's verdict alone ──────────────
+
+
+def harbor_verdict(plugin, branch):
+    """`/state`'s verdict for one branch, after the content tier has had its passes."""
+    verdict = None
+    for fetched_at in range(1, 5):
+        plugin._cache = None
+        taken, _rows, _trees, _probe, refs = plugin._git_snapshot()
+        verdict = plugin._state_landing(taken, refs, float(fetched_at))[branch]
+    return verdict
+
+
+def test_a_branch_cut_from_a_remote_base_the_local_base_is_behind_carries_no_work(repo, tmp_path, monkeypatch):
+    from worktree import landing as landing_mod
+
+    plugin, _group, path = fresh_worker_plugin(repo, tmp_path, monkeypatch)
+    verdict = harbor_verdict(plugin, "lead/fresh")
+    assert verdict["landing"] == {"how": "ancestor", "pr": None}, "it is on the base as origin has it, by no PR of its own"
+    assert not landing_mod.work_landed(verdict["landing"]), "CLEAN would kill an agent that has not started"
+    # The branch whose PR that merge carried is still proven by its PR.
+    shipped = harbor_verdict(plugin, "batch/lane-0")
+    assert shipped["landing"]["pr"] == 7 and landing_mod.work_landed(shipped["landing"])
+    # One commit of its own and it is no longer on the remote base: an open branch again.
+    git(path, "switch", "lead/fresh")
+    (path / "code").write_text("the agent's own change\n")
+    git(path, "commit", "-am", "own work")
+    assert harbor_verdict(plugin, "lead/fresh")["landed"] is False

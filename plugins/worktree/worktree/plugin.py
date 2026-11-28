@@ -1602,9 +1602,33 @@ class WorktreePlugin:
         rows are measured against a remote's base, and the content tier's
         caches are keyed by the LOCAL base."""
         self._join_landing(rows)
+        self._mark_cut_from_remote_base(rows)
         _fetched_at, prs = self._pr_index.snapshot()
         self._content.judge(rows, base=self._base, prs=prs)
         return rows
+
+    def _mark_cut_from_remote_base(self, rows: list[dict]) -> None:
+        """Mark every unproven row whose tip `origin/<base>` already holds: owned by landing.py — see the
+        note there. The remote tip is read off git's files (`branches.remote_base_tip`), then one ancestry
+        answer per tip, kept for good (`branches.AncestryCache`). No remote ref, or git that cannot answer,
+        marks nothing: the content rungs decide."""
+        open_rows = [
+            row
+            for row in rows
+            if row.get("landed") is not True
+            and not row.get("is_base")
+            and isinstance(row.get("ahead"), int)
+            and row["ahead"] > 0
+            and branches_mod.is_full_oid(row.get("oid"))
+        ]
+        if not open_rows:
+            return
+        remote_tip = branches_mod.remote_base_tip(self._repo_root, self._base)
+        if remote_tip is None:
+            return
+        for row in open_rows:
+            if self._ancestry.contains(remote_tip, row["oid"]) is True:
+                row[landing_mod.CUT_FROM_REMOTE_BASE] = True
 
     def _judge(self, rows: list[dict]) -> list[dict]:
         """The LOCAL tier's whole verdict, in place: `landed` (`_prove_landed`),

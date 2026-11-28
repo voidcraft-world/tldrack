@@ -1592,3 +1592,28 @@ class TestContainedAndBase:
         assert b.landed(row, base="main") is True
         row["pr"]["base_ref"] = None  # an index from before the field
         assert b.landed(row, base="main") is False
+
+
+class TestRemoteBaseTip:
+    """`refs/remotes/origin/<base>` off git's own files, never a fork."""
+
+    OID = "a1" * 20
+
+    def test_a_loose_ref_wins_and_a_packed_one_is_found(self, tmp_path):
+        git_dir = tmp_path / ".git"
+        (git_dir / "refs/remotes/origin").mkdir(parents=True)
+        (git_dir / "packed-refs").write_text(f"# pack-refs with: peeled\n{'b2' * 20} refs/remotes/origin/main\n^{'c3' * 20}\n")
+        assert b.remote_base_tip(tmp_path, "main") == "b2" * 20
+        (git_dir / "refs/remotes/origin/main").write_text(self.OID + "\n")
+        assert b.remote_base_tip(tmp_path, "main") == self.OID
+        assert b.remote_base_tip(tmp_path, "release/1.x") is None
+
+    def test_anything_that_is_not_a_full_id_is_unknown(self, tmp_path):
+        git_dir = tmp_path / ".git"
+        (git_dir / "refs/remotes/origin").mkdir(parents=True)
+        (git_dir / "refs/remotes/origin/main").write_text("ref: refs/remotes/origin/trunk\n")
+        assert b.remote_base_tip(tmp_path, "main") is None
+        assert b.remote_base_tip(tmp_path / "no-such-checkout", "main") is None
+        (tmp_path / "linked").mkdir()
+        (tmp_path / "linked" / ".git").write_text("gitdir: /elsewhere\n")
+        assert b.remote_base_tip(tmp_path / "linked", "main") is None
