@@ -62,7 +62,6 @@ import {
     canvas_page_url,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
-    next_canvas_layout,
     parse_canvas_layout,
     parse_canvas_sizes,
     type CanvasLayout,
@@ -86,6 +85,11 @@ import { create_pane_settle } from './pane-settle.ts';
 // History reads on demand, independently of rack polling and notification ownership.
 const AgentHistoryPane = defineAsyncComponent(() => import('./AgentHistoryPane.vue'));
 const history_open = ref(false);
+const history_query = ref('');
+function open_history(query: string): void {
+    history_query.value = query.trim();
+    history_open.value = true;
+}
 
 /** The beat a host's main window listens for; its silence budget is a multiple of this. */
 const HEARTBEAT_MS = 3000;
@@ -242,10 +246,7 @@ const remote_local = computed<boolean>(() => !!remote && (same_origin || is_loop
 
 /** The dockbar draws only when it has something to say; an empty bordered strip
  *  under the list is chrome carrying zero bits. */
-const dockbar_visible = computed<boolean>(() => !narrow.value || !remote_local.value || stale.value || canvas_off_door.value);
-/** With the canvas OFF its own header (and the placement chip in it) is gone, so
- *  the dock bar carries the way back. Never on a narrow viewport. */
-const canvas_off_door = computed<boolean>(() => !narrow.value && canvas_layout.value === 'off');
+const dockbar_visible = computed<boolean>(() => !remote_local.value || stale.value || frozen.value);
 
 // ── render options ──────────────────────────────────────────────────────────
 //
@@ -532,8 +533,8 @@ function refit_canvas(): void {
     rack_rail.measure();
 }
 
-function cycle_canvas(): void {
-    canvas_layout.value = next_canvas_layout(canvas_layout.value);
+function set_canvas_layout(event: Event): void {
+    canvas_layout.value = parse_canvas_layout((event.target as HTMLSelectElement).value);
     persist_canvas();
     void nextTick(refit_canvas);
 }
@@ -823,6 +824,7 @@ onBeforeUnmount(() => {
                 <div class="rack-window__rail">
                     <AgentRackComponent
                         :transport="rack_transport"
+                        :open_history="open_history"
                         :metrics_visible="!history_open && (!narrow || mobile_pane === 'terminal')"
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
@@ -830,10 +832,19 @@ onBeforeUnmount(() => {
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @update:render_options="apply_render"
                     >
-                        <template #settings="{ open }"><slot name="settings" :open="open" :bridge_origin="remote?.bridge_origin" /></template>
+                        <template #settings="{ open }">
+                            <label v-if="!narrow" class="rack-window__placement">Canvas placement
+                                <select :value="canvas_layout" @change="set_canvas_layout">
+                                    <option value="column">Third column</option>
+                                    <option value="under">Under the session list</option>
+                                    <option value="off">Hidden</option>
+                                </select>
+                            </label>
+                            <slot name="settings" :open="open" :bridge_origin="remote?.bridge_origin" />
+                        </template>
                     </AgentRackComponent>
                 </div>
-                <!-- AGENT CANVAS, under the list — the default placement. -->
+                <!-- AGENT CANVAS, under the list. -->
                 <AgentCanvasPane
                     v-if="canvas_shown && canvas_layout === 'under'"
                     layout="under"
@@ -846,7 +857,6 @@ onBeforeUnmount(() => {
                     :style="{ flex: `0 0 ${canvas_under_px}px` }"
                     @select="rack_transport.send('select', $event)"
                     @office_action="on_office_action"
-                    @cycle="cycle_canvas"
                     @resize="on_canvas_resize"
                     @dragging="on_canvas_dragging"
                 />
@@ -854,17 +864,6 @@ onBeforeUnmount(() => {
                 <!-- Window chrome lives in the RAIL, never in a bar above the
                      terminal — see the note on `.rack-window__term`. -->
                 <footer v-if="dockbar_visible" class="rack-window__dockbar">
-                    <button v-if="!narrow" class="rack-window__dock" type="button"
-                        :aria-pressed="history_open" title="Search conversation history, including closed sessions"
-                        @click="history_open = !history_open">HISTORY</button>
-                    <button
-                        v-if="canvas_off_door"
-                        class="rack-window__link rack-window__switch"
-                        title="Show the agent canvas again (under the list · a column · off)"
-                        @click="cycle_canvas"
-                    >
-                        ▤ CANVAS
-                    </button>
                     <!-- STALE and DETACHED are different failures and must not
                          share a label: DETACHED means a main window stopped
                          servicing actions, STALE means the bridge stopped
@@ -969,11 +968,11 @@ onBeforeUnmount(() => {
                 :style="{ flex: `0 0 ${canvas_column_px}px` }"
                 @select="rack_transport.send('select', $event)"
                 @office_action="on_office_action"
-                @cycle="cycle_canvas"
                 @resize="on_canvas_resize"
                 @dragging="on_canvas_dragging"
             />
             <AgentHistoryPane v-if="history_open" class="rack-window__history"
+                :key="history_query" :initial_query="history_query"
                 :style="{ left: narrow ? '0' : rack_width }" :bridge_origin="canvas_bridge_origin"
                 @close="history_open = false" />
         </main>
@@ -1007,8 +1006,6 @@ onBeforeUnmount(() => {
                 >
                     TERM
                 </button>
-                <button class="mobilebar__pane" :class="{ 'mobilebar__pane--on': history_open }"
-                    type="button" @click="history_open = !history_open">HISTORY</button>
             </div>
             <!-- Only while the terminal is on screen: these type into it, and a
                  key that silently goes nowhere is worse than an absent one. -->
@@ -1079,7 +1076,7 @@ onBeforeUnmount(() => {
 }
 .rack-window__dock:hover { background: rgba(147, 255, 212, 0.16); }
 .rack-window__dock:active { transform: translateY(1px); }
-.rack-window__switch { margin-left: auto; }
+.rack-window__placement { display: flex; align-items: center; gap: 8px; }
 
 .rack-window__body {
     display: flex;
