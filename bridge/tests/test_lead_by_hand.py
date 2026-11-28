@@ -170,6 +170,19 @@ def test_a_held_tell_is_listed_can_be_dropped_and_goes_stale_with_a_wake(by_hand
     assert [item["id"] for item in ok(service.handle("status", {}, lead))["queued"]] == [second["id"]]
 
 
+def test_a_background_workers_tell_arrives_when_its_prompt_clears(by_hand):
+    service, fake, lead, _, worker = by_hand
+    next(row for row in fake.rows if row["session"] == worker)["state"] = "background"
+    fake.panes[worker] = DRAFT
+    told = ok(service.handle("tell", {"step": "S1", "text": "review the result"}, lead))
+    assert not told["delivered"]
+    fake.panes[worker] = CLAUDE_BOX + "1 background task"
+    service.tick()
+    service.tick()
+    assert len([text for name, text in fake.typed if name == worker and "review the result" in text]) == 1
+    assert service.typist.pending(worker) == []
+
+
 def test_a_tell_held_past_its_age_is_never_typed_late_and_its_lead_is_woken(by_hand):
     service, fake, lead, run_id, worker = by_hand
     clock = service._clock

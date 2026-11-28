@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 832 392" width="832" height="392" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 832 454" width="832" height="454" role="img" aria-labelledby="t d">
   <title id="t">The tldrack loop</title>
-  <desc id="d">Automatically named agent sessions report through hooks to the bridge. A local model reviews each finished turn. A turn marked done stays quiet. A turn that needs you reaches you. Your grades fine-tune the review model on your machine.</desc>
+  <desc id="d">A local or subscription model proposes session names. You mark each name correct or incorrect. Agent sessions report through hooks to the bridge. A local model reviews each finished turn. A turn marked done stays quiet. A turn that needs you reaches you. Your grades fine-tune the review model on your machine.</desc>
   <style>
     .bg { fill: #fbfaf7; stroke: #d9d6cc; }
     .box { fill: #ffffff; stroke: #1c1c1a; stroke-width: 1.5; }
@@ -38,12 +38,12 @@
     <marker id="aq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head-quiet" d="M0 0 10 5 0 10z"/></marker>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="831" height="391" rx="12"/>
+  <rect class="bg" x="0.5" y="0.5" width="831" height="453" rx="12"/>
 
   <!-- Row 1: agents, bridge, local review model -->
   <rect class="box" x="24" y="92" width="148" height="72" rx="8"/>
   <text class="name" x="98" y="123" text-anchor="middle">Your agents</text>
-  <text class="sub" x="98" y="146" text-anchor="middle">auto-named sessions</text>
+  <text class="sub" x="98" y="146" text-anchor="middle">rack sessions</text>
 
   <path class="wire" d="M172 128H246" marker-end="url(#a)"/>
   <text class="edge" x="209" y="118" text-anchor="middle">hooks</text>
@@ -86,8 +86,19 @@
   <path class="wire" d="M546 296V166" marker-end="url(#a)"/>
   <text class="edge" x="534" y="236" text-anchor="end">your next fine-tune</text>
 
+  <!-- Session naming and operator feedback -->
+  <path class="wire" d="M136 164V200Q136 210 146 210H278Q288 210 288 220V256" marker-end="url(#a)"/>
+  <rect class="box" x="216" y="258" width="144" height="82" rx="8"/>
+  <text class="name" x="288" y="283" text-anchor="middle">Auto-Name</text>
+  <text class="sub" x="288" y="305" text-anchor="middle"><tspan x="288">local or</tspan><tspan x="288" dy="18">subscription model</tspan></text>
+
+  <path class="wire" d="M216 299H187" marker-end="url(#a)"/>
+  <rect class="box" x="24" y="258" width="161" height="82" rx="8"/>
+  <text class="name" x="104" y="290" text-anchor="middle">Grade the name</text>
+  <text class="sub" x="104" y="315" text-anchor="middle">correct or incorrect</text>
+  <path class="wire" d="M69 258V166" marker-end="url(#a)"/>
+
   <!-- What the loop means -->
-  <text class="lead" x="24" y="262">Agents work. You answer the ⚠️.</text>
-  <text class="line" x="24" y="294">Your grades tune the review model.</text>
-  <text class="line" x="24" y="320">Review and fine-tuning stay on your machine.</text>
+  <text class="lead" x="24" y="399">Agents work. You answer the ⚠️.</text>
+  <text class="line" x="24" y="428">Your turn grades tune the review model on your machine.</text>
 </svg>

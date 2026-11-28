@@ -10,12 +10,12 @@ finished turns ✅ done or ⚠️ needs you.
 <table>
   <tr><th>TLDRack</th><th>TLDRack · annotated</th></tr>
   <tr>
-    <td align="center"><a href="docs/img/readme/rack-demo-edited.webp"><img src="docs/img/readme/rack-demo-edited.webp" width="410" alt="An edited TLDRack screenshot with illustrative sessions: a LEAD and three workers, independent sessions, working and merged worktrees, terminal tools, the 3D office, a canvas diagram, services and device resource meters."></a></td>
-    <td align="center"><a href="docs/img/readme/rack-annotated-edited.webp"><img src="docs/img/readme/rack-annotated-edited.webp" width="410" alt="Annotated TLDRack demo: launch agents, group a LEAD with its workers, run independent sessions, follow worktrees through merge, read the agent terminal, use the office, files and canvases, and monitor services and devices."></a></td>
+    <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected LEAD and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
+    <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
   </tr>
   <tr><th>THE LOOP</th><th>ROC · local model review</th></tr>
   <tr>
-    <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="The loop: agent hooks report to the bridge, a local model reviews finished turns, and operator grades tune it locally."></a></td>
+    <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="A local or subscription model suggests session names, which you grade as correct or incorrect. Agent hooks report finished turns to the bridge, and your turn grades tune the local review model."></a></td>
     <td align="center"><a href="docs/evals/figures/roc.light.png"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/roc.dark.png">
       <img src="docs/evals/figures/roc.light.png" width="410" alt="ROC curves on held-out turns, one per voter; the served fine-tune is bold. Most labels were model-written.">
@@ -23,7 +23,7 @@ finished turns ✅ done or ⚠️ needs you.
   </tr>
 </table>
 
-Edited screenshots show demo content and configured host controls; rack scripts are planned.
+The live screenshot includes configured host controls. The infographic also shows planned rack scripts.
 [Image workflow](.claude/skills/readme-images/SKILL.md) · [ROC methods and caveats](docs/VERIFIER.md).
 
 <details>
