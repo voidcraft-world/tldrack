@@ -114,6 +114,53 @@ def test_a_first_brief_may_go_on_unknown_only_into_an_idle_empty_input(cli, stat
     assert (decide_typing(cli, state, pane, first_brief=first_brief) is not None) is held
 
 
+@pytest.mark.parametrize(
+    "cli, pane, ready",
+    [
+        ("claude", BOX + "55% left · wk 51%\n⏵⏵ auto mode on · 1 background task", True),
+        ("claude", SPINNER_CLAUDE, False),
+        ("claude", BOX + "Approve this command?", False),
+        ("claude", BOX + "shell % ", False),
+        ("claude", BOX + drafted_box("operator draft").replace("\n❯", "\n\n❯"), False),
+        ("claude", drafted_box("half a sentence"), False),
+        ("claude", "Do you trust these files?\n" + BOX, False),
+        ("codex", IDLE_CODEX, True),
+        ("codex", WORKING_CODEX, False),
+        ("codex", IDLE_CODEX + "› unfinished", False),
+        ("codex", IDLE_CODEX + "Approve this command?", False),
+    ],
+)
+def test_background_tell_requires_a_current_idle_composer(cli, pane, ready):
+    assert (decide_typing(cli, "background", pane, tell=True) is None) is ready
+
+
+def test_background_state_alone_does_not_confirm_submission(tmp_path):
+    line = "<lead-message/> review the result"
+    pane = [BOX]
+    typed, enters = [], []
+
+    def send(session, cli, text):
+        typed.append(text)
+        return UNSUBMITTED
+
+    typist = PaneTypist(
+        RackDb(tmp_path / "rack.sqlite"),
+        capture=lambda _: pane[0],
+        send=send,
+        resubmit=lambda session, cli, text: enters.append(text) is None,
+    )
+    typist.queue("worker", "one", "tell", line)
+    rows = {"worker": {"live": True, "lineage": {"id": "one"}, "state": "background"}}
+    for screen in (BOX, drafted_box(line) + "Approve this command?", drafted_box("someone else's draft")):
+        pane[0] = screen
+        assert not typist.flush(rows, lambda _: "claude")
+    assert enters == []
+    pane[0] = drafted_box(line)
+    assert typist.flush(rows, lambda _: "claude")
+    assert typed == enters == [line]
+    assert not typist.pending()
+
+
 def test_a_running_turn_is_named_as_the_hold():
     assert decide_typing("codex", "unknown", WORKING_CODEX, first_brief=True) == "a turn is running in the pane"
     assert decide_typing("codex", "unknown", IDLE_CODEX) == "the agent is unknown", "a wake or tell still needs free"

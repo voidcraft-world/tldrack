@@ -10,7 +10,7 @@ reads the line and sends it themselves. It carries no rack marker, because it IS
 
 ── WHEN IT IS SAFE ───────────────────────────────────────────────────────────
 The canvas reply's rule (plugins/agent-canvas/agent_canvas/delivery.py), widened to Codex:
-the row is `free` (never busy, background, at a question, or unknown), the agent's input is on
+the row is normally `free` (the two exceptions below are specific to the message kind), the agent's input is on
 screen, and nothing is drafted in it. Typing into a draft would send the operator's half-written
 line; typing into a shell would run the text. Claude's box is the ruled `❯` frame; Codex's empty
 composer shows its placeholder (`COMPOSER`), which disappears the moment anyone types, so the
@@ -26,13 +26,18 @@ typist with raw `send-keys`. What tells the two apart is how they are drawn: the
 every check but one reads it stripped (`plain`), and the draft reader drops what is drawn dim
 (`undimmed`). The rules of the box are a grey colour, not dim, so the frame survives both.
 
-ONE exception to `free`: a BRIEF (`FIRST_BRIEF_KIND`, the first line into a worker the bridge itself
+A brief (`FIRST_BRIEF_KIND`, the first line into a worker the bridge itself
 just spawned) may also go on `unknown`. A fresh Codex reports no hook before its first turn, and
 its first turn IS the brief, so waiting for `free` was a deadlock (a lead run's second step, 2026-11-05: an
 idle `› Ask Codex to do anything` that never got its prompt). On `unknown` the pane has to prove
 what the hook would have: no turn running (`WORKING_MARKER`, which Claude's spinner and Codex's
-status line both draw) on top of every check above. A wake or a tell still needs `free`: those go
+status line both draw) on top of every check above. A wake or a tell still holds on `unknown`: those go
 to an agent that has already worked, whose `unknown` means the bridge does not know, not "new".
+
+A worker TELL may also go on `background`: the turn can be over while a child job continues.
+Require the current composer, including its footer, so an old prompt above a shell or dialog
+cannot admit a tell. If submission was uncertain, that same background state proves nothing
+about whether the message left the composer.
 
 ── QUEUED, AND IT SURVIVES A RESTART ─────────────────────────────────────────
 A line that cannot go now waits in rack.sqlite's `typed_queue`, unlike the canvas's in-memory one,
@@ -205,19 +210,48 @@ def claude_draft(pane_text: str) -> str:
 # jscpd:ignore-end
 
 
-def decide_typing(cli: str | None, state: object, pane_text: object, *, first_brief: bool = False) -> str | None:
+# A background worker can show an old composer above another interactive screen. Only recognized
+# status lines may follow the input; an unfamiliar footer leaves the tell queued.
+_BACKGROUND_FOOTER = re.compile(
+    r"(?:[0-9]+% left\b|[⏵▶]+ |\? for shortcuts|[0-9]+ (?:background |local )?(?:tasks?|shells?|agents?)\b|gpt-[\w.-]+ .* · )",
+    re.IGNORECASE,
+)
+
+
+def _background_composer(cli: str | None, text: str) -> bool:
+    lines = [line.strip() for line in text.splitlines()]
+    while lines and (not lines[-1] or _BACKGROUND_FOOTER.match(lines[-1])):
+        lines.pop()
+    if cli == "codex":
+        return bool(lines and lines[-1].startswith("›"))
+    if cli != "claude" or not lines or not _is_rule(lines[-1]):
+        return False
+    for i in range(len(lines) - 2, -1, -1):
+        if _is_rule(lines[i]):
+            return lines[i + 1].startswith("❯")
+    return False
+
+
+def decide_typing(
+    cli: str | None, state: object, pane_text: object, *, first_brief: bool = False, tell: bool = False
+) -> str | None:
     """None to type now, else why it waits. Pure, so every hold is tested. `first_brief` admits
     `unknown` for a worker's first line (§ WHEN IT IS SAFE)."""
     unknown = state in UNKNOWN_STATES
-    if state != "free" and not (first_brief and unknown):
+    background = tell and state == "background"
+    if state != "free" and not background and not (first_brief and unknown):
         return f"the agent is {state or 'unknown'}"
     if not isinstance(pane_text, str) or not pane_text.strip():
         return "the pane could not be read"
     text = plain(pane_text)
     if any(marker in text for marker in TRUST_MARKERS):
         return "a trust prompt is on screen"
-    if unknown and WORKING_MARKER in text.lower():
+    if (unknown or background) and WORKING_MARKER in text.lower():
         return "a turn is running in the pane"
+    if background and not _background_composer(cli, text):
+        return "no current worker composer in the pane"
+    if background and cli == "codex" and _codex_input_head(text) != COMPOSER:
+        return "no empty Codex composer in the pane"
     if cli == "claude":
         if not claude_ready(text):
             return "no Claude input box in the pane"
@@ -387,22 +421,31 @@ class PaneTypist:
         self._dropped: list[dict] = []  # stale lines the owner has not taken yet (`take_dropped`)
         self._holds_lock = threading.Lock()
 
-    def try_now(self, session: str, cli: str | None, state: object, text: str, *, first_brief: bool = False) -> str | None:
+    def try_now(
+        self, session: str, cli: str | None, state: object, text: str, *, first_brief: bool = False, tell: bool = False
+    ) -> str | None:
         """Type it now if safe. None on success, else why it waited (nothing is queued); `UNSUBMITTED`
         means the keys went in, so the caller must never type the line again."""
-        hold = decide_typing(cli, state, self._capture(session), first_brief=first_brief)
+        hold = decide_typing(cli, state, self._capture(session), first_brief=first_brief, tell=tell)
         if hold is not None:
             return hold
         return self._send(session, cli or "claude", one_line(text))
 
-    def _retry_submit(self, session: str, cli: str | None, state: object, text: str) -> str | None:
+    def _retry_submit(self, session: str, cli: str | None, state: object, text: str, *, tell: bool) -> str | None:
         """A line already typed and left in the input: never type it again. Done once a turn has run
         since (nobody can send past our line without sending it) or the input is clear (a late Enter,
         or the operator's); one more bounded submit while it still sits there."""
-        if state in TURN_STATES:
+        background = tell and state == "background"
+        if state in TURN_STATES and not background:
             return None
         pane = self._capture(session)
-        if submitted(cli, pane):
+        if background:
+            if decide_typing(cli, state, pane, tell=True) is None:
+                return None
+            screen = plain(pane or "")
+            if WORKING_MARKER in screen.lower() or not _background_composer(cli, screen):
+                return UNSUBMITTED
+        elif submitted(cli, pane):
             return None
         if still_drafted(cli, text, pane) and self._resubmit(session, cli, text):
             return None
@@ -528,10 +571,15 @@ class PaneTypist:
             with self._holds_lock:
                 typed_before = item["id"] in self._unsubmitted
             if typed_before:
-                hold = self._retry_submit(session, cli_of(row), row.get("state"), item["text"])
+                hold = self._retry_submit(session, cli_of(row), row.get("state"), item["text"], tell=item["kind"] == "tell")
             else:
                 hold = self.try_now(
-                    session, cli_of(row), row.get("state"), item["text"], first_brief=item["kind"] == FIRST_BRIEF_KIND
+                    session,
+                    cli_of(row),
+                    row.get("state"),
+                    item["text"],
+                    first_brief=item["kind"] == FIRST_BRIEF_KIND,
+                    tell=item["kind"] == "tell",
                 )
             if hold is not None:
                 if hold == UNSUBMITTED:
