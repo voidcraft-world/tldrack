@@ -19,6 +19,13 @@ updates:
       - /ui
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 is held in ui: vue-tsc drives the compiler through Volar, which declares
+      # `typescript <7` and cannot start on 7 (the entry point it loads is gone). schemas is on 7
+      # already, checked by plain tsc; ui's vue-tsc reads schemas' source too, so that source has to
+      # stay valid under 6 until this goes. Drop it when a vue-tsc release takes 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         patterns: ["*"]

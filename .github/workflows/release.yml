@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 0  # the tag's commit is checked against main's history below
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
       - name: A release is cut from main
         run: |
           git fetch --quiet origin main

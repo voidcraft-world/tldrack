@@ -1,6 +1,6 @@
 {
   "name": "@tldrack/schemas",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The zod contracts tldrack's bridge, plugins and pages agree on: every wire the rack reads, the Laya ledger, and the eval results file.",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   }
 }
