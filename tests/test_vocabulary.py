@@ -12,7 +12,7 @@ A hit is allowed only as a LEGACY ALIAS: a name a reader still takes for one rel
 naming step 6.8 on its line or within `LEGACY_WINDOW` lines above it. Removing an alias removes its hit with it.
 `docs/INSPIRATIONS.md` holds the list, so it is exempt; so is a file a build writes (`GENERATED`).
 
-    uvx --from pytest==9.1.1 pytest -q tests/test_vocabulary.py
+    uvx --from pytest==9.2.0 pytest -q tests/test_vocabulary.py
     python3 tests/test_vocabulary.py      # every hit, by file and line
 """
 

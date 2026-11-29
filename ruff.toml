@@ -1,8 +1,8 @@
 # One lint standard for every Python project in this repository. CI runs it (`lint` in
 # .github/workflows/ci.yml) with the version pinned there; run the same locally:
 #
-#     uvx ruff@0.17.5 check .
-#     uvx ruff@0.17.5 format .
+#     uvx ruff@0.17.6 check .
+#     uvx ruff@0.17.6 format .
 #
 # The formatter owns layout: 130 columns, double quotes. Nothing is wrapped by hand, and a
 # suppression comment goes on the line of the name it excuses, where the formatter keeps it.

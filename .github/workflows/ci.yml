@@ -33,7 +33,7 @@ jobs:
           TLDRACK_PURITY_WORDS_TEXT: ${{ secrets.TLDRACK_PURITY_WORDS }}
         run: python3 tests/test_purity.py
       - name: The purity test's own tests
-        run: uvx --from pytest==9.1.1 pytest -q tests
+        run: uvx --from pytest==9.2.0 pytest -q tests
 
   lint:
     runs-on: ubuntu-latest
@@ -42,15 +42,15 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
       - name: Ruff
         # The rules, and the ladder of the ones not on yet: owned by ruff.toml — see the note there.
-        run: uvx ruff@0.17.5 check .
+        run: uvx ruff@0.17.6 check .
       - name: Ruff format
-        run: uvx ruff@0.17.5 format --check .
+        run: uvx ruff@0.17.6 format --check .
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: 24
       - name: Oxlint
         # TypeScript, Vue and JavaScript: owned by .oxlintrc.json — see the note there.
-        run: npx -y oxlint@1.94.0 --deny-warnings .
+        run: npx -y oxlint@1.95.0 --deny-warnings .
 
   projects:
     runs-on: ubuntu-latest
