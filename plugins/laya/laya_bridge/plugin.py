@@ -21,9 +21,9 @@ it cannot check. Request bodies are re-checked by `wire.clean_request`, so only 
 `/review/rack` is the one route with NO HTTP door (`RACK_GRADE`): it writes an operator label from a decision id
 alone, so it is not mounted, and `handle_request` refuses it should a host ever route it. Its one way in is
 `rack_grade(body, headers)`, called in process by tldrack for the operator's press of the ⚠️'s own menu
-(`/open-work/dismiss`, `/open-work/confirm`). The bridge's own guards admit any loopback origin and any content
-type, which is right for clearing a mark and too weak for an operator label: a page served from another localhost
-port could post `{"session"}` as a simple request. So the bridge hands over the headers of the HTTP request that
+(`/open-work/dismiss`, `/open-work/confirm`). The bridge's own guards admit any content type and no caller policy,
+which is right for clearing a mark and too weak for an operator label: a page could post `{"session"}` as a simple
+request, with no preflight. So the bridge hands over the headers of the HTTP request that
 CAUSED the grade, and the press passes the same checks as `/review/answer` (the caller policy, a JSON body) before a
 row is written. `handle_post` carries no headers, so it answers the route `host_too_old` like every policy route.
 

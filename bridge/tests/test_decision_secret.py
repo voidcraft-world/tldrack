@@ -14,6 +14,7 @@ from tldrack.lead.service import LEAD_VERBS
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler, origin_allowed
 from tldrack.models import SessionModelStore
 from tldrack.rack_db import RackDb
+from dev_page import DEV_PAGES, DEV_SETTINGS
 
 SECRET = "s" * 43
 BROWSER = {"Origin": "http://localhost:5173", "Sec-Fetch-Site": "cross-site"}
@@ -30,6 +31,7 @@ def server(tmp_path):
         control=ShutdownControl("status-only"),
         rack_db=RackDb(tmp_path / "rack.sqlite"),
         decision_secret=DecisionSecret(SECRET),
+        settings=DEV_SETTINGS,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -105,7 +107,12 @@ def test_no_agent_door_answers():
 
 def test_refusal_helpers_are_pure():
     secret = DecisionSecret(SECRET)
-    assert secret_refusal(BROWSER, origin_allowed) is None
-    assert answer_refusal({**BROWSER, "x-vc-decision-secret": SECRET}, secret, origin_allowed) is None
-    assert answer_refusal({"Origin": "null", "X-VC-Decision-Secret": SECRET}, secret, origin_allowed) is not None
+
+    def served(origin):
+        return origin_allowed(origin, DEV_PAGES)
+
+    assert secret_refusal(BROWSER, served) is None
+    assert secret_refusal(BROWSER, origin_allowed) is not None, "a local page nobody listed gets no secret"
+    assert answer_refusal({**BROWSER, "x-vc-decision-secret": SECRET}, secret, served) is None
+    assert answer_refusal({"Origin": "null", "X-VC-Decision-Secret": SECRET}, secret, served) is not None
     assert DecisionSecret().value != DecisionSecret().value, "minted per launch"

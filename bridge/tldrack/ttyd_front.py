@@ -242,7 +242,7 @@ class TtydFront:
         self.port = port
         self.socket_path = socket_path
         self._allowed = allowed
-        # Loopback only unless the caller passes the operator's list (main.py does): framing.py owns why.
+        # The page's own origin only, unless the caller passes the served set (main.py does): framing.py owns why.
         self.frame_policy = frame_policy
         self._log = log or (lambda _line: None)
         self._slots = threading.BoundedSemaphore(max_connections)

@@ -103,7 +103,8 @@ def handler(tmp_path: Path, ledger: LedgerScheduler | None):
         icon_store=SessionIconStore(tmp_path / "icons.json"),
         model_store=SessionModelStore(tmp_path / "models.json"),
         default_session="tldrack",
-        bridge_info={"pid": 1, "started_at": 0},
+        # The status port: a read from the bridge's own page states that origin (own_page.py).
+        bridge_info={"pid": 1, "started_at": 0, "status_port": 7682},
         control=ShutdownControl("status-only"),
         ledger=ledger,
         activity_log=ActivityLog(tmp_path / "rack-activity.jsonl"),

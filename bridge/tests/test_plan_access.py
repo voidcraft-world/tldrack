@@ -30,6 +30,7 @@ from tldrack.pane_typist import KEYS_REFUSED, draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import PlanStore, plan_key
 from tldrack.profiles import ProfileRegistry
+from dev_page import DEV_SETTINGS
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/plan-vectors.json").read_text(encoding="utf-8")
@@ -176,6 +177,7 @@ def bridge(tmp_path, monkeypatch):
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
         plans=store,
+        settings=DEV_SETTINGS,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

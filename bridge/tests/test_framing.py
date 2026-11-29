@@ -1,18 +1,24 @@
 """framing.py: a bridge page may be framed only by a page that may call the bridge."""
 
-from tldrack import framing
-
-LOOPBACK = "'self' http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:*"
+from tldrack import framing, page_origins
 
 
-def test_loopback_only_by_default():
-    assert framing.frame_ancestors(()) == f"frame-ancestors {LOOPBACK}"
+def test_only_its_own_origin_by_default():
+    assert framing.frame_ancestors(()) == "frame-ancestors 'self'"
+
+
+def test_no_page_on_another_local_port_is_named():
+    policy = framing.frame_ancestors(page_origins.served_origins((7681, 7682), ()))
+    assert policy == (
+        "frame-ancestors 'self' http://127.0.0.1:7681 http://127.0.0.1:7682 http://localhost:7681 http://localhost:7682"
+    )
+    assert "*" not in policy, "no wildcard port: a page on another local port frames nothing"
 
 
 def test_the_operators_origins_are_added_sorted_and_once():
-    allowed = {"https://rack.example", "https://mac.tail.example:8443", "http://dev.example:5173"}
+    allowed = {"https://rack.example", "https://mac.tail.example:8443", "http://localhost:5173"}
     assert framing.frame_ancestors(allowed) == (
-        f"frame-ancestors {LOOPBACK} http://dev.example:5173 https://mac.tail.example:8443 https://rack.example"
+        "frame-ancestors 'self' http://localhost:5173 https://mac.tail.example:8443 https://rack.example"
     )
 
 

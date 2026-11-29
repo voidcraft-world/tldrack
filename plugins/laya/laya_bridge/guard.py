@@ -9,8 +9,9 @@ core's `CallerPolicy`: a loopback `Host`, no proxy header, and an Origin from ex
 - **The bridge's own page** (`context.status_port`): the rack UI and the REVIEW deck it serves.
 - **The dev server** on loopback, `DEV_PORTS`: that UI while it is being worked on.
 
-Every other loopback origin is refused. The host lets any loopback page through, because a read from one adds
-nothing an attacker on this machine lacks; an operator label is not a read, so this check is narrower on purpose.
+Every other loopback origin is refused. The tldrack host refuses those itself, ahead of every plugin
+(`bridge/tldrack/page_origins.py`), and admits a dev server only when the operator lists it; a host on the core's
+own rule lets any loopback page through, so this check does not lean on the host for an operator label.
 
 `is_native` decides who may tag a rack surface on `/decide`.
 """

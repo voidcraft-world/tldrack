@@ -49,6 +49,7 @@ import click
 
 from tldrack import antigravity_hooks
 from tldrack import own_page
+from tldrack import page_origins
 from tldrack.activity import KEEP_ACTIVITY, activity_update_for_event
 from tldrack.tasks import fold_task_event, task_progress
 from tldrack.agent_index import (
@@ -103,7 +104,7 @@ from tldrack import error_fix
 from tldrack.decisions import ANSWER_HOOK, DecisionLedger, ShadowJudge, capture_blocked, decisions_dir, doc_files
 from tldrack import paths
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
-from tldrack.settings import Settings, SettingsError, load_settings
+from tldrack.settings import Settings, SettingsError, load_settings, settings_path
 from tldrack.personas import (
     PERSONAS,
     PERSONAS_BY_ID,
@@ -232,7 +233,6 @@ from voidcraft_world_bridge.guards import (  # noqa: F401 — re-exported: tests
     is_loopback_origin,
     is_no_cors_browser_request,
 )
-from voidcraft_world_bridge.guards import origin_allowed as core_origin_allowed
 from voidcraft_world_bridge.builtins import builtin_plugins
 from voidcraft_world_bridge.plugins import close_plugins, load_plugins, plugin_routes
 from voidcraft_world_bridge.server import BridgeHandler, bridge_block
@@ -853,17 +853,10 @@ class StatusStore:
         return [_session_row(session, entry, now) for session, entry in entries]
 
 
-# The Host + Origin guards are owned by voidcraft_world_bridge/guards.py — see the notes there.
-def origin_allowed(origin: str | None, allowed: frozenset[str] = frozenset()) -> bool:
-    """The core's Origin guard with THIS host's default: loopback pages and native clients only.
-    The core's own default set names the site it was built for; a rack serves its own page from
-    loopback and names no site. An operator adds origins in settings.py `allowed_origins`, and
-    the handler passes that set (`StatusHandler.ALLOWED_ORIGINS`)."""
-    return core_origin_allowed(origin, allowed)
+# The Host guard is owned by voidcraft_world_bridge/guards.py — see the note there.
+# Which pages are answered: owned by tldrack/page_origins.py — see the note there.
+origin_allowed = page_origins.origin_served
 
-
-# The name `/shutdown`'s guard went by before every route shared one; tests still use it.
-shutdown_origin_allowed = origin_allowed
 
 # Which plugins mount, and from where: owned by tldrack/plugin_sources.py — see the note there.
 PLUGINS_ENV = plugin_sources.PLUGINS_ENV
@@ -977,7 +970,7 @@ def build_status_handler(
     # `updater` (update.py) is the checkout's self-update; absent, `/update` answers 503, so a
     # test-built handler never runs git or npm in the tree the tests run from.
     # `settings` (settings.py) is what the operator turned on; absent, every optional part is off and
-    # only loopback pages are served. `find_ui` finds the built rack page served at `/`
+    # only this bridge's own pages are answered. `find_ui` finds the built rack page served at `/`
     # (ui_static.py), asked per request so a build that lands after startup is served without a
     # restart; absent, there is no page.
     settings = settings if settings is not None else Settings()
@@ -2110,11 +2103,14 @@ def build_status_handler(
         phone = notifier
 
         server_version = "tldrack"
-        # Loopback only unless the operator names origins (settings.py `allowed_origins`): this
-        # bridge serves its own page (`_serve_ui`), so no hosted site is ever allowed by default.
-        ALLOWED_ORIGINS = settings.allowed_origins
+        # This bridge's own pages, and the origins the operator named (settings.py `allowed_origins`).
+        # Which pages are answered: owned by tldrack/page_origins.py — see the note there.
+        ALLOWED_ORIGINS = page_origins.served_origins(
+            (bridge_info.get("port"), bridge_info.get("status_port")), settings.allowed_origins
+        )
         # Sent on every response: a page here may be framed only by a page that may call it (framing.py).
         FRAME_POLICY = framing.frame_ancestors(ALLOWED_ORIGINS)
+        refused_pages = page_origins.RefusedPages()
 
         GET_ROUTES = {
             "/profile-availability": "_handle_get_profile_availability",
@@ -2212,6 +2208,16 @@ def build_status_handler(
 
         def snapshot_payload(self) -> dict:
             return snapshot_payload()
+
+        def _allows_origin(self, origin: str | None) -> bool:
+            """The core's one judge of an Origin (its 403, its CORS echo and its preflight all ask
+            it), held to this bridge's set: the core's own rule passes a page on any local port."""
+            if page_origins.origin_served(origin, self.ALLOWED_ORIGINS):
+                return True
+            local = page_origins.refused_local_page(origin, self.ALLOWED_ORIGINS)
+            if local is not None and self.refused_pages.first(local):
+                click.echo(page_origins.refusal_line(local, settings_path()), err=True)
+            return False
 
         def do_GET(self) -> None:
             # A read from this bridge's own page names no Origin: stated here, ahead of every guard
@@ -5190,10 +5196,12 @@ def main(
     ]
     for origin in framing.unframeable(settings.allowed_origins):
         click.echo(f"tldrack: allowed origin {origin} can call the bridge but never frame its pages (framing.py).", err=True)
+    # Which pages are answered: owned by tldrack/page_origins.py — see the note there.
+    served = page_origins.served_origins((port, status_port), settings.allowed_origins)
     index_path = None
     if not no_index_patch:
         # Patched index: live font size, the Shift+Enter newline and the pane controls.
-        index_path = get_patched_index_path(status_port, framing.framer_origins(settings.allowed_origins))
+        index_path = get_patched_index_path(status_port, framing.framer_origins(served))
         if index_path is not None:
             argv += ["-I", str(index_path)]
     if url_arg_mode:
@@ -5241,7 +5249,7 @@ def main(
         socket_path,
         terminal_host_allowed,
         log=click.echo,
-        frame_policy=framing.frame_ancestors(settings.allowed_origins),
+        frame_policy=framing.frame_ancestors(served),
     )
     try:
         front.start()

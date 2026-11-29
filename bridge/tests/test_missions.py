@@ -32,6 +32,7 @@ from tldrack.missions import (
 from tldrack.models import SessionModelStore
 from tldrack.personas import SessionPersonaStore
 from tldrack.snapshot import PaneSessionCache
+from dev_page import DEV_SETTINGS
 
 
 class Clock:
@@ -409,6 +410,7 @@ def server(tmp_path):
         personas=personas,
         missions=missions,
         pane_sessions=PaneSessionCache(read=lambda: {pane: session for session, pane in PANES.items()}),
+        settings=DEV_SETTINGS,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

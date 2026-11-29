@@ -14,7 +14,6 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 import tldrack.main as main
-from tldrack import framing
 from tldrack.icons import SessionIconStore
 from tldrack.models import SessionModelStore
 from tldrack.settings import Settings
@@ -91,9 +90,10 @@ def test_an_empty_home_is_a_whole_bridge(tmp_path):
         assert request(status_port, "GET", "/lead/state")[0] == 200
         assert request(status_port, "GET", "/decisions")[0] == 200
         assert json.loads(request(status_port, "GET", "/ledger/status")[2])["enabled"] is True
-        # Loopback only: the site the core serves by default is refused here.
+        # Its own page only: the site the core serves by default is refused here.
         assert request(status_port, "GET", "/snapshot", {"Origin": CORE_DEFAULT_ORIGIN})[0] == 403
         assert request(status_port, "GET", "/snapshot", {"Origin": f"http://127.0.0.1:{status_port}"})[0] == 200
+        assert request(status_port, "GET", "/snapshot", {"Origin": "http://127.0.0.1:5173"})[0] == 403
         data = home / ".local" / "share" / "tldrack"
         assert (data / "agent-rack" / "rack.sqlite").is_file() and (data / "agent-ledger").is_dir()
         made = {path.name for path in home.iterdir()}
@@ -173,7 +173,7 @@ def test_every_response_refuses_a_parent_that_may_not_call_the_bridge(serve, dis
     default = serve(find_ui=lambda: dist)
     for path in ("/", "/snapshot", "/nope.js"):
         headers = request(default, "GET", path)[1]
-        assert headers["Content-Security-Policy"] == framing.frame_ancestors(()), path
+        assert headers["Content-Security-Policy"] == "frame-ancestors 'self'", path
     configured = serve(find_ui=lambda: dist, settings=Settings(allowed_origins=frozenset({HOSTED})))
     assert request(configured, "GET", "/")[1]["Content-Security-Policy"].endswith(f" {HOSTED}")
 
@@ -182,7 +182,8 @@ def test_the_page_obeys_the_guards_like_every_route(serve, dist):
     port = serve(find_ui=lambda: dist)
     assert request(port, "GET", "/", {"Origin": "https://evil.example"})[0] == 403
     assert request(port, "GET", "/", {"Host": "evil.example"})[0] == 403
-    assert request(port, "GET", "/", {"Origin": f"http://localhost:{port}"})[0] == 200
+    assert request(port, "GET", "/", {"Origin": "http://localhost:5173"})[0] == 403, "a page on another local port"
+    assert request(port, "GET", "/")[0] == 200, "a navigation names no Origin"
 
 
 def test_a_bridge_with_no_build_says_how_to_get_one(serve):
@@ -201,13 +202,13 @@ def test_a_build_that_lands_after_startup_is_served_without_a_restart(serve, dis
     assert request(port, "GET", "/")[0] == 200
 
 
-def test_loopback_only_by_default_and_the_operator_adds_origins(serve):
+def test_no_page_but_its_own_by_default_and_the_operator_adds_origins(serve):
     default = serve()
-    for origin in (CORE_DEFAULT_ORIGIN, HOSTED):
+    # A hosted site, and a page on another local port (`tldrack/page_origins.py` owns why).
+    for origin in (CORE_DEFAULT_ORIGIN, HOSTED, "http://localhost:5173", "https://127.0.0.1:8443", "http://[::1]:5173"):
         status, headers, _ = request(default, "GET", "/snapshot", {"Origin": origin})
-        assert status == 403 and "Access-Control-Allow-Origin" not in headers
-        assert request(default, "OPTIONS", "/hook", {"Origin": origin})[0] == 403
-    assert request(default, "GET", "/snapshot", {"Origin": "http://localhost:5173"})[0] == 200
+        assert status == 403 and "Access-Control-Allow-Origin" not in headers, origin
+        assert request(default, "OPTIONS", "/hook", {"Origin": origin})[0] == 403, origin
     assert request(default, "GET", "/snapshot")[0] == 200, "a native client sends no Origin"
 
     configured = serve(settings=Settings(allowed_origins=frozenset({HOSTED})))
@@ -218,7 +219,7 @@ def test_loopback_only_by_default_and_the_operator_adds_origins(serve):
     )
 
 
-def test_the_module_level_guard_is_loopback_only_too():
-    assert main.origin_allowed(None) and main.origin_allowed("http://127.0.0.1:7682")
-    assert not main.origin_allowed(CORE_DEFAULT_ORIGIN)
+def test_the_module_level_guard_names_no_page_either():
+    assert main.origin_allowed(None)
+    assert not main.origin_allowed(CORE_DEFAULT_ORIGIN) and not main.origin_allowed("http://127.0.0.1:7682")
     assert main.origin_allowed(HOSTED, frozenset({HOSTED}))

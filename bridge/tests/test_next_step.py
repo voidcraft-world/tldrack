@@ -21,6 +21,7 @@ from tldrack import next_step as ns
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
+from dev_page import DEV_SETTINGS
 
 MESSAGE = "All three phases shipped. Tests pass (42/42) and PR #318 was merged into main. Nothing left on this branch."
 QUOTE = "PR #318 was merged into main"
@@ -733,6 +734,7 @@ def handler(tmp_path, monkeypatch):
         control=ShutdownControl("status-only"),
         next_step_paths=(tmp_path / "state.json", tmp_path / "log.jsonl"),
         next_step_chat=FakeChat(reply(action="select", reason="review it", evidence_quote="Nothing left on this branch.")),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     h.path = "/"
@@ -777,5 +779,6 @@ def test_a_test_built_handler_has_no_suggester_unless_asked(tmp_path):
         default_session="tldrack",
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
+        settings=DEV_SETTINGS,
     )
     assert cls.suggester is None

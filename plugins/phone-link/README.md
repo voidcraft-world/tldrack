@@ -248,7 +248,7 @@ makes. A substring would not do: every GUID starts with `adb-`.
 
 `GET http://127.0.0.1:7682/plugin/phone-link/state`. Its caller policy (`phone_link/guard.py`): a loopback `Host`,
 no proxy header, no browser request that hid its Origin. Which pages may read it is the bridge's own origin
-setting, checked before any plugin runs: loopback pages, plus the origins the operator configured. A host too old to
+setting, checked before any plugin runs: the bridge's own pages, plus the origins the operator configured. A host too old to
 pass request headers gets 403 `host_too_old`. The shape only gains keys, and it never contains the token.
 
 ```json

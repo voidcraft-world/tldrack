@@ -20,6 +20,7 @@ from tldrack.models import SessionModelStore
 from tldrack.update import GitState, Updater
 from test_freshness import monitor_for, tree, write  # noqa: F401
 from test_session_routes import Recorder, _with_body
+from dev_page import DEV_PAGE, DEV_SETTINGS
 
 GIT_ENV = {
     **os.environ,
@@ -542,6 +543,7 @@ def handler_for(tmp_path: Path, updater: Updater | None):
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
         updater=updater,
+        settings=DEV_SETTINGS,
     )
     handler = object.__new__(cls)
     handler.recorded = Recorder()
@@ -549,7 +551,7 @@ def handler_for(tmp_path: Path, updater: Updater | None):
         setattr(handler.recorded, "status", status),
         setattr(handler.recorded, "body", body),
     )
-    handler.headers = {"Origin": "http://127.0.0.1:7682"}
+    handler.headers = {"Origin": DEV_PAGE}
     handler.path = "/update"
     return handler
 

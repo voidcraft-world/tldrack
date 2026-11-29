@@ -13,6 +13,7 @@ from tldrack.models import SessionModelStore
 from tldrack.session_names import SessionNameStore
 from tldrack.session_topics import TopicResult
 from tldrack.topic_labels import TopicLabels, parse_rows, resolve_topic_labels_path, view
+from dev_page import DEV_SETTINGS
 
 
 class Clock:
@@ -140,6 +141,7 @@ def bridge(tmp_path, monkeypatch, labels):
         auto_names=names,
         topic_ask=topic_ask,
         topic_labels=labels,
+        settings=DEV_SETTINGS,
     )
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-2": {}, "taken-name": {}})
     h = object.__new__(cls)
@@ -241,6 +243,7 @@ def test_no_store_means_503(tmp_path):
         default_session="tldrack",
         bridge_info={"pid": 1234, "started_at": 0},
         control=ShutdownControl("status-only"),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     h.recorded = Recorder()

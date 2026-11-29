@@ -36,9 +36,9 @@ RCE `-O` exists to stop. SOFT_KEYS is closed, and deliberately contains no Enter
 and nothing printable — Up-then-Enter is "re-run the last command", so a table
 with both would be command execution.
 
-Who can post: only the frame that holds this page, and only from loopback or an
-origin the operator allowed (`trusted_parents`, filled in per bridge by
-`configured_script`). The page's response refuses any other parent already
+Who can post: only the frame that holds this page, and only from an origin this
+bridge answers (`trusted_parents`, filled in per bridge by `configured_script`:
+the rack page's own origins and the operator's). The page's response refuses any other parent already
 (`frame-ancestors`); this check also covers a hostile frame BESIDE the terminal on
 a page that frames it legitimately. Who may frame a bridge page: owned by
 tldrack/framing.py — see the note there.
@@ -140,14 +140,12 @@ INJECTED_SCRIPT = r"""
         if (typeof term.focus === 'function') term.focus();
     }
 
-    /* Only the frame that holds this page, on loopback or an origin the operator
-       allowed, may drive it (module docstring). The loopback test is the core
-       guard's is_loopback_origin, ported: a browser spells an origin one way only. */
-    var LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/;
+    /* Only the frame that holds this page, on an origin this bridge answers, may
+       drive it (module docstring). A plain string match: a browser spells an
+       origin one way only, and the list is in that spelling. */
     function from_trusted_parent(event) {
         if (window.parent === window || event.source !== window.parent) return false;
-        var origin = String(event.origin);
-        return LOOPBACK_ORIGIN.test(origin) || trusted_parents.indexOf(origin) !== -1;
+        return trusted_parents.indexOf(String(event.origin)) !== -1;
     }
 
     window.addEventListener('message', function (event) {
@@ -808,8 +806,8 @@ def patch_index_html(html: str, status_port: int = 7682, trusted_parents: tuple[
 
 
 def configured_script(status_port: int, trusted_parents: tuple[str, ...] = ()) -> str:
-    """INJECTED_SCRIPT for one bridge: its status port, and the origins besides loopback whose
-    frame may drive the page (`framing.framer_origins` of the operator's list)."""
+    """INJECTED_SCRIPT for one bridge: its status port, and the origins whose frame may drive the
+    page (`framing.framer_origins` of the served set: page_origins.py owns who is in it)."""
     if not isinstance(status_port, int) or not 1 <= status_port <= 65535:
         raise ValueError("invalid image bridge port")
     if any(

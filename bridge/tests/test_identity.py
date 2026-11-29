@@ -1,5 +1,5 @@
 from tldrack.identity import classify_launcher, format_uptime, parse_ps_line, walk_parent_chain
-from tldrack.main import is_loopback_origin, shutdown_origin_allowed
+from tldrack.main import is_loopback_origin
 
 
 def _chain(*comms, start_pid=100):
@@ -144,51 +144,6 @@ def test_format_uptime_boundaries():
     assert format_uptime(3700) == "1h 1m"
     assert format_uptime(90000) == "1d 1h"
     assert format_uptime(-5) == "0s"  # clock skew guard
-
-
-# --- shutdown_origin_allowed -------------------------------------------------
-
-
-def test_shutdown_origin_no_header_allowed():
-    assert shutdown_origin_allowed(None) is True  # curl / CLI / native apps
-
-
-def test_shutdown_origin_allowlist():
-    for origin in (
-        "http://localhost:5173",
-        "https://localhost:5173",
-        "http://127.0.0.1:5173",
-        "https://127.0.0.1:5173",
-    ):
-        assert shutdown_origin_allowed(origin) is True, origin
-    # A hosted page is served only when the operator's settings name its origin.
-    named = frozenset({"https://rack.example"})
-    assert shutdown_origin_allowed("https://rack.example") is False
-    assert shutdown_origin_allowed("https://rack.example", named) is True
-    assert shutdown_origin_allowed("https://www.rack.example", named) is False
-
-
-def test_shutdown_origin_any_loopback_port_and_scheme():
-    # The dev SPA roams: vite falls back to 5174+ when 5173 is taken, and
-    # mkcert flips the scheme — any loopback origin is admitted.
-    for origin in (
-        "http://localhost:5174",
-        "https://127.0.0.1:5999",
-        "http://[::1]:5173",
-        "http://localhost",
-    ):
-        assert shutdown_origin_allowed(origin) is True, origin
-
-
-def test_shutdown_origin_rejected():
-    for origin in (
-        "https://evil.example",
-        "null",  # sandboxed iframe / data: URL opaque origin
-        "",
-        "http://localhost.evil.com:5173",  # loopback-lookalike host
-        "ws://localhost:5173",  # non-http(s) scheme
-    ):
-        assert shutdown_origin_allowed(origin) is False, origin
 
 
 def test_is_loopback_origin_edge_cases():

@@ -163,30 +163,38 @@ def test_patch_has_the_operators_origins_and_nothing_that_could_leave_the_script
 KEY = {"type": "tldrack-terminal-key", "key": "ctrl_c"}
 
 
+RACK_PAGE = "http://localhost:7682"
+
+
 def test_soft_keys_come_only_from_the_frame_that_holds_the_page_on_a_trusted_origin():
     sent = [
-        ("http://localhost:7682", True),  # the rack page
-        ("http://127.0.0.1:5173", True),  # a dev page on loopback, any port
-        ("http://[::1]:7682", True),
+        (RACK_PAGE, True),  # the rack page
         ("https://rack.example", True),  # an origin the operator allowed
+        ("http://127.0.0.1:5173", True),  # a page on another local port: a preview, a docs server
+        ("http://[::1]:7682", True),  # the bridge binds 127.0.0.1: a page there is another process's
+        ("https://localhost:7682", True),  # another scheme is another origin
         ("https://evil.example", True),  # a hostile parent (its frame-ancestors refusal is the first lock)
-        ("http://localhost:7682", False),  # a frame BESIDE the terminal, even on loopback
+        (RACK_PAGE, False),  # a frame BESIDE the terminal, even on the rack's own origin
         ("http://localhost.evil.example", True),
         ("https://rack.example:8443", True),  # another port is another origin
         ("null", True),
     ]
     result = run_paste(
-        trusted_parents=["https://rack.example"],
+        trusted_parents=[RACK_PAGE, "https://rack.example"],
         messages=[{"origin": origin, "parent": parent, "data": KEY} for origin, parent in sent],
     )
-    assert result["typed"] == ["\x03"] * 4
+    assert result["typed"] == ["\x03"] * 2
 
 
 def test_a_page_nobody_frames_takes_no_posts_and_config_obeys_the_same_rule():
-    assert run_paste(top_level=True, messages=[{"origin": "http://localhost:7682", "parent": True, "data": KEY}])["typed"] == []
+    rack = {"trusted_parents": [RACK_PAGE]}
+    assert run_paste(top_level=True, messages=[{"origin": RACK_PAGE, "parent": True, "data": KEY}], **rack)["typed"] == []
     config = {"type": "tldrack-terminal-config", "font_size": 30}
-    assert run_paste(messages=[{"origin": "https://evil.example", "parent": True, "data": config}])["font_size"] is None
-    assert run_paste(messages=[{"origin": "http://localhost:7682", "parent": True, "data": config}])["font_size"] == 30
+    assert run_paste(messages=[{"origin": "https://evil.example", "parent": True, "data": config}], **rack)["font_size"] is None
+    assert run_paste(messages=[{"origin": RACK_PAGE, "parent": True, "data": config}], **rack)["font_size"] == 30
+    assert run_paste(messages=[{"origin": RACK_PAGE, "parent": True, "data": config}])["font_size"] is None, (
+        "a page built with no list trusts no parent"
+    )
 
 
 def test_a_host_one_release_behind_still_drives_the_font_and_the_key_bar():
@@ -196,7 +204,10 @@ def test_a_host_one_release_behind_still_drives_the_font_and_the_key_bar():
         {"type": "voidcraft-terminal-key", "key": "escape"},
         {"type": "other-terminal-key", "key": "ctrl_c"},
     ]
-    result = run_paste(messages=[{"origin": "http://localhost:7682", "parent": True, "data": data} for data in legacy])
+    result = run_paste(
+        trusted_parents=[RACK_PAGE],
+        messages=[{"origin": RACK_PAGE, "parent": True, "data": data} for data in legacy],
+    )
     assert result["font_size"] == 24
     assert result["typed"] == ["\x1b"]
 

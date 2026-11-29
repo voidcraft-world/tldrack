@@ -11,6 +11,7 @@ from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.session_costs import FIX_CAP_ENV, SessionCostStore
+from dev_page import DEV_SETTINGS
 
 FP = "0123456789abcdef"
 ROW = {
@@ -82,6 +83,7 @@ def _handler(tmp_path, plugins, costs):
         control=ShutdownControl("status-only"),
         plugins=plugins,
         costs=costs,
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     sent = {}

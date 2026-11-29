@@ -7,6 +7,7 @@ import pytest
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
+from dev_page import DEV_SETTINGS
 from tldrack.personas import (
     CLEARED_TEXT,
     PERSONAS,
@@ -81,6 +82,7 @@ def handler(tmp_path):
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
         personas=SessionPersonaStore(tmp_path / "personas.json"),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     rec = Recorder()
