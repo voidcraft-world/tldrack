@@ -2,7 +2,7 @@
   // One lint standard for the TypeScript, Vue and JavaScript in this repository. CI runs it (`lint`
   // in .github/workflows/ci.yml) with the version pinned there, and a warning fails:
   //
-  //     npx -y oxlint@1.94.0 --deny-warnings .
+  //     npx -y oxlint@1.95.0 --deny-warnings .
   "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/assets/vendor/**"],
   "rules": {
     // Stripping control characters from text a terminal or a page will show is what these regexes are for.
