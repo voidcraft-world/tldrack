@@ -276,11 +276,20 @@ def test_ttyd_is_handed_a_matching_origin(bridge):
     client.close()
 
 
-def test_a_loopback_dev_origin_is_allowed(bridge):
-    """The vite dev server roams 5173-5179 and mkcert flips the scheme."""
-    port, _ = bridge
-    client = handshake(port, "http://localhost:5173")
+def test_the_terminal_pages_own_origin_is_allowed(bridge):
+    port, ttyd = bridge
+    client = handshake(port, f"http://localhost:{ttyd.port}")
     assert read_status_line(client) == "HTTP/1.1 101 Switching Protocols"
+    client.close()
+
+
+def test_a_page_on_another_local_port_never_reaches_ttyd(bridge):
+    """A preview server, a docs server: this door is a writable shell, and "it is on loopback" does
+    not open it (`tldrack/page_origins.py` owns why). The operator lists a dev page to allow it."""
+    port, ttyd = bridge
+    client = handshake(port, "http://localhost:5173")
+    assert "403" in read_status_line(client)
+    assert ttyd.seen == [], "a refused page must not reach ttyd at all"
     client.close()
 
 

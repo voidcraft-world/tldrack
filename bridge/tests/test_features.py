@@ -23,6 +23,7 @@ from tldrack.ledger.scheduler import LedgerScheduler
 from test_agents_cli import ROOT, SID, Clock, _private
 from test_freshness import monitor_for, tree, write  # noqa: F401
 from test_session_routes import _with_body, spawner  # noqa: F401
+from dev_page import DEV_SETTINGS
 
 
 def store(tmp_path: Path, *plugins: str) -> FeatureSwitches:
@@ -328,6 +329,7 @@ def test_a_handler_without_ports_has_no_doctor(spawner, monkeypatch):  # noqa: F
         default_session="tldrack",
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
+        settings=DEV_SETTINGS,
     )
     bare = object.__new__(cls)
     rec = Recorder()

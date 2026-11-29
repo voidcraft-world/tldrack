@@ -32,6 +32,16 @@ bridge, so the page has to be told where one is:
 http://localhost:5173/?remote=http://127.0.0.1:7681&bridge=http://127.0.0.1:7682
 ```
 
+The bridge answers its own pages and no other page on this machine, so list the dev server once
+in `~/.config/tldrack/settings.json` and restart the bridge:
+
+```json
+{ "allowed_origins": ["http://localhost:5173"] }
+```
+
+Vite moves to 5174 and up when 5173 is taken: list the address it printed. A page the bridge
+refuses is named in the bridge's log, with this line to add.
+
 `remote` is the ttyd origin and `bridge` the bridge's. The page remembers them, and the pages
 it opens by name (settings, Laya review) talk to the same bridge; the rack's
 ⇄ SWITCH MACHINE forgets them. For a dev bridge use its ports (`7781` and `7791`).

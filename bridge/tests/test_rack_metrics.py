@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 from tldrack.rack_metrics import RackMetrics, metrics_response, validate_event
+from dev_page import DEV_SETTINGS
 
 
 @pytest.fixture
@@ -147,6 +148,7 @@ def test_routes_use_real_body_validation_and_origin_guard(metrics, tmp_path):
         {},
         ShutdownControl("status-only"),
         rack_metrics=metrics,
+        settings=DEV_SETTINGS,
     )
     assert cls.GET_ROUTES["/rack-metrics"] == "_handle_rack_metrics"
     h = object.__new__(cls)

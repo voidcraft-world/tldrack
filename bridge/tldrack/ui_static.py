@@ -1,7 +1,7 @@
 """The built rack page, served by the bridge itself at `/`.
 
 A stranger needs no hosting and no origin setup: the page comes from the same loopback port as
-the API it calls, so the browser sends it as a loopback origin, which every bridge serves.
+the API it calls, and the bridge answers its own pages (page_origins.py).
 
 WHERE THE BUILD IS (`find_ui_dist`), first that exists: `TLDRACK_UI_DIST`, settings.py `ui_dist`,
 the checkout's `ui/dist` beside this package, then a copy shipped inside the package (`_ui/`).

@@ -7,9 +7,10 @@ plugins/README.md § What the context carries — see the note there.
 
 - `plugin_settings(name)`: the `plugins.<name>` object of settings.json, `{}` when unset, a fresh
   copy per call (settings.py `Settings.plugin_settings`).
-- `allowed_origins`: the origins settings.json lists, in the browser's spelling. Loopback is never
-  in it: every plugin already trusts loopback, and a plugin that widened its policy with this set
-  must not learn to trust a hosted page the operator never named.
+- `allowed_origins`: the origins settings.json lists, in the browser's spelling, and nothing the
+  operator did not write: a plugin that widened its policy with this set must not learn to trust a
+  page the operator never named. The bridge's own pages are not in it; a plugin derives those from
+  the ports it is handed.
 """
 
 from __future__ import annotations

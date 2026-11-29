@@ -2,7 +2,7 @@
 
 A loopback `Host`, no proxy header, and no browser request that hid its Origin (`no-cors`). Which browser origins
 may read is the host's call, not this plugin's: the host's origin guard runs ahead of every plugin route, and it
-admits loopback pages plus whatever the operator configured. So `allowed_origins` is None here, which leaves that
+admits the bridge's own pages plus whatever the operator configured. So `allowed_origins` is None here, which leaves that
 policy in charge instead of naming any site in code. The state names each phone and whether it is linked, never the
 token.
 

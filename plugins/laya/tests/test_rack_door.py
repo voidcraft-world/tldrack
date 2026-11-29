@@ -297,7 +297,7 @@ def test_the_rack_grade_has_no_http_door(tree, plugin):
     ],
 )
 def test_the_press_that_causes_a_grade_passes_the_deck_s_caller_checks_or_records_nothing(tree, plugin, headers, status, code):
-    """The bridge's routes admit any loopback origin; an operator label takes `/review/answer`'s posture."""
+    """The bridge's routes take any content type; an operator label takes `/review/answer`'s posture."""
     decision_id = record(tree, plain("posture", 1)[0], 0.9)
     answered, refused = rack(plugin, decision_id, False, headers)
     assert (answered, refused["code"]) == (status, code) and not operator_log(tree).exists()

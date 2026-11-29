@@ -10,9 +10,10 @@ exactly three places.
 - **The bridge's own terminal page** (ttyd, `context.port`), whose buttons start skills.
   Anything on that page is already in a shell, so admitting it grants nothing new.
 
-Every other loopback origin is refused. The host lets any loopback page through, because a
-read from one adds nothing an attacker on this machine lacks; starting an agent is not a read,
-so this check is narrower on purpose.
+Every other loopback origin is refused. The tldrack host refuses those itself, ahead of every
+plugin (`bridge/tldrack/page_origins.py`), and admits a dev server only when the operator lists
+it; a host on the core's own rule lets any loopback page through, so this check does not lean
+on the host to decide who starts an agent.
 """
 
 from __future__ import annotations

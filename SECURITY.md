@@ -8,15 +8,18 @@ it anywhere else.
 - **The machine.** The bridge listens on loopback only: the terminals on 7681, its API on 7682, the phone
   link on 7683. While it runs, any process on the machine, under any account, can reach a writable shell
   in your tmux sessions. Do not run it on a host you share.
-- **Pages on loopback.** A page served from `localhost` or `127.0.0.1`, on any port, may call the bridge,
-  and that includes starting an agent. Do not serve content you do not trust from loopback while the
-  rack runs.
+- **Its own pages, and the ones you list.** The only pages that may call the bridge are the two it
+  serves, the rack page and the terminal page on its own ports, and the origins you list under
+  `allowed_origins` in the settings file. A page on any other local port is refused like any other
+  site: an agent's preview server or a notebook can show content nobody vetted, and a call to the
+  bridge can start an agent or open a shell. This stops what such a page loads in your browser. It
+  does not stop the process that serves it, which is on the machine (above).
 - **No other site.** Every route checks the `Host` header and then the `Origin`. A hosted origin is
   refused unless you list it under `allowed_origins` in the settings file. The terminal port checks
   `Host` too, so a page on another hostname that re-resolves to `127.0.0.1` (DNS rebinding) is refused
   before it reaches a terminal.
 - **No other site can frame a page.** Every page the bridge serves, the terminal page included, sends
-  a `frame-ancestors` policy that names loopback and your `allowed_origins`, so a site cannot put the
+  a `frame-ancestors` policy that names its own two origins and your `allowed_origins`, so a site cannot put the
   rack or a terminal under a decoy to borrow a click. The terminal takes its on-screen keys only from
   the frame that holds it, on one of those origins: a frame beside it on the same page cannot press
   them.

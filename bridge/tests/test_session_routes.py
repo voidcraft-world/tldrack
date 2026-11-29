@@ -26,6 +26,7 @@ from tldrack.main import (
 )
 from tldrack.models import SessionModelStore
 from tldrack.session_names import SessionNameStore
+from dev_page import DEV_SETTINGS
 
 
 class Recorder:
@@ -54,6 +55,7 @@ def handler(tmp_path):
         bridge_info={"pid": 1234, "started_at": 0},
         control=ShutdownControl("status-only"),
         auto_names=SessionNameStore(tmp_path / "names.json"),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     h.headers = {}
@@ -65,8 +67,8 @@ def handler(tmp_path):
 
     h._send_json = _send_json
     h.recorded = rec
-    # Loopback is allowed by the shipped default, so the guard passes and the
-    # tests exercise the success branch rather than the 403.
+    # The dev page the handler's settings list (dev_page.py), so the guard passes
+    # and the tests exercise the success branch rather than the 403.
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     return h
 
@@ -184,6 +186,7 @@ def spawner(tmp_path):
         profiles=registry,
         permissions=PermissionLedger(None),
         pane_sessions=PaneSessionCache(read=lambda: {"%7": "vc-2"}),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -784,6 +787,7 @@ def restorer(tmp_path):
         closed=closed,
         auto_names=names,
         stars=stars,
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -1211,6 +1215,7 @@ def test_usage_books_cost_against_the_bound_session(tmp_path):
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
         costs=SessionCostStore(tmp_path / "costs.json"),
+        settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -1419,6 +1424,7 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
         control=ShutdownControl("status-only"),
         auto_names=names,
         topic_ask=topic_ask,
+        settings=DEV_SETTINGS,
     )
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"docs-voice": {}, "vc-2": {}, "vc-3": {}})
     h = object.__new__(cls)

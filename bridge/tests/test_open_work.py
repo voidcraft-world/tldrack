@@ -52,6 +52,7 @@ from tldrack.open_work import (
 from tldrack.state_arbiter import HOLD_SECONDS
 from tldrack.verdicts import SessionVerdictStore
 from voidcraft_world_bridge.policy import CallerPolicy
+from dev_page import DEV_SETTINGS
 
 
 #: Where the test bridge's rack posts from: a dev-server origin, sending JSON as the SPA does.
@@ -971,6 +972,7 @@ def bridge(tmp_path, monkeypatch):
                 cli_help=lambda _: None,
             ),
             verdicts=SessionVerdictStore(verdict_path),
+            settings=DEV_SETTINGS,
         )
 
     store = StatusStore()
@@ -1309,16 +1311,24 @@ def test_still_open_keeps_the_warning_grades_it_once_and_says_so_on_the_row(brid
     assert bridge.reacts(4)[-1] == (decision_id(1), "expired")
 
 
+def test_a_page_on_another_local_port_never_reaches_the_mark(bridge):
+    """Refused by the bridge's own guard, ahead of the plugin (`tldrack/page_origins.py` owns why)."""
+    warn(bridge)
+    headers = {"Origin": "http://localhost:9999", "Content-Type": "application/json"}
+    for route in ("/open-work/confirm", "/open-work/dismiss"):
+        assert bridge.post(route, payload={"session": "vc-1"}, headers=headers)["status"] == 403
+    assert bridge.laya.grades == [] and bridge.store.get("vc-1")["open_work"] is True
+
+
 @pytest.mark.parametrize(
     "headers",
     [
-        {"Origin": "http://localhost:9999", "Content-Type": "application/json"},  # another page on this Mac
         {"Origin": DEV_ORIGIN, "Content-Type": "text/plain"},  # a simple request: no preflight
         {"Origin": DEV_ORIGIN, "Content-Type": "application/json", "X-Forwarded-For": "10.0.0.9"},
     ],
 )
 def test_a_caller_the_plugin_refuses_clears_the_mark_and_records_no_label(bridge, headers):
-    """The bridge's own guard passes any loopback origin; an operator label needs the plugin's posture."""
+    """The bridge's own guard passes a page the operator listed; an operator label needs the plugin's posture."""
     warn(bridge)
     confirm = bridge.post("/open-work/confirm", payload={"session": "vc-1"}, headers=headers)["body"]
     assert confirm["graded"] is False and bridge.store.graded_open_work() == set()

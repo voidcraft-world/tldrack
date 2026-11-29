@@ -34,6 +34,7 @@ from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.rack_metrics import AVOIDED, INTERRUPTIONS, RackMetrics, SignalQueue
+from dev_page import DEV_SETTINGS
 from tldrack.stuck import (
     NO_PROGRESS,
     NO_PROGRESS_SECONDS,
@@ -323,6 +324,7 @@ def bridge(tmp_path, monkeypatch):
         plugins={"laya": laya},
         rack_metrics=metrics,
         loops=loops,
+        settings=DEV_SETTINGS,
     )
     transcript = claude_root / "session.jsonl"
     transcript.write_text("")

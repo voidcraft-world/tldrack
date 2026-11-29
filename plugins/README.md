@@ -66,7 +66,7 @@ none of them.
 | `port`, `default_session`, `start_dir` | the terminal server's port, its default session, the bridge's start directory | no terminals; the working directory |
 | `profiles` | the launch-profile registry. A plugin that starts an agent spawns through `spawn_argv`; one that asks a model headless builds the call with `headless_call` | bare `claude` |
 | `plugin_settings(name)` | the `plugins.<name>` object of the operator's `settings.json`, a mapping; `{}` when unset | every setting at its default |
-| `allowed_origins` | the browser origins the operator configured for the bridge, loopback not included | loopback only |
+| `allowed_origins` | the browser origins the operator configured for the bridge: a hosted page, or a page on another local port. The bridge's own pages are not in it | the bridge's own pages only |
 
 **Settings are the operator's, and every default is the safe one.** A plugin reads its own object once, at
 `create_plugin`, validates each key it knows, ignores the rest, and says nothing when the object is
@@ -84,5 +84,6 @@ missing. A key is documented in the plugin's own README, in its § Settings, and
 ```
 
 Origin lists stay per plugin. A plugin that checks a caller or a framing page builds its set from
-`allowed_origins` plus loopback, through the core's `CallerPolicy`, and never names a hosted site of its
-own.
+`allowed_origins` plus the bridge's own pages, through the core's `CallerPolicy`, and never names a hosted
+site of its own. The tldrack host refuses every other page before a plugin runs
+(`bridge/tldrack/page_origins.py`); a plugin's own check is what holds on a host that does not.

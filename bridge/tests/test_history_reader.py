@@ -166,6 +166,8 @@ def test_http_origin_host_and_cache_guards(tmp_path, history, monkeypatch):
         # The bridge's own page reads with no Origin and says same-origin (own_page.py); any other
         # site's no-Origin read is still the no-cors probe, and a foreign Host is refused first.
         ({"Host": "127.0.0.1:7682", "Sec-Fetch-Site": "same-origin"}, 200),
+        # The same page through a forwarded port has that port's origin, which nobody listed.
+        ({"Host": "127.0.0.1:9000", "Sec-Fetch-Site": "same-origin"}, 403),
         ({"Host": "127.0.0.1:7682", "Sec-Fetch-Site": "cross-site"}, 403),
         ({"Host": "evil.example", "Sec-Fetch-Site": "same-origin"}, 403),
     ]:

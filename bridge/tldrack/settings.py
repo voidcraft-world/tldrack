@@ -22,7 +22,7 @@ message and not a feature that silently stays off.
 
 | Key | Off means | On means |
 |---|---|---|
-| `allowed_origins` | only loopback pages reach the bridge | those browser origins do too |
+| `allowed_origins` | only the bridge's own pages reach it | those browser origins do too |
 | `supervisor_url` | `tldrack up` starts the bridge itself, in tmux | it asks that URL's app first |
 | `supervisor_process` | no launcher reads as a supervisor | a bridge whose parent is one says so (identity.py) |
 | `ui_dist` | the UI is served from the checkout's `ui/dist` | from this directory |
@@ -69,7 +69,8 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    #: Browser origins served besides loopback, in the browser's spelling. Empty: loopback only.
+    #: Browser origins answered besides the bridge's own pages, in the browser's spelling: a hosted
+    #: page, or one on another local port (page_origins.py owns why that one must be named).
     allowed_origins: frozenset[str] = frozenset()
     supervisor_url: str | None = None
     #: Process names of the operator's supervisor app, for `tldrack status` (identity.py).

@@ -61,7 +61,7 @@ def test_route_guards_size_limit_and_local_storage(image_tmp):
         SessionIconStore(image_tmp / "icons.json"),
         SessionModelStore(image_tmp / "models.json"),
         "tldrack",
-        {"pid": 1},
+        {"pid": 1, "port": 7681, "status_port": 7682},
         ShutdownControl("status-only"),
     )
     raw = json.dumps({"data": base64.b64encode(PNG).decode()}).encode()
@@ -77,6 +77,7 @@ def test_route_guards_size_limit_and_local_storage(image_tmp):
         return responses[0]
 
     assert request(origin="https://evil.example")[0] == 403
+    assert request(origin="http://localhost:5173")[0] == 403, "a page on another local port"
     assert request(host="rebind.evil.example")[0] == 403
     assert request(size=MAX_IMAGE_BODY_BYTES + 1)[0] == 400
     assert request(body=b"[]")[0] == 400
