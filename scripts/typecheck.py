@@ -29,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import ROOT, SKIP_DIRS, find_projects, projects_at  # noqa: E402
 
-MYPY = "mypy==1.19.1"
+MYPY = "mypy==2.4.1"
 BASELINE = ROOT / "tests" / "mypy-baseline.json"
 CONFIG = ROOT / "mypy.ini"
 #: Directories of a project that hold no source of its own.

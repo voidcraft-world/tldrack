@@ -19,6 +19,12 @@ updates:
       - /ui
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 is held: vue-tsc drives the compiler through Volar, which declares
+      # `typescript <7` and cannot start on 7 (the entry point it loads is gone). Both packages stay
+      # on one major, since ui type-checks schemas' source. Drop this when a vue-tsc release takes 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         patterns: ["*"]
