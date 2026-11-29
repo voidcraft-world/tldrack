@@ -139,7 +139,7 @@ class LayaClientTest {
             val nonce = held?.groupValues?.get(1)
             val expected = nonce?.let { PhoneLinkProof.request_mac(key, it, seen.method, seen.target, seen.body) }
             // Spent when presented, valid MAC or not, as the link's nonce book spends it.
-            if (nonce == null || !issued.remove(nonce) || expected == null || !PhoneLinkProof.verify(expected, held?.groupValues?.get(2))) {
+            if (nonce == null || !issued.remove(nonce) || expected == null || !PhoneLinkProof.verify(expected, held.groupValues[2])) {
                 return@answer Answer(401, json("""{"ok":false,"error":"unlinked"}"""))
             }
             val (status, text) = route(seen)

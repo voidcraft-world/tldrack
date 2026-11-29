@@ -22,8 +22,8 @@ The why of both, and the whole contract between the app and the Mac:
 
 ## Build and install
 
-You need JDK 21 (Temurin) and the Android SDK (platform 36). Point Gradle at them, then, with the phone on USB and
-USB debugging on:
+You need JDK 21 (Temurin) and the Android SDK (platform 37.1, which the build fetches itself once the SDK's
+licenses are accepted). Point Gradle at them, then, with the phone on USB and USB debugging on:
 
 ```bash
 export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home

@@ -271,7 +271,7 @@ class LayaClient(
 
     /** The body, or null past `max_bytes`. */
     private fun bounded_body(response: Response, max_bytes: Long): ByteArray? {
-        val body = response.body ?: return NO_BYTES
+        val body = response.body
         if (body.contentLength() > max_bytes) return null
         val source = body.source()
         return if (source.request(max_bytes + 1)) null else source.readByteArray()
