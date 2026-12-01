@@ -67,6 +67,7 @@ none of them.
 | `profiles` | the launch-profile registry. A plugin that starts an agent spawns through `spawn_argv`; one that asks a model headless builds the call with `headless_call` | bare `claude` |
 | `plugin_settings(name)` | the `plugins.<name>` object of the operator's `settings.json`, a mapping; `{}` when unset | every setting at its default |
 | `allowed_origins` | the browser origins the operator configured for the bridge: a hosted page, or a page on another local port. The bridge's own pages are not in it | the bridge's own pages only |
+| `turn_addressees()` | who each Laya verdict's turn was for, the operator or another agent (a LEAD's worker answering its lead), read from the session ledger: an object with `stamp` and `of(decision_id, subject)`, or None while the ledger cannot say. The rule: owned by `bridge/tldrack/ledger/addressee.py` — see the note there | every turn counts as the operator's |
 
 **Settings are the operator's, and every default is the safe one.** A plugin reads its own object once, at
 `create_plugin`, validates each key it knows, ignores the rest, and says nothing when the object is

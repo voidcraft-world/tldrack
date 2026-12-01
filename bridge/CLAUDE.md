@@ -291,6 +291,7 @@ Tests: `tests/test_plan_doc.py`, `test_plan_page.py`, `test_plan_import.py`, `te
   - `GET /ledger/status`, `POST /ledger/ingest`; `GET /ledger/search`, `/ledger/conversation`, `/ledger/threads` serve indexed text with no-store responses behind the expensive-route guard (`ledger/reader.py`; `tests/test_history_reader.py`).
   - `GET /ledger/rack-search?q=…&s=<session>…` is the rack search box's chat half: which named live sessions said every term, across the ledger and the live transcript tail (`ledger/rack_search.py`).
   - Each ingest links every `laya` verdict to the turn it judged (`ledger/laya_links.py`).
+  - **Who a judged turn was for**, the operator or another agent (a LEAD's worker answering its lead), is one rule over those links: owned by `ledger/addressee.py` — see the note there. The `laya` plugin reads it through the context's `turn_addressees` and leaves the agents' turns off the REVIEW deck.
 - `record_transition` and the notifier's sends also append to an activity log (`activity_log.py`, pointers only), so dwell time outlives the ring buffer.
 
 ## Plugins

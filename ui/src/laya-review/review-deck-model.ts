@@ -260,7 +260,13 @@ export function explain_stats(stats: ReviewStats): string[] {
         ...(self ? [`κ SELF ${self.shown}: ${self.explain}`] : []),
         ...(short ? [`${short.text}: ${short.title}.`] : []),
         ...(split ? [`${split.text}: ${split.title}.`] : []),
+        ...(stats.agent_turns ? [agent_turns_line(stats.agent_turns)] : []),
     ];
+}
+
+/** Why a worker's hand-off never reaches the deck: owned by bridge/tldrack/ledger/addressee.py — see the note there. */
+export function agent_turns_line(n: number): string {
+    return `${n} ${n === 1 ? 'turn' : 'turns'} left out: written for another agent, such as a LEAD’s worker answering its lead, not for you.`;
 }
 
 /** DEAL's line: what the deck deals now, and what that does for κ. */

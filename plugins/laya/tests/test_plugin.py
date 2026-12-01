@@ -558,3 +558,16 @@ def test_a_host_whose_settings_reader_breaks_still_mounts_the_plugin(tree):
 
     plugin = LayaPlugin(Broken(), runtime=LayaRuntime(runtime_dir=Path("/nonexistent")), params_dir=lambda: tree.base)
     assert plugin._runner is None and plugin.handle_get("/status", {})[0] == 200
+
+
+def test_the_deck_reads_who_each_turn_was_for_from_the_host_and_a_bare_host_keeps_every_turn(tree):
+    from laya_bridge import review_data
+
+    class WithAddressees(HostContext):
+        turn_addressees = staticmethod(lambda: None)
+
+    runtime = LayaRuntime(runtime_dir=Path("/nonexistent"))
+    LayaPlugin(WithAddressees(), runtime=runtime, params_dir=lambda: tree.base)
+    assert review_data._ADDRESSEES is WithAddressees.turn_addressees
+    LayaPlugin(HostContext(), runtime=runtime, params_dir=lambda: tree.base)
+    assert review_data._ADDRESSEES is None

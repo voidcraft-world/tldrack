@@ -46,6 +46,11 @@ The deck: every reviewable key sits in exactly one stratum, taken in this order.
 - `rest`: every other Sonnet key, the backlog.
 Answered or skipped keys leave the queue. The queue is a weighted round robin (`ReviewSurface.weights`).
 
+A turn written for another agent, not the operator (a LEAD's worker answering its lead), is in no stratum and
+not on RECENT: it is not the operator's to grade. Its live verdict still counts where the rack drew it
+(`verdicts`). Who a turn was for: owned by tldrack bridge/tldrack/ledger/addressee.py — see the note there; the
+host hands it over as `turn_addressees` (`use_addressees`), and a host without it leaves every turn in.
+
 THE BAND DEAL. A filter across the strata, never a stratum of its own: the strata stay a partition, which the κ
 sample and the deal weights rest on. `queue(band=...)` keeps the cards whose LIVE verdict (`Item.band`, a ledger p
 at the cuts it was judged at) falls in one of `BANDS`, from every lane but `BAND_NEVER`, in the UNCERTAIN lane's
@@ -97,7 +102,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -285,6 +290,35 @@ def unlabelled_texts(base: Path, spec: ReviewSurface) -> tuple[str, dict[str, st
 def sonnet_labels(base: Path, spec: ReviewSurface) -> tuple[str, dict[str, dict]]:
     code, found = _SOURCES.get(paths.data_file(base, spec.stem, "labels"), LABELS_CAP_BYTES, _parse_labels)
     return code, found or {}
+
+
+#: The host's `turn_addressees` (plugins/README.md § What the context carries), set by the plugin at mount.
+_ADDRESSEES: Callable[[], Any] | None = None
+AGENT_ADDRESSEE = "agent"
+
+
+def use_addressees(source: object) -> None:
+    """Read who each turn was for from `source` (the module docstring), or from nothing when it is not callable."""
+    global _ADDRESSEES
+    _ADDRESSEES = source if callable(source) else None
+
+
+def addressees_now() -> Any | None:
+    """The host's current answer, or None: no host hook, or one that cannot say right now. Never raises."""
+    if _ADDRESSEES is None:
+        return None
+    try:
+        found = _ADDRESSEES()
+    except Exception:  # noqa: BLE001 — a host fault must not take the deck down; the deck then keeps every turn
+        return None
+    return found if callable(getattr(found, "of", None)) else None
+
+
+def for_agent(addressees: Any | None, decision: Mapping[str, Any] | None) -> bool:
+    """Whether a ledger decision judged a turn written for another agent (the module docstring)."""
+    if addressees is None or decision is None:
+        return False
+    return addressees.of(decision.get("decision_id"), decision.get("subject")) == AGENT_ADDRESSEE
 
 
 def _decision_key(decision: Mapping[str, Any] | None, surface: str) -> str | None:
@@ -609,6 +643,8 @@ class Items:
     #: operator's answers (`lab_files.dealt_golden_ids`), so the filter runs there, not here.
     golden_public: tuple[dict, ...] = ()
     golden_batched: frozenset[str] = frozenset()
+    #: Texts left out because their newest verdict judged a turn written for another agent (module docstring).
+    agent_turns: int = 0
 
 
 @dataclass
@@ -687,7 +723,7 @@ def _scores_laya(row: Mapping[str, Any]) -> dict:
     }
 
 
-def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | None) -> Items:
+def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | None, addressees: Any | None = None) -> Items:
     served = served_model(base, spec.name, loaded)
     sources: dict[str, str] = {}
     sources["unlabelled"], unlabelled = unlabelled_texts(base, spec)
@@ -763,9 +799,13 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     }
     suspect_rank = {key: rank for rank, key in enumerate(suspect_ranked(teacher))}
 
+    # Written for another agent: not the operator's to grade (module docstring). By the text's NEWEST verdict, the
+    # one its card and its conversation join show.
+    agent_keys = {key for key, entry in newest.items() if for_agent(addressees, entry["decision"])}
+
     items: dict[str, Item] = {}
     for key, label in labels.items():
-        if key not in all_texts:
+        if key not in all_texts or key in agent_keys:
             continue
         sonnet = {"by": label["by"], "open": label["open"], "why": label["why"] or None}
         is_held = held_out(key)
@@ -859,7 +899,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     flagged_rival: set[str] = set()
     unflagged_sampled: set[str] = set()
     for key, entry in newest.items():
-        if key in labels or key not in all_texts:
+        if key in labels or key not in all_texts or key in agent_keys:
             continue
         found = _ledger_laya(entry["decision"], spec)
         if found is None:
@@ -906,7 +946,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     ]
     recent: list[tuple[str, dict]] = []
     for key, entry in newest.items():
-        meta = _recent_meta(entry["decision"], spec) if key in all_texts else None
+        meta = _recent_meta(entry["decision"], spec) if key in all_texts and key not in agent_keys else None
         if meta is not None:
             recent.append((key, {**meta, "text": all_texts[key]}))
     recent.sort(key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
@@ -946,6 +986,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
         challenger=challenger,
         golden_public=tuple(public),
         golden_batched=batched,
+        agent_turns=len(agent_keys & all_texts.keys()),
     )
 
 
@@ -1148,14 +1189,15 @@ def _source_stamps(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | 
 def snapshot(base: Path, surface: str, *, loaded: Mapping[str, str] | None = None) -> Snapshot:
     """The deck for one surface: items memoised on the source stamps, the operator fold read incrementally."""
     spec = REVIEW_SURFACES[surface]
-    stamps = _source_stamps(base, spec, loaded)
+    addressees = addressees_now()
+    stamps = (_source_stamps(base, spec, loaded), getattr(addressees, "stamp", None))
     memo_key = (str(base), surface)
     with _MEMO_LOCK:
         held = _ITEMS.get(memo_key)
     if held is not None and held[0] == stamps:
         built = held[1]
     else:
-        built = _build_items(base, spec, loaded)
+        built = _build_items(base, spec, loaded, addressees)
         with _MEMO_LOCK:
             _ITEMS[memo_key] = (stamps, built)
     operator_code, current = review_log.read_fold(base, surface)
@@ -1865,6 +1907,9 @@ def stats(snap: Snapshot, base: Path, *, loaded: Mapping[str, str] | None = None
         "door": {"waiting": door_waiting(snap), "min": DOOR_MIN},
         # What each band deal would deal (`band_waiting`): the deck's 💬 button draws while `reply` holds any.
         "band_waiting": {band: len(band_waiting(snap, band)) for band in BANDS},
+        # Texts the deck and RECENT leave out as written for another agent (module docstring); absent while the host
+        # cannot say who any turn was for.
+        **({"agent_turns": snap.items.agent_turns} if snap.items.agent_turns else {}),
         "last_answer_id": last["answer_id"] if last else None,
         "last_answer_at": last["at"] if last else None,
         # Whether that answer was one of a wave's, so the deck's UNDO after a reload takes the whole press back.

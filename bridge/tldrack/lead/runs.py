@@ -96,6 +96,22 @@ WAKING = frozenset(
 )
 
 
+def worker_sessions(db_path: Path) -> frozenset[str]:
+    """Every session a LEAD step ever ran as its worker, read-only: never creates or migrates the file. Empty when
+    there is no rack database yet. Its one reader is ledger/addressee.py (§ WHERE IT IS READ)."""
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return frozenset()
+    try:
+        rows = conn.execute("SELECT DISTINCT worker_session FROM lead_steps WHERE worker_session IS NOT NULL").fetchall()
+    except sqlite3.Error:
+        return frozenset()
+    finally:
+        conn.close()
+    return frozenset(row[0] for row in rows if isinstance(row[0], str) and row[0])
+
+
 class LeadError(InboxError):
     """A refused lead verb; `status` is the HTTP status."""
 

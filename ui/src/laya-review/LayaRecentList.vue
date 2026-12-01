@@ -435,7 +435,7 @@ const next_band = computed(() => next_todo_band(bands.value, conv_at.value));
 const behind_band = computed(() => todo_behind(bands.value, conv_at.value));
 const can_next = computed(() => conv_at.value + 1 < bands.value.length || has_older.value);
 
-const NO_HEAD: ThreadHead = { monogram: '··', hue: 0, unlinked: true, title: 'Conversation', subject: null, meta: '', meta_title: '', first_user: null, first_clipped: false, tags: [] };
+const NO_HEAD: ThreadHead = { monogram: '··', hue: 0, unlinked: true, title: 'Conversation', subject: null, meta: '', meta_title: '', first_user: null, first_clipped: false, first_label: '', first_title: '', tags: [] };
 const head = computed<ThreadHead>(() => {
     const b = conv.value;
     return b ? band_head(b, { now: now.value, join_ok: join_state.value === 'ok', found: found_for(b) }) : NO_HEAD;

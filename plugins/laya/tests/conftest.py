@@ -47,6 +47,16 @@ def isolated_params(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Te
 
 
 @pytest.fixture(autouse=True)
+def no_addressees():
+    """The deck's addressee hook is module state a plugin sets at mount: every test starts and ends without one."""
+    from laya_bridge import review_data
+
+    review_data.use_addressees(None)
+    yield
+    review_data.use_addressees(None)
+
+
+@pytest.fixture(autouse=True)
 def no_drain_thread(monkeypatch: pytest.MonkeyPatch) -> list:
     """No test starts the lab queue's drain thread: a thread outliving its monkeypatches would run a real
     lab job on this machine. A kick is recorded here instead; a test runs the loop itself."""
