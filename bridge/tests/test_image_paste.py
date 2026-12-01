@@ -76,10 +76,10 @@ else if (config.press) {
 }
 else if (config.deps) elements.find(e=>e.textContent === '⇡ DEPS').listeners.click();
 else if (config.checks) elements.find(e=>e.textContent === '✓ CHECKS').listeners.click();
-else if (config.persona !== undefined) {
-    // The terminal opens: the poll runs once, which loads the chips.
+else if (config.opens) {
+    // The terminal opens: the poll runs once, which loads a lead's merge toggle; `flip` presses it.
     for (const fn of intervals) fn();
-    setTimeout(()=>{ if (config.persona) elements.find(e=>e.attrs['aria-label'] === config.persona + ' mode').listeners.click(); }, 5);
+    setTimeout(()=>{ if (config.flip) elements.find(e=>e.attrs['aria-label'] === 'Merge setting').listeners.click(); }, 5);
 }
 else if (config.messages) {
     // Who posts: the frame that holds this page (`parent`), or any other window, from `origin`.
@@ -99,7 +99,10 @@ setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,uploads,past
     pane_row:(elements.find(e=>e.textContent === '+ IMAGE').parent?.children || [])
         .filter(e=>e.listeners.click).map(e=>({text:e.textContent, title:e.title, label:e.attrs['aria-label']})),
     notices:elements.map(e=>e.textContent).filter(Boolean),
-    checked:elements.filter(e=>e.attrs['aria-checked'] === 'true').map(e=>e.attrs['aria-label'])})), 20);
+    checked:elements.filter(e=>e.attrs['aria-checked'] === 'true').map(e=>e.attrs['aria-label']),
+    toggle:(()=>{ const t = elements.find(e=>e.attrs['aria-label'] === 'Merge setting');
+        return t && {display:t.style.display, title:t.title,
+            words:t.children.filter(c=>c.textContent !== '|').map(c=>({text:c.textContent, color:c.style.color}))}; })()})), 20);
 """
 
 
@@ -312,44 +315,57 @@ def test_checks_starts_the_ci_sweep_on_one_press_and_never_types():
     assert "ci-sweep started: see its row in the rack" in result["notices"]
 
 
-CATALOG = [
-    {"id": "ship", "glyph": "⚡", "label": "SHIP", "title": "t"},
-    {"id": "sprawl", "glyph": "⧉", "label": "SPRAWL", "title": "t"},
-]
+STATES = {
+    "auto": {"label": "AUTO-MERGE", "title": "auto title"},
+    "manual": {"label": "MANUAL-MERGE", "title": "manual title"},
+}
 
 
-def test_persona_chips_load_from_the_bridge_catalog_once_the_terminal_opens():
-    result = run_paste(
-        persona="",
-        url="http://localhost:7681/?arg=attach:codex",
-        reply={"session": "codex", "persona": None, "personas": CATALOG},
-    )
-    assert result["uploads"] == [{"url": "http://localhost:7792/persona?session=codex", "body": None}]
-    assert "⚡ SHIP" in result["notices"] and "⧉ SPRAWL" in result["notices"]
-    assert "MODE" in result["notices"] and "▮▯" in result["notices"] and "▮▮" in result["notices"]
+def lead_view(merge="manual", lead=True):
+    return {"session": "codex", "lead": lead, "merge": merge, "states": STATES}
+
+
+def test_a_leads_pane_draws_the_merge_toggle_with_the_current_word_bright():
+    result = run_paste(opens=True, url="http://localhost:7681/?arg=attach:codex", reply=lead_view("manual"))
+    assert result["uploads"] == [{"url": "http://localhost:7792/lead/state?session=codex", "body": None}]
+    toggle = result["toggle"]
+    assert toggle["display"] == "flex" and toggle["title"] == "manual title"
+    (auto, manual) = toggle["words"]
+    assert (auto["text"], manual["text"]) == ("AUTO-MERGE", "MANUAL-MERGE")
+    assert manual["color"] != auto["color"], "the current word is the bright one"
     assert result["checked"] == [] and result["pasted"] == []
 
 
-def test_the_bridges_pick_is_the_one_checked_mode():
-    result = run_paste(persona="", reply={"persona": "sprawl", "personas": CATALOG})
-    assert result["checked"] == ["SPRAWL mode"]
+def test_the_two_states_wear_two_hues():
+    auto = run_paste(opens=True, reply=lead_view("auto"))["toggle"]["words"][0]["color"]
+    manual = run_paste(opens=True, reply=lead_view("manual"))["toggle"]["words"][1]["color"]
+    assert auto != manual
+    assert run_paste(opens=True, reply=lead_view("auto"))["checked"] == ["Merge setting"]
 
 
-def test_persona_chip_picks_for_this_session_and_never_types():
-    result = run_paste(persona="SPRAWL", reply={"persona": None, "personas": CATALOG})
-    assert result["uploads"][1] == {"url": "http://localhost:7792/persona", "body": {"session": "codex", "persona": "sprawl"}}
-    assert result["pasted"] == []
+@pytest.mark.parametrize("reply", [lead_view(lead=False), {"error": "x"}, {}])
+def test_any_other_pane_shows_nothing_top_left(reply):
+    result = run_paste(opens=True, reply=reply)
+    assert result["toggle"]["display"] == "none" and result["toggle"]["words"] == []
 
 
-def test_pressing_the_active_persona_turns_it_off():
-    result = run_paste(persona="SHIP", reply={"persona": "ship", "personas": CATALOG})
-    assert result["uploads"][1]["body"] == {"session": "codex", "persona": None}
+def test_one_click_flips_it_for_this_session_and_never_types():
+    result = run_paste(opens=True, flip=True, reply=lead_view("manual"))
+    assert result["uploads"][1] == {"url": "http://localhost:7792/lead/merge-mode", "body": {"lead": "codex", "merge": "auto"}}
+    assert result["pasted"] == [] and result["typed"] == []
 
 
-def test_no_session_in_the_url_draws_no_chips():
-    result = run_paste(persona="", url="http://localhost:7681/", reply={"personas": CATALOG})
-    assert result["uploads"] == []
-    assert "⚡ SHIP" not in result["notices"]
+def test_a_flip_confirms_through_the_notice():
+    # The fake bridge answers every fetch alike: the flip's answer says AUTO-MERGE.
+    result = run_paste(opens=True, flip=True, reply=lead_view("auto"))
+    assert result["uploads"][1]["body"] == {"lead": "codex", "merge": "manual"}
+    assert "AUTO-MERGE from the lead's next wake" in result["notices"]
+
+
+def test_no_session_in_the_url_draws_no_toggle():
+    result = run_paste(opens=True, url="http://localhost:7681/", reply=lead_view())
+    # Never shown: it keeps the `display:none` it was created with (the fake parses no cssText).
+    assert result["uploads"] == [] and result["toggle"].get("display") != "flex" and result["toggle"]["words"] == []
 
 
 SKILL_BUTTONS = {"⟳ SYNC", "⇡ DEPS", "✓ CHECKS"}

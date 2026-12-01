@@ -182,7 +182,16 @@ _SCHEMA_V6 = """
 ALTER TABLE lead_steps ADD COLUMN plan_step TEXT;
 """
 
-MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6)
+#: A lead's merge setting (`auto` | `manual`, and when the operator last set it), and the merge the bridge made
+#: for a step: owned by lead/runs.py § THE MERGE SETTING — see the note there. A lead launched before V7 reads
+#: `manual`, which is what every lead did then.
+_SCHEMA_V7 = """
+ALTER TABLE lead_sessions ADD COLUMN merge TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
+ALTER TABLE lead_steps ADD COLUMN merged TEXT;
+"""
+
+MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

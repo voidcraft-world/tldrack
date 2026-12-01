@@ -86,7 +86,14 @@ from tldrack.pane_typist import draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.lead.cli import lead as lead_group
-from tldrack.missions import MissionError, MissionNotFound, MissionStore, resolve_missions_path, standing_seeds
+from tldrack.missions import (
+    MissionError,
+    MissionNotFound,
+    MissionStore,
+    prompt_hook_output,
+    resolve_missions_path,
+    standing_seeds,
+)
 from tldrack.session_costs import SessionCostStore, fix_cap_usd, parse_statusline_cost, resolve_costs_path, resolve_tmux_session
 from tldrack.rack_metrics import RackMetrics, SignalQueue, metrics_response, resolve_metrics_path
 from tldrack.attention import (
@@ -106,13 +113,6 @@ from tldrack.decisions import ANSWER_HOOK, DecisionLedger, ShadowJudge, capture_
 from tldrack import paths
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, SettingsError, load_settings, settings_path
-from tldrack.personas import (
-    PERSONAS,
-    PERSONAS_BY_ID,
-    SessionPersonaStore,
-    prompt_hook_output,
-    resolve_personas_path,
-)
 from tldrack.open_work import (
     GRADE_KEPT,
     GRADE_RECORDED,
@@ -158,6 +158,7 @@ from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
 from tldrack.inbox import Inbox, InboxError
 from tldrack.lead.close import run_git
+from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.runs import LeadRuns, worker_sessions
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
@@ -938,7 +939,6 @@ def build_status_handler(
     auto_names: SessionNameStore | None = None,
     permissions: PermissionLedger | None = None,
     pane_sessions: PaneSessionCache | None = None,
-    personas: SessionPersonaStore | None = None,
     stars: SessionStarStore | None = None,
     missions: MissionStore | None = None,
     costs: SessionCostStore | None = None,
@@ -1268,12 +1268,6 @@ def build_status_handler(
             for row in sessions:
                 if row["session"] in names:
                     row["auto_name"] = names[row["session"]]
-        # Additive per-row `persona` (personas.py): the work persona picked for it.
-        if personas is not None:
-            picks = personas.get_all()
-            for row in sessions:
-                if row["session"] in picks:
-                    row["persona"] = picks[row["session"]]
         # Additive per-row `starred`, on every row so a client knows this bridge keeps stars (stars.py).
         if stars is not None:
             starred = stars.get_all()
@@ -1865,8 +1859,6 @@ def build_status_handler(
             verdict_left_row(session, "expired")
             if auto_names is not None:
                 auto_names.forget(session)
-            if personas is not None:
-                personas.forget(session)
             if stars is not None:  # a no-op when `file_close` took it into the closed entry
                 stars.forget(session)
             if missions is not None:
@@ -1951,8 +1943,6 @@ def build_status_handler(
         transcripts.forget(name)
         notifier.forget(name)
         forget_attention(name)
-        if personas is not None:
-            personas.forget(name)
         if stars is not None:  # unlike the icon: a star is the earlier conversation's (stars.py)
             stars.forget(name)
         if missions is not None:
@@ -2080,6 +2070,7 @@ def build_status_handler(
                 closing=transcripts.closing_text,
                 notify=lambda title, body: notifier.send_event(title, body),
                 git=run_git,
+                gh=run_gh,
                 start_dir=start_dir,
                 label_lead=label_from_title,
                 label_worker=note_prompt,
@@ -2136,7 +2127,6 @@ def build_status_handler(
             "/closed": "_handle_closed",
             "/permission/ledger": "_handle_permission_ledger",
             "/permission/stats": "_handle_permission_stats",
-            "/persona": "_handle_get_persona",
             "/topic-labels": "_handle_get_topic_labels",
             "/missions": "_handle_get_missions",
             "/costs": "_handle_get_costs",
@@ -2173,7 +2163,6 @@ def build_status_handler(
             "/focus": "_handle_focus",
             "/session-icon": "_handle_session_icon",
             "/session-star": "_handle_session_star",
-            "/persona": "_handle_set_persona",
             "/topic-labels": "_handle_post_topic_labels",
             "/missions": "_handle_post_missions",
             "/errors/fix": "_handle_error_fix",
@@ -2721,8 +2710,6 @@ def build_status_handler(
             if auto_names is not None:
                 auto_names.manual(old, new)
             icon_store.rename(old, new)
-            if personas is not None:
-                personas.rename(old, new)
             if stars is not None:
                 stars.rename(old, new)
             if missions is not None:
@@ -3247,20 +3234,6 @@ def build_status_handler(
                 notify_snapshot()
             self._send_json(200, {"ok": True, "session": session, "starred": starred})
 
-        def _handle_get_persona(self) -> None:
-            """GET /persona?session=<name> — the session's pick plus the catalog the
-            pane's chips draw from, so labels have one owner (personas.py)."""
-            if personas is None:
-                self._send_json(503, {"error": "this bridge has no persona store"})
-                return
-            session = (self._query().get("session") or [""])[0]
-            if not SESSION_NAME_RE.fullmatch(session):
-                self._send_json(400, {"error": "invalid session name"})
-                return
-            self._send_json(
-                200, {"session": session, "persona": personas.get(session), "personas": [persona.card() for persona in PERSONAS]}
-            )
-
         def _topic_since(self, raw: object) -> tuple[bool, float | None]:
             """`since` as a tmux `session_created` (whole epoch seconds), or None when absent."""
             if raw is None or raw == "":
@@ -3344,31 +3317,6 @@ def build_status_handler(
                     "shown": auto_names.get_all().get(session) if auto_names is not None else None,
                 },
             )
-
-        def _handle_set_persona(self) -> None:
-            """POST /persona {"session": <name>, "persona": <id> | null} — pick or clear
-            a session's work persona. It reaches the agent on its next prompt, as
-            the UserPromptSubmit hook's answer (personas.py owns why)."""
-            if not self._origin_allowed():
-                return
-            if personas is None:
-                self._send_json(503, {"error": "this bridge has no persona store"})
-                return
-            payload = self._read_json_object()
-            if payload is None:
-                return
-            session = payload.get("session")
-            persona = payload.get("persona")
-            if not isinstance(session, str) or not SESSION_NAME_RE.fullmatch(session):
-                self._send_json(400, {"error": "invalid session name"})
-                return
-            if persona is not None and persona not in PERSONAS_BY_ID:
-                self._send_json(400, {"error": f"persona must be null or one of: {', '.join(PERSONAS_BY_ID)}"})
-                return
-            personas.set(session, persona)
-            click.echo(f"  persona: {session}: {persona or '(none)'}")
-            notify_snapshot()
-            self._send_json(200, {"ok": True, "session": session, "persona": persona})
 
         def _handle_get_missions(self) -> None:
             """GET /missions[?mission=<id, id prefix or title>] — every open mission, or
@@ -3782,10 +3730,20 @@ def build_status_handler(
             return False
 
         def _handle_lead_state(self) -> None:
-            if not self._unavailable(lead_service, "LEAD store"):
-                state = lead_service.state_view()
-                # Which plan each run follows, and which plan step each run step delivers (lead/plan_link.py).
-                self._send_json(200, plan_link.annotate(state, plans.plan_for_path) if plans is not None else state)
+            """GET /lead/state — every run; with `?session=<name>`, only whether that session is a LEAD and its
+            merge setting, which is what a pane's toggle draws (index_patch.py; lead/runs.py § THE MERGE SETTING)."""
+            if self._unavailable(lead_service, "LEAD store") or lead_service is None:
+                return
+            session = self._query().get("session")
+            if session is not None:
+                if not SESSION_NAME_RE.fullmatch(session[0]):
+                    self._send_json(400, {"error": "invalid session name"})
+                    return
+                self._send_json(200, lead_service.merge_view(session[0]))
+                return
+            state = lead_service.state_view()
+            # Which plan each run follows, and which plan step each run step delivers (lead/plan_link.py).
+            self._send_json(200, plan_link.annotate(state, plans.plan_for_path) if plans is not None else state)
 
         def _handle_inbox(self) -> None:
             inbox = decision_inbox
@@ -4163,12 +4121,9 @@ def build_status_handler(
                     work_trees.forget(session)  # nor anywhere it worked (work_trees.py)
             elif event == "SessionEnd" and payload.get("reason") in USER_ENDED_REASONS and work_trees is not None:
                 work_trees.forget(session)
-            # The work persona and the mission ride back as this hook's answer
-            # (personas.py, missions.py).
+            # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
             if event == "UserPromptSubmit":
-                if personas is not None:
-                    hook_contexts.append(personas.context_for_prompt(session))
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
                 if lead_service is not None and answerable:  # the role survives /compact (lead/brief.py)
@@ -4485,7 +4440,6 @@ def start_status_server(
         records=SessionRecordStore(resolve_records_path()),
         closed=ClosedSessionStore(resolve_closed_path()),
         auto_names=SessionNameStore(resolve_names_path()),
-        personas=SessionPersonaStore(resolve_personas_path()),
         stars=SessionStarStore(resolve_stars_path()),
         missions=seeded_missions(MissionStore(resolve_missions_path()), settings),
         costs=SessionCostStore(resolve_costs_path()),

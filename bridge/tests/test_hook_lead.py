@@ -37,7 +37,7 @@ def test_lead_edits_are_denied_and_worker_questions_go_to_the_lead(tmp_path):
 
     assert "LEAD" in service.hook_prompt(lead) and run_id in service.hook_prompt(lead)
     assert "worker" in service.hook_prompt(worker) and service.hook_prompt("vc-7") is None
-    assert service.row_fields({"session": lead}) == {"lead": {"run": run_id, "open_decisions": 0}}
+    assert service.row_fields({"session": lead}) == {"lead": {"run": run_id, "open_decisions": 0, "merge": "manual"}}
     fields = {"run": run_id, "step": "S1"}
     # Legacy (step 6.8): /snapshot still carries the worker's block under its old key, for one release.
     assert service.row_fields({"session": worker}) == {"worker": fields, "crew": fields}

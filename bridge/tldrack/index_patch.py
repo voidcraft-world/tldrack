@@ -11,7 +11,7 @@ Every failure degrades gracefully to ttyd's stock page: the terminal still works
 you only lose the live font size, the Shift+Enter newline, the hidden
 scrollbar (see the style sheet in INJECTED_SCRIPT), copy-on-select, image attachments, ◧ DRAW,
 ◇ SKILLS, the buttons mounted plugins declare (pane_buttons.py), ⟳ SYNC, ⇡ DEPS, ✓ CHECKS, ⤒ TOP
-and the work-persona MODE selector.
+and, on a LEAD's pane, its merge toggle.
 
 Copy-on-select: a tmux copy reaches this page only as an OSC 52 escape, which
 ttyd's xterm.js drops. The script handles it. Why, and the read-refusal rule:
@@ -518,120 +518,99 @@ INJECTED_SCRIPT = r"""
         start_skill(button, 'sync-main');
     }
 
-    /* Work persona, top left: how hard THIS session's agent verifies. Nothing is typed —
-       the bridge answers the agent's next UserPromptSubmit hook with it. The catalog and
-       the why: bridge/tldrack/personas.py. Loaded once the terminal
-       opens (and on focus), so a pick made from another surface shows here.
+    /* A LEAD's merge setting, top left: AUTO-MERGE or MANUAL-MERGE. Drawn ONLY on a lead's pane; every
+       other pane shows nothing there. Nothing is typed: the bridge restates the setting in the lead's next
+       prompt hook. The setting, its words and why the bridge is what merges: bridge/tldrack/lead/runs.py
+       § THE MERGE SETTING. Loaded once the terminal opens and on focus, so two pages on one session agree.
+       Two hues, so the state reads without reading the word. */
+    var MERGE_HUES = { auto: '#5fc48a', manual: '#e0a650' };
+    var MERGE_DIM = '#4d6466';
+    var merge_box = null;
+    var merge_words = {};
+    var merge_states = null;
+    var merge_value = null;
+    var merge_busy = false;
 
-       Drawn as ONE mode selector, not as more buttons: the top-right row is actions,
-       these are three settings of one dial. A shared rail, a radio dot, and a rigor
-       meter whose pips count up the catalog order (fast → careful) is what ties the
-       three together; the hue ramp is what tells them apart at a glance. */
-    var PERSONA_HUES = ['#e0a650', '#5fc4b8', '#7fa8e8'];  // fast → careful; extra modes reuse the last
-    var PERSONA_DIM = '#6d8889';
-    var persona_row = null;
-    var persona_buttons = [];
-    var persona_active = null;
-    var persona_busy = false;
-
-    function paint_personas() {
-        var n = persona_buttons.length;
-        persona_buttons.forEach(function (entry) {
-            var on = entry.id === persona_active;
-            var hue = entry.hue;
-            entry.button.setAttribute('aria-checked', on ? 'true' : 'false');
-            entry.button.style.background = on ? 'rgba(255,255,255,0.06)' : 'transparent';
-            entry.button.style.boxShadow = on ? 'inset 2px 0 0 ' + hue : 'none';
-            entry.dot.textContent = on ? '●' : '○';
-            entry.dot.style.color = on ? hue : PERSONA_DIM;
-            entry.name.style.color = on ? '#eafcfc' : PERSONA_DIM;
-            var pips = '';
-            for (var i = 0; i < n; i++) pips += i <= entry.rank ? '▮' : '▯';
-            entry.meter.textContent = pips;
-            entry.meter.style.color = on ? hue : '#3d5557';
+    function paint_merge() {
+        if (!merge_box || !merge_states) return;
+        Object.keys(merge_words).forEach(function (key) {
+            var on = key === merge_value;
+            merge_words[key].style.color = on ? MERGE_HUES[key] : MERGE_DIM;
+            merge_words[key].style.fontWeight = on ? 'bold' : 'normal';
         });
-        if (persona_row) persona_row.style.borderColor = persona_active ? '#527476' : '#2b4446';
+        var state = merge_states[merge_value];
+        merge_box.setAttribute('aria-checked', merge_value === 'auto' ? 'true' : 'false');
+        merge_box.title = state ? state.title : '';
+        merge_box.style.borderLeftColor = MERGE_HUES[merge_value] || MERGE_DIM;
+        merge_box.style.display = 'flex';
     }
 
-    function set_persona(id) {
+    function draw_merge(view) {
+        if (!view || !view.lead || !view.states || !MERGE_HUES[view.merge]) {
+            merge_box.style.display = 'none';  // not a lead (any more), or an older bridge
+            return;
+        }
+        merge_states = view.states;
+        merge_value = view.merge;
+        if (!merge_box.children.length) {
+            ['auto', 'manual'].forEach(function (key, index) {
+                if (index) {
+                    var bar = document.createElement('span');
+                    bar.textContent = '|';
+                    bar.style.color = '#2b4446';
+                    merge_box.appendChild(bar);
+                }
+                var word = document.createElement('span');
+                word.textContent = merge_states[key].label;
+                merge_box.appendChild(word);
+                merge_words[key] = word;
+            });
+        }
+        paint_merge();
+    }
+
+    function load_merge() {
         var session = arg_session();
-        if (!session) { image_result('No session named in this pane'); return; }
-        if (persona_busy) return;
-        persona_busy = true;
-        var next = id === persona_active ? null : id;
-        fetch(attachment_url('/persona'), {
+        if (!session || !merge_box) return;
+        fetch(attachment_url('/lead/state') + '?session=' + encodeURIComponent(session), {
+            signal: AbortSignal.timeout(10000)
+        }).then(function (response) {
+            if (!response.ok) { merge_box.style.display = 'none'; return; }
+            return response.json().then(draw_merge);
+        }).catch(function () { /* bridge down: the toggle waits for the next focus */ });
+    }
+
+    function flip_merge() {
+        var session = arg_session();
+        if (!session || merge_busy || !merge_states) return;
+        merge_busy = true;
+        var next = merge_value === 'auto' ? 'manual' : 'auto';
+        fetch(attachment_url('/lead/merge-mode'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session: session, persona: next }),
+            body: JSON.stringify({ lead: session, merge: next }),
             signal: AbortSignal.timeout(10000)
         }).then(function (response) {
             return response.json().then(function (result) {
-                if (!response.ok) throw new Error(result.error || 'Persona not saved — restart the bridge');
-                persona_active = result.persona || null;
-                paint_personas();
-                var picked = persona_buttons.filter(function (entry) { return entry.id === persona_active; })[0];
-                image_result(picked ? picked.label + ' from your next prompt' : 'Persona off from your next prompt');
+                if (!response.ok) throw new Error(result.error || 'Merge setting not saved: restart the bridge');
+                draw_merge(result);
+                image_result(merge_states[merge_value].label + " from the lead's next wake");
             });
         }).catch(function (error) { image_result(error.message); })
-            .finally(function () { persona_busy = false; });
+            .finally(function () { merge_busy = false; });
     }
 
-    function render_personas(catalog) {
-        if (persona_buttons.length || !Array.isArray(catalog)) return;
-        var head = document.createElement('div');
-        head.textContent = 'MODE';
-        head.style.cssText = 'font-size:10px;letter-spacing:0.18em;color:' + PERSONA_DIM + ';padding:0 6px 2px;';
-        persona_row.appendChild(head);
-        catalog.forEach(function (card, rank) {
-            var button = document.createElement('button');
-            button.setAttribute('role', 'radio');
-            button.setAttribute('aria-label', card.label + ' mode');
-            button.title = card.title + '. Applies from the next prompt; press the lit one to turn it off';
-            button.style.cssText = 'font:inherit;color:inherit;background:transparent;border:0;padding:3px 6px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px;width:100%;text-align:left;';
-            var dot = document.createElement('span');
-            var name = document.createElement('span');
-            var meter = document.createElement('span');
-            name.textContent = card.glyph + ' ' + card.label;
-            name.style.cssText = 'flex:1;min-width:6.5em;letter-spacing:0.06em;';
-            meter.style.cssText = 'font-size:10px;letter-spacing:1px;';
-            meter.setAttribute('aria-hidden', 'true');
-            button.appendChild(dot);
-            button.appendChild(name);
-            button.appendChild(meter);
-            button.addEventListener('click', function () { set_persona(card.id); });
-            persona_row.appendChild(button);
-            persona_buttons.push({ id: card.id, label: card.label, rank: rank, button: button,
-                                   dot: dot, name: name, meter: meter,
-                                   hue: PERSONA_HUES[Math.min(rank, PERSONA_HUES.length - 1)] });
-        });
-        persona_row.style.display = 'flex';
+    function install_merge_toggle() {
+        merge_box = document.createElement('button');
+        merge_box.setAttribute('role', 'switch');
+        merge_box.setAttribute('aria-label', 'Merge setting');
+        // Hidden until the bridge says this pane is a lead's.
+        merge_box.style.cssText = 'position:fixed;left:8px;top:4px;z-index:20;display:none;align-items:center;gap:6px;padding:4px 8px;background:#091419;border:1px solid #2b4446;border-left-width:3px;font:12px monospace;letter-spacing:0.06em;cursor:pointer;white-space:nowrap;';
+        merge_box.addEventListener('click', flip_merge);
+        document.body.appendChild(merge_box);
+        window.addEventListener('focus', load_merge);
     }
-
-    function load_personas() {
-        var session = arg_session();
-        if (!session || !persona_row) return;
-        fetch(attachment_url('/persona') + '?session=' + encodeURIComponent(session), {
-            signal: AbortSignal.timeout(10000)
-        }).then(function (response) {
-            if (!response.ok) return;  // an older bridge: no chips, nothing else lost
-            return response.json().then(function (result) {
-                render_personas(result.personas);
-                persona_active = result.persona || null;
-                paint_personas();
-            });
-        }).catch(function () { /* bridge down: the chips wait for the next focus */ });
-    }
-
-    function install_personas() {
-        persona_row = document.createElement('div');
-        persona_row.setAttribute('aria-label', 'Work persona');
-        persona_row.setAttribute('role', 'radiogroup');
-        // Hidden until the catalog arrives: an older bridge draws no empty frame.
-        persona_row.style.cssText = 'position:fixed;left:8px;top:4px;z-index:20;display:none;flex-direction:column;align-items:stretch;gap:1px;padding:4px 2px 4px 0;background:#091419;border:1px solid #2b4446;border-left-width:2px;font:12px monospace;color:#c6dddd;';
-        document.body.appendChild(persona_row);
-        window.addEventListener('focus', load_personas);
-    }
-    install_personas();
+    install_merge_toggle();
 
     function install_image_paste() {
         /* Two rows: this pane's tools on top; below, the buttons that start a repo agent in its own
@@ -772,7 +751,7 @@ INJECTED_SCRIPT = r"""
         if (!term || typeof term.attachCustomKeyEventHandler !== 'function') return;
         clearInterval(poll);
         apply_font_size();  // config usually lands before the WebSocket opens
-        load_personas();
+        load_merge();
         install_osc52_copy(term);
         term.attachCustomKeyEventHandler(function (ev) {
             if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {

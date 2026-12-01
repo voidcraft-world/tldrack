@@ -1,0 +1,220 @@
+"""`lead merge <step>`: the bridge merges a step's pull request, after checking it itself.
+
+Why the bridge and not the lead: lead/runs.py § THE MERGE SETTING. This module is the check, as a table run
+in order like close.py's: the FIRST failing row refuses, with its code, so the lead learns exactly what is
+missing. Every fact comes from the bridge's own store and from GitHub (`gh pr view`), never from what the
+lead or the worker wrote.
+
+The rows, in order:
+1. the run's merge setting is `auto` (MANUAL-MERGE: the operator merges, or flips the toggle);
+2. the step is a change step of this run, with its own pull request: the PR the run's task group opened for
+   the step's branch, whose head branch and base branch GitHub confirms;
+3. it is open, not a draft, and GitHub says it merges cleanly;
+4. its head is the commit the worker reported tested with `lead ready`;
+5. its checks pass, or it has none. A failing or a pending check refuses, and the refusal names it;
+6. its worker is free or gone: a busy worker may still push.
+
+The merge itself never takes `--admin`, never `--auto`, never bypasses a check, and passes
+`--match-head-commit`, so GitHub refuses it if anything was pushed after the checks were read. It never
+deletes a branch: that, and the worktree, are the harbor's CLEAN.
+
+── THE METHOD IS THE REPOSITORY'S HABIT ──────────────────────────────────────
+A merge commit, a squash or a rebase, as the repository's last merged pull requests were (`habit`): a merge
+commit has two parents, a squash or rebase one. The habit must be a method the repository allows; with no
+history, the first allowed of merge, squash, rebase. A lead never chooses it.
+
+── ORDER: MERGE, THEN CLOSE ──────────────────────────────────────────────────
+`lead merge` runs while the worker is still alive, and `lead close` after it. Merging first means a refusal
+(a check gone red, a conflict) still finds the worker in its tree to fix it; closing first would have
+killed it. The close's own proof still runs whole: the merge is recorded on the step with the head GitHub
+merged, and the service lays that over the plugin's record (runs.py `merged_overlay`), so `publication`
+(close.py) finds the claim on the merged head even after GitHub deleted the branch. A step the lead closed
+first can still be merged: NEXT offers it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from tldrack.lead.runs import AUTO_MERGE
+
+GH_TIMEOUT = 60
+#: A background thread has nobody to answer a prompt; a prompt there is a hang.
+GH_ENV = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GIT_TERMINAL_PROMPT": "0"}
+#: A supervisor's PATH may hold none of the usual places.
+GH_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+PR_FIELDS = "number,url,state,isDraft,mergeable,mergeStateStatus,headRefName,headRefOid,baseRefName,statusCheckRollup"
+#: How many of the repository's last merged PRs say what its habit is.
+HABIT_SAMPLE = 10
+#: (`gh pr merge` flag, `gh repo view` field that allows it), in the order a repository with no history uses.
+METHODS = (("--merge", "mergeCommitAllowed"), ("--squash", "squashMergeAllowed"), ("--rebase", "rebaseMergeAllowed"))
+#: GitHub's `mergeStateStatus` values that refuse, and why (the rest are CLEAN, HAS_HOOKS, UNSTABLE).
+MERGE_STATE_REFUSALS = {
+    "DIRTY": ("conflicting", "it conflicts with its base: its worker merges the base in"),
+    "BEHIND": ("behind", "it is behind its base, and the base requires it up to date: its worker merges the base in"),
+    "BLOCKED": ("blocked", "the base's branch protection blocks it (a required review?): the operator merges it"),
+    "DRAFT": ("draft", "it is a draft"),
+}
+_FAILING = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE"}
+
+
+@dataclass
+class MergeFacts:
+    mode: str
+    kind: str
+    #: The PR the task group recorded for the step's branch, and the branch and base the run expects.
+    pr_url: str | None
+    branch: str
+    base: str
+    #: The worker's tested commit (`lead ready`), or None with no claim.
+    claim_head: str | None
+    #: The worker's live state; None when it is gone.
+    worker_state: str | None = None
+    already_merged: bool = False
+    #: `gh pr view`, summarized by `pr_facts`; None when gh could not say.
+    pr: dict | None = None
+    gh_error: str | None = None
+    checks: dict = field(default_factory=lambda: {"failing": [], "pending": [], "passing": 0})
+
+
+def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
+    """(None, "merge") to merge, else (code, why). Pure: the module's table, in order."""
+    if f.mode != AUTO_MERGE:
+        return (
+            "manual",
+            "this lead is on MANUAL-MERGE: the operator merges its PRs, or flips the toggle on your pane to AUTO-MERGE",
+        )
+    if f.kind != "change":
+        return "not_a_change", "a report step has no pull request"
+    if f.already_merged:
+        return "merged", "its PR is already merged: `tldrack lead close` it"
+    if not f.pr_url:
+        return "no_pr", "the step has no pull request yet"
+    if PR_URL_RE.fullmatch(f.pr_url) is None:
+        return "no_pr", f"{f.pr_url} is not a GitHub pull request"
+    if f.pr is None:
+        return "gh_error", f"gh could not read the PR: {f.gh_error or 'no answer'}"
+    pr = f.pr
+    if pr["head"] != f.branch or pr["base"] != f.base:
+        return (
+            "not_the_steps",
+            f"PR {pr['number']} merges {pr['head']} into {pr['base']}, not this step's {f.branch} into {f.base}",
+        )
+    if pr["state"] == "MERGED":
+        return "merged", "its PR is already merged: `tldrack lead close` it"
+    if pr["state"] != "OPEN":
+        return "closed", f"PR {pr['number']} is closed, not open"
+    if pr["draft"]:
+        return "draft", f"PR {pr['number']} is a draft"
+    if pr["mergeable"] == "CONFLICTING":
+        return "conflicting", f"PR {pr['number']} conflicts with {f.base}: its worker merges the base in"
+    if pr["mergeable"] != "MERGEABLE":
+        return "unknown", f"GitHub has not worked out whether PR {pr['number']} merges yet: try again in a minute"
+    if pr["merge_state"] in MERGE_STATE_REFUSALS:
+        code, why = MERGE_STATE_REFUSALS[pr["merge_state"]]
+        return code, f"PR {pr['number']}: {why}"
+    if not f.claim_head:
+        return "no_claim", "the worker has not reported a tested commit (`tldrack lead ready`): only that commit merges"
+    if pr["head_sha"] != f.claim_head:
+        return (
+            "not_the_claim",
+            f"PR {pr['number']}'s head {pr['head_sha'][:12]} is not the commit the worker reported tested "
+            f"({f.claim_head[:12]}): its worker reports ready again",
+        )
+    if f.checks["failing"]:
+        return "checks_failing", f"failing checks on PR {pr['number']}: {', '.join(f.checks['failing'])}"
+    if f.checks["pending"]:
+        return "checks_pending", f"checks still running on PR {pr['number']}: {', '.join(f.checks['pending'])}"
+    if f.worker_state not in (None, "free"):
+        return "worker_busy", f"its worker is {f.worker_state}: it may still push. Merge once it is free"
+    return None, "merge"
+
+
+def checks_of(rollup: object) -> dict:
+    """`statusCheckRollup` → `{failing: [names], pending: [names], passing: n}`. It mixes CheckRuns (`status` +
+    `conclusion`, named by `name`) and commit statuses (`state`, named by `context`). Pure."""
+    out: dict = {"failing": [], "pending": [], "passing": 0}
+    for check in rollup if isinstance(rollup, list) else []:
+        if not isinstance(check, dict):
+            continue
+        name = str(check.get("name") or check.get("context") or "a check")[:80]
+        if "status" not in check and "state" in check:
+            state = str(check.get("state") or "").upper()
+            bucket = "failing" if state in ("FAILURE", "ERROR") else "passing" if state == "SUCCESS" else "pending"
+        elif str(check.get("status") or "").upper() != "COMPLETED":
+            bucket = "pending"
+        else:
+            bucket = "failing" if str(check.get("conclusion") or "").upper() in _FAILING else "passing"
+        if bucket == "passing":
+            out["passing"] += 1
+        else:
+            out[bucket].append(name)
+    return out
+
+
+def pr_facts(text: str) -> dict | None:
+    """`gh pr view --json PR_FIELDS` → what `decide_merge` reads, or None for anything else. Pure."""
+    try:
+        view = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(view, dict) or not isinstance(view.get("number"), int):
+        return None
+    head = view.get("headRefOid")
+    return {
+        "number": view["number"],
+        "state": str(view.get("state") or "").upper(),
+        "draft": view.get("isDraft") is True,
+        "mergeable": str(view.get("mergeable") or "").upper(),
+        "merge_state": str(view.get("mergeStateStatus") or "").upper(),
+        "head": str(view.get("headRefName") or ""),
+        "base": str(view.get("baseRefName") or ""),
+        "head_sha": head if isinstance(head, str) and SHA_RE.fullmatch(head) else "",
+        "checks": checks_of(view.get("statusCheckRollup")),
+    }
+
+
+def habit(allowed: Mapping[str, object], parents: list[int]) -> str | None:
+    """The `gh pr merge` flag this repository merges with (§ THE METHOD IS THE REPOSITORY'S HABIT), or None when
+    it allows none. `parents`: the parent count of each recent merged PR's merge commit, newest first. Pure."""
+    permitted = [flag for flag, key in METHODS if allowed.get(key) is True]
+    if not permitted:
+        return None
+    merges = sum(1 for n in parents if n >= 2)
+    singles = sum(1 for n in parents if n == 1)
+    if merges or singles:
+        wanted = ["--merge"] if merges >= singles else ["--squash", "--rebase"]
+        for flag in wanted:
+            if flag in permitted:
+                return flag
+    return permitted[0]
+
+
+def repo_of(url: str) -> tuple[str, str] | None:
+    """`(owner/name, number)` of a GitHub pull request URL, or None."""
+    match = PR_URL_RE.fullmatch(url)
+    return (match.group(1), match.group(2)) if match else None
+
+
+def run_gh(argv: list[str]) -> tuple[int, str]:
+    """One `gh` call: (exit code, stdout), or (code, the end of stderr) when it fails. Never a prompt, never a
+    hang past `GH_TIMEOUT`, never the bridge's own working directory's branches: every call names `--repo`."""
+    found = shutil.which("gh") or next((f"{d}/gh" for d in GH_DIRS if os.access(f"{d}/gh", os.X_OK)), None)
+    if found is None:
+        return 127, "the `gh` CLI was not found on this machine"
+    env = {**os.environ, **GH_ENV}
+    try:
+        done = subprocess.run([found, *argv[1:]], capture_output=True, text=True, timeout=GH_TIMEOUT, check=False, env=env)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return 1, f"gh: {type(err).__name__}"
+    if done.returncode:
+        return done.returncode, (done.stderr.strip() or done.stdout.strip() or "gh failed")[-400:]
+    return 0, done.stdout.strip()

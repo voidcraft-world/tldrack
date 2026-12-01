@@ -1,0 +1,392 @@
+"""A lead's merge setting and `lead merge` (lead/runs.py § THE MERGE SETTING, lead/merge.py): the default, the
+operator's flip over the lead surface, what the lead hears and reads in `lead status`, and the bridge's own
+checks before it merges a step's pull request."""
+
+import json
+import threading
+from dataclasses import replace
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+
+import pytest
+from dev_page import DEV_SETTINGS
+from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appears
+
+from tldrack import main as main_module
+from tldrack.icons import SessionIconStore
+from tldrack.lead.merge import MergeFacts, checks_of, decide_merge, habit
+from tldrack.lead.runs import next_actions
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.profiles import Profile, ProfileRegistry
+from tldrack.rack_db import RackDb
+
+
+def flip(service, lead, merge):
+    """The pane toggle: the operator's page names the lead, and no pane of its own."""
+    return ok(service.handle("merge-mode", {"lead": lead, "merge": merge}, None))
+
+
+def launch(service):
+    return ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+
+
+# ── the setting ──────────────────────────────────────────────────────────────
+
+
+def test_a_new_lead_is_manual_until_the_operator_sets_one_then_takes_the_last_value_set(tmp_path):
+    service, _fake, _ = build(tmp_path)
+    first = launch(service)
+    assert service.merge_view(first)["merge"] == "manual", "before the operator ever sets one"
+    assert flip(service, first, "auto")["merge"] == "auto"
+    second = launch(service)
+    assert service.merge_view(second)["merge"] == "auto", "the value the operator last set on any lead"
+    flip(service, second, "manual")
+    third = launch(service)
+    assert service.merge_view(third)["merge"] == "manual"
+    assert service.merge_view(first)["merge"] == "auto", "a flip changes its own lead only"
+
+
+def test_the_setting_is_read_and_set_over_the_lead_surface(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
+    view = service.merge_view(lead)
+    assert view == {"session": lead, "lead": True, "run": run_id, "merge": "manual", "states": view["states"]}
+    assert set(view["states"]) == {"auto", "manual"} and view["states"]["auto"]["label"] == "AUTO-MERGE"
+    assert service.merge_view("vc-7") == {"session": "vc-7", "lead": False}, "a worker's or any other pane draws nothing"
+    assert service.merge_view("gone") == {"session": "gone", "lead": False}
+
+    assert flip(service, lead, "auto")["merge"] == "auto"
+    assert service.state_view()["runs"][0]["merge"] == "auto"
+    assert service.row_fields({"session": lead})["lead"]["merge"] == "auto"
+    assert any(e["kind"] == "merge_mode" and e["detail"] == {"merge": "auto"} for e in service.runs.history(run_id))
+
+    refused = service.handle("merge-mode", {"lead": lead, "merge": "manual"}, lead)
+    assert refused[0] == 403 and "operator" in refused[1]["error"], "a lead never flips its own setting"
+    assert service.handle("merge-mode", {"lead": "vc-7", "merge": "auto"}, None)[0] == 404
+    assert service.handle("merge-mode", {"lead": lead, "merge": "sometimes"}, None)[0] == 400
+    assert service.handle("merge-mode", {"merge": "auto"}, None)[0] == 400
+    assert service.merge_view(lead)["merge"] == "auto"
+
+
+def test_adopt_keeps_the_runs_value(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    flip(service, lead, "auto")
+    fake.drop(lead)
+    fresh = launch(service)
+    flip(service, fresh, "manual")
+    ok(service.handle("adopt", {"run": run_id}, fresh))
+    assert service.merge_view(fresh) == {**service.merge_view(fresh), "run": run_id, "merge": "auto"}
+
+
+def test_the_hook_line_and_the_status_header_name_the_setting(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, _run_id = launch_and_start(service, fake, steps=("S1",))
+    service.tick()
+    assert "Merge setting: MANUAL-MERGE" in service.hook_prompt(lead)
+    assert "\nmerge: manual · " in ok(service.handle("status", {}, lead))["text"]
+    flip(service, lead, "auto")
+    line = service.hook_prompt(lead)
+    assert "Merge setting: AUTO-MERGE" in line and "Merge setting: MANUAL-MERGE" not in line
+    assert "`tldrack lead merge <step>`" in line and "never `gh pr merge` by hand" in line
+    status = ok(service.handle("status", {}, lead))
+    assert "\nmerge: auto · " in status["text"] and status["merge"] == "auto"
+
+
+def test_a_lead_with_no_run_reads_its_setting_too(tmp_path):
+    service, _fake, _ = build(tmp_path)
+    lead = launch(service)
+    service.tick()
+    assert "\nmerge: manual · " in ok(service.handle("status", {}, lead))["text"]
+
+
+# ── NEXT ─────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def green(tmp_path):
+    """S1 published with a green PR; S2 follows it."""
+    service, fake, clock = build(tmp_path)
+    lead = launch(service)
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))["run"]
+    ok(service.handle("step", {"steps": [{"id": "S1", "title": "one", "brief": "b"}]}, lead))
+    ok(service.handle("step", {"steps": [{"id": "S2", "title": "two", "brief": "b", "after": ["S1"]}]}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    fake.gh.open_pr(branch)
+    service.tick()
+    assert service.runs.step(run_id, "S1")["state"] == "published"
+    return service, fake, lead, run_id, worker, branch
+
+
+def test_manual_next_closes_as_before_and_names_what_waits_on_the_operator(green):
+    service, _fake, lead, _run_id, _worker, _branch = green
+    status = ok(service.handle("status", {}, lead))
+    assert {"verb": "close", "step": "S1", "why": "PR open, CI passing"} in status["next"]
+    assert not any(a["verb"] == "merge" for a in status["next"])
+    assert "  S1 waits for the operator to merge PR 7 (S2 follows it)" in status["text"]
+
+
+def test_auto_next_merges_then_closes(green):
+    service, fake, lead, _run_id, _worker, _branch = green
+    flip(service, lead, "auto")
+    status = ok(service.handle("status", {}, lead))
+    assert {"verb": "merge", "step": "S1", "why": "PR open, CI passing"} in status["next"]
+    assert "  merge S1 — PR open, CI passing" in status["text"]
+    assert not any(a["verb"] in ("close", "wait") for a in status["next"])
+    ok(service.handle("merge", {"step": "S1"}, lead))
+    verbs = {(a["verb"], a["step"]) for a in ok(service.handle("status", {}, lead))["next"]}
+    assert ("close", "S1") in verbs and ("spawn", "S2") in verbs and ("merge", "S1") not in verbs
+
+
+def test_next_offers_the_merge_of_a_step_closed_before_it_merged():
+    run = {"parallel_max": 3, "spawn_cap": 9, "spawns": 1}
+    steps = [{"step_id": "S1", "state": "closed", "branch": "b", "after": [], "kind": "change"}]
+    workers = {"b": {"pr_url": "https://github.com/o/r/pull/9", "pr_state": "open", "ci": "none"}}
+
+    def actions(merge):
+        return next_actions(run, steps, live={}, workers=workers, parked=set(), questions=[], merge=merge)
+
+    assert [(a["verb"], a["step"]) for a in actions("auto")] == [("merge", "S1"), ("end", None)]
+    (wait, end) = actions("manual")
+    assert wait["line"] == "S1 waits for the operator to merge PR 9" and end["verb"] == "end"
+
+
+# ── lead merge ───────────────────────────────────────────────────────────────
+
+
+def refusal(service, lead, step="S1"):
+    status, body = service.handle("merge", {"step": step}, lead)
+    assert status == 409, body
+    return body
+
+
+def test_merge_refuses_under_manual_and_never_asks_github(green):
+    service, fake, lead, _run_id, _worker, _branch = green
+    body = refusal(service, lead)
+    assert body["code"] == "manual" and "MANUAL-MERGE" in body["error"] and "toggle" in body["error"]
+    assert fake.gh.calls == [] and fake.gh.merges() == []
+
+
+def test_merge_refuses_a_failing_check_and_names_it(green):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(
+        branch,
+        checks=[
+            {"name": "ci-ok", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ],
+    )
+    body = refusal(service, lead)
+    assert body["code"] == "checks_failing" and "lint" in body["error"] and "ci-ok" not in body["error"]
+    assert fake.gh.merges() == []
+
+
+def test_merge_refuses_a_pending_check_and_names_it(green):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(branch, checks=[{"context": "deploy-preview", "state": "PENDING"}])
+    body = refusal(service, lead)
+    assert body["code"] == "checks_pending" and "deploy-preview" in body["error"] and fake.gh.merges() == []
+
+
+def test_merge_refuses_a_pull_request_that_is_not_the_steps_own(green):
+    service, fake, lead, _run_id, _worker, _branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr("someone/else")
+    body = refusal(service, lead)
+    assert body["code"] == "not_the_steps" and "someone/else" in body["error"] and fake.gh.merges() == []
+    fake.gh.open_pr(_branch, base="release")
+    assert refusal(service, lead)["code"] == "not_the_steps", "nor the step's branch into another base"
+
+
+def test_merge_refuses_a_head_that_is_not_the_tested_commit(green):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(branch, head=H2)  # pushed after `ready`
+    assert refusal(service, lead)["code"] == "not_the_claim" and fake.gh.merges() == []
+
+
+def test_merge_on_the_happy_path_makes_the_steps_after_it_spawnable_at_once(green):
+    service, fake, lead, run_id, worker, branch = green
+    flip(service, lead, "auto")
+    assert service.handle("spawn", {"step": "S2"}, lead)[0] == 409, "S2 waits for S1's merge"
+    fake.gh.history = ["e" * 40]
+    fake.git.calls.clear()
+    body = ok(service.handle("merge", {"step": "S1"}, lead))
+    assert body["pr"] == 7 and body["method"] == "merge" and body["spawnable"] == ["S2"]
+    assert body["commit"] == "d" * 40 and "lead close S1" in body["next"]
+    ((merge,),) = [fake.gh.merges()]
+    assert merge == ["gh", "pr", "merge", "7", "--repo", "o/r", "--merge", "--match-head-commit", H1]
+    assert not any(flag in argv for argv in fake.gh.calls for flag in ("--admin", "--auto", "--delete-branch"))
+    # The worktree plugin has not polled: its record still says open. The bridge's own record says merged.
+    assert fake.worktree.worker(branch)["pr_state"] == "open"
+    step = service.runs.step(run_id, "S1")
+    assert step["merged"]["head"] == H1 and step["merged"]["pr"] == 7
+    ok(service.handle("spawn", {"step": "S2"}, lead))
+
+    # The watcher does not announce the merge a second time.
+    service.tick()
+    assert [e["kind"] for e in service.runs.history(run_id)].count("merged") == 1
+
+    # Then the verified close, even once GitHub has deleted the branch.
+    fake.git.tips.pop(branch)
+    closed = ok(service.handle("close", {"step": "S1"}, lead))
+    assert closed["delivered"] == "ready" and worker in fake.killed
+    assert refusal(service, lead)["code"] == "merged", "merged once"
+
+
+def test_a_refused_merge_on_github_records_nothing(green):
+    service, fake, lead, run_id, _worker, _branch = green
+    flip(service, lead, "auto")
+    fake.gh.refuse_merge = "Head branch was modified. Review and try the merge again."
+    status, body = service.handle("merge", {"step": "S1"}, lead)
+    assert status == 502 and "Head branch was modified" in body["error"]
+    assert service.runs.step(run_id, "S1").get("merged") is None
+
+
+def test_the_method_is_the_repositorys_habit(green):
+    service, fake, lead, _run_id, _worker, _branch = green
+    flip(service, lead, "auto")
+    fake.gh.history = ["e" * 40, "f" * 40]
+    real = fake.git.__class__.__call__  # the history below is squash-merged: one parent each
+
+    def git(argv):
+        if "rev-list" in argv:
+            oids = argv[argv.index("--parents") + 1 :]
+            return 0, "\n".join(f"{oid} {'1' * 40}" for oid in oids)
+        return real(fake.git, argv)
+
+    service.bridge.git = git
+    body = ok(service.handle("merge", {"step": "S1"}, lead))
+    assert body["method"] == "squash" and "--squash" in fake.gh.merges()[0]
+
+
+# ── the table and its pieces, pure ───────────────────────────────────────────
+
+GOOD = MergeFacts(
+    mode="auto",
+    kind="change",
+    pr_url="https://github.com/o/r/pull/7",
+    branch="lead/r-s1",
+    base="main",
+    claim_head=H1,
+    worker_state="free",
+    pr={
+        "number": 7,
+        "state": "OPEN",
+        "draft": False,
+        "mergeable": "MERGEABLE",
+        "merge_state": "CLEAN",
+        "head": "lead/r-s1",
+        "base": "main",
+        "head_sha": H1,
+        "checks": {"failing": [], "pending": [], "passing": 1},
+    },
+)
+
+
+def pr(**fields):
+    return replace(GOOD, pr={**GOOD.pr, **fields})
+
+
+@pytest.mark.parametrize(
+    "facts,code",
+    [
+        (GOOD, None),
+        (replace(GOOD, mode="manual"), "manual"),
+        (replace(GOOD, kind="report"), "not_a_change"),
+        (replace(GOOD, pr_url=None), "no_pr"),
+        (replace(GOOD, pr_url="https://example.com/o/r/pull/7"), "no_pr"),
+        (replace(GOOD, pr=None, gh_error="HTTP 401"), "gh_error"),
+        (pr(state="CLOSED"), "closed"),
+        (pr(draft=True), "draft"),
+        (pr(mergeable="CONFLICTING"), "conflicting"),
+        (pr(mergeable="UNKNOWN"), "unknown"),
+        (pr(merge_state="BLOCKED"), "blocked"),
+        (pr(merge_state="BEHIND"), "behind"),
+        (replace(GOOD, claim_head=None), "no_claim"),
+        (replace(GOOD, worker_state="busy"), "worker_busy"),
+        (replace(GOOD, worker_state=None), None),
+        (replace(GOOD, checks={"failing": [], "pending": [], "passing": 0}), None),
+    ],
+)
+def test_decide_merge_refuses_on_the_first_missing_fact(facts, code):
+    assert decide_merge(facts)[0] == code
+
+
+def test_checks_name_what_fails_and_what_runs():
+    rollup = [
+        {"name": "ci-ok", "status": "COMPLETED", "conclusion": "SUCCESS"},
+        {"name": "skipped", "status": "COMPLETED", "conclusion": "SKIPPED"},
+        {"name": "tests", "status": "IN_PROGRESS"},
+        {"context": "legacy", "state": "ERROR"},
+    ]
+    assert checks_of(rollup) == {"failing": ["legacy"], "pending": ["tests"], "passing": 2}
+    assert checks_of(None) == {"failing": [], "pending": [], "passing": 0}
+
+
+def test_habit_follows_history_within_what_the_repository_allows():
+    every = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True}
+    assert habit(every, [2, 2, 1]) == "--merge"
+    assert habit(every, [1, 1, 2]) == "--squash"
+    assert habit({"rebaseMergeAllowed": True}, [1, 1]) == "--rebase"
+    assert habit({"squashMergeAllowed": True}, [2, 2]) == "--squash", "a habit the repository no longer allows yields"
+    assert habit(every, []) == "--merge" and habit({}, [2]) is None
+
+
+# ── over HTTP: the pane page's two calls ─────────────────────────────────────
+
+
+@pytest.fixture
+def port(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
+    (tmp_path / ".claude-a").mkdir()
+    registry = ProfileRegistry(
+        [Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True)],
+        "claude-a",
+        home=tmp_path,
+        source="file",
+        which=lambda name: f"/usr/bin/{name}",
+    )
+    handler = build_status_handler(
+        profiles=registry,
+        rack_db=RackDb(tmp_path / "rack.sqlite"),
+        store=StatusStore(),
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        settings=DEV_SETTINGS,
+    )
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1]
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def call(port, method, path, body=None, headers=None):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers or {})
+    response = conn.getresponse()
+    answer = json.loads(response.read())
+    conn.close()
+    return response.status, answer
+
+
+def test_the_pane_reads_and_flips_through_the_lead_routes(port):
+    assert call(port, "GET", "/lead/state?session=vc-3") == (200, {"session": "vc-3", "lead": False})
+    assert call(port, "GET", "/lead/state?session=a%20b")[0] == 400
+    assert "runs" in call(port, "GET", "/lead/state")[1], "without ?session= it is every run, as before"
+    status, body = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"})
+    assert status == 404 and "not a live LEAD" in body["error"]
+    refused = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"}, {"Origin": "https://evil.example"})
+    assert refused[0] == 403
+    assert call(port, "GET", "/persona?session=vc-3")[0] == 404, "the work persona is gone"

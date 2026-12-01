@@ -18,6 +18,24 @@ refuses a step that already has a worker, is closed or is parked), never against
 the lead for; `woken_at` is when a wake line covered it; `delivered_at` is when `lead status` showed it.
 A wake is typed only for events not yet woken AND not yet delivered (the lead may have read them by
 itself), so one event never costs two wakes.
+
+── THE MERGE SETTING ─────────────────────────────────────────────────────────
+Whether a lead merges its own steps' pull requests is the operator's call, one value per lead: `auto`
+(AUTO-MERGE) or `manual` (MANUAL-MERGE). It was a sentence in the lead skill, on the hard floor, and twice a
+lead stopped a plan to wait for the operator to merge a reviewed, green PR (2026-12-01). So it is a setting
+the operator can see and flip: a toggle on the lead's pane (index_patch.py), restated to the lead in every
+prompt hook (brief.py `merge_line`), printed by `lead status` and read by NEXT.
+
+- Stored in `lead_sessions` (rack_db.py V7), keyed by the lead's identity, so it exists from the LEAD launch,
+  before `lead start`. A run reads its lead identity's value. RESUME re-notes that identity and `adopt`
+  restamps the new session with it, so both keep the run's value.
+- A new lead starts on the value the operator last set on any lead (`merge_set_at`); `manual` before they
+  ever set one, and for every lead launched before V7.
+- Under `auto` the BRIDGE merges, never the lead: `lead merge <step>` (service.py `verb_merge`) re-checks the
+  setting, the PR and its checks itself (lead/merge.py), so the rule is code, not a sentence a lead is
+  trusted to follow. Under `manual` it refuses.
+- A merge the bridge made is stored on its step (`merged`) and overlaid on the worktree plugin's record
+  (`merged_overlay`), so the steps after it are spawnable at once, not on the plugin's next PR poll.
 """
 
 from __future__ import annotations
@@ -68,6 +86,10 @@ SPAWNABLE = {
 #: States whose work an answer can overturn.
 REOPENABLE = ("working", "ready", "published", "reported", "closed")
 FINAL = ("closed", "abandoned")
+#: The two merge settings (§ THE MERGE SETTING). Their words for people: brief.py `MERGE_STATES`.
+AUTO_MERGE, MANUAL_MERGE = "auto", "manual"
+MERGE_MODES = (AUTO_MERGE, MANUAL_MERGE)
+DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
 MAX_PARALLEL = 8
 MAX_STEPS = 64
@@ -152,6 +174,8 @@ def _row(r: sqlite3.Row) -> dict:
         out["observed"] = json.loads(out["observed"] or "{}")
     if out.get("close_facts"):
         out["close_facts"] = json.loads(out["close_facts"])
+    if out.get("merged"):
+        out["merged"] = json.loads(out["merged"])
     if "detail" in out and isinstance(out["detail"], str) and out["detail"].startswith("{"):
         out["detail"] = json.loads(out["detail"])
     return out
@@ -165,12 +189,46 @@ class LeadRuns:
     # ── lead sessions ─────────────────────────────────────────────────────────
 
     def note_lead(self, identity: str, session: str, profile: str | None) -> None:
+        """A LEAD launch (or a RESUME, which re-notes its run's identity and keeps its merge setting). A new
+        lead starts on the merge setting the operator last set on any lead (§ THE MERGE SETTING)."""
         with self.db.write() as conn:
             conn.execute(
-                "INSERT INTO lead_sessions VALUES (?, ?, ?, ?) ON CONFLICT(identity) DO UPDATE "
-                "SET session = excluded.session, profile = excluded.profile",
-                (identity, session, profile, self._clock()),
+                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(identity) DO UPDATE SET session = excluded.session, profile = excluded.profile",
+                (identity, session, profile, self._clock(), self._last_merge(conn)),
             )
+
+    @staticmethod
+    def _last_merge(conn: sqlite3.Connection) -> str:
+        row = conn.execute(
+            "SELECT merge FROM lead_sessions WHERE merge_set_at IS NOT NULL ORDER BY merge_set_at DESC LIMIT 1"
+        ).fetchone()
+        return row["merge"] if row is not None and row["merge"] in MERGE_MODES else DEFAULT_MERGE
+
+    def merge_mode(self, identity: str | None) -> str:
+        """The merge setting of the lead with this identity: `auto` or `manual`. An identity with no row (no
+        launch was ever noted for it) is `manual`: nothing ever said it may merge."""
+        if not identity:
+            return DEFAULT_MERGE
+        with self.db.read() as conn:
+            row = conn.execute("SELECT merge FROM lead_sessions WHERE identity = ?", (identity,)).fetchone()
+        return row["merge"] if row is not None and row["merge"] in MERGE_MODES else DEFAULT_MERGE
+
+    def set_merge_mode(self, identity: str, session: str, mode: object) -> str:
+        """The operator's flip. It also becomes the default for the next lead launched."""
+        if mode not in MERGE_MODES:
+            raise LeadError(f"merge is one of {', '.join(MERGE_MODES)}")
+        with self.db.write() as conn:
+            # Strictly after every earlier flip, so "the last value set" never ties on a coarse clock.
+            latest = conn.execute("SELECT MAX(merge_set_at) FROM lead_sessions").fetchone()[0]
+            at = max(self._clock(), (latest or 0.0) + 0.001)
+            conn.execute(
+                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge, merge_set_at) "
+                "VALUES (?, ?, NULL, ?, ?, ?) ON CONFLICT(identity) DO UPDATE "
+                "SET merge = excluded.merge, merge_set_at = excluded.merge_set_at",
+                (identity, session, self._clock(), mode, at),
+            )
+        return str(mode)
 
     def lead_identities(self) -> set[str]:
         """Every lineage id that is a lead: launched as one, or leading an open run."""
@@ -400,10 +458,13 @@ class LeadRuns:
             "observed",
             "closed_at",
             "close_facts",
+            "merged",
         }
         if not set(fields) <= allowed:
             raise ValueError(f"unknown step fields: {set(fields) - allowed}")
-        values = {k: json.dumps(v) if k in ("observed", "close_facts") and v is not None else v for k, v in fields.items()}
+        values = {
+            k: json.dumps(v) if k in ("observed", "close_facts", "merged") and v is not None else v for k, v in fields.items()
+        }
         with self.db.write() as conn:
             row = conn.execute("SELECT state FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)).fetchone()
             if row is None:
@@ -591,6 +652,32 @@ class LeadRuns:
         return {"reopened": reopened}
 
 
+def merged_overlay(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Mapping]) -> dict[str, dict]:
+    """`workers` (branch → the worktree plugin's record) with every merge the BRIDGE made laid over it: such a
+    step's PR reads merged at its recorded head at once, before the plugin's poll sees it (§ THE MERGE
+    SETTING). Pure."""
+    out = {branch: dict(worker) for branch, worker in workers.items()}
+    for step in steps:
+        record, branch = step.get("merged"), step.get("branch")
+        if not record or not branch:
+            continue
+        worker = out.setdefault(branch, {"branch": branch})
+        if worker.get("pr_state") != "merged":
+            worker.update(pr_state="merged", pr_head=record.get("head"), pr_url=worker.get("pr_url") or record.get("url"))
+    return out
+
+
+def pr_number(url: object) -> str | None:
+    """`…/pull/112` → `112`, as `lead status` names a PR."""
+    tail = url.rstrip("/").rsplit("/", 1)[-1] if isinstance(url, str) else ""
+    return tail if tail.isdigit() else None
+
+
+def merge_waits(worker: Mapping[str, Any]) -> bool:
+    """Is this step's PR open and green, so that only a merge is left (by the bridge, or by the operator)?"""
+    return bool(worker.get("pr_url")) and worker.get("pr_state") in (None, "open") and worker.get("ci") in ("passing", "none")
+
+
 def next_actions(
     run: Mapping[str, Any],
     steps: list[Mapping[str, Any]],
@@ -599,11 +686,14 @@ def next_actions(
     workers: Mapping[str, Mapping],
     parked: set[str],
     questions: list[Mapping],
+    merge: str = DEFAULT_MERGE,
 ) -> list[dict]:
     """What the lead should do now, worked out from stored and live facts alone. Pure.
 
     `live` maps a step id to its worker's live snapshot row (absent or None: no live worker); `workers`
-    maps a branch to its task-group worker. Every verb this suggests is re-checked by its route."""
+    maps a branch to its task-group worker. `merge` is the run's merge setting (§ THE MERGE SETTING): under
+    AUTO-MERGE a reviewed, green PR is merged before its step closes; under MANUAL-MERGE it closes as before,
+    and a `wait` line names each PR that waits on the operator. Every verb this suggests is re-checked by its route."""
     by_id = {s["step_id"]: s for s in steps}
     merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
     actions: list[dict] = []
@@ -637,11 +727,16 @@ def next_actions(
             actions.append({"verb": verb, "step": sid, "why": "an answer overturned the assumption it was built on"})
         elif state == "published":
             ci = worker.get("ci")
-            if ci == "failing":
+            free = row is None or row.get("state") == "free"
+            if worker.get("pr_state") == "merged":
+                if free:
+                    actions.append({"verb": "close", "step": sid, "why": "its PR merged"})
+            elif ci == "failing":
                 verb = "tell" if row is not None else "spawn --follow-up"
                 actions.append({"verb": verb, "step": sid, "why": "CI is failing on its PR"})
-            elif ci in ("passing", "none") and (row is None or row.get("state") == "free"):
-                actions.append({"verb": "close", "step": sid, "why": f"PR open, CI {ci}"})
+            elif ci in ("passing", "none") and free:
+                verb = "merge" if merge == AUTO_MERGE and merge_waits(worker) else "close"
+                actions.append({"verb": verb, "step": sid, "why": f"PR open, CI {ci}"})
         elif state == "reported" and (row is None or row.get("state") == "free"):
             actions.append({"verb": "close", "step": sid, "why": "report saved"})
         elif (
@@ -657,6 +752,20 @@ def next_actions(
             if not (s.get("observed") or {}).get("started"):
                 why = "its worker is idle and never started: QUEUED says whether its brief still waits; else tell it to run `tldrack lead brief`"
                 actions.append({"verb": "tell", "step": sid, "why": why})
+    for s in steps:
+        worker = workers.get(s.get("branch") or "") or {}
+        if s["kind"] != "change" or s["state"] not in ("published", "closed") or not merge_waits(worker):
+            continue
+        if merge == AUTO_MERGE:
+            if s["state"] == "closed":  # closed before it merged: the merge is still the lead's to make
+                actions.append({"verb": "merge", "step": s["step_id"], "why": f"PR open, CI {worker.get('ci')}"})
+            continue
+        number = pr_number(worker.get("pr_url")) or "?"
+        after = [o["step_id"] for o in steps if s["step_id"] in o["after"] and o["state"] not in FINAL]
+        line = f"{s['step_id']} waits for the operator to merge PR {number}" + (
+            f" ({', '.join(after)} follow{'s' if len(after) == 1 else ''} it)" if after else ""
+        )
+        actions.append({"verb": "wait", "step": s["step_id"], "pr": number, "why": "MANUAL-MERGE", "line": line})
     if steps and all(s["state"] in FINAL for s in steps):
         actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
     return actions
