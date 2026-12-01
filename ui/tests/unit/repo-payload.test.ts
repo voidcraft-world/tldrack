@@ -1,0 +1,257 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    build_harbor_view,
+    cleanup_item_count,
+    island_action_availability,
+    plan_absorbed,
+    plan_cleanup,
+} from '../../src/engine/terminal/harbor-logic.ts';
+import {
+    REPO_LIMITS,
+    build_repo_payload,
+    parse_repo_payload,
+    parse_repo_request,
+    parse_repo_slot,
+    type RepoPayloadExtra,
+} from '../../src/engine/terminal/repo-payload.ts';
+import { HARBOR_FLAGS } from '../../src/config/harbor-flags.ts';
+import type { BranchRow, HarborState, WorktreeInfo } from '../../src/agent-rack/worktree-client.ts';
+
+// ── fixture: 106 clean rows ─────────────────────────────────────────────────
+//
+// Every shape CLEANUP takes: 80 ref-only branches in main (`-d`), 20 clean
+// managed trees (remove, then delete), 6 trees outside the managed root the
+// plugin cleared (remove, then delete), and one stale worktree record (prune).
+
+const NOW_MS = 1_788_700_000_000;
+const NOW_S = NOW_MS / 1000;
+
+function branch(name: string, overrides: Partial<BranchRow> = {}): BranchRow {
+    return {
+        branch: name,
+        sha: 'abc1234',
+        session: `wt-${name.replace(/[^A-Za-z0-9_-]/g, '-')}`,
+        is_base: false,
+        committed_at: NOW_S - 9 * 86_400,
+        author: 'op',
+        subject: `work on ${name}`,
+        ahead: 0,
+        behind: 4,
+        merged: true,
+        upstream: null,
+        worktree: null,
+        pr: null,
+        pr_job: null,
+        delete_verdict: 'ok',
+        delete_reason: null,
+        ...overrides,
+    };
+}
+
+const MAIN = branch('main', {
+    is_base: true,
+    behind: 0,
+    upstream: { ref: 'origin/main', remote: 'origin', branch: 'main', kind: 'own', ahead: 0, behind: 0, gone: false },
+    worktree: { path: '~/code/app', managed: false, is_main: true, dirty: false, prunable: false, locked: false },
+    delete_verdict: 'refused',
+    delete_reason: 'the base branch',
+});
+
+const REF_ONLY = Array.from({ length: 80 }, (_, i) => branch(`done-${String(i).padStart(3, '0')}`));
+const MANAGED = Array.from({ length: 20 }, (_, i) => {
+    const name = `lane-${String(i).padStart(2, '0')}`;
+    const path = `~/worktrees/app/${name}`;
+    return branch(name, {
+        worktree: { path, managed: true, is_main: false, dirty: false, prunable: false, locked: false },
+        delete_verdict: 'refused',
+        delete_reason: `checked out at ${path} — remove the worktree first`,
+        worktree_removable: true,
+    });
+});
+const OUTSIDE = Array.from({ length: 6 }, (_, i) => {
+    const name = `scratch-${i}`;
+    return branch(name, {
+        worktree: { path: `/private/tmp/${name}`, managed: false, is_main: false, dirty: false, prunable: false, locked: false, occupied_by: [] },
+        delete_verdict: 'refused',
+        delete_reason: 'checked out elsewhere',
+        worktree_removable_outside: true,
+    });
+});
+const ROWS = [MAIN, ...REF_ONLY, ...MANAGED, ...OUTSIDE];
+
+const tree_of = (row: BranchRow): WorktreeInfo => ({
+    path: row.worktree!.path, branch: row.branch, head: row.sha, detached: false,
+    managed: row.worktree!.managed, is_main: row.worktree!.is_main, dirty: row.worktree!.dirty,
+    prunable: false, prunable_reason: null, locked: false,
+});
+const STALE: WorktreeInfo = {
+    path: '~/worktrees/app/gone', branch: null, head: 'abc1234', detached: false, managed: true, is_main: false,
+    dirty: null, prunable: true, prunable_reason: 'gitdir file points to non-existent location', locked: false,
+};
+
+const STATE: HarborState = {
+    status: 'ready', generated_at: NOW_S - 2, age_seconds: 2, error: null,
+    git_ok: true, git_error: null, base: 'main', pr_remote: 'origin',
+    capabilities: { ahead_behind: true }, repo: '~/code/app', stash_count: 0,
+    fetch: { status: 'idle', step: null, error: null, at: NOW_S - 60 },
+    pr_index: { fetched_at: NOW_S - 60, count: 0, error: null, stale: false, refreshing: false, truncated: false },
+    brief: { status: 'idle', step: null, done: 0, total: 0, cost_usd: 0, note: null, error: null, at: null, count: 0, model: 'haiku' },
+    branches: ROWS,
+    worktrees: [...ROWS.filter((row) => row.worktree).map(tree_of), STALE],
+    remote_branches: [], remote_error: null,
+    archived: [{ branch: 'agent/old-lane', oid: 'f'.repeat(40), sha: 'fffffff', subject: 'old lane', committed_at: NOW_S - 3 * 86_400 }],
+};
+
+function view_of(state: HarborState = STATE) {
+    return build_harbor_view(state, true, [], null, NOW_MS, HARBOR_FLAGS.max_islands);
+}
+
+function extra(overrides: Partial<RepoPayloadExtra> = {}): RepoPayloadExtra {
+    return {
+        repo: 'app-1a2b', repos: [{ key: 'app-1a2b', label: 'app' }], plan_verb: null, progress: null,
+        walking: null, fetch_posting: false, notice: null, now_s: NOW_S, ...overrides,
+    };
+}
+
+// ── the projection ──────────────────────────────────────────────────────────
+
+test('the fixture is 106 clean rows and one stale record', () => {
+    const view = view_of();
+    assert.equal(view.counts.clean, 106);
+    assert.equal(view.counts.needs_you + view.counts.in_use + view.counts.absorbed, 0);
+    assert.equal(view.counts.prunable, 1);
+});
+
+test('every count and every gate is the planner’s, on 106 clean rows', () => {
+    const view = view_of();
+    const plan = plan_cleanup(view);
+    const payload = build_repo_payload(view, extra({ plan_verb: 'cleanup' }));
+
+    assert.deepEqual(payload.counts, {
+        clean: view.counts.clean, absorbed: view.counts.absorbed, needs_you: view.counts.needs_you,
+        in_use: view.counts.in_use, prunable: view.counts.prunable, archived: 1,
+    });
+    const verb = (id: string) => payload.verbs.find((entry) => entry.id === id)!;
+    assert.deepEqual(payload.verbs.map((entry) => entry.id), ['fetch', 'cleanup', 'absorbed', 'prune']);
+    assert.equal(verb('cleanup').count, cleanup_item_count(plan));
+    assert.equal(verb('cleanup').count, 80 + 20 + 6 + 1, 'items, not steps: a removed tree is one');
+    assert.equal(verb('absorbed').count, cleanup_item_count(plan_absorbed(view)));
+    assert.equal(verb('prune').count, 1);
+    for (const [id, planner_id] of [['fetch', 'fetch'], ['cleanup', 'cleanup'], ['absorbed', 'delete_absorbed'], ['prune', 'prune']] as const) {
+        const answer = island_action_availability(view, null, planner_id, NOW_S);
+        assert.equal(verb(id).ok, answer.ok, id);
+        assert.equal(verb(id).why, answer.ok ? null : answer.why, id);
+    }
+
+    assert.ok(payload.plan);
+    assert.equal(payload.plan.total, cleanup_item_count(plan));
+    assert.deepEqual(payload.plan.delete_branches, plan.delete_branches);
+    assert.deepEqual(payload.plan.remove_worktrees, plan.remove_worktrees);
+    assert.deepEqual(payload.plan.remove_outside, plan.remove_outside);
+    assert.deepEqual(payload.plan.prune, plan.prune);
+    assert.equal(payload.plan.truncated, false);
+    assert.deepEqual(payload.plan.refused, [{ reason: 'the base branch', count: 1, sample: ['main'] }]);
+});
+
+test('islands are main and the capped map, with the rest as overflow', () => {
+    const view = view_of();
+    const payload = build_repo_payload(view, extra());
+    assert.equal(payload.islands.length, 1 + HARBOR_FLAGS.max_islands);
+    assert.equal(payload.islands[0].band, 'main');
+    assert.equal(payload.overflow, 106 - HARBOR_FLAGS.max_islands);
+    const first = view.shown[0];
+    assert.deepEqual(payload.islands[1], {
+        key: first.key, branch: first.branch, band: 'clean', verdict: first.verdict,
+        agents: 0, pr_number: null, pr_state: null, has_worktree: first.worktree !== null,
+    });
+    // The planner's cap is the one that bites: the map's own bound sits above it.
+    assert.ok(REPO_LIMITS.islands > HARBOR_FLAGS.max_islands + 1);
+});
+
+test('what it builds parses back unchanged', () => {
+    const payload = build_repo_payload(view_of(), extra({
+        plan_verb: 'cleanup',
+        progress: { verb: 'cleanup', done: 3, total: 9, failures: [{ label: 'delete x', error: 'refused' }] },
+    }));
+    assert.deepEqual(parse_repo_payload(JSON.parse(JSON.stringify(payload))), payload);
+    assert.deepEqual(parse_repo_slot({ open: true, view: payload }), { open: true, view: payload });
+    assert.deepEqual(parse_repo_slot({ open: false, view: null }), { open: false, view: null });
+});
+
+test('a walk turns every verb off, and its own verb reads as running', () => {
+    const payload = build_repo_payload(view_of(), extra({ walking: 'cleanup' }));
+    for (const verb of payload.verbs) {
+        assert.equal(verb.ok, false, verb.id);
+        assert.equal(verb.why, 'CLEANUP is running');
+    }
+    assert.deepEqual(payload.verbs.filter((verb) => verb.running).map((verb) => verb.id), ['cleanup']);
+});
+
+test('a base behind its upstream keeps CLEANUP off and PRUNE on', () => {
+    const behind = {
+        ...STATE,
+        branches: [{ ...MAIN, upstream: { ...MAIN.upstream!, behind: 3 } }, ...ROWS.slice(1)],
+    };
+    const payload = build_repo_payload(view_of(behind), extra());
+    const verb = (id: string) => payload.verbs.find((entry) => entry.id === id)!;
+    assert.equal(payload.base_behind_remote, 3);
+    assert.equal(verb('cleanup').ok, false);
+    assert.match(verb('cleanup').why!, /behind its upstream/);
+    assert.equal(verb('prune').ok, true);
+});
+
+test('what does not fit is clipped and said, never dropped silently', () => {
+    const long = 'x'.repeat(5000);
+    const many = Array.from({ length: REPO_LIMITS.plan_items + 5 }, (_, i) => branch(`b-${i}`));
+    const state = { ...STATE, branches: [MAIN, ...many], worktrees: [], error: long, git_ok: false, git_error: long };
+    const payload = build_repo_payload(view_of(state), extra({ plan_verb: 'cleanup', notice: long }));
+    assert.ok(payload.error!.length <= REPO_LIMITS.text);
+    assert.ok(payload.notice!.length <= REPO_LIMITS.text);
+    assert.equal(payload.plan!.delete_branches.length, REPO_LIMITS.plan_items);
+    assert.equal(payload.plan!.truncated, true);
+    assert.equal(payload.plan!.total, REPO_LIMITS.plan_items + 5);
+    assert.ok(parse_repo_payload(payload), 'a clipped payload still parses');
+});
+
+// ── the parse ───────────────────────────────────────────────────────────────
+
+test('parse_repo_payload refuses an over-long array and a wrong band', () => {
+    const payload = build_repo_payload(view_of(), extra());
+    const too_many = Array.from({ length: REPO_LIMITS.islands + 1 }, () => payload.islands[1]);
+    assert.equal(parse_repo_payload({ ...payload, islands: too_many }), null);
+    const too_many_archived = Array.from({ length: REPO_LIMITS.archived + 1 }, () => payload.archived[0]);
+    assert.equal(parse_repo_payload({ ...payload, archived: too_many_archived }), null);
+    const wrong_band = payload.islands.map((island, i) => (i === 1 ? { ...island, band: 'atoll' } : island));
+    assert.equal(parse_repo_payload({ ...payload, islands: wrong_band }), null);
+    assert.equal(parse_repo_payload({ ...payload, error: 'e'.repeat(REPO_LIMITS.text + 1) }), null);
+    assert.equal(parse_repo_payload({ ...payload, surprise: true }), null, 'strict: no key it does not name');
+    assert.equal(parse_repo_slot({ open: true, view: { ...payload, islands: wrong_band } }), null);
+    assert.equal(parse_repo_slot({ open: 'yes', view: null }), null);
+});
+
+test('parse_repo_request: one strict shape per verb', () => {
+    assert.deepEqual(parse_repo_request('{"verb":"open"}'), { verb: 'open' });
+    assert.deepEqual(parse_repo_request('{"verb":"open","repo":"app-1a2b"}'), { verb: 'open', repo: 'app-1a2b' });
+    assert.deepEqual(parse_repo_request({ verb: 'plan', plan: 'absorbed' }), { verb: 'plan', plan: 'absorbed' });
+    assert.deepEqual(parse_repo_request('{"verb":"plan","plan":null}'), { verb: 'plan', plan: null });
+    assert.deepEqual(parse_repo_request('{"verb":"restore","branch":"agent/lane"}'), { verb: 'restore', branch: 'agent/lane' });
+    assert.deepEqual(parse_repo_request('{"verb":"cleanup"}'), { verb: 'cleanup' });
+
+    const refused: unknown[] = [
+        null, undefined, '', 'not json', '[]', '{}', 42,
+        '{"verb":"nuke"}',
+        '{"verb":"cleanup","branch":"x"}',
+        '{"verb":"absorbed","plan":"absorbed"}',
+        '{"verb":"repo"}',
+        '{"verb":"repo","repo":"../etc"}',
+        '{"verb":"plan","plan":"prune"}',
+        '{"verb":"plan"}',
+        '{"verb":"restore"}',
+        '{"verb":"restore","branch":""}',
+        '{"verb":"restore","branch":"--force"}',
+        JSON.stringify({ verb: 'restore', branch: 'b'.repeat(REPO_LIMITS.name + 1) }),
+        JSON.stringify({ verb: 'open', pad: 'p'.repeat(REPO_LIMITS.request) }),
+    ];
+    for (const value of refused) assert.equal(parse_repo_request(value), null, String(value));
+});

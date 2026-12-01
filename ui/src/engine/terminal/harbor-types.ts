@@ -63,6 +63,7 @@ export type HarborActionId =
     | 'fetch'
     | 'sync'
     | 'cleanup'
+    | 'prune'
     | 'brief'
     | 'scuttle'
     | 'scuttle_all'
