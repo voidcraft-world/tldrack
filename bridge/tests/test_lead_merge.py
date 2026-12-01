@@ -13,6 +13,7 @@ from dev_page import DEV_SETTINGS
 from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appears
 
 from tldrack import main as main_module
+from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead.merge import MergeFacts, checks_of, decide_merge, habit
 from tldrack.lead.runs import next_actions
@@ -357,6 +358,7 @@ def port(tmp_path, monkeypatch):
     handler = build_status_handler(
         profiles=registry,
         rack_db=RackDb(tmp_path / "rack.sqlite"),
+        decision_secret=DecisionSecret(SECRET),
         store=StatusStore(),
         icon_store=SessionIconStore(tmp_path / "icons.json"),
         model_store=SessionModelStore(tmp_path / "models.json"),
@@ -381,12 +383,47 @@ def call(port, method, path, body=None, headers=None):
     return response.status, answer
 
 
+SECRET = "the-operators-secret"
+PAGE = {"Origin": "http://localhost:5173"}
+
+
 def test_the_pane_reads_and_flips_through_the_lead_routes(port):
     assert call(port, "GET", "/lead/state?session=vc-3") == (200, {"session": "vc-3", "lead": False})
     assert call(port, "GET", "/lead/state?session=a%20b")[0] == 400
     assert "runs" in call(port, "GET", "/lead/state")[1], "without ?session= it is every run, as before"
-    status, body = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"})
-    assert status == 404 and "not a live LEAD" in body["error"]
-    refused = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"}, {"Origin": "https://evil.example"})
-    assert refused[0] == 403
-    assert call(port, "GET", "/persona?session=vc-3")[0] == 404, "the work persona is gone"
+    flip = {"lead": "vc-3", "merge": "auto"}
+    status, body = call(port, "POST", "/lead/merge-mode", flip, {**PAGE, "X-VC-Decision-Secret": SECRET})
+    assert status == 404 and "not a live LEAD" in body["error"], "past the wall, the service's own checks run"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},  # a lead's own shell: curl with no Origin, no pane header, no secret
+        {"X-VC-Decision-Secret": SECRET},  # the secret, but not from a browser page
+        PAGE,  # a page, without the secret
+        {**PAGE, "X-VC-Decision-Secret": "guessed"},
+        {"Origin": "https://evil.example", "X-VC-Decision-Secret": SECRET},
+    ],
+)
+def test_only_the_operators_page_with_the_decision_secret_flips_a_setting(port, headers):
+    status, body = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"}, headers)
+    assert status == 403, body
+
+
+def test_the_work_persona_route_is_gone(port):
+    assert call(port, "GET", "/persona?session=vc-3")[0] == 404
+
+
+def test_the_browser_may_send_the_secret_to_the_merge_setting_and_to_no_other_lead_verb(port):
+    def allowed(path):
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("OPTIONS", path, headers=PAGE)
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        return response.status, response.getheader("Access-Control-Allow-Headers") or ""
+
+    status, headers = allowed("/lead/merge-mode")
+    assert status == 204 and "X-VC-Decision-Secret" in headers
+    assert "X-VC-Decision-Secret" not in allowed("/lead/merge")[1]

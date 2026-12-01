@@ -45,7 +45,9 @@ global.fetch = async (url, options) => {
         if (config.no_pane_buttons) throw new Error('connection refused');
         return {ok:true, json:async()=>({buttons:config.pane_buttons || [], refused:[]})};
     }
-    uploads.push({url, body:options.body === undefined ? null : JSON.parse(options.body)});
+    const secret = options && options.headers && options.headers['X-VC-Decision-Secret'];
+    uploads.push({url, body:options === undefined || options.body === undefined ? null : JSON.parse(options.body),
+        ...(secret ? {secret} : {})});
     if (config.changed) window.term = {};
     return {ok:!config.fail, json:async()=>config.fail ? {error:'Disk full'}
         : config.reply ? config.reply
@@ -322,7 +324,8 @@ STATES = {
 
 
 def lead_view(merge="manual", lead=True):
-    return {"session": "codex", "lead": lead, "merge": merge, "states": STATES}
+    # The fake bridge answers every fetch alike, so this also serves as GET /decision-secret's answer.
+    return {"session": "codex", "lead": lead, "merge": merge, "states": STATES, "secret": "s3cret"}
 
 
 def test_a_leads_pane_draws_the_merge_toggle_with_the_current_word_bright():
@@ -349,16 +352,29 @@ def test_any_other_pane_shows_nothing_top_left(reply):
     assert result["toggle"]["display"] == "none" and result["toggle"]["words"] == []
 
 
-def test_one_click_flips_it_for_this_session_and_never_types():
+def test_one_click_flips_it_for_this_session_with_the_decision_secret_and_never_types():
     result = run_paste(opens=True, flip=True, reply=lead_view("manual"))
-    assert result["uploads"][1] == {"url": "http://localhost:7792/lead/merge-mode", "body": {"lead": "codex", "merge": "auto"}}
+    assert result["uploads"][1] == {"url": "http://localhost:7792/decision-secret", "body": None}
+    assert result["uploads"][2] == {
+        "url": "http://localhost:7792/lead/merge-mode",
+        "body": {"lead": "codex", "merge": "auto"},
+        "secret": "s3cret",
+    }
     assert result["pasted"] == [] and result["typed"] == []
+
+
+def test_no_secret_no_flip():
+    view = lead_view("manual")
+    del view["secret"]
+    result = run_paste(opens=True, flip=True, reply=view)
+    assert [u["url"] for u in result["uploads"]][-1] == "http://localhost:7792/decision-secret"
+    assert "No decision secret: restart the bridge" in result["notices"]
 
 
 def test_a_flip_confirms_through_the_notice():
     # The fake bridge answers every fetch alike: the flip's answer says AUTO-MERGE.
     result = run_paste(opens=True, flip=True, reply=lead_view("auto"))
-    assert result["uploads"][1]["body"] == {"lead": "codex", "merge": "manual"}
+    assert result["uploads"][2]["body"] == {"lead": "codex", "merge": "manual"}
     assert "AUTO-MERGE from the lead's next wake" in result["notices"]
 
 

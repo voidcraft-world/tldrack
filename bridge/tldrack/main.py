@@ -310,6 +310,8 @@ USER_ENDED_REASONS = frozenset({"prompt_input_exit", "logout"})
 # view of the rack, `rack` = the popped-out agent-rack window. The DEFAULT must stay
 # `world`: it is the behaviour every caller had before `target` existed, so an
 # older client that omits the param keeps working unchanged.
+#: LEAD verbs only the operator's page may call: behind the decision secret, as the inbox answers (decision_secret.py).
+OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 
@@ -2276,7 +2278,8 @@ def build_status_handler(
         def send_header(self, keyword: str, value: str) -> None:
             # The core's preflight allows Content-Type only; an operator verb also carries the decision
             # secret (decision_secret.py), a non-safelisted header the browser preflights.
-            if keyword == "Access-Control-Allow-Headers" and urlsplit(self.path).path.startswith("/inbox/"):
+            path = urlsplit(self.path).path
+            if keyword == "Access-Control-Allow-Headers" and (path.startswith("/inbox/") or path in OPERATOR_LEAD_VERBS):
                 value = f"{value}, {SECRET_HEADER}"
             super().send_header(keyword, value)
 
@@ -3779,6 +3782,13 @@ def build_status_handler(
             if payload is None:
                 return
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
+            # The merge setting decides whether a lead may merge, so the lead's own shell must not reach it:
+            # the operator's page carries the decision secret, as an answer does (decision_secret.py).
+            if f"/lead/{verb}" in OPERATOR_LEAD_VERBS:
+                why = answer_refusal(self.headers, secret, self._allows_origin)
+                if why is not None:
+                    self._send_json(403, {"ok": False, "error": f"the merge setting is the operator's: {why}"})
+                    return
             if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})
                 return

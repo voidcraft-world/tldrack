@@ -585,18 +585,27 @@ INJECTED_SCRIPT = r"""
         if (!session || merge_busy || !merge_states) return;
         merge_busy = true;
         var next = merge_value === 'auto' ? 'manual' : 'auto';
-        fetch(attachment_url('/lead/merge-mode'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ lead: session, merge: next }),
-            signal: AbortSignal.timeout(10000)
-        }).then(function (response) {
-            return response.json().then(function (result) {
-                if (!response.ok) throw new Error(result.error || 'Merge setting not saved: restart the bridge');
-                draw_merge(result);
-                image_result(merge_states[merge_value].label + " from the lead's next wake");
-            });
-        }).catch(function (error) { image_result(error.message); })
+        /* The flip carries the per-launch decision secret, as an inbox answer does, so a lead's own shell
+           cannot flip its setting (bridge/tldrack/decision_secret.py). Fetched per flip: a restarted
+           bridge mints a new one. */
+        fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) })
+            .then(function (response) {
+                return response.json().then(function (result) {
+                    if (!response.ok || typeof result.secret !== 'string') throw new Error(result.error || 'No decision secret: restart the bridge');
+                    return fetch(attachment_url('/lead/merge-mode'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': result.secret },
+                        body: JSON.stringify({ lead: session, merge: next }),
+                        signal: AbortSignal.timeout(10000)
+                    });
+                });
+            }).then(function (response) {
+                return response.json().then(function (result) {
+                    if (!response.ok) throw new Error(result.error || 'Merge setting not saved: restart the bridge');
+                    draw_merge(result);
+                    image_result(merge_states[merge_value].label + " from the lead's next wake");
+                });
+            }).catch(function (error) { image_result(error.message); })
             .finally(function () { merge_busy = false; });
     }
 
