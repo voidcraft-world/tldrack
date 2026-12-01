@@ -16,6 +16,7 @@ import {
 import { build_office } from '../../src/engine/terminal/agent-office-logic.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import type { WorktreeRow } from '../../src/engine/terminal/rack-view.ts';
+import { REPO_LIMITS, type RepoPayload } from '../../src/engine/terminal/repo-payload.ts';
 
 const LINEAGE = { id: '11111111-1111-4111-8111-111111111111' };
 
@@ -28,6 +29,26 @@ function worktree(session: string, over: Partial<WorktreeRow> = {}): WorktreeRow
     return { branch: `feat/${session}`, path: `/worktrees/demo/${session}`, session, dirty: false, ahead: 2, behind: 0,
         pr_status: null, pr_url: null, pr_error: null, ...over };
 }
+/** The smallest view `parse_repo_payload` accepts. */
+const REPO_VIEW: RepoPayload = {
+    repo: null,
+    repos: [],
+    status: 'ready',
+    error: null,
+    base: 'main',
+    base_behind_remote: 0,
+    counts: { clean: 1, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 0 },
+    islands: [{ key: 'feat/a', branch: 'feat/a', band: 'clean', verdict: 'merged', agents: 0, pr_number: 7, pr_state: 'merged', has_worktree: true }],
+    overflow: 0,
+    verbs: [{ id: 'cleanup', count: 1, ok: true, why: null, running: false }],
+    plan: null,
+    progress: null,
+    archived: [],
+    fetch: { running: false, step: null, at: null, error: null },
+    notice: null,
+};
+const OPEN_PRESS = JSON.stringify({ verb: 'open' });
+
 const LANDED: Partial<WorktreeRow> = { landed: true, landing: { how: 'pr', pr: 7 }, pr_status: 'open', pr_url: 'https://github.com/demo/demo/pull/7' };
 
 describe('the projection a rack relays', () => {
@@ -253,9 +274,11 @@ describe('the rack-side relay', () => {
         let clock = 1_000_000;
         const selected: string[] = [];
         const acted: string[] = [];
+        const repoed: string[] = [];
         const relay = create_office_relay({
             on_select: (s) => selected.push(s),
             on_action: (action, s) => acted.push(`${action} ${s}`),
+            on_repo: (value) => repoed.push(value),
             channel,
             now: () => clock,
         });
@@ -265,6 +288,7 @@ describe('the rack-side relay', () => {
             posted,
             selected,
             acted,
+            repoed,
             hear,
             advance: (ms: number) => {
                 clock += ms;
@@ -325,6 +349,34 @@ describe('the rack-side relay', () => {
         assert.deepEqual(h.acted, ['kill a', 'pr a']);
     });
 
+    test('a REPO press comes back as on_repo, only well-formed, only while the rack carries a slot', () => {
+        const h = harness();
+        // Before any payload there is no rack, and so no slot.
+        h.hear({ type: 'office:repo', value: OPEN_PRESS });
+        assert.deepEqual(h.repoed, []);
+        h.relay.push({ ...payload, repo: { open: false, view: null } });
+        h.hear({ type: 'office:repo', value: OPEN_PRESS });
+        h.hear({ type: 'office:repo', value: 'x'.repeat(REPO_LIMITS.request + 1) });
+        h.hear({ type: 'office:repo', value: '' });
+        h.hear({ type: 'office:repo', value: { verb: 'open' } }); // an object, not its JSON
+        h.hear({ type: 'office:repo' });
+        // The relay does not parse the request: the owner does (`repo-owner.ts`).
+        h.hear({ type: 'office:repo', value: 'not json' });
+        assert.deepEqual(h.repoed, [OPEN_PRESS, 'not json']);
+    });
+
+    test('a rack with no repo slot relays no REPO press', () => {
+        const h = harness();
+        h.relay.push(payload);
+        h.hear({ type: 'office:repo', value: OPEN_PRESS });
+        assert.deepEqual(h.repoed, []);
+        // A slot that goes away takes the door with it.
+        h.relay.push({ ...payload, repo: { open: true, view: REPO_VIEW } });
+        h.relay.push(payload);
+        h.hear({ type: 'office:repo', value: OPEN_PRESS });
+        assert.deepEqual(h.repoed, []);
+    });
+
     test('dispose closes the channel', () => {
         const h = harness();
         h.relay.dispose();
@@ -359,4 +411,45 @@ test('the office carries the exact rack status mark without its verdict metadata
         assert.equal(message.rack.sessions[0].status_emoji, undefined);
         assert.equal(build_office(message.rack.sessions).rooms[0].desks[0].agent.emoji, '🤔');
     }
+});
+
+describe('the REPO slot on the wire', () => {
+    const source: OfficeSource = { sessions: [row('a')], focused: null, reachable: true };
+    const over_the_wire = (rack: unknown) => {
+        const message = parse_office_message(JSON.parse(JSON.stringify({ type: 'office:rack', rack })));
+        assert.ok(message?.type === 'office:rack');
+        return message.rack;
+    };
+
+    test('the slot survives office_rack then parse_office_message', () => {
+        const open = { open: true, view: REPO_VIEW };
+        assert.deepEqual(over_the_wire(office_rack({ ...source, repo: open })).repo, open);
+        const shut = { open: false, view: null };
+        assert.deepEqual(over_the_wire(office_rack({ ...source, repo: shut })).repo, shut);
+    });
+
+    test('a rack with no slot relays none, and parses to none', () => {
+        const rack = office_rack(source);
+        assert.equal('repo' in rack, false);
+        assert.equal('repo' in over_the_wire(rack), false);
+    });
+
+    test('an invalid view keeps the slot open with no picture; a slot with no open is none', () => {
+        const rack = office_rack(source);
+        assert.deepEqual(over_the_wire({ ...rack, repo: { open: true, view: { ...REPO_VIEW, status: 'nope' } } }).repo, { open: true, view: null });
+        assert.deepEqual(over_the_wire({ ...rack, repo: { open: true, view: { ...REPO_VIEW, extra: 1 } } }).repo, { open: true, view: null });
+        assert.deepEqual(over_the_wire({ ...rack, repo: { open: false } }).repo, { open: false, view: null });
+        for (const repo of [{ view: REPO_VIEW }, { open: 'yes', view: null }, 'open', 7, null]) {
+            assert.equal('repo' in over_the_wire({ ...rack, repo }), false, JSON.stringify(repo));
+        }
+    });
+
+    test('office:repo parses only a bounded, non-empty string', () => {
+        assert.deepEqual(parse_office_message({ type: 'office:repo', value: OPEN_PRESS }), { type: 'office:repo', value: OPEN_PRESS });
+        const longest = 'x'.repeat(REPO_LIMITS.request);
+        assert.deepEqual(parse_office_message({ type: 'office:repo', value: longest }), { type: 'office:repo', value: longest });
+        for (const value of [longest + 'x', '', 7, null, undefined, { verb: 'open' }]) {
+            assert.equal(parse_office_message({ type: 'office:repo', value }), null);
+        }
+    });
 });

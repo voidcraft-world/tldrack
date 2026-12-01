@@ -79,6 +79,12 @@ export type RackAction =
     /** Open or close the DEVICES section. Session-less, and it crosses the transport
      *  because the document that owns the poller is the one that must stop polling. */
     | 'devices'
+    /** One press in the REPO view. Session-less; `value` is the JSON request
+     *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
+     *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses
+     *  the transport because the document that owns the poller is the one that must start and
+     *  stop it. */
+    | 'repo'
     /** One mission write. `value` is a JSON `MissionRequest` (`missions-client.ts`). Session-less,
      *  and every member hears it through its hooks, so nothing is typed into a pane. */
     | 'mission'

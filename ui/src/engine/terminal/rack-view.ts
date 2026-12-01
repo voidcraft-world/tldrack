@@ -51,6 +51,7 @@ import type { RenameFollower } from './rename-tracker.ts';
 import { exited_readout, is_service_session, service_for_session, service_readout, type DevServiceRow } from './service-sessions.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
 import { device_rows, type DeviceRow, type DevicesState } from './device-readout.ts';
+import type { RepoSlot } from './repo-payload.ts';
 
 /**
  * A managed git worktree, as `GET /plugin/worktree/state` reports it.
@@ -499,6 +500,12 @@ export interface RackPayload {
      * predates it, and absent grows no card. Polled by `agent-rack/plan-client.ts::create_plans_poller`.
      */
     plans?: PlansState;
+    /**
+     * The REPO view's slot. Absent means this host cannot do it, and absent grows no REPO button;
+     * `open: false` means it can and the view is shut. The host owns it
+     * (`agent-rack/repo-owner.ts`; the `'repo'` action), and `repo-payload.ts` owns its shape.
+     */
+    repo?: RepoSlot;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -756,6 +763,8 @@ export interface RackViewInput {
     lead?: LeadState;
     /** Omit where the bridge did not answer — see `RackPayload.plans`. */
     plans?: PlansState;
+    /** Omit where the host has no REPO owner — see `RackPayload.repo`. */
+    repo?: RepoSlot;
 }
 
 /**
@@ -981,6 +990,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.chat_search !== undefined) payload.chat_search = input.chat_search;
     if (input.lead !== undefined) payload.lead = input.lead;
     if (input.plans !== undefined) payload.plans = input.plans;
+    if (input.repo !== undefined) payload.repo = input.repo;
     return payload;
 }
 

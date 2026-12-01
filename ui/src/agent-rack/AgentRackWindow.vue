@@ -494,6 +494,11 @@ const canvas_rack = computed(() => payload.value ? office_rack(payload.value) : 
 function on_office_action(action: OfficeAction, session: string): void {
     if (office_action_allowed(payload.value, action, session)) rack_transport.send(action, session);
 }
+/** A REPO press from the Canvas office. Only while the rack carries a slot: the relay's rule, owned by
+ *  engine/terminal/agent-office-link.ts — see the note there. The owner parses `value` itself. */
+function on_office_repo(value: string): void {
+    if (payload.value?.repo) rack_transport.send('repo', undefined, value);
+}
 const canvas_agent = computed(() => payload.value?.sessions.find(row => row.session === payload.value?.focused) ?? null);
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
 const canvas_dragging = ref(false);
@@ -857,6 +862,7 @@ onBeforeUnmount(() => {
                     :style="{ flex: `0 0 ${canvas_under_px}px` }"
                     @select="rack_transport.send('select', $event)"
                     @office_action="on_office_action"
+                    @office_repo="on_office_repo"
                     @resize="on_canvas_resize"
                     @dragging="on_canvas_dragging"
                 />
@@ -968,6 +974,7 @@ onBeforeUnmount(() => {
                 :style="{ flex: `0 0 ${canvas_column_px}px` }"
                 @select="rack_transport.send('select', $event)"
                 @office_action="on_office_action"
+                @office_repo="on_office_repo"
                 @resize="on_canvas_resize"
                 @dragging="on_canvas_dragging"
             />
