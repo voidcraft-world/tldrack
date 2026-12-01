@@ -11,10 +11,14 @@ plugins/README.md § What the context carries — see the note there.
   operator did not write: a plugin that widened its policy with this set must not learn to trust a
   page the operator never named. The bridge's own pages are not in it; a plugin derives those from
   the ports it is handed.
+- `turn_addressees()`: who each Laya verdict's turn was for, the operator or another agent
+  (`ledger/addressee.py` `Addressees`), or None while the session ledger cannot say. The `laya` plugin
+  drops the agents' turns from its REVIEW deck; the rule is owned by ledger/addressee.py — see the note there.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +31,7 @@ from tldrack.settings import Settings
 class RackPluginContext(PluginContext):
     allowed_origins: frozenset[str] = frozenset()
     operator_settings: Settings = field(default_factory=Settings, repr=False)
+    turn_addressees: Callable[[], Any] | None = field(default=None, repr=False)
 
     def plugin_settings(self, name: str) -> dict[str, Any]:
         return self.operator_settings.plugin_settings(name)

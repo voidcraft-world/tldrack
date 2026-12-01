@@ -160,6 +160,59 @@ def test_flagged_and_unflagged_split_on_the_rows_own_threshold(tree):
     assert card["edge"] == {"cut": "open", "delta": 0.25} and card["wave"] is None
 
 
+class FakeAddressees:
+    """The host's `turn_addressees` answer (bridge/tldrack/ledger/addressee.py `Addressees`), in miniature."""
+
+    def __init__(self, agent=(), workers=(), stamp=1):
+        self.agent, self.workers, self.stamp = frozenset(agent), frozenset(workers), stamp
+
+    def of(self, decision_id, subject=None):
+        if decision_id in self.agent or subject in self.workers:
+            return "agent"
+        return "operator"
+
+
+def test_a_turn_written_for_another_agent_is_never_dealt_nor_on_recent(tree):
+    """A LEAD's worker answering its lead is not the operator's to grade: out of every stratum and off RECENT,
+    while its verdict still counts where the rack drew it."""
+    worker_text, lane_text, own_text = pick("worker hand-off", "review-live", False, 3, percent=10)
+    to_lead = record(tree, worker_text, 0.9, subject="wt-step")
+    relayed = record(tree, lane_text, 0.9, subject="wt-lane")
+    mine = record(tree, own_text, 0.9, subject="vc-1")
+    keys = {rows.state_key(t) for t in (worker_text, lane_text, own_text)}
+    assert keys <= set(strata(snap(tree)))  # no host hook: every turn is in
+
+    review_data.use_addressees(lambda: FakeAddressees(agent={relayed}, workers={"wt-step"}))
+    found = snap(tree)
+    assert rows.state_key(own_text) in strata(found)
+    assert not ({rows.state_key(worker_text), rows.state_key(lane_text)} & set(strata(found)))
+    assert review_data.card(found, rows.state_key(lane_text)) is None
+    recent, _summary = review_data.recent_rows(found, 10)
+    assert [row["key"] for row in recent] == [rows.state_key(own_text)]
+    assert {to_lead, relayed, mine} <= set(found.items.verdicts)  # the rack's own counts keep them
+    stats = review_data.stats(found, tree.base, now=NOW)
+    assert stats["agent_turns"] == 2
+
+
+def test_the_addressee_answer_is_part_of_the_memo_key_and_a_failing_host_keeps_every_turn(tree):
+    [text] = pick("a worker's report", "review-live", False, 1, percent=10)
+    decision = record(tree, text, 0.9, subject="wt-step")
+    key = rows.state_key(text)
+    answer = {"now": FakeAddressees(stamp=1)}
+    review_data.use_addressees(lambda: answer["now"])
+    assert key in strata(snap(tree))
+    answer["now"] = FakeAddressees(agent={decision}, stamp=2)  # the next ingest linked it: a new stamp rebuilds
+    assert key not in strata(snap(tree))
+
+    def broken():
+        raise RuntimeError("ledger gone")
+
+    review_data.use_addressees(broken)
+    assert key in strata(snap(tree)) and "agent_turns" not in review_data.stats(snap(tree), tree.base, now=NOW)
+    review_data.use_addressees("not callable")
+    assert key in strata(snap(tree))
+
+
 def test_unflagged_membership_is_per_text_and_survives_a_rejudge(tree):
     texts = pick("u", "review-unflagged", True, 2, percent=20) + pick("v", "review-unflagged", False, 2, percent=20)
     for text in texts:

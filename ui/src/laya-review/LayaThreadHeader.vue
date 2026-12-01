@@ -27,12 +27,12 @@
             role="button"
             tabindex="0"
             :aria-expanded="expanded"
-            :title="expanded ? 'Show less' : 'Show your whole first message'"
+            :title="expanded ? 'Show less' : `${head.first_title}. Press for all of it`"
             @click.stop="toggle"
             @keydown.enter.self.prevent="expanded = !expanded"
             @keydown.space.self.prevent="expanded = !expanded"
         >
-            <span class="lth-who">You, first</span>
+            <span class="lth-who">{{ head.first_label }}</span>
             <AgentMessage class="lth-first__text" :text="head.first_user" :mode="expanded ? 'full' : 'head'" :head_lines="2" :clipped="head.first_clipped" />
         </div>
     </header>
@@ -41,7 +41,8 @@
 <script setup lang="ts">
 /**
  * One conversation's head: its mark (a monogram badge in the thread's identity hue), its title, the rack name it ran
- * under, a mono readout, and the operator's first message, clamped to two lines until pressed. RECENT draws one in its
+ * under, a mono readout, and the operator's words (the conversation's first ask; on a deck card, the ask its turn
+ * answered), clamped to two lines until pressed. RECENT draws one in its
  * pager bar (`compact`, no first message: the conversation below prints it), the deck one per card. The view model,
  * and every word on it, is `thread-model.ts` (`band_head` / `turn_head`); this draws it.
  *

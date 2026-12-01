@@ -23,7 +23,10 @@ must reach the ones that did not.
 
 - **Marked by the rack** — a prompt that STARTS with a rack marker (`pane_typist.RACK_TAGS`) was
   typed by the bridge itself (a LEAD's wake, a lead's message to its worker). The marker is the
-  evidence; there is no sender transcript to join.
+  evidence; there is no sender transcript to join. Claude Code folds a long typed line into a paste,
+  so the transcript holds `<pasted_content id="…">` and then the marker: that wrapper is unwrapped
+  first (`rack_tag`). Until 2026-11-30 it was not, and every long lead message read as the
+  operator's own prompt.
 
 What it cannot see: a bridge PLUGIN that types an UNMARKED first prompt (worktree `/create`, the
 deploy fix agent, the canvas DRAW delivery, a Codex launch) leaves no transcript of its own. Those
@@ -46,6 +49,16 @@ MATCH_CHARS = 24
 IMAGE_MARK = "[Image #"
 TYPING = ("send-keys", "paste-buffer")
 _SPACE = re.compile(r"\s+")
+#: Claude Code's fold of a long paste: the typed text follows this opener whole.
+_PASTE_OPENER = re.compile(r"\s*<pasted_content\b[^>]{0,80}>\s*")
+
+
+def rack_tag(text: str | None) -> str | None:
+    """The rack marker (`pane_typist.RACK_TAGS`) a prompt opens with, through one paste wrapper, or None. Pure."""
+    body = text or ""
+    opener = _PASTE_OPENER.match(body)
+    body = body[opener.end() :] if opener else body.lstrip()
+    return next((tag for tag in RACK_TAGS if body.startswith(tag)), None)
 
 
 def _norm(text: str | None) -> str:
@@ -71,13 +84,14 @@ def _revert_marks(conn: sqlite3.Connection) -> set[int]:
 
 def _mark_rack_typed(conn: sqlite3.Connection, touched: set[int]) -> int:
     """Prompts the bridge typed itself, known by their marker (module docstring)."""
-    rows = conn.execute(
-        "SELECT id, file_id, turn_idx FROM events WHERE actor = 'human' AND kind = 'prompt' AND ("
-        + " OR ".join("ltrim(text) LIKE ?" for _ in RACK_TAGS)
+    found = conn.execute(
+        "SELECT id, file_id, turn_idx, substr(text, 1, 200) AS head FROM events WHERE actor = 'human' AND kind = 'prompt' AND ("
+        + " OR ".join("instr(substr(text, 1, 200), ?) > 0" for _ in RACK_TAGS)
         + ")",
-        [f"{tag}%" for tag in RACK_TAGS],
+        list(RACK_TAGS),
     ).fetchall()
-    for event_id, file_id, turn_idx in rows:
+    rows = [row for row in found if rack_tag(row["head"]) is not None]
+    for event_id, file_id, turn_idx, _head in rows:
         conn.execute(
             "UPDATE events SET actor = 'machine', scope = 'relay', data = ? WHERE id = ?",
             (json.dumps({"typed_by": "rack", "match": "marker"}), event_id),

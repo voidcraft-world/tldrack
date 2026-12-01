@@ -65,6 +65,7 @@ from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
 from tldrack.events import EventBroker, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
+from tldrack.ledger.addressee import AddresseeIndex
 from tldrack.ledger.cli import ledger_group
 from tldrack.ledger.ingest import discover_roots, ledger_status
 from tldrack.ledger.rack_search import LiveTails, RowBinding, rack_search
@@ -158,7 +159,7 @@ from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusa
 from tldrack.inbox import Inbox, InboxError
 from tldrack.lead.close import run_git
 from tldrack.lead.models import LeadModels
-from tldrack.lead.runs import LeadRuns
+from tldrack.lead.runs import LeadRuns, worker_sessions
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.pane_typist import PaneTypist
@@ -4565,6 +4566,7 @@ def load_rack_plugins(
         profiles=profiles,
         allowed_origins=settings.allowed_origins,
         operator_settings=settings,
+        turn_addressees=AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path())),
     )
     agent_runtimes = [ClaudeCliRuntime(profiles)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())

@@ -364,6 +364,9 @@ describe('EXPLAIN', () => {
         assert.match(sonnet, /7 of 20 so far, so it appears after 13 more/);
         assert.match(laya, /run SCORE/);
         assert.match(explain_stats(STATS)[1], /^κ SONNET 0\.71: .* over 60 SAMPLE answers/);
+        assert.equal(explain_stats(STATS).some((line) => line.includes('left out')), false, 'nothing left out: no line');
+        assert.match(explain_stats({ ...STATS, agent_turns: 1 }).at(-1) ?? '', /^1 turn left out: written for another agent/);
+        assert.match(explain_stats({ ...STATS, agent_turns: 40 }).at(-1) ?? '', /^40 turns left out/);
     });
 
     it('tells the interval, and Laya’s precision and recall at its cut, once they exist', () => {

@@ -215,6 +215,23 @@ describe('heads', () => {
         assert.equal(turn_head(band, turn({ human_ordinal: null }), r.at, { now, join_ok: true }).meta, '12m');
     });
 
+    it('a deck card shows the ask its own turn answered, not the conversation’s first', () => {
+        const r = row({ conversation: A, at: at('12:00') });
+        const band = thread_bands([r], join({ threads: { [A]: thread() } }), 'edge')[0];
+        const ctx = { now: Date.parse(at('12:12')), join_ok: true };
+        const ask = { seq: 30, ts: 2, role: 'human', text: 'now make the deploy page show the queue', chars: 900 };
+        const later = turn_head(band, turn({ ask }), r.at, ctx);
+        assert.equal(later.first_user, ask.text);
+        assert.equal(later.first_label, 'You asked, turn 4');
+        assert.equal(later.first_clipped, true, 'the bridge sent only its head');
+        assert.equal(turn_head(band, turn({ ask, human_ordinal: 1 }), r.at, ctx).first_label, 'You asked');
+        // No ask for the turn (agents typed every prompt before it): the conversation's first, said as such.
+        const fallback = turn_head(band, turn(), r.at, ctx);
+        assert.equal(fallback.first_user, 'the slow tests are blocking every deploy');
+        assert.equal(fallback.first_label, 'You, first');
+        assert.equal(band_head(band, ctx).first_label, 'You, first');
+    });
+
     it('a deck card heads by its turn’s thread, or reads unlinked', () => {
         const j = join({ threads: { [A]: thread() } });
         const linked = card_source('00000000000000ab', turn(), j);

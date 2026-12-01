@@ -274,6 +274,9 @@ export const reviewStatsSchema = z.object({
   // The cards each band deal would deal (`review_data.py` `band_waiting`, THE BAND DEAL): the deck's 💬 button reads
   // `reply`. Absent from an older bridge.
   band_waiting: z.object({ done: n, reply: n, open: n }).optional(),
+  // Texts the deck and RECENT leave out as written for another agent, not the operator (a LEAD's worker answering its
+  // lead): owned by bridge/tldrack/ledger/addressee.py. Absent at 0, and from a bridge that cannot tell.
+  agent_turns: n.optional(),
   last_answer_id: z.string().regex(REVIEW_ANSWER_ID).nullable(),
   last_answer_at: iso.nullable(),
   last_answer_wave: z.boolean().optional(), // that answer was one of a wave's; absent from an older bridge

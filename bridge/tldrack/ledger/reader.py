@@ -51,6 +51,27 @@ FIRST_USER_CHARS = 600
 TITLE_CHARS = 120
 WOKE_BY_CHARS = 32
 HUMAN_ORIGINS = ("human", "command")
+#: The agent CLIs' own settings commands. They change how the session runs and ask for no work, so neither the
+#: thread's "You, first" nor a turn's "You asked" may be one: on 2026-11-30 three of the REVIEW deck's first twenty cards
+#: opened on `/effort` or `/model`. A skill or a command that carries a request (`/goal …`) still counts.
+SETTING_COMMANDS = frozenset(
+    {
+        "add-dir", "agents", "approvals", "bashes", "clear", "color", "compact", "config", "context", "cost",
+        "doctor", "effort", "exit", "export", "fast", "help", "hooks", "ide", "keybindings", "login", "logout",
+        "mcp", "memory", "model", "new", "output-style", "permissions", "plugin", "privacy-settings", "quit",
+        "release-notes", "rename", "resume", "rewind", "settings", "status", "statusline", "terminal-setup",
+        "theme", "todos", "upgrade", "usage", "vim",
+    }
+)  # fmt: skip
+_SETTING = re.compile(r"/([a-z][a-z0-9-]*)(?:[ \t]+\S+)?")
+#: How many of a file's operator prompts a lookup reads past settings commands before it gives up.
+SETTING_SKIP_MAX = 50
+
+
+def is_setting_command(text: str | None) -> bool:
+    """A bare settings command (`/model`, `/effort high`): at most one argument, and a name in `SETTING_COMMANDS`. Pure."""
+    found = _SETTING.fullmatch((text or "").strip())
+    return found is not None and found.group(1) in SETTING_COMMANDS
 
 
 def integer(query: dict, key: str, default: int | None = None) -> int | None:
@@ -139,15 +160,16 @@ def conversation(conn: sqlite3.Connection, query: dict) -> dict:
 def first_user_message(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None:
     """The operator's first message in a file. A prompt the rack or another agent typed keeps the
     human ROLE (relay.py marks only its turn's origin), so the turn decides whose it was; a message
-    with no turn row is taken at its role."""
+    with no turn row is taken at its role. A settings command is no message (`SETTING_COMMANDS`)."""
     marks = ", ".join("?" for _ in HUMAN_ORIGINS)
-    return conn.execute(
+    rows = conn.execute(
         "SELECT m.seq, m.ts, m.role, m.text FROM messages m LEFT JOIN turns t "
         "ON t.file_id = m.file_id AND t.idx = m.turn_idx WHERE m.file_id = ? "
         f"AND m.role IN ('human', 'user') AND (t.origin IS NULL OR t.origin IN ({marks})) "
-        "ORDER BY m.seq LIMIT 1",
-        (file_id, *HUMAN_ORIGINS),
-    ).fetchone()
+        "ORDER BY m.seq LIMIT ?",
+        (file_id, *HUMAN_ORIGINS, SETTING_SKIP_MAX),
+    )
+    return next((row for row in rows if not is_setting_command(row["text"])), None)
 
 
 # ── /ledger/threads ────────────────────────────────────────────────────────────
@@ -314,11 +336,11 @@ class _ThreadJoin:
             origin = conn.execute("SELECT origin FROM turns WHERE file_id = ? AND idx = ?", (file_id, idx)).fetchone()
             woke_by = origin[0][:WOKE_BY_CHARS] if origin is not None else None
             request = self._opener(file_id, idx)
-            asked, ordinal = conn.execute(
-                "SELECT max(idx), count(*) FROM turns WHERE file_id = ? AND idx <= ? AND origin IN (?, ?)",
+            ordinal = conn.execute(
+                "SELECT count(*) FROM turns WHERE file_id = ? AND idx <= ? AND origin IN (?, ?)",
                 (file_id, idx, *HUMAN_ORIGINS),
-            ).fetchone()
-            ask = request if asked == idx else self._opener(file_id, asked) if asked is not None else None
+            ).fetchone()[0]
+            ask = self._ask(file_id, idx, request)
         return {
             "status": "linked",
             "thread": self.thread(file_id),
@@ -334,6 +356,18 @@ class _ThreadJoin:
             "closing_tail": tail_at_line(closing["text"], CLIP_CHARS),
             "closing_chars": len(closing["text"]),
         }
+
+    def _ask(self, file_id: int, idx: int, request: sqlite3.Row | None) -> sqlite3.Row | None:
+        """The operator's newest prompt at or before turn `idx`, past any settings command (`SETTING_COMMANDS`)."""
+        asked = self.conn.execute(
+            "SELECT idx FROM turns WHERE file_id = ? AND idx <= ? AND origin IN (?, ?) ORDER BY idx DESC LIMIT ?",
+            (file_id, idx, *HUMAN_ORIGINS, SETTING_SKIP_MAX),
+        ).fetchall()
+        for (at,) in asked:
+            opener = request if at == idx else self._opener(file_id, at)
+            if opener is not None and not is_setting_command(opener["text"]):
+                return opener
+        return None
 
     def _opener(self, file_id: int, idx: int) -> sqlite3.Row | None:
         """A turn's first message: the prompt that opened it (`fold.Fold.prompt_turn`)."""

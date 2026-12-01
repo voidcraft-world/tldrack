@@ -417,6 +417,9 @@ export interface ThreadHead {
     /** True when the bridge sent only the first message's head (`HistoryClip.chars`): a paste it cut reads as at least
      *  its size (`paste-blocks.ts`). */
     first_clipped: boolean;
+    /** Whose words `first_user` are: `You, first` on a conversation, `You asked` on a deck card (`turn_head`). */
+    first_label: string;
+    first_title: string;
     tags: HeadTag[];
 }
 
@@ -487,14 +490,34 @@ export function band_head(band: ThreadBand, ctx: { now: number; join_ok: boolean
     return head_of(band, ctx, meta, meta_title);
 }
 
-/** One turn's compact head (a deck card): `turn 4 of 4 · 12m`. */
+/**
+ * One turn's compact head (a deck card): `turn 4 of 4 · 12m`, and the ask THIS turn answered, not the conversation's
+ * first. A conversation often moves on to another task, and its opening ask beside a later turn's closing reads as a
+ * mismatch the operator then grades against. The conversation's first ask stands in only when the join has no ask
+ * for the turn (an agent or the rack typed every prompt before it).
+ */
 export function turn_head(source: HeadSource, turn: HistoryTurn | null | undefined, at: string | null, ctx: { now: number; join_ok: boolean; found?: FoundHead | null }): ThreadHead {
     const ordinal = turn?.human_ordinal;
     const of = source.thread?.human_turns;
     const which = ordinal ? (of && of >= ordinal ? `turn ${ordinal} of ${of}` : `turn ${ordinal}`) : null;
     const age = at ? ts_age_text(Date.parse(at) / 1000, ctx.now) : null;
-    return head_of(source, ctx, [which, age].filter(Boolean).join(' · '), where_title(source.thread));
+    const head = head_of(source, ctx, [which, age].filter(Boolean).join(' · '), where_title(source.thread));
+    const ask = turn?.ask;
+    if (!ask?.text.trim()) return head;
+    const later = !!ordinal && ordinal > 1;
+    return {
+        ...head,
+        first_user: ask.text,
+        first_clipped: (ask.chars ?? 0) > ask.text.length,
+        first_label: later ? `You asked, turn ${ordinal}` : 'You asked',
+        first_title: later
+            ? 'The request this turn answered. The conversation began on an earlier ask, which its title may name'
+            : 'The request this turn answered',
+    };
 }
+
+const FIRST_LABEL = 'You, first';
+const FIRST_TITLE = 'The first thing you asked in this conversation';
 
 function head_of(source: HeadSource, ctx: { now: number; join_ok: boolean; found?: FoundHead | null }, meta: string, meta_title: string): ThreadHead {
     return {
@@ -507,6 +530,8 @@ function head_of(source: HeadSource, ctx: { now: number; join_ok: boolean; found
         meta_title,
         first_user: source.thread?.first_user?.text ?? ctx.found?.first_user ?? null,
         first_clipped: (source.thread?.first_user?.chars ?? 0) > (source.thread?.first_user?.text.length ?? 0),
+        first_label: FIRST_LABEL,
+        first_title: FIRST_TITLE,
         tags: head_tags(source, ctx.join_ok),
     };
 }

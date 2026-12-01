@@ -437,3 +437,49 @@ def test_threads_route_guard_and_no_store(tmp_path, linked, monkeypatch):
     h.do_GET()
     raw = h.wfile.getvalue().decode()
     assert " 200 " in raw and "Cache-Control: no-store" in raw
+
+
+@pytest.mark.parametrize(
+    ("text", "setting"),
+    [
+        ("/effort", True),
+        ("/model opus", True),
+        ("  /clear  ", True),
+        ("/model opus please", False),  # a sentence is a request
+        ("/goal run the audit 10 times", False),
+        ("/audit-docs", False),  # a skill is work
+        ("fix /model in the picker", False),
+        (None, False),
+    ],
+)
+def test_is_setting_command(text, setting):
+    assert reader.is_setting_command(text) is setting
+
+
+def test_a_settings_command_is_never_your_first_message_nor_your_ask(linked):
+    """`/effort` opened the conversation and `/model` came last: the head and the turn reach past both."""
+    root, decision, _ = linked
+    conn = connect(root)
+    conn.execute("UPDATE turns SET origin = 'command' WHERE file_id = 10 AND idx = 0")
+    conn.execute("UPDATE messages SET text = '/effort' WHERE file_id = 10 AND seq = 0")
+    conn.execute("UPDATE turns SET idx = idx + 2 WHERE file_id = 10 AND idx = 1")
+    conn.execute("UPDATE messages SET turn_idx = 3 WHERE file_id = 10 AND seq IN (2, 3, 4)")
+    conn.executemany(
+        "INSERT INTO turns (file_id, idx, origin, prompt_ts) VALUES (10, ?, ?, ?)",
+        [(1, "human", NOW + 100), (2, "command", NOW + 200)],
+    )
+    add_message(conn, 10, 1, NOW + 100, "human", "Plan the rack bands, phone first", turn=1)
+    add_message(conn, 10, 11, NOW + 200, "human", "/model opus", turn=2)
+    conn.commit()
+    conn.close()
+    _, body = read_history(root, "threads", {"d": [decision]})
+    turn = body["decisions"][decision]
+    assert body["threads"][S1]["first_user"]["text"] == "Plan the rack bands, phone first"
+    assert turn["ask"]["text"] == "Plan the rack bands, phone first"
+    assert turn["human_ordinal"] == 3  # still counted as typed: "turn 3 of 3"
+    conn = connect(root)
+    conn.execute("UPDATE messages SET text = '/clear' WHERE file_id = 10 AND seq = 1")
+    conn.commit()
+    conn.close()
+    _, body = read_history(root, "threads", {"d": [decision]})
+    assert body["threads"][S1]["first_user"] is None and body["decisions"][decision]["ask"] is None

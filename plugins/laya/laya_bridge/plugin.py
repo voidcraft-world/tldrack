@@ -42,7 +42,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import card_files, files, guard, lab_jobs, review
+from laya_bridge import card_files, files, guard, lab_jobs, review, review_data
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
 from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag
@@ -240,6 +240,8 @@ class LayaPlugin:
         )
         self._runner = lab_jobs.runner_dir(plugin_settings(context).get("evals_dir"), self._log)
         self._card_repo = card_files.card_repo(plugin_settings(context))
+        # Who each judged turn was for: the deck leaves another agent's out (review_data.py's module docstring).
+        review_data.use_addressees(getattr(context, "turn_addressees", None))
         self._params_dir = params_dir or self._store
         if params_dir is None:
             self._make_store()
