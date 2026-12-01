@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * The DECISIONS card: the opened lead's open decisions, one line each — the title, then
- * `BLOCKS S2` or `ASSUMING <what the lead is doing meanwhile>` — and the operator's answers: KEEP
+ * The DECISIONS card: the opened lead's open decisions — the title, then `BLOCKS S2` or
+ * `ASSUMING <what the lead is doing meanwhile>`, then the lead's detail — and the operator's answers: KEEP
  * (non-blocking only), one button per option or ANSWER in words, and DEFER. What each verb does to
  * the run: owned by `bridge/tldrack/lead/runs.py` — see the note there.
  *
@@ -11,6 +11,11 @@
  * press is the one that answers. ANSWER's field and DEFER's presets are already a second press.
  * Placement (the canvas pane where one is mounted, under the row anywhere else) is the rack's
  * (`AgentRackComponent.vue`, the `<Teleport>`).
+ *
+ * A decision is text the operator must read whole to answer, so its title, stance and detail wrap
+ * and never end in an ellipsis: a hover `title` does not exist on touch. Only the labels (the
+ * header, the buttons) keep one clipped line. The detail scrolls inside itself past about six
+ * lines, so a long one never pushes the answers off the card.
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -149,6 +154,7 @@ function stance_title(line: CardLine): string {
                     :title="stance_title(line)"
                 >{{ line.stance.text }}</span>
             </div>
+            <p v-if="line.decision.detail.trim()" class="lead__detail">{{ line.decision.detail }}</p>
             <div class="lead__acts">
                 <button
                     v-if="line.choices.keep"
@@ -248,32 +254,38 @@ function stance_title(line: CardLine): string {
 }
 .lead__line {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
 }
-.lead__title {
-    flex: 0 1 auto;
+.lead__title,
+.lead__stance,
+.lead__detail {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .lead__stance {
-    flex: 1 1 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
     font-size: 0.72rem;
     letter-spacing: 0.04em;
     color: var(--rack-muted, #b5bdc6);
 }
 .lead__stance--blocks {
-    flex: 0 0 auto;
     color: #f8c146;
     letter-spacing: 0.1em;
+}
+/* The lead's own words, in the card's body ink. About six lines, then it scrolls in place. The
+   newlines the lead wrote are kept. */
+.lead__detail {
+    --lead-detail-line: 1.4;
+    margin: 0;
+    max-height: calc(6em * var(--lead-detail-line));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    white-space: pre-line;
+    line-height: var(--lead-detail-line);
+    color: var(--rack-text, #edf0f3);
 }
 .lead__acts,
 .lead__defer {
