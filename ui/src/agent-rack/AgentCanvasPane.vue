@@ -23,6 +23,7 @@ import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { PLANS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
+import { show_laya_review } from '../laya-review/open.ts';
 import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
@@ -56,6 +57,13 @@ function open_training(): void {
  *  TRAINING. Here and not in the session list: the list of plans is a place to go, not a row to watch. */
 function open_plans(): void {
     window.open(new URL(PLANS_PAGE, window.location.href).href, 'tldrack-plans');
+}
+/** REVIEW: Laya's verdicts to grade, in the one REVIEW window the rack's LABEL buttons also use. The address, and why
+ *  a window already open is not moved: owned by `laya-review/open.ts` — see the note there. A blocked popup is the one
+ *  way a press fails, so the button says so until the next press. */
+const review_blocked = ref(false);
+function open_review(): void {
+    review_blocked.value = show_laya_review() === 'blocked';
 }
 
 const props = defineProps<{
@@ -248,6 +256,9 @@ function nudge(delta: number): void {
                     <button class="fui-btn canvas__view-toggle" type="button"
                         title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
                         @click="open_plans">PLANS</button>
+                    <button class="fui-btn canvas__view-toggle" type="button"
+                        :title="review_blocked ? 'The browser blocked the REVIEW window: allow popups for this page, then press again' : 'Laya review: grade the local model’s verdicts. Brings an open REVIEW window forward where it stands (opens a window)'"
+                        @click="open_review">REVIEW</button>
                 </div>
                 <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
                     @dragging="section_dragging">
