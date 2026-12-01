@@ -26,6 +26,10 @@ function select(session: string): void {
 function act(action: OfficeAction, session: string): void {
     channel?.postMessage({ type: 'office:action', action, session });
 }
+/** A REPO press: the request's JSON, relayed whole; the rack's owner parses it. */
+function repo(value: string): void {
+    channel?.postMessage({ type: 'office:repo', value });
+}
 
 watch(rack, (next) => {
     document.title = `Office · ${next ? office_summary(build_office(next.sessions, next.focused)) : 'waiting for the rack'}`;
@@ -55,5 +59,5 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <AgentOfficeView :rack="rack" :stale="stale" @select="select" @action="act" />
+    <AgentOfficeView :rack="rack" :stale="stale" @select="select" @action="act" @repo="repo" />
 </template>

@@ -57,6 +57,7 @@ import { create_missions_poller, parse_mission_request, post_mission } from './m
 import { create_closed_list } from './closed-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { create_chat_search } from './chat-search.ts';
+import { create_repo_owner } from './repo-owner.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
 import { create_plans_poller } from './plan-client.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
@@ -221,8 +222,15 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         // RESTORE ALL: no one session to focus; the next poll lists them all.
         on_restored: () => void ingestor.tick(),
     });
+    /** The REPO view: holds the harbor poller only while the view is open (`repo-owner.ts`). */
+    const repo_owner = create_repo_owner({
+        base_url: url,
+        fetch_impl: local_fetch,
+        sessions: () => ingestor.last_snapshot()?.sessions ?? [],
+        on_change: () => emit(),
+    });
     /** Each takes its own session-less actions and declines the rest (`handle_action` → false). */
-    const session_less_owners = [closed_list, chat_search];
+    const session_less_owners = [closed_list, chat_search, repo_owner];
 
     function build_payload(): RackPayload {
         const rows = ingestor.last_snapshot()?.sessions ?? [];
@@ -276,6 +284,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             chat_search: chat_search.view(),
             lead: lead.state() ?? undefined,
             plans: plans.state() ?? undefined,
+            // Absent where the bridge says it mounts no `worktree` plugin: the owner would have no
+            // harbor to read, and an absent slot grows no REPO button (`RackPayload.repo`).
+            repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
         });
     }
 
@@ -640,6 +651,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             lead.stop();
             plans.stop();
             chat_search.dispose();
+            repo_owner.dispose();
         },
     };
 

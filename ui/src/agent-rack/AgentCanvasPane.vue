@@ -74,6 +74,8 @@ const emit = defineEmits<{
     (event: 'select', session: string): void;
     /** A verb from the office's right-click menu (`agent-office/office-menu.ts`). */
     (event: 'office_action', action: OfficeAction, session: string): void;
+    /** A REPO press: the request's JSON, which the rack's owner parses (`agent-rack/repo-owner.ts`). */
+    (event: 'office_repo', value: string): void;
     /** A drag or nudge: the size the operator is asking for, in CSS px; null = reset. */
     (event: 'resize', wanted_px: number | null): void;
     (event: 'dragging', active: boolean): void;
@@ -252,7 +254,8 @@ function nudge(delta: number): void {
                 <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
                     @dragging="section_dragging">
                     <AgentOfficeView embedded :rack="rack" :stale="stale" @select="emit('select', $event)"
-                        @action="(action, session) => emit('office_action', action, session)" />
+                        @action="(action, session) => emit('office_action', action, session)"
+                        @repo="(value: string) => emit('office_repo', value)" />
                 </CanvasResizableSection>
             </div>
             <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"

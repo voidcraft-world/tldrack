@@ -36,6 +36,7 @@ import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
 import type { ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
 import { worktree_button_view, worktree_for_session, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
+import { parse_repo_payload, REPO_LIMITS, type RepoSlot } from './repo-payload.ts';
 
 export const OFFICE_CHANNEL = 'tldrack:agent-office';
 /** The office's HELLO cadence. */
@@ -66,6 +67,8 @@ export interface OfficeRack {
     reachable: boolean;
     /** The rack cannot service a click right now (`RackPayload.attached === false`). */
     frozen: boolean;
+    /** The REPO view's slot, as the rack carries it (`RackPayload.repo`). Absent: no REPO button. */
+    repo?: RepoSlot;
 }
 
 export type OfficeMessage =
@@ -75,6 +78,9 @@ export type OfficeMessage =
     | { type: 'office:select'; session: string }
     /** office → racks: a menu verb on this session. */
     | { type: 'office:action'; action: OfficeAction; session: string }
+    /** office → racks: one REPO press. `value` is the request's JSON, at most `REPO_LIMITS.request`
+     *  characters; the rack's owner parses it (`repo-payload.ts::parse_repo_request`), so no hop does. */
+    | { type: 'office:repo'; value: string }
     /** rack → offices: the rack. */
     | { type: 'office:rack'; rack: OfficeRack };
 
@@ -225,6 +231,19 @@ export function parse_office_session(raw: unknown): RackSession | null {
     };
 }
 
+/**
+ * The REPO slot as the channel delivers it. A slot with no boolean `open` is no slot; one whose view
+ * fails `parse_repo_payload` keeps its `open` with `view: null`, so a bad payload costs the office
+ * one picture, not its REPO button.
+ */
+function parse_office_repo(raw: unknown): RepoSlot | undefined {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const slot = raw as { open?: unknown; view?: unknown };
+    if (typeof slot.open !== 'boolean') return undefined;
+    const view = slot.view === null || slot.view === undefined ? null : parse_repo_payload(slot.view);
+    return { open: slot.open, view };
+}
+
 /** Any channel message → a typed one, or null. */
 export function parse_office_message(raw: unknown): OfficeMessage | null {
     if (typeof raw !== 'object' || raw === null) return null;
@@ -241,6 +260,11 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
             const action = ACTIONS.find((known) => known === message.action);
             return session && action ? { type: 'office:action', action, session } : null;
         }
+        case 'office:repo': {
+            const value = message.value;
+            if (typeof value !== 'string' || value === '' || value.length > REPO_LIMITS.request) return null;
+            return { type: 'office:repo', value };
+        }
         // Legacy (step 6.8): a rack page one release behind relays `office:fleet` with the rack under `fleet`.
         case 'office:fleet':
         case 'office:rack': {
@@ -251,6 +275,7 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
             const resources = parse_office_resources(rack.resources);
             const worktrees = parse_office_worktrees(rack.worktrees, sessions);
             const board = parse_office_board(rack.board);
+            const repo = parse_office_repo(rack.repo);
             return {
                 type: 'office:rack',
                 rack: {
@@ -261,6 +286,7 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
                     ...(resources ? { resources } : {}),
                     ...(worktrees ? { worktrees } : {}),
                     ...(board ? { board } : {}),
+                    ...(repo ? { repo } : {}),
                 },
             };
         }
@@ -279,6 +305,7 @@ export interface OfficeSource {
     worktrees?: readonly WorktreeRow[];
     profiles?: readonly ProfileInfo[];
     devices?: readonly DeviceRow[];
+    repo?: RepoSlot;
 }
 
 /** What a rack relays for its payload. */
@@ -300,6 +327,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
         ...(payload.office_resources ? { resources: payload.office_resources } : {}),
         ...(Object.keys(worktrees).length ? { worktrees } : {}),
         ...(board ? { board } : {}),
+        ...(payload.repo ? { repo: payload.repo } : {}),
     };
 }
 
@@ -333,12 +361,14 @@ export interface OfficeChannel {
 /**
  * The RACK's end: relay each payload while an office listens, hand an office's
  * click back as a `select`, and its menu's verb back as an action once
- * `office_action_allowed` passes it. Owned by whoever owns the rack's transport
+ * `office_action_allowed` passes it. A REPO press goes back as `on_repo` only while
+ * the rack it holds carries a `repo` slot: a host that cannot do it hears none. Owned by whoever owns the rack's transport
  * (`AgentRackComponent.vue`); one per rack document.
  */
 export function create_office_relay(opts: {
     on_select: (session: string) => void;
     on_action: (action: OfficeAction, session: string) => void;
+    on_repo: (value: string) => void;
     channel?: OfficeChannel;
     now?: () => number;
 }): { push: (payload: OfficeSource) => void; dispose: () => void } {
@@ -363,6 +393,8 @@ export function create_office_relay(opts: {
                 opts.on_select(message.session);
             } else if (message?.type === 'office:action') {
                 if (office_action_allowed(last, message.action, message.session)) opts.on_action(message.action, message.session);
+            } else if (message?.type === 'office:repo') {
+                if (last?.repo) opts.on_repo(message.value);
             }
         };
     }

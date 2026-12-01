@@ -705,3 +705,10 @@ test('held_pane_arg is pane_arg for a session the pane is not already on', () =>
     assert.equal(held_pane_arg('wt-fix-nav', 'vc-1', MANAGED), 'attach:wt-fix-nav');
     assert.equal(held_pane_arg('vc-1', 'vc-1', [], new Set(['vc-1'])), 'attach:vc-1', 'bare → attach still upgrades');
 });
+
+test('build_rack_payload passes the REPO slot through, and omits it when absent', () => {
+    const shut = { open: false, view: null };
+    assert.deepEqual(build_rack_payload({ ...COMMON, repo: shut }).repo, shut);
+    const payload = build_rack_payload(COMMON);
+    assert.equal('repo' in payload, false, 'a payload built without an owner has no repo key');
+});

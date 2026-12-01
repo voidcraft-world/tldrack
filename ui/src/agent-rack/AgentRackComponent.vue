@@ -306,6 +306,7 @@ watch(() => payload.value?.reachable, (reachable, before) => {
 const office_relay = create_office_relay({
     on_select: (session) => send('select', session),
     on_action: (action, session) => send(action, session),
+    on_repo: (value) => send('repo', undefined, value),
 });
 function open_office(): void {
     window.open(new URL(OFFICE_PAGE, window.location.href).href, 'tldrack-office');
