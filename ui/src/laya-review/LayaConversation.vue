@@ -24,7 +24,7 @@
                 </p>
                 <article v-else class="lc-msg" :class="b.variant ? `lc-msg--${b.variant}` : ''">
                     <p class="lc-head" :title="b.title">{{ b.head }}<span v-if="b.age" class="lc-age"> · {{ b.age }}</span></p>
-                    <AgentMessage :text="b.text" mode="full" />
+                    <AgentMessage :text="b.text" mode="full" :whole="b.whole" />
                 </article>
             </template>
             <template v-if="read_note">
@@ -118,11 +118,12 @@ const hidden_earlier = computed(() => {
 /** Pages a reveal may read to reach the messages before a long turn: a turn of 90 is three pages back. */
 const REVEAL_PAGES = 3;
 
-/** The reader, in order, as one list: every message draws through the same markup. */
+/** The reader, in order, as one list: every message draws through the same markup. `whole`: the text is a message
+ *  read from the ledger, so it begins where the message begins (what Laya read, and the join's tail, may not). */
 type Block =
     | { kind: 'more'; key: string; label: string; title?: string; expanded?: boolean; loads: boolean; press: () => void }
     | { kind: 'woke'; key: string; note: WakeNote; ask_follows: boolean }
-    | { kind: 'msg'; key: string; head: string; age: string | null; title?: string; variant?: 'ask' | 'closing'; text: string };
+    | { kind: 'msg'; key: string; head: string; age: string | null; title?: string; variant?: 'ask' | 'closing'; text: string; whole?: boolean };
 
 const LOAD_TITLE = 'Load the previous 30 messages';
 /** "Graded" on this page means the operator's grade, so the message Laya scored never says it. */
@@ -147,12 +148,12 @@ const blocks = computed<Block[]>(() => {
     const turn = linked.value;
     // The turn's opener heads by its turn's origin, not its role: owned by turn-context.ts `role_head` — see the note there.
     const msg = (m: ReaderMessage): Block => ({
-        kind: 'msg', key: `m${m.seq}`, age: age_of(m.ts), text: m.text,
+        kind: 'msg', key: `m${m.seq}`, age: age_of(m.ts), text: m.text, whole: true,
         head: role_head(m.role, turn && m.seq === turn.request?.seq ? turn.woke_by : null),
     });
     const out: Block[] = [];
     const ask: Block | null = at.ask
-        ? { kind: 'msg', key: 'ask', head: 'YOU ASKED', title: 'The request this turn answered', age: age_of(at.ask.ts), variant: 'ask', text: at.ask.text }
+        ? { kind: 'msg', key: 'ask', head: 'YOU ASKED', title: 'The request this turn answered', age: age_of(at.ask.ts), variant: 'ask', text: at.ask.text, whole: true }
         : null;
     const woke = (ask_follows: boolean): Block[] => {
         const note = wake_note(turn?.woke_by, turn?.request?.text);
@@ -187,7 +188,7 @@ const blocks = computed<Block[]>(() => {
         out.push(...at.in_turn.map(msg));
     }
     // part 'turn': the turn's own line right above already says Agent and its age.
-    out.push({ kind: 'msg', key: 'closing', head: closing_head.value, title: CLOSING_TITLE, age: whole ? age_of(at.closing?.ts) : null, variant: 'closing', text: closing_text.value });
+    out.push({ kind: 'msg', key: 'closing', head: closing_head.value, title: CLOSING_TITLE, age: whole ? age_of(at.closing?.ts) : null, variant: 'closing', text: closing_text.value, whole: at.closing !== null });
     return out;
 });
 

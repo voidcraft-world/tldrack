@@ -1,11 +1,12 @@
 /**
  * Open (or focus) the Laya REVIEW deck in its own popup. ONE owner of the popup's address: the
- * rack's per-session LABEL button and any host surface that offers REVIEW read it from here.
+ * rack's per-session LABEL button, the canvas pane's REVIEW button and any host surface that offers
+ * REVIEW read it from here.
  *
  * Synchronous on purpose: `window.open` must run inside the click that asked for it, or the
  * browser blocks the popup. One fixed window name, so a second press finds the window already
- * open, and the URL doubles as a bookmark. Pure apart from `open_laya_review`, so a view model
- * imports it under bare `node --test`.
+ * open, and the URL doubles as a bookmark. Pure apart from `open_laya_review` and `show_laya_review`,
+ * so a view model imports it under bare `node --test`.
  */
 import type { ReviewRecentOrder } from '@tldrack/schemas/laya-review.ts';
 import { REVIEW_PAGE } from '../config/pages.ts';
@@ -83,17 +84,33 @@ export function order_from_search(search: string): ReviewRecentOrder {
 /** What an open REVIEW window takes to move to another address without reloading (`LayaReviewDeck.vue` listens). */
 export const LAYA_REVIEW_GO_MESSAGE = 'tldrack-review-go';
 
+/** What a press did: a fresh popup, an open one brought forward, or nothing because the browser blocked the popup. */
+export type LayaReviewOpened = 'opened' | 'focused' | 'blocked';
+
 /**
  * Open REVIEW at this place, or bring an open one forward and move it there. An empty URL finds the named window
  * without navigating it, so a page already up keeps its state and only switches (a message, not a reload); a fresh
  * popup comes back `about:blank` and is pointed at the address.
  */
-export function open_laya_review(surface?: string, view: LayaReviewView = 'deck', place: LayaReviewPlace = {}): 'opened' | 'focused' | 'blocked' {
-    const href = new URL(laya_review_href(surface, view, place), window.location.href).href;
+export function open_laya_review(surface?: string, view: LayaReviewView = 'deck', place: LayaReviewPlace = {}): LayaReviewOpened {
+    return reach_review(laya_review_href(surface, view, place), true);
+}
+
+/**
+ * A door to the page, not to a place in it (the canvas pane's REVIEW button): an open REVIEW comes forward exactly
+ * where it stands, its view, session and card untouched, and only a fresh popup is pointed at the deck. Moving an
+ * open page here would cost the operator the place they were reading for a press that named none.
+ */
+export function show_laya_review(): LayaReviewOpened {
+    return reach_review(LAYA_REVIEW_PATH, false);
+}
+
+function reach_review(path: string, move: boolean): LayaReviewOpened {
+    const href = new URL(path, window.location.href).href;
     const win = window.open('', LAYA_REVIEW_TARGET, LAYA_REVIEW_FEATURES);
     if (!win) return 'blocked';
     if (shows_review(win)) {
-        win.postMessage({ type: LAYA_REVIEW_GO_MESSAGE, href }, window.location.origin);
+        if (move) win.postMessage({ type: LAYA_REVIEW_GO_MESSAGE, href }, window.location.origin);
         win.focus();
         return 'focused';
     }

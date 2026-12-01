@@ -56,16 +56,20 @@ function load_renderer(): Promise<AgentMarkdown> {
  * reads as words), and how a paste is found: owned by `paste-blocks.ts` — see the note there. `clipped`: `text` is the
  * head of a longer message (the bridge's clip), so a paste it leaves open reads as at least its size. A message without
  * a paste renders exactly as before, as one body.
+ *
+ * `whole`: `text` begins where the message begins, so no fence is reopened at its top (owned by `agent-markdown.ts`
+ * `repair_tail` — see the note there).
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import { paste_label, paste_size_title, paste_title, split_pastes, tail_segments, type PasteBlock, type PasteSegment } from './paste-blocks.ts';
 
-const props = withDefaults(defineProps<{ text: string; mode?: 'full' | 'tail' | 'head'; tail_lines?: number; head_lines?: number; clipped?: boolean }>(), {
+const props = withDefaults(defineProps<{ text: string; mode?: 'full' | 'tail' | 'head'; tail_lines?: number; head_lines?: number; clipped?: boolean; whole?: boolean }>(), {
     mode: 'full',
     tail_lines: 6,
     head_lines: 2,
     clipped: false,
+    whole: false,
 });
 
 /** One run of a message with pastes: its text (as HTML once the renderer has loaded), or one folded paste. */
@@ -101,12 +105,13 @@ let seq = 0;
 
 function paint(mod: AgentMarkdown): void {
     if (!pasted.value) {
-        const { source, cut } = mod.agent_message_source(body_text.value, props.mode === 'tail' ? props.tail_lines : null);
+        const { source, cut } = mod.agent_message_source(body_text.value, props.mode === 'tail' ? props.tail_lines : null, { whole: props.whole });
         rendered.value = { html: mod.render_agent_markdown(source), cut };
         rendered_parts.value = null;
         return;
     }
     // The same budget `agent_message_source` gives a tail, spent from the last run back (a folded paste is one line).
+    // A run after a paste begins outside any fence (`paste-blocks.ts` never splits inside one), so `whole` holds for each.
     const all = segments.value;
     const { segments: shown, cut } =
         props.mode === 'tail'
@@ -114,14 +119,14 @@ function paint(mod: AgentMarkdown): void {
             : { segments: all, cut: false };
     const offset = all.length - shown.length;
     rendered_parts.value = {
-        parts: shown.map((seg, j) => part_of(seg, offset + j, seg.kind === 'text' ? mod.render_agent_markdown(mod.agent_message_source(seg.text, null).source) : null)),
+        parts: shown.map((seg, j) => part_of(seg, offset + j, seg.kind === 'text' ? mod.render_agent_markdown(mod.agent_message_source(seg.text, null, { whole: props.whole }).source) : null)),
         cut,
     };
     rendered.value = null;
 }
 
 watch(
-    () => [props.text, props.mode, props.tail_lines, props.clipped] as const,
+    () => [props.text, props.mode, props.tail_lines, props.clipped, props.whole] as const,
     () => {
         const mine = ++seq;
         if (loaded) {
