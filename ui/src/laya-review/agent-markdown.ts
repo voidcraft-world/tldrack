@@ -22,6 +22,7 @@ import { Marked, type Tokens } from 'marked';
 import { render_task_box } from '../markdown/markdown-purify.ts';
 import { escape_html, prose_html } from '../utils/trusted-html.ts';
 
+import { open_envelopes } from './envelope-json.ts';
 import { scan_fences } from './fence-lines.ts';
 
 // ── Fences ───────────────────────────────────────────────────────────────────
@@ -36,6 +37,9 @@ import { scan_fences } from './fence-lines.ts';
  * line like "```ts" is an opener, and the open fence is the one at the end (marked closes that at end of text, which
  * is right). The repair is applied only when it balances the text. One shape stays ambiguous: a complete message
  * whose first fence is bare and whose last is left open reads as a tail. Claude closes its fences; tails are common.
+ * So a caller that KNOWS its text begins where the message begins (a message read from the ledger, which is cut only
+ * at its end) says so (`agent_message_source` `whole`) and is never repaired: there the guess turned the whole head
+ * of a message, its tables included, into one code block.
  */
 export function repair_tail(text: string): string {
     const { open_at_end, first } = scan_fences(text);
@@ -89,12 +93,16 @@ export function tail_at_block(text: string, max_chars: number): string {
 export const TAIL_CHARS_PER_LINE = 240;
 
 /**
- * What a message renders from. Full: the whole text, fence-repaired (a row's text can itself be a tail of the
- * message). Tail: its last blocks, enough for `tail_lines` lines, fence-repaired; `cut` says text was dropped.
+ * What a message renders from. Full: the whole text, fence-repaired unless `whole` (a row's text can itself be a
+ * tail of the message; who may say `whole`: `repair_tail`). Tail: its last blocks, enough for `tail_lines` lines,
+ * fence-repaired; `cut` says text was dropped.
+ *
+ * First, in every mode, a JSON body the harness wrapped a report in is decoded: owned by `envelope-json.ts` — see
+ * the note there.
  */
-export function agent_message_source(text: string, tail_lines: number | null): { source: string; cut: boolean } {
-    const whole = (text ?? '').trimEnd();
-    if (tail_lines === null) return { source: repair_tail(whole), cut: false };
+export function agent_message_source(text: string, tail_lines: number | null, opts: { whole?: boolean } = {}): { source: string; cut: boolean } {
+    const whole = open_envelopes((text ?? '').trimEnd());
+    if (tail_lines === null) return { source: opts.whole ? whole : repair_tail(whole), cut: false };
     const tail = tail_at_block(whole, Math.max(1, tail_lines) * TAIL_CHARS_PER_LINE);
     return { source: repair_tail(tail), cut: tail !== whole };
 }

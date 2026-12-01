@@ -27,8 +27,9 @@ export function fence_line(line: string): FenceLine | null {
     return { fence: match[1], info };
 }
 
-/** Whether `text`, read from its first line OUTSIDE any fence, ends inside one; plus the first fence line seen. */
-export function scan_fences(text: string): { open_at_end: boolean; first: FenceLine | null } {
+/** Whether `text`, read from its first line OUTSIDE any fence, ends inside one (`open` is that fence's opener, which
+ *  says what closes it); plus the first fence line seen. */
+export function scan_fences(text: string): { open_at_end: boolean; open: FenceLine | null; first: FenceLine | null } {
     let open: FenceLine | null = null;
     let first: FenceLine | null = null;
     for (const line of text.split('\n')) {
@@ -39,5 +40,5 @@ export function scan_fences(text: string): { open_at_end: boolean; first: FenceL
         // A closer: the opener's character, at least its length, no info string.
         else if (marker.fence[0] === open.fence[0] && marker.fence.length >= open.fence.length && marker.info === '') open = null;
     }
-    return { open_at_end: open !== null, first };
+    return { open_at_end: open !== null, open, first };
 }

@@ -120,6 +120,32 @@ describe('agent_message_source', () => {
         assert.ok(source.startsWith(`${FENCE}\n`), source.slice(0, 40));
         assert.match(render_agent_markdown_unsafe(source), /<p>Ship it\?<\/p>/);
     });
+
+    // The shape `repair_tail` cannot tell from a tail: a bare first fence, and a last one left open (a message the
+    // ledger cut at its end, or a fence the agent never closed).
+    const head_then_open_fence = `| lane | state |\n|---|---|\n| docs | merged |\n\n${FENCE}\nfirst block\n${FENCE}\n\nThe log so far:\n\n${FENCE}\nstill running`;
+
+    test('a text that may be a tail is repaired, which takes this message’s head for code', () => {
+        const { source } = agent_message_source(head_then_open_fence, null);
+        assert.ok(source.startsWith(`${FENCE}\n| lane`));
+        assert.doesNotMatch(render_agent_markdown_unsafe(source), /<table>/);
+    });
+
+    test('a whole message is never repaired, so its head keeps its table', () => {
+        const { source, cut } = agent_message_source(head_then_open_fence, null, { whole: true });
+        assert.equal(source, head_then_open_fence);
+        assert.equal(cut, false);
+        const html = render_agent_markdown_unsafe(source);
+        assert.match(html, /<table>[\s\S]*<td>merged<\/td>/);
+        assert.match(html, /<pre><code>first block\n<\/code><\/pre>/);
+        assert.match(html, /<pre><code>still running\n?<\/code><\/pre>/);
+    });
+
+    test('a tail of a whole message is still repaired: the cut can land inside a fence', () => {
+        const code = Array.from({ length: 120 }, (_, i) => `line_${i}();`).join('\n');
+        const { source } = agent_message_source(`Here:\n\n${FENCE}ts\n${code}\n${FENCE}\n\nShip it?`, 2, { whole: true });
+        assert.ok(source.startsWith(`${FENCE}\n`), source.slice(0, 40));
+    });
 });
 
 describe('render_agent_markdown_unsafe', () => {
