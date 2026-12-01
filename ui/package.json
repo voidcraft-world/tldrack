@@ -50,6 +50,7 @@
     "./engine/terminal/harbor-changes.ts": "./src/engine/terminal/harbor-changes.ts",
     "./engine/terminal/harbor-legend.ts": "./src/engine/terminal/harbor-legend.ts",
     "./engine/terminal/harbor-logic.ts": "./src/engine/terminal/harbor-logic.ts",
+    "./engine/terminal/harbor-service.ts": "./src/engine/terminal/harbor-service.ts",
     "./engine/terminal/harbor-types.ts": "./src/engine/terminal/harbor-types.ts",
     "./engine/terminal/rack-board-logic.ts": "./src/engine/terminal/rack-board-logic.ts",
     "./engine/terminal/rack-ingestor.ts": "./src/engine/terminal/rack-ingestor.ts",
