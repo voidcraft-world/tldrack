@@ -1,0 +1,301 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    REPO_NOT_ANSWERING,
+    repo_arm_next,
+    repo_arm_start,
+    repo_chips,
+    repo_plan_sheet,
+    repo_progress,
+    repo_readout,
+    repo_restores,
+    repo_sheet_of,
+    repo_value,
+    repo_verbs,
+    type RepoArm,
+} from '../../src/agent-office/repo-verbs.ts';
+import {
+    parse_repo_payload,
+    parse_repo_request,
+    type RepoPayload,
+    type RepoPlan,
+    type RepoVerb,
+} from '../../src/engine/terminal/repo-payload.ts';
+
+const IDS = ['fetch', 'cleanup', 'absorbed', 'prune'];
+
+function verbs(over: Partial<Record<RepoVerb['id'], Partial<RepoVerb>>> = {}): RepoVerb[] {
+    const base: RepoVerb[] = [
+        { id: 'fetch', count: 0, ok: true, why: null, running: false },
+        { id: 'cleanup', count: 106, ok: true, why: null, running: false },
+        { id: 'absorbed', count: 2, ok: true, why: null, running: false },
+        { id: 'prune', count: 3, ok: true, why: null, running: false },
+    ];
+    return base.map((verb) => ({ ...verb, ...over[verb.id] }));
+}
+
+function plan(over: Partial<RepoPlan> = {}): RepoPlan {
+    return {
+        verb: 'cleanup',
+        total: 106,
+        remove_worktrees: ['feat/a', 'feat/b'],
+        remove_outside: [{ branch: 'feat/c', path_label: '~/elsewhere/c' }],
+        delete_branches: ['old/one'],
+        prune: ['gone/x', 'gone/y'],
+        refused: [
+            { reason: 'an agent is working here', count: 3, sample: ['wip/a', 'wip/b', 'wip/c'] },
+            { reason: 'uncommitted changes', count: 7, sample: ['d/1', 'd/2', 'd/3', 'd/4', 'd/5'] },
+        ],
+        truncated: false,
+        ...over,
+    };
+}
+
+/** A payload the channel's own parser accepts, so every fixture is a real one. */
+function payload(over: Partial<RepoPayload> = {}): RepoPayload {
+    const raw: RepoPayload = {
+        repo: null,
+        repos: [],
+        status: 'ready',
+        error: null,
+        base: 'main',
+        base_behind_remote: 0,
+        counts: { clean: 106, absorbed: 2, needs_you: 5, in_use: 3, prunable: 3, archived: 0 },
+        islands: [],
+        overflow: 0,
+        verbs: verbs(),
+        plan: null,
+        progress: null,
+        archived: [],
+        fetch: { running: false, step: null, at: null, error: null },
+        notice: null,
+        ...over,
+    };
+    const parsed = parse_repo_payload(raw);
+    assert.ok(parsed, 'the fixture is a valid payload');
+    return parsed;
+}
+
+describe('the four big buttons', () => {
+    test('always four, in order, whatever the view', () => {
+        for (const view of [payload(), null, payload({ verbs: [] })]) {
+            for (const usable of [true, false]) {
+                assert.deepEqual(repo_verbs(view, null, usable).map((item) => item.id), IDS);
+            }
+        }
+    });
+
+    test('the count is inside the label', () => {
+        assert.deepEqual(repo_verbs(payload(), null, true).map((item) => item.label),
+            ['FETCH', 'CLEANUP 106', 'DELETE ABSORBED 2', 'PRUNE 3']);
+    });
+
+    test('CLEANUP and DELETE ABSORBED arm; FETCH and PRUNE send', () => {
+        assert.deepEqual(repo_verbs(payload(), null, true).map((item) => [item.id, item.press]),
+            [['fetch', 'send'], ['cleanup', 'arm'], ['absorbed', 'arm'], ['prune', 'send']]);
+    });
+
+    test('every destructive button takes two presses, whatever its count', () => {
+        for (const count of [1, 2, 106]) {
+            const view = payload({ verbs: verbs({ cleanup: { count }, absorbed: { count } }) });
+            for (const item of repo_verbs(view, null, true).filter((entry) => entry.id === 'cleanup' || entry.id === 'absorbed')) {
+                assert.equal(item.press, 'arm', `${item.id} ${count}`);
+            }
+        }
+    });
+
+    test('a zero count is dead, with the planner\'s reason in the title', () => {
+        const view = payload({
+            verbs: verbs({
+                cleanup: { count: 0, ok: false, why: 'nothing to clean up' },
+                absorbed: { count: 0, ok: false, why: 'nothing absorbed' },
+                prune: { count: 0, ok: false, why: 'nothing to prune' },
+            }),
+        });
+        const items = repo_verbs(view, null, true);
+        assert.deepEqual(items.slice(1).map((item) => [item.label, item.press, item.title]), [
+            ['CLEANUP 0', 'none', 'nothing to clean up'],
+            ['DELETE ABSORBED 0', 'none', 'nothing absorbed'],
+            ['PRUNE 0', 'none', 'nothing to prune'],
+        ]);
+        // A zero the gate somehow let through is still dead, and still says why.
+        const belt = repo_verbs(payload({ verbs: verbs({ cleanup: { count: 0 } }) }), null, true)[1];
+        assert.deepEqual([belt.press, belt.title], ['none', 'nothing to clean up']);
+    });
+
+    test('ok: false is dead with its why, though the count is not zero', () => {
+        const why = 'main is ↓3 behind its upstream — pull first';
+        const cleanup = repo_verbs(payload({ verbs: verbs({ cleanup: { ok: false, why } }) }), 'cleanup', true)[1];
+        assert.deepEqual([cleanup.label, cleanup.press, cleanup.title, cleanup.armed], ['CLEANUP 106', 'none', why, false]);
+    });
+
+    test('usable: false kills all four', () => {
+        const items = repo_verbs(payload(), 'cleanup', false);
+        assert.deepEqual(items.map((item) => item.press), ['none', 'none', 'none', 'none']);
+        assert.ok(items.every((item) => item.title === REPO_NOT_ANSWERING && !item.armed));
+    });
+
+    test('no view yet: four dead buttons that say they are waiting', () => {
+        const items = repo_verbs(null, null, true);
+        assert.deepEqual(items.map((item) => item.press), ['none', 'none', 'none', 'none']);
+        assert.ok(items.every((item) => item.title === 'waiting for the repository'));
+    });
+
+    test('the armed label reads RUN …, on the armed button only', () => {
+        const cleanup = repo_verbs(payload(), 'cleanup', true);
+        assert.deepEqual(cleanup.map((item) => [item.label, item.armed]),
+            [['FETCH', false], ['RUN CLEANUP 106', true], ['DELETE ABSORBED 2', false], ['PRUNE 3', false]]);
+        const absorbed = repo_verbs(payload(), 'absorbed', true);
+        assert.deepEqual(absorbed.map((item) => item.label), ['FETCH', 'CLEANUP 106', 'RUN DELETE 2', 'PRUNE 3']);
+        // A one-press verb never reads armed, whatever it is handed.
+        assert.ok(repo_verbs(payload(), 'prune', true).every((item) => !item.armed));
+    });
+
+    test('FETCH reads FETCHING… while it runs, and is dead then', () => {
+        const view = payload({ verbs: verbs({ fetch: { running: true, ok: false, why: 'fetch running' } }) });
+        const fetch = repo_verbs(view, null, true)[0];
+        assert.deepEqual([fetch.label, fetch.press, fetch.running], ['FETCHING…', 'none', true]);
+    });
+
+    test('a walk in flight turns every write off with the walk\'s name', () => {
+        const busy = { ok: false, why: 'CLEANUP is running' };
+        const view = payload({ verbs: verbs({ fetch: busy, cleanup: { ...busy, running: true }, absorbed: busy, prune: busy }) });
+        const items = repo_verbs(view, 'cleanup', true);
+        assert.ok(items.every((item) => item.press === 'none' && item.title === 'CLEANUP is running'));
+        assert.equal(items[1].running, true);
+    });
+});
+
+describe('the arm', () => {
+    test('a first press arms only a destructive verb that is live, and remembers its count', () => {
+        assert.deepEqual(repo_arm_start(payload(), 'cleanup', true), { verb: 'cleanup', count: 106, seen: false });
+        assert.equal(repo_arm_start(payload(), 'fetch', true), null);
+        assert.equal(repo_arm_start(payload(), 'prune', true), null);
+        assert.equal(repo_arm_start(payload(), 'cleanup', false), null);
+        assert.equal(repo_arm_start(payload({ verbs: verbs({ cleanup: { ok: false, why: 'pull first' } }) }), 'cleanup', true), null);
+    });
+
+    test('it waits for its sheet, then holds while the sheet is open, with no clock involved', () => {
+        const armed: RepoArm = { verb: 'cleanup', count: 106, seen: false };
+        // The plan this press asked for has not arrived yet: wait.
+        assert.deepEqual(repo_arm_next(armed, payload(), true), armed);
+        // Another verb's plan still in flight from before: still wait.
+        assert.deepEqual(repo_arm_next(armed, payload({ plan: plan({ verb: 'absorbed', total: 2 }) }), true), armed);
+        const seen = repo_arm_next(armed, payload({ plan: plan() }), true);
+        assert.deepEqual(seen, { ...armed, seen: true });
+        // However many views later, the same plan holds it.
+        let arm: RepoArm | null = seen;
+        for (let poll = 0; poll < 50 && arm; poll++) arm = repo_arm_next(arm, payload({ plan: plan() }), true);
+        assert.deepEqual(arm, seen);
+    });
+
+    test('it drops when the sheet closes or moves to the other verb', () => {
+        const seen: RepoArm = { verb: 'cleanup', count: 106, seen: true };
+        assert.equal(repo_arm_next(seen, payload(), true), null);
+        assert.equal(repo_arm_next(seen, payload({ plan: plan({ verb: 'absorbed', total: 2 }) }), true), null);
+    });
+
+    test('it drops when the count changes, the verb goes off, the view closes or the rack stops answering', () => {
+        const seen: RepoArm = { verb: 'cleanup', count: 106, seen: true };
+        const open = { plan: plan() };
+        assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { count: 107 } }) }), true), null);
+        assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { count: 105 } }) }), true), null);
+        assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { ok: false, why: 'pull first' } }) }), true), null);
+        assert.equal(repo_arm_next(seen, null, true), null);
+        assert.equal(repo_arm_next(seen, payload(open), false), null);
+        // The unseen arm obeys the same drops.
+        assert.equal(repo_arm_next({ ...seen, seen: false }, payload({ verbs: verbs({ cleanup: { count: 1 } }) }), true), null);
+    });
+});
+
+describe('the readout line', () => {
+    test('every band with its count, in order', () => {
+        assert.equal(repo_readout(payload()).map((part) => part.text).join(' · '), 'CLEAN 106 · ABSORBED 2 · NEED YOU 5 · IN USE 3');
+    });
+
+    test('a band at 0 is left out', () => {
+        const view = payload({ counts: { clean: 0, absorbed: 2, needs_you: 0, in_use: 3, prunable: 0, archived: 0 } });
+        assert.deepEqual(repo_readout(view).map((part) => part.text), ['ABSORBED 2', 'IN USE 3']);
+        assert.deepEqual(repo_readout(null), []);
+    });
+});
+
+describe('the plan sheet', () => {
+    test('what goes, by section in walk order, then NOT TOUCHED by reason with a count each', () => {
+        const sheet = repo_plan_sheet(plan());
+        assert.equal(sheet.title, 'CLEANUP 106');
+        assert.deepEqual(sheet.sections.map((section) => [section.key, section.title, section.count]), [
+            ['remove', 'REMOVE WORKTREE, THEN DELETE ITS BRANCH', 3],
+            ['delete', 'DELETE BRANCH', 1],
+            ['prune', 'PRUNE RECORDS', 2],
+        ]);
+        assert.deepEqual(sheet.sections[0].lines, ['feat/a', 'feat/b', 'feat/c · ~/elsewhere/c']);
+        assert.deepEqual(sheet.not_touched.map((group) => [group.reason, group.count, group.more]),
+            [['an agent is working here', 3, 0], ['uncommitted changes', 7, 2]]);
+    });
+
+    test('an empty section is left out; an absorbed delete says its tip is archived first', () => {
+        const sheet = repo_plan_sheet(plan({
+            verb: 'absorbed', total: 2, remove_worktrees: [], remove_outside: [], delete_branches: ['x', 'y'], prune: [], refused: [],
+        }));
+        assert.equal(sheet.title, 'DELETE ABSORBED 2');
+        assert.deepEqual(sheet.sections.map((section) => section.title), ['DELETE BRANCH · TIP ARCHIVED FIRST']);
+        assert.deepEqual(sheet.not_touched, []);
+    });
+
+    test('the sheet is drawn while a plan is published, and gives way to a walk', () => {
+        assert.equal(repo_sheet_of(payload()), null);
+        assert.equal(repo_sheet_of(null), null);
+        assert.equal(repo_sheet_of(payload({ plan: plan() }))?.verb, 'cleanup');
+        const walking = payload({ plan: plan(), verbs: verbs({ cleanup: { running: true, ok: false, why: 'CLEANUP is running' } }) });
+        assert.equal(repo_sheet_of(walking), null);
+    });
+});
+
+describe('the progress line', () => {
+    test('41 / 212 and a meter while the walk runs, failures held back', () => {
+        const view = payload({
+            verbs: verbs({ cleanup: { running: true, ok: false, why: 'CLEANUP is running' } }),
+            progress: { verb: 'cleanup', done: 41, total: 212, failures: [{ label: 'feat/a', error: 'dirty' }] },
+        });
+        const line = repo_progress(view);
+        assert.deepEqual(line && [line.verb, line.text, line.running, line.failures], ['CLEANUP', '41 / 212', true, []]);
+        assert.ok(line && Math.abs(line.ratio - 41 / 212) < 1e-9);
+    });
+
+    test('after it, each failure as a label: error line', () => {
+        const view = payload({
+            progress: { verb: 'absorbed', done: 2, total: 2, failures: [{ label: 'delete old/x', error: 'not fully merged' }] },
+        });
+        const line = repo_progress(view);
+        assert.deepEqual(line && [line.verb, line.running, line.failures], ['DELETE ABSORBED', false, ['delete old/x: not fully merged']]);
+        assert.equal(repo_progress(payload()), null);
+    });
+});
+
+describe('the undo and the repositories', () => {
+    const archived = [{ branch: 'old/x', sha: 'a1b2c3d4e5f6', subject: 'the fix', age_days: 3 }];
+
+    test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
+        const items = repo_restores(payload({ archived }), true);
+        assert.deepEqual(items.map((item) => [item.branch, item.detail, item.press]), [['old/x', 'a1b2c3d4 · the fix · 3d', 'send']]);
+        assert.equal(repo_restores(payload({ archived }), false)[0].press, 'none');
+        const walking = payload({ archived, verbs: verbs({ absorbed: { running: true, ok: false, why: 'x' } }) });
+        assert.deepEqual([repo_restores(walking, true)[0].press, repo_restores(walking, true)[0].title], ['none', 'DELETE ABSORBED is running']);
+    });
+
+    test('chips only for more than one repository; the current one is not a press', () => {
+        assert.deepEqual(repo_chips(payload({ repos: [{ key: 'one', label: 'one' }] }), true), []);
+        const chips = repo_chips(payload({ repo: 'one', repos: [{ key: 'one', label: 'one' }, { key: 'two', label: 'two' }] }), true);
+        assert.deepEqual(chips.map((chip) => [chip.key, chip.current, chip.press]), [['one', true, 'none'], ['two', false, 'send']]);
+    });
+
+    test('every value the bar sends is one the owner parses', () => {
+        for (const request of [
+            { verb: 'fetch' }, { verb: 'plan', plan: 'cleanup' }, { verb: 'plan', plan: null }, { verb: 'cleanup' },
+            { verb: 'absorbed' }, { verb: 'prune' }, { verb: 'restore', branch: 'old/x' }, { verb: 'repo', repo: 'two' },
+        ] as const) {
+            assert.deepEqual(parse_repo_request(repo_value(request)), request);
+        }
+    });
+});

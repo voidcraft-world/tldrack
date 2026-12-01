@@ -102,3 +102,26 @@ test('on_change fires once per transition, and never for a no-op', () => {
     timers.fire();
     assert.deepEqual(seen, ['a', 'b', null, 'c', null]);
 });
+
+test('a null timeout arms with no timer: only a press, a disarm or a retain drops it', () => {
+    const timers = fake_timers();
+    const changes: (string | null)[] = [];
+    const arm = create_arm_latch({
+        timeout_ms: null,
+        set_timeout: timers.set_timeout,
+        clear_timeout: timers.clear_timeout,
+        on_change: (key) => changes.push(key),
+    });
+    assert.equal(arm.press('cleanup'), 'armed');
+    assert.equal(timers.live(), 0, 'no timer exists for a null timeout');
+    timers.fire();
+    assert.equal(arm.armed(), 'cleanup', 'nothing pending, so nothing disarms it');
+    arm.retain(['cleanup']);
+    assert.equal(arm.armed(), 'cleanup');
+    arm.retain([]);
+    assert.equal(arm.armed(), null, 'retain without its key drops it');
+    assert.equal(arm.press('absorbed'), 'armed');
+    assert.equal(arm.press('absorbed'), 'fired');
+    assert.equal(timers.live(), 0);
+    assert.deepEqual(changes, ['cleanup', null, 'absorbed', null]);
+});

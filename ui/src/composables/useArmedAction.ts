@@ -8,7 +8,8 @@
  * anywhere near this: the second press IS the confirm.
  *
  * `timeout_ms` may be a getter, so a live flag is read on every arm and not
- * once at setup.
+ * once at setup. `null` arms with no timer at all (`arm-logic.ts` owns when
+ * that is right, and what the caller then owes the latch).
  */
 import { onBeforeUnmount, ref, type Ref } from 'vue';
 import { create_arm_latch } from '../engine/terminal/arm-logic.ts';
@@ -24,7 +25,7 @@ export interface ArmedAction {
     retain(keys: Iterable<string>): void;
 }
 
-export function useArmedAction(timeout_ms: number | (() => number)): ArmedAction {
+export function useArmedAction(timeout_ms: number | null | (() => number | null)): ArmedAction {
     const armed = ref<string | null>(null);
     const latch = create_arm_latch({
         get timeout_ms() {
