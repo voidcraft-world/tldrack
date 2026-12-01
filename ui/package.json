@@ -38,6 +38,7 @@
     "./agent-rack/worktree-client.ts": "./src/agent-rack/worktree-client.ts",
     "./companion/companion-bus.ts": "./src/companion/companion-bus.ts",
     "./config/coordinator-flags.ts": "./src/config/coordinator-flags.ts",
+    "./config/harbor-flags.ts": "./src/config/harbor-flags.ts",
     "./config/multi-terminal-flags.ts": "./src/config/multi-terminal-flags.ts",
     "./config/pages.ts": "./src/config/pages.ts",
     "./config/service-session-flags.ts": "./src/config/service-session-flags.ts",
@@ -46,8 +47,13 @@
     "./decide/laya-review-client.ts": "./src/decide/laya-review-client.ts",
     "./engine/terminal/agent-zone-logic.ts": "./src/engine/terminal/agent-zone-logic.ts",
     "./engine/terminal/coordinator-logic.ts": "./src/engine/terminal/coordinator-logic.ts",
+    "./engine/terminal/harbor-changes.ts": "./src/engine/terminal/harbor-changes.ts",
+    "./engine/terminal/harbor-legend.ts": "./src/engine/terminal/harbor-legend.ts",
+    "./engine/terminal/harbor-logic.ts": "./src/engine/terminal/harbor-logic.ts",
+    "./engine/terminal/harbor-types.ts": "./src/engine/terminal/harbor-types.ts",
     "./engine/terminal/rack-board-logic.ts": "./src/engine/terminal/rack-board-logic.ts",
     "./engine/terminal/rack-ingestor.ts": "./src/engine/terminal/rack-ingestor.ts",
+    "./engine/terminal/live-agents-client.ts": "./src/engine/terminal/live-agents-client.ts",
     "./engine/terminal/local-network-gate.ts": "./src/engine/terminal/local-network-gate.ts",
     "./engine/terminal/multi-terminal-layout.ts": "./src/engine/terminal/multi-terminal-layout.ts",
     "./engine/terminal/path-containment.ts": "./src/engine/terminal/path-containment.ts",
@@ -66,7 +72,8 @@
     "./laya-review/open.ts": "./src/laya-review/open.ts",
     "./laya-review/review-deck-model.ts": "./src/laya-review/review-deck-model.ts",
     "./storage/migrate-keys.ts": "./src/storage/migrate-keys.ts",
-    "./styles/boot.ts": "./src/styles/boot.ts"
+    "./styles/boot.ts": "./src/styles/boot.ts",
+    "./utils/format-bytes.ts": "./src/utils/format-bytes.ts"
   },
   "files": [
     "src",
