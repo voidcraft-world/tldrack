@@ -11,6 +11,7 @@
  */
 import type { LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
 import type { LeadRun, LeadState } from '@tldrack/schemas/lead.ts';
+import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
@@ -116,6 +117,16 @@ export function initial_target(remembered: string | null, targets: readonly AskT
 export function ask_request(kind: 'new' | 'import', field: string, target: string, cwd: string | null): PlanAskRequest {
     const where = target === NEW_SESSION ? { new_session: cwd ? { cwd } : {} } : { session: target };
     return kind === 'new' ? { kind, about: field.trim(), ...where } : { kind, path: field.trim(), ...where };
+}
+
+/**
+ * How much of NEW PLAN's room `text` has used, counted as the request carries it (`ask_request` trims the ends),
+ * and how far past the limit it is. The field has no `maxlength`: that attribute cuts a paste short without a
+ * word, so the page counts, says so, and sends nothing until it fits.
+ */
+export function about_room(text: string): { used: number; over: number } {
+    const used = text.trim().length;
+    return { used, over: Math.max(0, used - PLAN_ASK_ABOUT_MAX) };
 }
 
 /** The directory a new session starts in: the last one picked while it is still saved, else the saved default. */

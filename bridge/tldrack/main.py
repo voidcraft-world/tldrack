@@ -3929,7 +3929,7 @@ def build_status_handler(
             says why and carries the line, so the page can offer it to copy."""
             if not self._origin_allowed():
                 return
-            payload = self._read_json_object()
+            payload = self._read_json_object(plan_ask.BODY_MAX_BYTES)
             if payload is None:
                 return
             try:
