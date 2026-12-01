@@ -34,6 +34,9 @@ android/**/build/
 # Agents: per-machine settings (the edit hook keeps its state in the user cache)
 .claude/settings.local.json
 
+# Plans (`tldrack plan`): an operator's working documents, written here by default. They are theirs, not the tree's.
+docs/plans/
+
 .DS_Store
 
 # Editors

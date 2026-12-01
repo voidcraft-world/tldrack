@@ -4,7 +4,7 @@ Run coding agents side by side in tmux. One browser page shows the rack; a local
 finished turns ✅ done or ⚠️ needs you.
 
 <p align="center">
-  <a href="docs/images/tldrack-infographic-v4.webp"><img src="docs/images/tldrack-infographic-v4.webp" width="832" alt="TLDRack: a LEAD and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also illustrates the planned rack-script API."></a>
+  <a href="docs/images/tldrack-infographic-v5.webp"><img src="docs/images/tldrack-infographic-v5.webp" width="832" alt="TLDRack: a LEAD and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the planned rack-script API."></a>
 </p>
 
 <table>
