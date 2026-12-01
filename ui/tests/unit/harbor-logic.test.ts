@@ -1069,6 +1069,16 @@ test('prunable worktrees are CLEANUP\'s prune step; detached ones are counted', 
     assert.equal(view.detached_count, 1);
 });
 
+test('PRUNE runs on a stale record alone, behind the reachability gate and never behind the base gate', () => {
+    const prunable: WorktreeInfo = { ...info(WS_MERGED[0]), path: '~/worktrees/my-app/stale', branch: null, prunable: true, prunable_reason: 'gone' };
+    const view = view_of({ ...STATE, worktrees: [...WORKTREES, prunable] });
+    assert.ok(view.base_behind_remote! > 0, 'the fixture base is behind: CLEANUP is off, PRUNE is not');
+    assert.equal(island_action_availability(view, null, 'cleanup').ok, false);
+    assert.deepEqual(island_action_availability(view, null, 'prune'), { ok: true });
+    assert.deepEqual(island_action_availability(view_of(), null, 'prune'), { ok: false, why: 'nothing to prune' });
+    assert.equal(island_action_availability({ ...view, reachable: false }, null, 'prune').ok, false);
+});
+
 // ── the plans ──────────────────────────────────────────────────────────────
 
 test('FETCH_STEPS is pinned to the plugin’s tuple', () => {

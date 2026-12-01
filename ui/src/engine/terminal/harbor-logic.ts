@@ -1544,6 +1544,10 @@ export function island_action_availability(
             }
             return plan_cleanup(view).steps.length > 0 ? { ok: true } : off('nothing to clean up');
         }
+        case 'prune':
+            // Only records whose directory is already gone (`git worktree
+            // prune`): no work can be lost, so no base gate, and one press.
+            return view.prunable.length > 0 ? { ok: true } : off('nothing to prune');
         case 'scuttle_all': {
             const stale = stale_fetch_reason(view, now_s);
             if (stale !== null) return off(stale);
