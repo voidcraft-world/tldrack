@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import { lead_run_schema, lead_step_schema } from '../src/lead.ts';
 import { lead_launch_request_schema } from '../src/lead.ts';
-import { PLAN_STEP_STATES, plan_ask_request_schema, plan_schema, plans_state_schema } from '../src/plan.ts';
+import { PLAN_ASK_ABOUT_MAX, PLAN_STEP_STATES, plan_ask_request_schema, plan_schema, plans_state_schema } from '../src/plan.ts';
 
 /**
  * The plan contract against the vectors the bridge's checker reads too (`bridge/tests/test_plan_doc.py`).
@@ -89,6 +89,10 @@ describe('getting at plans from the rack', () => {
     assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', path: 'docs/old.md' }).success, false);
     assert.equal(plan_ask_request_schema.safeParse({ kind: 'run', session: 'vc-3', about: 'x' }).success, false);
     assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: '' }).success, false);
+    const paragraphs = 'Move parsing off the main thread.\n\nIt blocks the first paint.';
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: paragraphs }).success);
+    assert.ok(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: 'x'.repeat(PLAN_ASK_ABOUT_MAX) }).success);
+    assert.equal(plan_ask_request_schema.safeParse({ kind: 'new', session: 'vc-3', about: 'x'.repeat(PLAN_ASK_ABOUT_MAX + 1) }).success, false);
   });
 
   it('a request names a session or asks for a new one, never both and never neither', () => {

@@ -2,11 +2,14 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
+import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
+
 import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
 import { post_plan_ask, post_plan_forget, type PlansState, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
 import * as pages from '../../src/config/pages.ts';
 import {
     NEW_SESSION,
+    about_room,
     ago,
     ask_request,
     ask_targets,
@@ -118,6 +121,15 @@ describe('the PLANS page', () => {
         assert.deepEqual(ask_request('new', '  a faster load ', NEW_SESSION, '/work/app'), { kind: 'new', about: 'a faster load', new_session: { cwd: '/work/app' } });
         assert.deepEqual(ask_request('import', 'docs/old.md', NEW_SESSION, null), { kind: 'import', path: 'docs/old.md', new_session: {} });
         assert.deepEqual(ask_request('new', 'x', 'vc-3', '/work/app'), { kind: 'new', about: 'x', session: 'vc-3' });
+    });
+
+    test('a request of paragraphs is sent as written, and the page counts its room instead of cutting it', () => {
+        const paragraphs = 'Move parsing off the main thread.\n\nIt blocks the first paint:\n- the worker parses';
+        assert.deepEqual(ask_request('new', `\n${paragraphs}\n\n`, 'vc-3', null), { kind: 'new', about: paragraphs, session: 'vc-3' });
+        assert.deepEqual(about_room(`  ${paragraphs}\n`), { used: paragraphs.length, over: 0 });
+        assert.deepEqual(about_room('x'.repeat(PLAN_ASK_ABOUT_MAX)), { used: PLAN_ASK_ABOUT_MAX, over: 0 });
+        assert.deepEqual(about_room(`${'x'.repeat(PLAN_ASK_ABOUT_MAX + 12)}\n`), { used: PLAN_ASK_ABOUT_MAX + 12, over: 12 });
+        assert.deepEqual(about_room(' \n '), { used: 0, over: 0 });
     });
 
     test('a new session starts in the last directory while it is still saved, else the default', () => {

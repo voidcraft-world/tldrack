@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
+import time
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -46,10 +48,76 @@ def base() -> dict:
 
 
 def test_new_plan_says_what_to_plan_and_to_read_the_guide_first():
-    text = plan_ask.request_text("new", about="  moving parsing\noff the main thread. ")
+    text = plan_ask.request_text("new", about="  moving  parsing\toff the main thread. \n\n")
     assert text.startswith("Write a tldrack plan for this: moving parsing off the main thread — First run `tldrack plan guide`")
     assert "tldrack plan check" in text and "tldrack plan draw" in text and text.endswith("do not start any of its steps.")
-    assert "\n" not in text
+    assert "\n" not in text and not plan_ask.briefs_dir().exists()
+
+
+LONG = "Move parsing off the main thread.\r\n\r\nIt blocks the first paint:  \n- the worker owns the parse\n\t- the page only draws\n"
+
+
+def kept_file(text: str) -> Path:
+    """The file a request line names: the one single-quoted path in it."""
+    return Path(text.split("'")[1])
+
+
+def test_a_request_of_several_paragraphs_is_kept_whole_in_a_file_the_line_names():
+    text = plan_ask.request_text("new", about=LONG)
+    assert text.startswith("Write a tldrack plan for the request in this file: '")
+    assert "(it begins: Move parsing off the main thread.) — Read the whole file first" in text
+    assert "run `tldrack plan guide`" in text and text.endswith("do not start any of its steps.") and "\n" not in text
+    kept = kept_file(text)
+    assert kept.parent == plan_ask.briefs_dir() and kept.is_absolute()
+    assert kept.read_text(encoding="utf-8") == (
+        "Move parsing off the main thread.\n\nIt blocks the first paint:\n- the worker owns the parse\n\t- the page only draws\n"
+    )
+    # Asked again, it is the same line and the same one file.
+    assert plan_ask.request_text("new", about=LONG) == text and len(list(plan_ask.briefs_dir().iterdir())) == 1
+
+
+@pytest.mark.parametrize(
+    "about",
+    [
+        "one line\nand another",
+        "x" * (plan_ask.ABOUT_LINE_MAX + 1),
+        "a family \U0001f468\u200d\U0001f469\u200d\U0001f467 of loaders",
+    ],
+    ids=["a line break", "too long to type", "a character the keyboard cannot type"],
+)
+def test_what_the_line_cannot_carry_goes_to_the_file_word_for_word(about):
+    kept = kept_file(plan_ask.request_text("new", about=about))
+    assert kept.read_text(encoding="utf-8") == about + "\n"
+
+
+def test_the_longest_request_is_taken_and_its_line_still_starts_a_session():
+    longest = ("word " * (plan_ask.ABOUT_MAX // 5)).strip()
+    text = plan_ask.request_text("new", about=longest + "\n" * 3)
+    assert len(text) <= main_module.SPAWN_PROMPT_MAX and main_module.spawn_prompt_error(text, "claude") is None
+    assert kept_file(text).read_text(encoding="utf-8") == longest + "\n"
+    assert "(it begins: " + "word " * 23 + "word…)" in text
+
+
+def test_a_kept_request_goes_when_it_is_a_month_old_and_a_newer_one_stays(tmp_path):
+    old = plan_ask.keep_brief("an old request\nof two lines", tmp_path)
+    recent = plan_ask.keep_brief("a recent request\nof two lines", tmp_path)
+    long_ago = time.time() - plan_ask.BRIEF_KEEP_SECONDS - 60
+    os.utime(old, (long_ago, long_ago))
+    newest = plan_ask.keep_brief("the newest request\nof two lines", tmp_path)
+    assert sorted(tmp_path.iterdir()) == sorted([recent, newest])
+
+
+def test_a_request_the_rack_cannot_keep_is_refused_with_what_would_fit(tmp_path):
+    (tmp_path / "taken").write_text("a file where the folder would be", encoding="utf-8")
+    with pytest.raises(PlanError, match="could not keep that request as a file: make it one line of at most 400"):
+        plan_ask.keep_brief("two\nlines", tmp_path / "taken")
+
+
+def test_a_state_folder_a_prompt_cannot_name_refuses_the_long_request_and_types_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(plan_ask, "briefs_dir", lambda: tmp_path / "it's $(here)")
+    with pytest.raises(PlanError, match="the folder the rack keeps a long request in may hold only"):
+        plan_ask.request_text("new", about="two\nlines")
+    assert plan_ask.request_text("new", about="one line").startswith("Write a tldrack plan for this: one line —")
 
 
 def test_import_names_the_document_twice_and_the_fallback():
@@ -64,9 +132,11 @@ def test_import_names_the_document_twice_and_the_fallback():
     "kind, fields, why",
     [
         ("new", {}, "what the plan is for is required"),
-        ("new", {"about": "   "}, "one line"),
-        ("new", {"about": "x" * 401}, "at most 400"),
-        ("new", {"about": "ring the \x07 bell"}, "printable"),
+        ("new", {"about": 7}, "what the plan is for is required"),
+        ("new", {"about": " \n \t\n"}, "what the plan is for is required"),
+        ("new", {"about": "x" * 20_001}, "at most 20000 characters, and this is 20001"),
+        ("new", {"about": "ring the \x07 bell"}, "no other control characters"),
+        ("new", {"about": "a line\nthen an \x1b[2J escape"}, "no other control characters"),
         ("import", {"path": 7}, "path is required"),
         ("import", {"path": 'a"; rm -rf ~; "'}, "may hold only"),
         ("import", {"path": "docs/`whoami`.md"}, "may hold only"),
@@ -90,7 +160,8 @@ def test_a_request_the_rack_will_not_write(kind, fields, why):
 
 def test_every_request_fits_one_typed_line():
     longest = plan_ask.request_text("import", path="p" * plan_ask.PATH_MAX)
-    assert len(longest) < 2000 and len(plan_ask.request_text("new", about="a" * plan_ask.ABOUT_MAX)) < 2000
+    assert len(longest) < 2000 and len(plan_ask.request_text("new", about="a" * plan_ask.ABOUT_LINE_MAX)) < 2000
+    assert len(plan_ask.request_text("new", about="a" * plan_ask.ABOUT_MAX)) < 2000
 
 
 def test_a_lead_is_not_asked_to_write_a_plan_but_may_convert_one():
@@ -213,6 +284,19 @@ def test_ask_drafts_the_request_the_bridge_wrote_into_the_named_session(bridge):
     ((session, cli, state, text),) = drafted
     assert (session, cli, state) == ("vc-3", None, "free")
     assert text == answer["text"] == plan_ask.request_text("new", about="a faster first load") and "run this instead" not in text
+
+
+def test_ask_takes_a_request_far_past_the_default_body_cap_and_drafts_the_line_that_names_its_file(bridge):
+    port, _store, drafted, _holds = bridge
+    about = "\n\n".join(f"Paragraph {n}: " + "why this matters. " * 40 for n in range(12))
+    assert len(json.dumps({"about": about})) > 2 * 4096
+    status, answer = post(port, "/plan/ask", {"session": "vc-3", "kind": "new", "about": about})
+    assert status == 200, answer
+    ((_session, _cli, _state, text),) = drafted
+    assert text == answer["text"] and "\n" not in text
+    assert kept_file(text).read_text(encoding="utf-8") == "\n".join(line.rstrip() for line in about.split("\n")) + "\n"
+    status, answer = post(port, "/plan/ask", {"session": "vc-3", "kind": "new", "about": "x" * (plan_ask.ABOUT_MAX + 1)})
+    assert status == 400 and "at most 20000 characters" in answer["error"]
 
 
 def test_ask_that_cannot_go_in_now_says_why_and_hands_back_the_line(bridge):

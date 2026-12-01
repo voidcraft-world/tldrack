@@ -135,13 +135,15 @@ export type SyncedPlan = z.infer<typeof synced_plan_schema>;
  * cannot choose them, and why only the new session's door sends.
  */
 export const PLAN_ASK_KINDS = ['new', 'import'] as const;
+/** The most NEW PLAN's `about` holds, line breaks included: owned by `bridge/tldrack/plan_ask.py` — see the note there. */
+export const PLAN_ASK_ABOUT_MAX = 20_000;
 const plan_ask_where = {
     session: z.string().min(1).max(64).optional(),
     new_session: z.strictObject({ cwd: z.string().min(1).max(4096).optional() }).optional(),
 };
 export const plan_ask_request_schema = z
     .discriminatedUnion('kind', [
-        z.object({ kind: z.literal('new'), about: z.string().min(1).max(400), ...plan_ask_where }),
+        z.object({ kind: z.literal('new'), about: z.string().min(1).max(PLAN_ASK_ABOUT_MAX), ...plan_ask_where }),
         z.object({ kind: z.literal('import'), path: z.string().min(1).max(512), ...plan_ask_where }),
     ])
     .refine((request) => (request.session === undefined) !== (request.new_session === undefined), {

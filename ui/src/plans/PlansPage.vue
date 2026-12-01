@@ -12,13 +12,16 @@
  *   its first prompt: that sends it, and starts an agent on an account, so it takes two presses like
  *   LEAD. Or to a live session, into its input with no Enter, for the operator to read and send there.
  *   When it cannot go anywhere (the agent is mid-turn, a draft is in the way, no account is free) the
- *   page says why and offers the line to copy.
+ *   page says why and offers the line to copy. What a new plan is for is a box of as many paragraphs
+ *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
+ *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
  * Nothing is kept in the page: three reads are polled (`/plans`, `/lead/state`, `/snapshot`), so a
  * reload shows the same; the saved directories are read when a form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
+import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
@@ -31,6 +34,7 @@ import { RACK_PAGE } from '../config/pages.ts';
 import { parse_session_row } from '../engine/terminal/terminal-status-logic.ts';
 import {
     NEW_SESSION,
+    about_room,
     ask_request,
     ask_targets,
     directory_label,
@@ -135,9 +139,15 @@ async function read_directories(): Promise<void> {
     if (state) directories.value = state;
 }
 
+/** The room NEW PLAN's request has used: why the page counts instead of capping the field is `about_room`'s note. */
+const room = computed(() => about_room(about.value));
+const count = (value: number): string => value.toLocaleString('en-US');
+const ABOUT_PLACEHOLDER = 'moving parsing off the main thread\n\nA line or several paragraphs: paste the whole thing.';
+
 const ready = computed(() => {
     const field = form.value === 'new' ? about.value : doc_path.value;
-    return !sending.value && field.trim().length > 0 && (fresh.value || targets.value.some((item) => item.session === target.value));
+    const fits = form.value !== 'new' || room.value.over === 0;
+    return !sending.value && fits && field.trim().length > 0 && (fresh.value || targets.value.some((item) => item.session === target.value));
 });
 const START_KEY = 'ask\u0000new-session';
 const start_armed = computed(() => arm.armed.value === START_KEY);
@@ -147,6 +157,13 @@ function open_form(kind: 'new' | 'import'): void {
     notice.value = null;
     arm.disarm();
     if (form.value) void read_directories();
+}
+
+/** In a box of paragraphs Enter is a new line, so the form's send is ⌘ or Ctrl with it. */
+function send_on_chord(event: KeyboardEvent): void {
+    if (!(event.metaKey || event.ctrlKey) || event.isComposing) return;
+    event.preventDefault();
+    press_send();
 }
 
 /** A new session starts an agent on an account and sends the request, so it is armed; a draft is not. */
@@ -244,10 +261,16 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
 
         <form v-if="form" class="fui-panel plans__form" @submit.prevent="press_send">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-            <label class="plans__field plans__field--wide">
-                <b>{{ form === 'new' ? 'What should it plan?' : 'Which document?' }}</b>
-                <input v-if="form === 'new'" v-model="about" type="text" maxlength="400" autocomplete="off"
-                    placeholder="moving parsing off the main thread" />
+            <label class="plans__field plans__field--wide" :class="{ 'plans__field--full': form === 'new' }">
+                <span class="plans__label">
+                    <b>{{ form === 'new' ? 'What should it plan?' : 'Which document?' }}</b>
+                    <span v-if="form === 'new' && room.used > 0" class="plans__count" :class="{ 'plans__count--over': room.over > 0 }"
+                        :role="room.over > 0 ? 'alert' : undefined">
+                        {{ count(room.used) }} / {{ count(PLAN_ASK_ABOUT_MAX) }}{{ room.over > 0 ? ` · ${count(room.over)} too many: nothing was cut, shorten it to send` : '' }}
+                    </span>
+                </span>
+                <textarea v-if="form === 'new'" v-model="about" rows="4" autocomplete="off" :placeholder="ABOUT_PLACEHOLDER"
+                    @keydown.enter="send_on_chord"></textarea>
                 <input v-else v-model="doc_path" type="text" maxlength="512" autocomplete="off" spellcheck="false"
                     placeholder="docs/plans/old-plan.md" />
             </label>
@@ -279,6 +302,10 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
                     {{ form === 'new'
                         ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
                         : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.' }}
+                </template>
+                <template v-if="form === 'new'">
+                    A short line goes in the request itself; anything longer, or with line breaks, reaches the agent whole as a file the request names.
+                    Enter is a new line; ⌘ or Ctrl + Enter sends.
                 </template>
             </p>
         </form>
@@ -355,12 +382,20 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
 .plans__form { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; padding: 14px 16px; }
 .plans__field { display: flex; flex-direction: column; gap: 5px; min-width: 220px; font-size: 0.9rem; }
 .plans__field--wide { flex: 1 1 420px; }
+/* A request of paragraphs gets the form's whole width; the pickers and the button sit on the row under it. */
+.plans__field--full { flex-basis: 100%; }
+.plans__label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
 .plans__field b { font-size: 0.8rem; letter-spacing: 0.04em; color: var(--fui-text); }
-.plans__field input, .plans__field select {
+.plans__count { font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--fui-text-dim); }
+.plans__count--over { color: #f8c146; }
+.plans__field input, .plans__field select, .plans__field textarea {
     min-height: 36px; padding: 6px 10px; color: var(--fui-text); background: rgba(255, 255, 255, 0.05);
     border: 1px solid color-mix(in srgb, var(--fui-accent) 45%, transparent); border-radius: 3px; font: inherit; font-size: 1rem;
 }
-.plans__field input:focus-visible, .plans__field select:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 1px; }
+/* Four lines to start; it grows with what is pasted (where the browser sizes a field to its content), up to most of
+   the window, and scrolls past that. */
+.plans__field textarea { min-height: 6.6em; max-height: 60vh; line-height: 1.45; resize: vertical; field-sizing: content; }
+.plans__field input:focus-visible, .plans__field select:focus-visible, .plans__field textarea:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 1px; }
 .plans__send { min-height: 36px; }
 /* The armed amber every armed control on the rack wears (`.plans__btn--armed` below). */
 .plans .plans__send--armed { color: #1d1d1f; background: #f8c146; border-color: #f8c146; }

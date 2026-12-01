@@ -16,12 +16,22 @@ one of two doors, and in both nothing runs that the operator did not send:
   directories (`launch_directories.py`; the request may name one of those, never another), the
   permission mode the profile's own default, and a generated `vc-N` name (`session_names.py`
   `next_generated_name`), so the rack labels the session from that first prompt. A line too long
-  for a first prompt (`main.SPAWN_PROMPT_MAX`; only a very long IMPORT path) is refused with the line,
+  for a first prompt (`main.SPAWN_PROMPT_MAX`; in practice a very long IMPORT path) is refused with the line,
   to send in a live session instead.
 
-The line is built HERE, from a closed set of templates and two short fields, never taken whole from
-the request. A page on an allowed origin can therefore ask for one of these two requests and nothing
+The line is built HERE, from a closed set of templates and one field, never taken whole from the
+request. A page on an allowed origin can therefore ask for one of these two requests and nothing
 else; what it cannot do is put arbitrary text in an agent's input.
+
+A LONG REQUEST IS A FILE, AND THE LINE NAMES IT. What a plan is for is often a few paragraphs, and every
+door here carries ONE line: `send-keys -l` types a newline as Enter (`pane_typist.one_line`), and a first
+prompt is one bounded line (`main.spawn_prompt_error`). So NEW PLAN takes up to `ABOUT_MAX` characters,
+line breaks and all, and only a request that is one short typeable line (`ABOUT_LINE_MAX`) is written
+into the line itself. Anything else is kept whole and word for word in `<state>/plan-asks/<hash>.md`
+(`keep_brief`), and the line names that file, with the request's first words (`_gist`) so the operator
+knows the draft and the rack can label the session. It is `error_fix.py`'s shape: the keyboard gets
+fixed text and a path the BRIDGE made, never the page's text. The file is named by its content, so the
+same request asked twice is one file, and one older than `BRIEF_KEEP_SECONDS` goes at the next write.
 
 A PATH IN A PROMPT IS A PATH IN A SHELL. The agent that reads the line will run the command in it, so a
 path written into a prompt is held to an allow-list (`path_for_prompt`): letters, digits, spaces and
@@ -40,20 +50,42 @@ step plan converts it anyway (`lead/cli.py`).
 
 from __future__ import annotations
 
+import hashlib
+import time
+import unicodedata
+from pathlib import Path
+
+from tldrack import paths
+from tldrack.atomic_store import atomic_write
 from tldrack.plan_doc import PlanError
 
 KINDS = ("new", "import")
-ABOUT_MAX = 400
+#: The most NEW PLAN takes, and the most of it the line itself carries (module note § A LONG REQUEST).
+ABOUT_MAX = 20_000
+ABOUT_LINE_MAX = 400
+#: How much of a long request's first line the line quotes.
+GIST_MAX = 120
+#: The route's body cap: JSON spends at most six bytes on one character of `about`.
+BODY_MAX_BYTES = 6 * ABOUT_MAX + 4096
+BRIEFS_DIRNAME = "plan-asks"
+BRIEF_KEEP_SECONDS = 30 * 24 * 3600
 #: With the template around it twice, a path this long still fits one typed line (`pane_typist.LINE_MAX`).
 PATH_MAX = 512
 #: Beside letters and digits, the only characters a path written into a prompt may hold (module note).
 _PATH_SAFE = frozenset(" ._/+@%,=~-")
 
-NEW = (
-    "Write a tldrack plan for this: {about} — First run `tldrack plan guide` and follow it; it has the whole format. "
+_NEW_STEPS = (
     "Read the code the plan would change before you write a step. Save the plan under docs/plans/ in this repository "
     '(`tldrack plan new docs/plans/<name>.html --title "…"`), fill in its steps, then run `tldrack plan check` and '
     "`tldrack plan draw`. Show me the plan and wait: do not start any of its steps."
+)
+NEW = (
+    "Write a tldrack plan for this: {about} — First run `tldrack plan guide` and follow it; it has the whole format. "
+    + _NEW_STEPS
+)
+NEW_FROM_BRIEF = (
+    "Write a tldrack plan for the request in this file: '{path}' (it begins: {gist}) — Read the whole file first: it is "
+    "my request, in my own words. Then run `tldrack plan guide` and follow it; it has the whole format. " + _NEW_STEPS
 )
 IMPORT = (
     "Convert this plan document into a tldrack plan: {path} — First run `tldrack plan guide`. Then run "
@@ -63,13 +95,57 @@ IMPORT = (
 )
 
 
-def _one_line(value: object, limit: int, what: str) -> str:
+def _about(value: object) -> str:
+    """What the plan is for, as the operator wrote it: line ends made `\n`, trailing blanks and the blank
+    lines at either end dropped, and nothing else touched. A control character other than a line break
+    or a tab is refused: nothing an operator types or pastes as prose holds one."""
+    what = "what the plan is for"
     if not isinstance(value, str):
         raise PlanError(f"{what} is required")
-    flat = " ".join(value.split())
-    if not flat or len(flat) > limit or not flat.isprintable():
-        raise PlanError(f"{what} must be one line of at most {limit} printable characters")
-    return flat
+    text = "\n".join(line.rstrip() for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip("\n")
+    if not text.strip():
+        raise PlanError(f"{what} is required")
+    if len(text) > ABOUT_MAX:
+        raise PlanError(f"{what} must be at most {ABOUT_MAX} characters, and this is {len(text)}")
+    if any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in text):
+        raise PlanError(f"{what} must be plain text: line breaks and tabs, no other control characters")
+    return text
+
+
+def _typed(text: str) -> str | None:
+    """`text` as the line itself may carry it, or None when it has to be kept as a file (module note)."""
+    flat = " ".join(text.split())
+    return flat if "\n" not in text and len(flat) <= ABOUT_LINE_MAX and flat.isprintable() else None
+
+
+def _gist(text: str) -> str:
+    """The start of a long request's first line, as the line quotes it: typeable characters only."""
+    first = " ".join(text.strip().split("\n", 1)[0].split())
+    kept = "".join(char for char in first if char.isprintable())
+    return kept if len(kept) <= GIST_MAX else kept[: GIST_MAX - 1].rstrip() + "…"
+
+
+def briefs_dir() -> Path:
+    return paths.state_file(BRIEFS_DIRNAME)
+
+
+def keep_brief(text: str, directory: Path | None = None) -> Path:
+    """Keep a long request as a file and answer its path (module note § A LONG REQUEST)."""
+    directory = directory or briefs_dir()
+    path = directory / f"{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}.md"
+    atomic_write(path, text + "\n", "plan request")
+    if not path.is_file():
+        raise PlanError(
+            f"the rack could not keep that request as a file: make it one line of at most {ABOUT_LINE_MAX} characters"
+        )
+    cutoff = time.time() - BRIEF_KEEP_SECONDS
+    for other in directory.glob("*.md"):
+        try:
+            if other != path and other.stat().st_mtime < cutoff:
+                other.unlink()
+        except OSError:
+            continue
+    return path
 
 
 def path_for_prompt(value: object, limit: int, what: str, *, absolute: bool = False) -> str:
@@ -88,9 +164,15 @@ def path_for_prompt(value: object, limit: int, what: str, *, absolute: bool = Fa
 
 
 def request_text(kind: object, *, about: object = None, path: object = None) -> str:
-    """The line for one button press. Refuses, with a sentence, a kind or a field it will not write (module note)."""
+    """The line for one button press. Refuses, with a sentence, a kind or a field it will not write (module note).
+    A long NEW PLAN request is kept as a file on the way, which the line names (§ A LONG REQUEST)."""
     if kind == "new":
-        return NEW.format(about=_one_line(about, ABOUT_MAX, "what the plan is for").rstrip("."))
+        text = _about(about)
+        typed = _typed(text)
+        if typed is not None:
+            return NEW.format(about=typed.rstrip("."))
+        brief = path_for_prompt(str(keep_brief(text)), PATH_MAX, "the folder the rack keeps a long request in", absolute=True)
+        return NEW_FROM_BRIEF.format(path=brief, gist=_gist(text))
     if kind == "import":
         return IMPORT.format(path=path_for_prompt(path, PATH_MAX, "the plan document's path"))
     raise PlanError(f"kind must be one of {', '.join(KINDS)}")
