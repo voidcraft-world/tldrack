@@ -175,7 +175,7 @@ def test_a_rack_db_from_before_the_column_gains_it_and_keeps_its_steps(tmp_path)
     )
     conn.close()
     with rack_db.RackDb(path).read() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION
         assert [tuple(row) for row in conn.execute("SELECT step_id, title, plan_step FROM lead_steps")] == [
             ("S1", "24.2 A load timeline", None)
         ]

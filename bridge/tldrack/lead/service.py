@@ -17,6 +17,7 @@ caveat). The guard that matters is that every verb is re-checked against the sto
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 import time
@@ -32,9 +33,21 @@ from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
+from tldrack.lead.merge import HABIT_SAMPLE, METHODS, PR_FIELDS, MergeFacts, decide_merge, habit, pr_facts, repo_of
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
-from tldrack.lead.runs import FINAL, QUESTION_SHOWN, SPAWNABLE, LeadError, LeadRuns, branch_for, deps_met, next_actions
+from tldrack.lead.runs import (
+    AUTO_MERGE,
+    FINAL,
+    QUESTION_SHOWN,
+    SPAWNABLE,
+    LeadError,
+    LeadRuns,
+    branch_for,
+    deps_met,
+    merged_overlay,
+    next_actions,
+)
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
 from tldrack.pane_typist import STALE, UNSUBMITTED, PaneTypist
@@ -54,6 +67,8 @@ LEAD_VERBS = (
     "question",
     "escalate",
     "close",
+    "merge",
+    "merge-mode",
     "peek",
     "abandon",
     "end",
@@ -112,6 +127,9 @@ class Bridge:
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
     model_refusal: Callable[..., str | None] = lambda profile, model=None, subagent_model=None: None
+    # One `gh` call (lead/merge.py `run_gh`): (exit code, stdout, or the error). Only `lead merge` uses it, and
+    # main.py wires the real one: a bridge built without it (a test) never reaches GitHub.
+    gh: Callable[[list[str]], tuple[int, str]] = lambda argv: (127, "this bridge has no gh runner")
 
 
 class LeadService:
@@ -135,6 +153,7 @@ class LeadService:
         # None (a test-built service): no pair, so a launch names no model, as before lead/models.py.
         self.models = models
         self._roles: dict[str, tuple] = {}
+        self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -203,8 +222,11 @@ class LeadService:
         return {g["id"]: g for g in groups if isinstance(g, dict) and "id" in g} if isinstance(groups, list) else {}
 
     def _workers(self, run: Mapping, groups: Mapping[str, dict] | None = None) -> dict[str, dict]:
+        """Branch → the task group's worker record, with every merge the bridge made laid over it (runs.py
+        `merged_overlay`), so each reader (NEXT, spawn, close, the watcher) sees such a merge at once."""
         group = (groups if groups is not None else self._groups(run.get("repo"))).get(run.get("group_id") or "")
-        return {w["branch"]: w for w in (group or {}).get("workers", []) if isinstance(w, dict)}
+        plain = {w["branch"]: w for w in (group or {}).get("workers", []) if isinstance(w, dict)}
+        return merged_overlay(self.runs.steps(run["id"]), plain)
 
     def _trees(self, repo: str | None = None) -> dict[str, dict]:
         status, payload = self._wt("GET", "/state", repo=repo)
@@ -421,6 +443,7 @@ class LeadService:
             orphans = [r for r in self.runs.runs() if self._lead_row(r, live) is None]
             text = brief.status_text(
                 None,
+                merge=self.runs.merge_mode(self._identity(row)),
                 steps=[],
                 step_lines=[],
                 questions=[],
@@ -435,6 +458,7 @@ class LeadService:
         events = self.runs.take_undelivered(run["id"])
         text = brief.status_text(
             run,
+            merge=view["merge"],
             steps=view["steps"],
             step_lines=view["lines"],
             questions=view["questions"],
@@ -460,6 +484,7 @@ class LeadService:
             "queued": [{**item, "id": f"T-{item['id']}"} for item in view["queued"]],
             "repo": run.get("repo"),
             "base": run["base"],
+            "merge": view["merge"],
         }
 
     def _view(self, run: Mapping, live: Mapping[str, dict]) -> dict:
@@ -482,7 +507,8 @@ class LeadService:
             for s in steps
         ]
         questions = self.runs.questions(run["id"])
-        actions = next_actions(run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions)
+        merge = self.runs.merge_mode(run["lead_identity"])
+        actions = next_actions(run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions, merge=merge)
         worker_live = sum(1 for s in steps if worker_rows[s["step_id"]] is not None or s["state"] == "spawning")
         return {
             "steps": steps,
@@ -496,6 +522,7 @@ class LeadService:
             "worker_rows": worker_rows,
             "parked": parked,
             "queued": self._queued(steps),
+            "merge": merge,
         }
 
     def _queued(self, steps: list[dict]) -> list[dict]:
@@ -955,6 +982,183 @@ class LeadService:
             return False
         return bool(data.strip()) and hashlib.sha256(data).hexdigest() == step["report_sha256"]
 
+    # ── merging (lead/merge.py; the setting: lead/runs.py § THE MERGE SETTING) ────────
+
+    def verb_merge(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead merge <step>`: the bridge merges the step's PR after checking it itself (lead/merge.py). Then the
+        steps that waited on it are spawnable at once (`merged_overlay`), and `lead close` closes the step."""
+        live = self._live()
+        _, run = self._lead(caller, live)
+        step = self.runs.step(run["id"], str(payload.get("step")))
+        if step["state"] in ("pending", "spawning", "failed", "abandoned"):
+            raise LeadError(f"{step['step_id']} is {step['state']}: it has no pull request to merge", 409)
+        facts = self.merge_facts(run, step, live)
+        code, why = decide_merge(facts)
+        if code is not None:
+            return 409, {"ok": False, "code": code, "error": why}
+        claim = facts.claim_head or ""
+        slug, number = repo_of(facts.pr_url or "") or ("", "")
+        method, why = self._merge_method(run, slug)
+        if method is None:
+            return 409, {"ok": False, "code": "no_method", "error": why}
+        # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
+        exit_code, out = self.bridge.gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
+        if exit_code:
+            return 502, {"ok": False, "code": "github_refused", "error": f"GitHub refused the merge of PR {number}: {out}"}
+        exit_code, out = self.bridge.gh(["gh", "pr", "view", number, "--repo", slug, "--json", "state,mergeCommit"])
+        after = _json_object(out) if exit_code == 0 else {}
+        if str(after.get("state") or "").upper() != "MERGED":
+            return 502, {
+                "ok": False,
+                "code": "not_merged",
+                "error": f"gh merged PR {number} without an error, but GitHub does not say MERGED (a merge queue?): "
+                "`lead status` shows it once it lands",
+            }
+        commit = (after.get("mergeCommit") or {}).get("oid") if isinstance(after.get("mergeCommit"), dict) else None
+        record = {
+            "pr": int(number),
+            "url": facts.pr_url,
+            "head": claim,
+            "commit": commit if isinstance(commit, str) else None,
+            "method": method.removeprefix("--"),
+            "at": self._clock(),
+        }
+        # The watcher must not announce this merge a second time: its last-seen facts already say merged.
+        observed = {**(step.get("observed") or {}), "pr_state": "merged"}
+        detail = {"pr": facts.pr_url, "by": "lead merge", "method": record["method"]}
+        self.runs.update_step(run["id"], step["step_id"], merged=record, observed=observed, event=("merged", detail))
+        steps = self.runs.steps(run["id"])
+        workers = self._workers(run)
+        merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
+        by_id = {s["step_id"]: s for s in steps}
+        spawnable = [
+            s["step_id"]
+            for s in steps
+            if step["step_id"] in s["after"] and s["state"] in ("pending", "failed") and deps_met(s, by_id, merged)
+        ]
+        return 200, {
+            "ok": True,
+            "step": step["step_id"],
+            "pr": int(number),
+            "method": record["method"],
+            "commit": record["commit"],
+            "spawnable": spawnable,
+            "next": f"`tldrack lead close {step['step_id']}`"
+            + (f", then spawn {', '.join(spawnable)}" if spawnable else "")
+            + (" (already closed)" if step["state"] == "closed" else ""),
+        }
+
+    def merge_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> MergeFacts:
+        """What `decide_merge` reads: the bridge's store and the task group's record, then GitHub's own view of
+        the PR. GitHub is asked only when the setting and the record already allow a merge."""
+        worker = self._workers(run).get(step.get("branch") or "") or {}
+        row = self._worker_row(step, live)
+        head = str(worker.get("head") or "")
+        facts = MergeFacts(
+            mode=self.runs.merge_mode(run["lead_identity"]),
+            kind=step["kind"],
+            pr_url=worker.get("pr_url") if isinstance(worker.get("pr_url"), str) else None,
+            branch=worker.get("publication_branch") or step.get("branch") or "",
+            base=run["base"],
+            claim_head=head if worker.get("stage") == "ready" and SHA_RE.fullmatch(head) else None,
+            worker_state=row.get("state") if row is not None else None,
+            already_merged=worker.get("pr_state") == "merged",
+        )
+        where = repo_of(facts.pr_url or "")
+        if facts.mode != AUTO_MERGE or facts.kind != "change" or facts.already_merged or where is None:
+            return facts
+        code, out = self.bridge.gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
+        if code:
+            facts.gh_error = out[:300]
+            return facts
+        facts.pr = pr_facts(out)
+        if facts.pr is None:
+            facts.gh_error = "an answer gh pr view does not give"
+        else:
+            facts.checks = facts.pr["checks"]
+        return facts
+
+    def _merge_method(self, run: Mapping, slug: str) -> tuple[str | None, str]:
+        """(the `gh pr merge` flag, "") for the repository's habit (lead/merge.py § THE METHOD IS THE REPOSITORY'S
+        HABIT), or (None, why)."""
+        fields = ",".join(key for _flag, key in METHODS)
+        code, out = self.bridge.gh(["gh", "repo", "view", slug, "--json", fields])
+        allowed = _json_object(out) if code == 0 else None
+        if not allowed:
+            return None, f"gh could not read how {slug} merges: {out[:200]}"
+        code, out = self.bridge.gh(
+            [
+                "gh",
+                "pr",
+                "list",
+                "--repo",
+                slug,
+                "--state",
+                "merged",
+                "--base",
+                run["base"],
+                "--limit",
+                str(HABIT_SAMPLE),
+                "--json",
+                "mergeCommit",
+            ]
+        )
+        listed = _json_list(out) if code == 0 else []
+        oids = [
+            item["mergeCommit"]["oid"]
+            for item in listed
+            if isinstance(item, dict)
+            and isinstance(item.get("mergeCommit"), dict)
+            and SHA_RE.fullmatch(str(item["mergeCommit"].get("oid") or ""))
+        ]
+        parents: list[int] = []
+        if oids:
+            root = self._repo_root(run)
+            code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
+            if code:  # the merge commits are on origin's base: fetch it once and ask again
+                self._origin_base(run)
+                code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
+            parents = [len(line.split()) - 1 for line in out.splitlines() if line.strip()] if code == 0 else []
+        method = habit(allowed, parents)
+        if method is None:
+            return None, f"{slug} allows no merge method gh can use"
+        return method, ""
+
+    def verb_merge_mode(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
+        (lead/runs.py § THE MERGE SETTING). Refused from a rack pane: a lead does not decide whether it may
+        merge. A label, like every caller check here (see the module docstring)."""
+        if caller is not None:
+            raise LeadError("the merge setting is the operator's: the toggle on the lead's pane", 403)
+        session = payload.get("lead")
+        if not isinstance(session, str) or not NAME_RE.fullmatch(session):
+            raise LeadError("name the lead's session: lead")
+        live = self._live()
+        identity = self._identity(live.get(session))
+        if identity is None or identity not in self.runs.lead_identities():
+            raise LeadError(f"'{session}' is not a live LEAD", 404)
+        mode = self.runs.set_merge_mode(identity, session, payload.get("merge"))
+        run = self.runs.run_for_lead(identity)
+        if run is not None:
+            self.runs.event(run["id"], "merge_mode", None, {"merge": mode})
+        self.bridge.log(f"  lead merge setting: {session}: {mode}")
+        return 200, {"ok": True, **self.merge_view(session)}
+
+    def merge_view(self, session: str) -> dict:
+        """`GET /lead/state?session=` — what the pane's toggle draws: whether `session` is a live LEAD (launched as
+        one, or leading a run), its merge setting, and the two states' words (brief.py `MERGE_STATES`)."""
+        identity = self._identity(self._live().get(session))
+        if identity is None or identity not in self.runs.lead_identities():
+            return {"session": session, "lead": False}
+        run = self.runs.run_for_lead(identity)
+        return {
+            "session": session,
+            "lead": True,
+            "run": run["id"] if run else None,
+            "merge": self.runs.merge_mode(identity),
+            "states": brief.MERGE_STATES,
+        }
+
     def verb_peek(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         step = self.runs.step(run["id"], str(payload.get("step")))
@@ -1118,6 +1322,7 @@ class LeadService:
                     "base": run["base"],
                     "lead_model": run.get("lead_model"),
                     "worker_model": run.get("worker_model"),
+                    "merge": self.runs.merge_mode(run["lead_identity"]),
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
@@ -1129,11 +1334,13 @@ class LeadService:
         identities = self.runs.lead_identities()
         runs = {r["lead_identity"]: r for r in self.runs.runs()}
         roles: dict[str, tuple] = {}
+        lead_ids: dict[str, str] = {}
         for session, row in live.items():
             ident = self._identity(row)
             if ident in identities:
                 run = runs.get(ident)
                 roles[session] = ("lead", run["id"] if run else None)
+                lead_ids[session] = ident
         for run in runs.values():
             for s in self.runs.steps(run["id"]):
                 if s["state"] not in FINAL and s.get("worker_session") in live:
@@ -1143,6 +1350,7 @@ class LeadService:
         capped = {session for session, role in roles.items() if role[0] == "lead" and live[session].get("subagent_model")}
         with self._lock:
             self._roles = roles
+            self._lead_ids = lead_ids
             self._capped = capped
 
     def role_of(self, session: str) -> tuple | None:
@@ -1165,7 +1373,14 @@ class LeadService:
         if role is None:
             return {}
         if role[0] == "lead":
-            return {"lead": {"run": role[1], "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0}}
+            return {
+                "lead": {
+                    "run": role[1],
+                    "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
+                    # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.
+                    "merge": self._merge_of(row.get("session") or ""),
+                }
+            }
         worker = {"run": role[1], "step": role[2]}
         # Legacy (step 6.8): the key was `crew` before 0.1.0. /snapshot is additive, so it is still written, for one release.
         return {"worker": worker, "crew": dict(worker)}
@@ -1200,10 +1415,19 @@ class LeadService:
         return None
 
     def hook_prompt(self, session: str) -> str | None:
+        """The role restated on every prompt; a lead's names its merge setting, so a flip reaches it on its next
+        prompt or wake (runs.py § THE MERGE SETTING)."""
         role = self.role_of(session)
         if role is None:
             return None
-        return brief.lead_context(role[1]) if role[0] == "lead" else brief.worker_context(role[1], role[2])
+        if role[0] == "lead":
+            return brief.lead_context(role[1], self._merge_of(session))
+        return brief.worker_context(role[1], role[2])
+
+    def _merge_of(self, session: str) -> str:
+        with self._lock:
+            identity = self._lead_ids.get(session)
+        return self.runs.merge_mode(identity)
 
     # ── the watcher ───────────────────────────────────────────────────────────
 
@@ -1350,6 +1574,22 @@ def _absolute(value: object) -> Path | None:
         return candidate.resolve() if candidate.is_absolute() else None
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def _json_object(text: str) -> dict:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _json_list(text: str) -> list:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
 
 
 def _deny(reason: str) -> dict:

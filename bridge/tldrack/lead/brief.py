@@ -33,11 +33,55 @@ def skill_path() -> str:
 SKILL = skill_path()
 CLI = "tldrack lead"
 
+# ── the hard floor ───────────────────────────────────────────────────────────
+# What only the operator's own prompt in a session authorizes. This file owns the wording; the lead skill
+# points here. A LEAD has ONE exception, merging, and only under the operator's AUTO-MERGE setting
+# (lead/runs.py § THE MERGE SETTING), only through the bridge, which checks the PR itself (lead/merge.py).
+# A worker has none, under either setting.
+
+HARD_FLOOR = "push, deploy, or anything else outward-facing or irreversible"
+LEAD_FLOOR = (
+    f"Never {HARD_FLOOR}: only the operator's own prompt authorizes it. You merge only your own run's step "
+    f"PRs, only with `{CLI} merge <step>`, only under AUTO-MERGE; never `gh pr merge` by hand, never a PR "
+    "from outside your run."
+)
+WORKER_FLOOR = "never git push, never merge"
+
+#: The merge setting as people read it: the pane toggle's word and its one-sentence `title`
+#: (served to the pane by `GET /lead/state?session=`), keyed by the stored value.
+MERGE_STATES = {
+    "auto": {
+        "label": "AUTO-MERGE",
+        "title": "AUTO-MERGE: this lead merges its own run's reviewed, green pull requests through the bridge, "
+        "which checks each one first; click for MANUAL-MERGE.",
+    },
+    "manual": {
+        "label": "MANUAL-MERGE",
+        "title": "MANUAL-MERGE: you merge every pull request, and the lead tells you which one waits on you; "
+        "click for AUTO-MERGE.",
+    },
+}
+
+
+def merge_line(merge: str) -> str:
+    """The sentence a lead's every prompt carries about its merge setting, so a flip reaches it on its next
+    prompt or wake."""
+    if merge == "auto":
+        return (
+            "Merge setting: AUTO-MERGE (the operator's toggle on your pane). Review a step's PR, then "
+            f"`{CLI} merge <step>`: the bridge checks the PR and its checks and merges it, or says why not."
+        )
+    return (
+        "Merge setting: MANUAL-MERGE (the operator's toggle on your pane). The operator merges every PR: when "
+        "one is reviewed and green, tell them once which PR waits on them."
+    )
+
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
     f"plan's dependencies allow. Each wake: run `{CLI} status`, act on its NEXT list, end "
-    "your turn. Never sleep, poll or wait."
+    f"your turn. Never sleep, poll or wait. {LEAD_FLOOR}"
 )
 
 
@@ -63,7 +107,7 @@ def worker_prompt(run: Mapping[str, Any], step: Mapping[str, Any]) -> str:
         f"save it with `{CLI} report <file>`"
         if step["kind"] == "report"
         else f'commit, run the affected tests, then `{CLI} ready --title "…" --body-file <file>` '
-        "(the bridge pushes and opens the PR: never git push)"
+        f"(the bridge pushes and opens the PR: {WORKER_FLOOR})"
     )
     return (
         f'<lead-message from="{lead}" run="{run["id"]}" step="{step["step_id"]}"/> You are a worker on LEAD '
@@ -79,15 +123,15 @@ def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | Non
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
 
 
-def lead_context(run_id: str | None) -> str:
+def lead_context(run_id: str | None, merge: str = "manual") -> str:
     where = f"You lead run {run_id}." if run_id else "You lead no run yet: `tldrack lead start --plan <file>`."
-    return f"{ROLE} {where}"
+    return f"{ROLE} {where} {merge_line(merge)}"
 
 
 def worker_context(run_id: str, step_id: str) -> str:
     return (
         f"You are a worker on LEAD run {run_id}, step {step_id}. `{CLI} brief` prints your brief. Never use "
-        f"AskUserQuestion (`{CLI} ask`); finish with `{CLI} ready` or `{CLI} report`; never git push."
+        f"AskUserQuestion (`{CLI} ask`); finish with `{CLI} ready` or `{CLI} report`; {WORKER_FLOOR}."
     )
 
 
@@ -116,7 +160,7 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "ci":
         return f"{step} CI {d.get('ci')}"
     if kind == "merged":
-        return f"{step} merged"
+        return f"{step} merged" + (" (by `lead merge`)" if d.get("by") else "")
     if kind == "asked":
         return f"{step} asked {d.get('question')}"
     if kind == "answered":
@@ -216,10 +260,12 @@ def status_text(
     repo: str | None = None,
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
+    merge: str = "manual",
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
         lines.append("You lead no run.")
+        lines.append(f"merge: {merge} · {merge_line(merge)}")
         lines.append(
             f'Start one: `{CLI} start --plan <file> --title "…"` (or `--plan -` with the plan on stdin),'
             f" then `{CLI} step add …` per step."
@@ -231,6 +277,7 @@ def status_text(
         return "\n".join(lines)
     lines.append(f"RUN {run['id']} · {run['title']} · plan {run.get('plan_path')} (sha {str(run.get('plan_sha256'))[:12]})")
     lines.append(f"base: {run.get('base', 'main')}")
+    lines.append(f"merge: {merge} · {merge_line(merge)}")
     if repo:
         lines.append(f"repo: {repo}")
     over = (
@@ -281,8 +328,13 @@ def status_text(
     if not actions:
         lines.append("  nothing: end your turn. The bridge wakes you when something happens.")
     for a in actions:
+        if a.get("line"):  # a `wait`: what waits on the operator, not a verb of yours (runs.py `next_actions`)
+            lines.append(f"  {a['line']}")
+            continue
         target = a.get("question") or a.get("step") or ""
         lines.append(f"  {a['verb']} {target} — {a['why']}".rstrip())
+    if actions and all(a["verb"] == "wait" for a in actions):
+        lines.append("  tell the operator once, then end your turn: the bridge wakes you when a merge lands.")
     return "\n".join(lines)
 
 

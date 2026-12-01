@@ -4,7 +4,9 @@ The bridge mints 32 random bytes at start; nothing persists it. A browser page f
 `GET /decision-secret`, which answers only a request carrying an allowed `Origin` AND
 `Sec-Fetch-Site` — headers every browser fetch sends and curl from an agent shell does not by
 default. Every decision answer (`/inbox/answer`, `/inbox/defer`, `/inbox/dismiss`) must then carry it
-in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin present.
+in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin present. So must a LEAD's
+merge setting (`/lead/merge-mode`, main.py `OPERATOR_LEAD_VERBS`): it decides whether that lead may
+merge, so the lead's own shell must not flip it.
 
 THIS IS FRICTION, NOT A WALL. An agent shell runs as the same user as the bridge and can forge both
 headers. The wall is the hard floor: an

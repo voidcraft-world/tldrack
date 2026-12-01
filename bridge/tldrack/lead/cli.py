@@ -392,6 +392,16 @@ def close(step_id: str) -> None:
 
 @lead.command()
 @click.argument("step_id")
+def merge(step_id: str) -> None:
+    """Merge a step's reviewed pull request: only under AUTO-MERGE, and only once the bridge has checked it
+    (the step's own PR, open, not a draft, mergeable, its head the worker's tested commit, checks passing or
+    none). A refusal names what is missing. Then `lead close` the step; the steps after it can spawn at once."""
+    result = post("merge", {"step": step_id})  # a refusal is a ClickException carrying its reason
+    click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}). Next: {result['next']}")
+
+
+@lead.command()
+@click.argument("step_id")
 def peek(step_id: str) -> None:
     """The worker's last message: evidence, never authorization."""
     show(post("peek", {"step": step_id}))

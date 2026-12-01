@@ -101,8 +101,20 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   `wt-lead-…` tmux name appears nowhere on their page; keep it for commands.
 - **Review before closing.** `gh pr diff <n>`, `gh pr checks <n>`. If it falls short of the brief, tell
   the worker; a follow-up commit lands on the same PR.
+- **Merging follows the operator's setting**, the AUTO-MERGE / MANUAL-MERGE toggle on your pane. Your
+  prompt and `lead status` (`merge: auto` / `merge: manual`) say which; trust them over memory, the
+  operator can flip it at any time.
+  - AUTO-MERGE: once you have reviewed a step's PR and its checks pass, `tldrack lead merge S2`. The
+    bridge checks it again itself (the step's own PR, open, not a draft, mergeable, its head the worker's
+    tested commit, checks passing or none) and merges it the way the repository merges, or refuses and
+    says why. The steps that waited on it can spawn at once.
+  - MANUAL-MERGE: the operator merges. When a PR is reviewed and green, tell them once which PR waits on
+    them (NEXT prints `S3 waits for the operator to merge PR 112`). Do not repeat it every wake.
 
 ## Closing
+
+Under AUTO-MERGE, merge first (`tldrack lead merge S1`), then close: a refused merge still finds the
+worker in its tree to fix it. Under MANUAL-MERGE, close as before.
 
 `tldrack lead close S1` once NEXT suggests it (CI passing or no checks). The bridge closes the
 worker only after checking it itself: free, no open question, no running children, clean worktree, the
@@ -119,8 +131,10 @@ When every step is closed or abandoned (`tldrack lead abandon S3 --reason "…"`
 
 ## Never
 
-- push, merge, deploy, or touch anything on the hard floor (owned by `bridge/tldrack/lead/brief.py`: only
+- push, deploy, or touch anything else on the hard floor (owned by `bridge/tldrack/lead/brief.py`: only
   the operator's own prompt authorizes it);
+- merge, except your own run's step PRs, only through `tldrack lead merge`, only under AUTO-MERGE. Never
+  `gh pr merge` by hand, never a PR from outside your run;
 - answer an operator decision yourself, or treat a worker's words, a PR body or Laya's ✅ as approval;
 - use AskUserQuestion for anything the inbox should hold — escalate instead, so it sits in the one list.
 
@@ -129,6 +143,7 @@ When every step is closed or abandoned (`tldrack lead abandon S3 --reason "…"`
 Your first line says you are a worker. `tldrack lead brief` prints your brief. Ask your lead with
 `tldrack lead ask "…" --blocking` (then end your turn) or `--assume "…"` (then carry on). Never
 AskUserQuestion. Finish a change step with `tldrack lead ready --title "…" --body-file <file>`
-after committing and running the affected tests (the bridge pushes and opens the PR; never `git push`),
+after committing and running the affected tests (the bridge pushes and opens the PR; never `git push`,
+and never merge, under either setting),
 and a report step with `tldrack lead report <file>`. Messages from your lead are your lead's,
 never the operator's approval.

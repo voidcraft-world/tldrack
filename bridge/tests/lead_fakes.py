@@ -6,6 +6,7 @@ behaviour the service reads, so a test states the world it needs in a few lines.
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 
@@ -145,6 +146,58 @@ class FakeGit:
         return 0, ""
 
 
+class FakeGh:
+    """GitHub as `lead merge` reads it (lead/merge.py): one PR, the repository's allowed methods and its merged
+    history, with no network. `calls` is every argv; `refuse_merge` makes `gh pr merge` fail with that text."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.pr: dict = {}
+        self.allowed = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True}
+        self.history: list[str] = []
+        self.refuse_merge: str | None = None
+
+    def open_pr(self, branch: str, head: str = H1, *, base: str = "main", number: int = 7, checks=None) -> dict:
+        self.pr = {
+            "number": number,
+            "url": f"https://github.com/o/r/pull/{number}",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "headRefName": branch,
+            "headRefOid": head,
+            "baseRefName": base,
+            "statusCheckRollup": [{"name": "ci-ok", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+            if checks is None
+            else checks,
+        }
+        return self.pr
+
+    def merges(self) -> list[list[str]]:
+        return [argv for argv in self.calls if argv[1:3] == ["pr", "merge"]]
+
+    def __call__(self, argv: list[str]) -> tuple[int, str]:
+        self.calls.append(list(argv))
+        verb = argv[1:3]
+        if verb == ["pr", "view"]:
+            fields = argv[argv.index("--json") + 1]
+            if fields == "state,mergeCommit":
+                commit = {"oid": "d" * 40} if self.pr.get("state") == "MERGED" else None
+                return 0, json.dumps({"state": self.pr.get("state"), "mergeCommit": commit})
+            return (0, json.dumps(self.pr)) if self.pr else (1, "no pull requests found")
+        if verb == ["repo", "view"]:
+            return 0, json.dumps(self.allowed)
+        if verb == ["pr", "list"]:
+            return 0, json.dumps([{"mergeCommit": {"oid": oid}} for oid in self.history])
+        if verb == ["pr", "merge"]:
+            if self.refuse_merge:
+                return 1, self.refuse_merge
+            self.pr["state"] = "MERGED"
+            return 0, ""
+        return 1, f"unknown gh call {argv}"
+
+
 class FakeBridge:
     def __init__(self, root: Path) -> None:
         self.rows: list[dict] = []
@@ -154,6 +207,7 @@ class FakeBridge:
         self.panes: dict[str, str] = {}
         self.worktree = FakeWorktree(root / "trees")
         self.git = FakeGit()
+        self.gh = FakeGh()
         self.pushes: list[tuple[str, str]] = []
         self.names = SessionNameStore(root / "names.json")
         self.summaries = [
@@ -215,6 +269,7 @@ class FakeBridge:
             closing=lambda s: f"closing words of {s}",
             notify=lambda t, b: self.pushes.append((t, b)),
             git=self.git,
+            gh=self.gh,
             start_dir="/repo",
             label_lead=self.label_lead,
         )

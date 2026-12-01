@@ -30,7 +30,6 @@ from tldrack.missions import (
     repo_file,
 )
 from tldrack.models import SessionModelStore
-from tldrack.personas import SessionPersonaStore
 from tldrack.snapshot import PaneSessionCache
 from dev_page import DEV_SETTINGS
 
@@ -399,7 +398,6 @@ PANES = {"a": "%1", "b": "%2"}
 @pytest.fixture
 def server(tmp_path):
     missions = MissionStore(tmp_path / "missions.json")
-    personas = SessionPersonaStore(tmp_path / "personas.json")
     handler = build_status_handler(
         store=StatusStore(),
         icon_store=SessionIconStore(tmp_path / "icons.json"),
@@ -407,14 +405,13 @@ def server(tmp_path):
         default_session="tldrack",
         bridge_info={"pid": 1, "started_at": 0},
         control=ShutdownControl("status-only"),
-        personas=personas,
         missions=missions,
         pane_sessions=PaneSessionCache(read=lambda: {pane: session for session, pane in PANES.items()}),
         settings=DEV_SETTINGS,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield httpd.server_address[1], missions, personas
+    yield httpd.server_address[1], missions
     httpd.shutdown()
     httpd.server_close()
 
@@ -434,7 +431,7 @@ def call(port, method, path, body=None, headers=None):
 
 
 def test_create_note_and_read_back_over_http(server):
-    port, _, _ = server
+    port, _ = server
     status, created = call(
         port, "POST", "/missions", {"op": "create", "title": "T", "sessions": ["a", "b"]}, {"Origin": "http://localhost:5173"}
     )
@@ -457,26 +454,26 @@ def test_create_note_and_read_back_over_http(server):
 
 
 def test_a_note_from_a_cli_must_name_a_session_and_cannot_claim_the_operator(server):
-    port, _, _ = server
+    port, _ = server
     call(port, "POST", "/missions", {"op": "create", "title": "T", "sessions": ["a"]})
     assert call(port, "POST", "/missions", {"op": "note", "text": "x"})[0] == 400
     assert call(port, "POST", "/missions", {"op": "note", "session": OPERATOR, "text": "x"})[0] == 400
 
 
 def test_an_unknown_mission_is_410_never_404(server):
-    port, _, _ = server
+    port, _ = server
     assert call(port, "GET", "/missions?mission=nope")[0] == 410
     assert call(port, "POST", "/missions", {"op": "assign", "session": "a", "mission": "nope"})[0] == 410
 
 
 def test_a_foreign_origin_is_refused(server):
-    port, _, _ = server
+    port, _ = server
     status, _ = call(port, "POST", "/missions", {"op": "create", "title": "T"}, {"Origin": "https://evil.example"})
     assert status == 403
 
 
 def test_a_bad_op_is_400(server):
-    port, _, _ = server
+    port, _ = server
     assert call(port, "POST", "/missions", {"op": "nope"})[0] == 400
 
 
@@ -490,18 +487,17 @@ def curl_hook(port, session, event, payload):
     return call(port, "POST", f"/hook?session={session}&event={event}", payload)
 
 
-def test_the_prompt_hook_carries_the_persona_and_the_mission_together(server):
-    port, missions, personas = server
+def test_the_prompt_hook_carries_the_mission(server):
+    port, missions = server
     missions.create("T", "", ["a", "b"])
-    personas.set("a", "ship")
     _, answer = hook(port, "a", "UserPromptSubmit", {})
     context = answer["hookSpecificOutput"]["additionalContext"]
     assert answer["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "SHIP" in context and 'Mission "T"' in context
+    assert 'Mission "T"' in context
 
 
 def test_the_tool_hook_answers_as_pretooluse_only_when_something_moved(server):
-    port, missions, _ = server
+    port, missions = server
     missions.create("T", "", ["a", "b"])
     hook(port, "a", "UserPromptSubmit", {})
     _, quiet = hook(port, "a", "PreToolUse", {"tool_name": "Read", "tool_input": {}})
@@ -513,7 +509,7 @@ def test_the_tool_hook_answers_as_pretooluse_only_when_something_moved(server):
 
 
 def test_a_subagents_hook_hears_nothing_and_does_not_consume_the_update(server):
-    port, missions, _ = server
+    port, missions = server
     missions.create("T", "", ["a", "b"])
     hook(port, "a", "UserPromptSubmit", {})
     missions.add_note(None, "b", "for the main thread")
@@ -530,7 +526,7 @@ def cli(port, monkeypatch, session, *args):
 
 
 def test_an_agents_whole_path_through_the_cli(server, monkeypatch):
-    port, missions, _ = server
+    port, missions = server
     started_result = cli(port, monkeypatch, "a", "start", "Shared task", "--brief", "One line")
     assert started_result.exit_code == 0, started_result.output
     assert cli(port, monkeypatch, "b", "join", "Shared task").exit_code == 0
@@ -547,7 +543,7 @@ def test_an_agents_whole_path_through_the_cli(server, monkeypatch):
 
 
 def test_the_cli_says_why_in_a_sentence(server, monkeypatch):
-    port, _, _ = server
+    port, _ = server
     refused = cli(port, monkeypatch, "lonely", "note", "hello?")
     assert refused.exit_code == 1 and "lonely is not on a mission" in refused.output
     outside = cli(port, monkeypatch, None, "note", "hello?")
@@ -555,7 +551,7 @@ def test_the_cli_says_why_in_a_sentence(server, monkeypatch):
 
 
 def test_a_session_on_no_mission_keeps_the_plain_answer(server):
-    port, _, _ = server
+    port, _ = server
     assert hook(port, "a", "PreToolUse", {"tool_name": "Read", "tool_input": {}})[1] == {"ok": True}
 
 
@@ -588,7 +584,7 @@ def test_warnings_for_an_agent_that_cannot_hear_are_bounded(store, repo):
 
 
 def test_the_curl_relay_is_told_nothing_and_shown_as_deaf(server):
-    port, missions, _ = server
+    port, missions = server
     missions.create("T", "", ["a", "b"])
     _, answer = curl_hook(port, "a", "UserPromptSubmit", {})
     assert answer == {"ok": True}
