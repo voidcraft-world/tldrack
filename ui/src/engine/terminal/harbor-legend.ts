@@ -42,6 +42,14 @@ export interface LegendRow {
     count: number | null;
 }
 
+/** A triage band's name, as the key, the REPO view's plots (`repo-scene-logic.ts`) and the CLI say it. */
+export const BAND_LABEL = {
+    needs_you: 'NEED YOU',
+    in_use: 'IN USE',
+    absorbed: 'ABSORBED',
+    clean: 'CLEAN',
+} as const;
+
 /**
  * Every row of the key, in the order a reader triages: what wants you, what
  * is busy, what is safe to clear, then the remote tier.
@@ -56,25 +64,25 @@ const ROWS: readonly Omit<LegendRow, 'count'>[] = [
     {
         id: 'needs_you',
         glyph: 'flag',
-        label: 'NEED YOU',
+        label: BAND_LABEL.needs_you,
         meaning: 'Amber flag: commits main lacks, an open PR, uncommitted edits, or not checked yet. Click it — its first line says which.',
     },
     {
         id: 'in_use',
         glyph: 'lamp',
-        label: 'IN USE',
+        label: BAND_LABEL.in_use,
         meaning: 'A lamp: an agent or shell is working in it. Lamp colour is that agent\'s state. Never cleaned while lit.',
     },
     {
         id: 'absorbed',
         glyph: 'grass',
-        label: 'ABSORBED',
+        label: BAND_LABEL.absorbed,
         meaning: 'Bare grass: nothing PROVES it landed, but its content is in main. DELETE ABSORBED takes these; each tip is pinned and restorable.',
     },
     {
         id: 'clean',
         glyph: 'atoll',
-        label: 'CLEAN',
+        label: BAND_LABEL.clean,
         meaning: 'Flat sand ring: already in main, nothing open, nothing checked out in the way. CLEANUP deletes all of these.',
     },
     {
