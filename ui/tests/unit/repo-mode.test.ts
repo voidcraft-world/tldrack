@@ -2,7 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     RACK_DEAD,
-    repo_button,
+    MODE_HUE,
+    mode_switch,
     repo_notice,
     repo_states,
     repo_tip,
@@ -72,27 +73,32 @@ function rack(over: Partial<OfficeRack> = {}): OfficeRack {
 
 // ── the switch ──────────────────────────────────────────────────────────────
 
-describe('repo_button', () => {
-    test('no button without a slot: the host cannot do it', () => {
-        assert.equal(repo_button(null, 'office', true), null);
+describe('mode_switch', () => {
+    test('no switch without a slot: the host cannot do it', () => {
+        assert.equal(mode_switch(null, 'office', true), null);
         const { repo: _slot, ...no_slot } = rack();
-        assert.equal(repo_button(no_slot, 'office', true), null);
+        assert.equal(mode_switch(no_slot, 'office', true), null);
     });
 
-    test('the label flips with the mode', () => {
-        assert.equal(repo_button(rack(), 'office', true)?.label, 'REPO');
-        assert.equal(repo_button(rack(), 'repo', true)?.label, 'OFFICE');
+    test('two words, OFFICE | REPO, the current one on; checked and edged by the view', () => {
+        const office = mode_switch(rack(), 'office', true)!;
+        assert.deepEqual(office.words.map((word) => [word.label, word.on]), [['OFFICE', true], ['REPO', false]]);
+        assert.deepEqual([office.checked, office.edge], [false, MODE_HUE.office]);
+        const repo = mode_switch(rack(), 'repo', true)!;
+        assert.deepEqual(repo.words.map((word) => [word.label, word.on]), [['OFFICE', false], ['REPO', true]]);
+        assert.deepEqual([repo.checked, repo.edge], [true, MODE_HUE.repo]);
+        assert.notEqual(MODE_HUE.office, MODE_HUE.repo, 'the state reads without reading the word');
     });
 
-    test('REPO is dead while the rack cannot take a click, and says why', () => {
-        const button = repo_button(rack(), 'office', false);
-        assert.equal(button?.dead, true);
-        assert.equal(button?.title, RACK_DEAD);
-        assert.equal(repo_button(rack(), 'office', true)?.dead, false);
+    test('going to REPO is dead while the rack cannot take a click, and says why', () => {
+        const dead = mode_switch(rack(), 'office', false);
+        assert.equal(dead?.dead, true);
+        assert.equal(dead?.title, RACK_DEAD);
+        assert.equal(mode_switch(rack(), 'office', true)?.dead, false);
     });
 
-    test('OFFICE is never dead: leaving the repository needs no rack', () => {
-        assert.equal(repo_button(rack(), 'repo', false)?.dead, false);
+    test('going back to OFFICE is never dead: leaving the repository needs no rack', () => {
+        assert.equal(mode_switch(rack(), 'repo', false)?.dead, false);
     });
 });
 

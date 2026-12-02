@@ -462,10 +462,22 @@ test('a failed remove skips that branch\'s delete: one failure, both steps count
     ];
 
     const seen: { done: number; failures: string[] }[] = [];
+    const outcomes: string[] = [];
     const result = await service.run_cleanup(
         [remove_step('dirty'), remove_step('clean'), delete_step('dirty'), delete_step('clean'), delete_step('ref-only')],
-        (progress) => seen.push({ done: progress.done, failures: progress.failures.map((f) => f.label) }),
+        (progress, outcome, step) => {
+            seen.push({ done: progress.done, failures: progress.failures.map((f) => f.label) });
+            outcomes.push(`${step.label}: ${outcome}`);
+        },
     );
+
+    assert.deepEqual(outcomes, [
+        'remove worktree dirty: failed',
+        'remove worktree clean: ok',
+        'delete dirty: skipped',
+        'delete clean: ok',
+        'delete ref-only: ok',
+    ], 'each step says what it came to: a skip is neither ok nor failed');
 
     assert.deepEqual(result.failures, [{ label: 'remove worktree dirty', error: 'uncommitted changes' }]);
     assert.equal(result.done, 5, 'the skipped delete still counts as done');

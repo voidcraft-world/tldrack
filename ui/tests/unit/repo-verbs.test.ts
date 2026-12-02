@@ -1,24 +1,33 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    ARCHIVED_COLUMNS,
+    ARCHIVED_HELP,
+    ARCHIVED_MEANING,
     REPO_NOT_ANSWERING,
+    VERB_MEANING,
+    repo_archived_label,
     repo_arm_next,
     repo_arm_start,
     repo_chips,
+    repo_key,
     repo_plan_sheet,
     repo_progress,
     repo_readout,
     repo_restores,
+    repo_result_key,
     repo_sheet_of,
     repo_value,
     repo_verbs,
     type RepoArm,
 } from '../../src/agent-office/repo-verbs.ts';
+import { BAND_LABEL, BAND_MEANING } from '../../src/engine/terminal/harbor-legend.ts';
 import {
     parse_repo_payload,
     parse_repo_request,
     type RepoPayload,
     type RepoPlan,
+    type RepoProgress,
     type RepoVerb,
 } from '../../src/engine/terminal/repo-payload.ts';
 
@@ -218,6 +227,80 @@ describe('the readout line', () => {
         assert.deepEqual(repo_readout(view).map((part) => part.text), ['ABSORBED 2', 'IN USE 3']);
         assert.deepEqual(repo_readout(null), []);
     });
+
+    test('each band figure titles itself with the legend\'s own sentence, never a copy', () => {
+        for (const part of repo_readout(payload())) {
+            assert.equal(part.title, BAND_MEANING[part.band], part.band);
+            assert.ok(part.text.startsWith(BAND_LABEL[part.band]), part.text);
+        }
+    });
+});
+
+describe('the button edges', () => {
+    test('a live verb wears the hue of the band it empties, an armed one amber, a dead one none', () => {
+        const items = repo_verbs(payload({ verbs: verbs({ prune: { count: 0, ok: false, why: 'nothing to prune' } }) }), 'cleanup', true);
+        const edge = Object.fromEntries(items.map((item) => [item.id, item.edge]));
+        assert.equal(edge.cleanup, 'var(--fui-warn)', 'armed');
+        assert.equal(edge.prune, null, 'dead');
+        assert.ok(edge.fetch && edge.absorbed);
+        const resting = repo_verbs(payload(), null, true).find((item) => item.id === 'cleanup');
+        assert.ok(resting?.edge && resting.edge !== 'var(--fui-warn)');
+    });
+});
+
+describe('the button sentences', () => {
+    test('a live button says what a press does, then how many presses it takes', () => {
+        const items = repo_verbs(payload(), null, true);
+        assert.deepEqual(items.map((item) => item.title), [
+            `${VERB_MEANING.fetch.meaning} One press.`,
+            `${VERB_MEANING.cleanup.meaning} Two presses: the first shows the plan, the second runs it.`,
+            `${VERB_MEANING.absorbed.meaning} Two presses: the first shows the plan, the second runs it.`,
+            `${VERB_MEANING.prune.meaning} One press.`,
+        ]);
+        assert.deepEqual(['fetch', 'cleanup', 'absorbed', 'prune'].map((id) => VERB_MEANING[id as RepoVerb['id']].presses), [1, 2, 2, 1]);
+    });
+
+    test('a dim button keeps the planner\'s why, not the sentence', () => {
+        const view = payload({ verbs: verbs({ cleanup: { ok: false, why: 'main is ↓3 behind its upstream' } }) });
+        assert.equal(repo_verbs(view, null, true)[1].title, 'main is ↓3 behind its upstream');
+    });
+});
+
+describe('the KEY', () => {
+    test('four bands with hue and live count, four buttons with their presses, then ARCHIVED: ten short lines at most', () => {
+        const key = repo_key(payload({ counts: { clean: 106, absorbed: 0, needs_you: 5, in_use: 3, prunable: 3, archived: 57 } }));
+        assert.deepEqual(key.bands.map((row) => [row.label, row.count]), [['NEED YOU', 5], ['IN USE', 3], ['ABSORBED', 0], ['CLEAN', 106]],
+            'every band, a band at 0 included, in the plots\' order');
+        for (const row of key.bands) {
+            assert.equal(row.meaning, BAND_MEANING[row.band]);
+            assert.match(row.hue, /^(#|rgb|hsl|var)/);
+        }
+        assert.deepEqual(key.verbs.map((row) => [row.label, row.presses]),
+            [['FETCH', '1×'], ['CLEANUP', '2×'], ['DELETE ABSORBED', '2×'], ['PRUNE', '1×']]);
+        for (const row of key.verbs) assert.equal(row.meaning, VERB_MEANING[row.id].meaning);
+        assert.deepEqual(key.archived, { label: 'ARCHIVED', meaning: ARCHIVED_MEANING });
+        assert.ok(key.bands.length + key.verbs.length + 1 <= 10);
+        assert.deepEqual(repo_key(null).bands.map((row) => row.count), [0, 0, 0, 0]);
+    });
+
+    test('ARCHIVED\'s summary counts every pin in the repository, and its sentence says what they are', () => {
+        assert.equal(repo_archived_label(payload({ counts: { clean: 0, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 57 } })), 'ARCHIVED 57');
+        assert.match(ARCHIVED_MEANING, /force-deleted/);
+        assert.match(ARCHIVED_MEANING, /RESTORE/);
+    });
+
+    test('the `?` on ARCHIVED says what a pin is, where it lives, how to see it, and what RESTORE does', () => {
+        assert.deepEqual(ARCHIVED_HELP.map((line) => line.label), ['WHAT', 'WHERE', 'SEE IT', 'RESTORE']);
+        const by = Object.fromEntries(ARCHIVED_HELP.map((line) => [line.label, line]));
+        assert.match(by.WHAT.text, /forced delete/);
+        assert.equal(by.WHERE.code, 'refs/tldrack/archived/<branch>');
+        assert.match(by.WHERE.text, /\.git/);
+        assert.match(by.WHERE.after ?? '', /never pushed/);
+        assert.match(by.WHERE.after ?? '', /refs\/voidcraft\/archived\//, 'the legacy namespace the plugin still reads');
+        assert.match(by['SEE IT'].code ?? '', /^git for-each-ref refs\/tldrack\/archived refs\/voidcraft\/archived$/);
+        assert.match(by.RESTORE.text, /drops its pin/);
+        assert.match(by.RESTORE.text, /count includes old ones/);
+    });
 });
 
 describe('the plan sheet', () => {
@@ -253,32 +336,95 @@ describe('the plan sheet', () => {
 });
 
 describe('the progress line', () => {
+    const running = (progress: RepoProgress) => payload({
+        verbs: verbs({ [progress.verb]: { running: true, ok: false, why: 'x is running' } }),
+        progress,
+    });
+    const line_of = (progress: RepoProgress) => {
+        const line = repo_progress(payload({ progress }));
+        assert.ok(line);
+        return `${line.verb} ${line.text}${line.failed === null ? '' : ` · ${line.failed}`}`;
+    };
+    const did = (over: Partial<NonNullable<RepoProgress['did']>> = {}) => ({ worktrees: 0, branches: 0, records: 0, archived: 0, ...over });
+
     test('41 / 212 and a meter while the walk runs, failures held back', () => {
-        const view = payload({
-            verbs: verbs({ cleanup: { running: true, ok: false, why: 'CLEANUP is running' } }),
-            progress: { verb: 'cleanup', done: 41, total: 212, failures: [{ label: 'feat/a', error: 'dirty' }] },
-        });
+        const view = running({ verb: 'cleanup', done: 41, total: 212, failures: [{ label: 'feat/a', error: 'dirty' }] });
         const line = repo_progress(view);
-        assert.deepEqual(line && [line.verb, line.text, line.running, line.failures], ['CLEANUP', '41 / 212', true, []]);
+        assert.deepEqual(line && [line.verb, line.text, line.running, line.failed, line.failures], ['CLEANUP', '41 / 212', true, null, []]);
         assert.ok(line && Math.abs(line.ratio - 41 / 212) < 1e-9);
+        assert.equal(repo_result_key(view), null, 'a running walk has no result to dismiss');
     });
 
-    test('after it, each failure as a label: error line', () => {
+    test('a finished walk says DONE with what it did, by kind; no N / N outlives its walk', () => {
+        assert.equal(line_of({ verb: 'cleanup', done: 44, total: 44, failures: [], did: did({ worktrees: 21, branches: 23 }) }),
+            'CLEANUP DONE · 21 WORKTREES · 23 BRANCHES');
+        assert.equal(line_of({ verb: 'cleanup', done: 45, total: 45, failures: [], did: did({ worktrees: 21, branches: 23, records: 3 }) }),
+            'CLEANUP DONE · 21 WORKTREES · 23 BRANCHES · 3 RECORDS');
+        assert.equal(line_of({ verb: 'absorbed', done: 2, total: 2, failures: [], did: did({ branches: 2, archived: 2 }) }),
+            'DELETE ABSORBED DONE · 2 BRANCHES · 2 ARCHIVED');
+        assert.equal(line_of({ verb: 'prune', done: 1, total: 1, failures: [], did: did({ records: 3 }) }), 'PRUNE DONE · 3 RECORDS');
+        assert.equal(line_of({ verb: 'cleanup', done: 2, total: 2, failures: [], did: did({ worktrees: 1, branches: 1 }) }),
+            'CLEANUP DONE · 1 WORKTREE · 1 BRANCH', 'one of a kind is singular');
+        const finished = repo_progress(payload({ progress: { verb: 'cleanup', done: 44, total: 44, failures: [], did: did({ branches: 44 }) } }));
+        assert.ok(finished && !finished.running && !/\d+ \/ \d+/.test(finished.text));
+    });
+
+    test('a kind at 0 is left out; a walk that changed nothing says so', () => {
+        assert.equal(line_of({ verb: 'cleanup', done: 3, total: 3, failures: [], did: did({ branches: 3 }) }), 'CLEANUP DONE · 3 BRANCHES');
+        assert.equal(line_of({ verb: 'cleanup', done: 1, total: 1, failures: [{ label: 'delete a', error: 'refused' }], did: did() }),
+            'CLEANUP DONE · NOTHING CHANGED · 1 FAILED');
+    });
+
+    test('an older host with no `did` reads as the steps it walked', () => {
+        assert.equal(line_of({ verb: 'cleanup', done: 44, total: 44, failures: [] }), 'CLEANUP DONE · 44 OF 44 STEPS');
+    });
+
+    test('after it, the failures in amber and each as a label: error line', () => {
         const view = payload({
-            progress: { verb: 'absorbed', done: 2, total: 2, failures: [{ label: 'delete old/x', error: 'not fully merged' }] },
+            progress: {
+                verb: 'absorbed', done: 3, total: 3, did: did({ branches: 1, archived: 1 }),
+                failures: [{ label: 'delete old/x', error: 'not fully merged' }, { label: 'delete old/y', error: 'gone' }],
+            },
         });
         const line = repo_progress(view);
-        assert.deepEqual(line && [line.verb, line.running, line.failures], ['DELETE ABSORBED', false, ['delete old/x: not fully merged']]);
+        assert.deepEqual(line && [line.verb, line.text, line.failed, line.running, line.failures], [
+            'DELETE ABSORBED', 'DONE · 1 BRANCH · 1 ARCHIVED', '2 FAILED', false,
+            ['delete old/x: not fully merged', 'delete old/y: gone'],
+        ]);
         assert.equal(repo_progress(payload()), null);
+    });
+
+    test('a finished result keeps one key while it stands, so the ✕ holds until a new walk', () => {
+        const progress: RepoProgress = { verb: 'cleanup', done: 4, total: 4, failures: [], did: did({ branches: 4 }) };
+        const key = repo_result_key(payload({ progress }));
+        assert.ok(key);
+        assert.equal(repo_result_key(payload({ progress, notice: 'something else changed' })), key);
+        assert.notEqual(repo_result_key(payload({ progress: { ...progress, verb: 'prune', did: did({ records: 1 }) } })), key);
+        assert.equal(repo_result_key(payload()), null);
     });
 });
 
 describe('the undo and the repositories', () => {
     const archived = [{ branch: 'old/x', sha: 'a1b2c3d4e5f6', subject: 'the fix', age_days: 3 }];
 
-    test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
+    test('ARCHIVED is a table: BRANCH, LAST COMMIT, AGE, then RESTORE', () => {
+        assert.deepEqual(ARCHIVED_COLUMNS.map((column) => column.label), ['BRANCH', 'LAST COMMIT', 'AGE']);
         const items = repo_restores(payload({ archived }), true);
-        assert.deepEqual(items.map((item) => [item.branch, item.detail, item.press]), [['old/x', 'a1b2c3d4 · the fix · 3d', 'send']]);
+        assert.deepEqual(items.map((item) => [item.branch, item.commit, item.age, item.press]), [['old/x', 'a1b2c3d4 · the fix', '3d', 'send']]);
+    });
+
+    test('newest commit first, an unknown age last', () => {
+        const tips = [
+            { branch: 'old', sha: 'a'.repeat(12), subject: 'old', age_days: 90 },
+            { branch: 'unknown', sha: 'b'.repeat(12), subject: '', age_days: null },
+            { branch: 'new', sha: 'c'.repeat(12), subject: 'new', age_days: 1 },
+        ];
+        const items = repo_restores(payload({ archived: tips }), true);
+        assert.deepEqual(items.map((item) => [item.branch, item.age]), [['new', '1d'], ['old', '90d'], ['unknown', '']]);
+        assert.equal(items[2].commit, 'bbbbbbbb', 'no subject, no dangling separator');
+    });
+
+    test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
         assert.equal(repo_restores(payload({ archived }), false)[0].press, 'none');
         const walking = payload({ archived, verbs: verbs({ absorbed: { running: true, ok: false, why: 'x' } }) });
         assert.deepEqual([repo_restores(walking, true)[0].press, repo_restores(walking, true)[0].title], ['none', 'DELETE ABSORBED is running']);

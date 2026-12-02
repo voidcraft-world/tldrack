@@ -5,7 +5,8 @@
  * `RepoPayload` is the whole of what the REPO view draws and nothing else: the
  * repository it shows, the triage counts, the islands, the four big verbs
  * (FETCH · CLEANUP · DELETE ABSORBED · PRUNE) with their counts and whether each
- * may run, the plan a first press published, the walk in progress, the archived
+ * may run, the plan a first press published, the walk in progress (and, once it
+ * ends, what it did by kind: `did`), the archived
  * tips an absorbed delete left, and the fetch meter.
  *
  * `build_repo_payload` is a PROJECTION of a `HarborView`. Every count and every
@@ -58,6 +59,8 @@ export const REPO_LIMITS = {
     /** Branch names shown under one refusal reason. */
     refused_sample: 5,
     failures: 1000,
+    /** One kind's count in a finished walk's `did`: every plan list at its cap, and room over. */
+    walk_count: 10_000,
     archived: 500,
     /** A branch name; git allows longer, nothing here draws longer. */
     name: 256,
@@ -125,12 +128,31 @@ const repo_plan_schema = z.object({
     truncated: z.boolean(),
 }).strict();
 
+/**
+ * What a finished walk DID, by kind: the steps that came back ok, never what was planned. Set by
+ * the owner when the walk ends, absent while it runs and from an older host (the bar then says
+ * `N OF N STEPS`). A removed worktree counts once in `worktrees` and its branch once in
+ * `branches`; `records` is what a prune dropped; `archived` the forced deletes, each tip pinned
+ * first. Bounded by the walk itself: no more steps did something than were done.
+ */
+const repo_did_schema = z.object({
+    worktrees: count.max(REPO_LIMITS.walk_count),
+    branches: count.max(REPO_LIMITS.walk_count),
+    records: count.max(REPO_LIMITS.walk_count),
+    archived: count.max(REPO_LIMITS.walk_count),
+}).strict().refine((did) => did.archived <= did.branches, { message: 'archived counts forced deletes, so never more than branches' });
+
 const repo_progress_schema = z.object({
     verb: z.enum(REPO_WALK_VERBS),
     done: count,
     total: count,
     failures: z.array(z.object({ label: text, error: text }).strict()).max(REPO_LIMITS.failures),
-}).strict();
+    /** Additive: optional, so a host that predates it still parses. */
+    did: repo_did_schema.optional(),
+}).strict().refine(
+    (progress) => progress.did === undefined || progress.did.worktrees + progress.did.branches <= progress.done,
+    { message: 'a walk did no more than it walked' },
+);
 
 const repo_archived_schema = z.object({
     branch: name,
@@ -180,6 +202,7 @@ export type RepoIsland = RepoPayload['islands'][number];
 export type RepoVerb = RepoPayload['verbs'][number];
 export type RepoPlan = NonNullable<RepoPayload['plan']>;
 export type RepoProgress = NonNullable<RepoPayload['progress']>;
+export type RepoWalkDid = NonNullable<RepoProgress['did']>;
 
 /** What a rack payload carries. Absent = the host cannot do it: no REPO button. */
 export interface RepoSlot {
@@ -359,6 +382,17 @@ function plan_of(view: HarborView, verb: RepoPlanVerb): RepoPlan {
     };
 }
 
+/** A walk's `did`, clipped to its bound so what is built always parses. */
+function did_of(did: RepoWalkDid): RepoWalkDid {
+    const at_cap = (value: number): number => Math.min(value, REPO_LIMITS.walk_count);
+    return {
+        worktrees: at_cap(did.worktrees),
+        branches: at_cap(did.branches),
+        records: at_cap(did.records),
+        archived: at_cap(Math.min(did.archived, did.branches)),
+    };
+}
+
 /** The REPO view's payload for `view`. Pure: the same view and extra, the same payload. */
 export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): RepoPayload {
     const cap = Math.max(0, Math.min(HARBOR_FLAGS.max_islands, REPO_LIMITS.islands - 1));
@@ -384,6 +418,7 @@ export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): R
             label: clip(failure.label, REPO_LIMITS.text),
             error: clip(failure.error, REPO_LIMITS.text),
         })),
+        ...(extra.progress.did === undefined ? {} : { did: did_of(extra.progress.did) }),
     };
 
     return {

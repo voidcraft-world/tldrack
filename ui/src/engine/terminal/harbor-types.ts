@@ -541,6 +541,13 @@ export interface HarborPlanProgress {
     failures: { label: string; error: string }[];
 }
 
+/**
+ * What one walked step came to, handed to `on_step` beside the progress: `skipped` is a step the
+ * walk counted done without posting (a delete whose worktree remove failed), so a tally of what a
+ * walk DID reads `ok` alone (`agent-rack/repo-owner.ts`).
+ */
+export type HarborStepOutcome = 'ok' | 'failed' | 'skipped';
+
 export interface HarborPlanState {
     /** Which walk this is. One plan block draws both — they differ in what
      *  they take, not in how a confirm reads — and the runner branches here. */

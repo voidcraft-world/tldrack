@@ -51,6 +51,21 @@ export const BAND_LABEL = {
 } as const;
 
 /**
+ * What each triage band MEANS, with no mark in it: one sentence the harbor's key
+ * (below, behind its glyph) and the REPO view's bar (`agent-office/repo-verbs.ts`,
+ * where a band is a plot, not a glyph) both print. The one copy of these words.
+ */
+export const BAND_MEANING: Readonly<Record<keyof typeof BAND_LABEL, string>> = {
+    needs_you: 'Commits main lacks, an open PR, uncommitted edits, or not checked yet.',
+    in_use: 'An agent or shell is working in it; never cleaned while one is.',
+    absorbed: 'Its content is in main, but nothing PROVES it landed. DELETE ABSORBED takes these, each tip pinned.',
+    clean: 'In main, nothing open, nothing checked out in the way. CLEANUP deletes all of these.',
+};
+
+/** `Amber flag` + a band's meaning → `Amber flag: commits main lacks, …`. */
+const marked = (mark: string, meaning: string): string => `${mark}: ${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`;
+
+/**
  * Every row of the key, in the order a reader triages: what wants you, what
  * is busy, what is safe to clear, then the remote tier.
  */
@@ -65,25 +80,25 @@ const ROWS: readonly Omit<LegendRow, 'count'>[] = [
         id: 'needs_you',
         glyph: 'flag',
         label: BAND_LABEL.needs_you,
-        meaning: 'Amber flag: commits main lacks, an open PR, uncommitted edits, or not checked yet. Click it — its first line says which.',
+        meaning: `${marked('Amber flag', BAND_MEANING.needs_you)} Click it — its first line says which.`,
     },
     {
         id: 'in_use',
         glyph: 'lamp',
         label: BAND_LABEL.in_use,
-        meaning: 'A lamp: an agent or shell is working in it. Lamp colour is that agent\'s state. Never cleaned while lit.',
+        meaning: `${marked('A lamp', BAND_MEANING.in_use)} Lamp colour is that agent's state.`,
     },
     {
         id: 'absorbed',
         glyph: 'grass',
         label: BAND_LABEL.absorbed,
-        meaning: 'Bare grass: nothing PROVES it landed, but its content is in main. DELETE ABSORBED takes these; each tip is pinned and restorable.',
+        meaning: marked('Bare grass', BAND_MEANING.absorbed),
     },
     {
         id: 'clean',
         glyph: 'atoll',
         label: BAND_LABEL.clean,
-        meaning: 'Flat sand ring: already in main, nothing open, nothing checked out in the way. CLEANUP deletes all of these.',
+        meaning: marked('Flat sand ring', BAND_MEANING.clean),
     },
     {
         id: 'tick',
