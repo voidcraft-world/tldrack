@@ -18,6 +18,11 @@ import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
+import { RepoScene } from '../engine/terminal/repo-scene.ts';
+import { build_repo_layout, type RepoLayout } from '../engine/terminal/repo-scene-logic.ts';
+import { repo_value } from './repo-verbs.ts';
+import { RACK_DEAD, repo_button, repo_notice, repo_states, repo_tip, type OfficeMode } from './repo-mode.ts';
+import RepoVerbBar from './RepoVerbBar.vue';
 
 /** The camera's default pitch above the floor, looking down over the office. */
 const OVERLOOK_PITCH_DEG = 52;
@@ -27,6 +32,8 @@ const emit = defineEmits<{
     (event: 'select', session: string): void;
     /** A menu verb. Whoever holds the rack's transport re-checks it (`agent-office-link.ts` `office_action_allowed`). */
     (event: 'action', action: OfficeAction, session: string): void;
+    /** A REPO request's JSON (`engine/terminal/repo-payload.ts` owns it); the rack's owner parses it. */
+    (event: 'repo', value: string): void;
 }>();
 const rack = computed(() => props.rack);
 const stale = computed(() => props.stale === true);
@@ -41,7 +48,7 @@ const dismissed_map = ref<string | null>(null);
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
     const session = inspected_session.value;
-    if (!session || session === dismissed_map.value || is_service_session(session)) return null;
+    if (mode.value === 'repo' || !session || session === dismissed_map.value || is_service_session(session)) return null;
     return rack.value?.sessions.find(row => row.session === session && row.live) ?? null;
 });
 watch(inspected_session, () => { dismissed_map.value = null; });
@@ -87,6 +94,89 @@ function select_session(session: string | null): void {
     dismissed_map.value = null;
 }
 const gesture = office_pointer_gesture(props.embedded === true);
+
+// ── the REPO view ───────────────────────────────────────────────────────
+//
+// The switch, the tip, the notice and the states map: owned by repo-mode.ts — see the note there.
+const mode = ref<OfficeMode>('office');
+let repo: RepoScene | null = null;
+const repo_view = computed(() => rack.value?.repo?.view ?? null);
+const repo_layout = computed<RepoLayout | null>(() => (repo_view.value ? build_repo_layout(repo_view.value) : null));
+const island_states = computed(() => repo_states(rack.value, repo_view.value));
+const switch_button = computed(() => repo_button(rack.value, mode.value, usable.value));
+const notice = computed(() => (mode.value === 'repo' ? repo_notice(repo_view.value) : null));
+const hovered_key = ref<string | null>(null);
+const hovered_tip = computed(() => {
+    const island = repo_view.value?.islands.find(row => row.key === hovered_key.value);
+    return island ? repo_tip(island, island_states.value.get(island.key) ?? null) : null;
+});
+/** A `close` the rack could not hear when the operator left: sent once it can. */
+let close_pending = false;
+let repo_framed_size = '';
+const EMPTY_REPO: RepoLayout = { width: 0, depth: 0, islands: [], plots: [], texts: [] };
+
+function send_repo(request: { verb: 'open' } | { verb: 'close' }): void {
+    emit('repo', repo_value(request));
+}
+function set_mode(next: OfficeMode): void {
+    if (next === mode.value) return;
+    close_menu();
+    on_pointer_leave();
+    mode.value = next;
+    if (next === 'repo') {
+        close_pending = false;
+        send_repo({ verb: 'open' });
+        if (!repo && scene) {
+            repo = new RepoScene();
+            scene.add(repo.group);
+            update_repo();
+        }
+    } else if (usable.value) {
+        send_repo({ verb: 'close' });
+    } else {
+        close_pending = true;
+    }
+    if (office) office.group.visible = next === 'office';
+    if (repo) repo.group.visible = next === 'repo';
+    labels_dirty = true;
+    user_moved = false;
+    fit();
+}
+function on_switch(): void {
+    const button = switch_button.value;
+    if (!button || button.dead) return;
+    set_mode(mode.value === 'repo' ? 'office' : 'repo');
+}
+watch(usable, (now) => {
+    if (!now || !close_pending) return;
+    close_pending = false;
+    if (mode.value === 'office') send_repo({ verb: 'close' });
+});
+// A host that stops carrying the slot cannot draw the view: back to the office.
+watch(() => rack.value?.repo === undefined, (gone) => {
+    if (gone && mode.value === 'repo') set_mode('office');
+});
+// The owner is one per rack, and a second office on the same rack (the window beside the pane)
+// can close it. While this one still shows the repository, it asks again; nothing else re-opens.
+watch(() => rack.value?.repo?.open, (now, was) => {
+    if (mode.value === 'repo' && was === true && now === false && usable.value) send_repo({ verb: 'open' });
+});
+
+function update_repo(): void {
+    if (!repo) return;
+    const next = repo_layout.value;
+    repo.update(next ?? EMPTY_REPO, island_states.value);
+    // Re-frame only when the footprint changed and the operator has not taken the camera.
+    const size = next ? `${next.width.toFixed(1)}x${next.depth.toFixed(1)}` : '';
+    if (mode.value === 'repo' && !user_moved && size !== repo_framed_size) {
+        repo_framed_size = size;
+        fit();
+    }
+    if (hovered_key.value !== null && !repo_view.value?.islands.some(row => row.key === hovered_key.value)) {
+        hovered_key.value = null;
+    }
+}
+watch([repo_layout, island_states], update_repo);
 
 // ── the right-click menu ────────────────────────────────────────────────
 //
@@ -185,13 +275,13 @@ function agent_for(session: string | null): OfficeAgent | null {
  *  From this pitch a point `y` above the floor sits where the floor `y / tan(pitch)` further
  *  back would, so the monitor's top is framed as that much more floor at the back. */
 function fit(): void {
-    if (!camera || !controls || !layout.value) return;
+    if (!camera || !controls) return;
     const pitch = (OVERLOOK_PITCH_DEG * Math.PI) / 180;
-    const reach = board_reach(layout.value);
-    const front = layout.value.depth / 2;
-    const back = front + (reach ? reach.back + reach.top / Math.tan(pitch) : 0);
+    const extent = fit_extent(pitch);
+    if (!extent) return;
+    const { width, front, back } = extent;
     const centre_z = (front - back) / 2;
-    const radius = Math.max(layout.value.width, front + back, 6) / 2 + 2;
+    const radius = Math.max(width, front + back, 6) / 2 + 2;
     const half_fov = (camera.fov * Math.PI) / 360;
     const fit_h = radius / Math.tan(half_fov);
     const fit_w = radius / (Math.tan(half_fov) * camera.aspect);
@@ -200,6 +290,18 @@ function fit(): void {
     camera.position.set(0, distance * Math.sin(pitch), centre_z + distance * Math.cos(pitch));
     camera.lookAt(0, 0, centre_z);
     controls.update();
+}
+
+/** What `fit` frames: the repository's layout in REPO mode (it has no wall monitor), else the office's. */
+function fit_extent(pitch: number): { width: number; front: number; back: number } | null {
+    if (mode.value === 'repo') {
+        const next = repo_layout.value;
+        return next ? { width: next.width, front: next.depth / 2, back: next.depth / 2 } : null;
+    }
+    if (!layout.value) return null;
+    const reach = board_reach(layout.value);
+    const front = layout.value.depth / 2;
+    return { width: layout.value.width, front, back: front + (reach ? reach.back + reach.top / Math.tan(pitch) : 0) };
 }
 
 function on_fit(): void {
@@ -227,11 +329,20 @@ function on_pointer_move(event: PointerEvent): void {
     // An open menu holds the ring on its robot: the pointer is on its way to the menu.
     if (!office || gesture.pressed() || event.pointerType === 'touch' || menu.value) return;
     ray_at(event);
+    if (mode.value === 'repo') return hover_island(event);
     const session = office.pick(raycaster);
     office.set_hovered(session);
     hovered.value = agent_for(session);
     tip.value = { x: event.clientX, y: event.clientY };
     if (renderer) renderer.domElement.style.cursor = session ? 'pointer' : '';
+}
+
+/** The island under the ray takes the outline and the tip. Nothing here is a press: no pointer cursor. */
+function hover_island(event: PointerEvent): void {
+    const key = repo?.pick(raycaster) ?? null;
+    repo?.set_hovered(key);
+    hovered_key.value = key;
+    tip.value = { x: event.clientX, y: event.clientY };
 }
 
 function on_pointer_down(event: PointerEvent): void {
@@ -243,6 +354,8 @@ function on_pointer_up(event: PointerEvent): void {
     const tap = gesture.up(event);
     if (!tap || !office) return;
     ray_at(event);
+    // No menu and no selection in the repository: a tap only shows the tip, which a touch has no hover for.
+    if (mode.value === 'repo') return hover_island(event);
     const session = office.pick(raycaster);
     if (tap === 'menu') open_menu(session, event);
     else select_session(session);
@@ -261,6 +374,8 @@ function on_pointer_cancel(event?: PointerEvent): void {
 function on_pointer_leave(): void {
     if (!menu.value) office?.set_hovered(null);
     hovered.value = null;
+    repo?.set_hovered(null);
+    hovered_key.value = null;
 }
 
 function update_office(next: OfficeLayout | null): void {
@@ -272,7 +387,7 @@ function update_office(next: OfficeLayout | null): void {
     // Re-frame while the operator has not taken the camera, and only when the
     // office's footprint changed — never on a state flip.
     const size = `${next.width.toFixed(1)}x${next.depth.toFixed(1)}`;
-    if (!user_moved && size !== framed_size) {
+    if (mode.value === 'office' && !user_moved && size !== framed_size) {
         framed_size = size;
         fit();
     }
@@ -303,8 +418,11 @@ function loop(now: number = performance.now()): void {
     controls?.update();
     if (!office_frame_due(quality.value, now, last_draw_ms)) return;
     last_draw_ms = now;
-    office?.tick(now);
-    update_labels(now);
+    if (mode.value === 'repo') repo?.tick(now);
+    else {
+        office?.tick(now);
+        update_labels(now);
+    }
     if (renderer && camera && scene) renderer.render(scene, camera);
 }
 // A new quality is a new buffer size, and it lands on the next frame with no remount.
@@ -402,6 +520,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    // Only a view this office opened: closing on every unmount would shut another office's.
+    if (mode.value === 'repo' || close_pending) send_repo({ verb: 'close' });
     cancelAnimationFrame(frame);
     resize_buffer = null;
     resize?.disconnect();
@@ -413,6 +533,8 @@ onBeforeUnmount(() => {
     window.removeEventListener('resize', close_menu);
     controls?.dispose();
     office?.dispose();
+    repo?.dispose();
+    repo = null;
     if (renderer) {
         const canvas = renderer.domElement;
         canvas.removeEventListener('pointermove', on_pointer_move);
@@ -436,12 +558,23 @@ function state_color(agent: OfficeAgent): string {
     <div class="office" :class="{ 'office--embedded': embedded }" aria-label="3D agent office">
         <div ref="host" class="office__stage" />
 
-        <button v-if="!unavailable && layout?.rooms.length" class="fui-btn office__fit" type="button"
-            title="Frame the whole office · wheel or pinch to zoom" @click="on_fit">FIT</button>
-        <span v-if="stale || (rack && !rack.reachable)" class="fui-tag fui-tag--warn office__stale">{{ stale ? 'STALE' : 'BRIDGE' }}</span>
+        <!-- REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
+        <div v-if="!unavailable" class="office__tools">
+            <button v-if="switch_button" :class="['fui-btn', 'office__switch', { 'office__switch--dead': switch_button.dead }]"
+                type="button" :title="switch_button.title" :aria-disabled="switch_button.dead"
+                :aria-pressed="mode === 'repo'" @click="on_switch">{{ switch_button.label }}</button>
+            <button v-if="mode === 'repo' ? repo_layout : layout?.rooms.length" class="fui-btn office__fit" type="button"
+                :title="`Frame the whole ${mode === 'repo' ? 'repository' : 'office'} · wheel or pinch to zoom`"
+                @click="on_fit">FIT</button>
+        </div>
+        <span v-if="stale || (rack && !rack.reachable)" :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]">{{ stale ? 'STALE' : 'BRIDGE' }}</span>
 
         <section v-if="unavailable" class="fui-panel office__notice" role="status">3D unavailable · WebGL could not start</section>
-        <section v-else-if="!rack || layout?.rooms.length === 0" class="fui-panel office__notice">
+        <section v-else-if="notice" class="fui-panel office__notice" role="status">
+            <p class="fui-techtext office__notice-head">{{ notice.head }}</p>
+            <p class="office__notice-body">{{ notice.body }}</p>
+        </section>
+        <section v-else-if="mode === 'office' && (!rack || layout?.rooms.length === 0)" class="fui-panel office__notice">
             <p class="fui-techtext office__notice-head">{{ rack ? 'NO AGENTS RUNNING' : 'WAITING FOR THE RACK' }}</p>
             <p class="office__notice-body">
                 {{ rack
@@ -488,7 +621,22 @@ function state_color(agent: OfficeAgent): string {
                 <span class="office__menu-label">{{ item.label }}</span>
                 <span class="office__menu-detail">{{ item.detail }}</span>
             </button>
-            <span v-if="!usable" class="office__menu-hint">the rack cannot take a click right now</span>
+            <span v-if="!usable" class="office__menu-hint">{{ RACK_DEAD }}</span>
+        </div>
+
+        <div v-if="mode === 'repo' && !unavailable" class="office__repo-bar">
+            <RepoVerbBar :view="repo_view" :usable="usable" @repo="(value: string) => emit('repo', value)" />
+        </div>
+
+        <div
+            v-if="mode === 'repo' && hovered_tip"
+            class="fui-panel office__tip"
+            :style="{ left: `${tip.x + 14}px`, top: `${tip.y + 14}px` }"
+            role="tooltip"
+        >
+            <span class="office__tip-name">{{ hovered_tip.branch }}</span>
+            <span class="office__tip-state" :style="{ color: hovered_tip.tone }">● {{ hovered_tip.band }}</span>
+            <span class="office__tip-detail">{{ hovered_tip.verdict }}</span>
         </div>
 
         <div
@@ -510,7 +658,7 @@ function state_color(agent: OfficeAgent): string {
             </template>
             <span class="office__tip-hint">
                 {{ !usable
-                    ? 'the rack cannot take a click right now'
+                    ? RACK_DEAD
                     : `${sent === hovered.session ? 'in the rack’s pane' : 'click: open in the rack'} · right-click: actions` }}
             </span>
         </div>
@@ -528,9 +676,24 @@ function state_color(agent: OfficeAgent): string {
 .office__stage { position: absolute; inset: 0; }
 /* The canvas takes focus only to hand the keyboard back from the menu: no ring for that. */
 .office__stage :deep(canvas:focus) { outline: none; }
-.office__fit { position: absolute; z-index: 3; top: 8px; right: 8px; min-height: 32px; }
+.office__tools { position: absolute; z-index: 3; top: 8px; right: 8px; display: flex; gap: 6px; }
+.office__fit, .office__switch { min-height: 32px; }
+/* Dim, not `disabled`: a disabled button swallows the hover that says why. */
+.office__switch--dead { opacity: 0.4; cursor: not-allowed; }
 .office__stale { position: absolute; left: 8px; bottom: 8px; }
-@media (pointer: coarse) { .office__fit { min-height: 44px; min-width: 44px; } }
+/* The verb bar holds the bottom edge in the repository. */
+.office__stale--top { top: 8px; bottom: auto; }
+@media (pointer: coarse) { .office__fit, .office__switch { min-height: 44px; min-width: 44px; } }
+.office__repo-bar {
+    position: absolute;
+    z-index: 4;
+    left: 0;
+    right: 0;
+    bottom: 10px;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+}
 .office__notice {
     position: absolute;
     left: 50%;
