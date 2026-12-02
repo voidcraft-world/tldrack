@@ -111,12 +111,37 @@ const press_title = (id: RepoVerbId): string => `${VERB_MEANING[id].meaning} ${P
  */
 export const ARCHIVED_MEANING = 'Saved tips of force-deleted branches, so each delete can be undone. RESTORE brings one back.';
 
-/** The fold's opening lines when opened: what a pin is, then why the count is what it is. */
-export const ARCHIVED_DETAIL: readonly string[] = [
-    'Before a forced delete (DELETE ABSORBED, or -D on an island) removes a branch, it saves the '
-        + 'branch\'s last commit under a hidden ref. RESTORE recreates the branch there and drops the pin.',
-    'A pin is only a ref: no worktree, no files, and git keeps its commits. Nothing here deletes one, '
-        + 'so the count is every pin this repository has ever kept, old ones included.',
+export interface RepoArchivedHelpLine {
+    /** `WHAT`, `WHERE`, `SEE IT`, `RESTORE`. */
+    label: string;
+    text: string;
+    /** A ref pattern or a command, drawn as code after `text`. */
+    code?: string;
+    /** What follows the code in the same line. */
+    after?: string;
+}
+
+/**
+ * What the `?` on ARCHIVED's header opens: what a pin is, where it lives, how to see it by hand,
+ * and what RESTORE does. Every fact is `plugins/worktree/worktree/archive.py`'s: a forced `-D`
+ * pins first with `git update-ref` in the repository itself, the legacy namespace is read and
+ * never written, nothing in the plugin pushes a pin, and RESTORE drops the pin it used. The
+ * plugin's forget route has no caller in the rack, so nothing else removes one.
+ */
+export const ARCHIVED_HELP: readonly RepoArchivedHelpLine[] = [
+    { label: 'WHAT', text: 'The last commit of a branch a forced delete removed (DELETE ABSORBED, or -D on an island).' },
+    {
+        label: 'WHERE',
+        text: 'Inside this repository\'s own .git, as hidden refs under',
+        code: 'refs/tldrack/archived/<branch>',
+        after: '(older pins under refs/voidcraft/archived/). Local only: never pushed, and not in the rack\'s data.',
+    },
+    { label: 'SEE IT', text: 'By hand, in the repository:', code: 'git for-each-ref refs/tldrack/archived refs/voidcraft/archived' },
+    {
+        label: 'RESTORE',
+        text: 'Makes the branch again at that commit and drops its pin. Nothing else in the rack removes one, '
+            + 'so the count includes old ones.',
+    },
 ];
 
 /** A live verb's edge: the band it empties, or the rack's accent for FETCH. */

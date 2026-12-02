@@ -7,8 +7,9 @@
  *
  * Two folds, both closed on every mount: ARCHIVED, and the KEY (the `?` at the end of the readout
  * line), which opens above everything else on the bar. A second press, its ✕ or Escape closes the
- * KEY. Closed, neither adds a line to the bar. ARCHIVED opens to two lines on what a pin is, then
- * a table (BRANCH, LAST COMMIT, AGE, RESTORE) whose head stays while its rows scroll.
+ * KEY. Closed, neither adds a line to the bar. ARCHIVED opens to a table (BRANCH, LAST COMMIT, AGE,
+ * RESTORE) whose head stays while its rows scroll; the small `?` on its header opens four lines on
+ * what a pin is and where it lives (`repo-verbs.ts` `ARCHIVED_HELP`), opening the fold with them.
  *
  * The look is the house control's (`styles/fui-panel.css` `.fui-control` — see the note there):
  * flat, compact, a 3px left edge in the hue of the state. This file only sizes it.
@@ -28,7 +29,7 @@ import { useArmedAction } from '../composables/useArmedAction.ts';
 import type { RepoPayload, RepoPlanVerb, RepoRequest } from '../engine/terminal/repo-payload.ts';
 import {
     ARCHIVED_COLUMNS,
-    ARCHIVED_DETAIL,
+    ARCHIVED_HELP,
     ARCHIVED_MEANING,
     repo_archived_label,
     repo_arm_next,
@@ -78,6 +79,14 @@ watch(result_key, (key) => {
     if (key === null) dismissed.value = null;
 });
 const key_open = ref(false);
+/** ARCHIVED's fold and its `?` lines: both closed on every mount. */
+const archived_open = ref(false);
+const archived_help = ref(false);
+
+function toggle_archived_help(): void {
+    archived_help.value = !archived_help.value;
+    if (archived_help.value) archived_open.value = true;
+}
 const key = computed(() => repo_key(props.view));
 const archived_label = computed(() => repo_archived_label(props.view));
 const restores = computed(() => repo_restores(props.view, props.usable));
@@ -169,11 +178,16 @@ function cancel(): void {
     send({ verb: 'plan', plan: null });
 }
 
-/** Escape closes the topmost fold: the KEY (drawn above everything), then the plan sheet. */
+/** Escape closes the topmost fold: the KEY (drawn above everything), ARCHIVED's `?` lines, then the plan sheet. */
 function on_escape(event: KeyboardEvent): void {
     if (key_open.value) {
         event.stopPropagation();
         key_open.value = false;
+        return;
+    }
+    if (archived_help.value) {
+        event.stopPropagation();
+        archived_help.value = false;
         return;
     }
     if (sheet.value === null) return;
@@ -262,9 +276,22 @@ function pick(chip: RepoChip): void {
             </ul>
         </section>
 
-        <details v-if="restores.length" class="repo-bar__panel repo-bar__archived">
-            <summary class="repo-bar__label" :title="ARCHIVED_MEANING">{{ archived_label }}</summary>
-            <p v-for="(line, index) in ARCHIVED_DETAIL" :key="index" class="repo-bar__sentence repo-bar__archived-note">{{ line }}</p>
+        <details v-if="restores.length" class="repo-bar__panel repo-bar__archived" :open="archived_open"
+            @toggle="archived_open = ($event.target as HTMLDetailsElement).open">
+            <summary class="repo-bar__label repo-bar__archived-head" :title="ARCHIVED_MEANING">
+                {{ archived_label }}
+                <!-- A button in a summary would toggle the fold too: the press is its own. -->
+                <button type="button" class="fui-control repo-bar__help-toggle" title="What is ARCHIVED?"
+                    aria-label="What is ARCHIVED?" aria-controls="repo-bar-archived-help" :aria-expanded="archived_help"
+                    :style="archived_help ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
+                    @click.prevent.stop="toggle_archived_help">?</button>
+            </summary>
+            <dl v-if="archived_help" id="repo-bar-archived-help" class="repo-bar__help">
+                <template v-for="line in ARCHIVED_HELP" :key="line.label">
+                    <dt class="repo-bar__label">{{ line.label }}</dt>
+                    <dd class="repo-bar__sentence">{{ line.text }}<template v-if="line.code">{{ ' ' }}<code class="repo-bar__code">{{ line.code }}</code></template><template v-if="line.after">{{ ' ' }}{{ line.after }}</template></dd>
+                </template>
+            </dl>
             <div class="repo-bar__table-wrap">
                 <table class="repo-bar__table">
                     <colgroup>
@@ -402,7 +429,11 @@ function pick(chip: RepoChip): void {
 
 /* ── ARCHIVED: a sentence pair, then a table whose head stays while its rows scroll ── */
 .repo-bar__archived summary { cursor: pointer; }
-.repo-bar__archived-note { margin-top: 4px; }
+.repo-bar__help-toggle { margin-left: 8px; padding: 0 5px; font-size: 11px; line-height: 14px; vertical-align: middle; }
+.repo-bar__help { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 6px 0 2px; align-items: baseline; }
+.repo-bar__help dt { color: var(--fui-control-dim); white-space: nowrap; }
+.repo-bar__help dd { margin: 0; }
+.repo-bar__code { font: 0.76rem var(--fui-mono); color: var(--fui-text); overflow-wrap: anywhere; }
 .repo-bar__table-wrap { max-height: 12rem; overflow-y: auto; margin-top: 6px; }
 .repo-bar__table { width: 100%; table-layout: fixed; border-collapse: collapse; font: 0.78rem/1.4 var(--fui-mono); }
 .repo-bar__col-branch { width: 32%; }

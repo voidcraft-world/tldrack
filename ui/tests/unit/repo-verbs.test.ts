@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     ARCHIVED_COLUMNS,
-    ARCHIVED_DETAIL,
+    ARCHIVED_HELP,
     ARCHIVED_MEANING,
     REPO_NOT_ANSWERING,
     VERB_MEANING,
@@ -287,9 +287,19 @@ describe('the KEY', () => {
         assert.equal(repo_archived_label(payload({ counts: { clean: 0, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 57 } })), 'ARCHIVED 57');
         assert.match(ARCHIVED_MEANING, /force-deleted/);
         assert.match(ARCHIVED_MEANING, /RESTORE/);
-        assert.ok(ARCHIVED_DETAIL.some((line) => /only a ref/.test(line)), 'what a pin is: no worktree, no files');
-        assert.ok(ARCHIVED_DETAIL.some((line) => /every pin this repository has ever kept/.test(line)),
-            'why the count is bigger than this press');
+    });
+
+    test('the `?` on ARCHIVED says what a pin is, where it lives, how to see it, and what RESTORE does', () => {
+        assert.deepEqual(ARCHIVED_HELP.map((line) => line.label), ['WHAT', 'WHERE', 'SEE IT', 'RESTORE']);
+        const by = Object.fromEntries(ARCHIVED_HELP.map((line) => [line.label, line]));
+        assert.match(by.WHAT.text, /forced delete/);
+        assert.equal(by.WHERE.code, 'refs/tldrack/archived/<branch>');
+        assert.match(by.WHERE.text, /\.git/);
+        assert.match(by.WHERE.after ?? '', /never pushed/);
+        assert.match(by.WHERE.after ?? '', /refs\/voidcraft\/archived\//, 'the legacy namespace the plugin still reads');
+        assert.match(by['SEE IT'].code ?? '', /^git for-each-ref refs\/tldrack\/archived refs\/voidcraft\/archived$/);
+        assert.match(by.RESTORE.text, /drops its pin/);
+        assert.match(by.RESTORE.text, /count includes old ones/);
     });
 });
 
