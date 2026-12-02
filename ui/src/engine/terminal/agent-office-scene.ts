@@ -26,10 +26,8 @@
 import {
     BoxGeometry,
     BufferAttribute,
-    CanvasTexture,
     Color,
     Group,
-    LinearMipmapLinearFilter,
     LineBasicMaterial,
     LineLoop,
     Line,
@@ -38,9 +36,7 @@ import {
     Mesh,
     MeshBasicMaterial,
     PlaneGeometry,
-    SRGBColorSpace,
     Sprite,
-    SpriteMaterial,
     Vector3,
     Vector2,
     type PerspectiveCamera,
@@ -54,8 +50,9 @@ import { place_office_labels, type LabelAnchor, type LabelRect, type LabelPlacem
 import { display_state_color, state_pulse_period_ms } from '../../config/terminal-status-flags.ts';
 import { should_animate } from '../../config/fui-motion-flags.ts';
 import { session_label_color } from './agent-zone-logic.ts';
+import { OFFICE_CHROME, dispose_sprite, nameplate_sprite, text_texture, type LabelLine } from './office-text.ts';
 import { resource_readout, type OfficeResources } from './office-resources.ts';
-import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, float_phase, island_float } from './office-island.ts';
+import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
 import { island_status } from './island-status.ts';
 import { OFFICE_GEOMETRY, type OfficeBandKey, type OfficeDesk, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 import type { BoardLine } from './office-board.ts';
@@ -85,9 +82,6 @@ export const OFFICE_MOTION = {
 
 /** The alarm period a hop falls back to when the status flags give none. */
 const HOP_PERIOD_MS = 1600;
-/** The water's clock wraps here, seconds: every rate in its shader is a multiple of
- *  0.1 rad/s, so 20π is a whole number of each cycle and the wrap never shows. */
-const WATER_WRAP_S = Math.PI * 20;
 
 /** How high a waiting robot is off the floor at `now_ms`, in office units: `hops`
  *  quick hops at the head of each `period_ms`, then standing until the next. */
@@ -111,7 +105,7 @@ const PALETTE = {
     robot: 0xd8dde1,
     robot_dark: 0x7c8388,
     eye: 0x0e1214,
-    chrome: 0x8ccdaa,
+    chrome: OFFICE_CHROME,
     text_dim: '#9aa6ad',
 } as const;
 
@@ -144,65 +138,6 @@ function rect_outline(width: number, depth: number, material: LineBasicMaterial)
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute([-w, 0, -d, w, 0, -d, w, 0, d, -w, 0, d], 3));
     return new LineLoop(geometry, material);
-}
-
-interface LabelLine {
-    text: string;
-    color: string;
-}
-
-/**
- * A canvas of text lines → a texture, plus its aspect (width / height).
- *
- * `fill` paints the whole canvas first — REQUIRED on an opaque material, where a
- * transparent pixel's black rgb would multiply the material colour to black.
- * `backing` is a translucent plate behind floating text, so a name stays legible
- * over a desk or a bright screen. Supersample the glyphs without changing their
- * layout; mipmaps integrate small strokes instead of skipping texels at distance,
- * and anisotropy preserves the floor inscriptions at oblique angles. Three clamps
- * the requested anisotropy to the GPU's supported limit.
- */
-function text_texture(
-    lines: readonly LabelLine[],
-    opts: { px?: number; fill?: string; backing?: string } = {},
-): { texture: CanvasTexture; aspect: number } {
-    const px = opts.px ?? 44;
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for a label');
-    const font = `600 ${px}px "SF Mono", Menlo, Consolas, monospace`;
-    ctx.font = font;
-    const pad = Math.round(px * 0.35);
-    const line_h = Math.round(px * 1.2);
-    const width = Math.ceil(Math.max(...lines.map((line) => ctx.measureText(line.text).width), 1)) + pad * 2;
-    const height = line_h * lines.length + pad * 2;
-    const raster_scale = 2;
-    canvas.width = width * raster_scale;
-    canvas.height = height * raster_scale;
-    ctx.scale(raster_scale, raster_scale);
-    const paint = opts.fill ?? opts.backing;
-    if (paint) {
-        ctx.fillStyle = paint;
-        ctx.fillRect(0, 0, width, height);
-    }
-    ctx.font = font;
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#050706';
-    ctx.lineWidth = px * 0.1;
-    lines.forEach((line, i) => {
-        const y = pad + line_h * (i + 0.5);
-        // Opaque monitors already have dark ink; only floating/floor text needs a halo.
-        if (!opts.fill) ctx.strokeText(line.text, pad, y);
-        ctx.fillStyle = line.color;
-        ctx.fillText(line.text, pad, y);
-    });
-    const texture = new CanvasTexture(canvas);
-    texture.colorSpace = SRGBColorSpace;
-    texture.minFilter = LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
-    texture.anisotropy = 16;
-    return { texture, aspect: canvas.width / canvas.height };
 }
 
 function hex_css(hex: number): string {
@@ -511,20 +446,14 @@ class OfficeRig {
             this.deck.remove(this.nameplate);
             dispose_sprite(this.nameplate);
         }
-        // Invert every line together: status and worktree text must stay readable on the bright selection plate.
-        const { texture, aspect } = focused
-            ? text_texture(lines.map(line => ({ ...line, color: '#102019' })), { fill: '#f4fff8' })
-            : text_texture(lines, { backing: 'rgba(8, 12, 15, 0.88)' });
-        const sprite = new Sprite(new SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
-        const height = 0.26 * lines.length;
-        this.label_size.set(height * aspect, height);
+        const sprite = nameplate_sprite(lines, focused);
+        const height = sprite.scale.y;
+        this.label_size.set(sprite.scale.x, height);
         this.label_lines = lines.length;
-        sprite.scale.set(this.label_size.x, height, 1);
         sprite.position.set(0, 2.1 + height / 2, this.kind === 'service' ? 0 : -OFFICE_GEOMETRY.seat_offset_z);
         this.label_origin.copy(sprite.position);
         sprite.userData.session = this.session;
         sprite.material.opacity = this.label_alpha;
-        sprite.renderOrder = 2;
         this.nameplate = sprite;
         this.deck.add(sprite);
     }
@@ -639,11 +568,6 @@ class OfficeRig {
         this.outline.glow.dispose();
         if (this.nameplate) dispose_sprite(this.nameplate);
     }
-}
-
-function dispose_sprite(sprite: Sprite): void {
-    sprite.material.map?.dispose();
-    sprite.material.dispose();
 }
 
 /** Keep floor text upright in screen space, including when a host rotates the office.
@@ -820,7 +744,7 @@ class OfficeBoard {
         if (key !== this.key) {
             this.key = key;
             this.screen_material.map?.dispose();
-            // Opaque, so the canvas is filled: `text_texture` owns why.
+            // Opaque, so the canvas is filled: owned by office-text.ts — see the note at `text_texture`.
             const text = text_texture(lines, { px: 40, fill: BOARD.fill });
             this.screen_material.map = text.texture;
             this.screen_material.needsUpdate = true;

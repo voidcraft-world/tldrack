@@ -1,6 +1,6 @@
 import {
     BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, Group,
-    Mesh, MeshBasicMaterial, ShaderMaterial, Vector2, Vector4, type Object3D,
+    Mesh, MeshBasicMaterial, ShaderMaterial, Vector2, Vector4, type IUniform, type Object3D,
 } from 'three';
 import type { SessionIsland } from './multi-terminal-layout.ts';
 import { island_status } from './island-status.ts';
@@ -27,13 +27,22 @@ export const OFFICE_WATER_LEVEL = 0.03;
 /** The swell. `rise` keeps the keel under the surface at the top of it (`island_float`). */
 export const OFFICE_ISLAND_FLOAT = { period_ms: 5200, rise: 0.022, lean: 0.011 } as const;
 
+/** A rounded floor rectangle: `x` is its half width; its front and back are z values
+ *  (+z toward the camera); `radius` rounds its corners. */
+export interface IslandBox {
+    readonly x: number;
+    readonly z_front: number;
+    readonly z_back: number;
+    readonly radius: number;
+}
+
 /** Floor rectangles in the rig's frame (x, z). The hull holds the desk, the chair and
  *  the standing robot. The pool spills past it on three sides, stops short of the facing
  *  desk's legs and the next desk's, and reaches back under the desk's floor readout,
  *  which then lies on the water (`agent-office-scene.ts` `update_resources`). Two
  *  neighbouring pools overlap into one channel. */
-const HULL = { x: 0.84, z_front: 0.38, z_back: -1.52, radius: 0.2 } as const;
-const POOL = { x: 1.16, z_front: 0.42, z_back: -2.14, radius: 0.26 } as const;
+const HULL: IslandBox = { x: 0.84, z_front: 0.38, z_back: -1.52, radius: 0.2 };
+const POOL: IslandBox = { x: 1.16, z_front: 0.42, z_back: -2.14, radius: 0.26 };
 /** The walkable cap is the hull's outline drawn in by this much: the beach. */
 const BEACH = 0.045;
 const BEACH_DROP = 0.04;
@@ -66,24 +75,32 @@ export function float_phase(session: string): number {
     return (hash % 6283) / 1000;
 }
 
-function hull_geometry(): BufferGeometry {
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const cz = centre_z(HULL);
-    // A rounded rectangle walked by angle: straight sides between four corner arcs.
-    const ring = (inset: number, y: number, squeeze = 1): number[][] => Array.from({ length: SEGMENTS }, (_, i) => {
+/** `box`'s outline at height `y`, drawn in by `inset` (out, when negative) and then
+ *  scaled about its centre by `squeeze`: a rounded rectangle walked by angle, straight
+ *  sides between four corner arcs, `SEGMENTS` points of [x, y, z]. */
+export function island_ring(box: IslandBox, inset: number, y: number, squeeze = 1): number[][] {
+    const cz = centre_z(box);
+    return Array.from({ length: SEGMENTS }, (_, i) => {
         const angle = (i / SEGMENTS) * Math.PI * 2;
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
-        const hx = (HULL.x - inset) * squeeze;
-        const hz = (half_z(HULL) - inset) * squeeze;
-        const radius = Math.min(HULL.radius, hx, hz);
+        const hx = (box.x - inset) * squeeze;
+        const hz = (half_z(box) - inset) * squeeze;
+        const radius = Math.min(box.radius, hx, hz);
         const corner = (unit: number): number => (Math.abs(unit) < 1e-9 ? 0 : Math.sign(unit));
         return [corner(cos) * (hx - radius) + radius * cos, y, cz + corner(sin) * (hz - radius) + radius * sin];
     });
-    const cap = ring(BEACH, 0);
-    const shore = ring(0, -BEACH_DROP);
-    const keel = ring(0, -OFFICE_KEEL_DEPTH, 0.9);
+}
+
+/** The hull over `box`: a flat cap, a sand beach and a rock keel, shading baked into
+ *  vertex colours (a material's colour tints it). The cap is at y = 0. */
+export function hull_geometry(box: IslandBox = HULL): BufferGeometry {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const cz = centre_z(box);
+    const cap = island_ring(box, BEACH, 0);
+    const shore = island_ring(box, 0, -BEACH_DROP);
+    const keel = island_ring(box, 0, -OFFICE_KEEL_DEPTH, 0.9);
     const face = (a: number[], b: number[], c: number[], color: Color): void => {
         positions.push(...a, ...b, ...c);
         for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
@@ -106,9 +123,9 @@ function hull_geometry(): BufferGeometry {
     return geometry;
 }
 
-/** One quad over the pool; the shader cuts its rounded bank. */
-function pool_geometry(): BufferGeometry {
-    const { x, z_front, z_back } = POOL;
+/** One quad over the pool `box`, at y = 0; the water shader cuts its rounded bank. */
+export function pool_geometry(box: IslandBox = POOL): BufferGeometry {
+    const { x, z_front, z_back } = box;
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute([
         -x, 0, z_back, -x, 0, z_front, x, 0, z_front,
@@ -125,28 +142,32 @@ void main() {
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
+/** The water's clock wraps here, seconds: every rate in its shader is a multiple of
+ *  0.1 rad/s, so 20π is a whole number of each cycle and the wrap never shows. */
+export const WATER_WRAP_S = Math.PI * 20;
+
 /** Drawn, not simulated: a pale shallows round the hull falling off to deep water, a
  *  crisp foam line that laps at the waterline, thin rings leaving the hull and dying
  *  before the bank, and broken glints on the open water. Every edge is hard, like the
  *  office's boxes; a soft glow here read as a light under the desk, not as water.
  *  `u_time` is seconds and may stand still. */
-const WATER_FRAGMENT = /* glsl */ `
+const water_fragment = (shore_glsl: string): string => /* glsl */ `
 uniform float u_time;
 uniform float u_phase;
 uniform vec3 u_deep;
 uniform vec3 u_shallow;
 uniform vec3 u_foam;
 uniform vec4 u_pool;
-uniform vec4 u_hull;
 uniform vec2 u_radius;
 varying vec2 v_floor;
 float rounded_box(vec2 point, vec2 half_size, float radius) {
     vec2 q = abs(point) - half_size + radius;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
+${shore_glsl}
 void main() {
     float bank = rounded_box(v_floor - u_pool.xy, u_pool.zw, u_radius.x);
-    float shore = rounded_box(v_floor - u_hull.xy, u_hull.zw, u_radius.y);
+    float shore = shore_distance(v_floor);
     float chop = sin(v_floor.x * 19.0 + u_time * 1.1 + u_phase) * sin(v_floor.y * 17.0 - u_time * 0.7);
     vec3 color = mix(u_shallow, u_deep, smoothstep(0.03, 0.4, shore));
     // The bank is shallow too: a paler lip just inside the pool's edge.
@@ -163,6 +184,46 @@ void main() {
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
 }`;
+
+/** One hull in its pool: the distance from a floor point to the hull's edge. */
+const SINGLE_HULL_SHORE = /* glsl */ `
+uniform vec4 u_hull;
+float shore_distance(vec2 point) {
+    return rounded_box(point - u_hull.xy, u_hull.zw, u_radius.y);
+}`;
+
+/**
+ * The water over `pool`, in the mesh's own frame. `shore` is GLSL that defines
+ * `float shore_distance(vec2 point)`, the floor distance to the nearest hull edge
+ * (negative inside one), and may declare `uniforms` of its own; it can call
+ * `rounded_box(point, half_size, radius)` and read `u_radius.y`, the hull corner radius.
+ * One look for every pool: one hull's here, a plot of them in `repo-scene.ts`.
+ */
+export function water_material(opts: {
+    pool: IslandBox;
+    hull_radius: number;
+    phase?: number;
+    shore?: string;
+    uniforms?: Record<string, IUniform>;
+}): ShaderMaterial {
+    const { pool } = opts;
+    return new ShaderMaterial({
+        vertexShader: WATER_VERTEX,
+        fragmentShader: water_fragment(opts.shore ?? SINGLE_HULL_SHORE),
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+            u_time: { value: 0 },
+            u_phase: { value: opts.phase ?? 0 },
+            u_deep: { value: new Color(0x0d4a66) },
+            u_shallow: { value: new Color(0x2f93a8) },
+            u_foam: { value: new Color(0xe2f4f8) },
+            u_pool: { value: new Vector4(0, centre_z(pool), pool.x, half_z(pool)) },
+            u_radius: { value: new Vector2(pool.radius, opts.hull_radius) },
+            ...opts.uniforms,
+        },
+    });
+}
 
 export class OfficeIsland {
     /** The hull and flag. Lives on the rig's deck. */
@@ -195,21 +256,11 @@ export class OfficeIsland {
         this.check.position.copy(flag.position);
         this.group.add(pole, flag, this.check);
 
-        this.water = new Mesh(pool_geometry(), new ShaderMaterial({
-            vertexShader: WATER_VERTEX,
-            fragmentShader: WATER_FRAGMENT,
-            transparent: true,
-            depthWrite: false,
-            uniforms: {
-                u_time: { value: 0 },
-                u_phase: { value: phase },
-                u_deep: { value: new Color(0x0d4a66) },
-                u_shallow: { value: new Color(0x2f93a8) },
-                u_foam: { value: new Color(0xe2f4f8) },
-                u_pool: { value: new Vector4(0, centre_z(POOL), POOL.x, half_z(POOL)) },
-                u_hull: { value: new Vector4(0, centre_z(HULL), HULL.x, half_z(HULL)) },
-                u_radius: { value: new Vector2(POOL.radius, HULL.radius) },
-            },
+        this.water = new Mesh(pool_geometry(), water_material({
+            pool: POOL,
+            hull_radius: HULL.radius,
+            phase,
+            uniforms: { u_hull: { value: new Vector4(0, centre_z(HULL), HULL.x, half_z(HULL)) } },
         }));
         this.water.name = 'worktree-water';
         this.water.position.y = OFFICE_WATER_LEVEL;
