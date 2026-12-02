@@ -1784,6 +1784,25 @@ class WorktreePlugin:
         the finished rows are collapsed.
         """
         rows, capabilities, sweep_error = branches_mod.sweep_refs(self._repo_root, self._base)
+        if sweep_error == branches_mod.NOT_A_REPOSITORY:
+            # Nothing below has a repository to read: no PR list to ask GitHub for, no tree to
+            # probe. One fork per TTL is the whole cost (`branches.NOT_A_REPOSITORY` owns why).
+            return {
+                "generated_at": time.time(),
+                "git_ok": False,
+                "git_error": sweep_error,
+                "base": self._base,
+                "pr_remote": pr_mod.DEFAULT_REMOTE,
+                "capabilities": capabilities,
+                "repo": display_path(self._repo_root),
+                "stash_count": 0,
+                "fetch_at": None,
+                "branches": [],
+                "remote_branches": [],
+                "remote_error": None,
+                "worktrees": [],
+                "archived": [],
+            }
         self._judge(rows)
         records = list_worktrees(self._repo_root)
         main_path = main_worktree_path(records)

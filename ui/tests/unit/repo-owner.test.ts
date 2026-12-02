@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { create_repo_owner } from '../../src/agent-rack/repo-owner.ts';
 import type { BranchRow, HarborState } from '../../src/agent-rack/worktree-client.ts';
 import type { PortSnapshotRow } from '../../src/engine/terminal/terminal-status-logic.ts';
+import { NOT_A_REPOSITORY, not_a_repository_document } from '../fixtures/not-a-repository.ts';
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -87,10 +88,21 @@ interface FakeBridge {
     log: Request[];
     /** While set, every POST waits on it: a walk held mid-step. */
     hold: Promise<void> | null;
+    /** `GET /repos`'s body. */
+    repos: Record<string, unknown>;
 }
 
+const TWO_REPOS = {
+    repos: [
+        { key: 'app-1a2b', label: 'app', path: '~/code/app', default: true },
+        { key: 'lib-3c4d', label: 'lib', path: '~/code/lib', default: false },
+    ],
+    default: 'app-1a2b',
+    skipped: [],
+};
+
 function make_bridge(): FakeBridge {
-    return { branches: doc(), log: [], hold: null };
+    return { branches: doc(), log: [], hold: null, repos: TWO_REPOS };
 }
 
 function fake_fetch(bridge: FakeBridge) {
@@ -105,12 +117,7 @@ function fake_fetch(bridge: FakeBridge) {
         }
         if (path === '/plugin/worktree/branches') return new Response(JSON.stringify(bridge.branches), { status: 200 });
         if (path === '/plugin/coordinator/live') return new Response('{"agents":[]}', { status: 200 });
-        if (path === '/plugin/worktree/repos') {
-            return new Response(JSON.stringify({ repos: [
-                { key: 'app-1a2b', label: 'app', path: '~/code/app', default: true },
-                { key: 'lib-3c4d', label: 'lib', path: '~/code/lib', default: false },
-            ] }), { status: 200 });
-        }
+        if (path === '/plugin/worktree/repos') return new Response(JSON.stringify(bridge.repos), { status: 200 });
         return new Response('{}', { status: 404 });
     };
 }
@@ -432,6 +439,59 @@ test('repo switches the poll to a named repository, and refuses a key the plugin
     assert.equal(rig.owner.slot().view!.repo, 'lib-3c4d');
     rig.press({ verb: 'close' });
     assert.equal(rig.timers.live(), 0, 'the old poll did not survive the switch');
+});
+
+// ── a directory that is not a git repository ────────────────────────────────
+
+test('a mixed list: the switcher lists /repos `repos` only, and the skipped directory is never asked', async () => {
+    const bridge = make_bridge();
+    // `repos.py` lists a configured path that is not a git checkout under `skipped`, with no key.
+    bridge.repos = { ...TWO_REPOS, skipped: [{ entry: '~/notes', reason: 'not a git checkout' }] };
+    const rig = await opened(bridge);
+    assert.deepEqual(rig.owner.slot().view!.repos, [{ key: 'app-1a2b', label: 'app' }, { key: 'lib-3c4d', label: 'lib' }]);
+
+    const sent = rig.bridge.log.length;
+    rig.press({ verb: 'repo', repo: 'notes' });
+    assert.match(rig.owner.slot().view!.notice!, /no repository notes on this bridge/);
+    // A path is no key at all: dropped at the gate like every malformed value (rule 4), the office
+    // never sends one (its switcher draws keys).
+    for (const repo of ['~/notes', '/srv/notes']) assert.equal(rig.press({ verb: 'repo', repo }), true);
+    await settle();
+    assert.deepEqual(rig.bridge.log.slice(sent), [], 'not one request for the skipped directory');
+    assert.equal(rig.owner.slot().view!.repo, 'app-1a2b', 'still on the default repository');
+});
+
+test('no git repository at all: the view says so, and no verb sends a POST', async () => {
+    const bridge = make_bridge();
+    bridge.branches = not_a_repository_document(NOW_S);
+    bridge.repos = {
+        repos: [{ key: 'notes-5e6f', label: 'notes', path: '~/notes', default: true }],
+        default: 'notes-5e6f',
+        skipped: [{ entry: '~/notes', reason: 'not a git checkout' }],
+    };
+    const rig = await opened(bridge);
+    const view = rig.owner.slot().view!;
+    assert.equal(view.status, 'error');
+    assert.equal(view.error, NOT_A_REPOSITORY);
+    assert.deepEqual(view.islands, []);
+    assert.ok(view.verbs.every((verb) => !verb.ok && verb.why === NOT_A_REPOSITORY));
+
+    for (const press of [
+        { verb: 'fetch' },
+        { verb: 'plan', plan: 'cleanup' },
+        { verb: 'plan', plan: 'absorbed' },
+        { verb: 'cleanup' },
+        { verb: 'absorbed' },
+        { verb: 'prune' },
+        { verb: 'restore', branch: 'agent/old' },
+    ]) {
+        rig.press(press);
+        await settle();
+        rig.owner.slot();
+        assert.ok(rig.owner.slot().view!.notice, `${JSON.stringify(press)} says why it did nothing`);
+    }
+    assert.deepEqual(posts(rig.bridge), [], 'not one POST');
+    assert.equal(rig.owner.slot().view!.plan, null, 'no plan was published');
 });
 
 // ── rule 4: one door ────────────────────────────────────────────────────────

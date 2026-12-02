@@ -796,6 +796,22 @@ test('agents with nowhere to stand are dropped, and the coordinator being absent
     assert.equal(without.counts.agents, 3, 'wt-fix-nav, agent-1, main-shell');
 });
 
+test('a session in a directory no repository holds stands on no island and changes nothing', () => {
+    // The operator's plain directory (not a git repository), and anywhere else outside every checkout.
+    const outside = [
+        session({ session: 'notes', display: 'attention', cwd: `${HOME}/notes` }),
+        session({ session: 'loose', display: 'busy', cwd: '/srv/scratch' }),
+        session({ session: 'no-cwd', display: 'busy' }),
+    ];
+    const without = view_of();
+    const with_outside = view_of(STATE, [...SESSIONS, ...outside]);
+    assert.deepEqual(with_outside.islands, without.islands);
+    assert.deepEqual(with_outside.counts, without.counts);
+    assert.equal(with_outside.signature, without.signature);
+    const agents = with_outside.islands.flatMap((island) => island.agents.map((agent) => agent.label));
+    for (const name of ['notes', 'loose', 'no-cwd']) assert.ok(!agents.includes(name), name);
+});
+
 test('island_for_cwd picks the longest root', () => {
     const rows = [
         branch({ branch: 'outer', worktree: { ...unmanaged_tree('a')!, path: '~/wt/a' } }),

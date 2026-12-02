@@ -6,7 +6,11 @@ that RECORDS its target (the test runs it when it chooses) and a fake clock.
 """
 
 import json
+import time
 
+import pytest
+
+from worktree import branches as branches_mod
 from worktree.harbor import (
     BRANCHES_TTL_SECONDS,
     DIRTY_SWEEP_BUDGET_SECONDS,
@@ -318,6 +322,25 @@ class TestHarborCache:
         scheduler.run()
         assert runner.calls == 2 and cache.get()[0] == {"n": 2}
 
+    def test_no_get_schedules_nothing_however_long_it_waits(self):
+        # The harbor has no timer of its own: a poll is the only thing that ever asks for a sweep, so a
+        # REPO view nobody opened costs nothing here.
+        cache, clock, scheduler, runner = make_cache()
+        for _ in range(150):
+            clock.advance(4.0)  # ten minutes of TTLs
+        assert scheduler.targets == [] and runner.calls == 0
+
+    def test_a_burst_of_polls_on_a_stale_document_schedules_one(self):
+        cache, clock, scheduler, runner = make_cache()
+        cache.get()
+        scheduler.run()
+        clock.advance(60.0)
+        for _ in range(25):
+            cache.get()
+        assert len(scheduler.targets) == 1
+        scheduler.run()
+        assert runner.calls == 2
+
     def test_invalidate_then_get_schedules_exactly_one(self):
         cache, _clock, scheduler, _runner = make_cache()
         cache.get()
@@ -463,3 +486,74 @@ class TestHarborCache:
         assert doc is None and refreshing is True  # the snapshot predates the start
         doc, _age, _e, refreshing = cache.get()
         assert doc == {"n": 1} and refreshing is False and runner.calls == 1
+
+
+class TestADirectoryThatIsNotARepository:
+    """The bridge started in a plain directory and no entry is a git checkout: `repos.py` still mounts
+    one unit there. Real git on a real temporary directory with no `.git`; the harbor's thread and
+    every background worker are recorded, never started."""
+
+    class Context:
+        def __init__(self, start_dir):
+            self.start_dir = str(start_dir)
+            self.lines: list[str] = []
+
+        def log(self, line):
+            self.lines.append(line)
+
+        def plugin_settings(self, _name):
+            return {}
+
+    @pytest.fixture
+    def rack(self, monkeypatch, tmp_path):
+        from worktree.repos import RepoRouter
+
+        monkeypatch.setenv("WORKTREE_ROOT", str(tmp_path / "worktrees"))
+        monkeypatch.setenv("TLDRACK_WORKTREE_PATH", str(tmp_path / "state" / "worktree-prs.json"))
+        monkeypatch.delenv("WORKTREE_BASE_BRANCH", raising=False)
+        plain = tmp_path / "notes"
+        plain.mkdir()
+        (plain / "todo.txt").write_text("not a repository\n")
+        router = RepoRouter(self.Context(plain))
+        unit = router._units[0][1]
+        clock, scheduler, started = FakeClock(), Scheduler(), []
+        refreshes = []
+        unit._clock = clock
+        unit._harbor = HarborCache(
+            unit._harbor_runner, BRANCHES_TTL_SECONDS, clock=clock, start_thread=lambda t: (refreshes.append(t), scheduler(t))
+        )
+        unit._start_background = lambda _target, name=None: started.append(name)
+        return router, plain, clock, scheduler, started, refreshes
+
+    def test_branches_answers_at_once_with_a_document_that_says_what_is_wrong(self, rack):
+        router, _plain, _clock, scheduler, started, _refreshes = rack
+        began = time.monotonic()
+        status, body = router.handle_get("/branches", {})
+        assert time.monotonic() - began < 2.5, "inside the client's `/branches` budget"
+        assert status == 200 and body["status"] == "warming" and body["branches"] == []
+        scheduler.run()  # the one sweep: one `git for-each-ref`, refused by git
+        status, body = router.handle_get("/branches", {})
+        assert status == 200 and body["status"] == "ready"
+        assert body["git_ok"] is False and body["git_error"] == branches_mod.NOT_A_REPOSITORY
+        assert body["error"] is None, "a document, not a runner that raised"
+        assert body["branches"] == [] and body["worktrees"] == [] and body["remote_branches"] == []
+        assert body["archived"] == [] and body["stash_count"] == 0
+        assert started == [], "no PR list, no dirty probe, no proof tier for a directory with no repository"
+
+    def test_a_standing_error_costs_one_sweep_per_ttl_not_one_per_poll(self, rack):
+        router, _plain, clock, scheduler, started, refreshes = rack
+        for _ in range(120):  # a minute of polls, two a second
+            router.handle_get("/branches", {})
+            scheduler.run()
+            clock.advance(0.5)
+        assert len(refreshes) <= 60 / BRANCHES_TTL_SECONDS + 1
+        assert started == []
+
+    def test_state_and_repos_answer_too(self, rack):
+        router, plain, _clock, _scheduler, _started, _refreshes = rack
+        status, state = router.handle_get("/state", {})
+        assert status == 200 and state["worktrees"] == [] and state["worktree_paths"] == []
+        status, repos = router.handle_get("/repos", {})
+        assert status == 200
+        assert [entry["label"] for entry in repos["repos"]] == [plain.name], "one unit, on the start directory"
+        assert [entry["reason"] for entry in repos["skipped"]] == ["not a git checkout"]

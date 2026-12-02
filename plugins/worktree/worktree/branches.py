@@ -135,6 +135,16 @@ OLD_GIT_MARKER = "unknown field name"
 #: repo with no base branch has no merged/unmerged answer to give.
 MISSING_BASE_MARKERS = ("failed to find", "not a valid", "bad revision", "unknown revision")
 
+#: What git says in a directory no repository holds: `fatal: not a git
+#: repository (or any of the parent directories): .git`. The bridge may start
+#: in such a directory, and `repos.py` then still mounts one plugin there, so
+#: the harbor's document carries `NOT_A_REPOSITORY` in place of git's line: the
+#: REPO view shows it as is, and git's wording names `.git` and "parent
+#: directories" where a reader needs the one fact. The harbor runner stops at
+#: this answer (`plugin.py` `_harbor_runner`): no PR list, no probe.
+NOT_A_REPOSITORY_MARKER = "not a git repository"
+NOT_A_REPOSITORY = "this directory is not a git repository, so it has no branches to show"
+
 #: How many PRs one `gh pr list` may return. The index is a REPLACED snapshot
 #: (`harbor.PrIndexStore`), so a PR the list omits is gone from it, and with it
 #: every `pr` landing proof that PR carried. A repository outgrew a ceiling of
@@ -909,6 +919,8 @@ def sweep_refs(repo_root: Path | str, base: str, *, runner: Runner | None = None
     code, out, err = run(build_for_each_ref_command(repo_root, base, ahead_behind=True), GIT_LOCAL_TIMEOUT_SECONDS)
     if code == 0:
         return (parse_for_each_ref(out, base, ahead_behind=True), {"ahead_behind": True}, None)
+    if NOT_A_REPOSITORY_MARKER in err:
+        return [], {"ahead_behind": True}, NOT_A_REPOSITORY
     if any(marker in err for marker in MISSING_BASE_MARKERS):
         return [], {"ahead_behind": True}, f"base branch {base} not found"
     if OLD_GIT_MARKER not in err:
