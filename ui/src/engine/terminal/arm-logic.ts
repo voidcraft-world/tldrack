@@ -17,12 +17,21 @@
  * ONE arm at a time. Pressing a different key moves the arm rather than
  * stacking a second, because two amber buttons is two ways to fire by mistake.
  *
+ * ── An arm with no timer ───────────────────────────────────────────────────
+ * `timeout_ms: null` starts no timer at all: the arm drops only on a press, a
+ * `disarm` or a `retain` without its key. It is for a control whose first press
+ * opens something the operator has to read before the second, such as the REPO
+ * view's plan sheet (`agent-office/RepoVerbBar.vue`), where a few seconds would
+ * disarm a reader halfway down the list. Such a caller owes the latch a `retain`
+ * on every update, because nothing else will ever drop the arm.
+ *
  * Timers are injected, so this runs under bare `node --test` with a fake clock
  * and the Vue wrapper (`composables/useArmedAction.ts`) supplies the real ones.
  */
 
 export interface ArmLatchDeps {
-    timeout_ms: number;
+    /** How long an arm lives; null = no timer (see the header). Read on every arm. */
+    timeout_ms: number | null;
     set_timeout: (fn: () => void, ms: number) => unknown;
     clear_timeout: (handle: unknown) => void;
     /** Fired on every transition, with the key now armed (null = disarmed). */
@@ -57,11 +66,12 @@ export function create_arm_latch(deps: ArmLatchDeps): ArmLatch {
         if (next === null && armed === null) return;
         stop_timer();
         armed = next;
-        if (next !== null) {
+        const timeout_ms = deps.timeout_ms;
+        if (next !== null && timeout_ms !== null) {
             timer = deps.set_timeout(() => {
                 timer = null;
                 set(null);
-            }, deps.timeout_ms);
+            }, timeout_ms);
         }
         deps.on_change?.(armed);
     }
