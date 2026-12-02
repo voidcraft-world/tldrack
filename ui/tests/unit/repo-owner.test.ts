@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { create_repo_owner } from '../../src/agent-rack/repo-owner.ts';
+import { parse_repo_payload } from '../../src/engine/terminal/repo-payload.ts';
 import type { BranchRow, HarborState } from '../../src/agent-rack/worktree-client.ts';
 import type { PortSnapshotRow } from '../../src/engine/terminal/terminal-status-logic.ts';
 import { NOT_A_REPOSITORY, not_a_repository_document } from '../fixtures/not-a-repository.ts';
@@ -90,6 +91,8 @@ interface FakeBridge {
     hold: Promise<void> | null;
     /** `GET /repos`'s body. */
     repos: Record<string, unknown>;
+    /** `path:branch` of POSTs the plugin refuses with a 409. */
+    refuse: Set<string>;
 }
 
 const TWO_REPOS = {
@@ -102,7 +105,7 @@ const TWO_REPOS = {
 };
 
 function make_bridge(): FakeBridge {
-    return { branches: doc(), log: [], hold: null, repos: TWO_REPOS };
+    return { branches: doc(), log: [], hold: null, repos: TWO_REPOS, refuse: new Set() };
 }
 
 function fake_fetch(bridge: FakeBridge) {
@@ -113,6 +116,9 @@ function fake_fetch(bridge: FakeBridge) {
         bridge.log.push({ method, path, query, body });
         if (method === 'POST') {
             if (bridge.hold) await bridge.hold;
+            if (bridge.refuse.has(`${path}:${String(body?.branch ?? '')}`)) {
+                return new Response(JSON.stringify({ error: 'refused by the plugin' }), { status: 409 });
+            }
             return new Response('{}', { status: 200 });
         }
         if (path === '/plugin/worktree/branches') return new Response(JSON.stringify(bridge.branches), { status: 200 });
@@ -317,7 +323,10 @@ test('every absorbed delete carries force: true; no cleanup step does', async ()
     assert.ok(cleanup_posts.every((request) => request.body?.force !== true), 'CLEANUP never forces');
     assert.ok(!cleanup_posts.some((request) => request.body?.branch === 'agent/lane'), 'absorbed is not CLEANUP’s');
     const done = cleanup.owner.slot().view!;
-    assert.deepEqual(done.progress, { verb: 'cleanup', done: 4, total: 4, failures: [] });
+    assert.deepEqual(done.progress, {
+        verb: 'cleanup', done: 4, total: 4, failures: [],
+        did: { worktrees: 1, branches: 3, records: 0, archived: 0 },
+    });
     assert.equal(done.plan, null, 'a walked plan is spent');
 
     const absorbed = await opened();
@@ -328,6 +337,37 @@ test('every absorbed delete carries force: true; no cleanup step does', async ()
     assert.deepEqual(absorbed_posts.map((request) => [request.path, request.body?.branch, request.body?.force]), [
         ['/plugin/worktree/delete-branch', 'agent/lane', true],
     ]);
+});
+
+// ── what a walk did ─────────────────────────────────────────────────────────
+
+test('a finished walk counts what came back ok, by kind; a failed step and the delete it skipped are not counted', async () => {
+    const rig = await opened();
+    rig.bridge.refuse.add('/plugin/worktree/remove:lane');
+    rig.bridge.refuse.add('/plugin/worktree/delete-branch:done-b');
+    plan(rig, 'cleanup');
+    const running = rig.owner.slot().view!;
+    assert.equal(running.progress, null, 'nothing counted before the walk');
+    rig.press({ verb: 'cleanup' });
+    await settle();
+    const slot = rig.owner.slot();
+    const view = slot.view!;
+    assert.equal(view.progress?.done, 4);
+    assert.deepEqual(view.progress?.failures.map((failure) => failure.label), ['remove worktree lane', 'delete done-b']);
+    // lane's remove failed, so its delete was skipped (never posted): only done-a went.
+    assert.ok(!posts(rig.bridge).some((request) => request.path === '/plugin/worktree/delete-branch' && request.body?.branch === 'lane'));
+    assert.deepEqual(view.progress?.did, { worktrees: 0, branches: 1, records: 0, archived: 0 });
+    assert.ok(parse_repo_payload(view), 'the payload still parses');
+});
+
+test('an absorbed walk counts each forced delete as a branch and an archived tip', async () => {
+    const rig = await opened();
+    plan(rig, 'absorbed');
+    rig.press({ verb: 'absorbed' });
+    await settle();
+    const view = rig.owner.slot().view!;
+    assert.deepEqual(view.progress?.did, { worktrees: 0, branches: 1, records: 0, archived: 1 });
+    assert.ok(parse_repo_payload(view));
 });
 
 // ── two presses ─────────────────────────────────────────────────────────────
@@ -413,6 +453,7 @@ test('fetch posts once and re-reads; prune walks the prune step alone', async ()
     rig.press({ verb: 'prune' });
     await settle();
     assert.deepEqual(posts(rig.bridge).map((request) => request.path), ['/plugin/worktree/fetch', '/plugin/worktree/prune-worktrees']);
+    assert.deepEqual(rig.owner.slot().view!.progress?.did, { worktrees: 0, branches: 0, records: 1, archived: 0 }, 'a prune counts the records it dropped');
 });
 
 test('restore posts only a tip the archive holds', async () => {

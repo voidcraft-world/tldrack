@@ -58,6 +58,7 @@ import {
     type RepoProgress,
     type RepoRequest,
     type RepoSlot,
+    type RepoWalkDid,
     type RepoWalkVerb,
 } from '../engine/terminal/repo-payload.ts';
 import type { PortSnapshotRow } from '../engine/terminal/terminal-status-logic.ts';
@@ -102,6 +103,27 @@ const VERB_LABEL: Readonly<Record<RepoWalkVerb, string>> = {
 };
 
 const BRANCHES_PATH = '/plugin/worktree/branches';
+
+/**
+ * One step that came back ok, into the walk's `did` (`engine/terminal/repo-payload.ts` owns what
+ * each kind means). A prune is one step that drops the plan's whole prune list.
+ */
+function count_did(did: RepoWalkDid, step: CleanupStep, records: number): void {
+    switch (step.kind) {
+        case 'remove_worktree':
+        case 'remove_outside':
+            did.worktrees++;
+            return;
+        case 'delete_branch':
+            did.branches++;
+            // A forced delete is DELETE ABSORBED's: the plugin pinned the tip before it went.
+            if (step.force === true) did.archived++;
+            return;
+        case 'prune':
+            did.records += records;
+            return;
+    }
+}
 
 /** What makes two steps the same step, whatever their label says. */
 const step_key = (step: CleanupStep): string => `${step.kind}:${step.branch ?? ''}`;
@@ -290,15 +312,18 @@ export function create_repo_owner(deps: RepoOwnerDeps): RepoOwner {
                 return;
             }
             const held = planned.length - steps.length;
+            const records = plan_for_verb(fresh.view, verb).prune.length;
+            const did: RepoWalkDid = { worktrees: 0, branches: 0, records: 0, archived: 0 };
             progress = { verb, done: 0, total: steps.length, failures: [] };
             deps.on_change();
-            const result = await mine.service.run_cleanup(steps, (step) => {
+            const result = await mine.service.run_cleanup(steps, (step, outcome, walked) => {
+                if (outcome === 'ok') count_did(did, walked, records);
                 if (!live(mine)) return;
                 progress = { verb, ...step };
                 deps.on_change();
             });
             if (!live(mine)) return;
-            progress = { verb, ...result };
+            progress = { verb, ...result, did };
             plan_verb = null;
             shown_plan = null;
             if (held > 0) {

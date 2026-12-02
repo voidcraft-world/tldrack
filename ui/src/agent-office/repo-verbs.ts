@@ -25,8 +25,22 @@
  * sheet has been on screen once the arm waits for it, and the button does not read `RUN …`: a
  * second press then is ignored, because a plan nobody saw is not a confirmed plan.
  *
+ * ── Every word explains itself ─────────────────────────────────────────────
+ * Each number and word on the bar carries one sentence, and none of it costs standing room: a
+ * hover `title` on the word, and the same sentence in the KEY fold (`repo_key`) for touch. One
+ * owner per sentence: a band's is `harbor-legend.ts` `BAND_MEANING` (read, never copied here), a
+ * button's is `VERB_MEANING` below, ARCHIVED's is `ARCHIVED_MEANING` below.
+ *
+ * ── A finished walk says DONE ──────────────────────────────────────────────
+ * While a walk runs its line is `CLEANUP 12 / 44` over a meter. Once it ends the line is a
+ * result, `CLEANUP DONE · 21 WORKTREES · 23 BRANCHES`, built from what the walk DID (the payload's
+ * `progress.did`, the steps that came back ok), so a finished walk never reads as one still owed.
+ * A host that sends no `did` gets `CLEANUP DONE · 44 OF 44 STEPS`. The bar drops the line on its
+ * ✕ or the next press of any verb; nothing drops it on a clock.
+ *
  * Pure: `RepoVerbBar.vue` holds the latch and draws; `tests/unit/repo-verbs.test.ts` holds this.
  */
+import { BAND_LABEL, BAND_MEANING } from '../engine/terminal/harbor-legend.ts';
 import type {
     RepoPayload,
     RepoPlan,
@@ -34,8 +48,10 @@ import type {
     RepoRequest,
     RepoVerb,
     RepoVerbId,
+    RepoWalkDid,
     RepoWalkVerb,
 } from '../engine/terminal/repo-payload.ts';
+import { REPO_PLOT_ORDER, repo_island_tone } from '../engine/terminal/repo-scene-logic.ts';
 
 export interface RepoVerbItem {
     id: RepoVerbId;
@@ -64,13 +80,27 @@ const ARMED_NAME: Readonly<Record<RepoPlanVerb, string>> = {
     absorbed: 'RUN DELETE',
 };
 
-/** What a live press does, for the title. */
-const PRESS_TITLE: Readonly<Record<RepoVerbId, string>> = {
-    fetch: 'Fetches the remote, then reads the PR states · one press',
-    cleanup: 'Shows what goes first · the second press runs it',
-    absorbed: 'Shows what goes first · each tip is archived before its branch goes, RESTORE undoes it',
-    prune: 'Drops worktree records whose directory is already gone · no directory and no branch is touched',
+/**
+ * What each button does, in one sentence, and how many presses it takes: the live button's
+ * `title` and the KEY fold's row print these, and nothing else words a verb.
+ */
+export const VERB_MEANING: Readonly<Record<RepoVerbId, { presses: 1 | 2; meaning: string }>> = {
+    fetch: { presses: 1, meaning: 'Fetches the remote, then reads the PR states.' },
+    cleanup: { presses: 2, meaning: 'Deletes every CLEAN branch, its worktree first, and drops stale records.' },
+    absorbed: { presses: 2, meaning: 'Force-deletes every ABSORBED branch, each tip archived first for RESTORE.' },
+    prune: { presses: 1, meaning: 'Drops records of worktrees whose directory is gone. Touches nothing else.' },
 };
+
+const PRESSES: Readonly<Record<1 | 2, string>> = {
+    1: 'One press.',
+    2: 'Two presses: the first shows the plan, the second runs it.',
+};
+
+/** A live button's title: what a press does, then how many it takes. */
+const press_title = (id: RepoVerbId): string => `${VERB_MEANING[id].meaning} ${PRESSES[VERB_MEANING[id].presses]}`;
+
+/** What ARCHIVED counts, for its fold's `title`, its first line and the KEY. */
+export const ARCHIVED_MEANING = 'Tips of branches a forced delete removed, kept so RESTORE can bring one back. Nothing removes them.';
 
 /** The planner always says why a counted verb is off; these stand in only if it ever does not. */
 const NOTHING: Readonly<Record<RepoVerbId, string>> = {
@@ -116,13 +146,13 @@ export function repo_verbs(view: RepoPayload | null, armed: RepoVerbId | null, u
         if (id !== 'fetch' && count === 0) return dead(verb.why ?? NOTHING[id]);
         if (running) return dead(`${VERB_NAME[id]} is running`);
         if (!is_plan_verb(id)) {
-            return { id, label: `${VERB_NAME[id]}${counted}`, title: PRESS_TITLE[id], press: 'send', armed: false, running, count };
+            return { id, label: `${VERB_NAME[id]}${counted}`, title: press_title(id), press: 'send', armed: false, running, count };
         }
         const is_armed = armed === id;
         return {
             id,
             label: is_armed ? `${ARMED_NAME[id]}${counted}` : `${VERB_NAME[id]}${counted}`,
-            title: is_armed ? `Runs the plan on the sheet: ${count} ${count === 1 ? 'item' : 'items'}` : PRESS_TITLE[id],
+            title: is_armed ? `Runs the plan on the sheet: ${count} ${count === 1 ? 'item' : 'items'}` : press_title(id),
             press: 'arm',
             armed: is_armed,
             running,
@@ -166,21 +196,69 @@ export function repo_arm_next(arm: RepoArm, view: RepoPayload | null, usable: bo
 
 // ── the readout ─────────────────────────────────────────────────────────────
 
+type RepoBandId = keyof typeof BAND_LABEL;
+
 export interface RepoReadoutPart {
-    band: 'clean' | 'absorbed' | 'needs_you' | 'in_use';
+    band: RepoBandId;
     text: string;
+    /** The band's one sentence (`harbor-legend.ts` `BAND_MEANING`). */
+    title: string;
 }
 
 /** `CLEAN 106 · ABSORBED 2 · NEED YOU 5 · IN USE 3`: a band at 0 is left out. */
 export function repo_readout(view: RepoPayload | null): RepoReadoutPart[] {
     if (view === null) return [];
-    const bands: [RepoReadoutPart['band'], string, number][] = [
-        ['clean', 'CLEAN', view.counts.clean],
-        ['absorbed', 'ABSORBED', view.counts.absorbed],
-        ['needs_you', 'NEED YOU', view.counts.needs_you],
-        ['in_use', 'IN USE', view.counts.in_use],
-    ];
-    return bands.filter(([, , count]) => count > 0).map(([band, word, count]) => ({ band, text: `${word} ${count}` }));
+    return (['clean', 'absorbed', 'needs_you', 'in_use'] as const)
+        .filter((band) => view.counts[band] > 0)
+        .map((band) => ({ band, text: `${BAND_LABEL[band]} ${view.counts[band]}`, title: BAND_MEANING[band] }));
+}
+
+// ── the KEY ─────────────────────────────────────────────────────────────────
+
+export interface RepoKeyBand {
+    band: RepoBandId;
+    label: string;
+    /** The plot's own hue (`repo-scene-logic.ts` `repo_island_tone`), for the swatch. */
+    hue: string;
+    count: number;
+    meaning: string;
+}
+
+export interface RepoKeyVerb {
+    id: RepoVerbId;
+    label: string;
+    /** `1×` or `2×`. */
+    presses: string;
+    meaning: string;
+}
+
+export interface RepoKey {
+    bands: RepoKeyBand[];
+    verbs: RepoKeyVerb[];
+    archived: { label: string; meaning: string };
+}
+
+/**
+ * The KEY fold: every band with its live count (a band at 0 included: the key is the whole
+ * vocabulary), every button with its presses, and ARCHIVED. The same sentences the titles carry.
+ */
+export function repo_key(view: RepoPayload | null): RepoKey {
+    return {
+        bands: REPO_PLOT_ORDER.map((band) => ({
+            band,
+            label: BAND_LABEL[band],
+            hue: repo_island_tone(band),
+            count: view?.counts[band] ?? 0,
+            meaning: BAND_MEANING[band],
+        })),
+        verbs: (['fetch', 'cleanup', 'absorbed', 'prune'] as const).map((id) => ({
+            id,
+            label: VERB_NAME[id],
+            presses: `${VERB_MEANING[id].presses}×`,
+            meaning: VERB_MEANING[id].meaning,
+        })),
+        archived: { label: 'ARCHIVED', meaning: ARCHIVED_MEANING },
+    };
 }
 
 // ── the plan sheet ──────────────────────────────────────────────────────────
@@ -262,8 +340,10 @@ export function repo_walking(view: RepoPayload | null): RepoWalkVerb | null {
 export interface RepoProgressLine {
     /** `CLEANUP`, `DELETE ABSORBED`, `PRUNE`. */
     verb: string;
-    /** `41 / 212`. */
+    /** Running: `41 / 212`. Ended: `DONE · 21 WORKTREES · 23 BRANCHES`. */
     text: string;
+    /** Ended with failures: `2 FAILED`, drawn in the armed amber. Null otherwise. */
+    failed: string | null;
     /** 0..1 for the meter. */
     ratio: number;
     running: boolean;
@@ -271,18 +351,47 @@ export interface RepoProgressLine {
     failures: string[];
 }
 
-/** The walk's line: `41 / 212` with a meter while it runs, its failures after it. */
+/** One kind of a finished walk, singular at 1: `21 WORKTREES`, `1 BRANCH`. */
+const DID_WORDS: readonly [keyof RepoWalkDid, string, string][] = [
+    ['worktrees', 'WORKTREE', 'WORKTREES'],
+    ['branches', 'BRANCH', 'BRANCHES'],
+    ['records', 'RECORD', 'RECORDS'],
+    ['archived', 'ARCHIVED', 'ARCHIVED'],
+];
+
+/** What a finished walk did: its kinds above 0, or the steps it walked when the host sent none. */
+function did_text(progress: NonNullable<RepoPayload['progress']>): string {
+    const did = progress.did;
+    if (did === undefined) return `${progress.done} OF ${progress.total} STEPS`;
+    const kinds = DID_WORDS.filter(([key]) => did[key] > 0)
+        .map(([key, one, many]) => `${did[key]} ${did[key] === 1 ? one : many}`);
+    return kinds.length > 0 ? kinds.join(' · ') : 'NOTHING CHANGED';
+}
+
+/** The walk's line: `41 / 212` with a meter while it runs; `DONE · …` with its failures after it. */
 export function repo_progress(view: RepoPayload | null): RepoProgressLine | null {
     const progress = view?.progress ?? null;
     if (progress === null) return null;
     const running = repo_walking(view) === progress.verb;
+    const failed = progress.failures.length;
     return {
         verb: VERB_NAME[progress.verb],
-        text: `${progress.done} / ${progress.total}`,
+        text: running ? `${progress.done} / ${progress.total}` : `DONE · ${did_text(progress)}`,
+        failed: !running && failed > 0 ? `${failed} FAILED` : null,
         ratio: progress.total > 0 ? Math.min(1, progress.done / progress.total) : 1,
         running,
         failures: running ? [] : progress.failures.map((failure) => `${failure.label}: ${failure.error}`),
     };
+}
+
+/**
+ * What identifies a finished walk's result line, for the bar's ✕: the same result keeps the
+ * same key, and a running or absent walk has none (so the next result is never pre-dismissed).
+ */
+export function repo_result_key(view: RepoPayload | null): string | null {
+    const progress = view?.progress ?? null;
+    if (progress === null || repo_walking(view) === progress.verb) return null;
+    return JSON.stringify(progress);
 }
 
 // ── the undo and the repositories ──────────────────────────────────────────
@@ -293,6 +402,11 @@ export interface RepoRestoreItem {
     detail: string;
     press: 'send' | 'none';
     title: string;
+}
+
+/** The ARCHIVED fold's summary: every pin in the repository, never only this press's. */
+export function repo_archived_label(view: RepoPayload | null): string {
+    return `ARCHIVED ${view?.counts.archived ?? 0}`;
 }
 
 /** The ARCHIVED fold: each pinned tip a forced delete left, each with a one-press RESTORE. */

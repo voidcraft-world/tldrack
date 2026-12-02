@@ -14,6 +14,7 @@ import {
     parse_repo_request,
     parse_repo_slot,
     type RepoPayloadExtra,
+    type RepoProgress,
 } from '../../src/engine/terminal/repo-payload.ts';
 import { HARBOR_FLAGS } from '../../src/config/harbor-flags.ts';
 import type { BranchRow, HarborState, WorktreeInfo } from '../../src/agent-rack/worktree-client.ts';
@@ -237,6 +238,36 @@ test('a directory that is not a git repository: an error a person can read, noth
 });
 
 // ── the parse ───────────────────────────────────────────────────────────────
+
+test('a finished walk\'s `did` is optional and bounded', () => {
+    const done: RepoProgress = { verb: 'cleanup', done: 44, total: 44, failures: [] };
+    const did = { worktrees: 21, branches: 23, records: 0, archived: 0 };
+    const payload = build_repo_payload(view_of(), extra({ progress: { ...done, did } }));
+    assert.deepEqual(payload.progress?.did, did);
+    assert.deepEqual(parse_repo_payload(JSON.parse(JSON.stringify(payload))), payload, 'with it: parses back unchanged');
+
+    const older = build_repo_payload(view_of(), extra({ progress: { verb: 'cleanup', done: 44, total: 44, failures: [] } }));
+    assert.ok(!('did' in older.progress!), 'an older host sends none, and none is invented');
+    assert.ok(parse_repo_payload(older), 'without it: still parses');
+
+    const with_did = (value: unknown, over: Record<string, unknown> = {}) =>
+        parse_repo_payload({ ...payload, progress: { ...done, ...over, did: value } });
+    assert.equal(with_did({ ...did, surprise: 1 }), null, 'strict: no kind it does not name');
+    assert.equal(with_did({ ...did, records: -1 }), null);
+    assert.equal(with_did({ ...did, records: 1.5 }), null);
+    assert.equal(with_did({ ...did, records: REPO_LIMITS.walk_count + 1 }), null, 'one kind past its bound');
+    assert.equal(with_did({ worktrees: 0, branches: 1, records: 0, archived: 2 }), null, 'more archived than branches deleted');
+    assert.equal(with_did(did, { done: 40 }), null, 'more worktrees and branches than steps walked');
+    assert.ok(with_did({ worktrees: 0, branches: 0, records: REPO_LIMITS.walk_count, archived: 0 }, { done: 1, total: 1 }),
+        'one prune step may drop many records');
+
+    const clipped = build_repo_payload(view_of(), extra({
+        progress: { ...done, did: { worktrees: 0, branches: 2, records: REPO_LIMITS.walk_count + 5, archived: 3 } },
+    }));
+    assert.deepEqual(clipped.progress?.did, { worktrees: 0, branches: 2, records: REPO_LIMITS.walk_count, archived: 2 },
+        'what it builds is clipped to what parses');
+    assert.ok(parse_repo_payload(clipped));
+});
 
 test('parse_repo_payload refuses an over-long array and a wrong band', () => {
     const payload = build_repo_payload(view_of(), extra());

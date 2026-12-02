@@ -71,7 +71,7 @@ import {
     type WorktreeChanges,
 } from '../../agent-rack/worktree-client.ts';
 import { fetch_live_agents, type LiveAgent } from './live-agents-client.ts';
-import type { CleanupStep, HarborActionOutcome, HarborPlanProgress, ScuttleStep } from './harbor-types.ts';
+import type { CleanupStep, HarborActionOutcome, HarborPlanProgress, HarborStepOutcome, ScuttleStep } from './harbor-types.ts';
 
 export interface HarborFeed {
     /** The last `/branches` document, kept across an outage. Null until one lands. */
@@ -158,11 +158,11 @@ export interface HarborService {
      * branch's later delete (the branch is still checked out, so `-d` would
      * 409 with the same story): one failure recorded, both steps counted done.
      * `progress.failures[].label` is the failed STEP's label, which is what
-     * the panel prints.
+     * the panel prints. `on_step`'s second argument is what that step came to.
      */
     run_cleanup(
         steps: readonly CleanupStep[],
-        on_step: (progress: HarborPlanProgress) => void,
+        on_step: (progress: HarborPlanProgress, outcome: HarborStepOutcome, step: CleanupStep) => void,
     ): Promise<HarborPlanProgress>;
     /** SCUTTLE ALL's walk — the same one-at-a-time contract as `run_cleanup`. */
     run_scuttle(
@@ -425,7 +425,7 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
      */
     async function walk_plan<S extends { kind: string; label: string }>(
         steps: readonly S[],
-        on_step: (progress: HarborPlanProgress) => void,
+        on_step: (progress: HarborPlanProgress, outcome: HarborStepOutcome, step: S) => void,
         run: (step: S) => Promise<ActionResult | null>,
     ): Promise<HarborPlanProgress> {
         const progress: HarborPlanProgress = { done: 0, total: steps.length, failures: [] };
@@ -434,11 +434,12 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
         try {
             for (const step of steps) {
                 const result = await run(step);
+                const outcome: HarborStepOutcome = result === null ? 'skipped' : result.ok ? 'ok' : 'failed';
                 if (result !== null && !result.ok) {
                     progress.failures.push({ label: step.label, error: result.error ?? `${step.kind} failed` });
                 }
                 progress.done++;
-                on_step({ done: progress.done, total: progress.total, failures: [...progress.failures] });
+                on_step({ done: progress.done, total: progress.total, failures: [...progress.failures] }, outcome, step);
             }
         } finally {
             bulk_running = false;

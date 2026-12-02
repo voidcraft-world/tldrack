@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { legend_rows } from '../../src/engine/terminal/harbor-legend.ts';
+import { BAND_MEANING, legend_rows } from '../../src/engine/terminal/harbor-legend.ts';
 import type { HarborCounts, IslandView, RemoteBranchView } from '../../src/engine/terminal/harbor-types.ts';
 
 function counts(over: Partial<HarborCounts> = {}): HarborCounts {
@@ -42,4 +42,19 @@ test('legend_rows: the remote tier splits into the landed shoal and the unlanded
 test('legend_rows: MAIN is always the first row — the reading frame, not a state', () => {
     const rows = legend_rows({ counts: counts(), islands: [], remote_branches: [] });
     assert.deepEqual(rows.map((row) => row.id), ['main']);
+});
+
+test('each band row carries the one band sentence the REPO bar prints too, behind its mark', () => {
+    const rows = legend_rows({
+        counts: counts({ needs_you: 1, in_use: 1, absorbed: 1, clean: 1 }),
+        islands: [],
+        remote_branches: [],
+    });
+    for (const band of ['needs_you', 'in_use', 'absorbed', 'clean'] as const) {
+        const meaning = BAND_MEANING[band];
+        const row = rows.find((entry) => entry.id === band);
+        assert.ok(row, band);
+        const unmarked = `${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`;
+        assert.ok(row.meaning.includes(`: ${unmarked}`), `${band}: ${row.meaning}`);
+    }
 });
