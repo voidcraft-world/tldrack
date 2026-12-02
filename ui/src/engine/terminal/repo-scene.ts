@@ -16,6 +16,13 @@
  * HUE MEANS STATE. The hull takes its band's tone (`repo_island_tone`); a lamp takes
  * its session's state hue; the plot labels and the hover outline are the chrome mint.
  *
+ * THE STATES MAP. A `RepoLayout` carries no session state, so `update(layout, states)`
+ * takes it beside the layout: a `Map` from an island's KEY (`RepoIslandSlot.key`, the
+ * payload's `RepoIsland.key`) to the `TerminalDisplayState` of the session on that
+ * island. It colours an IN USE hull and every lamp; an island missing from it reads
+ * 'unknown', the grey. The host that mounts the REPO view builds it from the rack's
+ * live sessions and passes it on every update; nothing here reads the rack.
+ *
  * MOTION. Only the water runs, in held frames, and not at all under reduced motion
  * (`should_animate`). The islands stand still: in this view their place is the news.
  */
@@ -156,8 +163,8 @@ export class RepoScene {
         this.group.add(this.outline);
     }
 
-    /** Apply a layout. `states` is the state of the session on each island, by island
-     *  key: it colours an IN USE hull and every lamp; an island not in it reads unknown. */
+    /** Apply a layout, with the session state on each island by island key (the header's
+     *  THE STATES MAP owns what the key is and who passes it). */
     update(layout: RepoLayout, states: ReadonlyMap<string, TerminalDisplayState> = EMPTY_STATES): void {
         const seen = new Set<string>();
         for (const slot of layout.islands) {
