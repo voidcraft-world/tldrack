@@ -148,13 +148,16 @@ class FakeGit:
 
 class FakeGh:
     """GitHub as `lead merge` reads it (lead/merge.py): one PR, the repository's allowed methods and its merged
-    history, with no network. `calls` is every argv; `refuse_merge` makes `gh pr merge` fail with that text."""
+    history, with no network. `calls` is every argv; `refuse_merge` makes `gh pr merge` fail with that text.
+    `history_checks`: each merged PR of `history` carried a check; `list_error` makes `gh pr list` fail."""
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
         self.pr: dict = {}
         self.allowed = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True}
         self.history: list[str] = []
+        self.history_checks = True
+        self.list_error: str | None = None
         self.refuse_merge: str | None = None
 
     def open_pr(self, branch: str, head: str = H1, *, base: str = "main", number: int = 7, checks=None) -> dict:
@@ -189,7 +192,10 @@ class FakeGh:
         if verb == ["repo", "view"]:
             return 0, json.dumps(self.allowed)
         if verb == ["pr", "list"]:
-            return 0, json.dumps([{"mergeCommit": {"oid": oid}} for oid in self.history])
+            if self.list_error:
+                return 1, self.list_error
+            rollup = [{"name": "ci-ok", "status": "COMPLETED", "conclusion": "SUCCESS"}] if self.history_checks else []
+            return 0, json.dumps([{"mergeCommit": {"oid": oid}, "statusCheckRollup": rollup} for oid in self.history])
         if verb == ["pr", "merge"]:
             if self.refuse_merge:
                 return 1, self.refuse_merge

@@ -33,17 +33,29 @@ from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
-from tldrack.lead.merge import HABIT_SAMPLE, METHODS, PR_FIELDS, MergeFacts, decide_merge, habit, pr_facts, repo_of
+from tldrack.lead.merge import (
+    HABIT_SAMPLE,
+    METHODS,
+    PR_FIELDS,
+    MergeFacts,
+    decide_merge,
+    gets_checks,
+    habit,
+    pr_facts,
+    repo_of,
+)
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
 from tldrack.lead.runs import (
     AUTO_MERGE,
+    CI_NOT_STARTED,
     FINAL,
     QUESTION_SHOWN,
     SPAWNABLE,
     LeadError,
     LeadRuns,
     branch_for,
+    ci_overlay,
     deps_met,
     merged_overlay,
     next_actions,
@@ -53,6 +65,9 @@ from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
 from tldrack.pane_typist import STALE, UNSUBMITTED, PaneTypist
 
 BODY_MAX = 600 * 1024
+#: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
+#: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
+HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
 #: Every `POST /lead/<verb>`; each is a `verb_<name>` method below. `launch` is the operator's (the rack's
 #: LEAD fork and RESUME), the rest are the CLI's.
 LEAD_VERBS = (
@@ -155,6 +170,8 @@ class LeadService:
         self._roles: dict[str, tuple] = {}
         self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
+        # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
+        self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -226,7 +243,35 @@ class LeadService:
         `merged_overlay`), so each reader (NEXT, spawn, close, the watcher) sees such a merge at once."""
         group = (groups if groups is not None else self._groups(run.get("repo"))).get(run.get("group_id") or "")
         plain = {w["branch"]: w for w in (group or {}).get("workers", []) if isinstance(w, dict)}
-        return merged_overlay(self.runs.steps(run["id"]), plain)
+        merged = merged_overlay(self.runs.steps(run["id"]), plain)
+        return ci_overlay(merged, lambda url: self._repo_checks(url, run["base"], max_age=HISTORY_SECONDS))
+
+    def _repo_checks(self, pr_url: str, base: str, *, max_age: float) -> bool | None:
+        """Do the repository's recent merged PRs into `base` carry checks? None when gh cannot say (lead/merge.py
+        § CHECKS THAT NEVER STARTED)."""
+        where = repo_of(pr_url)
+        return gets_checks(self._merged_history(where[0], base, max_age=max_age)) if where else None
+
+    def _merged_history(self, slug: str, base: str, *, max_age: float) -> list | None:
+        """The repository's last `HABIT_SAMPLE` merged PRs into `base`, each with its merge commit (the method's
+        habit) and its check rollup (§ CHECKS THAT NEVER STARTED): ONE `gh pr list` serves both. None when gh
+        could not say. A read younger than `max_age` is reused; a failed one is retried after
+        `HISTORY_RETRY_SECONDS`, so a gh outage costs the watcher one call a minute, not one a tick."""
+        now = self._clock()
+        cached = self._history.get((slug, base))
+        if cached is not None:
+            at, listed = cached
+            if now - at < (max_age if listed is not None else min(max_age, HISTORY_RETRY_SECONDS)):
+                return listed
+        argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
+        code, out = self.bridge.gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        try:
+            value = json.loads(out) if code == 0 else None
+        except ValueError:
+            value = None
+        listed = value if isinstance(value, list) else None
+        self._history[(slug, base)] = (now, listed)
+        return listed
 
     def _trees(self, repo: str | None = None) -> dict[str, dict]:
         status, payload = self._wt("GET", "/state", repo=repo)
@@ -1074,8 +1119,13 @@ class LeadService:
         facts.pr = pr_facts(out)
         if facts.pr is None:
             facts.gh_error = "an answer gh pr view does not give"
-        else:
-            facts.checks = facts.pr["checks"]
+            return facts
+        facts.checks = facts.pr["checks"]
+        if not (facts.checks["failing"] or facts.checks["pending"] or facts.checks["passing"]):
+            # No check at all: has it none, or have they not started? (merge.py § CHECKS THAT NEVER STARTED)
+            facts.repo_checks = gets_checks(self._merged_history(where[0], facts.base, max_age=0))
+            if facts.repo_checks is None:
+                facts.gh_error = f"gh pr list of {where[0]}'s merged pull requests failed"
         return facts
 
     def _merge_method(self, run: Mapping, slug: str) -> tuple[str | None, str]:
@@ -1086,24 +1136,8 @@ class LeadService:
         allowed = _json_object(out) if code == 0 else None
         if not allowed:
             return None, f"gh could not read how {slug} merges: {out[:200]}"
-        code, out = self.bridge.gh(
-            [
-                "gh",
-                "pr",
-                "list",
-                "--repo",
-                slug,
-                "--state",
-                "merged",
-                "--base",
-                run["base"],
-                "--limit",
-                str(HABIT_SAMPLE),
-                "--json",
-                "mergeCommit",
-            ]
-        )
-        listed = _json_list(out) if code == 0 else []
+        # The read `merge_facts` may just have made serves here too: one `gh pr list` per merge, not two.
+        listed = self._merged_history(slug, run["base"], max_age=HISTORY_RETRY_SECONDS) or []
         oids = [
             item["mergeCommit"]["oid"]
             for item in listed
@@ -1301,7 +1335,8 @@ class LeadService:
                         "profile": s.get("profile"),
                         "branch": s.get("branch"),
                         "pr_url": w.get("pr_url"),
-                        "ci": w.get("ci") if w.get("pr_url") else None,
+                        # The schemas' CI enum has no word for checks that never started: they read as pending.
+                        "ci": ("pending" if w.get("ci") == CI_NOT_STARTED else w.get("ci")) if w.get("pr_url") else None,
                         # As stored. The handler fills it from the title when the run's plan is known (lead/plan_link.py).
                         "plan_step": s.get("plan_step"),
                     }
@@ -1582,14 +1617,6 @@ def _json_object(text: str) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _json_list(text: str) -> list:
-    try:
-        value = json.loads(text)
-    except ValueError:
-        return []
-    return value if isinstance(value, list) else []
 
 
 def _deny(reason: str) -> dict:

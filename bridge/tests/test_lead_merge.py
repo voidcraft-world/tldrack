@@ -15,8 +15,8 @@ from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appe
 from tldrack import main as main_module
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
-from tldrack.lead.merge import MergeFacts, checks_of, decide_merge, habit
-from tldrack.lead.runs import next_actions
+from tldrack.lead.merge import MergeFacts, checks_of, decide_merge, gets_checks, habit
+from tldrack.lead.runs import CI_NOT_STARTED, ci_overlay, next_actions
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
@@ -268,6 +268,144 @@ def test_the_method_is_the_repositorys_habit(green):
     assert body["method"] == "squash" and "--squash" in fake.gh.merges()[0]
 
 
+# ── checks that never started (lead/merge.py § CHECKS THAT NEVER STARTED) ────
+
+NOT_STARTED = "no checks have started on PR 7, and this repository's pull requests get them: wait, or have its worker push again"
+
+
+def test_merge_refuses_zero_checks_where_the_repositorys_pull_requests_get_them(green):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(branch, checks=[])
+    fake.gh.history = ["e" * 40, "f" * 40]
+    body = refusal(service, lead)
+    assert body == {"ok": False, "code": "checks_missing", "error": NOT_STARTED} and fake.gh.merges() == []
+    (listed,) = [argv for argv in fake.gh.calls if argv[1:3] == ["pr", "list"]]
+    assert listed[listed.index("--base") + 1] == "main" and listed[-1] == "mergeCommit,statusCheckRollup"
+
+
+@pytest.mark.parametrize("history", [[], ["e" * 40]], ids=["no merged PR yet", "merged PRs without checks"])
+def test_zero_checks_still_merges_in_a_repository_without_checks(green, history):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(branch, checks=[])
+    fake.gh.history, fake.gh.history_checks = history, False
+    assert ok(service.handle("merge", {"step": "S1"}, lead))["pr"] == 7
+    lists = [argv for argv in fake.gh.calls if argv[1:3] == ["pr", "list"]]
+    assert len(lists) == 1, "the habit reuses the read the check made: one `gh pr list` per merge"
+
+
+def test_zero_checks_refuses_when_gh_cannot_say(green):
+    service, fake, lead, _run_id, _worker, branch = green
+    flip(service, lead, "auto")
+    fake.gh.open_pr(branch, checks=[])
+    fake.gh.list_error = "HTTP 503: Service Unavailable"
+    body = refusal(service, lead)
+    assert body["code"] == "gh_error" and "main's pull requests get checks" in body["error"] and fake.gh.merges() == []
+
+
+@pytest.fixture
+def unstarted(green):
+    """S1's PR has no check yet in a repository whose merged PRs all had them."""
+    service, fake, lead, run_id, worker, branch = green
+    fake.gh.history = ["e" * 40]
+    fake.worktree.worker(branch).update(ci="none")
+    return service, fake, lead, run_id, worker, branch
+
+
+@pytest.mark.parametrize("merge", ["auto", "manual"])
+def test_status_and_next_name_checks_that_never_started(unstarted, merge):
+    service, fake, lead, _run_id, _worker, _branch = unstarted
+    flip(service, lead, merge)
+    status = ok(service.handle("status", {}, lead))
+    assert "PR 7 CI not started" in status["text"] and "CI none" not in status["text"]
+    assert "  S1: no checks have started on PR 7 (GitHub Actions down?)" in status["text"]
+    assert not any(a["verb"] in ("merge", "close", "wait") for a in status["next"])
+    assert [s["ci"] for s in service.state_view()["runs"][0]["steps"] if s["step_id"] == "S1"] == ["pending"], (
+        "the schemas' CI enum has no word for it: the page reads pending"
+    )
+
+
+def test_status_still_says_ci_none_where_the_repository_has_no_checks(unstarted):
+    service, fake, lead, _run_id, _worker, _branch = unstarted
+    fake.gh.history_checks = False
+    flip(service, lead, "auto")
+    status = ok(service.handle("status", {}, lead))
+    assert "PR 7 CI none" in status["text"] and {"verb": "merge", "step": "S1", "why": "PR open, CI none"} in status["next"]
+
+
+def test_a_failed_history_read_is_not_none_and_is_retried_a_minute_later(unstarted):
+    service, fake, lead, _run_id, _worker, _branch = unstarted
+    fake.gh.list_error = "HTTP 503"
+    assert "PR 7 CI not started" in ok(service.handle("status", {}, lead))["text"], "unknown is never `none`"
+    reads = len(fake.gh.calls)
+    service.tick()
+    assert len(fake.gh.calls) == reads, "a failed read is not repeated every tick"
+
+
+def ci_events(service, run_id):
+    return [e["detail"]["ci"] for e in service.runs.history(run_id, 200) if e["kind"] == "ci"]
+
+
+def test_no_ci_passing_wake_on_zero_checks(unstarted):
+    service, fake, _lead, run_id, _worker, branch = unstarted
+    before = ci_events(service, run_id)
+    fake.worktree.worker(branch).update(ci="none")
+    service.tick()
+    assert ci_events(service, run_id) == before
+
+
+def test_no_ci_passing_wake_from_a_previous_heads_result(green):
+    service, fake, lead, run_id, _worker, branch = green
+    assert ci_events(service, run_id) == ["passing"], "H1's checks passed"
+    worker = fake.worktree.worker(branch)
+    # The worker reports H2 ready; the plugin has not pushed it yet, and its reading is still H1's.
+    worker.update(head=H2)
+    service.tick()
+    assert "PR 7 CI pending" in ok(service.handle("status", {}, lead))["text"]
+    # Pushed: the PR is at H2, the plugin's reading still H1's (its next read is up to a minute away).
+    worker.update(pr_head=H2)
+    service.tick()
+    assert ci_events(service, run_id) == ["passing"] and "PR 7 CI pending" in ok(service.handle("status", {}, lead))["text"]
+    worker.update(ci="pending", ci_head=H2)  # five checks on H2 still running
+    service.tick()
+    assert ci_events(service, run_id) == ["passing"]
+    worker.update(ci="passing")
+    service.tick()
+    assert ci_events(service, run_id) == ["passing", "passing"], "H2's own result wakes"
+
+
+def test_ci_overlay_reads_the_current_head_only():
+    url = "https://github.com/o/r/pull/7"
+    base = {"pr_url": url, "pr_state": "open", "stage": "ready", "head": H1, "pr_head": H1, "ci_head": H1}
+
+    def word(repo_checks=True, **worker):
+        return ci_overlay({"b": {**base, **worker}}, lambda _url: repo_checks)["b"]["ci"]
+
+    assert word(ci="passing") == "passing"
+    assert word(ci="passing", ci_head=H2) == "pending", "a reading of another head"
+    assert word(ci="failing", head=H2) == "pending", "a claim the PR does not carry yet"
+    assert word(ci="none") == CI_NOT_STARTED and word(None, ci="none") == CI_NOT_STARTED
+    assert word(False, ci="none") == "none"
+    assert word(ci="passing", pr_state="merged") == "passing" and word(ci=None) is None
+
+
+def test_next_holds_a_closed_step_whose_checks_never_started():
+    run = {"parallel_max": 3, "spawn_cap": 9, "spawns": 1}
+    steps = [{"step_id": "S14", "state": "closed", "branch": "b", "after": [], "kind": "change"}]
+    workers = {"b": {"pr_url": "https://github.com/o/r/pull/125", "pr_state": "open", "ci": CI_NOT_STARTED}}
+    for merge in ("auto", "manual"):
+        (hold, end) = next_actions(run, steps, live={}, workers=workers, parked=set(), questions=[], merge=merge)
+        assert hold["line"] == "S14: no checks have started on PR 125 (GitHub Actions down?)" and end["verb"] == "end"
+
+
+def test_gets_checks_reads_the_merged_history():
+    passed = {"statusCheckRollup": [{"name": "ci-ok"}]}
+    assert gets_checks([{"statusCheckRollup": []}, passed]) is True
+    assert gets_checks([{"statusCheckRollup": []}]) is False and gets_checks([]) is False
+    assert gets_checks(None) is None and gets_checks({"x": 1}) is None
+
+
 # ── the table and its pieces, pure ───────────────────────────────────────────
 
 GOOD = MergeFacts(
@@ -289,7 +427,9 @@ GOOD = MergeFacts(
         "head_sha": H1,
         "checks": {"failing": [], "pending": [], "passing": 1},
     },
+    checks={"failing": [], "pending": [], "passing": 1},
 )
+NO_CHECKS = {"failing": [], "pending": [], "passing": 0}
 
 
 def pr(**fields):
@@ -314,7 +454,10 @@ def pr(**fields):
         (replace(GOOD, claim_head=None), "no_claim"),
         (replace(GOOD, worker_state="busy"), "worker_busy"),
         (replace(GOOD, worker_state=None), None),
-        (replace(GOOD, checks={"failing": [], "pending": [], "passing": 0}), None),
+        (replace(GOOD, checks=NO_CHECKS, repo_checks=False), None),
+        (replace(GOOD, checks=NO_CHECKS, repo_checks=True), "checks_missing"),
+        (replace(GOOD, checks=NO_CHECKS), "gh_error"),
+        (replace(GOOD, checks=NO_CHECKS, repo_checks=True, worker_state="busy"), "checks_missing"),
     ],
 )
 def test_decide_merge_refuses_on_the_first_missing_fact(facts, code):

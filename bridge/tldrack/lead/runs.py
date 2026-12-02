@@ -88,6 +88,10 @@ REOPENABLE = ("working", "ready", "published", "reported", "closed")
 FINAL = ("closed", "abandoned")
 #: The two merge settings (§ THE MERGE SETTING). Their words for people: brief.py `MERGE_STATES`.
 AUTO_MERGE, MANUAL_MERGE = "auto", "manual"
+#: A worker's CI word for a PR with no check in a repository whose PRs get them: lead/merge.py § CHECKS THAT
+#: NEVER STARTED. The bridge's own word, never sent where the schemas' CI enum is read (service.py `state_view`).
+CI_NOT_STARTED = "not started"
+_SHA = re.compile(r"[0-9a-f]{40}")
 MERGE_MODES = (AUTO_MERGE, MANUAL_MERGE)
 DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
@@ -667,6 +671,32 @@ def merged_overlay(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Map
     return out
 
 
+def ci_overlay(workers: Mapping[str, Mapping], repo_checks: Callable[[str], bool | None]) -> dict[str, dict]:
+    """`workers` with each open PR's `ci` made the word for its CURRENT head (lead/merge.py § CHECKS THAT NEVER
+    STARTED): a reading of an older head, or a claim the PR does not carry yet, reads `pending`; a `none` reads
+    `CI_NOT_STARTED` unless `repo_checks(pr_url)` says the repository's PRs never get checks (False). Pure
+    apart from `repo_checks`, asked only for a `none`."""
+    out = {branch: dict(worker) for branch, worker in workers.items()}
+    for worker in out.values():
+        ci, url = worker.get("ci"), worker.get("pr_url")
+        if ci is None or not isinstance(url, str) or worker.get("pr_state") not in (None, "open"):
+            continue
+        pr_head, ci_head = str(worker.get("pr_head") or ""), str(worker.get("ci_head") or "")
+        claim = str(worker.get("head") or "") if worker.get("stage") == "ready" else ""
+        if _SHA.fullmatch(pr_head) and any(_SHA.fullmatch(h) and h != pr_head for h in (ci_head, claim)):
+            worker["ci"] = "pending"
+        elif ci == "none" and repo_checks(url) is not False:
+            worker["ci"] = CI_NOT_STARTED
+    return out
+
+
+def not_started_hold(step_id: str, worker: Mapping[str, Any]) -> dict:
+    """NEXT's line for a PR whose checks never started: no verb of the lead's, and never `merge` or `close`."""
+    number = pr_number(worker.get("pr_url")) or "?"
+    line = f"{step_id}: no checks have started on PR {number} (GitHub Actions down?)"
+    return {"verb": "hold", "step": step_id, "pr": number, "why": f"CI {CI_NOT_STARTED}", "line": line}
+
+
 def pr_number(url: object) -> str | None:
     """`…/pull/112` → `112`, as `lead status` names a PR."""
     tail = url.rstrip("/").rsplit("/", 1)[-1] if isinstance(url, str) else ""
@@ -734,6 +764,8 @@ def next_actions(
             elif ci == "failing":
                 verb = "tell" if row is not None else "spawn --follow-up"
                 actions.append({"verb": verb, "step": sid, "why": "CI is failing on its PR"})
+            elif ci == CI_NOT_STARTED:
+                actions.append(not_started_hold(sid, worker))
             elif ci in ("passing", "none") and free:
                 verb = "merge" if merge == AUTO_MERGE and merge_waits(worker) else "close"
                 actions.append({"verb": verb, "step": sid, "why": f"PR open, CI {ci}"})
@@ -754,6 +786,8 @@ def next_actions(
                 actions.append({"verb": "tell", "step": sid, "why": why})
     for s in steps:
         worker = workers.get(s.get("branch") or "") or {}
+        if s["kind"] == "change" and s["state"] == "closed" and worker.get("ci") == CI_NOT_STARTED:
+            actions.append(not_started_hold(s["step_id"], worker))  # closed before it merged (`ci_overlay`: open)
         if s["kind"] != "change" or s["state"] not in ("published", "closed") or not merge_waits(worker):
             continue
         if merge == AUTO_MERGE:
