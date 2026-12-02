@@ -65,6 +65,11 @@ export interface RepoVerbItem {
     /** This verb's work is in flight (FETCHING…, a walk). */
     running: boolean;
     count: number;
+    /**
+     * The house control's left edge (`styles/fui-panel.css` `.fui-control`): a live verb wears the
+     * hue of the band it acts on, an armed one the armed amber, a dead one none (the hairline).
+     */
+    edge: string | null;
 }
 
 const VERB_NAME: Readonly<Record<RepoVerbId, string>> = {
@@ -99,8 +104,29 @@ const PRESSES: Readonly<Record<1 | 2, string>> = {
 /** A live button's title: what a press does, then how many it takes. */
 const press_title = (id: RepoVerbId): string => `${VERB_MEANING[id].meaning} ${PRESSES[VERB_MEANING[id].presses]}`;
 
-/** What ARCHIVED counts, for its fold's `title`, its first line and the KEY. */
-export const ARCHIVED_MEANING = 'Tips of branches a forced delete removed, kept so RESTORE can bring one back. Nothing removes them.';
+/**
+ * What ARCHIVED counts, in one sentence: the fold's `title` and the KEY's row. True to the plugin
+ * (`plugins/worktree/worktree/archive.py`): every forced `-D` pins the tip first, RESTORE drops the
+ * pin it used, and this view offers no other way to remove one.
+ */
+export const ARCHIVED_MEANING = 'Saved tips of force-deleted branches, so each delete can be undone. RESTORE brings one back.';
+
+/** The fold's opening lines when opened: what a pin is, then why the count is what it is. */
+export const ARCHIVED_DETAIL: readonly string[] = [
+    'Before a forced delete (DELETE ABSORBED, or -D on an island) removes a branch, it saves the '
+        + 'branch\'s last commit under a hidden ref. RESTORE recreates the branch there and drops the pin.',
+    'A pin is only a ref: no worktree, no files, and git keeps its commits. Nothing here deletes one, '
+        + 'so the count is every pin this repository has ever kept, old ones included.',
+];
+
+/** A live verb's edge: the band it empties, or the rack's accent for FETCH. */
+const VERB_EDGE: Readonly<Record<RepoVerbId, string>> = {
+    fetch: 'var(--fui-accent)',
+    cleanup: repo_island_tone('clean'),
+    absorbed: repo_island_tone('absorbed'),
+    prune: 'var(--fui-text-dim)',
+};
+const ARMED_EDGE = 'var(--fui-warn)';
 
 /** The planner always says why a counted verb is off; these stand in only if it ever does not. */
 const NOTHING: Readonly<Record<RepoVerbId, string>> = {
@@ -138,6 +164,7 @@ export function repo_verbs(view: RepoPayload | null, armed: RepoVerbId | null, u
             armed: false,
             running,
             count,
+            edge: null,
         });
         if (!usable) return dead(REPO_NOT_ANSWERING);
         if (view === null || verb === null) return dead(REPO_WAITING);
@@ -146,7 +173,7 @@ export function repo_verbs(view: RepoPayload | null, armed: RepoVerbId | null, u
         if (id !== 'fetch' && count === 0) return dead(verb.why ?? NOTHING[id]);
         if (running) return dead(`${VERB_NAME[id]} is running`);
         if (!is_plan_verb(id)) {
-            return { id, label: `${VERB_NAME[id]}${counted}`, title: press_title(id), press: 'send', armed: false, running, count };
+            return { id, label: `${VERB_NAME[id]}${counted}`, title: press_title(id), press: 'send', armed: false, running, count, edge: VERB_EDGE[id] };
         }
         const is_armed = armed === id;
         return {
@@ -157,6 +184,7 @@ export function repo_verbs(view: RepoPayload | null, armed: RepoVerbId | null, u
             armed: is_armed,
             running,
             count,
+            edge: is_armed ? ARMED_EDGE : VERB_EDGE[id],
         };
     });
 }
@@ -398,8 +426,10 @@ export function repo_result_key(view: RepoPayload | null): string | null {
 
 export interface RepoRestoreItem {
     branch: string;
-    /** `a1b2c3d4 · the tip's subject · 3d`. */
-    detail: string;
+    /** LAST COMMIT, one line: `a1b2c3d4 · the tip's subject`. The cell's `title` is the same text whole. */
+    commit: string;
+    /** AGE of that last commit (not of the pin): `3d`, or empty when unknown. */
+    age: string;
     press: 'send' | 'none';
     title: string;
 }
@@ -409,19 +439,31 @@ export function repo_archived_label(view: RepoPayload | null): string {
     return `ARCHIVED ${view?.counts.archived ?? 0}`;
 }
 
-/** The ARCHIVED fold: each pinned tip a forced delete left, each with a one-press RESTORE. */
+/** The ARCHIVED table's column heads, in order; the fourth cell is RESTORE's and has none. */
+export const ARCHIVED_COLUMNS = [
+    { key: 'branch', label: 'BRANCH', title: 'The branch a forced delete removed' },
+    { key: 'commit', label: 'LAST COMMIT', title: 'Its tip when it was deleted: short sha and subject' },
+    { key: 'age', label: 'AGE', title: 'How old that commit is, not when it was pinned' },
+] as const;
+
+/**
+ * The ARCHIVED table: each pinned tip a forced delete left, newest commit first (an unknown age
+ * last), each with a one-press RESTORE.
+ */
 export function repo_restores(view: RepoPayload | null, usable: boolean): RepoRestoreItem[] {
     if (view === null) return [];
     const walking = repo_walking(view);
     const off = !usable ? REPO_NOT_ANSWERING : walking !== null ? `${VERB_NAME[walking]} is running` : null;
-    return view.archived.map((tip) => ({
-        branch: tip.branch,
-        detail: [tip.sha.slice(0, 8), tip.subject, tip.age_days === null ? null : `${tip.age_days}d`]
-            .filter((part): part is string => part !== null && part !== '')
-            .join(' · '),
-        press: off === null ? 'send' : 'none',
-        title: off ?? `Recreates ${tip.branch} at its archived tip`,
-    }));
+    const age_rank = (age: number | null): number => (age === null ? Number.POSITIVE_INFINITY : age);
+    return [...view.archived]
+        .sort((a, b) => age_rank(a.age_days) - age_rank(b.age_days))
+        .map((tip) => ({
+            branch: tip.branch,
+            commit: [tip.sha.slice(0, 8), tip.subject].filter((part) => part !== '').join(' · '),
+            age: tip.age_days === null ? '' : `${tip.age_days}d`,
+            press: off === null ? 'send' : 'none',
+            title: off ?? `Recreates ${tip.branch} at its archived tip`,
+        }));
 }
 
 export interface RepoChip {

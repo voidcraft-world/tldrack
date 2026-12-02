@@ -1,6 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    ARCHIVED_COLUMNS,
+    ARCHIVED_DETAIL,
     ARCHIVED_MEANING,
     REPO_NOT_ANSWERING,
     VERB_MEANING,
@@ -234,6 +236,18 @@ describe('the readout line', () => {
     });
 });
 
+describe('the button edges', () => {
+    test('a live verb wears the hue of the band it empties, an armed one amber, a dead one none', () => {
+        const items = repo_verbs(payload({ verbs: verbs({ prune: { count: 0, ok: false, why: 'nothing to prune' } }) }), 'cleanup', true);
+        const edge = Object.fromEntries(items.map((item) => [item.id, item.edge]));
+        assert.equal(edge.cleanup, 'var(--fui-warn)', 'armed');
+        assert.equal(edge.prune, null, 'dead');
+        assert.ok(edge.fetch && edge.absorbed);
+        const resting = repo_verbs(payload(), null, true).find((item) => item.id === 'cleanup');
+        assert.ok(resting?.edge && resting.edge !== 'var(--fui-warn)');
+    });
+});
+
 describe('the button sentences', () => {
     test('a live button says what a press does, then how many presses it takes', () => {
         const items = repo_verbs(payload(), null, true);
@@ -271,8 +285,11 @@ describe('the KEY', () => {
 
     test('ARCHIVED\'s summary counts every pin in the repository, and its sentence says what they are', () => {
         assert.equal(repo_archived_label(payload({ counts: { clean: 0, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 57 } })), 'ARCHIVED 57');
+        assert.match(ARCHIVED_MEANING, /force-deleted/);
         assert.match(ARCHIVED_MEANING, /RESTORE/);
-        assert.match(ARCHIVED_MEANING, /Nothing removes them\./);
+        assert.ok(ARCHIVED_DETAIL.some((line) => /only a ref/.test(line)), 'what a pin is: no worktree, no files');
+        assert.ok(ARCHIVED_DETAIL.some((line) => /every pin this repository has ever kept/.test(line)),
+            'why the count is bigger than this press');
     });
 });
 
@@ -380,9 +397,24 @@ describe('the progress line', () => {
 describe('the undo and the repositories', () => {
     const archived = [{ branch: 'old/x', sha: 'a1b2c3d4e5f6', subject: 'the fix', age_days: 3 }];
 
-    test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
+    test('ARCHIVED is a table: BRANCH, LAST COMMIT, AGE, then RESTORE', () => {
+        assert.deepEqual(ARCHIVED_COLUMNS.map((column) => column.label), ['BRANCH', 'LAST COMMIT', 'AGE']);
         const items = repo_restores(payload({ archived }), true);
-        assert.deepEqual(items.map((item) => [item.branch, item.detail, item.press]), [['old/x', 'a1b2c3d4 · the fix · 3d', 'send']]);
+        assert.deepEqual(items.map((item) => [item.branch, item.commit, item.age, item.press]), [['old/x', 'a1b2c3d4 · the fix', '3d', 'send']]);
+    });
+
+    test('newest commit first, an unknown age last', () => {
+        const tips = [
+            { branch: 'old', sha: 'a'.repeat(12), subject: 'old', age_days: 90 },
+            { branch: 'unknown', sha: 'b'.repeat(12), subject: '', age_days: null },
+            { branch: 'new', sha: 'c'.repeat(12), subject: 'new', age_days: 1 },
+        ];
+        const items = repo_restores(payload({ archived: tips }), true);
+        assert.deepEqual(items.map((item) => [item.branch, item.age]), [['new', '1d'], ['old', '90d'], ['unknown', '']]);
+        assert.equal(items[2].commit, 'bbbbbbbb', 'no subject, no dangling separator');
+    });
+
+    test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
         assert.equal(repo_restores(payload({ archived }), false)[0].press, 'none');
         const walking = payload({ archived, verbs: verbs({ absorbed: { running: true, ok: false, why: 'x' } }) });
         assert.deepEqual([repo_restores(walking, true)[0].press, repo_restores(walking, true)[0].title], ['none', 'DELETE ABSORBED is running']);

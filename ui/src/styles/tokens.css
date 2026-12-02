@@ -29,6 +29,12 @@
     --fui-text-dim: #aea9bf;
     --color-text-slate: var(--fui-text);
 
+    /* The house control: a flat dark fill, a hairline, and the dim of an unselected word.
+       Drawn by `.fui-control` and `.fui-switch` (styles/fui-panel.css owns the look). */
+    --fui-control-fill: #091419;
+    --fui-control-line: #2b4446;
+    --fui-control-dim: #4d6466;
+
     /* The mono stack of every head, tag and readout. */
     --fui-mono: "SF Mono", "Monaco", "Cascadia Code", "Roboto Mono", Consolas, monospace;
 }

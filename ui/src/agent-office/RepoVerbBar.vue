@@ -7,7 +7,11 @@
  *
  * Two folds, both closed on every mount: ARCHIVED, and the KEY (the `?` at the end of the readout
  * line), which opens above everything else on the bar. A second press, its ✕ or Escape closes the
- * KEY. Closed, neither adds a line to the bar.
+ * KEY. Closed, neither adds a line to the bar. ARCHIVED opens to two lines on what a pin is, then
+ * a table (BRANCH, LAST COMMIT, AGE, RESTORE) whose head stays while its rows scroll.
+ *
+ * The look is the house control's (`styles/fui-panel.css` `.fui-control` — see the note there):
+ * flat, compact, a 3px left edge in the hue of the state. This file only sizes it.
  *
  * The room: the bar stands at the foot of the office and grows upward, and the office can be
  * shorter than any fixed cap (an embedded office is a few hundred pixels). So the bar measures the
@@ -23,6 +27,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import type { RepoPayload, RepoPlanVerb, RepoRequest } from '../engine/terminal/repo-payload.ts';
 import {
+    ARCHIVED_COLUMNS,
+    ARCHIVED_DETAIL,
     ARCHIVED_MEANING,
     repo_archived_label,
     repo_arm_next,
@@ -185,64 +191,64 @@ function pick(chip: RepoChip): void {
 </script>
 
 <template>
-    <!-- Escape closes the sheet from anywhere in the bar: focus is usually still on the button that opened it. -->
+    <!-- Escape closes the topmost fold from anywhere in the bar: focus is usually still on the button that opened it. -->
     <div ref="root" class="repo-bar" :style="room === null ? undefined : { maxHeight: `${room}px` }" @keydown.esc="on_escape">
-        <section v-if="key_open" id="repo-bar-key" class="fui-panel repo-bar__key" aria-label="Key">
-            <header class="repo-bar__sheet-head">
-                <span class="fui-techtext">KEY</span>
+        <section v-if="key_open" id="repo-bar-key" class="repo-bar__panel repo-bar__key" aria-label="Key">
+            <header class="repo-bar__head">
+                <span class="repo-bar__label">KEY</span>
                 <button class="repo-bar__close" type="button" aria-label="Close the key" @click="key_open = false">✕</button>
             </header>
             <ul class="repo-bar__key-rows">
                 <li v-for="row in key.bands" :key="row.band" class="repo-bar__key-row">
-                    <span class="fui-techtext repo-bar__key-name"><i class="repo-bar__swatch" :style="{ background: row.hue }"></i>{{ row.label }} <span class="repo-bar__figure">{{ row.count }}</span></span>
+                    <span class="repo-bar__label"><i class="repo-bar__swatch" :style="{ background: row.hue }"></i>{{ row.label }} <span class="repo-bar__figure">{{ row.count }}</span></span>
                     <span class="repo-bar__sentence">{{ row.meaning }}</span>
                 </li>
                 <li v-for="row in key.verbs" :key="row.id" class="repo-bar__key-row">
-                    <span class="fui-techtext repo-bar__key-name">{{ row.label }} <span class="repo-bar__dim">{{ row.presses }}</span></span>
+                    <span class="repo-bar__label">{{ row.label }} <span class="repo-bar__dim">{{ row.presses }}</span></span>
                     <span class="repo-bar__sentence">{{ row.meaning }}</span>
                 </li>
                 <li class="repo-bar__key-row">
-                    <span class="fui-techtext repo-bar__key-name">{{ key.archived.label }}</span>
+                    <span class="repo-bar__label">{{ key.archived.label }}</span>
                     <span class="repo-bar__sentence">{{ key.archived.meaning }}</span>
                 </li>
             </ul>
         </section>
 
         <nav v-if="chips.length" class="repo-bar__chips" aria-label="Repository">
-            <button v-for="chip in chips" :key="chip.key" type="button"
-                :class="['fui-tag', 'repo-bar__chip', { 'repo-bar__chip--current': chip.current }]"
-                :aria-pressed="chip.current" :aria-disabled="chip.press === 'none'"
+            <button v-for="chip in chips" :key="chip.key" type="button" class="fui-control repo-bar__chip"
+                :style="chip.current ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
+                :aria-pressed="chip.current" :aria-disabled="chip.press === 'none' && !chip.current"
                 @click="pick(chip)">{{ chip.label }}</button>
         </nav>
 
-        <section v-if="sheet" class="fui-panel repo-bar__sheet" :aria-label="`${sheet.title} plan`">
-            <header class="repo-bar__sheet-head">
-                <span class="fui-techtext">{{ sheet.title }}</span>
-                <span v-if="armed_verb === sheet.verb" class="fui-techtext repo-bar__hint">PRESS AGAIN TO RUN</span>
+        <section v-if="sheet" class="repo-bar__panel repo-bar__sheet" :aria-label="`${sheet.title} plan`">
+            <header class="repo-bar__head">
+                <span class="repo-bar__label">{{ sheet.title }}</span>
+                <span v-if="armed_verb === sheet.verb" class="repo-bar__label repo-bar__hint">PRESS AGAIN TO RUN</span>
                 <button class="repo-bar__close" type="button" aria-label="Close the plan" @click="cancel">✕</button>
             </header>
             <div class="repo-bar__sheet-body">
                 <div v-for="section in sheet.sections" :key="section.key" class="repo-bar__group">
-                    <p class="fui-techtext repo-bar__group-head">{{ section.title }} <span class="fui-count">{{ section.count }}</span></p>
+                    <p class="repo-bar__label repo-bar__group-head">{{ section.title }} <span class="repo-bar__figure">{{ section.count }}</span></p>
                     <ul class="repo-bar__lines">
                         <li v-for="(line, index) in section.lines" :key="index">{{ line }}</li>
                     </ul>
                 </div>
                 <div v-if="sheet.not_touched.length" class="repo-bar__group repo-bar__group--kept">
-                    <p class="fui-techtext repo-bar__group-head">NOT TOUCHED</p>
+                    <p class="repo-bar__label repo-bar__group-head">NOT TOUCHED</p>
                     <ul class="repo-bar__lines">
                         <li v-for="group in sheet.not_touched" :key="group.reason">
-                            <span class="repo-bar__reason">{{ group.reason }}</span> <span class="fui-count">{{ group.count }}</span>
+                            <span class="repo-bar__reason">{{ group.reason }}</span> <span class="repo-bar__figure">{{ group.count }}</span>
                             <span class="repo-bar__sample">{{ group.sample.join(' · ') }}<template v-if="group.more"> +{{ group.more }}</template></span>
                         </li>
                     </ul>
                 </div>
-                <p v-if="sheet.truncated" class="fui-techtext repo-bar__dim">LIST CUT · THE COUNT IS WHOLE</p>
+                <p v-if="sheet.truncated" class="repo-bar__label repo-bar__dim">LIST CUT · THE COUNT IS WHOLE</p>
             </div>
         </section>
 
         <section v-if="progress" class="repo-bar__progress" :aria-label="`${progress.verb} progress`">
-            <p class="fui-techtext repo-bar__progress-line">
+            <p class="repo-bar__label repo-bar__progress-line">
                 <span class="repo-bar__progress-text">{{ progress.verb }} <span class="repo-bar__figure">{{ progress.text }}</span><span v-if="progress.failed" class="repo-bar__failed"> · {{ progress.failed }}</span></span>
                 <button v-if="!progress.running" class="repo-bar__close repo-bar__close--line" type="button"
                     aria-label="Dismiss the result" title="Dismiss" @click="dismiss">✕</button>
@@ -256,176 +262,194 @@ function pick(chip: RepoChip): void {
             </ul>
         </section>
 
-        <details v-if="restores.length" class="fui-panel repo-bar__archived">
-            <summary class="fui-techtext" :title="ARCHIVED_MEANING">{{ archived_label }}</summary>
-            <p class="repo-bar__sentence repo-bar__archived-note">{{ ARCHIVED_MEANING }}</p>
-            <ul class="repo-bar__lines">
-                <li v-for="item in restores" :key="item.branch" class="repo-bar__tip">
-                    <span class="repo-bar__tip-name">{{ item.branch }}</span>
-                    <span class="repo-bar__dim">{{ item.detail }}</span>
-                    <button class="fui-btn repo-bar__restore" type="button" :title="item.title"
-                        :aria-disabled="item.press === 'none'" @click="restore(item)">RESTORE</button>
-                </li>
-            </ul>
+        <details v-if="restores.length" class="repo-bar__panel repo-bar__archived">
+            <summary class="repo-bar__label" :title="ARCHIVED_MEANING">{{ archived_label }}</summary>
+            <p v-for="(line, index) in ARCHIVED_DETAIL" :key="index" class="repo-bar__sentence repo-bar__archived-note">{{ line }}</p>
+            <div class="repo-bar__table-wrap">
+                <table class="repo-bar__table">
+                    <colgroup>
+                        <col class="repo-bar__col-branch" />
+                        <col />
+                        <col class="repo-bar__col-age" />
+                        <col class="repo-bar__col-restore" />
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th v-for="column in ARCHIVED_COLUMNS" :key="column.key" scope="col"
+                                :class="`repo-bar__th--${column.key}`" :title="column.title">{{ column.label }}</th>
+                            <th scope="col"><span class="repo-bar__sr">Restore</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="item in restores" :key="item.branch">
+                            <td class="repo-bar__cell" :title="item.branch">{{ item.branch }}</td>
+                            <td class="repo-bar__cell repo-bar__dim" :title="item.commit">{{ item.commit }}</td>
+                            <td class="repo-bar__cell repo-bar__age">{{ item.age }}</td>
+                            <td class="repo-bar__restore-cell">
+                                <button class="fui-control repo-bar__restore" type="button" :title="item.title"
+                                    :aria-disabled="item.press === 'none'" @click="restore(item)">RESTORE</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </details>
 
         <p v-if="notice" class="repo-bar__notice" role="status">{{ notice }}</p>
-        <p v-if="readout.length" class="fui-techtext repo-bar__readout">
+        <p v-if="readout.length" class="repo-bar__label repo-bar__readout">
             <template v-for="(part, index) in readout" :key="part.band"><template v-if="index"> · </template><span class="repo-bar__band" :title="part.title">{{ part.text }}</span></template>
-            <button type="button" class="repo-bar__key-toggle" title="KEY" aria-label="Key"
-                aria-controls="repo-bar-key" :aria-expanded="key_open" @click="key_open = !key_open">?</button>
+            <button type="button" class="fui-control repo-bar__key-toggle" title="KEY" aria-label="Key"
+                aria-controls="repo-bar-key" :aria-expanded="key_open"
+                :style="key_open ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
+                @click="key_open = !key_open">?</button>
         </p>
 
         <div class="repo-bar__verbs">
-            <button v-for="item in items" :key="item.id" type="button"
-                :class="['fui-btn', 'repo-bar__verb', {
-                    'repo-bar__verb--dim': item.press === 'none',
-                    'repo-bar__verb--armed': item.armed,
-                }]"
+            <button v-for="item in items" :key="item.id" type="button" class="fui-control repo-bar__verb"
+                :style="item.edge === null ? undefined : { '--fui-edge': item.edge }"
                 :title="item.title" :aria-disabled="item.press === 'none'"
                 :aria-busy="item.running || (waiting && hold?.verb === item.id)"
-                @click="press(item)">{{ item.label }}</button>
+                @click="press(item)"><span :class="{ 'repo-bar__armed': item.armed }">{{ item.label }}</span></button>
         </div>
     </div>
 </template>
 
 <style scoped>
+/* As wide as text needs and the office allows; it grows upward from the office's foot. */
 .repo-bar {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    width: min(760px, calc(100% - 24px));
-    pointer-events: auto;
+    gap: 6px;
+    width: min(960px, calc(100% - 24px));
     min-height: 0;
-    color: var(--color-text-primary, #e4edf2);
+    pointer-events: auto;
+    color: var(--fui-text);
 }
-/* Only the folds give way when the room is short (the header's last paragraph). */
+/* Only the folds give way when the room is short (the script's header, § The room). */
 .repo-bar > * { flex-shrink: 0; }
 .repo-bar > .repo-bar__key, .repo-bar > .repo-bar__sheet { flex-shrink: 1; min-height: 0; }
-.repo-bar__chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
-.repo-bar__chip { background: transparent; color: inherit; cursor: pointer; border-color: color-mix(in srgb, currentColor 35%, transparent); }
-.repo-bar__chip--current { border-color: var(--fui-accent); color: var(--fui-accent); cursor: default; }
 
-/* The sheet is read before the second press, so it scrolls rather than growing past the office. */
-.repo-bar__sheet { display: flex; flex-direction: column; max-height: min(50vh, 420px); padding: 10px 12px; }
-.repo-bar__sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.repo-bar__hint { font-size: 0.72rem; color: var(--fui-warn); }
-.repo-bar__close { margin-left: auto; min-width: 32px; min-height: 32px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
-.repo-bar__sheet-body { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-.repo-bar__group-head { margin: 0 0 4px; font-size: 0.72rem; }
+/* A panel is the house control's surface at rest: the fill and the hairline, no glass, no corners. */
+.repo-bar__panel {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px;
+    border: 1px solid var(--fui-control-line);
+    border-radius: 2px;
+    background: var(--fui-control-fill);
+}
+/* Every label on the bar: the house control's type. */
+.repo-bar__label {
+    margin: 0;
+    font: 600 12px var(--fui-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.repo-bar__figure { font-variant-numeric: tabular-nums; }
+.repo-bar__dim, .repo-bar__sample { color: var(--fui-text-dim); }
+.repo-bar__head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.repo-bar__hint { color: var(--fui-warn); }
+.repo-bar__close {
+    margin-left: auto;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fui-text-dim);
+    font: 12px var(--fui-mono);
+    cursor: pointer;
+}
+.repo-bar__close:hover { color: var(--fui-text); }
+.repo-bar__close:focus-visible { outline: 1px solid var(--fui-accent); outline-offset: 1px; }
+/* Sentences are body text at the body floor; labels stay uppercase mono. */
+.repo-bar__sentence {
+    margin: 0;
+    font: 0.8rem/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    color: var(--fui-text-dim);
+}
+
+.repo-bar__chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+
+.repo-bar__sheet { padding: 8px 10px; }
+.repo-bar__sheet-body { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.repo-bar__group-head { margin-bottom: 2px; }
 .repo-bar__group--kept { opacity: 0.8; }
 .repo-bar__lines {
     margin: 0;
     padding: 0;
     list-style: none;
-    font-family: var(--fui-mono);
-    font-size: 0.8rem;
-    line-height: 1.5;
+    font: 0.78rem/1.5 var(--fui-mono);
     overflow-wrap: anywhere;
 }
 .repo-bar__reason { font-weight: 600; }
-.repo-bar__sample, .repo-bar__dim { color: var(--fui-text-dim); }
 .repo-bar__sample { display: block; }
 
+.repo-bar__key-rows { min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; align-items: baseline; }
+.repo-bar__key-row { display: contents; }
+.repo-bar__key-row .repo-bar__label { white-space: nowrap; }
+.repo-bar__swatch { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: baseline; }
+
 .repo-bar__progress { display: flex; flex-direction: column; gap: 4px; }
-.repo-bar__progress-line { margin: 0; font-size: 0.8rem; display: flex; align-items: baseline; gap: 0.6em; }
+.repo-bar__progress-line { display: flex; align-items: baseline; gap: 0.6em; }
 .repo-bar__progress-text { flex: 1; min-width: 0; }
-/* Failures in the armed amber (`.repo-bar__verb--armed` below). */
+/* Failures in the armed amber (`.repo-bar__armed` below). */
 .repo-bar__failed { color: var(--fui-warn); }
 /* The result's ✕ keeps the line's own height; its hit area grows past it instead. */
-.repo-bar__close--line { position: relative; margin-left: auto; min-width: 0; min-height: 0; padding: 0 4px; line-height: 1; }
+.repo-bar__close--line { position: relative; min-width: 0; min-height: 0; padding: 0 4px; line-height: 1; }
 .repo-bar__close--line::after { content: ''; position: absolute; inset: -10px; }
-.repo-bar__figure { font-variant-numeric: tabular-nums; }
 .repo-bar__failures { color: var(--fui-text-dim); max-height: 8rem; overflow-y: auto; }
 
-.repo-bar__archived { padding: 6px 12px; }
-.repo-bar__archived summary { cursor: pointer; font-size: 0.78rem; }
-.repo-bar__archived-note { margin: 6px 0 0; }
-.repo-bar__archived .repo-bar__lines { max-height: 10rem; overflow-y: auto; margin-top: 6px; }
-.repo-bar__tip { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
-.repo-bar__tip-name { font-weight: 600; }
-.repo-bar__restore {
-    flex-shrink: 0;
-    white-space: nowrap;
-    margin-left: auto;
-    min-height: 32px;
-    padding: 2px 10px;
-    border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-    border-radius: 4px;
-    background: transparent;
-    color: inherit;
-    font: 600 0.75rem var(--fui-mono);
-    letter-spacing: 0.08em;
-    cursor: pointer;
+/* ── ARCHIVED: a sentence pair, then a table whose head stays while its rows scroll ── */
+.repo-bar__archived summary { cursor: pointer; }
+.repo-bar__archived-note { margin-top: 4px; }
+.repo-bar__table-wrap { max-height: 12rem; overflow-y: auto; margin-top: 6px; }
+.repo-bar__table { width: 100%; table-layout: fixed; border-collapse: collapse; font: 0.78rem/1.4 var(--fui-mono); }
+.repo-bar__col-branch { width: 32%; }
+.repo-bar__col-age { width: 6ch; }
+/* RESTORE's cell fits the word and never less: it never wraps (`.repo-bar__restore`). */
+.repo-bar__col-restore { width: 96px; }
+.repo-bar__table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 2px 8px 4px 0;
+    background: var(--fui-control-fill);
+    border-bottom: 1px solid var(--fui-control-line);
+    color: var(--fui-control-dim);
+    font: 600 11px var(--fui-mono);
+    letter-spacing: 0.06em;
+    text-align: left;
 }
+.repo-bar__th--age { text-align: right; }
+.repo-bar__table td { padding: 3px 8px 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--fui-control-line) 45%, transparent); }
+.repo-bar__cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-bar__age { text-align: right; font-variant-numeric: tabular-nums; color: var(--fui-text-dim); }
+.repo-bar__restore-cell { padding-right: 0; text-align: right; }
+.repo-bar__restore { min-width: 88px; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+.repo-bar__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .repo-bar__notice { margin: 0; text-align: center; font-size: 0.8rem; color: var(--fui-text-dim); }
-.repo-bar__readout { margin: 0; text-align: center; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.repo-bar__readout { text-align: center; font-variant-numeric: tabular-nums; }
 .repo-bar__band { cursor: help; white-space: nowrap; }
-/* A glyph, not a line: it sits in the readout's own line height, so the closed bar is no taller. */
+/* A glyph in the readout's own line height, so the closed bar is no taller. */
 .repo-bar__key-toggle {
-    box-sizing: border-box;
-    width: 1.15em;
-    height: 1.15em;
-    margin-left: 0.6em;
-    padding: 0;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    border-radius: 50%;
-    background: transparent;
-    color: inherit;
-    font: 600 0.82em/1 var(--fui-mono);
-    cursor: pointer;
-    vertical-align: text-bottom;
+    margin: -3px 0 -3px 8px;
+    padding: 0 5px;
+    font-size: 11px;
+    line-height: 14px;
+    vertical-align: middle;
 }
-.repo-bar__key-toggle[aria-expanded='true'] { color: var(--fui-accent); border-color: var(--fui-accent); }
 @media (pointer: coarse) {
     /* A thumb's target without a taller line: the hit area grows, the glyph does not. */
     .repo-bar__key-toggle { position: relative; }
     .repo-bar__key-toggle::after { content: ''; position: absolute; inset: -12px; }
 }
 
-/* Sentences are body text at the body floor; labels stay uppercase mono. */
-.repo-bar__sentence {
-    font: 0.8rem/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    letter-spacing: normal;
-    text-transform: none;
-    color: var(--fui-text-dim);
-}
-/* Above the bar, never past the office: it scrolls like the plan sheet rather than growing. */
-.repo-bar__key { display: flex; flex-direction: column; max-height: min(50vh, 420px); padding: 8px 12px; }
-.repo-bar__key .repo-bar__sheet-head { margin-bottom: 2px; }
-.repo-bar__key-rows { min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; align-items: baseline; }
-.repo-bar__key-row { display: contents; }
-.repo-bar__key-name { font-size: 0.72rem; white-space: nowrap; }
-.repo-bar__swatch { display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.45em; border-radius: 2px; vertical-align: baseline; }
-
-/* Fewer and bigger: four buttons a thumb can find, the count inside each label. */
-.repo-bar__verbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.repo-bar__verb {
-    min-height: 56px;
-    padding: 8px 12px;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    border-radius: 6px;
-    background: rgba(11, 15, 14, 0.82);
-    color: inherit;
-    font: 600 1rem var(--fui-mono);
-    letter-spacing: 0.06em;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-}
-.repo-bar__verb:hover:not(.repo-bar__verb--dim) { background: color-mix(in srgb, var(--fui-accent) 14%, rgba(11, 15, 14, 0.82)); }
-.repo-bar__verb:focus-visible, .repo-bar__restore:focus-visible, .repo-bar__chip:focus-visible,
-.repo-bar__key-toggle:focus-visible, .repo-bar__close:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 2px; }
-/* Dim, not `disabled`: a disabled button swallows the hover that shows its `why`. */
-.repo-bar__verb--dim, .repo-bar__restore[aria-disabled='true'], .repo-bar__chip[aria-disabled='true']:not(.repo-bar__chip--current) {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
+/* Four compact buttons, the count inside each label. */
+.repo-bar__verbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; }
+/* A long label (`DELETE ABSORBED 2`) takes a second line inside the 40px rather than overrunning a narrow cell. */
+.repo-bar__verb { min-height: 40px; padding-block: 3px; min-width: 0; font-size: 0.85rem; line-height: 1.15; white-space: normal; text-align: center; font-variant-numeric: tabular-nums; }
 /* Armed: the rack row's amber (`.row__btn--armed`), owned by agent-rack/AgentRackComponent.vue — see the note there. */
-.repo-bar__verb--armed,
-.repo-bar__verb--armed:hover:not(.repo-bar__verb--dim) {
-    color: var(--fui-warn);
-    border-color: color-mix(in srgb, var(--fui-warn) 55%, transparent);
-    background: color-mix(in srgb, var(--fui-warn) 14%, rgba(11, 15, 14, 0.82));
-}
+.repo-bar__armed { color: var(--fui-warn); }
 </style>

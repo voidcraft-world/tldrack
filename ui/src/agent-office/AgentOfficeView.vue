@@ -21,7 +21,7 @@ import { useRackPrefs } from '../composables/useRackPrefs.ts';
 import { RepoScene } from '../engine/terminal/repo-scene.ts';
 import { build_repo_layout, type RepoLayout } from '../engine/terminal/repo-scene-logic.ts';
 import { repo_value } from './repo-verbs.ts';
-import { RACK_DEAD, repo_button, repo_notice, repo_states, repo_tip, type OfficeMode } from './repo-mode.ts';
+import { MODE_HUE, RACK_DEAD, mode_switch, repo_notice, repo_states, repo_tip, type OfficeMode } from './repo-mode.ts';
 import RepoVerbBar from './RepoVerbBar.vue';
 
 /** The camera's default pitch above the floor, looking down over the office. */
@@ -103,7 +103,7 @@ let repo: RepoScene | null = null;
 const repo_view = computed(() => rack.value?.repo?.view ?? null);
 const repo_layout = computed<RepoLayout | null>(() => (repo_view.value ? build_repo_layout(repo_view.value) : null));
 const island_states = computed(() => repo_states(rack.value, repo_view.value));
-const switch_button = computed(() => repo_button(rack.value, mode.value, usable.value));
+const switch_button = computed(() => mode_switch(rack.value, mode.value, usable.value));
 const notice = computed(() => (mode.value === 'repo' ? repo_notice(repo_view.value) : null));
 const hovered_key = ref<string | null>(null);
 const hovered_tip = computed(() => {
@@ -558,11 +558,18 @@ function state_color(agent: OfficeAgent): string {
     <div class="office" :class="{ 'office--embedded': embedded }" aria-label="3D agent office">
         <div ref="host" class="office__stage" />
 
-        <!-- REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
+        <!-- OFFICE | REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
         <div v-if="!unavailable" class="office__tools">
-            <button v-if="switch_button" :class="['fui-btn', 'office__switch', { 'office__switch--dead': switch_button.dead }]"
-                type="button" :title="switch_button.title" :aria-disabled="switch_button.dead"
-                :aria-pressed="mode === 'repo'" @click="on_switch">{{ switch_button.label }}</button>
+            <button v-if="switch_button" class="fui-switch office__switch" type="button" role="switch"
+                aria-label="Office or repository view" :aria-checked="switch_button.checked"
+                :title="switch_button.title" :aria-disabled="switch_button.dead"
+                :style="{ '--fui-edge': switch_button.edge }" @click="on_switch">
+                <template v-for="(word, index) in switch_button.words" :key="word.mode">
+                    <span v-if="index" class="fui-switch__bar" aria-hidden="true">|</span>
+                    <span :class="['fui-switch__word', { 'fui-switch__word--on': word.on }]"
+                        :style="{ '--fui-word': MODE_HUE[word.mode] }">{{ word.label }}</span>
+                </template>
+            </button>
             <button v-if="mode === 'repo' ? repo_layout : layout?.rooms.length" class="fui-btn office__fit" type="button"
                 :title="`Frame the whole ${mode === 'repo' ? 'repository' : 'office'} · wheel or pinch to zoom`"
                 @click="on_fit">FIT</button>
@@ -678,8 +685,6 @@ function state_color(agent: OfficeAgent): string {
 .office__stage :deep(canvas:focus) { outline: none; }
 .office__tools { position: absolute; z-index: 3; top: 8px; right: 8px; display: flex; gap: 6px; }
 .office__fit, .office__switch { min-height: 32px; }
-/* Dim, not `disabled`: a disabled button swallows the hover that says why. */
-.office__switch--dead { opacity: 0.4; cursor: not-allowed; }
 .office__stale { position: absolute; left: 8px; bottom: 8px; }
 /* The verb bar holds the bottom edge in the repository. */
 .office__stale--top { top: 8px; bottom: auto; }

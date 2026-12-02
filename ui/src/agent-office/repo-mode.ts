@@ -4,9 +4,11 @@
  * in REPO mode, in the shape of `office-menu.ts`; `AgentOfficeView.vue` holds the mode and draws.
  *
  * ── The switch ─────────────────────────────────────────────────────────────
- * The button exists only while the rack carries a `repo` slot: an absent slot is a host that
- * cannot do it (`engine/terminal/repo-payload.ts` owns the slot). It reads `REPO` in the office
- * and `OFFICE` in the repository. Turning the view ON needs the rack: it sends `{verb: 'open'}`,
+ * One two-word control beside FIT, `OFFICE | REPO`, in the house look (`styles/fui-panel.css`
+ * `.fui-switch`): the current word bright and bold in its view's hue, the other dim, a 3px left
+ * edge in the current hue, `role="switch"` checked in the repository. One click flips it.
+ * It exists only while the rack carries a `repo` slot: an absent slot is a host that
+ * cannot do it (`engine/terminal/repo-payload.ts` owns the slot). Turning the view ON needs the rack: it sends `{verb: 'open'}`,
  * which starts the owner's poll, so it is dead while the rack cannot take a click. Turning it OFF
  * never is: going back to the office is a change of view, and a switch that traps the operator in
  * a view they cannot use is worse than a `close` that has to wait. The view sends that `close`
@@ -33,6 +35,7 @@ import { BAND_LABEL } from '../engine/terminal/harbor-legend.ts';
 import type { OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import { URGENCY_RANK } from '../engine/terminal/multi-terminal-layout.ts';
 import type { RepoIsland, RepoPayload } from '../engine/terminal/repo-payload.ts';
+import { ISLAND_HUES } from '../engine/terminal/island-status.ts';
 import { repo_island_tone } from '../engine/terminal/repo-scene-logic.ts';
 import type { TerminalDisplayState } from '../engine/terminal/terminal-status-logic.ts';
 
@@ -41,20 +44,43 @@ export type OfficeMode = 'office' | 'repo';
 /** Said wherever an office press is dead because the rack cannot take it: the menu, the tips, REPO. */
 export const RACK_DEAD = 'the rack cannot take a click right now';
 
-export interface RepoButton {
-    label: 'REPO' | 'OFFICE';
+/** Each view's hue on the switch: the office's accent, and the repository's landed green. */
+export const MODE_HUE: Readonly<Record<OfficeMode, string>> = {
+    office: 'var(--fui-accent)',
+    repo: ISLAND_HUES.handled,
+};
+
+export interface ModeSwitchWord {
+    mode: OfficeMode;
+    label: 'OFFICE' | 'REPO';
+    /** The current view's word: bright, bold, in its hue. */
+    on: boolean;
+}
+
+export interface ModeSwitch {
+    /** Always OFFICE then REPO. */
+    words: [ModeSwitchWord, ModeSwitchWord];
+    /** `aria-checked`: the repository is showing. */
+    checked: boolean;
+    /** The left edge's hue: the current view's. */
+    edge: string;
     title: string;
-    /** Drawn, and a press does nothing. */
+    /** Drawn, and a press does nothing: going TO the repository while the rack cannot take it. */
     dead: boolean;
 }
 
-/** The switch beside FIT, or null when the rack carries no `repo` slot. */
-export function repo_button(rack: OfficeRack | null, mode: OfficeMode, usable: boolean): RepoButton | null {
+/** The `OFFICE | REPO` switch beside FIT, or null when the rack carries no `repo` slot. */
+export function mode_switch(rack: OfficeRack | null, mode: OfficeMode, usable: boolean): ModeSwitch | null {
     if (!rack?.repo) return null;
-    if (mode === 'repo') return { label: 'OFFICE', title: 'Back to the office', dead: false };
+    const words: [ModeSwitchWord, ModeSwitchWord] = [
+        { mode: 'office', label: 'OFFICE', on: mode === 'office' },
+        { mode: 'repo', label: 'REPO', on: mode === 'repo' },
+    ];
+    const base = { words, checked: mode === 'repo', edge: MODE_HUE[mode] };
+    if (mode === 'repo') return { ...base, title: 'Back to the office', dead: false };
     return usable
-        ? { label: 'REPO', title: 'The repository: one island per local branch', dead: false }
-        : { label: 'REPO', title: RACK_DEAD, dead: true };
+        ? { ...base, title: 'The repository: one island per local branch', dead: false }
+        : { ...base, title: RACK_DEAD, dead: true };
 }
 
 export interface RepoTip {
