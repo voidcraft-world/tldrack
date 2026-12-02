@@ -9,7 +9,11 @@ import {
 } from '../../src/agent-office/repo-mode.ts';
 import type { OfficeRack } from '../../src/engine/terminal/agent-office-link.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
-import { parse_repo_payload, type RepoIsland, type RepoPayload } from '../../src/engine/terminal/repo-payload.ts';
+import { build_repo_payload, parse_repo_payload, type RepoIsland, type RepoPayload } from '../../src/engine/terminal/repo-payload.ts';
+import { build_harbor_view } from '../../src/engine/terminal/harbor-logic.ts';
+import { HARBOR_FLAGS } from '../../src/config/harbor-flags.ts';
+import { repo_verbs } from '../../src/agent-office/repo-verbs.ts';
+import { NOT_A_REPOSITORY, not_a_repository_document } from '../fixtures/not-a-repository.ts';
 import { repo_island_tone } from '../../src/engine/terminal/repo-scene-logic.ts';
 import type { WorktreeButtonRow } from '../../src/engine/terminal/rack-view.ts';
 
@@ -124,6 +128,22 @@ describe('repo_notice', () => {
         const away = repo_notice(payload({ status: 'unreachable', error: 'connection refused' }));
         assert.deepEqual(away, { head: 'REPOSITORY UNREACHABLE', body: 'connection refused' });
         assert.ok(repo_notice(payload({ status: 'unreachable', error: null }))?.body, 'never an empty panel');
+    });
+
+    test('a directory that is not a repository: its sentence as is, and all four buttons off', () => {
+        const now_s = 1_788_700_000;
+        const harbor = build_harbor_view(not_a_repository_document(now_s), true, [], null, now_s * 1000, HARBOR_FLAGS.max_islands);
+        const built = build_repo_payload(harbor, {
+            repo: 'notes-1a2b', repos: [{ key: 'notes-1a2b', label: 'notes' }], plan_verb: null, progress: null,
+            walking: null, fetch_posting: false, notice: null, now_s,
+        });
+        // Across the wire as the office receives it.
+        const view = parse_repo_payload(JSON.parse(JSON.stringify(built)));
+        assert.ok(view);
+        assert.deepEqual(repo_notice(view), { head: 'REPOSITORY ERROR', body: NOT_A_REPOSITORY });
+        const buttons = repo_verbs(view, null, true);
+        assert.equal(buttons.length, 4);
+        for (const button of buttons) assert.equal(button.press, 'none', button.id);
     });
 
     test('a ready view draws islands, no panel', () => {
