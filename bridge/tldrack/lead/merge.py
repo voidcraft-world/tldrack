@@ -11,8 +11,9 @@ The rows, in order:
    the step's branch, whose head branch and base branch GitHub confirms;
 3. it is open, not a draft, and GitHub says it merges cleanly;
 4. its head is the commit the worker reported tested with `lead ready`;
-5. its checks pass, or it has none. A failing or a pending check refuses, and the refusal names it;
-6. its worker is free or gone: a busy worker may still push.
+5. its checks have started, unless the repository's pull requests never get any (§ CHECKS THAT NEVER STARTED);
+6. its checks pass, or it has none. A failing or a pending check refuses, and the refusal names it;
+7. its worker is free or gone: a busy worker may still push.
 
 The merge itself never takes `--admin`, never `--auto`, never bypasses a check, and passes
 `--match-head-commit`, so GitHub refuses it if anything was pushed after the checks were read. It never
@@ -22,6 +23,22 @@ deletes a branch: that, and the worktree, are the harbor's CLEAN.
 A merge commit, a squash or a rebase, as the repository's last merged pull requests were (`habit`): a merge
 commit has two parents, a squash or rebase one. The habit must be a method the repository allows; with no
 history, the first allowed of merge, squash, rebase. A lead never chooses it.
+
+── CHECKS THAT NEVER STARTED ─────────────────────────────────────────────────
+"It has no checks" passes for a repository that has no CI. On 2026-12-02 GitHub Actions was down, a PR got
+ZERO checks on two pushes where every earlier PR of its repository had fifteen, and the bridge read that
+as "none": `lead status` printed `CI none` and NEXT offered the merge. So an empty rollup asks one more
+fact: did the repository's last `HABIT_SAMPLE` merged PRs into the same base carry a check (`gets_checks`;
+the field rides on the call the habit already makes)? If any did, this PR's checks have NOT STARTED
+(`CI_NOT_STARTED`), and that refuses (`checks_missing`). If none did, or there is no merged PR yet, no
+checks is still a pass. If gh cannot say, it refuses (`gh_error`): never a merge on a guess.
+
+Every reader of a worker's CI reads the same word (runs.py `ci_overlay`, laid on in service.py `_workers`):
+`lead status`, NEXT and the watcher's wake. That overlay also fixes the other half of the same day: a wake
+said `CI passing` while five checks on a NEWER head were still pending, because the plugin's reading was
+of the PR's previous head (its `ci_head`), kept until its next read. A reading of any head but the PR's
+current one, or a claim the PR does not carry yet, reads `pending`; a wake fires when the reading of the
+current head turns passing or failing (watcher.py), never on an older head's result.
 
 ── ORDER: MERGE, THEN CLOSE ──────────────────────────────────────────────────
 `lead merge` runs while the worker is still alive, and `lead close` after it. Merging first means a refusal
@@ -83,6 +100,9 @@ class MergeFacts:
     pr: dict | None = None
     gh_error: str | None = None
     checks: dict = field(default_factory=lambda: {"failing": [], "pending": [], "passing": 0})
+    #: Read only when the PR has no check at all: did the repository's recent merged PRs into the base carry
+    #: one (`gets_checks`)? None: not read, or gh could not say, and that refuses (§ CHECKS THAT NEVER STARTED).
+    repo_checks: bool | None = None
 
 
 def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
@@ -129,6 +149,11 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
             f"PR {pr['number']}'s head {pr['head_sha'][:12]} is not the commit the worker reported tested "
             f"({f.claim_head[:12]}): its worker reports ready again",
         )
+    if not (f.checks["failing"] or f.checks["pending"] or f.checks["passing"]):
+        if f.repo_checks is None:
+            return "gh_error", f"gh could not say whether {f.base}'s pull requests get checks: {f.gh_error or 'no answer'}"
+        if f.repo_checks:
+            return "checks_missing", not_started_why(pr["number"])
     if f.checks["failing"]:
         return "checks_failing", f"failing checks on PR {pr['number']}: {', '.join(f.checks['failing'])}"
     if f.checks["pending"]:
@@ -136,6 +161,24 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
     if f.worker_state not in (None, "free"):
         return "worker_busy", f"its worker is {f.worker_state}: it may still push. Merge once it is free"
     return None, "merge"
+
+
+def not_started_why(number: object) -> str:
+    """The refusal of a PR whose checks never started (§ CHECKS THAT NEVER STARTED). Pure."""
+    return (
+        f"no checks have started on PR {number}, and this repository's pull requests get them: "
+        "wait, or have its worker push again"
+    )
+
+
+def gets_checks(listed: object) -> bool | None:
+    """`gh pr list --state merged --json statusCheckRollup` → did any of those PRs carry a check? None for an
+    answer that is not a list (gh could not say); False for an empty one (no merged PR yet). Pure."""
+    if not isinstance(listed, list):
+        return None
+    return any(
+        isinstance(pr, dict) and isinstance(pr.get("statusCheckRollup"), list) and pr["statusCheckRollup"] for pr in listed
+    )
 
 
 def checks_of(rollup: object) -> dict:
