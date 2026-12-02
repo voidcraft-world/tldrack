@@ -17,6 +17,7 @@ import {
 } from '../../src/engine/terminal/repo-payload.ts';
 import { HARBOR_FLAGS } from '../../src/config/harbor-flags.ts';
 import type { BranchRow, HarborState, WorktreeInfo } from '../../src/agent-rack/worktree-client.ts';
+import { NOT_A_REPOSITORY, not_a_repository_document } from '../fixtures/not-a-repository.ts';
 
 // ── fixture: 106 clean rows ─────────────────────────────────────────────────
 //
@@ -212,6 +213,27 @@ test('what does not fit is clipped and said, never dropped silently', () => {
     assert.equal(payload.plan!.truncated, true);
     assert.equal(payload.plan!.total, REPO_LIMITS.plan_items + 5);
     assert.ok(parse_repo_payload(payload), 'a clipped payload still parses');
+});
+
+test('a directory that is not a git repository: an error a person can read, nothing to count, every verb off', () => {
+    const view = view_of(not_a_repository_document(NOW_S));
+    const payload = build_repo_payload(view, extra({ repo: 'notes-1a2b', repos: [{ key: 'notes-1a2b', label: 'notes' }] }));
+
+    assert.equal(payload.status, 'error');
+    assert.equal(payload.error, NOT_A_REPOSITORY);
+    assert.match(payload.error!, /not a git repository/);
+    assert.doesNotMatch(payload.error!, /fatal|\.git\b|parent directories/, 'the fact, not git\'s line');
+    assert.deepEqual(payload.islands, []);
+    assert.equal(payload.overflow, 0);
+    assert.deepEqual(payload.counts, { clean: 0, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 0 });
+    assert.deepEqual(payload.archived, []);
+    assert.deepEqual(payload.verbs.map((verb) => verb.id), ['fetch', 'cleanup', 'absorbed', 'prune']);
+    for (const verb of payload.verbs) {
+        assert.equal(verb.ok, false, verb.id);
+        assert.equal(verb.count, 0, verb.id);
+        assert.equal(verb.why, NOT_A_REPOSITORY, `${verb.id} says why it is off`);
+    }
+    assert.deepEqual(parse_repo_payload(JSON.parse(JSON.stringify(payload))), payload);
 });
 
 // ── the parse ───────────────────────────────────────────────────────────────

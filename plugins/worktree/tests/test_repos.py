@@ -244,6 +244,58 @@ class TestRouter:
         assert [r["label"] for r in router.handle_get("/repos", {})[1]["repos"]] == ["solo"]
 
 
+class TestAMixedList:
+    """The operator's case: `repos` names several directories and one is not a git checkout. Real
+    units on real git; the harbor sweeps inline and no background worker starts."""
+
+    @staticmethod
+    def quiet_unit(context, spec):
+        from worktree.harbor import BRANCHES_TTL_SECONDS, HarborCache
+        from worktree.plugin import WorktreePlugin
+
+        unit = WorktreePlugin(context, spec)
+        unit._start_background = lambda _target, _name=None: None
+        unit._harbor = HarborCache(unit._harbor_runner, BRANCHES_TTL_SECONDS, start_thread=lambda target: target())
+        return unit
+
+    def router(self, tmp_path):
+        self.one, self.two = git_repo(tmp_path / "one"), git_repo(tmp_path / "two")
+        self.plain = tmp_path / "notes"
+        self.plain.mkdir()
+        settings = {"repos": [str(self.one), str(self.plain), str(self.two)]}
+        return RepoRouter(Context(self.one, settings), build_unit=self.quiet_unit)
+
+    def test_the_plain_directory_is_skipped_with_its_reason_and_never_listed(self, tmp_path):
+        from worktree.names import display_path
+
+        body = self.router(tmp_path).handle_get("/repos", {})[1]
+        assert [entry["label"] for entry in body["repos"]] == ["one", "two"]
+        assert body["skipped"] == [{"entry": display_path(self.plain), "reason": "not a git checkout"}]
+
+    def test_the_other_repositories_answer_branches_as_usual(self, tmp_path):
+        router = self.router(tmp_path)
+        for main in (self.one, self.two):
+            query = {"repo": [repo_key(main)]}
+            router.handle_get("/branches", query)  # the cold poll: the inline sweep lands the document
+            status, body = router.handle_get("/branches", query)
+            assert status == 200 and body["status"] == "ready" and body["git_ok"] is True
+            assert body["repo_key"] == repo_key(main) and [row["branch"] for row in body["branches"]] == ["main"]
+
+    def test_a_request_naming_the_skipped_directory_is_a_4xx_in_one_sentence(self, tmp_path):
+        from worktree.names import display_path
+
+        router = self.router(tmp_path)
+        for named in (str(self.plain), display_path(self.plain), str(self.plain / "todo.txt")):
+            for status, body in (
+                router.handle_get("/branches", {"repo": [named]}),
+                router.handle_get("/state", {"repo": [named]}),
+                router.handle_post("/fetch", {}, {"repo": named}),
+                router.handle_post("/delete-branch", {}, {"repo": named, "branch": "main"}),
+            ):
+                assert 400 <= status < 500, (named, status)
+                assert isinstance(body["error"], str) and "\n" not in body["error"] and "Traceback" not in body["error"]
+
+
 class TestThePluginInARepository:
     """The real `WorktreePlugin` behind the router: its root, base and state are the repository's."""
 

@@ -868,6 +868,16 @@ class TestSweepRefsLadder:
         assert rows == [] and "timed out" in err
         assert len(runner.calls) == 1
 
+    def test_a_directory_no_repository_holds_says_so_in_plain_words(self):
+        # git's own line names `.git` and "parent directories": a reader of the REPO view needs the fact.
+        runner = FakeRunner([(128, "", "fatal: not a git repository (or any of the parent directories): .git\n")])
+        rows, _caps, err = b.sweep_refs("/plain", "main", runner=runner)
+        assert rows == [] and err == b.NOT_A_REPOSITORY
+        assert "fatal" not in err and ".git" not in err and "not a git repository" in err
+        # Word for word in `ui/tests/fixtures/not-a-repository.ts`, the document the REPO view's tests read.
+        assert err == "this directory is not a git repository, so it has no branches to show"
+        assert len(runner.calls) == 1
+
     def test_both_rungs_failing_reports_the_second_error(self):
         runner = FakeRunner([(128, "", OLD_GIT_STDERR), (128, "", "fatal: not a git repository")])
         rows, caps, err = b.sweep_refs("/repo", "main", runner=runner)

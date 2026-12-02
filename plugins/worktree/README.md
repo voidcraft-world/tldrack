@@ -154,7 +154,9 @@ SHIP or SYNC again picks up from wherever it stopped.
 schedules **one** background sweep (single-flight); the client fast-polls until
 `status: "ready"`. A stale document is served as-is while one refresh runs. A
 sweep git cannot answer is still a `ready` document with `git_ok: false` and
-`git_error` (`base branch main not found`), never an empty harbor. A runner that
+`git_error` (`base branch main not found`), never an empty harbor. A directory
+that is not a git repository says so in those words, and its sweep is that one
+fork (`branches.NOT_A_REPOSITORY`). A runner that
 raises keeps the last document, sets `error`, and backs off a full TTL —
 `age_seconds` keeps counting from the last document that LANDED, so a wedged
 git reads as stale, never as fresh.
