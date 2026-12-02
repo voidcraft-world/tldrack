@@ -75,6 +75,13 @@ Label placement runs only after camera, viewport, or layout changes, at most ten
 bounded local candidate searches and no minimum pixel size. Floor textures change only when the formatted numbers change. Neither
 view starts an extra process sampler or network poller.
 
+REPO, beside FIT, switches the office to the repository: one island per local branch, the base
+branch at the front and four bands behind it (NEED YOU, IN USE, ABSORBED, CLEAN), with FETCH,
+CLEANUP, DELETE ABSORBED and PRUNE at the bottom. It polls the worktree plugin only while it is
+open. What it shows and what each press does: `../plugins/worktree/README.md` § The REPO view. The
+layout is owned by `src/engine/terminal/repo-scene-logic.ts`, the buttons by
+`src/agent-office/repo-verbs.ts`, and what a press does by `src/agent-rack/repo-owner.ts`.
+
 ## The activity board
 
 The selected session's activity view uses TLDRack's own rectangular SVG board: grouped tool tiles,

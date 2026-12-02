@@ -202,6 +202,77 @@ tier is READ-ONLY and carries no `delete_verdict`: `git push --delete` is a
 network write this plugin does not implement. A failed remote is named in
 `remote_error` and empties nothing.
 
+## The REPO view
+
+The office (the rack's Canvas strip, and `office.html`) has a **REPO** button beside FIT. It
+draws only while the rack carries a `repo` slot, and it is dead while the rack cannot take a
+click. A press turns the office into the repository: one island per local branch, the base
+branch as a larger island at the front, and behind it four bands, left to right by what wants
+the operator first:
+
+| Band | What stands in it |
+|---|---|
+| NEED YOU | commits main lacks, an open PR, uncommitted edits, or not checked yet. Unknown is never clean |
+| IN USE | an agent or shell is working in it; the island's lamp is that session's state |
+| ABSORBED | nothing proves it is in main, but its work is found there by content |
+| CLEAN | proven in main; what CLEANUP takes |
+
+Hovering an island names its branch, its band and the planner's verdict. A tap selects
+nothing: the four buttons at the bottom are the view's only presses.
+
+| Button | Presses | Does |
+|---|---|---|
+| FETCH | one | `POST /fetch`: the remotes, then the PR index |
+| CLEANUP | **two** | the first opens the plan sheet (what goes and what stays, and why), the second, reading `RUN CLEANUP N`, walks it |
+| DELETE ABSORBED | **two** | the same, over the ABSORBED band only, each delete forced |
+| PRUNE | one | drops worktree records whose directory is already gone; no directory and no branch is touched |
+
+The arm has no timer. It drops when the sheet closes, the count changes or the rack stops
+answering, and a second press before the sheet has been on screen is ignored. Before it writes
+anything, the rack re-reads the repository and re-plans: the sheet the operator read is a
+ceiling on the walk, never its source. The ARCHIVED fold lists every pinned tip with a RESTORE,
+and a chip per repository switches between them when the plugin serves several.
+
+The view polls `GET /branches` **only while it is open**: opening subscribes the rack to the
+harbor poller, and closing (or leaving the office) drops it, so a closed view costs nothing.
+
+CLEANUP is proof-only: a branch joins CLEAN only when the plugin proves it landed, so a bulk
+walk never deletes work on a guess. DELETE ABSORBED acts on evidence instead, so the plugin pins
+every tip under `refs/tldrack/archived/` before its forced delete, and RESTORE undoes it from that
+pin rather than from memory. Both rules are owned by `ui/src/engine/terminal/harbor-logic.ts` —
+see the note there. The owner that acts on a press is `ui/src/agent-rack/repo-owner.ts`.
+
+## `tldrack repo`
+
+The same planner from the shell: the bridge's CLI runs the checkout's `ui/scripts/repo-cli.ts`
+under node, so the terminal and the REPO view give one answer to "may this branch go?".
+
+```bash
+tldrack repo status             # the triage: bands, counts, every NEED YOU row with its reason, the archived tips (the default)
+tldrack repo key                # what each mark in the harbor means, with live counts
+tldrack repo fetch              # FETCH: git fetch --prune every remote and the PR index, and wait for it
+tldrack repo plan               # what CLEANUP would take and what it leaves, and why
+tldrack repo cleanup --yes      # run CLEANUP (without --yes: print the plan, exit 1)
+tldrack repo absorbed [--yes]   # DELETE ABSORBED: forced deletes on evidence, every tip pinned first
+tldrack repo restore <branch>   # an archived tip back as a branch of the same name
+
+--repo <key>                    # one repository of several: a key or label GET /repos lists
+--json                          # any read as JSON on stdout
+--status-port <port>            # the bridge to ask: tldrack repo --status-port 7791 status
+```
+
+| Exit | Means |
+|---|---|
+| 0 | done; `absorbed` without `--yes` prints its plan and exits 0 |
+| 1 | refused, or a step failed; `cleanup` without `--yes` prints its plan and exits 1, and CLEANUP refuses while local main is behind its upstream |
+| 2 | no bridge, no worktree plugin, bad usage, or no node to run it |
+
+It needs **Node.js 22.18 or newer** on `PATH` and a checkout with `npm ci` run in `ui/`
+(`uv tool install --editable ./bridge`, as README § Quickstart installs it). The bridge is
+`TLDRACK_STATUS_URL`, which the command sets from the status port. `tldrack repo --help` prints
+the script's own usage; the command list is owned by `ui/scripts/repo-cli.ts`, and how node is
+found by `bridge/tldrack/repo_cli.py`.
+
 ## `wt` — the command line, and the Claude Code hooks
 
 ```bash
