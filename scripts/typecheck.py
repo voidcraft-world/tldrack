@@ -1,11 +1,10 @@
 """mypy over every Python project, held to a per-file count that only goes down.
 
-The tree was not written under a type checker, so it does not start at zero. Waiting for zero
-would leave the check off; a ratchet turns it on today. `tests/mypy-baseline.json` records how
-many errors each file has. A file whose count RISES fails, and the new errors are printed; a file
-the baseline does not name must be clean. When a count drops, `--tighten` banks it, so the
-ground gained is kept. `mypy.ini` at the root is the one configuration; the version is pinned
-here, because a newer mypy finds different errors.
+The tree was not written under a type checker, so it does not start at zero: `tests/mypy-baseline.json`
+records how many errors each file has, and a file whose count rises fails with its new errors printed.
+The baseline's shape and its flags: owned by `scripts/ratchet.py` — see the note there. `mypy.ini` at
+the root is the one configuration; the version is pinned here, because a newer mypy finds different
+errors.
 
 A project is what `scripts/projects.py` says it is. Its tests are not checked: they are full of
 fakes typed loosely on purpose.
@@ -19,7 +18,6 @@ fakes typed loosely on purpose.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -28,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import ROOT, SKIP_DIRS, find_projects, projects_at  # noqa: E402
+from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
 
 MYPY = "mypy==2.4.1"
 BASELINE = ROOT / "tests" / "mypy-baseline.json"
@@ -58,13 +57,6 @@ def parse(output: str, prefix: str) -> dict[str, list[str]]:
     return errors
 
 
-def compare(counts: dict[str, int], baseline: dict[str, int]) -> tuple[list[str], list[str]]:
-    """`(risen, dropped)`: the files over their baseline, and the ones under it."""
-    risen = sorted(path for path, count in counts.items() if count > baseline.get(path, 0))
-    dropped = sorted(path for path, allowed in baseline.items() if counts.get(path, 0) < allowed)
-    return risen, dropped
-
-
 def check(project: Path) -> dict[str, list[str]] | None:
     """One project's errors by file; None when mypy itself could not run."""
     found = targets(project)
@@ -89,21 +81,13 @@ def check(project: Path) -> dict[str, list[str]] | None:
     return parse(result.stdout, project.relative_to(ROOT).as_posix())
 
 
-def read_baseline() -> dict[str, int]:
-    try:
-        return json.loads(BASELINE.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", type=Path, metavar="DIR", help="check only the project at DIR")
-    parser.add_argument("--tighten", action="store_true", help="write every lower count into the baseline")
-    parser.add_argument("--record", action="store_true", help="write today's counts into the baseline as they are")
+    add_flags(parser)
     args = parser.parse_args(argv)
     chosen = [args.run.resolve()] if args.run else [p.path for p in find_projects() if p.kind == "python"]
-    baseline = read_baseline()
+    baseline = load(BASELINE)
     errors: dict[str, list[str]] = {}
     for project in chosen:
         found = check(project)
@@ -116,21 +100,16 @@ def main(argv: list[str] | None = None) -> int:
     risen, dropped = compare(counts, scoped)
     if args.tighten or args.record:
         kept = {path: allowed for path, allowed in baseline.items() if not path.startswith(inside)}
-        for path, count in counts.items():
-            kept[path] = count if args.record else min(count, scoped.get(path, count))
-        if not args.record:  # a risen file keeps the count it was allowed, and still fails below
-            kept.update({path: scoped[path] for path in risen if path in scoped})
-            kept = {path: allowed for path, allowed in kept.items() if path not in risen or path in scoped}
-        BASELINE.write_text(json.dumps(dict(sorted(kept.items())), indent=2) + "\n")
+        kept.update(counts if args.record else tighten(counts, scoped))
+        save(BASELINE, kept)
         print(f"typecheck: baseline is {sum(kept.values())} errors in {len(kept)} files")
         if args.record:
             return 0
-    for path in risen:
-        print(f"{path}: {counts[path]} errors, the baseline allows {scoped.get(path, 0)}")
-        print("\n".join(f"  {line}" for line in errors[path]))
-    if dropped and not args.tighten:
-        fewer = sum(scoped[path] - counts.get(path, 0) for path in dropped)
-        print(f"typecheck: {fewer} fewer errors than the baseline in {len(dropped)} files; bank them with --tighten")
+    lines = report(
+        risen, [] if args.tighten else dropped, counts, scoped, name="typecheck", unit="errors", keys="files", details=errors
+    )
+    if lines:
+        print(lines)
     total = Counter(counts).total()
     print(f"typecheck: {total} errors in {len(counts)} files ({len(chosen)} projects); {len(risen)} files over the baseline")
     return 1 if risen else 0
