@@ -293,6 +293,9 @@ interface KnownFinding {
 }
 
 const KNOWN_FINDINGS: readonly KnownFinding[] = [
+    // The poller is `create_devices_poller` in ui/src/agent-rack/devices-client.ts, wired in
+    // `create_http_transport` (rack-http-transport.ts): it polls while the DEVICES section is open,
+    // whether or not /snapshot's `plugins` lists `devices`. Step S12 fixes it and deletes this entry.
     {
         id: 'devices-poll-404',
         why: 'the page polls /plugin/devices/state every 3 s while the devices plugin, off by default, is not mounted',
@@ -315,17 +318,22 @@ function on_rack(url: string): URL | null {
     }
 }
 
-/** The entry an answer is, or undefined: method, status, origin and path all exact. */
-function known_answer(method: string, status: number, url: string): KnownFinding | undefined {
-    const at = on_rack(url);
-    return at ? KNOWN_FINDINGS.find((known) => known.method === method && known.status === status && known.path === at.pathname) : undefined;
+/** The one URL an entry names: the rack's origin and its path, with no query and no fragment. */
+function is_known_url(known: KnownFinding, at: URL): boolean {
+    return at.pathname === known.path && at.search === '' && at.hash === '';
 }
 
-/** The entry a console error is, or undefined: the load error that answer raises, at its path. */
+/** The entry an answer is, or undefined: method, status and URL all exact. */
+function known_answer(method: string, status: number, url: string): KnownFinding | undefined {
+    const at = on_rack(url);
+    return at ? KNOWN_FINDINGS.find((known) => known.method === method && known.status === status && is_known_url(known, at)) : undefined;
+}
+
+/** The entry a console error is, or undefined: the load error that answer raises, at its one URL. */
 function known_console_error(text: string, url: string): KnownFinding | undefined {
     const status = LOAD_ERROR_RE.exec(text)?.[1];
     const at = on_rack(url);
-    return status && at ? KNOWN_FINDINGS.find((known) => known.status === Number(status) && known.path === at.pathname) : undefined;
+    return status && at ? KNOWN_FINDINGS.find((known) => known.status === Number(status) && is_known_url(known, at)) : undefined;
 }
 
 /** What a page did that a journey asserts on. Every list holds one line per event. */
