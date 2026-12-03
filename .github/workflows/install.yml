@@ -6,8 +6,8 @@
 # The install line: README.md § Quickstart owns both, and `python3 scripts/first_run.py --install-line
 # <macos|linux>` prints the one to run, so the line a reader copies is the line this job ran. Anything else
 # that installs the rack's tools on a Linux host runs that same command, never a copy of the line.
-# Planted break: drop ttyd from the Linux line the install step runs (`… --install-line linux | sed 's/ ttyd / /'`):
-# the linux leg goes red at `tldrack doctor`, and ci-ok with it.
+# Planted break: on the linux leg only, drop ttyd from the line the install step runs (`line="${line/ ttyd / }"`
+# before its `eval`): that leg goes red at `tldrack doctor` (`✗ ttyd not found`), and ci-ok with it.
 name: install
 
 on:
@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - name: The README's install line
         run: |
-          line="$(python3 scripts/first_run.py --install-line "$SYSTEM" | sed 's/ ttyd / /')"
+          line="$(python3 scripts/first_run.py --install-line "$SYSTEM")"
           echo "README ($SYSTEM): $line"
           eval "$line"
           # The uv installer puts uv in ~/.local/bin; brew's tools are already in TOOLS_BIN.

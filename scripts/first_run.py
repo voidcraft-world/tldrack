@@ -46,6 +46,7 @@ that descends from this root's own bridge). Stdlib only, like `dev_rack.py`.
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import platform
 import re
@@ -306,8 +307,11 @@ def run(steps: Sequence[Step], root: Path, *, readme_text: str, say: Callable[[s
     if held:
         raise FirstRunError("a port the README gives is taken, and this run never adopts or stops it: " + "; ".join(held))
     root = Path(root).resolve()
-    env = run_env(dev_rack.sealed_env(root, port, status_port), root)
-    dev_rack.write_config(root)
+    try:
+        env = run_env(dev_rack.sealed_env(root, port, status_port), root)
+        dev_rack.write_config(root)
+    except dev_rack.RackError as exc:
+        raise FirstRunError(f"the seal refused: {exc}") from exc
     project = root / "project"
     project.mkdir()
     tldrack = str(Path(env["UV_TOOL_BIN_DIR"]) / "tldrack")
@@ -382,6 +386,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="print the README's package-manager line for this system, and run nothing",
     )
     args = parser.parse_args(argv)
+    # Line by line, so a log interleaves the report with the commands' own stderr in the order they ran.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
     try:
         readme_text = README.read_text()
         steps = plan(quickstart_commands(readme_text))
