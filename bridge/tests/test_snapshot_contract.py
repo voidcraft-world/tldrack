@@ -44,6 +44,7 @@ UNPRIMED = {
     "open_work_labelled": "needs a Laya verdict",
     "lead": "needs a LEAD run, which needs a pane the bridge resolves through tmux",
     "worker": "needs a LEAD run",
+    # Legacy (step 6.8): `worker` was `crew` before 0.1.0, and the row still writes both for one release.
     "crew": "needs a LEAD run",
     "next_step": "the row's key needs the suggester's model; the envelope's is primed",
 }

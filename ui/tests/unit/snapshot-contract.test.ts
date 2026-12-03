@@ -74,6 +74,7 @@ const SAMPLE: Record<string, unknown> = {
     },
     lead: { run: 'R1130-ab12', open_decisions: 1, merge: 'manual' },
     worker: { run: 'R1130-ab12', step: 'S2' },
+    // Legacy (step 6.8): `worker` was `crew` before 0.1.0; a bridge still writes both for one release.
     crew: { run: 'R1130-ab12', step: 'S2' },
     children_running: 2,
     open_work_seen: true,
@@ -87,6 +88,7 @@ const SAMPLE: Record<string, unknown> = {
 
 describe('the /snapshot row contract, from the page', () => {
     it('reads the parser as it is: the scan finds the keys it must', () => {
+        // Legacy (step 6.8): the parser still reads `crew`, the worker block's name before 0.1.0.
         for (const key of ['session', 'state', 'lead', 'worker', 'crew', 'stuck']) assert.ok(READ.includes(key), `scan lost ${key}`);
     });
 
