@@ -1,0 +1,43 @@
+# Release install: both release tarballs installed into an empty project, built and type-checked.
+# One kind of test, called by ci.yml's `release-install` stanza: the layout, and this file's mode, are owned by
+# docs/TESTING.md — see the note there.
+# Not built yet: step 1.4 of the test-kinds plan builds it, and names its planted break below.
+# Planted break: none yet. A stub that only passes has nothing to prove red.
+name: release-install
+
+on:
+  workflow_call:
+    # The one choice of what is installed. Neither input: build both tarballs from the tree
+    # (ci.yml). `artifact`: the tarballs release.yml just built and checked, before anything is
+    # published. `tag`: the published release's files, fetched from their URLs.
+    inputs:
+      artifact:
+        description: A workflow artifact holding the tarballs and their SHA256SUMS
+        type: string
+        default: ''
+      tag:
+        description: A published release tag, as v0.1.0
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A published release tag, as v0.1.0 (empty builds from the tree)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  release-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Not built yet
+        # Through env, never inlined: a tag name is pushed text.
+        env:
+          ARTIFACT: ${{ inputs.artifact }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "not built yet: step 1.4 (artifact '${ARTIFACT}', tag '${TAG}')"

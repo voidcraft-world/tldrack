@@ -1,0 +1,22 @@
+# Bundle size: the gzip bytes each page loads first.
+# One kind of test, called by ci.yml's `size` stanza: the layout, and this file's mode, are owned by
+# docs/TESTING.md — see the note there.
+# Not built yet: step 1.3 of the test-kinds plan builds it, and names its planted break below.
+# Planted break: none yet. A stub that only passes has nothing to prove red.
+name: size
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Not built yet
+        run: |
+          echo "not built yet: step 1.3"

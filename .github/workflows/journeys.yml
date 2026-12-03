@@ -1,0 +1,22 @@
+# Browser journeys: ui/tests/e2e/*.e2e.ts on a sealed dev rack.
+# One kind of test, called by ci.yml's `journeys` stanza: the layout, and this file's mode, are owned by
+# docs/TESTING.md — see the note there.
+# Not built yet: step 3.2 of the test-kinds plan builds it, and names its planted break below.
+# Planted break: none yet. A stub that only passes has nothing to prove red.
+name: journeys
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Not built yet
+        run: |
+          echo "not built yet: step 3.2"

@@ -1,0 +1,22 @@
+# Workflow audit: zizmor over .github/.
+# One kind of test, called by ci.yml's `zizmor` stanza: the layout, and this file's mode, are owned by
+# docs/TESTING.md — see the note there.
+# Not built yet: step 1.2 of the test-kinds plan builds it, and names its planted break below.
+# Planted break: none yet. A stub that only passes has nothing to prove red.
+name: zizmor
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Not built yet
+        run: |
+          echo "not built yet: step 1.2"
