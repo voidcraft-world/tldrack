@@ -281,6 +281,24 @@ def test_codex_is_refused_before_anything_starts():
         drift.run_turn("codex", None)
 
 
+def test_a_held_dev_port_is_looked_at_again_and_never_stopped():
+    answers = [["a port is held"], ["a port is held"], []]
+    slept: list[float] = []
+    left = drift.wait_for_ports(lambda: answers.pop(0), looks=5, pause=7.0, sleep=slept.append, say=lambda _: None)
+    assert left == [] and slept == [7.0, 7.0]
+
+
+def test_a_port_held_past_every_look_is_returned():
+    slept: list[float] = []
+    left = drift.wait_for_ports(lambda: ["a port is held"], looks=3, pause=1.0, sleep=slept.append, say=lambda _: None)
+    assert left == ["a port is held"] and len(slept) == 3
+
+
+def test_free_ports_are_not_waited_on():
+    slept: list[float] = []
+    assert drift.wait_for_ports(list, sleep=slept.append, say=lambda _: None) == [] and slept == []
+
+
 def test_version_numbers():
     assert drift.version_number("2.0.1 (Claude Code)") == "2.0.1"
     assert drift.version_number("codex-cli 0.1.0") == "0.1.0"

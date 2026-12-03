@@ -86,6 +86,10 @@ TURN_TIMEOUT_SECONDS = 180.0
 #: The live rack's status port (dev_rack.py `LIVE_PORTS` owns the pair): read before and after, and a
 #: string the audit refuses to find in the CLI's debug log.
 LIVE_STATUS_PORT = 7682
+#: The dev ports are shared with other short runs: a held one is looked at again this many times, this
+#: far apart, before the run is refused. Whatever holds it is never stopped (dev_rack.py § WHAT IT MAY STOP).
+PORT_LOOKS = 5
+PORT_LOOK_SECONDS = 60.0
 #: Set on the re-run under the bridge's environment, so a missing bridge never loops.
 REEXEC_MARK = "DRIFT_UNDER_UV"
 
@@ -612,12 +616,36 @@ def live_session_names(port: int = LIVE_STATUS_PORT) -> list[str] | None:
     return sorted(str(row.get("session")) for row in rows if isinstance(row, dict) and row.get("session"))
 
 
+def wait_for_ports(
+    held: Callable[[], list[str]],
+    *,
+    looks: int = PORT_LOOKS,
+    pause: float = PORT_LOOK_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    say: Callable[[str], None] = print,
+) -> list[str]:
+    """Look at the dev ports until `held` answers nothing, at most `looks` more times `pause` apart;
+    returns what still holds one (empty: free). Only looks: never stops anything."""
+    taken = held()
+    for look in range(looks):
+        if not taken:
+            break
+        say(f"drift: a dev port is held ({'; '.join(taken)}): looking again in {pause:.0f}s ({look + 1}/{looks})")
+        sleep(pause)
+        taken = held()
+    return taken
+
+
 def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> int:
     """Start a sealed rack, run one turn in it, check it, stop the rack. 0 pass, 1 drift, 2 refused."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import dev_rack
 
     print(f"drift: {kind} {cli_versions([kind])[kind] or 'not installed'}")
+    taken = wait_for_ports(lambda: dev_rack.ports_held(port, status_port))
+    if taken:
+        print(f"drift: refused: a dev port is still held, and is not this run's to stop: {'; '.join(taken)}", file=sys.stderr)
+        return 2
     before = live_session_names()
     tldrack = Path(sys.executable).with_name("tldrack")
     root = dev_rack._short_root("drift-")
