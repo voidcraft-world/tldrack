@@ -36,20 +36,24 @@ def test_a_rise_inside_the_tolerance_passes_and_one_past_it_fails():
     assert ratchet.compare({"bundle.js": 1001}, baseline) == (["bundle.js"], [])
 
 
-def test_the_floor_is_the_least_rise_that_counts_whichever_slack_is_larger():
+def test_a_rise_inside_the_slack_but_past_the_tolerance_passes_and_one_past_both_fails():
     small, large = {"small.js": 10_000}, {"large.js": 500_000}
-    slack = {"tolerance": 0.02, "floor": 2048}
-    assert ratchet.compare({"small.js": 12_048}, small, **slack) == ([], [])  # 2 KiB beats 2% of 10 000
-    assert ratchet.compare({"small.js": 12_049}, small, **slack) == (["small.js"], [])
-    assert ratchet.compare({"large.js": 510_000}, large, **slack) == ([], [])  # 2% beats 2 KiB
-    assert ratchet.compare({"large.js": 510_001}, large, **slack) == (["large.js"], [])
-    assert ratchet.compare({"new.js": 1}, {}, **slack) == (["new.js"], [])
+    room = {"tolerance": 0.02, "slack": 2048}
+    assert ratchet.compare({"small.js": 12_048}, small, **room) == ([], [])  # 2 KiB beats 2% of 10 000
+    assert ratchet.compare({"small.js": 12_049}, small, **room) == (["small.js"], [])
+    assert ratchet.compare({"large.js": 510_000}, large, **room) == ([], [])  # 2% beats 2 KiB
+    assert ratchet.compare({"large.js": 510_001}, large, **room) == (["large.js"], [])
+
+
+def test_an_unnamed_key_must_be_zero_at_any_slack():
+    assert ratchet.compare({"new.js": 1}, {}, tolerance=0.02, slack=2048) == (["new.js"], [])
+    assert ratchet.compare({"new.js": 1}, {}, slack=2048) == (["new.js"], [])
 
 
 def test_a_negative_slack_is_refused():
-    for slack in ({"tolerance": -0.1}, {"floor": -1}):
+    for room in ({"tolerance": -0.1}, {"slack": -1}):
         with pytest.raises(ValueError):
-            ratchet.compare({}, {}, **slack)
+            ratchet.compare({}, {}, **room)
 
 
 def test_tighten_banks_every_drop_and_keeps_every_other_entry():
@@ -99,10 +103,10 @@ def test_the_report_of_a_noisy_number_shows_its_tolerance_and_nothing_when_all_i
     lines = ratchet.report(["app.js"], [], {"app.js": 1100.25}, {"app.js": 1000}, unit="bytes", tolerance=0.05)
     assert lines == "app.js: 1100 bytes, the baseline allows 1000 (+5%)"
     assert ratchet.report([], [], {"a": 1}, {"a": 1}) == ""
-    floored = ratchet.report(["s.js"], [], {"s.js": 13_000}, {"s.js": 10_000}, tolerance=0.02, floor=2048)
-    assert floored == "s.js: 13000, the baseline allows 10000 (+2048)"
-    unnamed = ratchet.report(["n.js"], [], {"n.js": 5}, {}, tolerance=0.02, floor=2048)
-    assert unnamed == "n.js: 5, the baseline allows 0"
+    both = ratchet.report(["s.js"], [], {"s.js": 13_000}, {"s.js": 10_000}, unit="bytes", tolerance=0.02, slack=2048)
+    assert both == "s.js: 13000 bytes, the baseline allows 10000 (+2% or +2048 bytes)"
+    unnamed = ratchet.report(["n.js"], [], {"n.js": 5}, {}, unit="bytes", tolerance=0.02, slack=2048)
+    assert unnamed == "n.js: 5 bytes, the baseline allows 0"
 
 
 def test_the_flags_are_tighten_and_record():
