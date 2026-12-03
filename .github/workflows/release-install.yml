@@ -1,0 +1,49 @@
+# Release install: both release tarballs installed into an empty project, built and type-checked.
+# One kind of test, called by ci.yml's `release-install` stanza: the layout, and this file's mode, are owned by
+# docs/TESTING.md — see the note there.
+# Not built yet: step 1.4 of the test-kinds plan builds it, and names its planted break below.
+# Planted break: none yet. A stub that only passes has nothing to prove red.
+name: release-install
+
+on:
+  workflow_call:
+    # What is installed. `local`: both tarballs packed here from the checked-out commit (ci.yml, and
+    # release.yml before it publishes). `released`: the published release `tag`, from its own URLs.
+    # Nothing travels between runners, so `local` in a release is a rebuild of the same commit, not
+    # the same bytes the release job uploads.
+    inputs:
+      mode:
+        description: local or released
+        type: string
+        default: local
+      tag:
+        description: The published release tag, as v0.1.0 (mode released only)
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: local or released
+        type: choice
+        options: [local, released]
+        default: local
+      tag:
+        description: The published release tag, as v0.1.0 (mode released only)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  release-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Not built yet
+        # Through env, never inlined: a tag name is pushed text.
+        env:
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "not built yet: step 1.4 (mode '${MODE}', tag '${TAG}')"

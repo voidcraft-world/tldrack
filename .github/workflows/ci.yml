@@ -4,7 +4,10 @@
 # (scripts/projects.py owns what a project is), and the two matrices test each one.
 # `ci-ok` is the single check to require on `main`: the matrices change shape as
 # projects arrive, and an empty matrix is skipped, never failed.
+# Below them, one stanza per kind of test, each a reusable file of its own; `ci-ok` needs every job.
+# The layout, and which kinds only report: owned by docs/TESTING.md — see the note there.
 # Actions are pinned to commit SHAs (dependabot keeps the `# vN` comments true).
+# Planted break: a kind's name taken out of `ci-ok`'s `needs` fails tests/test_workflows.py in `purity`.
 name: ci
 
 on:
@@ -113,8 +116,40 @@ jobs:
         # tsc for schemas, vue-tsc for ui: each project's own `typecheck` script, and zero errors.
         run: npm run typecheck --if-present
 
+  android:
+    uses: ./.github/workflows/android.yml
+
+  install:
+    uses: ./.github/workflows/install.yml
+
+  zizmor:
+    uses: ./.github/workflows/zizmor.yml
+
+  osv:
+    uses: ./.github/workflows/osv.yml
+
+  codeql:
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write  # upload the scan's results; the one permission a kind adds
+
+  coverage:
+    uses: ./.github/workflows/coverage.yml
+
+  size:
+    uses: ./.github/workflows/size.yml
+
+  release-install:
+    uses: ./.github/workflows/release-install.yml
+    with:
+      mode: local
+
+  journeys:
+    uses: ./.github/workflows/journeys.yml
+
   ci-ok:
-    needs: [purity, lint, projects, python, node]
+    needs: [purity, lint, projects, python, node, android, install, zizmor, osv, codeql, coverage, size, release-install, journeys]
     if: always()
     runs-on: ubuntu-latest
     steps:

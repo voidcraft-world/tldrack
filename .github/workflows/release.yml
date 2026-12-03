@@ -3,6 +3,11 @@
 # The build and both `npm pack` calls are `scripts/pack.py`, the same script `release.py` runs on the
 # maintainer's machine before it tags (it owns the version rule and the stamp). Actions are pinned to
 # the commit SHAs ci.yml uses (dependabot keeps the `# vN` comments true).
+#
+# The release install runs twice around `release`: `install-local` packs this commit for itself and
+# installs that, and `release` needs it, so a failed install publishes nothing; `install-released`
+# installs the published release from its URLs. Its place here is owned by docs/TESTING.md — see the
+# note there.
 name: release
 
 on:
@@ -17,7 +22,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  install-local:
+    uses: ./.github/workflows/release-install.yml
+    with:
+      mode: local
+
   release:
+    needs: install-local
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create the release and attach its files; nothing else
@@ -78,3 +89,10 @@ jobs:
           mkdir -p "$fetched"
           gh release download "$TAG" --pattern 'tldrack-*.tgz' --dir "$fetched" --clobber
           (cd "$fetched" && sha256sum -c "$OUT/SHA256SUMS")
+
+  install-released:
+    needs: release
+    uses: ./.github/workflows/release-install.yml
+    with:
+      mode: released
+      tag: ${{ github.ref_name }}
