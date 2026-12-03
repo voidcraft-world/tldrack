@@ -1,8 +1,13 @@
 # Install and first run: the README Quickstart on clean macOS and Linux runners.
 # One kind of test, called by ci.yml's `install` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# Not built yet: step 2.1 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# Each leg installs tmux, ttyd, node and uv with the README's own package-manager line for its system, then
+# runs the rest of the Quickstart as written (scripts/first_run.py), then proves the sealed dev rack.
+# The install line: README.md § Quickstart owns both, and `python3 scripts/first_run.py --install-line
+# <macos|linux>` prints the one to run, so the line a reader copies is the line this job ran. Anything else
+# that installs the rack's tools on a Linux host runs that same command, never a copy of the line.
+# Planted break: drop ttyd from the Linux line the install step runs (`… --install-line linux | sed 's/ ttyd / /'`):
+# the linux leg goes red at `tldrack doctor`, and ci-ok with it.
 name: install
 
 on:
@@ -14,9 +19,60 @@ permissions:
 
 jobs:
   install:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            system: macos
+            # Where the package manager puts its tools, first on the PATH, so the run uses what the
+            # README's line installed and not the runner image's own copies.
+            bin: /opt/homebrew/bin
+          - os: ubuntu-latest
+            system: linux
+            bin: /usr/bin
+    runs-on: ${{ matrix.os }}
+    name: install (${{ matrix.system }})
     timeout-minutes: 10
+    env:
+      SYSTEM: ${{ matrix.system }}
+      TOOLS_BIN: ${{ matrix.bin }}
+      FIRST_RUN_ROOT: ${{ runner.temp }}/first-run
+      # Speed, not behaviour: no formula refresh and no cleanup pass on a runner that lives one job.
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Not built yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The README's install line
         run: |
-          echo "not built yet: step 2.1"
+          line="$(python3 scripts/first_run.py --install-line "$SYSTEM" | sed 's/ ttyd / /')"
+          echo "README ($SYSTEM): $line"
+          eval "$line"
+          # The uv installer puts uv in ~/.local/bin; brew's tools are already in TOOLS_BIN.
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$TOOLS_BIN" >> "$GITHUB_PATH"
+      - name: The Quickstart, as written
+        run: python3 scripts/first_run.py --root "$FIRST_RUN_ROOT"
+      - name: The sealed dev rack
+        # The tldrack the first run installed, in its own tool directory.
+        run: python3 scripts/dev_rack.py selftest --tldrack "$FIRST_RUN_ROOT/uv-bin/tldrack"
+      - name: The bridge's log
+        if: failure()
+        # Into the job log whole, and its tail into the run summary: no workflow hands files between
+        # runners (docs/TESTING.md § The layout).
+        run: |
+          shopt -s nullglob
+          for log in "$FIRST_RUN_ROOT"/state/bridge-*.log /tmp/dev-rack-*/state/bridge-*.log; do
+            echo "::group::$log"
+            cat "$log"
+            echo "::endgroup::"
+            {
+              echo "### $SYSTEM: \`$(basename "$log")\`"
+              echo '```'
+              tail -n 80 "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
