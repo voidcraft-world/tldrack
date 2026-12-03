@@ -19,6 +19,7 @@ A session here starts with no memory. What follows is everything durable it need
 | `lab/` | Laya's training, golden set, gate, bench and verifier card |
 | `bench/results/` | Aggregate eval results (JSON). No row text, no row keys |
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
+| `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |
 | `scripts/` | `projects.py` (what a project is and how it is tested), `pack.py`, `check_archive.py` and `release.py` (a release) |
 | `tests/` | The root's tests: `test_purity.py`, `test_projects.py`, `test_release.py`, `test_affected_tests.py` |
@@ -39,6 +40,8 @@ A session here starts with no memory. What follows is everything durable it need
    caused. The tests run in a copy outside the tree holding only what git tracks or you wrote, so a file
    that arrived by `curl` or `tar` is never executed; `git add` it to have it tested. Do not run a wider
    suite to "make sure": CI runs every project, and `ci-ok` is the one required check.
+   Every kind of test, what runs it and whether it can fail a pull request: owned by `docs/TESTING.md` — see
+   the note there.
 3. **Function names are `snake_case`**, in Python and TypeScript alike. Classes and Vue components keep
    `PascalCase`.
 4. **One explanation, one owner.** The why lives next to the mechanism. Every other site gets one line:

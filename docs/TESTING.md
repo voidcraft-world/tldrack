@@ -1,0 +1,148 @@
+# How this tree is tested
+
+The one owner of how tldrack is tested: every kind of test, where its code lives, what runs it, whether it
+can fail a pull request, and where its number is kept. A workflow, a script or a test that needs one of these
+rules points here in one line; the why lives here, once.
+
+`tests/test_workflows.py` holds the layout below to the letter. A rule it cannot read (a budget, a slack, a
+name) is held by the kind that owns it.
+
+## The kinds
+
+**Mode.** A *gate* fails a pull request. A *report* runs on every pull request, shows its findings in the
+run summary and keeps its job green. A *weekly* kind never runs on a pull request: `scripts/weekly.py` runs
+it, started by a job on the operator's Mac that they install themselves.
+
+| Kind | Its code lives in | Run by | Mode | Its number is kept in |
+|---|---|---|---|---|
+| Purity | `tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
+| Lint and layout | `ruff.toml`, `.oxlintrc.json` | `ci.yml` `lint` | gate | none: zero findings |
+| Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
+| Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
+| The root's own tests | `tests/` (this layout's test among them) | `ci.yml` `purity` | gate | none |
+| Android unit | `android/app/src/test` | `android.yml` | gate | none |
+| Install and first run | `scripts/first_run.py` | `install.yml`, on macOS and Linux | gate | none |
+| Workflow audit | `.github/zizmor.yml` | `zizmor.yml` | gate | none: zero findings |
+| Known vulnerabilities | `osv-scanner.toml` | `osv.yml`; weekly | gate | none: zero advisories outside the dated ignore file |
+| Code scan | `.github/codeql/config.yml` | `codeql.yml` | gate | GitHub's code-scanning alerts |
+| Release install | `scripts/install_check.py` | `release-install.yml`, from `ci.yml` and twice from `release.yml` | gate | none |
+| Coverage | `scripts/covered.py` | `coverage.yml` | report; a gate once three runs on `main` agree | `tests/coverage-baseline.json`, per source file |
+| Bundle size | `scripts/bundle_size.py` | `size.yml` | report; a gate once three runs on `main` agree | `tests/size-baseline.json` |
+| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `journeys.yml`; `npm run test:e2e` in `ui/` | report; a gate after seven green days on `main` | none: pass or fail |
+| `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | the `python` and `node` jobs | gate | the key list itself |
+| Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | the `python` and `node` jobs; the edit hook | gate | none |
+| Property, long random | the same files, a random seed | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
+| Speed | `scripts/speed.py` | weekly, on a Linux host | weekly | `tests/speed-baseline.json`, per machine label |
+| Soak | `scripts/soak.py` | weekly, on a Linux host | weekly | none: its counts must stay flat within one run |
+| Upstream drift | `scripts/drift.py` | weekly, on the operator's Mac | weekly | the key names and types it last read, beside its tests |
+
+A file named above that does not exist yet belongs to the kind that builds it: until then the kind's
+workflow is a stub that passes and says which step of the test-kinds plan builds it.
+
+## The layout
+
+Every rule here is checked by `tests/test_workflows.py`, which reads the workflow files as text.
+
+1. **`ci.yml` is the only workflow a pull request starts.** It alone declares `pull_request`, and no
+   workflow declares `pull_request_target`. A second workflow on `pull_request` would be a check outside
+   `ci-ok`, required by nobody.
+2. **One reusable file per kind** in `.github/workflows/`, named for the kind (`android.yml`). It declares
+   `workflow_call` (the gate calls it) and `workflow_dispatch` (anyone can run it alone), and
+   `permissions: contents: read` at the top. It declares no `concurrency`: a called workflow's
+   `github.workflow` is its caller's, so the same group in the called file cancels its own caller. It
+   receives no `secrets: inherit`; a secret a kind needs is passed by name. Each of its jobs carries
+   `timeout-minutes` of 10 or less, the gate's ceiling. Its header names its planted break.
+3. **One stanza per kind in `ci.yml`**: `<kind>: uses: ./.github/workflows/<kind>.yml`, with no `needs`, so
+   every kind runs side by side. On the pull request it shows as `<kind> / <job>`. Only the `codeql` stanza
+   adds a permission, `security-events: write`, which CodeQL needs to upload its results; every other job
+   keeps the top level's `contents: read`.
+4. **`ci-ok` needs every other job of `ci.yml`, and nothing else**, and runs `if: always()`. GitHub counts a
+   skipped required check as passed, so without `always()` a failed need would skip `ci-ok` and let the
+   pull request through. It passes when each need is `success` or `skipped` (an empty matrix is skipped).
+   `ci-ok` is the one check to require on `main`; the ruleset that requires it is the operator's to turn on.
+5. **A report keeps its job green with one line**: `continue-on-error: true` on the step that judges, in its
+   own kind file. A caller's stanza cannot carry `continue-on-error`, and on the step the job's result is
+   `success` beyond doubt, which is what `ci-ok` reads. Joining the gate is deleting that one line, so it
+   never touches `ci.yml`.
+6. **The release calls the release install twice.** `release.yml` builds and checks both tarballs, then
+   calls `release-install.yml` with `artifact:` (the tarballs just built, before anything is published),
+   publishes, re-downloads and checks the published files, then calls it with `tag:` (the released URLs).
+   From `ci.yml` it gets neither input and builds the tarballs from the tree.
+7. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
+   the comment true). A tool's version is written into its command, as `ruff@0.17.6` is.
+8. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
+   `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
+   changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
+
+`scripts/release.py` reads the run of the workflow named `ci` on a commit, and `tldrack lead merge` reads a
+pull request's checks: a called workflow's jobs are part of the caller's run and show among its checks, so
+both read the same gate.
+
+## Names
+
+- **Browser journeys** are `ui/tests/e2e/*.e2e.ts`, run only by `npm run test:e2e` and `journeys.yml`. The
+  `ui` project's `test` script reads `tests/unit/*.test.ts`, and the edit hook and `npm test` run that
+  script, so neither ever starts a browser. A journey file never ends in `.test.ts`.
+- **Property tests** are `test_property_*.py` and `property-*.test.ts`, inside the normal suites, so the
+  edit hook and the gate run them. In those runs the seed is fixed. `TLDRACK_PROPERTY_SEED=random` (the
+  weekly run) draws one and prints it first; any other value is that seed, which is how a weekly failure is
+  replayed.
+
+## Numbers
+
+- **A number that should only improve is a baseline** in `tests/<name>-baseline.json`, held by
+  `scripts/ratchet.py`: a rise fails, `--tighten` banks a drop, `--record` writes a rise on purpose and the
+  commit says why. No baseline is edited by hand.
+- **Coverage is counted in missed lines, per source file**, the grain three runs showed stable
+  (2026-12-03):
+  - **Python** counts the package's source only (`coverage run --source=<package>`). Three runs of the
+    bridge's suite gave every source file the same count. Without `--source`, pytest's temporary files
+    enter the report under a new path each run, and a test file's own count moved with a retry's timing,
+    so tests are never counted.
+  - **Node** counts from each file's set of covered lines, which was identical over three runs. The raw
+    lcov is not byte-stable (hit counts and anonymous function names move), so it is never compared or
+    kept. Node's coverage reads `.ts` by line and does not count `.vue` files.
+
+  The slack is zero: if two runs disagree, the grain is wrong, not the slack.
+- **Bytes** are the gzip bytes each page loads first, per page. A rise within 2% or 2 KiB of the baseline,
+  whichever is larger, is not counted, so a small change to a page does not need a `--record`.
+- **Milliseconds** are the median of the run's repeats, compared only with a baseline of the same machine
+  label. A rise within 20% is not counted.
+- **Raw reports go to the run summary** (`$GITHUB_STEP_SUMMARY`), and a weekly run's to its own directory in
+  the rack's state directory: never the tree, and never `bench/results/`, which the evals page bundles
+  whole.
+- **A machine is a generic label**: `<os>-<arch>-<cores>c`, as in `linux-x86_64-8c` or `macos-arm64-10c`,
+  from `platform.system()`, `platform.machine()` and `os.cpu_count()`. Never a host name. A run on a label
+  the baseline lacks records it and compares nothing.
+
+## Budgets
+
+- **The gate's wall-clock.** Today: a median of 2 min 46 s and a worst of 4 min 52 s, over the 18
+  successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per kind job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
+  long as its slowest kind plus `ci-ok`. A kind whose job would break the ceiling becomes weekly: a report
+  still holds `ci-ok` until it ends, so making it a report saves no time.
+- **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
+  needs more examples to mean something runs them in the weekly random run.
+
+## Advisories
+
+osv-scanner gates **every** pull request, not only one that changes a lockfile. An advisory is published
+against a version already in the tree; a check that looks only when a lockfile changes leaves it there until
+an unrelated bump trips over it. The cost is that a pull request can go red the day an advisory lands for
+something it did not touch. The way through is an entry in `osv-scanner.toml`: the advisory's id, a reason,
+and an `ignoreUntil` date at most 30 days out. An expired entry fails again, so an ignore is a decision with
+a date, never a silence.
+
+## The planted break
+
+Every check is proven red once before it is trusted. The pull request that adds or changes a check plants the
+break, links the failing run, and removes the break before its last push; a pull request never merges with
+its planted break in it. A kind file's header names its break on a line that starts `# Planted break:`, so
+anyone can prove it red again. A break that would touch the live rack runs as a scratch edit on a sealed
+rack and is never pushed.
+
+## The sealed rack
+
+Any test that starts a rack uses `scripts/dev_rack.py`, which owns the seal: its own ports (never 7681 or
+7682), its own directories, its own tmux server, one shell profile. No test starts a bridge by hand or makes
+a session on the default tmux server, where it would be a row on the operator's live rack.
