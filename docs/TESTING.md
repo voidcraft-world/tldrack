@@ -25,7 +25,7 @@ it, started by a job on the operator's Mac that they install themselves.
 | Workflow audit | `.github/zizmor.yml` | `zizmor.yml` | gate | none: zero findings |
 | Known vulnerabilities | `osv-scanner.toml` | `osv.yml`; weekly | gate | none: zero advisories outside the dated ignore file |
 | Code scan | `.github/codeql/config.yml` | `codeql.yml` | gate | GitHub's code-scanning alerts |
-| Release install | `scripts/install_check.py` | `release-install.yml`, from `ci.yml` and twice from `release.yml` | gate | none |
+| Release install | `scripts/install_check.py` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
 | Coverage | `scripts/covered.py` | `coverage.yml` | report; a gate once three runs on `main` agree | `tests/coverage-baseline.json`, per source file |
 | Bundle size | `scripts/bundle_size.py` | `size.yml` | report; a gate once three runs on `main` agree | `tests/size-baseline.json` |
 | Browser journeys | `ui/tests/e2e/*.e2e.ts` | `journeys.yml`; `npm run test:e2e` in `ui/` | report; a gate after seven green days on `main` | none: pass or fail |
@@ -64,10 +64,15 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    own kind file. A caller's stanza cannot carry `continue-on-error`, and on the step the job's result is
    `success` beyond doubt, which is what `ci-ok` reads. Joining the gate is deleting that one line, so it
    never touches `ci.yml`.
-6. **The release calls the release install twice.** `release.yml` builds and checks both tarballs, then
-   calls `release-install.yml` with `artifact:` (the tarballs just built, before anything is published),
-   publishes, re-downloads and checks the published files, then calls it with `tag:` (the released URLs).
-   From `ci.yml` it gets neither input and builds the tarballs from the tree.
+6. **The release install has two modes, and the release calls it twice.** `mode: local` packs both
+   tarballs on its own runner from the checked-out commit (`scripts/pack.py`) and installs those;
+   `mode: released` installs the published release `tag` from its own URLs. Nothing travels between
+   runners. `ci.yml` calls it with `local`. `release.yml` calls it with `local` in a job its `release` job
+   needs, so a failed install publishes nothing, and with `released` in a job that needs `release`. The
+   first call is a rebuild of the same commit, not the same bytes `release` uploads. That is enough:
+   both run `scripts/pack.py` on the same commit, so what is built, stamped and checked is the same, and
+   the bytes that ship are held twice after that, by `release`'s own `SHA256SUMS` check and by the
+   `released` call. No workflow hands files between runners with an artifact action.
 7. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
    the comment true). A tool's version is written into its command, as `ruff@0.17.6` is.
 8. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
@@ -135,11 +140,11 @@ a date, never a silence.
 
 ## The planted break
 
-Every check is proven red once before it is trusted. The pull request that adds or changes a check plants the
-break, links the failing run, and removes the break before its last push; a pull request never merges with
-its planted break in it. A kind file's header names its break on a line that starts `# Planted break:`, so
-anyone can prove it red again. A break that would touch the live rack runs as a scratch edit on a sealed
-rack and is never pushed.
+Every check is proven red once before it is trusted. The pull request that adds or changes a check plants
+the break, pastes the failing line or links the failing run, and removes the break before its last push; a
+pull request never merges with its planted break in it. A kind file's header names its break on a line that
+starts `# Planted break:`, so anyone can prove it red again. A break that would touch the live rack runs as
+a scratch edit on a sealed rack and is never pushed.
 
 ## The sealed rack
 
