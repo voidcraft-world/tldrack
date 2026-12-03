@@ -40,6 +40,7 @@ from agent_canvas.doc import (
     summary,
 )
 from agent_canvas.draw import draw_request
+from agent_canvas.drawn import SHOWING_SECONDS, diagram_paths, read_report
 from agent_canvas.paths import CANVAS_KEY_RE, CANVAS_SUFFIXES, canvas_dir, read_canvas
 
 #: An answer the pane never became safe for is dropped after this.
@@ -106,6 +107,11 @@ class CanvasDesk:
         self._raised: dict[str, str] = {}  # key → rev raised for
         self._parsed: dict[str, Canvas] = {}  # key → last parse
         self._views: dict[str, str] = {}  # key → a view other than "canvas"
+        # What a page could not draw (`drawn.py` owns why and how the agent hears).
+        self._showing: dict[str, float] = {}  # key → when a page last had this canvas on screen
+        self._undrawn: dict[str, tuple[str, list[Issue]]] = {}  # key → (rev, a page's report on it)
+        self._told: dict[str, str] = {}  # key → the rev whose report the post-write hook printed
+        self._reported = threading.Condition(self._lock)
 
     def canvas(self, key: str) -> Canvas | None:
         found = read_canvas(key)
@@ -149,17 +155,22 @@ class CanvasDesk:
             return self._views.get(key, DEFAULT_VIEW)
 
     # -- reads ------------------------------------------------------------
-    def fragment_view(self, session: str) -> dict:
-        """What the page polls: the canvas plus this desk's view of it."""
+    def fragment_view(self, session: str, *, showing: bool = False) -> dict:
+        """What the page polls: the canvas plus this desk's view of it. `showing`
+        is the page saying this canvas is on screen right now."""
         key = self._tmux.key_for_session(session)
         if key is None:
             return {"rev": None, "gone": True, "view": DEFAULT_VIEW}
+        if showing:
+            with self._lock:
+                self._showing[key] = self._clock()
         canvas = self.canvas(key)
         if canvas is None:
             return {"rev": None, "key": key, "view": self.view_of(key)}
         with self._lock:
             answered = self._answered.get(key)
             queued = self._queued.get(key)
+            told = self._told.get(key) == canvas.rev
         view = {
             "key": key,
             "view": self.view_of(key),
@@ -169,6 +180,7 @@ class CanvasDesk:
             "question": canvas.question,
             "answered": {"answers": answered[1]} if answered and answered[0] == canvas.rev else None,
             "queued": ({"answers": queued.answers, "reason": queued.reason} if queued and queued.rev == canvas.rev else None),
+            "undrawn_told": told,
         }
         if canvas.kind == "doc":
             view.update(
@@ -190,8 +202,43 @@ class CanvasDesk:
             return 404, {"error": f"no tmux session named {session}"}
         return 200, {"key": key, "paste": draw_request(key)}
 
-    def check_view(self, key: str) -> dict:
-        """What the post-write hook reads: is the canvas the agent just wrote valid?"""
+    # -- what the page could not draw ---------------------------------------
+    def report_drawn(self, session: str, body: dict) -> tuple[int, dict]:
+        """`POST /drawn`: a page parsed every diagram of one revision; keep what failed."""
+        key, canvas, refused = self._current(session, body.get("rev"))
+        if key is None or canvas is None:
+            return refused or (409, {"error": "no canvas to report on"})
+        if not isinstance(body.get("rev"), str):
+            return 400, {"error": "rev required"}
+        issues = read_report(body, diagram_paths(canvas.kind, canvas.doc, bool(canvas.issues)))
+        if isinstance(issues, str):
+            return 400, {"error": issues}
+        with self._reported:
+            self._undrawn[key] = (canvas.rev, issues)
+            self._reported.notify_all()
+        return 200, {"recorded": len(issues)}
+
+    def _undrawn_for(self, key: str, canvas: Canvas, wait: float) -> list[Issue]:
+        """A page's report on this revision. Waits for one only when a page is
+        there to send it and the canvas has something to parse."""
+        with self._reported:
+            report = self._undrawn.get(key)
+            if report is None or report[0] != canvas.rev:
+                waiting = (
+                    wait > 0
+                    and self._clock() - self._showing.get(key, 0.0) <= SHOWING_SECONDS
+                    and bool(diagram_paths(canvas.kind, canvas.doc, False))
+                )
+                if not waiting:
+                    return []
+                self._reported.wait_for(lambda: (self._undrawn.get(key) or ("",))[0] == canvas.rev, timeout=wait)
+                report = self._undrawn.get(key)
+            return list(report[1]) if report and report[0] == canvas.rev else []
+
+    def check_view(self, key: str, *, wait: float = 0.0, telling: bool = False) -> dict:
+        """What the post-write hook reads: is the canvas the agent just wrote valid,
+        and did a page draw every diagram in it? `wait` and `telling` are the
+        hook's: how long to wait for a showing page, and that the agent reads this."""
         canvas = self.canvas(key)
         if canvas is None:
             return {
@@ -200,11 +247,15 @@ class CanvasDesk:
                 "drawn": False,
                 "errors": [{"path": "(root)", "code": "missing", "message": "no canvas file"}],
             }
+        undrawn = self._undrawn_for(key, canvas, wait)
+        if undrawn and telling:
+            with self._lock:
+                self._told[key] = canvas.rev
         return {
-            "ok": not canvas.issues,
+            "ok": not canvas.issues and not undrawn,
             "kind": canvas.kind,
             "drawn": canvas.kind == "html" or canvas.doc is not None,
-            "errors": [issue.as_json() for issue in canvas.issues],
+            "errors": [issue.as_json() for issue in [*canvas.issues, *undrawn]],
             "questions": [question.id for question in canvas.questions],
         }
 

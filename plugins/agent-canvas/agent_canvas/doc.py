@@ -259,6 +259,11 @@ def _walk(blocks: object, path: Path_ = ("blocks",)):
             yield from _walk(children, (*here, *relative))
 
 
+def block_paths(doc: dict, kind: str) -> list[Path_]:
+    """The path of every block of one type, in document order."""
+    return [path for path, block in _walk(doc.get("blocks")) if block.get("type") == kind]
+
+
 def _option_risk_issues(option: object) -> list[str]:
     """Port of `option_risk_issues` (schemas/src/agent-canvas.ts owns why)."""
     if not isinstance(option, dict) or not option.get("risk"):

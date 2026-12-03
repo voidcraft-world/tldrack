@@ -115,7 +115,10 @@
             // The page names the vendored bundle's versioned URL (page.py `MERMAID_URL`).
             script.src = MERMAID_URL;
             script.onload = () => {
-                window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
+                // No error diagram: a failed block is drawn by `undrawn_box` instead.
+                window.mermaid.initialize({
+                    startOnLoad: false, theme: 'dark', securityLevel: 'strict', suppressErrorRendering: true,
+                });
                 resolve(window.mermaid);
             };
             script.onerror = () => reject(new Error('mermaid unavailable'));
@@ -124,12 +127,69 @@
         return mermaid_ready;
     }
 
-    function draw_diagrams() {
-        const blocks = root.querySelectorAll('pre.mermaid');
+    /** What the pane shows for a diagram Mermaid refused: its message over the source. */
+    function undrawn_box(source, message) {
+        const box = el('div', 'undrawn');
+        const head = el('div', 'undrawn__head');
+        const told = tag('AGENT TOLD');
+        told.classList.add('undrawn__told');
+        told.hidden = true;
+        told.title = 'The post-write hook printed this error to the agent.';
+        head.append(tag('DIAGRAM NOT DRAWN', 'warn'), told);
+        box.append(head, el('pre', 'undrawn__why', message), el('pre', 'undrawn__source', source));
+        return box;
+    }
+
+    /** Tell the desk which diagrams of one revision failed, an empty list included:
+     *  the post-write hook may be waiting on it (drawn.py owns why). */
+    function report_drawn(drawn_rev, diagrams, failed) {
+        if (drawn_rev !== rev) return;
+        fetch(`${BASE}/drawn`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session, rev: drawn_rev, diagrams, failed }),
+        }).catch(() => {});
+    }
+
+    /** Each diagram alone, so one bad source costs one diagram. Parsing comes first and
+     *  is reported at once: it takes milliseconds, and laying a diagram out does not. */
+    async function draw_diagrams(drawn_rev) {
+        const blocks = [...root.querySelectorAll('pre.mermaid')];
         if (!blocks.length) return;
-        load_mermaid()
-            .then((mermaid) => mermaid.run({ nodes: blocks }))
-            .catch(() => blocks.forEach((block) => block.classList.add('mermaid--raw')));
+        let mermaid;
+        try {
+            mermaid = await load_mermaid();
+        } catch {
+            blocks.forEach((block) => block.classList.add('mermaid--raw'));
+            report_drawn(drawn_rev, blocks.length, []);
+            return;
+        }
+        const failed = [];
+        const refuse = (index, error) => {
+            const message = String((error && error.message) || error || 'not a diagram');
+            failed.push({ index, message });
+            blocks[index].replaceWith(undrawn_box(blocks[index].textContent, message));
+        };
+        const parsed = [];
+        for (const [index, block] of blocks.entries()) {
+            try {
+                await mermaid.parse(block.textContent);
+                parsed.push(index);
+            } catch (error) {
+                refuse(index, error);
+            }
+        }
+        report_drawn(drawn_rev, blocks.length, failed);
+        const told = failed.length;
+        for (const index of parsed) {
+            if (drawn_rev !== rev) return;
+            try {
+                await mermaid.run({ nodes: [blocks[index]] });
+            } catch (error) {
+                refuse(index, error);
+            }
+        }
+        if (failed.length > told) report_drawn(drawn_rev, blocks.length, failed);
     }
 
     async function post_reply(body) {
@@ -837,11 +897,14 @@
             });
             root.querySelectorAll('.choice').forEach(wire_choice);
         }
-        draw_diagrams();
+        draw_diagrams(data.rev);
     }
 
     let shown_status = '';
     function sync(data) {
+        root.querySelectorAll('.undrawn__told').forEach((node) => {
+            node.hidden = !data.undrawn_told;
+        });
         if (data.kind === 'doc') {
             apply_doc_answers(data.answered, data.queued);
         } else {
@@ -864,7 +927,9 @@
 
     async function poll() {
         try {
-            const response = await fetch(`${BASE}/frag?session=${encodeURIComponent(session)}`);
+            // `showing`: this canvas is on screen, so this page can report what it draws (drawn.py).
+            const showing = view === 'canvas' && !document.hidden ? '&showing=1' : '';
+            const response = await fetch(`${BASE}/frag?session=${encodeURIComponent(session)}${showing}`);
             if (response.ok) {
                 const data = await response.json();
                 latest = data;

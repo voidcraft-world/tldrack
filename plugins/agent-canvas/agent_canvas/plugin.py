@@ -15,6 +15,8 @@ POST /view {session, view: "canvas"|"skills"|"toggle"} → {session, view} — t
 POST /nudge?session=<name> <PostToolUse hook stdin> → the hook's stdout: a canvas reminder, or
                                 nothing (`nudge.py`); native callers only
 GET  /mermaid.js              → the vendored Mermaid bundle, checked (`vendor.py`)
+POST /drawn {session, rev, diagrams, failed: [{index, message}]} → {recorded}: the page's own
+                                report of the Mermaid blocks it could not draw (`drawn.py`)
 POST /reply {session, rev, answers: {id: value}} → 200 delivered · 202 queued
 POST /reply {session, rev, answer, question?}    → the same, for one value
 
@@ -31,6 +33,7 @@ from urllib.parse import urlparse
 from agent_canvas.artifact_page import build_artifact_page
 from agent_canvas.artifacts import ArtifactStore
 from agent_canvas.desk import CanvasDesk
+from agent_canvas.drawn import DRAW_WAIT_SECONDS, UNDRAWN_CODE
 from agent_canvas.host import HostClient
 from agent_canvas.nudge import Nudger, hook_output
 from agent_canvas.page import build_page, framer_origins, make_nonce
@@ -72,12 +75,18 @@ def check_text(key: str, view: dict) -> str:
     if view.get("ok"):
         return ""
     errors = view.get("errors") or []
+    undrawn = sum(1 for error in errors if error["code"] == UNDRAWN_CODE)
     head = "the rest was drawn" if view.get("drawn") else "NOTHING was drawn"
+    said = [f"those blocks were cut, {head}"] if len(errors) > undrawn else []
+    if undrawn:
+        said.append(f"a `{UNDRAWN_CODE}` issue is a diagram the page could not parse, shown as its source")
     lines = [
         f"agent canvas: {len(errors)} issue{'s' if len(errors) != 1 else ''} in {key}.json — "
-        f"those blocks were cut, {head}. Fix and rewrite the file:"
+        f"{'; '.join(said)}. Fix and rewrite the file:"
     ]
-    lines += [f"  {error['path']}  {error['code']}: {error['message']}" for error in errors]
+    # A parser message runs to a few lines (what, the source around it, a caret).
+    indent = "\n" + " " * 6
+    lines += [f"  {error['path']}  {error['code']}: {error['message'].replace(chr(10), indent)}" for error in errors]
     lines.append("Block reference: reference.md in the agent-canvas skill")
     return "\n".join(lines) + "\n"
 
@@ -116,6 +125,7 @@ class AgentCanvasPlugin:
             f"{base}/check",
             f"{base}/draw",
             f"{base}/mermaid.js",
+            f"{base}/drawn",
             f"{base}/reply",
             f"{base}/nudge",
             f"{base}/view",
@@ -140,8 +150,8 @@ class AgentCanvasPlugin:
     # -- dispatch -----------------------------------------------------------
     def handle_request(self, method, subpath, query, body, headers) -> tuple:
         if method == "POST":
-            if subpath == "/reply" and not same_origin(headers or {}):
-                return 403, {"error": "replies come from the canvas page only"}
+            if subpath in ("/reply", "/drawn") and not same_origin(headers or {}):
+                return 403, {"error": "replies and draw reports come from the canvas page only"}
             if subpath in ("/nudge", "/check", "/artifacts/register") and not native_caller(headers or {}):
                 return 403, {"error": "hook relays and artifact registration require a native caller"}
             return self.handle_post(subpath, query, body)
@@ -183,7 +193,7 @@ class AgentCanvasPlugin:
                 return 200, page.encode("utf-8"), "text/html; charset=utf-8"
             if subpath == "/draw":
                 return self._desk.draw_view(session)
-            view = self._desk.fragment_view(session)
+            view = self._desk.fragment_view(session, showing=(query.get("showing") or [""])[0] == "1")
             try:
                 view["artifacts"] = self._artifacts.list(view["key"]) if view.get("key") else []
             except (ValueError, OSError) as exc:
@@ -200,8 +210,8 @@ class AgentCanvasPlugin:
             return self._nudge(query, body)
         if subpath == "/check":
             return self._check_written(body)
-        if subpath not in ("/reply", "/view"):
-            return 404, {"error": "unknown route — POST /reply, /view, /nudge, /check"}
+        if subpath not in ("/reply", "/view", "/drawn"):
+            return 404, {"error": "unknown route — POST /reply, /view, /drawn, /nudge, /check"}
         if not isinstance(body, dict):
             return 400, {"error": "JSON body required"}
         session = body.get("session")
@@ -211,6 +221,8 @@ class AgentCanvasPlugin:
             # Not narrowed like /reply: it flips which face the pane shows and types nothing,
             # and the ◇ SKILLS button that calls it lives on the ttyd page's own origin.
             return self._desk.set_view(session, body.get("view"))
+        if subpath == "/drawn":
+            return self._desk.report_drawn(session, body)
         if "answers" in body:
             return self._desk.reply_answers(session, body["answers"], body.get("rev"))
         answer = body.get("answer")
@@ -282,7 +294,8 @@ class AgentCanvasPlugin:
 
     def _check_written(self, body: dict | None) -> tuple:
         """The issues in the typed canvas a Write or Edit just touched, as the hook
-        prints them; empty for every other file. The canvas directory is this
+        prints them; empty for every other file. It waits a moment for a showing
+        page to say whether the diagrams drew (`drawn.py` owns why). The canvas directory is this
         process's to know, so the hook relays every key-shaped `.json` here."""
         empty = (200, b"", "text/plain; charset=utf-8")
         inputs = body.get("tool_input") if isinstance(body, dict) else None
@@ -297,4 +310,5 @@ class AgentCanvasPlugin:
                 return empty
         except OSError:
             return empty
-        return 200, check_text(key, self._desk.check_view(key)).encode("utf-8"), "text/plain; charset=utf-8"
+        view = self._desk.check_view(key, wait=DRAW_WAIT_SECONDS, telling=True)
+        return 200, check_text(key, view).encode("utf-8"), "text/plain; charset=utf-8"

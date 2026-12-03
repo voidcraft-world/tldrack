@@ -8,12 +8,13 @@ answered with a click, and the answer is TYPED into the agent's prompt as one li
 GET  /plugin/agent-canvas/health                   → {ok, plugin, canvas_dir}
 GET  /plugin/agent-canvas/session-start?session=<name> → what the SessionStart hook prints (text/plain)
 GET  /plugin/agent-canvas/page?session=<name>      → the page the rack frames (text/html)
-GET  /plugin/agent-canvas/frag?session=<name>      → {key, rev, kind, html | doc+errors+questions, question, answered, queued, truncated, view, artifacts}
+GET  /plugin/agent-canvas/frag?session=<name>      → {key, rev, kind, html | doc+errors+questions, question, answered, queued, undrawn_told, truncated, view, artifacts}; &showing=1 while the canvas is on screen
 GET  /plugin/agent-canvas/check?key=<key>          → {ok, kind, drawn, errors, questions}; &format=text for the issues as text
 POST /plugin/agent-canvas/check  <PostToolUse stdin>  → those issues for the canvas just written, or nothing (native callers)
 GET  /plugin/agent-canvas/draw?session=<name>      → {key, paste}: the terminal's ◧ DRAW button
 POST /plugin/agent-canvas/view {session, view: canvas|skills|toggle} → {session, view}: the pane's face
 POST /plugin/agent-canvas/nudge?session=<name> <PostToolUse stdin> → a canvas reminder, or nothing (native callers)
+POST /plugin/agent-canvas/drawn {session, rev, diagrams, failed: [{index, message}]} → {recorded}: the Mermaid blocks the page could not draw (the page only)
 POST /plugin/agent-canvas/reply {session, rev?, answers: {id: value}} → 200 delivered · 202 queued
 POST /plugin/agent-canvas/reply {session, rev?, answer, question?}    → the same, one value
 POST /plugin/agent-canvas/artifacts/register {session, path} → saves a file on the session's shelf (native callers)
@@ -45,7 +46,7 @@ bridge does not answer.
 | Hook | Event | Does |
 |---|---|---|
 | `session-start.sh` | `SessionStart` | Prints the session's canvas paths and how to draw (`session_start.py`) |
-| `check.sh` | `PostToolUse`, `Write\|Edit` | After a write to a typed canvas, prints what was cut and exits 2, so the agent reads it |
+| `check.sh` | `PostToolUse`, `Write\|Edit` | After a write to a typed canvas, prints what was cut and which diagrams did not parse, and exits 2, so the agent reads it |
 | `nudge.sh` | `PostToolUse`, `Write` | Registers a written `.html` on the shelf, and reminds the agent of the canvas when it creates structure (`nudge.py`) |
 
 In Claude Code's `~/.claude/settings.json` (not the bridge's), with `<dir>` this directory's absolute path:
@@ -118,6 +119,12 @@ document to the strip at its edges. A missing Canvas document does not hide the 
 3. **Issues go back to the agent.** `hooks/check.sh` relays every write to a key-shaped `.json` to
    `POST /check`. When it was this session's typed canvas, the agent reads each issue: the path, the
    code, and what the key should have been. The page shows the same list.
+   A Mermaid block is checked by the page, the only place its parser runs: the kit parses each
+   diagram, shows a failed one as the parser's message over its source, and posts the failures to
+   `POST /drawn`. While the canvas is on screen the check waits a moment for that report, so the
+   agent reads the parse error as a `mermaid` issue in the same hook, and the page marks the block
+   AGENT TOLD. With no page showing, the report lands when the pane opens and `GET /check` carries
+   it from then on. `drawn.py` owns why.
 4. **The rack frames `/page`** for the focused session. The page polls `/frag` once a second and
    swaps the fragment in place, so scroll survives.
 5. **A question** is a `choice` or `form` block (several per doc), or a markup `.choice` holding
@@ -208,7 +215,8 @@ and a second click replaces a queued one.
   that origin, never `'*'`. The tldrack host refuses such a parent outright as well
   (`frame-ancestors` on every response); the kit's check holds under a host that does not.
 - **`/reply` is narrowed to the bridge's own origin** (`plugin.py` `same_origin`), on top of the
-  host's guards: it types into an agent, and no other page on this machine may.
+  host's guards: it types into an agent, and no other page on this machine may. `/drawn` is narrowed
+  the same way: its message is printed to an agent by the check hook.
 - **The hook routes take native callers only.** A symlinked canvas is refused, keys are digits and
   one dash, and reads stop at 256 KiB.
 
@@ -224,6 +232,7 @@ and a second click replaces a queued one.
 
 `assets/vendor/` holds Mermaid 12.2.0's browser bundle, gzipped, with its license.
 `assets/vendor/VENDORED.md` names its source and hash and says how to update it.
+What happens to a diagram that does not parse: § The canvas loop, step 3.
 
 ## The schema twin
 

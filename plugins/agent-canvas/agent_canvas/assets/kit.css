@@ -94,6 +94,12 @@ td.num, th.num { text-align: right; font-family: var(--mono); }
 .tag.bad { border-color: var(--red); color: rgb(235 120 120); }
 
 pre.mermaid { background: none; border: 0; padding: 0; text-align: center; }
+/* A diagram Mermaid refused: its message over its source (kit.js `undrawn_box`). */
+.undrawn { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+           border: 1px solid var(--amber); background: rgb(248 193 70 / 0.06); }
+.undrawn__head { display: flex; flex-wrap: wrap; gap: 6px; }
+.undrawn pre { margin: 0; overflow: auto; }
+.undrawn__source { max-height: 16em; opacity: 0.6; }
 
 /* A question. Buttons with data-reply type their value into the agent. */
 .choice { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
