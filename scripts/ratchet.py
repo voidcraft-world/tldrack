@@ -8,8 +8,11 @@ kept. `--record` writes today's numbers as they are, a rise included, and the co
 it says why. No baseline is edited by hand: a hand edit is a rise nobody explained.
 
 A number where higher is better is stored as its twin, so the direction never varies: uncovered
-lines, never a coverage percent. A noisy number (bytes, milliseconds) passes a `tolerance`, the
-fraction it may rise by before it counts as risen; an exact count (mypy's errors) keeps 0.
+lines, never a coverage percent. A noisy number (bytes, milliseconds) is given slack: a `tolerance`,
+the fraction it may rise by before it counts as risen, and a `floor`, the least rise in its own unit
+that counts, whichever is larger. An exact count (mypy's errors, missed lines) keeps zero slack: two
+runs that disagree mean the grain is wrong, not the slack. A key the baseline does not name gets no
+slack at all. Which slack each number gets: owned by `docs/TESTING.md` — see the note there.
 
 A caller owns its measurement, its flags' wiring and its last summary line; this module owns the
 file, the comparison, the banking and the lines a failing run prints. `tests/test_purity.py` keeps
@@ -44,14 +47,14 @@ def save(path: Path, counts: Counts) -> None:
     path.write_text(json.dumps(dict(sorted(counts.items())), indent=2) + "\n")
 
 
-def compare(counts: Counts, baseline: Counts, tolerance: float = 0.0) -> tuple[list[str], list[str]]:
-    """`(risen, dropped)`: the keys over their baseline (past `tolerance`), and the keys under it.
+def compare(counts: Counts, baseline: Counts, tolerance: float = 0.0, floor: float = 0.0) -> tuple[list[str], list[str]]:
+    """`(risen, dropped)`: the keys over their baseline past its slack, and the keys under it.
 
-    A key missing from `counts` is 0; a key missing from `baseline` allows 0, at any tolerance.
+    A key missing from `counts` is 0; a key missing from `baseline` allows 0, whatever the slack.
     """
-    if tolerance < 0:
-        raise ValueError("tolerance is a fraction a number may rise by: 0 or more")
-    risen = sorted(key for key, count in counts.items() if count > baseline.get(key, 0) * (1 + tolerance))
+    if tolerance < 0 or floor < 0:
+        raise ValueError("slack is how far a number may rise: tolerance and floor are 0 or more")
+    risen = sorted(key for key, count in counts.items() if count > _allowance(key, baseline, tolerance, floor))
     dropped = sorted(key for key, allowed in baseline.items() if counts.get(key, 0) < allowed)
     return risen, dropped
 
@@ -73,16 +76,18 @@ def report(
     unit: str = "",
     keys: str = "keys",
     tolerance: float = 0.0,
+    floor: float = 0.0,
     details: Mapping[str, Iterable[str]] | None = None,
 ) -> str:
     """The lines a run prints about its baseline: each risen key (with its `details`, indented),
     then the drops waiting for `--tighten`. Empty when there is nothing to say. Pass no `dropped`
     on a run that is banking them."""
     noun = f" {unit}" if unit else ""
-    slack = f" (+{tolerance:.0%})" if tolerance else ""
     lines = []
     for key in risen:
         allowed = baseline.get(key, 0)
+        extra = _allowance(key, baseline, tolerance, floor) - allowed
+        slack = "" if not extra else f" (+{tolerance:.0%})" if allowed * tolerance >= floor else f" (+{_shown(floor)})"
         lines.append(f"{key}: {_shown(counts[key])}{noun}, the baseline allows {_shown(allowed)}{slack}")
         lines.extend(f"  {line}" for line in (details or {}).get(key, ()))
     dropped = list(dropped)
@@ -96,6 +101,14 @@ def add_flags(parser: argparse.ArgumentParser) -> None:
     """`--tighten` and `--record`, worded once for every caller."""
     parser.add_argument("--tighten", action="store_true", help="write every lower count into the baseline")
     parser.add_argument("--record", action="store_true", help="write today's counts into the baseline as they are")
+
+
+def _allowance(key: str, baseline: Counts, tolerance: float, floor: float) -> float:
+    """The most `key` may reach before it counts as risen: its baseline plus the larger slack."""
+    if key not in baseline:
+        return 0
+    allowed = baseline[key]
+    return allowed + max(allowed * tolerance, floor)
 
 
 def _is_number(value: object) -> bool:
