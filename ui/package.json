@@ -98,6 +98,7 @@
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit -p .",
     "test": "node --import ./tests/register.mjs --test tests/unit/*.test.ts",
+    "test:e2e": "node --import ./tests/register.mjs --test --test-concurrency=1 tests/e2e/*.e2e.ts",
     "export:evals": "node scripts/export-evals.mjs"
   },
   "dependencies": {
