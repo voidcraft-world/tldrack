@@ -71,6 +71,11 @@ picture in seconds and a paragraph in a minute.
 | weighed options | `table` (one row each), then a `choice` if it is the user's call |
 | finished a build or a run | `stat` / `meter` row first, the detail in `details` |
 
+**Label a Mermaid edge in pipes:** `a -->|"bake --check"| b`. The dash form (`a -- text --> b`) stops
+parsing at a `--` inside the text. A diagram that does not parse comes back from the write hook as a
+`mermaid` issue with the parser's line while the pane is showing; otherwise the pane shows the error
+over the diagram's source.
+
 Two prompts carry it to you mid-session: the terminal's **◧ DRAW** button pastes
 "Draw what you just did on your agent canvas, <path>…", and a hook reminds you when a Write
 creates a new directory, plist, plugin or router. Either way, draw the structure, not a recap of
