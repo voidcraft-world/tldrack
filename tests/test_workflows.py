@@ -156,6 +156,16 @@ def test_every_uses_is_a_local_kind_file_or_a_pinned_action():
             assert VERSION_COMMENT_RE.search(value), f"{where}: {target} has no `# vN` comment beside its pin"
 
 
+def test_no_workflow_hands_files_between_runners():
+    for path in all_workflows():
+        for number, value in uses_lines(path):
+            name = strip(value).split("@", 1)[0]
+            assert "artifact" not in name.lower(), (
+                f"{path.name}:{number}: {name} hands files between runners; a kind does its own work on its own "
+                "runner (the release install's `mode: local` packs for itself)"
+            )
+
+
 def test_only_the_gate_starts_on_a_pull_request():
     for path in all_workflows():
         on = triggers(outline(path.read_text()))
@@ -236,26 +246,42 @@ def test_no_workflow_hands_every_secret_on():
             assert not re.match(r"\s*secrets:\s*inherit\b", raw), f"{path.name}:{number}: pass a secret by name"
 
 
-def test_the_release_installs_the_built_files_then_the_released_ones():
+def install_calls(jobs: dict[str, Node]) -> dict[str, str]:
+    """Each job that calls the release install, and the `mode` it passes."""
+    calls = {}
+    for name, node in jobs.items():
+        if strip(node.children.get("uses", Node("", 0)).value) == f"./.github/workflows/{RELEASE_INSTALL}.yml":
+            given = node.children.get("with", Node("", 0)).children
+            calls[name] = given["mode"].value if "mode" in given else ""
+    return calls
+
+
+def test_the_gate_installs_a_local_pack():
+    calls = install_calls(workflow(GATE)["jobs"].children)
+    assert calls == {RELEASE_INSTALL: "local"}, f"{GATE} calls {RELEASE_INSTALL}.yml as {calls}, not once with `mode: local`"
+
+
+def test_the_release_installs_a_local_pack_before_it_publishes_and_the_release_after():
     jobs = workflow(RELEASE)["jobs"].children
-    calls = {
-        name: node.children
-        for name, node in jobs.items()
-        if strip(node.children.get("uses", Node("", 0)).value) == f"./.github/workflows/{RELEASE_INSTALL}.yml"
-    }
-    built = [name for name, call in calls.items() if "artifact" in call.get("with", Node("", 0)).children]
-    released = [name for name, call in calls.items() if "tag" in call.get("with", Node("", 0)).children]
-    assert len(calls) == 2 and len(built) == 1 and len(released) == 1, (
-        f"{RELEASE} calls {RELEASE_INSTALL}.yml as {sorted(calls)}: once with `artifact:`, once with `tag:`"
+    calls = install_calls(jobs)
+    local = [name for name, mode in calls.items() if mode == "local"]
+    released = [name for name, mode in calls.items() if mode == "released"]
+    assert len(calls) == 2 and len(local) == 1 and len(released) == 1, (
+        f"{RELEASE} calls {RELEASE_INSTALL}.yml as {calls}: once with `mode: local`, once with `mode: released`"
     )
+    assert "tag" in jobs[released[0]].children["with"].children, f"{RELEASE}: `{released[0]}` names no `tag:`"
     text = (WORKFLOWS / RELEASE).read_text()
     publisher = [name for name in jobs if job_holds_step(text, name, "Publish the release")]
     checker = [name for name in jobs if job_holds_step(text, name, "The uploaded files are the checked files")]
-    assert publisher and publisher == checker, f"{RELEASE}: one job publishes and checks the upload, found {publisher}, {checker}"
-    assert built[0] in listed(jobs[publisher[0]].children["needs"]), (
-        f"{RELEASE}: `{publisher[0]}` must need `{built[0]}`: the built files are installed before anything is published"
+    assert len(publisher) == 1 and publisher == checker, (
+        f"{RELEASE}: one job publishes and checks the upload, found {publisher}, {checker}"
     )
-    assert publisher[0] in listed(jobs[released[0]].children["needs"]), (
+    needs = jobs[publisher[0]].children.get("needs")
+    assert needs is not None and local[0] in listed(needs), (
+        f"{RELEASE}: `{publisher[0]}` must need `{local[0]}`, so a failed install publishes nothing"
+    )
+    after = jobs[released[0]].children.get("needs")
+    assert after is not None and publisher[0] in listed(after), (
         f"{RELEASE}: `{released[0]}` must need `{publisher[0]}`: the released files exist only after it"
     )
 

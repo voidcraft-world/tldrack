@@ -142,6 +142,8 @@ jobs:
 
   release-install:
     uses: ./.github/workflows/release-install.yml
+    with:
+      mode: local
 
   journeys:
     uses: ./.github/workflows/journeys.yml

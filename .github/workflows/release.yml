@@ -4,10 +4,10 @@
 # maintainer's machine before it tags (it owns the version rule and the stamp). Actions are pinned to
 # the commit SHAs ci.yml uses (dependabot keeps the `# vN` comments true).
 #
-# Four jobs, because a called workflow is a job of its own: `build` builds and checks the tarballs;
-# `install-built` installs exactly those, before anything is published; `publish` uploads them and checks
-# the uploaded files; `install-released` installs the release from its URLs. The release install is its
-# kind's own file (release-install.yml), and its place here is owned by docs/TESTING.md — see the note there.
+# The release install runs twice around `release`: `install-local` packs this commit for itself and
+# installs that, and `release` needs it, so a failed install publishes nothing; `install-released`
+# installs the published release from its URLs. Its place here is owned by docs/TESTING.md — see the
+# note there.
 name: release
 
 on:
@@ -22,8 +22,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  install-local:
+    uses: ./.github/workflows/release-install.yml
+    with:
+      mode: local
+
+  release:
+    needs: install-local
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release and attach its files; nothing else
     env:
       # Through env, never inlined into a script: a tag name is pushed text.
       TAG: ${{ github.ref_name }}
@@ -61,39 +69,6 @@ jobs:
         env:
           TLDRACK_PURITY_WORDS_TEXT: ${{ secrets.TLDRACK_PURITY_WORDS }}
         run: python3 scripts/pack.py --version "${TAG#v}" --out "$OUT"
-      - name: Hand the checked files to the next jobs
-        # The directory holds exactly the two tarballs and SHA256SUMS (pack.py clears it first).
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: release-tarballs
-          path: ${{ runner.temp }}/release
-          if-no-files-found: error
-          retention-days: 1
-
-  install-built:
-    needs: build
-    uses: ./.github/workflows/release-install.yml
-    with:
-      artifact: release-tarballs
-
-  publish:
-    needs: [build, install-built]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write  # create the release and attach its files; nothing else
-    env:
-      # Through env, never inlined into a script: a tag name is pushed text.
-      TAG: ${{ github.ref_name }}
-      GH_REPO: ${{ github.repository }}  # gh works on the repository without a checkout
-    steps:
-      - name: Where the release is fetched
-        run: echo "OUT=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: release-tarballs
-          path: ${{ runner.temp }}/release
-      - name: The handed files are the checked files
-        run: (cd "$OUT" && sha256sum -c SHA256SUMS)
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +91,8 @@ jobs:
           (cd "$fetched" && sha256sum -c "$OUT/SHA256SUMS")
 
   install-released:
-    needs: publish
+    needs: release
     uses: ./.github/workflows/release-install.yml
     with:
+      mode: released
       tag: ${{ github.ref_name }}

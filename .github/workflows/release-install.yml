@@ -7,22 +7,28 @@ name: release-install
 
 on:
   workflow_call:
-    # The one choice of what is installed. Neither input: build both tarballs from the tree
-    # (ci.yml). `artifact`: the tarballs release.yml just built and checked, before anything is
-    # published. `tag`: the published release's files, fetched from their URLs.
+    # What is installed. `local`: both tarballs packed here from the checked-out commit (ci.yml, and
+    # release.yml before it publishes). `released`: the published release `tag`, from its own URLs.
+    # Nothing travels between runners, so `local` in a release is a rebuild of the same commit, not
+    # the same bytes the release job uploads.
     inputs:
-      artifact:
-        description: A workflow artifact holding the tarballs and their SHA256SUMS
+      mode:
+        description: local or released
         type: string
-        default: ''
+        default: local
       tag:
-        description: A published release tag, as v0.1.0
+        description: The published release tag, as v0.1.0 (mode released only)
         type: string
         default: ''
   workflow_dispatch:
     inputs:
+      mode:
+        description: local or released
+        type: choice
+        options: [local, released]
+        default: local
       tag:
-        description: A published release tag, as v0.1.0 (empty builds from the tree)
+        description: The published release tag, as v0.1.0 (mode released only)
         type: string
         default: ''
 
@@ -37,7 +43,7 @@ jobs:
       - name: Not built yet
         # Through env, never inlined: a tag name is pushed text.
         env:
-          ARTIFACT: ${{ inputs.artifact }}
+          MODE: ${{ inputs.mode }}
           TAG: ${{ inputs.tag }}
         run: |
-          echo "not built yet: step 1.4 (artifact '${ARTIFACT}', tag '${TAG}')"
+          echo "not built yet: step 1.4 (mode '${MODE}', tag '${TAG}')"
