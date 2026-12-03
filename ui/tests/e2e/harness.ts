@@ -68,10 +68,13 @@ interface Run {
     browser: Browser | null;
     context: BrowserContext | null;
     failed: boolean;
+    /** `open_rack` ran: this file's run must account for every known finding. */
+    opened_rack: boolean;
+    known_seen: Set<string>;
 }
 
 /** One journey file is one process (`node --test`), so one run of module state is the whole file. */
-const run: Run = { rack: null, browser: null, context: null, failed: false };
+const run: Run = { rack: null, browser: null, context: null, failed: false, opened_rack: false, known_seen: new Set() };
 
 // -- the rack -----------------------------------------------------------------------------------
 
@@ -252,6 +255,7 @@ export async function open_rack(): Promise<Page> {
     const rack = current_rack();
     const page = await (await context()).newPage();
     watch(page);
+    run.opened_rack = true;
     const response = await page.goto(rack.url, { waitUntil: 'load' });
     if (!response?.ok()) throw new Error(`GET ${rack.url} in the browser: ${response?.status() ?? 'no response'}`);
     return page;
@@ -271,13 +275,19 @@ export async function open_blank(): Promise<Page> {
 // -- what a page did ------------------------------------------------------------------------------
 
 /**
- * A defect a journey found that another step fixes. A seen one is reported (`Watch.known_seen`),
- * not failed on; anything it does not match exactly still fails. Each entry is deleted by the step
- * that fixes it, and an entry never matches more than one route.
+ * A defect a journey found that another step fixes: the one exception to "a clean page".
+ *
+ * An entry is held narrow on purpose. It matches one method, one status and one exact path on the
+ * rack's own origin, and the console error that answer raises: no prefix, no pattern. Every run
+ * that opens the rack prints each entry, and an entry that did NOT occur in that run FAILS it
+ * (the file's `after` below). So the fix cannot land without deleting the entry, and an entry can
+ * never outlive its bug.
  */
 interface KnownFinding {
     id: string;
     why: string;
+    removed_by: string;
+    method: string;
     status: number;
     path: string;
 }
@@ -285,20 +295,37 @@ interface KnownFinding {
 const KNOWN_FINDINGS: readonly KnownFinding[] = [
     {
         id: 'devices-poll-404',
-        why: 'the page polls /plugin/devices/state while the devices plugin, off by default, is not mounted',
+        why: 'the page polls /plugin/devices/state every 3 s while the devices plugin, off by default, is not mounted',
+        removed_by: 'removed by the step that fixes the devices poll',
+        method: 'GET',
         status: 404,
         path: '/plugin/devices/state',
     },
 ];
 
-function known_finding(status: number, url: string): KnownFinding | undefined {
-    let path: string;
+/** The console error a browser raises for an answer of 400 or more; its location is the resource. */
+const LOAD_ERROR_RE = /^Failed to load resource: the server responded with a status of (\d{3}) /;
+
+function on_rack(url: string): URL | null {
     try {
-        path = new URL(url).pathname;
+        const parsed = new URL(url);
+        return run.rack && parsed.origin === new URL(run.rack.url).origin ? parsed : null;
     } catch {
-        return undefined;
+        return null;
     }
-    return KNOWN_FINDINGS.find((known) => known.status === status && known.path === path);
+}
+
+/** The entry an answer is, or undefined: method, status, origin and path all exact. */
+function known_answer(method: string, status: number, url: string): KnownFinding | undefined {
+    const at = on_rack(url);
+    return at ? KNOWN_FINDINGS.find((known) => known.method === method && known.status === status && known.path === at.pathname) : undefined;
+}
+
+/** The entry a console error is, or undefined: the load error that answer raises, at its path. */
+function known_console_error(text: string, url: string): KnownFinding | undefined {
+    const status = LOAD_ERROR_RE.exec(text)?.[1];
+    const at = on_rack(url);
+    return status && at ? KNOWN_FINDINGS.find((known) => known.status === Number(status) && known.path === at.pathname) : undefined;
 }
 
 /** What a page did that a journey asserts on. Every list holds one line per event. */
@@ -311,7 +338,7 @@ export interface Watch {
     aborted_requests: string[];
     /** Every `alert`, `confirm`, `prompt` or "Leave site?" the page raised. Each is dismissed. */
     dialogs: string[];
-    /** Known findings (`KNOWN_FINDINGS`) seen, by id: reported, never failed on. */
+    /** Known findings (`KNOWN_FINDINGS`) this page raised, by id: reported, never failed on. */
     known_seen: Set<string>;
     /** Everything a clean page must not have done: console errors, failed requests and dialogs. */
     problems(): string[];
@@ -332,15 +359,18 @@ export function watch(page: Page): Watch {
         known_seen: new Set(),
         problems: () => [...record.console_errors, ...record.failed_requests, ...record.dialogs],
     };
+    const saw = (known: KnownFinding): void => {
+        record.known_seen.add(known.id);
+        run.known_seen.add(known.id);
+    };
     /** A 4xx/5xx answer is reported twice by the browser: as a response, and as a console error
-     *  ("Failed to load resource") whose location is the resource. A known one is dropped from both. */
+     *  whose location is the resource. A known one is dropped from both. */
     const console_line = (message: ConsoleMessage): void => {
         if (message.type() !== 'error') return;
         const at = message.location().url;
-        const status = /status of (\d{3})/.exec(message.text())?.[1];
-        const known = status ? known_finding(Number(status), at) : undefined;
+        const known = known_console_error(message.text(), at);
         if (known) {
-            record.known_seen.add(known.id);
+            saw(known);
             return;
         }
         record.console_errors.push(`console.error: ${message.text()}${at ? ` (${at})` : ''}`);
@@ -354,8 +384,8 @@ export function watch(page: Page): Watch {
     });
     page.on('response', (response) => {
         if (response.status() < 400) return;
-        const known = known_finding(response.status(), response.url());
-        if (known) record.known_seen.add(known.id);
+        const known = known_answer(response.request().method(), response.status(), response.url());
+        if (known) saw(known);
         else record.failed_requests.push(`${response.request().method()} ${response.url()}: ${response.status()}`);
     });
     page.on('dialog', (dialog) => {
@@ -364,11 +394,6 @@ export function watch(page: Page): Watch {
     });
     watches.set(page, record);
     return record;
-}
-
-/** One line per known finding `watch` saw, for a journey's diagnostic output. */
-export function known_findings_seen(record: Watch): string[] {
-    return KNOWN_FINDINGS.filter((known) => record.known_seen.has(known.id)).map((known) => `known finding ${known.id}: ${known.why}`);
 }
 
 // -- evidence on failure --------------------------------------------------------------------------
@@ -396,4 +421,13 @@ afterEach(async (t) => {
 
 after(async () => {
     await stop_rack();
+    if (!run.opened_rack) return;
+    // Every run that opened the rack accounts for every known finding (`KnownFinding` owns why).
+    const missing: string[] = [];
+    for (const known of KNOWN_FINDINGS) {
+        const line = `known finding ${known.id}: ${known.method} ${known.path} answers ${known.status}: ${known.why}; ${known.removed_by}`;
+        if (run.known_seen.has(known.id)) process.stderr.write(`journey: ${line}\n`);
+        else missing.push(`${line}. It did NOT occur in this run: delete its entry from KNOWN_FINDINGS in tests/e2e/harness.ts`);
+    }
+    if (missing.length) throw new Error(missing.join('\n'));
 });

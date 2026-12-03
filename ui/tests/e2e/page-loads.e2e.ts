@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
-import { UI_TIMEOUT_MS, known_findings_seen, open_rack, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
+import { UI_TIMEOUT_MS, open_rack, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
 
 /** How long the mounted page must stay clean: past one tick of the rack's slowest steady poll
  *  (3 s, the devices section), so a poll that errors is seen. */
@@ -64,10 +64,8 @@ describe('the page loads', () => {
         assert.deepEqual((await snapshot()).sessions, [], 'opening the LAUNCH row started a session');
     });
 
-    test('watch saw no console error, no failed request and no dialog', async (t) => {
+    test('watch saw no console error, no failed request and no dialog', async () => {
         await page.waitForTimeout(QUIET_MS);
-        const record = watch(page);
-        for (const line of known_findings_seen(record)) t.diagnostic(line);
-        assert.deepEqual(record.problems(), []);
+        assert.deepEqual(watch(page).problems(), []);
     });
 });
