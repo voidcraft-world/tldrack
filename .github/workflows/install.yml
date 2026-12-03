@@ -37,7 +37,6 @@ jobs:
     env:
       SYSTEM: ${{ matrix.system }}
       TOOLS_BIN: ${{ matrix.bin }}
-      FIRST_RUN_ROOT: ${{ runner.temp }}/first-run
       # Speed, not behaviour: no formula refresh and no cleanup pass on a runner that lives one job.
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -55,17 +54,17 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$TOOLS_BIN" >> "$GITHUB_PATH"
       - name: The Quickstart, as written
-        run: python3 scripts/first_run.py --root "$FIRST_RUN_ROOT"
+        run: python3 scripts/first_run.py --root "$RUNNER_TEMP/first-run"
       - name: The sealed dev rack
         # The tldrack the first run installed, in its own tool directory.
-        run: python3 scripts/dev_rack.py selftest --tldrack "$FIRST_RUN_ROOT/uv-bin/tldrack"
+        run: python3 scripts/dev_rack.py selftest --tldrack "$RUNNER_TEMP/first-run/uv-bin/tldrack"
       - name: The bridge's log
         if: failure()
         # Into the job log whole, and its tail into the run summary: no workflow hands files between
         # runners (docs/TESTING.md § The layout).
         run: |
           shopt -s nullglob
-          for log in "$FIRST_RUN_ROOT"/state/bridge-*.log /tmp/dev-rack-*/state/bridge-*.log; do
+          for log in "$RUNNER_TEMP/first-run"/state/bridge-*.log /tmp/dev-rack-*/state/bridge-*.log; do
             echo "::group::$log"
             cat "$log"
             echo "::endgroup::"
