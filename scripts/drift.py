@@ -49,8 +49,14 @@ configuration, and another `CODEX_HOME` would need a copy of its login. `cli_ver
 WHAT IS KEPT. Nothing of the turn but key names and value types (`shape`). The CLI's output and debug
 log stay in the sealed root, which is removed after a clean run; the transcript and the per-session
 directories the CLI wrote under its config dir are removed by `forget_turn`, by the session id this
-script chose. The CLI's own `.claude.json` keeps a line for the sealed working directory, as it does
-for any directory it runs in. The live ledger may fold the transcript in the seconds it exists.
+script chose. The turn always runs in one fixed folder (`WORK_DIR_NAME`): a CLI that keeps a line per
+working directory in its own `.claude.json` then has one line to reuse, never one more per run.
+
+ONE KNOWN WAY OUT. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`, every 15
+minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` (`ledger/ingest.py`
+`discover_roots`). A tick that walks past the transcript in the seconds it exists archives it, and
+the ledger keeps what it archived after the file is gone (`gone_at`). Switching that loop off would
+be a change to the live rack, which this script never makes.
 
 The module's top is stdlib only: the recorder runs as `python3 -I` from the CLI's hook, and the tests
 import `check` with no project installed. Everything that needs the bridge imports it where it is used;
@@ -67,6 +73,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -86,6 +93,12 @@ TURN_TIMEOUT_SECONDS = 180.0
 #: The live rack's status port (dev_rack.py `LIVE_PORTS` owns the pair): read before and after, and a
 #: string the audit refuses to find in the CLI's debug log.
 LIVE_STATUS_PORT = 7682
+#: The turn's working directory: ONE fixed folder under the system temp dir, per kind. The interactive
+#: CLI keeps a line per working directory in its own `.claude.json`, forever, so a random folder per
+#: run could add one a week; a fixed one could add one at most. (claude 2.1.336 in `-p` was measured
+#: writing none, over five runs.) Emptied before the turn, removed after; this script never edits
+#: `.claude.json` itself.
+WORK_DIR_NAME = "tldrack-drift-{kind}"
 #: The dev ports are shared with other short runs: a held one is looked at again this many times, this
 #: far apart, before the run is refused. Whatever holds it is never stopped (dev_rack.py § WHAT IT MAY STOP).
 PORT_LOOKS = 5
@@ -443,6 +456,35 @@ def preflight() -> None:
             raise Refused(f"a managed settings file is present ({path}): its hooks would run outside the seal")
 
 
+def work_dir(kind: str, base: str | Path | None = None) -> Path:
+    """The turn's fixed working directory for `kind`, its real path (the CLI keys its line on that)."""
+    return Path(os.path.realpath(base or tempfile.gettempdir())) / WORK_DIR_NAME.format(kind=kind)
+
+
+def _ours(path: Path) -> bool:
+    """A real directory (not a link) this account owns: the only kind `fresh_work_dir` empties."""
+    return path.is_dir() and not path.is_symlink() and path.stat().st_uid == os.getuid()
+
+
+def fresh_work_dir(path: Path) -> Path:
+    """Empty `path` (made if missing) at mode 0700. Refuses a link, a file, or a folder another account owns."""
+    if path.is_symlink() or (path.exists() and not _ours(path)):
+        raise Refused(f"the drift working directory {path} is not a directory this account owns")
+    if path.exists():
+        shutil.rmtree(path)
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)  # mkdir's mode is masked by the umask
+    return path
+
+
+def remove_work_dir(path: Path) -> bool:
+    """Remove `path` when it is ours; returns whether it did."""
+    if not _ours(path):
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return not path.exists()
+
+
 @dataclass
 class Turn:
     kind: str
@@ -451,6 +493,7 @@ class Turn:
     session_id: str
     folder: Path
     exit_code: int | None
+    work: Path | None = None
 
     @property
     def record_file(self) -> Path:
@@ -485,9 +528,9 @@ def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> 
     session = f"drift-{kind}"
     session_id = str(uuid.uuid4())
     folder = Path(rack.root) / "drift"
-    work = folder / "work"
-    work.mkdir(parents=True, mode=0o700)
-    turn = Turn(kind, version_number(cli_versions([kind])[kind]), session, session_id, folder, None)
+    folder.mkdir(parents=True, mode=0o700)
+    work = fresh_work_dir(work_dir(kind))
+    turn = Turn(kind, version_number(cli_versions([kind])[kind]), session, session_id, folder, None, work)
     settings = folder / "settings.json"
     events = [*known.events, *known.expected]
     settings.write_text(json.dumps(turn_settings(hook_http_entry, rack.status_port, session, events, turn.record_file), indent=2))
@@ -675,6 +718,8 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
         left = dev_rack.stop(rack) if rack is not None else []
         if left:
             problems.append(f"FAIL: the sealed rack did not stop: {left}")
+        if remove_work_dir(work_dir(kind)):  # after the stop: the pane's shell stood in it
+            print("drift: removed the turn's working directory")
     after = live_session_names()
     if before is None or after is None:
         print("drift: the live rack did not answer, so its session names were not compared")

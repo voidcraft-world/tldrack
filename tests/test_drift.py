@@ -267,6 +267,33 @@ def test_forget_turn_refuses_a_session_id_that_is_not_a_uuid(tmp_path):
         drift.forget_turn(drift.Turn("claude", "9.8.7", "drift-claude", "../x", tmp_path, 0), tmp_path)
 
 
+def test_the_working_directory_is_one_fixed_folder_emptied_before_the_turn(tmp_path):
+    path = drift.work_dir("claude", tmp_path)
+    assert path == drift.work_dir("claude", tmp_path) == tmp_path.resolve() / "tldrack-drift-claude"
+    drift.fresh_work_dir(path)
+    (path / "left-over").write_text("x")
+    assert drift.fresh_work_dir(path) == path
+    assert list(path.iterdir()) == [] and path.stat().st_mode & 0o777 == 0o700
+    assert drift.remove_work_dir(path) and not path.exists()
+    assert not drift.remove_work_dir(path)
+
+
+def test_a_working_directory_that_is_a_link_or_a_file_is_refused_and_kept(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "kept").write_text("x")
+    link = drift.work_dir("claude", tmp_path)
+    link.symlink_to(target)
+    with pytest.raises(drift.Refused):
+        drift.fresh_work_dir(link)
+    assert not drift.remove_work_dir(link) and (target / "kept").exists()
+    link.unlink()
+    link.write_text("a file")
+    with pytest.raises(drift.Refused):
+        drift.fresh_work_dir(link)
+    assert link.read_text() == "a file"
+
+
 def test_only_this_turns_transcript_is_opened(tmp_path):
     sid = str(uuid.uuid4())
     mine = tmp_path / "projects" / "-w" / f"{sid}.jsonl"
