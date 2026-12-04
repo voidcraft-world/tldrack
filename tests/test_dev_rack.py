@@ -8,8 +8,12 @@ import json
 import shutil
 import os
 import socket
+import stat
 import subprocess
 import sys
+import threading
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -213,3 +217,173 @@ def test_a_rack_record_never_holds_the_environment(root):
     body = json.loads((root / dev_rack.RECORD_FILE).read_text())
     assert set(body) == {"root", "port", "status_port", "tldrack", "base_tmux_tmpdir"}
     assert dev_rack.Rack.load(root) == rack
+
+
+# -- a start proves its bridge is its own, and two starts cannot interleave ------------------------
+
+# A stand-in for another caller's rack: it binds nothing until `go` exists, then both ports, then
+# writes `ready` and lives until it is killed. Started by the test, so the port check finds the ports
+# free, and outside every pane `start` could make.
+STAND_IN = """
+import pathlib, socket, sys, time
+go, ready = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+while not go.exists():
+    time.sleep(0.02)
+held = []
+for port in sys.argv[3:]:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", int(port)))
+    sock.listen(8)
+    held.append(sock)
+ready.write_text("up")
+time.sleep(120)
+"""
+
+# A fake `tldrack`: `up` lets the stand-in take the ports and answers 0, as `tldrack up` does when a
+# bridge is already up; `kill`, which must never run against a foreign bridge, leaves a mark.
+FAKE_TLDRACK = """
+import pathlib, sys, time
+go, ready, marks = (pathlib.Path(a) for a in sys.argv[1:4])
+verb = sys.argv[4]
+with marks.open("a") as out:
+    out.write(verb + "\\n")
+if verb == "up":
+    go.write_text("go")
+    while not ready.exists():
+        time.sleep(0.02)
+"""
+
+# A fake `tldrack` whose `up` holds the start lock open until `release` exists, then fails.
+SLOW_UP = """
+import pathlib, sys, time
+began, release = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+began.write_text("began")
+while not release.exists():
+    time.sleep(0.02)
+sys.exit(3)
+"""
+
+
+def lock_is_free(port: int, status_port: int) -> bool:
+    fd = os.open(dev_rack.start_lock_path(port, status_port), os.O_RDWR)
+    try:
+        dev_rack.fcntl.flock(fd, dev_rack.fcntl.LOCK_EX | dev_rack.fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+@pytest.fixture
+def port_pair():
+    pair = (free_port(), free_port())
+    yield pair
+    with suppress(FileNotFoundError):
+        dev_rack.start_lock_path(*pair).unlink()
+
+
+def test_start_refuses_a_bridge_that_is_not_its_own_and_stops_nothing_foreign(root, port_pair, tmp_path):
+    port, status_port = port_pair
+    go, ready, marks = tmp_path / "go", tmp_path / "ready", tmp_path / "marks"
+    stand_in = subprocess.Popen([sys.executable, "-c", STAND_IN, str(go), str(ready), str(port), str(status_port)])
+    try:
+        said: list[str] = []
+        fake = (sys.executable, "-c", FAKE_TLDRACK, str(go), str(ready), str(marks))
+        with pytest.raises(dev_rack.RackError, match=f"another rack holds the dev ports.*:{port} is held by") as refused:
+            dev_rack.start(root, port, status_port, tldrack=fake, say=said.append)
+        assert f":{status_port} is held by" in str(refused.value)
+        assert marks.read_text().split() == ["up"]  # `tldrack kill` never ran against the stand-in
+        assert stand_in.poll() is None  # the stand-in survives
+        assert len(dev_rack.ports_held(port, status_port)) == 2
+        assert (root / dev_rack.RECORD_FILE).is_file()  # its root left as a failed start leaves one
+        assert any("not this rack's, left alone" in line for line in said)
+        assert lock_is_free(port, status_port)
+    finally:
+        stand_in.kill()
+        stand_in.wait()
+
+
+def test_two_starts_on_one_port_pair_never_both_pass_the_check(port_pair, tmp_path, monkeypatch):
+    port, status_port = port_pair
+    began, release = tmp_path / "began", tmp_path / "release"
+    checked: list[str] = []
+    real_ports_held = dev_rack.ports_held
+
+    def spy(*args: int) -> list[str]:
+        checked.append(threading.current_thread().name)
+        return real_ports_held(*args)
+
+    monkeypatch.setattr(dev_rack, "ports_held", spy)
+    roots = [dev_rack._short_root("dev-rack-test-") for _ in range(2)]
+    outcome: dict[str, BaseException] = {}
+
+    def first() -> None:
+        try:
+            slow = (sys.executable, "-c", SLOW_UP, str(began), str(release))
+            dev_rack.start(roots[0] / "rack", port, status_port, tldrack=slow, say=lambda _: None)
+        except BaseException as exc:  # noqa: BLE001 - handed to the test thread
+            outcome["first"] = exc
+
+    holder = threading.Thread(target=first, name="first")
+    try:
+        holder.start()
+        deadline = time.monotonic() + 30
+        while not began.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert began.exists(), "the first start never reached `up`"
+        assert not lock_is_free(port, status_port)
+        said: list[str] = []
+        waited = time.monotonic()
+        with pytest.raises(
+            dev_rack.RackError, match=f"another sealed rack is starting on :{port}/:{status_port} \\(pid {os.getpid()}"
+        ):
+            dev_rack.start(roots[1] / "rack", port, status_port, tldrack=("false",), lock_wait=0.6, say=said.append)
+        assert time.monotonic() - waited >= 0.6  # it waited its bound before refusing
+        assert any("waiting up to" in line for line in said)
+        assert "MainThread" not in checked  # the second never reached the port check
+        assert not (roots[1] / "rack").exists()  # and started nothing
+    finally:
+        release.write_text("go")
+        holder.join(60)
+        for made in roots:
+            shutil.rmtree(made, ignore_errors=True)
+    assert isinstance(outcome.get("first"), dev_rack.RackError)  # its `up` failed, by design
+    assert checked[:1] == ["first"]
+    assert lock_is_free(port, status_port)  # released after a failed start
+
+
+def test_the_start_lock_is_released_after_a_start_and_after_a_refusal(port_pair, tmp_path):
+    port, status_port = port_pair
+    with dev_rack.start_lock(port, status_port, tmp_path, say=lambda _: None) as path:
+        assert not lock_is_free(port, status_port)
+        assert json.loads(path.read_text())["pid"] == os.getpid()
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert path.parent == dev_rack.lock_dir()
+        assert Path.home().resolve() not in path.resolve().parents
+    assert lock_is_free(port, status_port)
+    assert path.read_text() == ""
+    with pytest.raises(RuntimeError, match="body failed"), dev_rack.start_lock(port, status_port, tmp_path, say=lambda _: None):
+        raise RuntimeError("body failed")
+    assert lock_is_free(port, status_port)
+
+
+def test_the_start_lock_refuses_a_link_in_its_place(port_pair, tmp_path):
+    path = dev_rack.start_lock_path(*port_pair)
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    path.symlink_to(target)
+    with (
+        pytest.raises(dev_rack.RackError, match="cannot open the start lock"),
+        dev_rack.start_lock(*port_pair, tmp_path, say=lambda _: None),
+    ):
+        pass
+    assert target.read_text() == "keep"
+
+
+def test_a_free_port_is_not_this_racks_own(root):
+    dev_rack.sealed_env(root, base={})
+    rack = dev_rack.Rack(str(root.resolve()), free_port(), free_port(), ["tldrack"], None)
+    assert len(dev_rack.not_own(rack)) == 2
+    with pytest.raises(dev_rack.RackError, match="answers nothing"):
+        dev_rack.require_own(rack)
