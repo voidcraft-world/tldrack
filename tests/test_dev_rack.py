@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -148,6 +150,51 @@ def test_write_config_refuses_a_sealed_plugin_that_listens(root, tmp_path):
     assert dev_rack.listening_plugins(tmp_path) == {dev_rack.SEALED_PLUGINS[0]}
     with pytest.raises(dev_rack.RackError, match="listener"):
         dev_rack.write_config(root, tmp_path)
+
+
+LISTENS = "from http.server import ThreadingHTTPServer\n"
+SITE = Path(".venv/lib/python3.12/site-packages/voidcraft_world_bridge")
+
+
+def make_plugin(plugins: Path, name: str, files: dict[Path, str]) -> Path:
+    plugin = plugins / name
+    for rel, body in {Path("bridge_plugin.py"): "PLUGIN_NAME = 'x'\n", **files}.items():
+        (plugin / rel).parent.mkdir(parents=True, exist_ok=True)
+        (plugin / rel).write_text(body)
+    return plugin
+
+
+def git(cwd: Path, *args: str) -> None:
+    env = {k: v for k, v in os.environ.items() if k not in dev_rack.GIT_LOCATION_VARS}
+    subprocess.run(["git", "-C", str(cwd), *args], env=env, check=True, capture_output=True)
+
+
+def test_without_git_the_scan_reads_the_plugin_source_and_skips_its_virtualenv(tmp_path):
+    own = make_plugin(tmp_path, "own", {Path("app/serve.py"): LISTENS})
+    venv = make_plugin(tmp_path, "venv", {SITE / "server.py": LISTENS, Path(".venv/.gitignore"): "*\n"})
+    make_plugin(tmp_path, "modules", {Path("node_modules/x/serve.py"): LISTENS})
+    make_plugin(tmp_path, "tested", {Path("tests/test_x.py"): "import socketserver\n"})
+    assert dev_rack.git_listed_files(own) is None  # the walk is what this test reads
+    assert dev_rack.listening_plugins(tmp_path) == {"own"}
+    assert dev_rack.plugin_sources(venv) == [Path("bridge_plugin.py")]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git lists a checkout's files")
+def test_in_a_checkout_the_scan_reads_what_git_holds_so_a_venv_name_hides_nothing(tmp_path):
+    git(tmp_path, "init", "-q")
+    # A virtualenv as uv and venv make it: its own `.gitignore` of `*`, so git never lists it.
+    venv = make_plugin(tmp_path, "venv", {SITE / "server.py": LISTENS, Path(".venv/.gitignore"): "*\n"})
+    # A plugin that names its own source directory like a virtualenv, and tracks the file there.
+    hidden = make_plugin(tmp_path, "hidden", {Path(".venv/serve.py"): LISTENS, Path(".venv/.gitignore"): "*\n"})
+    make_plugin(tmp_path, "tested", {Path("tests/test_x.py"): "import socketserver\n"})
+    git(tmp_path, "add", ".")
+    git(tmp_path, "add", "-f", "hidden/.venv/serve.py")
+    # A file written and not yet added is the plugin's source too: git lists what it does not ignore.
+    make_plugin(tmp_path, "fresh", {Path("serve.py"): LISTENS})
+    git(tmp_path, "add", "fresh/bridge_plugin.py")
+    assert dev_rack.git_listed_files(venv) == [Path("bridge_plugin.py")]
+    assert dev_rack.listening_plugins(tmp_path) == {"hidden", "fresh"}
+    assert dev_rack.plugin_sources(hidden) == [Path(".venv/serve.py"), Path("bridge_plugin.py")]
 
 
 def test_a_listener_is_ours_only_when_it_descends_from_the_bridge_pane():
