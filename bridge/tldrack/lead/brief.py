@@ -179,9 +179,10 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "failed":
         return f"{step} failed to start"
     if kind == "never_started":
+        # The same verb NEXT names (runs.py `next_actions`), never a tell: it would queue behind the brief.
         if d.get("hold"):
-            return f"{step}'s brief is typed, not submitted ({d['hold']})"
-        return f"{step}'s worker never started (idle since it appeared)"
+            return f"{step}'s brief is typed, not submitted ({d['hold']}): `{CLI} nudge {step}`"
+        return f"{step}'s worker never started (idle since it appeared): `{CLI} spawn {step} --respawn`, or abandon it"
     if kind == "undelivered":
         return f"{step} never got your tell T-{d.get('queued')} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
     if kind == "withdrawn":

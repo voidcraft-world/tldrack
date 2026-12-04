@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from lead_fakes import CLAUDE_BOX, H1, MAIN, build, launch_and_start, ok, worker_appears
 
+from tldrack.lead import brief
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS
 from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED, PaneTypist
 
@@ -270,3 +271,19 @@ def test_next_offers_nudge_for_a_brief_typed_and_not_submitted(typed_unsent):
     service.tick()
     status = ok(service.handle("status", {}, lead))
     assert [a["verb"] for a in status["next"] if a["step"] == "S1"] == ["nudge"], "never a tell behind the brief"
+
+
+# ── the wake names the same verb as NEXT ───────────────────────────────────────
+
+
+def test_the_wake_names_nudge_for_a_typed_brief_and_respawn_otherwise():
+    typed = brief.wake_line("R1", [{"kind": "never_started", "step_id": "S1", "detail": {"hold": UNSUBMITTED}}])
+    assert "`tldrack lead nudge S1`" in typed and "tell" not in typed
+    idle = brief.wake_line("R1", [{"kind": "never_started", "step_id": "S2", "detail": {}}])
+    assert "`tldrack lead spawn S2 --respawn`" in idle and "abandon" in idle and "tell" not in idle
+
+
+def test_the_lead_is_woken_with_the_way_out(tmp_path):
+    _service, fake, _clock, lead, _run, _sessions = unstarted(tmp_path, steps=("S1",))
+    (wake,) = [text for name, text in fake.typed if name == lead and "never started" in text]
+    assert "spawn S1 --respawn" in wake
