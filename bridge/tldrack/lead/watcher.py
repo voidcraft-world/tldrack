@@ -12,16 +12,26 @@ recorded, not announced twice. Nothing fires for a heartbeat, a busy worker, or 
 ONE event is about something that did NOT happen: `never_started`. A worker that is alive and idle
 `NEVER_STARTED_SECONDS` after it first appeared, and has never run a turn, lost its brief (2026-11-27:
 one was typed into a shell's update prompt, others sat in the input with no Enter, and the watcher
-said nothing because nothing changed). `started` latches the first time the row shows a turn (busy,
-background, attention, or free on a row the bridge no longer calls `fresh`), so the event fires once
-per spawn and never for a worker that has worked. A bridge restart forgets `fresh`, so a row that
-was idle before it reads as started: the event errs to silence, never to a false alarm.
+said nothing because nothing changed). `started` latches on a FACT that a turn ran: the row is busy,
+background or attention, the bridge saw it `prompted` (main.py § Prompted sessions: a turn that began
+and ended between two ticks), or the worker reported a stage. Never on the absence of `fresh`: a new
+row first appears from Claude's index before its SessionStart lands, so `fresh` false proved nothing,
+and that clause latched every new worker started on sight (2026-12-02: 0 `never_started` in 199
+spawns, and a brief sat unsent for 55 minutes). `started` is persisted with the other facts, so a
+bridge restart, which forgets `prompted`, cannot turn a worker that worked into an alarm.
+
+The typist's own word is the second witness: a brief it typed and still holds in the input
+(`BRIEF_TYPED_HOLDS`) `NEVER_STARTED_SECONDS` after the worker appeared fires the event whatever
+`started` says, with the hold in its detail, because only that hold says what is wrong. Either way
+the event fires once per spawn.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED
 
 TICK_SECONDS = 5.0
 #: A worker that has not appeared this long after its spawn claim failed to start.
@@ -31,9 +41,17 @@ WORKING = ("busy", "background")
 TURN_STATES = ("busy", "background", "attention")
 #: Alive, idle and never started this long after first seen: the lead is told (the module's note).
 NEVER_STARTED_SECONDS = 120.0
+#: The typist's holds for a line it typed that has not left the input (pane_typist.py § SUBMITTED).
+BRIEF_TYPED_HOLDS = (UNSUBMITTED, TYPED_UNSEEN)
 
 
-def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any]) -> dict:
+def brief_typed(hold: str | None) -> bool:
+    """Is a waiting brief with this typist hold typed into the input and not submitted? Pure."""
+    return hold in BRIEF_TYPED_HOLDS
+
+
+def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any], *, brief_hold: str | None = None) -> dict:
+    """`brief_hold`: the typist's hold on this step's waiting brief, None when none waits."""
     lineage = (row or {}).get("lineage") or {}
     return {
         "worker_live": bool(row and row.get("live")),
@@ -41,6 +59,8 @@ def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any]) -> di
         "worker_lineage": lineage.get("id"),
         "worker_parent": lineage.get("parent_id"),
         "fresh": bool((row or {}).get("fresh")),
+        "prompted": bool((row or {}).get("prompted")),
+        "brief_hold": brief_hold,
         "stage": worker.get("stage"),
         "note": worker.get("note") or "",
         "head": worker.get("head"),
@@ -126,20 +146,21 @@ def observe(
     ):
         events.append(("stopped", {}))
 
-    turn_shown = facts["worker_state"] in TURN_STATES or (facts["worker_state"] == "free" and not facts.get("fresh"))
+    turn_shown = facts["worker_state"] in TURN_STATES or bool(facts.get("prompted"))
     started = bool(prev.get("started")) or (live and turn_shown) or stage not in (None, "queued")
     seen_at = prev.get("seen_at") or (now if live else None)
     never_started = bool(prev.get("never_started"))
+    typed = brief_typed(facts.get("brief_hold"))
     if (
         live
-        and not started
+        and (typed or not started)
         and not never_started
         and state in ("working", "reopened")
         and seen_at is not None
         and now - seen_at > NEVER_STARTED_SECONDS
     ):
         never_started = True
-        events.append(("never_started", {}))
+        events.append(("never_started", {"hold": facts["brief_hold"]} if typed else {}))
     observed = {**facts, "worker_live": live, "started": started, "seen_at": seen_at, "never_started": never_started}
     if observed != dict(prev):
         updates["observed"] = observed

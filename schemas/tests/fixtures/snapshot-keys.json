@@ -79,7 +79,8 @@
     "fresh": "on a live `free` row nobody has prompted yet (main.py § Fresh sessions)",
     "auto_name": "on a row whose generated name has a topic label (session_names.py)",
     "starred": "on every row of a bridge that keeps stars (stars.py)",
-    "next_step": "on a live turn-over row in the suggester's `live` mode (next_step.py)"
+    "next_step": "on a live turn-over row in the suggester's `live` mode (next_step.py)",
+    "prompted": "on a live row whose conversation has run a turn (main.py § Prompted sessions)"
   },
   "routes": {
     "GET": [

@@ -424,6 +424,28 @@ def fresh_for_event(event: str, payload: dict) -> object:
     return KEEP
 
 
+# ── Prompted sessions ───────────────────────────────────────────────────────
+# `fresh` says "nobody has prompted this yet" only when SessionStart landed, so its
+# absence proves nothing: a new Claude row first appears from the index, before its
+# SessionStart, with `fresh` false. The LEAD watcher read that absence as a turn and
+# latched every new worker `started` on sight, so a worker whose brief was never
+# submitted sat `free` for an hour and its lead was never told (2026-12-02: 0
+# `never_started` in 199 spawns). `prompted` is the positive fact instead: set by any
+# main-thread busy, background or attention write (UserPromptSubmit is a busy one;
+# an arbiter correction is Claude's own index, so it counts), carried across `free`,
+# and cleared only by a SessionStart that opens a new conversation. A subagent's hook
+# never sets it: one still running from before a `/clear` is not this conversation's
+# turn. Served as `prompted: true` on a live row (`/snapshot`), read by lead/watcher.py.
+#
+#: Row states only a turn writes.
+PROMPTED_STATES = frozenset({"busy", "background", "attention"})
+
+
+def prompted_after(previous: dict, state: str, fresh: object) -> bool:
+    """`prompted` after a main-thread write of `state` with `fresh` (KEEP or a bool). Pure."""
+    return state in PROMPTED_STATES or (fresh is not True and bool(previous.get("prompted")))
+
+
 # ── Subagent hooks ──────────────────────────────────────────────────────────
 # A subagent's tool calls fire the SESSION's hooks — same tmux pane, same
 # relay — and Claude Code marks them with `agent_id`, "present only when the
@@ -491,6 +513,8 @@ def _session_row(session: str, entry: dict, now: float) -> dict:
         "state_source": entry.get("source"),
         # A new conversation nobody has prompted yet (§ Fresh sessions).
         "fresh": bool(entry.get("fresh")),
+        # This conversation has run a turn (§ Prompted sessions).
+        "prompted": bool(entry.get("prompted")),
         # Laya's turn-end verdict: is planned work still open? (open_work.py)
         **verdict_row_fields(entry.get("open_work")),
     }
@@ -559,6 +583,7 @@ class StatusStore:
 
         `fresh` is KEEP or a bool (`fresh_for_event`), and only a `free` row
         keeps it: any other state is a turn, which ends freshness for good.
+        The same write moves `prompted` (`prompted_after`).
         """
         with self._lock:
             previous = self._sessions.get(session, {})
@@ -574,6 +599,7 @@ class StatusStore:
                 "profile": previous.get("profile") if profile is KEEP else profile,
                 "tasks": tasks if fold_tasks is None else fold_tasks(tasks),
                 "fresh": state == "free" and was_fresh,
+                "prompted": prompted_after(previous, state, fresh),
                 **_open_work_fields(previous, clear=open_work is None),
                 "at": time.monotonic(),
                 **self._stamp_locked("hook"),
@@ -664,6 +690,7 @@ class StatusStore:
                 # A busy the hooks missed is still a new turn.
                 **_open_work_fields(previous, clear=state == "busy"),
                 "fresh": state == "free" and previous.get("fresh", False),
+                "prompted": prompted_after(previous, state, KEEP),
                 "at": time.monotonic(),
                 **self._stamp_locked("index"),
             }
@@ -817,6 +844,7 @@ class StatusStore:
                 "profile": None,
                 "state_source": None,
                 "fresh": False,
+                "prompted": False,
                 **verdict_row_fields(None),
             }
         return _session_row(session, entry, time.monotonic())
@@ -1267,6 +1295,11 @@ def build_status_handler(
         for row in sessions:
             if row.get("live") and row.get("state") == "free" and row["session"] in fresh:
                 row["fresh"] = True
+        # Additive per-row `prompted: true` on a live row whose conversation ran a turn (§ Prompted sessions).
+        prompted = {entry["session"] for entry in store_rows if entry.get("prompted")}
+        for row in sessions:
+            if row.get("live") and row["session"] in prompted:
+                row["prompted"] = True
         if auto_names is not None:
             names = auto_names.get_all()
             for row in sessions:
