@@ -274,6 +274,7 @@ export function parse_work_tree(value: unknown): WorkTree | null {
  * of the row passes through — its consumers validate the fields they draw.
  */
 export function parse_session_row(value: unknown): SessionStatus | null {
+    if (typeof value !== 'object' || value === null) return null;
     const raw = value as Record<string, unknown>;
     if (typeof raw.session !== 'string') return null;
     const row: SessionStatus = { ...(raw as unknown as SessionStatus), state: as_hook_state(raw.state) };
