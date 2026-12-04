@@ -45,7 +45,6 @@ import urllib.request
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import TypeVar
 from dataclasses import replace
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 
@@ -79,6 +78,7 @@ from tldrack.ledger.scheduler import INTERVAL_SECONDS as LEDGER_INTERVAL_SECONDS
 from tldrack.ledger.store import ledger_dir
 from tldrack.icons import ICON_TOKEN_RE, SessionIconStore, resolve_icons_path
 from tldrack.stars import SessionStarStore, resolve_stars_path
+from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
@@ -4629,7 +4629,8 @@ def start_status_server(
         features=switches,
         updater=updater,
     )
-    server = ThreadingHTTPServer(("127.0.0.1", status_port), handler)
+    # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
+    server = StatusServer(("127.0.0.1", status_port), handler)
     handler.arbiter.start()
     handler.public_status.start()
     if handler.lead is not None:
