@@ -96,11 +96,17 @@ stale folder of its own under `tmp/`. What those rows hold was not read: the thr
 through Codex itself (`thread/delete`) so its state rows go the way Codex removes them, and its log
 rows (the app-server's own trace) stay until Codex rotates them.
 
-ONE KNOWN WAY OUT. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`, every 15
-minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` and `~/.codex/sessions/`
-(`ledger/ingest.py` `discover_roots`). A tick that walks past the transcript or the rollout in the
-seconds it exists archives it, and the ledger keeps what it archived after the file is gone (`gone_at`).
-Switching that loop off would be a change to the live rack, which this script never makes.
+THE LEDGER NEVER SEES THE TURN. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`,
+every 15 minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` and `~/.codex/sessions/`,
+and what it archives it keeps after the file is gone. It leaves alone every file written less than its
+`SETTLE_SECONDS` ago (`ledger/ingest.py` § A FILE STILL BEING WRITTEN), so a file that is created and
+removed inside that window is never read. This script holds its side of that by construction: every
+deadline it waits on, from just before the turn to the removal of its files, sums under
+`TURN_BUDGET_SECONDS`, and a run refuses before the rack starts when that budget does not fit inside the
+ingest's settle time (`settle_refusal`). The files are removed after the sealed rack has stopped, so the
+CLI that wrote them is gone and cannot write them again. And the clock is read once more at removal: a
+run that outlived the settle time anyway (a machine that slept mid-turn) is a LEAK line
+(`outlived_settle`). Nothing here pauses, stops or reconfigures the live rack.
 
 The module's top is stdlib only: the recorder runs as `python3 -I` from the CLI's hook, the Codex
 driver (`codex_turn`) the same way in the drift pane, and the tests import `check` with no project
@@ -135,6 +141,12 @@ BRIDGE = ROOT / "bridge"
 KINDS = ("claude", "codex")
 PROMPT = "reply with the word ok"
 TURN_TIMEOUT_SECONDS = 180.0
+#: The longest a turn's files can stand under the CLI's config dir, from just before `run_turn` to their
+#: removal (§ THE LEDGER NEVER SEES THE TURN): the version probe (30 s) and the session's start (15 s), the
+#: turn's own deadline with the Codex driver's servers (`run_turn`), the read-back's two requests (10 s
+#: each), the sealed rack's stop (`tldrack kill`'s 60 s, then dev_rack's `PORT_FREE_SECONDS`) and the
+#: Codex delete server's request and exit. About 510 s for Codex; the rest is room.
+TURN_BUDGET_SECONDS = 600.0
 #: The live rack's status port (dev_rack.py `LIVE_PORTS` owns the pair): read before and after, and a
 #: string the audit refuses to find in the CLI's debug log.
 LIVE_STATUS_PORT = 7682
@@ -1299,6 +1311,24 @@ def home_changes(before: Mapping[str, tuple[int, int]], after: Mapping[str, tupl
     return lines
 
 
+def settle_refusal(settle: float, budget: float = TURN_BUDGET_SECONDS) -> str | None:
+    """Why no turn may run: the ledger ingest would not leave this turn's files alone for as long as they
+    can stand (§ THE LEDGER NEVER SEES THE TURN). None when the budget fits inside the settle time. Pure."""
+    if budget < settle:
+        return None
+    return (
+        f"the ledger ingest leaves a new file alone for {settle:.0f}s and this turn's files may stand {budget:.0f}s,"
+        " so a ledger pass could keep them: no turn was spent"
+    )
+
+
+def outlived_settle(elapsed: float, settle: float) -> str | None:
+    """A LEAK line when the turn's files stood as long as the ledger's settle time or longer. Pure."""
+    if elapsed < settle:
+        return None
+    return f"the turn's files stood {elapsed:.0f}s, not under the ledger's {settle:.0f}s settle time: a ledger pass may hold them"
+
+
 def live_session_names(port: int = LIVE_STATUS_PORT) -> list[str] | None:
     """The live rack's `/snapshot` session names, read only; None when nothing answers."""
     try:
@@ -1332,7 +1362,12 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     """Start a sealed rack, run one turn in it, check it, stop the rack. 0 pass, 1 drift, 2 refused."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import dev_rack
+    from tldrack.ledger.ingest import SETTLE_SECONDS
 
+    refusal = settle_refusal(SETTLE_SECONDS)
+    if refusal:
+        print(f"drift: refused: {refusal}", file=sys.stderr)
+        return 2
     print(f"drift: {kind} {cli_versions([kind])[kind] or 'not installed'}")
     taken = wait_for_ports(lambda: dev_rack.ports_held(port, status_port))
     if taken:
@@ -1346,8 +1381,10 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     home_before = home_files(config_dir) if kind == "codex" else None
     problems: list[str] = []
     turn = None
+    turn_started = time.time()
     try:
         rack = dev_rack.start(root, port, status_port, tldrack=[str(tldrack) if tldrack.exists() else "tldrack"])
+        turn_started = time.time()
         turn = run_turn(kind, rack)
         seen = observe(rack, turn, config_dir)
         problems = check(seen, known_for(kind))
@@ -1369,6 +1406,10 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
         print(f"drift: refused: {exc}", file=sys.stderr)
         return 2
     finally:
+        # The rack stops first: the CLI that wrote the turn's files dies with it, so none is written again.
+        left = dev_rack.stop(rack) if rack is not None else []
+        if left:
+            problems.append(f"FAIL: the sealed rack did not stop: {left}")
         if turn is not None:
             if kind == "claude":
                 removed = forget_turn(turn, config_dir)
@@ -1376,13 +1417,13 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
                 flags = _read_json(turn.codex_file).get("flags")
                 removed, leaks = forget_codex_turn(turn, config_dir, flags) if turn.session_id and flags else ([], [])
                 problems += [f"LEAK ({kind} {turn.version}): {leak}" for leak in leaks]
+            outlived = outlived_settle(time.time() - turn_started, SETTLE_SECONDS)
+            if outlived:
+                problems.append(f"LEAK ({kind} {turn.version}): {outlived}")
             for path in removed:
                 print(f"drift: removed {path.replace(str(Path.home()), '~')}")
             for scratch in (turn.debug_file, turn.folder / "out.txt"):
                 scratch.unlink(missing_ok=True)
-        left = dev_rack.stop(rack) if rack is not None else []
-        if left:
-            problems.append(f"FAIL: the sealed rack did not stop: {left}")
         if remove_work_dir(work_dir(kind)):  # after the stop: the pane's shell stood in it
             print("drift: removed the turn's working directory")
         if home_before is not None:

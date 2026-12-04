@@ -5,6 +5,7 @@ invented for this file."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import io
 import json
@@ -274,6 +275,43 @@ def test_forget_turn_keeps_a_project_directory_that_holds_more(tmp_path):
 def test_forget_turn_refuses_a_session_id_that_is_not_a_uuid(tmp_path):
     with pytest.raises(ValueError):
         drift.forget_turn(drift.Turn("claude", "9.8.7", "drift-claude", "../x", tmp_path, 0), tmp_path)
+
+
+def ledger_settle_seconds() -> float:
+    """`SETTLE_SECONDS` as bridge/tldrack/ledger/ingest.py writes it: this suite runs with no bridge installed."""
+    source = (Path(__file__).resolve().parents[1] / "bridge" / "tldrack" / "ledger" / "ingest.py").read_text()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["SETTLE_SECONDS"]:
+            return float(eval(compile(ast.Expression(node.value), "ingest.py", "eval"), {"__builtins__": {}}))
+    raise AssertionError("ingest.py no longer sets SETTLE_SECONDS")
+
+
+def test_the_turn_budget_covers_every_deadline_the_run_waits_on():
+    import dev_rack
+
+    codex_turn = drift.TURN_TIMEOUT_SECONDS + 4 * drift.CODEX_RPC_SECONDS + drift.CODEX_EXIT_SECONDS  # run_turn's deadline
+    before = 30 + 15  # the version probe, the session's start
+    read_back = 2 * 10  # observe's two requests
+    stop = 60 + dev_rack.PORT_FREE_SECONDS  # `tldrack kill`, then the ports
+    delete = drift.CODEX_RPC_SECONDS + drift.CODEX_EXIT_SECONDS
+    assert before + codex_turn + read_back + stop + delete <= drift.TURN_BUDGET_SECONDS
+
+
+def test_the_turn_budget_fits_inside_the_ledgers_settle_time():
+    settle = ledger_settle_seconds()
+    assert settle > drift.TURN_BUDGET_SECONDS
+    assert drift.settle_refusal(settle) is None
+
+
+def test_a_settle_time_the_budget_does_not_fit_refuses_the_turn():
+    refusal = drift.settle_refusal(drift.TURN_BUDGET_SECONDS)
+    assert refusal is not None and "no turn was spent" in refusal
+    assert drift.settle_refusal(0) is not None  # an ingest with the settle time off keeps everything
+
+
+def test_a_turn_that_outlived_the_settle_time_is_a_leak():
+    assert drift.outlived_settle(899.0, 900.0) is None
+    assert "a ledger pass may hold them" in (drift.outlived_settle(900.0, 900.0) or "")
 
 
 def test_the_working_directory_is_one_fixed_folder_emptied_before_the_turn(tmp_path):

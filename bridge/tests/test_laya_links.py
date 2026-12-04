@@ -282,11 +282,11 @@ def test_ingest_links_on_every_pass_not_only_a_changed_one(tmp_path: Path):
     roots = [Root("claude", "claude-a", claude, ("projects",))]
     side = [SideLedger(SOURCE, laya)]
     ledger = tmp_path / "agent-ledger"
-    first = ingest(ledger, roots=roots, side=side, now=lambda: base + 1000)
+    first = ingest(ledger, roots=roots, side=side, now=lambda: base + 1000, settle_seconds=0)
     assert first["laya_links"]["linked"] == 1 and first["laya_links"]["none"] == 1
-    second = ingest(ledger, roots=roots, side=side, now=lambda: base + 2000)
+    second = ingest(ledger, roots=roots, side=side, now=lambda: base + 2000, settle_seconds=0)
     assert second["files_changed"] == 0 and second["laya_links"]["none"] == 1  # retried anyway
-    assert "laya_links" not in ingest(ledger, roots=roots, side=side, only="claude", now=lambda: base + 3000)
+    assert "laya_links" not in ingest(ledger, roots=roots, side=side, only="claude", now=lambda: base + 3000, settle_seconds=0)
     # A bridge-only pass reads no transcript, so it settles at the last FULL run's start (base + 2000), never at its
     # own start nor at the claude-only run's: a verdict from before that walk is attempted, a newer one waits.
     with laya.open("ab") as handle:
@@ -294,13 +294,13 @@ def test_ingest_links_on_every_pass_not_only_a_changed_one(tmp_path: Path):
             decision_line(base + 1500, "Walked past already.", n=3) + decision_line(base + 2100, "Written after the walk.", n=4)
         )
     older, newer = (json.loads(decision_line(at, "x", n=n))["decision_id"] for at, n in ((base + 1500, 3), (base + 2100, 4)))
-    bridge_only = ingest(ledger, roots=roots, side=side, only="bridge", now=lambda: base + 4000)
+    bridge_only = ingest(ledger, roots=roots, side=side, only="bridge", now=lambda: base + 4000, settle_seconds=0)
     assert "laya_links" in bridge_only
     conn = connect(ledger)
     assert conn.execute("SELECT note FROM ingest_runs ORDER BY id DESC LIMIT 1").fetchone()[0] == "only:bridge"
     assert older in links(conn) and newer not in links(conn)
     conn.close()
-    ingest(ledger, roots=roots, side=side, now=lambda: base + 5000)
+    ingest(ledger, roots=roots, side=side, now=lambda: base + 5000, settle_seconds=0)
     conn = connect(ledger)
     assert newer in links(conn)  # the next full walk attempts it
     linked = conn.execute(

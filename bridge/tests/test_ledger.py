@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,15 @@ from tldrack.ledger.side_ledgers import SideLedger, parse_row
 from tldrack.ledger.store import DB_NAME, RAW_DIRNAME, connect
 
 T0 = "2026-11-01T10:00:00.000Z"
+#: Read before `settled_at_once` sets it to 0, for the tests whose subject it is.
+SETTLE_SECONDS = ingest_module.SETTLE_SECONDS
+
+
+@pytest.fixture(autouse=True)
+def settled_at_once(monkeypatch):
+    """Every tree here is written and ingested in the same second; the settle time (ingest.py § A FILE STILL
+    BEING WRITTEN) is only the subject of the tests that pass `settle_seconds`."""
+    monkeypatch.setattr(ingest_module, "SETTLE_SECONDS", 0)
 
 
 def iso(seconds: float) -> str:
@@ -715,3 +726,81 @@ def test_discovery_walks_each_real_folder_once(tmp_path: Path):
         [("claude-a", "claude", str(tmp_path / ".claude-a")), ("claude-b", "claude", str(tmp_path / ".claude"))], tmp_path
     )
     assert sorted(r.profile for r in roots) == ["claude-a", "claude-b", "claude-old"]
+
+
+def drift_script():
+    """scripts/drift.py: stdlib at its top, so it imports here without its own environment."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import drift
+
+    return drift
+
+
+def age(path: Path, seconds: float) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path):
+    """What a drift turn leaves under the default account, as old as its budget lets it get before
+    `forget_turn` removes it, beside an ordinary conversation that has settled."""
+    drift = drift_script()
+    account = tmp_path / ".claude"
+    root = Root("claude", "claude", account, ("projects",))
+    sid = str(uuid.uuid4())
+    turn_dir = account / "projects" / ("-sealed-" + drift.WORK_DIR_NAME.format(kind="claude"))
+    (turn_dir / sid / "tool-results").mkdir(parents=True)
+    turn_file = turn_dir / f"{sid}.jsonl"
+    turn_file.write_bytes(line({**user(0, "a drift fixture prompt"), "sessionId": sid}))
+    sidecar = turn_dir / sid / "tool-results" / "out.txt"
+    sidecar.write_text("a drift fixture tool result")
+    ordinary_dir = account / "projects" / "-repo"
+    ordinary_dir.mkdir(parents=True)
+    ordinary = ordinary_dir / "s-1.jsonl"
+    ordinary.write_bytes(b"".join(claude_transcript()))
+    for path in (turn_file, sidecar):
+        age(path, drift.TURN_BUDGET_SECONDS)
+    age(ordinary, SETTLE_SECONDS + 60)
+    ledger = tmp_path / "agent-ledger"
+
+    first = ingest(ledger, roots=[root], side=[], settle_seconds=SETTLE_SECONDS)
+    drift.forget_turn(drift.Turn("claude", "9.8.7", "drift-claude", sid, tmp_path / "sealed", 0), account)
+    assert not turn_file.exists() and ordinary.exists()
+    ingest(ledger, roots=[root], side=[], settle_seconds=SETTLE_SECONDS)
+
+    conn = connect(ledger, readonly=True)
+    assert [r[0] for r in conn.execute("SELECT path FROM files")] == [str(ordinary)]
+    assert [r[0] for r in conn.execute("SELECT session_id FROM sessions")] == ["s-1"]
+    assert not conn.execute("SELECT COUNT(*) FROM messages WHERE text LIKE '%drift fixture%'").fetchone()[0]
+    conn.close()
+    archived = [p for p in (ledger / RAW_DIRNAME).rglob("*") if p.is_file()]
+    assert archived and not [p for p in archived if sid in str(p)]
+    assert first["files_settling"] == 2 and first["files_changed"] == 1 and first["errors"] == 0
+
+
+def test_a_settled_file_is_read_on_a_later_pass(tmp_path: Path):
+    claude, _, transcript = make_tree(tmp_path)
+    ledger = tmp_path / "agent-ledger"
+    young = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert young["files_settling"] == 1 and young["files_changed"] == 0
+    age(transcript, SETTLE_SECONDS)
+    settled = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert settled["files_settling"] == 0 and settled["files_changed"] == 1
+    conn = connect(ledger, readonly=True)
+    assert conn.execute("SELECT COUNT(*) FROM sessions WHERE session_id = 's-1'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_a_file_that_is_written_again_waits_again_and_is_never_marked_gone(tmp_path: Path):
+    claude, _, transcript = make_tree(tmp_path)
+    ledger = tmp_path / "agent-ledger"
+    age(transcript, SETTLE_SECONDS)
+    ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    with transcript.open("ab") as handle:
+        handle.write(line(user(900, "one more thing")))
+    again = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert again["files_settling"] == 1 and again["files_changed"] == 0 and again["files_gone"] == 0
+    conn = connect(ledger, readonly=True)
+    row = conn.execute("SELECT gone_at, size FROM files WHERE path = ?", (str(transcript),)).fetchone()
+    assert row["gone_at"] is None and row["size"] < transcript.stat().st_size
+    conn.close()
