@@ -22,11 +22,17 @@ import type { Tokens } from 'marked';
  *   page controls without script.
  * - **`SANITIZE_NAMED_PROPS`** prefixes `id`/`name` values, so a document cannot clobber
  *   `document.<name>` globals the page reads.
+ * - **`FORCE_BODY`** parses the markup as body content, as the `v-html` that receives it does. Without it
+ *   DOMPurify parses a whole document, and an element that may open one (`<template>`, first in the
+ *   markup) lands in `<head>` and is lost, so sanitizing the output again changed it
+ *   (`<select><template><a></a></template></select>`, found by `tests/e2e/sanitizer.e2e.ts`). Output a
+ *   second pass changes is where a mutation attack starts.
  */
 export const MARKDOWN_PURIFY_CONFIG: PurifyConfig = Object.freeze({
     FORBID_TAGS: ['form', 'input', 'button', 'select', 'textarea', 'style', 'dialog'],
     FORBID_ATTR: ['style', 'popover', 'popovertarget', 'popovertargetaction', 'command', 'commandfor', 'action', 'formaction'],
     SANITIZE_NAMED_PROPS: true,
+    FORCE_BODY: true,
 });
 
 /**
