@@ -26,6 +26,8 @@
     let rev;            // the DRAWN revision: undefined until the first draw, null for "no canvas"
     let latest = null;  // the last /frag answer, drawn or not (the skills face holds the drawing back)
     let view = 'canvas';
+    // The pictures in this session's prompts (images.js). Its own poll: the bridge's route, not this plugin's.
+    const images = create_image_strip(document.getElementById('vc-images'), session, () => { if (latest) hello(latest); });
     const views_bar = document.getElementById('vc-views');
     const skills_slot = document.getElementById('vc-skills');
     let mermaid_ready = null;
@@ -83,7 +85,9 @@
             type: 'tldrack-agent-canvas',
             session,
             has_canvas: data.rev !== null,
-            has_content: data.rev !== null || data.view === 'skills' || !!data.errors?.length || !!data.truncated,
+            // A prompt's pictures are content too: without this the rack folds a pane that has no canvas yet.
+            has_content: data.rev !== null || data.view === 'skills' || !!data.errors?.length || !!data.truncated
+                || (data.view !== 'skills' && images.count() > 0),
             question: data.answered ? null : (data.question || null),
             shelf: {
                 key: data.key || null,
@@ -934,6 +938,7 @@
                 const data = await response.json();
                 latest = data;
                 artifacts.update(data);
+                images.set_shown(data.view !== 'skills');
                 show_view(data.view);
                 hello(data);
             } else {
@@ -947,6 +952,7 @@
 
     if (parent_origin) {
         poll();
+        images.start();
     } else {
         root.replaceChildren(el('div', 'vc-empty', 'CANVAS REFUSED · framed by an unknown page'));
     }
