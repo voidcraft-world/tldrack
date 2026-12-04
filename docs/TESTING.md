@@ -11,33 +11,40 @@ name) is held by the kind that owns it.
 
 **Mode.** A *gate* fails a pull request. A *report* runs on every pull request, shows its findings in the
 run summary and keeps its job green. A *weekly* kind never runs on a pull request: `scripts/weekly.py` runs
-it, started by a job on the operator's Mac that they install themselves.
+it, started by a job on the operator's Mac that they install themselves (`python3 scripts/weekly.py --install`
+prints it).
 
-| Kind | Its code lives in | Run by | Mode | Its number is kept in |
-|---|---|---|---|---|
-| Purity | `tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
-| Lint and layout | `ruff.toml`, `.oxlintrc.json` | `ci.yml` `lint` | gate | none: zero findings |
-| Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
-| Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
-| The root's own tests | `tests/` (this layout's test among them) | `ci.yml` `purity` | gate | none |
-| Android unit | `android/app/src/test` | `android.yml` | gate | none |
-| Install and first run | `scripts/first_run.py` | `install.yml`, on macOS and Linux | gate | none |
-| Workflow audit | `.github/zizmor.yml` | `zizmor.yml` | gate | none: zero findings |
-| Known vulnerabilities | `osv-scanner.toml` | `osv.yml`; weekly | gate | none: zero advisories outside the dated ignore file |
-| Code scan | `.github/codeql/config.yml` | `codeql.yml` | gate | GitHub's code-scanning alerts |
-| Release install | `scripts/install_check.py` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
-| Coverage | `scripts/covered.py` | `coverage.yml` | report; a gate once three runs on `main` agree | `tests/coverage-baseline.json`, per source file |
-| Bundle size | `scripts/bundle_size.py` | `size.yml` | report; a gate once three runs on `main` agree | `tests/size-baseline.json` |
-| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `journeys.yml`; `npm run test:e2e` in `ui/` | report; a gate after seven green days on `main` | none: pass or fail |
-| `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | the `python` and `node` jobs | gate | the key list itself |
-| Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | the `python` and `node` jobs; the edit hook | gate | none |
-| Property, long random | the same files, a random seed | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
-| Speed | `scripts/speed.py` | weekly, on a Linux host | weekly | `tests/speed-baseline.json`, per machine label |
-| Soak | `scripts/soak.py` | weekly, on a Linux host | weekly | none: its counts must stay flat within one run |
-| Upstream drift | `scripts/drift.py` | weekly, on the operator's Mac | weekly | the key names and types it last read, beside its tests |
+**A report joins the gate** when the condition its row names holds on `main`, and only while it passes
+there: a gate that is red on `main` fails every pull request. Joining is deleting its one line (§ The layout,
+rule 5), in a pull request that shows the runs and is red once with the kind's planted break.
 
-A file named above that does not exist yet belongs to the kind that builds it: until then the kind's
-workflow is a stub that passes and says which step of the test-kinds plan builds it.
+Every kind below is built. The command is what to type at the root of a checkout, or in the directory named.
+
+| Kind | Its code lives in | Its command | Run by | Mode today | Its number is kept in |
+|---|---|---|---|---|---|
+| Purity | `tests/test_purity.py` | `python3 tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
+| Lint and layout | `ruff.toml`, `.oxlintrc.json` | `uvx ruff@0.17.6 check .`; `uvx ruff@0.17.6 format --check .`; `npx -y oxlint@1.95.0 --deny-warnings .` | `ci.yml` `lint` | gate | none: zero findings |
+| Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `python3 scripts/projects.py --run <dir> --kind python` (or `node`) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
+| Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `python3 scripts/typecheck.py`; `npm run typecheck` in `ui/` or `schemas/` | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
+| The root's own tests | `tests/` (this layout's test among them) | `uvx --from pytest==9.2.0 pytest -q tests` | `ci.yml` `purity` | gate | none |
+| Android unit | `android/app/src/test` | `./gradlew testDebugUnitTest` in `android/` | `android.yml` | gate | none |
+| Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`, on macOS and Linux | gate | none |
+| Workflow audit | `.github/zizmor.yml` | `uvx zizmor@1.33.1 --config .github/zizmor.yml .github/` | `zizmor.yml` | gate | none: zero findings |
+| Known vulnerabilities | `osv-scanner.toml` | osv-scanner 2.7.1: `osv-scanner scan source --config osv-scanner.toml --lockfile <file>`, once per tracked lockfile | `osv.yml`, and on its own schedule every Monday | gate | none: zero advisories outside the dated ignore file |
+| Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate | GitHub's code-scanning alerts |
+| Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
+| Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
+| Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
+| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml` | report; a gate after seven green days on `main` | none: pass or fail |
+| `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | inside the unit suites of `bridge` and `ui` | the `python` and `node` jobs | gate | the key list itself |
+| Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | inside the unit suites | the `python` and `node` jobs; the edit hook | gate | none |
+| Property, long random | the same files, a random seed | `python3 scripts/weekly.py --only property` | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
+| Speed | `scripts/speed.py` | `python3 scripts/speed.py --machine <label> --check` | weekly, on a Linux host | weekly | `tests/speed-baseline.json`, per machine label |
+| Soak | `scripts/soak.py` | `python3 scripts/soak.py` (12 hours; `--minutes 5` for a short run) | weekly, on a Linux host | weekly | none: its counts must stay flat within one run |
+| Upstream drift | `scripts/drift.py` | `python3 scripts/drift.py --cli claude` (and `--cli codex`); each spends one short turn | weekly, on the operator's Mac | weekly | the events and key types the bridge reads, written in `scripts/drift.py` |
+
+Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
+stub workflow that passes and names the change that builds it; none is a stub today.
 
 ## The layout
 
@@ -135,6 +142,11 @@ both read the same gate.
     kept. Node's coverage reads `.ts` by line and does not count `.vue` files.
 
   The slack is zero: if two runs disagree, the grain is wrong, not the slack.
+  - **The baseline is the gate's runner's, and a file that moves there is held out.** The three stable runs
+    above were on a Mac; on the Linux runner a few files' counts move between runs of one tree (their tests
+    reach a real tmux server, or race a timer). Each is held out of the judging by name with its reason and
+    printed as not judged in every summary, and the baseline is recorded from a `ci` run, never a laptop:
+    owned by `scripts/covered.py` — see the note there.
 - **Bytes** are the gzip bytes each page loads first, per page. A rise within 2% or 2 KiB of the baseline,
   whichever is larger, is not counted, so a small change to a page does not need a `--record`.
 - **Milliseconds** are the median of the run's repeats, compared only with a baseline of the same machine
