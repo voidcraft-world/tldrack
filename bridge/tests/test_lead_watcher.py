@@ -1,9 +1,13 @@
 """The zero-token watcher (lead/watcher.py) and the wake: events on transitions only, nothing for a
-busy worker or a pending check, persisted facts across a restart, one coalesced line per wake."""
+busy worker or a pending check, persisted facts across a restart, one coalesced line per wake, and a
+worker that never started told to its lead."""
+
+import pytest
 
 from lead_fakes import CLAUDE_BOX, build, worker_appears, launch_and_start, ok, publish
 
-from tldrack.lead.watcher import SPAWN_GRACE_SECONDS, worker_facts, observe
+from tldrack.lead.watcher import NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
+from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED
 
 ID = "11111111-1111-4111-8111-111111111111"
 WORKER = "22222222-2222-4222-8222-222222222222"
@@ -156,3 +160,124 @@ def test_observed_facts_survive_a_restart(tmp_path):
     rebuilt.bridge = service.bridge
     rebuilt.tick()
     assert len(rebuilt.runs.history(run_id, 500)) == before, "no event replayed after a restart"
+
+
+# ── never started: `started` comes from a fact, never from `fresh` being false ──
+
+
+def row_facts(state="free", *, fresh=False, prompted=False, brief_hold=None):
+    """A worker row as `/snapshot` serves it: `fresh` and `prompted` only when true."""
+    row = {"live": True, "state": state, "lineage": {"id": WORKER, "parent_id": ID}}
+    if fresh:
+        row["fresh"] = True
+    if prompted:
+        row["prompted"] = True
+    return worker_facts(row, {}, brief_hold=brief_hold)
+
+
+def walk(timeline, s=None):
+    """Feed `(now, facts)` ticks through `observe` as the service would; the step and every event."""
+    s = s or step()
+    seen = []
+    for now, f in timeline:
+        updates, events = observe(s, f, run_identity=ID, now=now, spawned_at=0.0, create_error=None, open_question=False)
+        s = {**s, **updates}
+        seen += events
+    return s, seen
+
+
+def test_a_worker_first_seen_before_its_session_start_still_never_starts():
+    """The index shows the row `free` with `fresh` false before SessionStart lands: that is not a turn."""
+    s, events = walk(
+        [
+            (10.0, row_facts()),  # first sight, from the index
+            (15.0, row_facts(fresh=True)),  # SessionStart lands
+            (10.0 + NEVER_STARTED_SECONDS - 1, row_facts(fresh=True)),
+            (135.0, row_facts(fresh=True)),  # idle 125 s
+            (140.0, row_facts(fresh=True)),
+            (9999.0, row_facts()),
+        ]
+    )
+    assert events == [("never_started", {})], "exactly once"
+    assert s["observed"]["started"] is False and s["observed"]["never_started"] is True
+
+
+def test_a_worker_whose_session_start_never_comes_still_never_starts():
+    """A rack whose Claude hooks predate the command relay never hears SessionStart: `fresh` is never set,
+    and the row reads `free` with `fresh` false for good. Idle and unprompted is still not started."""
+    s, events = walk([(10.0, row_facts()), (60.0, row_facts()), (135.0, row_facts()), (9999.0, row_facts())])
+    assert events == [("never_started", {})], "exactly once, with no SessionStart at all"
+    # And its first prompt, which the http relay always delivered, is what starts it.
+    s, events = walk([(10.0, row_facts()), (15.0, row_facts(prompted=True)), (9999.0, row_facts(prompted=True))])
+    assert events == [] and s["observed"]["started"] is True
+
+
+def test_a_fast_turn_between_ticks_is_started_with_no_event():
+    """The turn began and ended between two ticks: the row reads `free`, and `prompted` says it ran."""
+    s, events = walk([(10.0, row_facts(fresh=True)), (15.0, row_facts(prompted=True)), (9999.0, row_facts(prompted=True))])
+    assert events == [] and s["observed"]["started"] is True
+
+
+def test_a_started_worker_raises_no_alarm_after_a_restart_forgets_prompted():
+    s, events = walk([(10.0, row_facts(fresh=True)), (15.0, row_facts("busy", prompted=True)), (20.0, row_facts(prompted=True))])
+    assert s["observed"]["started"] is True
+    # A restarted bridge knows neither `prompted` nor `fresh`: the persisted `started` holds.
+    _, after = walk([(9999.0, row_facts())], s)
+    assert after == []
+
+
+def test_a_started_worker_raises_no_alarm_across_a_service_restart(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    row = next(r for r in fake.rows if r["session"] == session)
+    row.update(state="busy", prompted=True)
+    service.tick()
+    row["state"] = "free"
+    service.tick()
+    rebuilt, _, _ = build(tmp_path, clock)  # same rack.sqlite, a new service
+    rebuilt.bridge = service.bridge
+    row.pop("prompted")  # the new bridge's StatusStore never saw the turn
+    clock.now += NEVER_STARTED_SECONDS * 10
+    rebuilt.tick()
+    assert "never_started" not in [e["kind"] for e in rebuilt.runs.history(run_id, 500)]
+
+
+@pytest.mark.parametrize("hold", [UNSUBMITTED, TYPED_UNSEEN])
+def test_a_brief_left_typed_fires_whatever_started_says_and_names_the_hold(hold):
+    """A step `started` latched by an older bridge still hears that its brief never left the input."""
+    s = step(observed={**row_facts(), "started": True, "seen_at": 10.0, "never_started": False})
+    _, events = walk([(10.0 + NEVER_STARTED_SECONDS - 1, row_facts(brief_hold=hold))], s)
+    assert events == [], "not before the grace period"
+    s, events = walk([(11.0 + NEVER_STARTED_SECONDS, row_facts(brief_hold=hold)), (9999.0, row_facts(brief_hold=hold))], s)
+    assert events == [("never_started", {"hold": hold})], "once, with the typist's hold"
+
+
+def test_a_brief_held_for_another_reason_is_not_a_typed_brief():
+    s = step(observed={**row_facts(), "started": True, "seen_at": 10.0, "never_started": False})
+    assert walk([(9999.0, row_facts(brief_hold="a draft is in the input box"))], s)[1] == []
+
+
+def test_status_says_the_brief_is_typed_not_submitted_never_working_free(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    session = ok(service.handle("spawn", {"step": "S1"}, lead))["session"]
+
+    def send(name, cli, text):  # S3's shape: the keys land, the Enter goes in with the paste
+        fake.typed.append((name, text))
+        return UNSUBMITTED if name == session else None
+
+    service.typist._send = send
+    worker_appears(service, fake, lead, "S1", run_id)
+    assert [name for name, _ in fake.typed if name == session], "the typist typed the brief"
+    assert service.typist.pending(session)[0]["hold"] == UNSUBMITTED
+    clock.now += NEVER_STARTED_SECONDS + 5
+    service.tick()
+    (event,) = [e for e in service.runs.history(run_id, 500) if e["kind"] == "never_started"]
+    assert event["step_id"] == "S1"
+    (line,) = [text for name, text in fake.typed if name == lead and text.startswith("<rack-wake")]
+    assert "S1's brief is typed, not submitted" in line
+    (step_line,) = [ln for ln in ok(service.handle("status", {}, lead))["text"].splitlines() if ln.lstrip().startswith("S1 ")]
+    assert "brief typed, not submitted" in step_line
+    assert "working" not in step_line and " free " not in step_line, step_line

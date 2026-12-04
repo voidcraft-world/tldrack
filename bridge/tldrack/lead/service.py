@@ -62,7 +62,7 @@ from tldrack.lead.runs import (
 )
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
-from tldrack.pane_typist import STALE, UNSUBMITTED, PaneTypist
+from tldrack.pane_typist import FIRST_BRIEF_KIND, STALE, UNSUBMITTED, PaneTypist
 
 BODY_MAX = 600 * 1024
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
@@ -540,6 +540,7 @@ class LeadService:
         parked_by = {s: [d["key"] for d in decisions if d["blocking"] and s in d["steps"]] for s in parked}
         worker_rows = {s["step_id"]: self._worker_row(s, live) for s in steps}
         waiting = self._waiting()
+        brief_holds = self._brief_holds()
         lines = [
             brief.step_line(
                 s,
@@ -547,6 +548,7 @@ class LeadService:
                 worker=workers.get(s.get("branch") or "") or {},
                 parked_by=parked_by.get(s["step_id"], []),
                 waiting=waiting.get(s.get("worker_session") or ""),
+                brief_hold=brief_holds.get(s.get("worker_session") or ""),
                 label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
             )
             for s in steps
@@ -598,6 +600,11 @@ class LeadService:
             if age >= WAITING_SHOWN_SECONDS and item["session"] not in out:
                 out[item["session"]] = {**item, "age": age}
         return out
+
+    def _brief_holds(self) -> dict[str, str | None]:
+        """Per session, the typist's hold on its waiting first brief: what the watcher and a step's
+        `lead status` line read to say a brief sits typed and not submitted (lead/watcher.py)."""
+        return {item["session"]: item["hold"] for item in self.typist.pending() if item["kind"] == FIRST_BRIEF_KIND}
 
     def _worker_row(self, step: Mapping, live: Mapping[str, dict]) -> dict | None:
         row = live.get(step.get("worker_session") or "")
@@ -1493,12 +1500,17 @@ class LeadService:
         workers = self._workers(run, groups)
         open_q = {q["step_id"] for q in self.runs.questions(run["id"])}
         spawned = {e["step_id"]: e["at"] for e in self.runs.history(run["id"], 200) if e["kind"] == "spawned"}
+        brief_holds = self._brief_holds()
         changed = False
         for step in self.runs.steps(run["id"]):
             if step["state"] in FINAL or step["state"] == "pending":
                 continue
             row = live.get(step.get("worker_session") or "")
-            facts = worker_facts(row, workers.get(step.get("branch") or "") or {})
+            facts = worker_facts(
+                row,
+                workers.get(step.get("branch") or "") or {},
+                brief_hold=brief_holds.get(step.get("worker_session") or ""),
+            )
             tree = trees.get(step.get("branch") or "") or {}
             error = tree.get("create_error") if tree.get("create_status") == "error" else None
             updates, events = observe(
