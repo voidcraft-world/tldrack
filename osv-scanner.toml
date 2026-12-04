@@ -1,0 +1,114 @@
+# Known vulnerabilities: the advisories osv-scanner is told to leave, each with its reason and the date its
+# entry expires. Read by .github/workflows/osv.yml (`--config osv-scanner.toml`); the rule, an entry at most
+# 30 days out, is owned by docs/TESTING.md § Advisories — see the note there.
+#
+# An expired entry fails the scan again: renew it with a new reason, or land the bump. Where Dependabot
+# watches the lockfile, the bump is its pull request. Every entry below today sits in lab/uv.lock and
+# plugins/laya/runtime/uv.lock, which Dependabot does not watch (both pin laya[serve] exactly;
+# .github/dependabot.yml owns why), so each bump there is the lab lane's `uv lock --upgrade-package <name>`.
+#
+# Read 2026-12-03 with osv-scanner 2.7.1 over the twelve lockfiles the tree tracks.
+
+# filelock 4.1.0, fixed in 4.2.1. Pulled in by torch and huggingface-hub (laya[serve]) to lock the model
+# cache. Every one of these needs a second local user on the machine, or Windows; Laya trains and serves on
+# the operator's own single-user Mac or Linux host.
+[[IgnoredVulns]]
+id = "GHSA-2g95-wg33-c5x2"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-567q-5qvw-pf92"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-6627-m3xw-93mp"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-69hj-f68j-2879"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-8mx5-7m5m-r77g"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-9c4x-gm8v-wgc4"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-9j6q-wvj5-jgjg"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-9vhv-jxww-xfm5"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-crv4-6mhj-j5jh"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-cwqr-hh33-gh44"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-fj95-fr6c-h845"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-fq56-3cx3-fjxp"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-jqc4-5cvw-7w85"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-m462-7rxw-wvpg"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-rfpc-qcw5-3pc4"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-v4x8-3wr5-3wq8"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+[[IgnoredVulns]]
+id = "GHSA-wfhq-q4j2-c37m"
+ignoreUntil = 2027-01-02
+reason = "filelock 4.1.0 via torch/huggingface-hub: needs another local user or Windows; the bump is the lab lane's"
+
+
+# opentelemetry-api 1.45.1, fixed in 1.45.2. Pulled in by fastapi (laya[serve]). A slow parse of a crafted
+# `traceparent` header: the Laya runtime listens on loopback only, so only a local process can send one.
+[[IgnoredVulns]]
+id = "GHSA-mf5v-w3w3-f6cg"
+ignoreUntil = 2027-01-02
+reason = "opentelemetry-api 1.45.1 via fastapi: a crafted traceparent; the runtime is loopback only; the bump is the lab lane's"
+
+
+# setuptools 84.0.0, fixed in 84.1.0, lab/uv.lock only. Pulled in by torch. A path escape on Windows while
+# installing a legacy wheel: the rack does not run on Windows.
+[[IgnoredVulns]]
+id = "GHSA-xmj3-9gf7-h52w"
+ignoreUntil = 2027-01-02
+reason = "setuptools 84.0.0 via torch: Windows only; the bump is the lab lane's"
