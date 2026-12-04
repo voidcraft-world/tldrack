@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,16 @@ from tldrack.ledger.side_ledgers import SideLedger, parse_row
 from tldrack.ledger.store import DB_NAME, RAW_DIRNAME, connect
 
 T0 = "2026-11-01T10:00:00.000Z"
+#: Read before `settled_at_once` sets it to 0, for the tests whose subject it is.
+SETTLE_SECONDS = ingest_module.SETTLE_SECONDS
+
+
+@pytest.fixture(autouse=True)
+def settled_at_once(monkeypatch):
+    """Every tree here is born and ingested in the same second, so where stat records a birth (macOS) each test
+    that ingests a fresh tree would see it held (ingest.py § A NEW FILE): measured, all 16 of them here and
+    test_laya_links.py's one. On Linux none would. The tests whose subject it is pass `settle_seconds`."""
+    monkeypatch.setattr(ingest_module, "SETTLE_SECONDS", 0)
 
 
 def iso(seconds: float) -> str:
@@ -715,3 +727,120 @@ def test_discovery_walks_each_real_folder_once(tmp_path: Path):
         [("claude-a", "claude", str(tmp_path / ".claude-a")), ("claude-b", "claude", str(tmp_path / ".claude"))], tmp_path
     )
     assert sorted(r.profile for r in roots) == ["claude-a", "claude-b", "claude-old"]
+
+
+def drift_script():
+    """scripts/drift.py: stdlib at its top, so it imports here without its own environment."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import drift
+
+    return drift
+
+
+def born(monkeypatch, ages: dict[Path, float | None]) -> None:
+    """Each file's birth, in seconds ago (None: unreadable), as `ingest.birth_time` will read it. Said here,
+    because Linux's stat has no birth time to set; the platform's own reader has its test below."""
+    now = time.time()
+    by_inode = {path.stat().st_ino: None if ago is None else now - ago for path, ago in ages.items()}
+    monkeypatch.setattr(ingest_module, "birth_time", lambda st: by_inode.get(st.st_ino))
+
+
+def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path, monkeypatch):
+    """What a drift turn leaves, Claude's under the default account and Codex's under its home, each born as
+    long ago as the run's budget allows before drift removes it, beside an ordinary settled conversation of each."""
+    drift = drift_script()
+    account, codex_home = tmp_path / ".claude", tmp_path / ".codex"
+    roots = [
+        Root("claude", "claude", account, ("projects",)),
+        Root("codex", "codex", codex_home, ("sessions", "archived_sessions")),
+    ]
+    sid, thread = str(uuid.uuid4()), str(uuid.uuid4())
+    turn_dir = account / "projects" / ("-sealed-" + drift.WORK_DIR_NAME.format(kind="claude"))
+    (turn_dir / sid / "tool-results").mkdir(parents=True)
+    turn_file = turn_dir / f"{sid}.jsonl"
+    turn_file.write_bytes(line({**user(0, "a drift fixture prompt"), "sessionId": sid}))
+    sidecar = turn_dir / sid / "tool-results" / "out.txt"
+    sidecar.write_text("a drift fixture tool result")
+    day = codex_home / "sessions" / "2026" / "12" / "03"
+    day.mkdir(parents=True)
+    rollout = day / f"rollout-2026-12-03T10-00-00-{thread}.jsonl"
+    rollout.write_bytes(b"".join(codex_lines()).replace(b'"c-1"', f'"{thread}"'.encode()))
+    ordinary_dir = account / "projects" / "-repo"
+    ordinary_dir.mkdir(parents=True)
+    ordinary = ordinary_dir / "s-1.jsonl"
+    ordinary.write_bytes(b"".join(claude_transcript()))
+    ordinary_rollout = day / "rollout-2026-12-03T09-00-00-c-1.jsonl"
+    ordinary_rollout.write_bytes(b"".join(codex_lines()))
+    budget, settled = drift.TURN_BUDGET_SECONDS, SETTLE_SECONDS + 60
+    born(monkeypatch, {turn_file: budget, sidecar: budget, rollout: budget, ordinary: settled, ordinary_rollout: settled})
+    ledger = tmp_path / "agent-ledger"
+
+    first = ingest(ledger, roots=roots, side=[], settle_seconds=SETTLE_SECONDS)
+    drift.forget_turn(drift.Turn("claude", "9.8.7", "drift-claude", sid, tmp_path / "sealed", 0), account)
+    rollout.unlink()  # forget_codex_turn: Codex's own `thread/delete`, else this, by the thread id
+    assert not turn_file.exists() and ordinary.exists()
+    ingest(ledger, roots=roots, side=[], settle_seconds=SETTLE_SECONDS)
+
+    conn = connect(ledger, readonly=True)
+    assert sorted(r[0] for r in conn.execute("SELECT path FROM files")) == sorted([str(ordinary), str(ordinary_rollout)])
+    assert sorted(r[0] for r in conn.execute("SELECT session_id FROM sessions")) == ["c-1", "s-1"]
+    assert not conn.execute("SELECT COUNT(*) FROM messages WHERE text LIKE '%drift fixture%'").fetchone()[0]
+    conn.close()
+    archived = [p for p in (ledger / RAW_DIRNAME).rglob("*") if p.is_file()]
+    assert len(archived) == 2 and not [p for p in archived if sid in str(p) or thread in str(p)]
+    assert first["files_settling"] == 3 and first["files_changed"] == 2 and first["errors"] == 0
+
+
+def test_a_file_born_five_minutes_ago_waits_for_its_fifteenth_minute(tmp_path: Path, monkeypatch):
+    assert SETTLE_SECONDS == 15 * 60
+    claude, _, transcript = make_tree(tmp_path)
+    ledger = tmp_path / "agent-ledger"
+    born(monkeypatch, {transcript: 5 * 60})
+    young = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert young["files_settling"] == 1 and young["files_changed"] == 0
+    conn = connect(ledger, readonly=True)
+    assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+    conn.close()
+    born(monkeypatch, {transcript: 15 * 60 + 1})  # the next pass, past its 15th minute
+    settled = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert settled["files_settling"] == 0 and settled["files_changed"] == 1
+    conn = connect(ledger, readonly=True)
+    assert conn.execute("SELECT COUNT(*) FROM sessions WHERE session_id = 's-1'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_a_file_busy_for_an_hour_is_ingested(tmp_path: Path, monkeypatch):
+    """The wait counts from birth: born an hour ago and written a second ago, it is read on this pass."""
+    claude, _, transcript = make_tree(tmp_path)
+    with transcript.open("ab") as handle:
+        handle.write(line(user(900, "one more thing")))
+    written = time.time() - 1
+    os.utime(transcript, (written, written))
+    born(monkeypatch, {transcript: 60 * 60})
+    totals = ingest(tmp_path / "agent-ledger", roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert totals["files_settling"] == 0 and totals["files_changed"] == 1
+    conn = connect(tmp_path / "agent-ledger", readonly=True)
+    assert conn.execute("SELECT size FROM files WHERE path = ?", (str(transcript),)).fetchone()[0] == transcript.stat().st_size
+    conn.close()
+
+
+def test_a_file_with_no_readable_birth_is_read_at_once(tmp_path: Path, monkeypatch):
+    claude, _, transcript = make_tree(tmp_path)
+    born(monkeypatch, {transcript: None})
+    totals = ingest(tmp_path / "agent-ledger", roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert totals["files_settling"] == 0 and totals["files_changed"] == 1
+
+
+def test_the_platforms_birth_time_stays_put_while_the_file_grows(tmp_path: Path):
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(line(user(0, "first")))
+    if ingest_module.birth_time(path.stat()) is None:
+        pytest.skip("this platform's stat records no birth time (Linux): the ingest reads a new file at once")
+    assert time.time() - ingest_module.birth_time(path.stat()) < 60
+    then = time.time() - (SETTLE_SECONDS + 60)
+    os.utime(path, (then, then))  # an mtime before the birth moves the birth back with it
+    with path.open("ab") as handle:
+        handle.write(line(user(1, "second")))
+    st = path.stat()
+    assert time.time() - st.st_mtime < 60 and ingest_module.birth_time(st) == pytest.approx(then, abs=1)
+    assert not ingest_module.settling(path, SETTLE_SECONDS)

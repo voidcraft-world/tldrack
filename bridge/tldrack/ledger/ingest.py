@@ -9,6 +9,23 @@ Two profiles on one real folder are walked once. Symlinks are never followed: on
 links back into the repo, and following it walked the same files under several names (a naive
 walk reported many times the real size of the transcripts).
 
+── A NEW FILE ──────────────────────────────────────────────────────────────────
+A conversation file BORN less than `SETTLE_SECONDS` ago is left for a later pass: not archived, not
+folded, not even given a row (it is still `seen`, so nothing is marked gone). From then on every pass
+reads it as before, however busy it is: the wait is counted from birth, never from the last write, so
+a conversation written every minute for hours is read on every pass like any other. Why: a program
+that runs a turn and deletes its files inside that window (scripts/drift.py, which promises to keep
+nothing of its turn) is never archived, where an archive would outlive the file and keep it for good.
+That holds by construction while such a program's whole turn, from before the file is born to its
+removal, fits inside the window, which is that program's to check against this constant. The cost is
+that a new conversation reaches the ledger up to `SETTLE_SECONDS` later, once.
+A file's birth is `st_birthtime`, where the platform records one (macOS and the BSDs; an append never
+moves it). Python's `os.stat` has none on Linux, and there a new file is read at once, as before this
+rule: no stored state stands in for it, and drift.py refuses to run where the ingest reads no birth
+(`settle_refusal`). The age is the wall clock against that birth, never the injected `now` (the
+ledger's own stamps); a file born in the future reads as new. Side ledgers are the bridge's own files
+and are not held.
+
 ── PER FILE ────────────────────────────────────────────────────────────────────
 Unchanged size + mtime → nothing. A transcript that grew → its new lines go to the archive
 (`archive.append_lines`) and the WHOLE file is re-folded into its rows (one transaction per file;
@@ -76,6 +93,8 @@ DEFAULT_REAPER_DAYS = 30
 #: A transcript this close to its account's reaper and not fully archived is AT RISK.
 AT_RISK_MARGIN_DAYS = 5
 SKIP_NAMES = frozenset({".DS_Store"})
+#: A conversation file born less than this long ago is left for a later pass (§ A NEW FILE).
+SETTLE_SECONDS = 15 * 60
 PROGRESS_EVERY = 25
 
 Log = Callable[[str], None]
@@ -162,6 +181,21 @@ def role_of(source: str, rel: str) -> str:
     if source == "codex" and not parts[-1].startswith("rollout-"):
         return "sidecar"
     return "transcript"
+
+
+def birth_time(st: os.stat_result) -> float | None:
+    """When the file was created, where the platform records it; None where it does not (§ A NEW FILE)."""
+    born = getattr(st, "st_birthtime", None)
+    return float(born) if isinstance(born, (int, float)) and born > 0 else None
+
+
+def settling(path: Path, settle_seconds: float, clock: Callable[[], float] = time.time) -> bool:
+    """Whether `path` was born less than `settle_seconds` ago (§ A NEW FILE). 0 turns it off; a file with no
+    readable birth is never held."""
+    if settle_seconds <= 0:
+        return False
+    born = birth_time(path.stat())
+    return born is not None and clock() - born < settle_seconds
 
 
 def reaper_days(config_dir: Path) -> int:
@@ -513,9 +547,12 @@ def ingest(
     only: str | None = None,
     now: Callable[[], float] = time.time,
     log: Log | None = None,
+    settle_seconds: float | None = None,
 ) -> dict[str, Any]:
-    """One full pass. `only` limits it to `claude`, `codex` or `bridge`. Raises AlreadyRunning."""
+    """One full pass. `only` limits it to `claude`, `codex` or `bridge`. `settle_seconds` defaults to
+    `SETTLE_SECONDS`, read at the call. Raises AlreadyRunning."""
     say = log or (lambda _msg: None)
+    settle = SETTLE_SECONDS if settle_seconds is None else settle_seconds
     ensure_private_dir(root_dir)
     raw_root = root_dir / RAW_DIRNAME
     ensure_private_dir(raw_root)
@@ -533,7 +570,15 @@ def ingest(
             "INSERT INTO ingest_runs (started_at, note) VALUES (?, ?)", (started, f"only:{only}" if only else None)
         ).lastrowid
         conn.commit()
-        totals = {"files_seen": 0, "files_changed": 0, "bytes_read": 0, "bytes_archived": 0, "errors": 0, "rows_inserted": 0}
+        totals = {
+            "files_seen": 0,
+            "files_changed": 0,
+            "files_settling": 0,
+            "bytes_read": 0,
+            "bytes_archived": 0,
+            "errors": 0,
+            "rows_inserted": 0,
+        }
         seen: set[str] = set()
         progress = {
             "run_id": run_id,
@@ -553,6 +598,9 @@ def ingest(
                     totals["files_seen"] += 1
                     done = None
                     try:
+                        if settling(path, settle):
+                            totals["files_settling"] += 1
+                            continue
                         done = ingest_conversation_file(conn, raw_root, root, path, rel, role, now())
                         if done is not None:
                             fold_conversation_file(conn, root, path, role, done, now())
