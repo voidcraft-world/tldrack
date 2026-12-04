@@ -162,14 +162,75 @@ def sealed_env(
     return env
 
 
+# The walk a plugin's source is read by when git cannot list it: never into a virtualenv, a package
+# cache or a hidden directory, where a dependency's own server (the core bridge's, in a plugin's
+# `.venv`) would be taken for the plugin's.
+WALK_SKIPS = frozenset({"site-packages", "node_modules", "__pycache__"})
+
+# The variables that point git at a repository other than the one around its working directory.
+GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
+
+
+def git_listed_files(plugin: Path) -> list[Path] | None:
+    """The files git holds under `plugin`, relative to it: every tracked one, wherever it sits
+    (one force-added under `.venv/` included), and every untracked one git does not ignore, so a
+    listener in a file not yet added is still read. None when git cannot answer or tracks nothing
+    there (no git, not a checkout, a released copy, a test's temp directory)."""
+    env = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARS}
+    try:
+        tracked = subprocess.run(
+            ["git", "-C", str(plugin), "ls-files", "-z", "--cached", "--", "."],
+            capture_output=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        if tracked.returncode != 0 or not tracked.stdout.strip(b"\0"):
+            return None
+        untracked = subprocess.run(
+            ["git", "-C", str(plugin), "ls-files", "-z", "--others", "--exclude-standard", "--", "."],
+            capture_output=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if untracked.returncode != 0:
+        return None
+    names = {os.fsdecode(name) for name in (tracked.stdout + b"\0" + untracked.stdout).split(b"\0") if name}
+    return [Path(name) for name in sorted(names)]
+
+
+def walked_files(plugin: Path) -> list[Path]:
+    """The files under `plugin`, relative to it, skipping hidden directories and `WALK_SKIPS`."""
+    found = []
+    for top, dirs, files in os.walk(plugin):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in WALK_SKIPS)
+        found += [(Path(top) / name).relative_to(plugin) for name in sorted(files)]
+    return found
+
+
+def plugin_sources(plugin: Path) -> list[Path]:
+    """The plugin's own Python source, its tests aside, relative to `plugin`.
+
+    WHY GIT FIRST. A plugin's virtualenv (`uv sync`, or `scripts/typecheck.py`) holds the core
+    bridge's `server.py`, whose listener a plain `rglob` took for the plugin's own, so every sealed
+    rack refused. Git's list is what the plugin IS: a virtualenv is ignored (it writes its own
+    `.gitignore`), while a file the plugin tracks is read wherever it sits, so naming a source
+    directory `.venv` hides nothing. Without git there is no such list, and the walk skips by name
+    (`walked_files`): weaker, so it is only the fallback."""
+    listed = git_listed_files(plugin)
+    files = walked_files(plugin) if listed is None else listed
+    return [f for f in files if f.suffix == ".py" and "tests" not in f.parts and (plugin / f).is_file()]
+
+
 def listening_plugins(plugins_dir: Path = PLUGINS_DIR) -> set[str]:
-    """Each plugin under `plugins_dir` whose own source (its tests aside) starts a listener."""
+    """Each plugin under `plugins_dir` whose own source (`plugin_sources`) starts a listener."""
     found = set()
     for plugin in sorted(p for p in plugins_dir.iterdir() if p.is_dir()):
-        for source in plugin.rglob("*.py"):
-            if "tests" in source.relative_to(plugin).parts:
-                continue
-            if LISTENER_RE.search(source.read_text(errors="replace")):
+        for source in plugin_sources(plugin):
+            if LISTENER_RE.search((plugin / source).read_text(errors="replace")):
                 found.add(plugin.name)
                 break
     return found
