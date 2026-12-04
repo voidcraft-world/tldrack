@@ -473,6 +473,9 @@ test('session_island drops the label when the row name already says it — the g
     assert.equal(session_island({ path: '~/worktrees/my-app/feat-nav', branch: 'feat/nav' }, 'wt-feat-nav').label, null);
     // A segment test, not a substring one: `fixer` does not say `fix`.
     assert.equal(session_island({ path: '~/w/fix', branch: 'fix' }, 'fixer').label, 'fix');
+    // Every non-alphanumeric run is one dash before the ends are trimmed, so runs and edges still match.
+    assert.equal(session_island({ path: '~/w/feat-nav', branch: '--feat//nav--' }, '__wt__feat__nav__').label, null);
+    assert.equal(session_island({ path: '~/w/x', branch: `${'-'.repeat(50_000)}x` }, 'x').label, null);
 });
 
 test('session_island falls back to the folder that tells the checkout apart', () => {

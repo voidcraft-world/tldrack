@@ -54,6 +54,16 @@
 
     const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]+)\)/g;
 
+    // A link's href, held to INLINE's three openings again (so a wider INLINE never lets `javascript:`
+    // through) and with `"`, `<` and `>` percent-encoded: what the browser's URL parser does to them in a
+    // path, query or fragment anyway, so the link goes where it did, and no markup character is left.
+    const URL_ESCAPES = { '"': '%22', '<': '%3C', '>': '%3E' };
+
+    function link_href(target) {
+        const href = /^(?:https?:\/\/|#)/.test(target) ? target : '#';
+        return href.replace(/[<>"]/g, (char) => URL_ESCAPES[char]);
+    }
+
     function inline_into(parent, text) {
         let at = 0;
         for (const match of text.matchAll(INLINE)) {
@@ -62,7 +72,7 @@
             else if (match[2]) parent.append(el('strong', '', match[2].slice(2, -2)));
             else {
                 const link = el('a', '', match[3]);
-                link.setAttribute('href', match[4]);
+                link.setAttribute('href', link_href(match[4]));
                 if (!match[4].startsWith('#')) {
                     link.setAttribute('target', '_blank');
                     link.setAttribute('rel', 'noopener noreferrer');

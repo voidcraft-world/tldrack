@@ -17,10 +17,22 @@ export function section_id(title: string): string {
     return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
+/** The text with every HTML comment taken out, repeated until none is left: one pass over
+ *  `<!<!-- -->-- x -->` would join the halves around the first comment into a new one. */
+export function without_comments(markdown: string): string {
+    let text = markdown;
+    let before: string;
+    do {
+        before = text;
+        text = text.replace(/<!--[\s\S]*?-->/g, '');
+    } while (text !== before);
+    return text;
+}
+
 /** Every `## ` section in document order. Text above the first one (the `# ` title, the
  *  owner comment) is not a tab. */
 export function split_rack_diagram(markdown: string): RackDiagramSection[] {
-    const text = markdown.replace(/<!--[\s\S]*?-->/g, '');
+    const text = without_comments(markdown);
     return text
         .split(/^## /m)
         .slice(1)
