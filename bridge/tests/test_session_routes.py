@@ -812,10 +812,12 @@ def restorer(tmp_path):
     closed = ClosedSessionStore(tmp_path / "closed.json")
     names = SessionNameStore(tmp_path / "names.json")
     stars = SessionStarStore(tmp_path / "stars.json")
+    store = StatusStore()
+    model_store = SessionModelStore(tmp_path / "models.json")
     cls = build_status_handler(
-        store=StatusStore(),
+        store=store,
         icon_store=SessionIconStore(tmp_path / "icons.json"),
-        model_store=SessionModelStore(tmp_path / "models.json"),
+        model_store=model_store,
         default_session="tldrack",
         bridge_info={"pid": 1234, "status_port": 7682, "started_at": 0},
         control=ShutdownControl("status-only"),
@@ -838,6 +840,7 @@ def restorer(tmp_path):
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.path = "/"
     h.records, h.closed, h.names, h.stars, h.tmp = records, closed, names, stars, tmp_path
+    h.store, h.model_store = store, model_store
     return h
 
 
@@ -1063,6 +1066,87 @@ def test_a_removed_worktree_is_left_off_the_list(restorer, monkeypatch):
     _record_tmux(monkeypatch)
     assert _closed_rows(restorer) == []
     assert "closed" not in restorer.snapshot_payload()
+
+
+# ── a kill forgets what the name reported (main.py `forget_reported`) ──────
+
+
+def _store_names(h):
+    return {row["session"] for row in h.store.list()}
+
+
+def _snapshot_names(h):
+    return {row["session"] for row in h.snapshot_payload()["sessions"]}
+
+
+def test_a_killed_session_leaves_the_store_and_the_snapshot(restorer, monkeypatch):
+    _killed(restorer, monkeypatch)
+    _record_tmux(monkeypatch)  # tmux no longer holds it
+    assert "vc-2" not in _store_names(restorer)
+    assert "vc-2" not in _snapshot_names(restorer)
+
+
+def test_a_kill_keeps_the_undo_entry_and_what_a_reopen_reads(restorer, monkeypatch):
+    restorer.model_store.set("vc-2", "claude-opus-5")
+    _killed(restorer, monkeypatch)
+    _record_tmux(monkeypatch)
+    (row,) = _closed_rows(restorer)  # filed before the forget, with the label the rack showed
+    assert row["session"] == "vc-2" and row["label"] == "fix the nav sidebar" and row["resumable"] is True
+    # The reopen resumes the same conversation, and `_respawn` keeps this reading for it.
+    assert restorer.model_store.get_all()["vc-2"]["model"] == "claude-opus-5"
+    assert _reopen(restorer, row["id"]).body["resumed"] is True
+
+
+def test_sessions_made_hooked_and_killed_leave_the_store_where_it_started(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="keeper")
+    before = _store_names(restorer)
+    for n in range(6):
+        name = f"vc-{n + 10}"
+        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _hook(restorer, "Stop", {"session_id": SID}, session=name)
+        assert name in _store_names(restorer)
+        _tmux_ok(monkeypatch)
+        restorer.path = f"/kill-session?session={name}"
+        restorer._handle_kill_session()
+        assert restorer.recorded.body == {"ok": True, "killed": True}
+    assert _store_names(restorer) == before == {"keeper"}
+
+
+def test_an_already_gone_session_is_forgotten_too_and_stays_restorable(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID})
+    _record_tmux(monkeypatch, returncode=1, stderr="can't find session: vc-2")
+    restorer.path = "/kill-session?session=vc-2"
+    restorer._handle_kill_session()
+    assert restorer.recorded.body == {"ok": True, "killed": False, "detail": "session not found"}
+    assert "vc-2" not in _store_names(restorer)
+    # Nothing closed it on purpose: the record a restore reads is still there.
+    assert restorer.records.get("vc-2")["agent_session_id"] == SID
+
+
+def test_a_name_reused_after_a_kill_opens_with_nothing_of_its_predecessor(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _hook(restorer, "PermissionRequest", {"session_id": SID, "tool_name": "Bash"})
+    assert restorer.store.get("vc-2")["state"] == "attention"
+    _tmux_ok(monkeypatch)
+    restorer.path = "/kill-session?session=vc-2"
+    restorer._handle_kill_session()
+    # A new tmux session takes the name without /spawn (a shell, an attach-or-create URL).
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    (row,) = (row for row in restorer.snapshot_payload()["sessions"] if row["session"] == "vc-2")
+    assert row["state"] == "unknown" and row["message"] is None
+
+
+def test_a_judgement_in_flight_for_a_forgotten_name_never_lands_on_the_next_occupant():
+    store = StatusStore()
+    store.set("vc-2", "free", None)
+    stale = store.begin_open_work("vc-2")  # the judge starts reading the dead session's last turn
+    store.forget("vc-2")
+    store.set("vc-2", "free", None)  # a new agent under the freed name ends its first turn
+    fresh = store.begin_open_work("vc-2")
+    assert stale != fresh
+    assert store.set_open_work("vc-2", stale, {"p": 0.9}) is False
+    assert store.get("vc-2").get("open_work") is None
 
 
 def test_reopen_refuses_a_foreign_origin_a_bad_id_and_an_unknown_one(restorer, monkeypatch):

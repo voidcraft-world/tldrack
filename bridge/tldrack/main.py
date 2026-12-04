@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import atexit
 import functools
+import itertools
 import json
 import os
 import re
@@ -520,13 +521,19 @@ def _session_row(session: str, entry: dict, now: float) -> dict:
     }
 
 
+# Turn tokens come from ONE process-wide counter and are never handed out twice. A per-entry
+# count would restart at 0 when `StatusStore.forget` drops a name (a kill, a spawn) and a new
+# session refills it, so a judgement still in flight for the dead session could present a token
+# the newcomer had just been given and land its verdict on the wrong agent.
+_TURN_TOKENS = itertools.count(1)
+
+
 def _open_work_fields(previous: dict, *, clear: bool) -> dict:
-    """`open_work` + its `turn` token, carried forward or cleared. Clearing bumps the
+    """`open_work` + its `turn` token, carried forward or cleared. Clearing takes a new
     token, which is what voids a verdict still in flight (`set_open_work`)."""
-    turn = previous.get("turn", 0)
     if clear:
-        return {"open_work": None, "turn": turn + 1}
-    return {"open_work": previous.get("open_work"), "turn": turn}
+        return {"open_work": None, "turn": next(_TURN_TOKENS)}
+    return {"open_work": previous.get("open_work"), "turn": previous.get("turn", 0)}
 
 
 class StatusStore:
@@ -804,14 +811,6 @@ class StatusStore:
                 session for session, entry in self._sessions.items() if (entry.get("open_work") or {}).get("operator")
             )
 
-    def void_open_work(self, session: str) -> None:
-        """The session is gone (`/kill-session`): clear its verdict and void any judgement
-        still in flight, so nothing lands — or is reported shown — on the dead row."""
-        with self._lock:
-            entry = self._sessions.get(session)
-            if entry is not None:
-                entry.update(_open_work_fields(entry, clear=True))
-
     def versions(self) -> dict[str, dict]:
         """session → {state, seq, wall_at}: what the arbiter compares against."""
         with self._lock:
@@ -870,12 +869,9 @@ class StatusStore:
             return True
 
     def forget(self, session: str) -> bool:
-        """Drop a session's reported state; True if there was any.
-
-        For a name a NEW session is about to take (POST /spawn). The old entry
-        describes the previous occupant — its state, its model, its cwd — and a
-        fresh agent must not open wearing them.
-        """
+        """Drop a session's reported state; True if there was any. Called by `forget_reported`
+        (a kill, a spawn) and a respawn: the entry describes a session that is gone, and kept,
+        it lists as a store-only row for the life of the bridge."""
         with self._lock:
             return self._sessions.pop(session, None) is not None
 
@@ -1867,6 +1863,27 @@ def build_status_handler(
         else None
     )
 
+    def forget_reported(session: str) -> None:
+        """THE owner of "this name's reported state is gone": `kill_session_now` (both branches,
+        so the LEAD's verified close too) and `spawn_session_now` call it. Without it a killed
+        session that ever posted a hook lists as a store-only /snapshot row for the life of the
+        bridge, and every /events frame carries it.
+
+        In: the hook store (its verdict goes with the entry, before `verdict_left_row`:
+        OpenWorkReactions.landed owns why), the kept verdict copy, the transcript binding and the
+        judge's note of what it read (in memory; a reopen rebinds on its first hook), the notify
+        cooldown (a `+ NEW` under this name must not start muted by its predecessor's) and the
+        attention clocks. Out, each kept where it is forgotten: the model store (a reopen resumes
+        the same conversation and `_respawn` keeps its reading; a dormant one draws no row,
+        models.py), the icon (a recreated name keeps its pick), and the records, names, stars,
+        missions, next steps and work trees, which a kill files into the closed entry first."""
+        store.forget(session)
+        verdict_left_row(session, "expired")
+        transcripts.forget(session)
+        judged_from.pop(session, None)
+        notifier.forget(session)
+        forget_attention(session)
+
     def kill_session_now(session: str, by: str) -> tuple[int, dict]:
         """Kill ONE tmux session and forget it in every store a close owes. POST /kill-session and
         the LEAD's verified close (lead/close.py) both end a session here, so neither can skip one."""
@@ -1887,13 +1904,7 @@ def build_status_handler(
             if records is not None:
                 file_close(session, records.get(session), "killed")
                 records.forget(session)
-            # A `+ NEW` reusing this name is a genuinely new agent, and must
-            # not start life muted by the cooldown its predecessor earned.
-            notifier.forget(session)
-            forget_attention(session)
-            # The store's clear first: OpenWorkReactions.landed owns why.
-            store.void_open_work(session)
-            verdict_left_row(session, "expired")
+            forget_reported(session)
             if auto_names is not None:
                 auto_names.forget(session)
             if stars is not None:  # a no-op when `file_close` took it into the closed entry
@@ -1907,8 +1918,9 @@ def build_status_handler(
             notify_snapshot()
             return 200, {"ok": True, "killed": True}
         if "can't find session" in stderr or "no server running" in stderr:
-            store.void_open_work(session)
-            verdict_left_row(session, "expired")
+            # Its record is NOT forgotten: a session gone by itself is the undo list's or a
+            # restore's to offer (session_records.py), and this press did not close it.
+            forget_reported(session)
             if auto_names is not None:
                 auto_names.forget(session)
             if stars is not None:
@@ -1970,16 +1982,12 @@ def build_status_handler(
         # (merge_snapshot's model fallback reads the disk store). Forgotten
         # BEFORE the spawn so a first hook from the new agent is never
         # wiped behind it. The icon is kept: a recreated name keeps its pick.
-        store.forget(name)
-        verdict_left_row(name, "expired")
+        forget_reported(name)
+        model_store.forget(name)  # unlike a kill's: no reopen will resume this name's conversation
         if auto_names is not None:
             auto_names.forget(name)
         if next_steps is not None:
             next_steps.forget(name)
-        model_store.forget(name)
-        transcripts.forget(name)
-        notifier.forget(name)
-        forget_attention(name)
         if stars is not None:  # unlike the icon: a star is the earlier conversation's (stars.py)
             stars.forget(name)
         if missions is not None:
