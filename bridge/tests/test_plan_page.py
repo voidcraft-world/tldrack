@@ -111,7 +111,7 @@ def test_prose_is_drawn_as_nodes_never_as_markup(tmp_path):
     plan = base()
     plan["rules"] = (
         "Use `uv run`. **Never** push.\n\n- one\n- two\n  - inner\n\n[docs](https://example.com/a) and [bad](javascript:alert(1))"
-        " [plain](http://example.com/b?q=1) [here](#a-prose-anchor)"
+        ' [plain](http://example.com/b?q=1) [here](#a-prose-anchor) [marked](https://example.com/c"d<e>)'
     )
     plan["sections"] = [
         {
@@ -124,8 +124,8 @@ def test_prose_is_drawn_as_nodes_never_as_markup(tmp_path):
     out = drawn(tmp_path, plan_page.new_page(plan))
     assert out["error"] is None
     assert out["tables"] == ["ClaimEvidenceslowload.ts"]
-    # Each href is the text's own, under a scheme the renderer writes itself (CodeQL js/xss-through-dom).
-    prose = ["https://example.com/a", "http://example.com/b?q=1", "#a-prose-anchor"]
+    # Each href is the text's own, with `"<>` percent-encoded as a browser would (CodeQL js/xss-through-dom).
+    prose = ["https://example.com/a", "http://example.com/b?q=1", "#a-prose-anchor", "https://example.com/c%22d%3Ce%3E"]
     assert [link for link in out["links"] if link in prose] == prose
     assert not any("javascript" in (link or "") for link in out["links"])
     assert "[bad](javascript:alert(1))" in out["text"]

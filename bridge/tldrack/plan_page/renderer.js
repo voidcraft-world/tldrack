@@ -54,13 +54,14 @@
 
     const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]+)\)/g;
 
-    // A link's scheme is written here, never copied from the plan's text: INLINE admits only these
-    // three openings, and rebuilding the href from a constant keeps it so if INLINE ever widens.
+    // A link's href, held to INLINE's three openings again (so a wider INLINE never lets `javascript:`
+    // through) and with `"`, `<` and `>` percent-encoded: what the browser's URL parser does to them in a
+    // path, query or fragment anyway, so the link goes where it did, and no markup character is left.
+    const URL_ESCAPES = { '"': '%22', '<': '%3C', '>': '%3E' };
+
     function link_href(target) {
-        if (target.startsWith('#')) return `#${target.slice(1)}`;
-        if (target.startsWith('https://')) return `https://${target.slice(8)}`;
-        if (target.startsWith('http://')) return `http://${target.slice(7)}`;
-        return '#';
+        const href = /^(?:https?:\/\/|#)/.test(target) ? target : '#';
+        return href.replace(/[<>"]/g, (char) => URL_ESCAPES[char]);
     }
 
     function inline_into(parent, text) {
