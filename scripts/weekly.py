@@ -62,6 +62,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import os
 import platform
 import plistlib
@@ -420,8 +421,12 @@ def soak_order(name: str) -> tuple[int, int, str]:
 
 
 def _number(name: str, key: str, value: object) -> float:
+    """A finite number. json.loads reads NaN and Infinity as floats, and a NaN slope compares false with every
+    tolerance, so it would read as flat: a figure that is not finite is unreadable."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} has no number for {key}: {value!r}"[:EVIDENCE_CHARS])
+    if not math.isfinite(value):
+        raise ValueError(f"{name} has a {key} that is not finite: {value!r}")
     return float(value)
 
 

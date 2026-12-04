@@ -435,3 +435,26 @@ def test_a_host_report_with_an_unreadable_slope_fails_here_too():
     result = weekly.run_soak(REMOTE, 1.0, env={}, runner=fake_runner(0, [line]))
     assert result.status == weekly.FAIL
     assert "bridge.fds" in result.summary
+
+
+@pytest.mark.parametrize("key", ["slope", "stderr", "tolerance"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_figure_that_is_not_finite_is_unreadable_on_the_host_and_here(key, value):
+    # json.loads reads NaN and Infinity as numbers: a NaN slope with grows false would otherwise pass as flat.
+    line = {**fit(0.4, 0.3, 2.0), key: value}
+    host = weekly.soak_report(0, soak_json({**FLAT_FITS, "bridge.fds": line}))
+    assert host["ok"] is False
+    assert "bridge.fds" in host["summary"] and "not finite" in host["summary"]
+    reported = {"slopes": {"bridge.fds": {**slope_fields(line)}}, "not_judged": []}
+    here = weekly.run_soak(
+        REMOTE,
+        1.0,
+        env={},
+        runner=fake_runner(0, [weekly.RESULT_MARK + json.dumps({"ok": True, "summary": "soak: flat", "figures": reported})]),
+    )
+    assert here.status == weekly.FAIL
+    assert "bridge.fds" in here.summary and "not finite" in here.summary
+
+
+def slope_fields(line: dict) -> dict:
+    return {key: line[key] for key in ("slope", "stderr", "tolerance", "grows")}
