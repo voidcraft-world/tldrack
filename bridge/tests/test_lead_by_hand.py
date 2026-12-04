@@ -288,7 +288,7 @@ def test_the_lead_is_woken_for_a_worker_that_never_started(tmp_path):
     service.tick()
     assert any("S1's worker never started" in text for name, text in fake.typed if name == lead)
     status = ok(service.handle("status", {}, lead))
-    assert [a["verb"] for a in status["next"] if a["step"] == "S1"] == ["tell"]
+    assert [a["verb"] for a in status["next"] if a["step"] == "S1"] == ["spawn --respawn"], "a tell would queue behind it"
     assert "brief waiting" in status["text"], "and status names what holds its brief"
 
 

@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.inbox import InboxError, flat
+from tldrack.lead.watcher import brief_typed
 from tldrack.plan_doc import PLAN_ID
 from tldrack.rack_db import RackDb
 
@@ -781,9 +782,15 @@ def next_actions(
         elif state == "working" and row is None and s.get("worker_lineage"):
             actions.append({"verb": "spawn --follow-up", "step": sid, "why": "its worker session is gone"})
         elif state == "working" and row is not None and (s.get("observed") or {}).get("never_started"):
-            if not (s.get("observed") or {}).get("started"):
-                why = "its worker is idle and never started: QUEUED says whether its brief still waits; else tell it to run `tldrack lead brief`"
-                actions.append({"verb": "tell", "step": sid, "why": why})
+            # Never `tell`: a tell queues behind the unsent brief. The way out: service.py § A WORKER THAT NEVER
+            # RAN A TURN.
+            observed = s.get("observed") or {}
+            if brief_typed(observed.get("brief_hold")):
+                why = "its brief is typed into its input box and not submitted"
+                actions.append({"verb": "nudge", "step": sid, "why": why})
+            elif not observed.get("started"):
+                why = "its worker is idle and never started (QUEUED says what holds a waiting brief); or `lead abandon` it"
+                actions.append({"verb": "spawn --respawn", "step": sid, "why": why})
     for s in steps:
         worker = workers.get(s.get("branch") or "") or {}
         if s["kind"] == "change" and s["state"] == "closed" and worker.get("ci") == CI_NOT_STARTED:

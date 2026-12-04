@@ -37,7 +37,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type BrowserContext, type ConsoleMessage, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
@@ -270,6 +270,189 @@ export async function open_blank(): Promise<Page> {
     const purify = createRequire(import.meta.url).resolve('dompurify').replace(/purify\.cjs\.js$/, 'purify.js');
     await page.addScriptTag({ path: purify });
     return page;
+}
+
+// -- polling --------------------------------------------------------------------------------------
+
+/** Poll `probe` until it returns something other than undefined, null or false, and return that.
+ *  Past `timeout_ms` it throws "timed out: <what>" with the last thing it saw, so a failed wait says
+ *  what the page held instead of only that time ran out. */
+export async function eventually<T>(
+    what: string,
+    probe: () => Promise<T | undefined | null | false>,
+    { timeout_ms = UI_TIMEOUT_MS, every_ms = 200, last = (): string => '' }: { timeout_ms?: number; every_ms?: number; last?: () => string } = {},
+): Promise<T> {
+    const deadline = Date.now() + timeout_ms;
+    for (;;) {
+        const value = await probe();
+        if (value !== undefined && value !== null && value !== false) return value;
+        if (Date.now() >= deadline) {
+            const seen = last();
+            throw new Error(`timed out after ${timeout_ms} ms: ${what}${seen ? `\n  last seen: ${seen}` : ''}`);
+        }
+        await new Promise((done) => setTimeout(done, every_ms));
+    }
+}
+
+// -- the rack's rows ------------------------------------------------------------------------------
+
+/** The session rows of the rack's list, by the name they show. */
+export async function row_names(page: Page): Promise<string[]> {
+    return page.locator('.rack__list li.row--session .row__name').allInnerTexts();
+}
+
+/** The row of `session` in the rack's list. */
+export function session_row(page: Page, session: string): Locator {
+    return page.locator('.rack__list li.row--session').filter({ has: page.locator('.row__name', { hasText: new RegExp(`^${escape_re(session)}$`) }) });
+}
+
+function escape_re(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Select `session`'s row, the way the operator does: a press on the row. It lands on the row's
+ *  status mark, never on its name: a press on the FOCUSED row's name renames it
+ *  (`AgentRackComponent.vue` `on_name_click`), and the row's own press selects either way. */
+export async function select_row(page: Page, session: string): Promise<void> {
+    await session_row(page, session).locator('.mark [role="img"]').first().click({ timeout: UI_TIMEOUT_MS });
+}
+
+/** The directory `session` started in, as `/snapshot` reports it. */
+export async function session_dir(session: string): Promise<string> {
+    const row = (await snapshot()).sessions.find((candidate) => candidate.session === session);
+    if (!row) throw new Error(`/snapshot has no session ${session}`);
+    if (typeof row.cwd !== 'string' || !row.cwd.startsWith('/')) throw new Error(`/snapshot gives ${session} no start directory: ${String(row.cwd)}`);
+    return row.cwd;
+}
+
+// -- the terminal ---------------------------------------------------------------------------------
+//
+// The rack's terminal is ttyd's own page in a frame (`AgentRackWindow.vue`), on the ttyd port, a
+// different origin from the rack's: the rack only ever sets that frame's address. So a journey
+// reads two things. The ADDRESS is what the rack decided (`?arg=`). The SCREEN is what ttyd's page
+// shows, read from its xterm buffer (`window.term`, which ttyd's page sets): the terminal renders
+// to a canvas, so its text is never in the DOM.
+
+/** The rack's terminal frame. */
+export const TERMINAL_FRAME = 'iframe.rack-window__term';
+
+/** The `?arg=` the rack's terminal frame is on, raw (an attach-only one keeps its `attach:`), or
+ *  null while the frame is blank. */
+export async function terminal_arg(page: Page): Promise<string | null> {
+    const src = await page.locator(TERMINAL_FRAME).getAttribute('src', { timeout: UI_TIMEOUT_MS });
+    if (!src || src === 'about:blank') return null;
+    return new URL(src).searchParams.get('arg');
+}
+
+/** The session a `?arg=` names, with an attach-only prefix taken off: `session-name.ts` owns the form. */
+export function arg_session(arg: string | null): string | null {
+    return arg === null ? null : arg.replace(/^attach:/, '');
+}
+
+/** Every ROW of the terminal in `frame`, scrollback included, right-trimmed; [] before ttyd's page
+ *  has made its terminal. A row is cut at the terminal's width, as `capture_pane`'s rows are. */
+export async function terminal_rows(frame: Frame): Promise<string[]> {
+    return frame.evaluate(() => {
+        const term = (window as unknown as { term?: { buffer: { active: { length: number; getLine(i: number): { translateToString(trim: boolean): string } | undefined } } } }).term;
+        if (!term) return [];
+        const buffer = term.buffer.active;
+        const rows: string[] = [];
+        for (let index = 0; index < buffer.length; index += 1) rows.push(buffer.getLine(index)?.translateToString(true) ?? '');
+        return rows;
+    }).catch(() => []);
+}
+
+/**
+ * `rows` as one string that no wrap can split: joined, with every space taken out. Compare what was
+ * typed or printed against this, never row by row.
+ *
+ * WHY. A long prompt (a Linux runner's `user@host:/tmp/…$ `) or a narrow pane wraps a command over
+ * two rows, and both readings a journey has come back as ROWS: `capture_pane` is the pane's visible
+ * rows (no `-J`), and the browser's terminal never learns a row was wrapped, because tmux redraws
+ * through cursor moves (`isWrapped` stayed false on every row, measured with a 1000 px window). tmux
+ * also trims a row's trailing spaces, so a wrap right after `echo ` comes back as `echo` + `nonce`:
+ * joining keeps the text, dropping spaces keeps it comparable. Read row by row, a check that a line
+ * is shown misses one that is, and a check that it is NOT shown misses half of one that is.
+ */
+export function unwrapped(rows: readonly string[]): string {
+    return rows.join('').replace(/\s+/g, '');
+}
+
+/** How often `text` occurs in `rows`, read through `unwrapped`. */
+export function occurrences(rows: readonly string[], text: string): number {
+    const needle = unwrapped([text]);
+    return needle ? unwrapped(rows).split(needle).length - 1 : 0;
+}
+
+/**
+ * The terminal frame once it is READY for `session`: the rack has pointed it at that session, ttyd's
+ * page in it has loaded, and its terminal shows a non-blank line that tmux's pane for that session
+ * holds too (`capture_pane`). That last one is the proof the page's socket is open and attached to
+ * THIS session, and the only one that holds: the frame loads, and xterm exists, well before the
+ * socket has a byte. Wait for this before the first key, or the key goes nowhere.
+ */
+export async function terminal_ready(page: Page, session: string): Promise<Frame> {
+    let seen = '';
+    return eventually(
+        `the terminal frame ready for ${session}`,
+        async () => {
+            const arg = await terminal_arg(page);
+            if (arg_session(arg) !== session) {
+                seen = `the frame is on ?arg=${arg}`;
+                return null;
+            }
+            const frame = await (await page.locator(TERMINAL_FRAME).elementHandle())?.contentFrame();
+            if (!frame || new URL(frame.url(), 'http://x').searchParams.get('arg') !== arg) {
+                seen = `the frame has not navigated to ?arg=${arg} (it is at ${frame?.url()})`;
+                return null;
+            }
+            // Rows against rows: `capture_pane` cuts the pane's rows at the same width.
+            const shown = new Set((await terminal_rows(frame)).map((row) => row.trim()).filter(Boolean));
+            const pane = (await capture_pane(session)).lines.map((line) => line.trim()).filter(Boolean);
+            seen = `the terminal shows ${JSON.stringify([...shown].slice(-4))}; the pane holds ${JSON.stringify(pane.slice(-4))}`;
+            return pane.some((line) => shown.has(line)) ? frame : null;
+        },
+        { last: () => seen },
+    );
+}
+
+/** Wait until the terminal in `frame` shows a ROW `match` accepts, and return that row. For a row
+ *  that cannot wrap (a prompt); text that was typed or printed is `terminal_holds`'s. */
+export async function terminal_shows(frame: Frame, what: string, match: (row: string) => boolean): Promise<string> {
+    let seen: string[] = [];
+    return eventually(
+        `the terminal shows ${what}`,
+        async () => {
+            seen = (await terminal_rows(frame)).filter((row) => row.trim());
+            return seen.find(match) ?? null;
+        },
+        { last: () => JSON.stringify(seen.slice(-6)) },
+    );
+}
+
+/** Wait until the terminal in `frame` holds `text` at least `times` times, read through `unwrapped`
+ *  so a wrap cannot hide it, and return its rows. */
+export async function terminal_holds(frame: Frame, text: string, times = 1): Promise<string[]> {
+    let seen: string[] = [];
+    return eventually(
+        `the terminal holds ${JSON.stringify(text)}${times > 1 ? ` ${times} times` : ''}`,
+        async () => {
+            seen = await terminal_rows(frame);
+            return occurrences(seen, text) >= times ? seen : null;
+        },
+        { last: () => JSON.stringify(seen.filter((row) => row.trim()).slice(-6)) },
+    );
+}
+
+/** Type `text` and Enter into the terminal in `frame` with real key events, the way the operator
+ *  does: a press on the terminal gives it focus, then the keyboard. */
+export async function type_in_terminal(page: Page, frame: Frame, text: string): Promise<void> {
+    await frame.locator('.xterm').click({ timeout: UI_TIMEOUT_MS });
+    await eventually('the terminal has the keyboard focus', () =>
+        frame.evaluate(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea') === true),
+    );
+    await page.keyboard.type(text, { delay: 15 });
+    await page.keyboard.press('Enter');
 }
 
 // -- what a page did ------------------------------------------------------------------------------
