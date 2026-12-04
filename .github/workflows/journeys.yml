@@ -9,9 +9,11 @@
 # In report mode a failed journey uploads nothing: the judge's continue-on-error leaves `failure()` false, and
 # the upload (docs/TESTING.md § The layout rule 7) runs only under it. Step 5.7's one-line deletion turns it on.
 # The tools: tmux, ttyd, zsh and uv by the part of the Linux line install.yml runs that installs them
-# (`scripts/first_run.py --install-line linux --tools …`, never a copy of it); node from setup-node, at the
-# gate's version. A subset, because the whole line's apt `nodejs npm` is ~400 packages this job never uses,
-# and a slow mirror ran it past the job's 10 minutes; install.yml stays the whole line's proof.
+# (`scripts/first_run.py --install-line linux --tools …`, never a copy of it), through the apt guard
+# (`scripts/ci_apt.py` owns why); node from setup-node, at the gate's version. A subset, because the whole
+# line's apt `nodejs npm` is ~400 packages this job never uses; install.yml stays the whole line's proof.
+# Chromium's system libraries are the runner image's: Playwright's `--with-deps` found every one already
+# installed on ubuntu-26.04 and spent its apt time on fonts and upgrades, so the browser step runs no apt.
 # Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
 # `attach:${session}`)` to `assert.notEqual`): the job stays green, and the run summary reads
 # `1 of 5 journeys failed`, naming `+ NEW makes a session`. Each journey's own break is in its header.
@@ -44,11 +46,16 @@ jobs:
         with:
           node-version: 26
       - name: tmux, ttyd, zsh and uv, by their part of the README's Linux line
-        # Node is setup-node's, above: the header says why the subset.
+        # Node is setup-node's, above: the header says why the subset. An apt step's own limit, under the
+        # job's: owned by docs/TESTING.md — see the note there (§ The layout). 7 leaves the rest of the job
+        # 3 minutes; 31 green runs before this took 81 s for it at the median and 114 s at the 90th
+        # percentile. This fetch is 5.6 MB, so 7 minutes outlasts a trickle well below the slowest one
+        # measured (56 kB/s).
+        timeout-minutes: 7
         run: |
           line="$(python3 scripts/first_run.py --install-line linux --tools tmux,ttyd,zsh,uv)"
           echo "README (linux, tmux ttyd zsh uv): $line"
-          eval "$line"
+          python3 scripts/ci_apt.py run "$line"
           # The uv installer puts uv in ~/.local/bin, which is where `uv tool install` puts tldrack too.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: The bridge, from this checkout
@@ -68,11 +75,12 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - name: Chromium and the system libraries it needs
+      - name: Chromium, the build the lockfile's Playwright pins
         working-directory: ui
-        # On a cache hit the download is skipped; `--with-deps` still installs the libraries, which no
-        # cache holds.
-        run: npx playwright install --with-deps chromium
+        # On a cache hit the download is skipped. No `--with-deps`: the image holds the libraries (the header
+        # says how that was read), and an image that drops one fails the launch by name, in Playwright's
+        # "Host system is missing dependencies", never as a slow mirror.
+        run: npx playwright install chromium
       - name: The journeys
         working-directory: ui
         # Never fails here: the judge below reads what this run wrote. `timeout` turns a hang into a
