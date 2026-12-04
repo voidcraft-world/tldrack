@@ -238,8 +238,10 @@ def test_a_claude_workers_brief_is_queued_never_handed_to_the_create_job(tmp_pat
     assert typed.startswith("<lead-message") and "lead brief" in typed
 
 
-def fresh_facts(state="free", fresh=True):
+def fresh_facts(state="free", fresh=True, prompted=False):
     row = {"live": True, "state": state, "fresh": fresh, "lineage": {"id": WORKER_ID, "parent_id": LEAD_ID}}
+    if prompted:
+        row["prompted"] = True
     return worker_facts(row, {})
 
 
@@ -263,11 +265,11 @@ def test_a_worker_alive_idle_and_never_started_is_reported_once():
     assert watch(codex, fresh_facts(state="unknown", fresh=False), 500.0)[1] == [("never_started", {})]
 
 
-@pytest.mark.parametrize("state, fresh", [("busy", False), ("attention", False), ("background", False), ("free", False)])
-def test_a_worker_that_ran_a_turn_is_never_called_unstarted(state, fresh):
+@pytest.mark.parametrize("state, prompted", [("busy", False), ("attention", False), ("background", False), ("free", True)])
+def test_a_worker_that_ran_a_turn_is_never_called_unstarted(state, prompted):
     step = {"state": "working", "observed": {}, "worker_lineage": WORKER_ID}
     step["observed"] = watch(step, fresh_facts(), 10.0)[0]["observed"]
-    updates, events = watch(step, fresh_facts(state=state, fresh=fresh), 20.0)
+    updates, events = watch(step, fresh_facts(state=state, fresh=False, prompted=prompted), 20.0)
     assert updates["observed"]["started"] is True
     step["observed"] = updates["observed"]
     # Idle again afterwards, even on a row that reads fresh: it has worked.

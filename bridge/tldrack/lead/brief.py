@@ -19,6 +19,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tldrack.lead.watcher import brief_typed
+
 
 SKILL_ENV = "TLDRACK_LEAD_SKILL"
 
@@ -177,6 +179,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "failed":
         return f"{step} failed to start"
     if kind == "never_started":
+        if d.get("hold"):
+            return f"{step}'s brief is typed, not submitted ({d['hold']})"
         return f"{step}'s worker never started (idle since it appeared)"
     if kind == "undelivered":
         return f"{step} never got your tell T-{d.get('queued')} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
@@ -220,14 +224,29 @@ def step_line(
     parked_by: list[str],
     waiting: Mapping[str, Any] | None = None,
     label: str | None = None,
+    brief_hold: str | None = None,
 ) -> str:
     """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
     (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
-    shows a generated `wt-lead-…` name, so that name comes last and is marked as tmux's (`WORKER_NAMES`)."""
-    bits = [f"{step['step_id']:<5}", f"{step['kind']:<6}", f"{step['lane']:<6}", f"{step['state']:<9}"]
+    shows a generated `wt-lead-…` name, so that name comes last and is marked as tmux's (`WORKER_NAMES`).
+
+    A worker that has not started never reads `working … free`, which says it did its turn: its step reads
+    `brief typed, not submitted` while the typist holds its brief in the input (`brief_hold`), and its worker
+    `never started` once the watcher said so (lead/watcher.py)."""
+    observed = step.get("observed") or {}
+    unstarted = step["state"] in ("working", "reopened") and not observed.get("started")
+    typed = step["state"] in ("working", "reopened") and brief_typed(brief_hold)
+    shown_state = "brief typed, not submitted" if typed else step["state"]
+    bits = [f"{step['step_id']:<5}", f"{step['kind']:<6}", f"{step['lane']:<6}", f"{shown_state:<9}"]
     if step.get("worker_session"):
         name = json.dumps(label or step["title"], ensure_ascii=False)
-        bits.append(f"worker {name} ({step.get('profile') or '?'}) {worker_state or 'gone'}  [tmux {step['worker_session']}]")
+        if typed:
+            word = "idle" if worker_state else "gone"
+        elif worker_state and unstarted and observed.get("never_started"):
+            word = "never started"
+        else:
+            word = worker_state or "gone"
+        bits.append(f"worker {name} ({step.get('profile') or '?'}) {word}  [tmux {step['worker_session']}]")
     if worker.get("pr_url"):
         bits.append(f"PR {worker['pr_url'].rsplit('/', 1)[-1]}" + (f" CI {worker['ci']}" if worker.get("ci") else ""))
     if worker.get("pr_state") == "merged":
