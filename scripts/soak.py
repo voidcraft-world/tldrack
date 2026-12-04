@@ -115,6 +115,20 @@ WHEN IT IS NOT FLAT, the run keeps its evidence, because the sealed rack's root 
   (`kept`) and so does the verdict line, both as `<state>/soak/<UTC time>`, never with a home path:
   a weekly run keeps that line and its JSON in its `soak.log` (weekly.py § WHAT IS KEPT). A flat run
   keeps nothing. A kept log is local evidence: it never goes into a commit or a pull request.
+- Only the newest `KEEP_RUNS` kept runs stay: each new one removes the older ones (`prune_kept`), and
+  only directories in the keep folder named like a kept run, never a link and never anything else.
+
+HOW LARGE ONE KEPT RUN IS: an estimate, not a measure (no sealed rack was free to run when this was
+written). A healthy bridge writes nothing per request: the core silences the access log, and the
+spawn, hook, rename and kill routes print nothing, so its log is its start and ttyd's, a few KiB. What
+grows it is a request that raises inside the bridge: `socketserver`'s `handle_error` prints a traceback
+of about 2 KiB for each one. A 12-hour run at the default rate sends about 380 requests a minute (30
+agents of 12 requests each, the page's 20 polls, 3 readers), about 275,000 in all. So the log is a few
+KiB on a run whose failures are all on the client's side, about 300 KiB for step 5.6's 140 failures if
+each left a traceback, and about 550 MiB at worst, every request raising. `result.json` adds about 0.5
+KiB a sample (720 in 12 hours: about 340 KiB) and about 0.15 KiB a failure kept whole (at most 75 KiB).
+One kept 12-hour run is therefore under 1 MiB unless the bridge itself is raising, and `KEEP_RUNS` of
+them stay.
 
 The planted break: `EventBroker.unregister` (`bridge/tldrack/events.py`) made to do nothing, as a
 scratch edit on a sealed rack. Every closed reader then stays counted, the broker refuses the 17th, and
@@ -193,6 +207,11 @@ FAILURES_KEPT = 500
 TIMED_OUT, REFUSED, CLOSED = "timed out", "refused", "reset or closed early"
 #: Under the state directory: where a run that is not flat keeps its evidence.
 KEEP_FOLDER = "soak"
+#: The newest kept runs that stay; an older one goes when a new one is kept (module docstring § WHEN IT IS
+#: NOT FLAT). Four is a month of weekly runs: enough to tell a failure that recurs from one that happened once.
+KEEP_RUNS = 4
+#: A kept run's directory name: its UTC time, and a suffix when two were kept in one second.
+KEPT_RUN_RE = re.compile(r"^(\d{8}T\d{6}Z)(?:-(\d+))?$")
 
 #: Per series kind (the name after the last dot): (absolute per hour, share of the median per hour).
 #: The why of each: the module docstring § WHAT FLAT MEANS.
@@ -840,13 +859,42 @@ def state_dir() -> Path:
     return weekly.state_dir()
 
 
-def keep_evidence(root: Path, under: Path, result: Mapping[str, object]) -> dict[str, object]:
+def kept_runs(under: Path) -> list[Path]:
+    """The kept runs' directories in `under`, oldest first: only a directory named like one
+    (`KEPT_RUN_RE`), never a link, never anything else there."""
+    found = []
+    for path in under.iterdir() if under.is_dir() else []:
+        named = KEPT_RUN_RE.match(path.name)
+        if named and not path.is_symlink() and path.is_dir():
+            found.append(((named.group(1), int(named.group(2) or 1)), path))
+    return [path for _, path in sorted(found)]
+
+
+def prune_kept(under: Path, keep: int) -> list[str]:
+    """Remove all but the newest `keep` kept runs in `under`; returns why any could not go."""
+    failed = []
+    for old in kept_runs(under)[:-keep] if keep > 0 else []:
+        try:
+            shutil.rmtree(old)  # removes a link inside the run, never what it points at
+        except OSError as exc:
+            failed.append(f"{old.name}: {exc}")
+    return failed
+
+
+def keep_evidence(root: Path, under: Path, result: Mapping[str, object], stamp: str | None = None) -> dict[str, object]:
     """Copy every `*.log` under a sealed rack's `root` into a fresh `<under>/<UTC time>/rack/`, and the
-    whole `result` beside it as `result.json`; what was kept, named from `under`'s parent (module
-    docstring § WHEN IT IS NOT FLAT). Walks without following a link: a log is the rack's own file."""
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    whole `result` beside it as `result.json`, then remove all but the newest `KEEP_RUNS` there; what was
+    kept, named from `under`'s parent (module docstring § WHEN IT IS NOT FLAT). Walks without following a
+    link: a log is the rack's own file. Refuses an `under` that is a link: what it removes is its own."""
+    stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    if under.is_symlink():
+        raise OSError(f"{under.name} is a link, and a soak keeps and removes only in its own folder")
     under.mkdir(parents=True, exist_ok=True)
-    for attempt in range(1, 100):
+    # Past the highest suffix of this second already here, never into a gap a removed run left: a reused
+    # name would sort as the oldest and be the next removed.
+    taken = [KEPT_RUN_RE.match(path.name) for path in under.iterdir()]
+    first = 1 + max((int(m.group(2) or 1) for m in taken if m and m.group(1) == stamp), default=0)
+    for attempt in range(first, first + 1000):
         where = under / (stamp if attempt == 1 else f"{stamp}-{attempt}")
         try:
             where.mkdir()
@@ -865,8 +913,11 @@ def keep_evidence(root: Path, under: Path, result: Mapping[str, object]) -> dict
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, copy)
             files.append(copy.relative_to(where).as_posix())
-    kept = {"dir": where.relative_to(under.parent).as_posix(), "files": files}
+    kept: dict[str, object] = {"dir": where.relative_to(under.parent).as_posix(), "files": files, "runs_kept": KEEP_RUNS}
     (where / "result.json").write_text(json.dumps({**result, "kept": kept}, indent=2) + "\n")
+    not_removed = prune_kept(under, KEEP_RUNS)
+    if not_removed:
+        kept["not_removed"] = not_removed
     return kept
 
 

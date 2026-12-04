@@ -465,3 +465,34 @@ def test_a_flat_run_keeps_nothing(stand_in):
     assert result["kept"] is None
     assert not stand_in["keep_under"].exists()
     assert "kept" not in soak.verdict_line(result)
+
+
+def test_only_the_newest_kept_runs_stay(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "KEEP_RUNS", 2)
+    root = tmp_path / "root"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "bridge-7791.log").write_text(LOG_TEXT)
+    under = tmp_path / "state" / "soak"
+    under.mkdir(parents=True)
+    # Beside the runs, things that are not a kept run's: never removed, and a link never followed.
+    (under / "notes").mkdir()
+    (under / "20261101T000000Z.txt").write_text("not a run directory")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "rack").mkdir(parents=True)
+    (under / "20261001T000000Z").symlink_to(elsewhere, target_is_directory=True)
+    for stamp in ("20261203T220000Z", "20261210T220000Z", "20261217T220000Z"):
+        soak.keep_evidence(root, under, {"flat": False}, stamp=stamp)
+    runs = sorted(path.name for path in under.iterdir() if path.is_dir() and not path.is_symlink())
+    assert runs == ["20261210T220000Z", "20261217T220000Z", "notes"]
+    assert (under / "20261101T000000Z.txt").exists()
+    assert (under / "20261001T000000Z").is_symlink() and (elsewhere / "rack").is_dir()
+
+
+def test_runs_kept_in_one_second_are_ordered_by_their_suffix(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "KEEP_RUNS", 2)
+    root = tmp_path / "root"
+    root.mkdir()
+    under = tmp_path / "soak"
+    names = [soak.keep_evidence(root, under, {}, stamp="20261203T220000Z")["dir"] for _ in range(11)]
+    assert names[1] == "soak/20261203T220000Z-2"
+    assert sorted(path.name for path in under.iterdir()) == ["20261203T220000Z-10", "20261203T220000Z-11"]
