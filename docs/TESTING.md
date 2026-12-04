@@ -129,6 +129,7 @@ both read the same gate.
   whichever is larger, is not counted, so a small change to a page does not need a `--record`.
 - **Milliseconds** are the median of the run's repeats, compared only with a baseline of the same machine
   label. A rise within 20% is not counted.
+- **The soak's counts**, what flat means and the warm-up: owned by `scripts/soak.py` — see the note there.
 - **Raw reports go to the run summary** (`$GITHUB_STEP_SUMMARY`), and a weekly run's to its own directory in
   the rack's state directory: never the tree, and never `bench/results/`, which the evals page bundles
   whole.
