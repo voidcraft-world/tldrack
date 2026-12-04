@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import contextlib
 import functools
 import itertools
 import json
@@ -1251,6 +1252,9 @@ def build_status_handler(
         # predate per-profile usage (an older page, a native client) stop flipping
         # between accounts — see UsageLimitsStore.get_preferred.
         usage = usage_limits.get_preferred(profiles.default_id if profiles else None)
+        # Taken BEFORE tmux is listed: session_records.py § A LISTING IS EVIDENCE ONLY IF NO NAME
+        # MOVED UNDER IT — see the note there.
+        listing_mark = records.listing_mark() if records is not None else None
         store_rows = store.list()
         # A hook-reported cwd (where Claude is) overrides the pane's (where the
         # shell is) BEFORE merge and repo resolution, so `cwd` and `repo` move
@@ -1367,7 +1371,9 @@ def build_status_handler(
             # Where each live session is, for a restore after a reboot. Rows
             # are post-apply_hook_cwds, so a worktree agent records where
             # CLAUDE is — the directory it must come back to.
-            dropped = records.observe_live(sessions, profiles.kind_of if profiles is not None else (lambda _p: None))
+            dropped = records.observe_live(
+                sessions, profiles.kind_of if profiles is not None else (lambda _p: None), mark=listing_mark
+            )
             live_names = {row["session"] for row in sessions if row["live"]}
             # Gone since the last pass while tmux is plainly fine: a close made
             # outside the bridge, and as undoable as a ✕ (closed_sessions.py).
@@ -1481,6 +1487,11 @@ def build_status_handler(
             plan_restore(name, record, profiles, open_ids=open_ids, now=now, check_transcript=check_transcript)
             for name, record in sorted(records.not_live(live).items())
         ]
+
+    def moving_names() -> contextlib.AbstractContextManager[None]:
+        """Held around a tmux rename or kill and the record write after it: owned by
+        session_records.py § A LISTING IS EVIDENCE ONLY IF NO NAME MOVED UNDER IT — see the note there."""
+        return records.moving_names() if records is not None else contextlib.nullcontext()
 
     def file_close(session: str, record: dict | None, how: str) -> None:
         """One close into the undo list, with the label the rack showed for it and the star it
@@ -1948,21 +1959,24 @@ def build_status_handler(
         the LEAD's verified close (lead/close.py) both end a session here, so neither can skip one."""
         # '=' prefix = exact match; a bare -t would prefix-match some OTHER
         # session when the named one is already gone.
-        result = subprocess.run(
-            ["tmux", "kill-session", "-t", f"={session}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        stderr = result.stderr or ""
-        if result.returncode == 0:
-            click.echo(f"tldrack: killed tmux session '{session}' via {by}")
+        # The record is filed and forgotten inside the fence, with the kill: session_records.py
+        # § A LISTING IS EVIDENCE ONLY IF NO NAME MOVED UNDER IT — see the note there.
+        with moving_names():
+            result = subprocess.run(
+                ["tmux", "kill-session", "-t", f"={session}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             # Killed on purpose: nothing to bring back after a reboot — but
             # it IS the undo list's, until it ages out. Filed FIRST, while
             # the name store still holds the label the rack showed.
-            if records is not None:
+            if result.returncode == 0 and records is not None:
                 file_close(session, records.get(session), "killed")
                 records.forget(session)
+        stderr = result.stderr or ""
+        if result.returncode == 0:
+            click.echo(f"tldrack: killed tmux session '{session}' via {by}")
             # A `+ NEW` reusing this name is a genuinely new agent, and must
             # not start life muted by the cooldown its predecessor earned.
             notifier.forget(session)
@@ -2781,12 +2795,18 @@ def build_status_handler(
                 return
             # '=' prefix = exact match, for the same reason kill-session uses it:
             # a bare -t would prefix-match some OTHER session.
-            result = subprocess.run(
-                ["tmux", "rename-session", "-t", f"={old}", new],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            # The record moves inside the fence, FIRST: until it does, a snapshot pass would read the
+            # rename as `old` ending (session_records.py § A LISTING IS EVIDENCE ONLY IF NO NAME MOVED
+            # UNDER IT — see the note there).
+            with moving_names():
+                result = subprocess.run(
+                    ["tmux", "rename-session", "-t", f"={old}", new],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if result.returncode == 0 and records is not None:
+                    records.rename(old, new)
             stderr = result.stderr or ""
             if result.returncode != 0:
                 if "can't find session" in stderr or "no server running" in stderr:
@@ -2834,8 +2854,6 @@ def build_status_handler(
             model_store.rename(old, new)
             transcripts.rename(old, new)
             pane_sessions.invalidate()  # the pane kept its id; its name changed
-            if records is not None:
-                records.rename(old, new)
             # The notify cooldown is deliberately DROPPED rather than carried:
             # the rename is a deliberate act on a session the user is looking
             # at, so the 15-minute silence earned by its old name is not

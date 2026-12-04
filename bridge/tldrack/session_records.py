@@ -39,18 +39,38 @@ A dead tmux server, or a `tmux ls` that failed, lists nothing — and nothing
 being live is never evidence. Neither is the first pass after a bridge start,
 which has no "previous" to compare against.
 
+── A LISTING IS EVIDENCE ONLY IF NO NAME MOVED UNDER IT ───────────────────────
+Neither is a listing a route overtook. `/rename-session` and `/kill-session`
+change which name tmux holds in two steps, tmux first and the stores after, and
+a pass on another thread lists tmux at one moment and reaches the drop rule at
+a later one. A pass landing between the two steps of a rename saw `old` absent
+after a pass that saw it live, and dropped a RUNNING session: a `gone` close on
+the ↺ list offering to reopen a conversation that never stopped, its star taken
+with it, its record (the conversation id a restore resumes) gone from under the
+new name, and an ended slot held by a name with no row. A pass that listed tmux
+BEFORE the rename and got here after it dropped `new` the same way.
+
+So the route holds `moving_names()` from before its tmux call until its own
+record write is done, and the pass takes `listing_mark()` BEFORE it lists tmux
+and hands it to `observe_live`. A listing begun before a move finished, or
+while one is in flight, or older than a listing already observed (two passes on
+two threads: a session spawned between their listings would be dropped by the
+older one) changes nothing at all; the next pass reads a settled tmux. Skipping
+a stale pass costs one pass of `last_seen`; a wrong drop costs a conversation.
+
 Disk is written only when a field changes, or when `last_seen` has moved
 LAST_SEEN_WRITE_SECONDS: a poll every 3 s must not become a write every 3 s.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import time
 from pathlib import Path
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from tldrack import paths
 from tldrack.profiles import AGENT_SESSION_ID_RE, PROFILE_ID_RE, PROFILE_KINDS, clean_launch_model, clean_permission_mode
@@ -197,6 +217,12 @@ class SessionRecordStore(SessionStateFile[dict]):
         # Sessions live on the last pass; None until the first pass, which has
         # nothing to compare against (see the drop rule in the module docstring).
         self._was_live: set[str] | None = None
+        # The listing fence (§ A LISTING IS EVIDENCE ONLY IF NO NAME MOVED UNDER IT): one counter
+        # orders every listing mark and every move boundary, under `_lock`.
+        self._ticket = 0
+        self._moved_at = 0  # the ticket of the last move boundary, its start or its end
+        self._moving = 0  # moves in flight
+        self._observed = 0  # the newest listing mark `observe_live` accepted
         self._persisted_at = clock()
         with self._lock:
             now = clock()
@@ -225,10 +251,37 @@ class SessionRecordStore(SessionStateFile[dict]):
                 self._persist_locked()
             return {name: dict(record) for name, record in self._entries.items() if name not in live_set}
 
+    # -- the listing fence ----------------------------------------------------
+    def listing_mark(self) -> int:
+        """Taken by a pass BEFORE it lists tmux, and handed to `observe_live`."""
+        with self._lock:
+            self._ticket += 1
+            return self._ticket
+
+    @contextlib.contextmanager
+    def moving_names(self) -> Iterator[None]:
+        """Held by a route from before its tmux call that renames or ends a session until its
+        record write is done: no listing that overlaps it is evidence of anything."""
+        self._move_boundary(1)
+        try:
+            yield
+        finally:
+            self._move_boundary(-1)
+
+    def _move_boundary(self, step: int) -> None:
+        with self._lock:
+            self._moving += step
+            self._ticket += 1
+            self._moved_at = self._ticket
+
     # -- writes ---------------------------------------------------------------
-    def observe_live(self, rows: Iterable[Mapping], kind_of: Callable[[object], str | None]) -> dict[str, dict]:
+    def observe_live(
+        self, rows: Iterable[Mapping], kind_of: Callable[[object], str | None], *, mark: int | None = None
+    ) -> dict[str, dict]:
         """One snapshot pass. `rows` are merged snapshot rows; dead ones are
         ignored. `kind_of` maps a profile id to its kind (the registry's).
+        `mark` is the pass's `listing_mark()`: a stale listing changes nothing
+        and returns {}. Without one the rows are taken as current.
 
         Returns the records this pass DROPPED under the drop rule — sessions
         closed outside the bridge — so the caller can file them as closes
@@ -241,6 +294,10 @@ class SessionRecordStore(SessionStateFile[dict]):
         }
         dropped: dict[str, dict] = {}
         with self._lock:
+            if mark is not None:
+                if self._moving or mark <= self._moved_at or mark <= self._observed:
+                    return dropped
+                self._observed = mark
             changed = False
             for name, row in live.items():
                 record = self._entries.get(name) or dict.fromkeys(RECORD_FIELDS)

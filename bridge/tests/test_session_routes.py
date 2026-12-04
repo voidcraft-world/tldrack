@@ -1192,6 +1192,131 @@ def test_the_store_returns_to_live_plus_the_bound_however_many_churn(restorer, m
     assert len(restorer.store.list()) == len(live) + main_module.ENDED_ROWS_MAX
 
 
+# ── a rename racing the snapshot pass (session_records.py § A RENAME IS NEVER AN END) ──
+
+
+def _live_listing(h, names):
+    return {name: {"title": None, "attached": False, "cwd": str(h.tmp), "profile": "claude-a"} for name in names}
+
+
+EARLIER_ENDS = 5
+OTHER_SID = "6f1c2a3b-0000-4000-8000-1234567890ac"
+
+
+def _starred_worker(h, monkeypatch, name="vc-2"):
+    """A live, starred `name` running conversation SID, beside a `keeper`, with a pass that saw both,
+    after EARLIER_ENDS ended sessions (so a slot taken by the rename would sit inside the bound)."""
+    for n in range(EARLIER_ENDS):
+        _hook(h, "UserPromptSubmit", {"session_id": SID}, session=f"wt-{n}")
+        _kill(h, monkeypatch, f"wt-{n}", live=("keeper", name))
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(h, ["keeper", name]))
+    h.snapshot_payload()
+    _hook(h, "UserPromptSubmit", {"session_id": SID, "prompt": "fix the nav sidebar"}, session=name)
+    _star(h, name)
+
+
+def _rename(h, old, new):
+    h.path = "/rename-session"
+    _with_body(h, {"session": old, "name": new})
+    h._handle_rename_session()
+    assert h.recorded.status == 200, h.recorded.body
+
+
+def _assert_renamed_whole(h, monkeypatch, old, new):
+    """Nothing filed the rename as an end: the session is whole under `new`, `old` holds nothing."""
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(h, ["keeper", new]))
+    payload = h.snapshot_payload()  # the next, settled pass
+    assert _closed_rows(h) == [] and "closed" not in payload
+    rows = {row["session"]: row for row in payload["sessions"]}
+    assert old not in rows
+    assert rows[new]["live"] is True and rows[new]["state"] == "busy" and rows[new]["starred"] is True
+    assert h.records.get(old) is None and h.records.get(new)["agent_session_id"] == SID
+    # No ended slot went to `old`: the bound, full again, holds ENDED_ROWS_MAX rows. A slot `old`
+    # took would sit inside it, rowless, and the newest earlier end would be pushed out for it.
+    _end_many(h, monkeypatch, main_module.ENDED_ROWS_MAX - 1, live=("keeper", new))
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(h, ["keeper", new]))
+    ended = [row for row in h.snapshot_payload()["sessions"] if not row["live"]]
+    assert len(ended) == main_module.ENDED_ROWS_MAX
+
+
+def test_a_pass_between_tmuxs_rename_and_the_stores_move_files_no_end(restorer, monkeypatch):
+    """The pass lands after `tmux rename-session` and before the route moves a store: tmux says
+    `nav-fix`, every store still says `vc-2`. It must not read `vc-2` as a session that went away."""
+    _starred_worker(restorer, monkeypatch)
+
+    def tmux(argv, **_kwargs):
+        if argv[:2] == ["tmux", "rename-session"]:
+            monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(restorer, ["keeper", "nav-fix"]))
+            restorer.snapshot_payload()  # another request's pass, mid-rename
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", tmux)
+    _rename(restorer, "vc-2", "nav-fix")
+    _assert_renamed_whole(restorer, monkeypatch, "vc-2", "nav-fix")
+
+
+def test_a_pass_that_listed_tmux_before_the_rename_files_no_end(restorer, monkeypatch):
+    """The other order: a pass lists tmux (`vc-2` live), the whole rename runs, and only then does
+    the pass reach the records, which now say `nav-fix`. Its listing is stale, not evidence."""
+    _starred_worker(restorer, monkeypatch)
+    _tmux_ok(monkeypatch)
+    renamed = []
+
+    def listing():
+        before = _live_listing(restorer, ["keeper", "vc-2"])
+        if not renamed:
+            renamed.append(True)
+            monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: before)  # the route's own check
+            _rename(restorer, "vc-2", "nav-fix")
+            monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(restorer, ["keeper", "nav-fix"]))
+        return before
+
+    monkeypatch.setattr(main_module, "list_tmux_sessions", listing)
+    restorer.snapshot_payload()
+    assert renamed
+    _assert_renamed_whole(restorer, monkeypatch, "vc-2", "nav-fix")
+
+
+def test_a_pass_between_tmuxs_kill_and_the_records_files_the_kill_once(restorer, monkeypatch):
+    """The same two steps in a ✕: the close is the operator's `killed`, never a `gone` the pass saw."""
+    _starred_worker(restorer, monkeypatch)
+
+    def tmux(argv, **_kwargs):
+        if argv[:2] == ["tmux", "kill-session"]:
+            monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(restorer, ["keeper"]))
+            restorer.snapshot_payload()  # another request's pass, mid-kill
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", tmux)
+    restorer.path = "/kill-session?session=vc-2"
+    restorer._handle_kill_session()
+    assert restorer.recorded.body == {"ok": True, "killed": True}
+    (row,) = _closed_rows(restorer)
+    assert row["session"] == "vc-2" and row["how"] == "killed" and row["starred"] is True
+
+
+def test_an_older_listing_observed_after_a_newer_one_drops_nothing(restorer, monkeypatch):
+    """Two passes on two threads: the first lists tmux, a session spawns, the second lists and
+    observes, and only then does the first observe. Its listing never saw the spawn: not an end."""
+    _starred_worker(restorer, monkeypatch)
+    newer = []
+
+    def listing():
+        before = _live_listing(restorer, ["keeper", "vc-2"])
+        if not newer:
+            newer.append(True)
+            monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: _live_listing(restorer, ["keeper", "vc-2", "vc-7"]))
+            restorer.snapshot_payload()  # the second pass, run to the end inside the first
+            restorer.records.note_agent_session("vc-7", OTHER_SID)  # its first hook, now that it has a record
+        return before
+
+    monkeypatch.setattr(main_module, "list_tmux_sessions", listing)
+    restorer.snapshot_payload()
+    assert newer and _closed_rows(restorer) == []
+    assert restorer.records.get("vc-7")["agent_session_id"] == OTHER_SID
+
+
 def test_a_kill_keeps_the_undo_entry_and_what_a_reopen_reads(restorer, monkeypatch):
     restorer.model_store.set("vc-2", "claude-opus-5")
     _killed(restorer, monkeypatch)
