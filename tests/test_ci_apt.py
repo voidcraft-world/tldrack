@@ -171,6 +171,8 @@ def no_host_sources(tmp_path, monkeypatch):
     monkeypatch.setattr(ci_apt, "SOURCES", (root / "sources.list", root / "sources.list.d"))
     # What apt says it will fetch is unknown unless a case says it: the early attempts get the cap.
     monkeypatch.setattr(ci_apt, "planned_bytes", lambda _args: None)
+    # A CI runner, where the guard may write under /etc: the cases off one unset it.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     return root
 
 
@@ -324,6 +326,27 @@ def test_with_no_mirror_list_a_retry_asks_the_same_mirror_and_says_so(monkeypatc
     assert ci_apt.fetch(["-y", "zsh"])
     assert tee_calls(recorder) == [] and len(recorder.calls) == 2
     assert "name no `mirror+file:` list" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", [None, "false", ""], ids=["unset", "false", "empty"])
+def test_off_a_ci_runner_nothing_under_etc_changes_and_the_retry_says_so(monkeypatch, summary, capsys, image_list, value):
+    # A person running the guard on their own Ubuntu machine: no conf file, no rewritten mirror list.
+    if value is None:
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_ACTIONS", value)
+    before = image_list.read_text()
+    recorder = Recorder([124, 0, 0])
+    monkeypatch.setattr(ci_apt.subprocess, "run", recorder)
+    monkeypatch.setattr(ci_apt.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert ci_apt.run("sudo apt-get install -y zsh") == 0
+    assert tee_calls(recorder) == [], "nothing is written under /etc"
+    first, second, ran = recorder.calls
+    assert "timeout" in first and "timeout" in second, "the attempts still retry, as before"
+    assert ran == ["bash", "-c", "sudo apt-get install -y zsh"]
+    assert image_list.read_text() == before
+    out = capsys.readouterr().out
+    assert "not a CI runner" in out and "the next asks the same mirror on new connections" in out
 
 
 def test_run_configures_then_fetches_then_runs_the_line_unchanged(monkeypatch, summary):

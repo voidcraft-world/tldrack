@@ -27,6 +27,10 @@ by `bash -c`, after three things:
    and only here: a download-only run never reaches dpkg, so nothing is left half unpacked.
 3. THE LINE RUNS, finds its packages in apt's cache, and unpacks them.
 
+The guard writes under /etc (step 1's file, and the mirror list below) only on a CI runner (`on_ci_runner`):
+anywhere else, such as a person's own Ubuntu machine, it changes nothing there, retries as before on the
+same mirrors, and says so.
+
 AN ATTEMPT AFTER A SLOW ONE ASKS ANOTHER MIRROR. The runner image's sources name one mirror list
 (`mirror+file:`, read from the sources here, never a host written into this repository): the cloud's own
 mirror, then the public archive, then the security archive, each line a `priority:` tag. apt's mirror method
@@ -101,6 +105,8 @@ MIRROR_FILE_RE = re.compile(r"mirror\+file:(/[^\s\]]+)")
 #: A mirror list line: its URI, then after a tab its tags, `priority:N` among them.
 PRIORITY_RE = re.compile(r"^priority:(\d*)")
 UNTAGGED = sys.maxsize
+#: Said whenever the guard leaves /etc alone because it is not on a runner (`on_ci_runner`).
+NOT_A_RUNNER = "not a CI runner (GITHUB_ACTIONS is not `true`): nothing under /etc is changed"
 
 INSTALL_RE = re.compile(r"\bapt(?:-get)?\s+install\s+([^&|;]*)")
 FETCH = 'apt-get -q update && apt-get -q -y install --download-only "$@"'
@@ -179,15 +185,20 @@ class Mirrors:
 
     def __init__(self, sources: Iterable[Path] = ()):
         self.lists = {path: apt_order(path.read_text(errors="replace")) for path in mirror_files(sources)}
+        self.writable = on_ci_runner()
 
     def first(self, slow: int) -> str:
         """Which mirror the attempt after `slow` slow ones asks first, for the log."""
+        if not self.writable:
+            slow = 0
         firsts = [uri(mirror_order(lines, slow)[0]) for lines in self.lists.values() if lines]
         return ", ".join(firsts) if firsts else "the mirror its sources name"
 
     def move_on(self, slow: int) -> str:
         """After the `slow`th slow attempt, write each list with its slow mirror last. What it did, for the
         log."""
+        if not self.writable:
+            return f"{NOT_A_RUNNER}, so the next asks the same mirror on new connections"
         movable = {path: lines for path, lines in self.lists.items() if len(lines) > 1}
         for path, lines in movable.items():
             subprocess.run(
@@ -288,12 +299,24 @@ def fetch(args: Sequence[str]) -> bool:
     return False
 
 
+def on_ci_runner() -> bool:
+    """Whether this is a CI runner, the one place the guard writes under /etc: GitHub sets GITHUB_ACTIONS to
+    `true` on every runner. Anywhere else (a person's own Ubuntu machine) the guard changes nothing there."""
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
 def run(line: str) -> int:
-    """Configure apt, fetch what the line installs, then run the line as written. Its exit is the line's."""
+    """Configure apt (on a CI runner only), fetch what the line installs, then run the line as written. Its
+    exit is the line's."""
     args = apt_args(line)
     guarded = bool(args) and shutil.which("apt-get") is not None
     if guarded:
-        configure()
+        if on_ci_runner():
+            configure()
+        else:
+            note(
+                f"{NOT_A_RUNNER}: apt keeps this machine's own settings and mirror order, and a slow attempt is retried as before"
+            )
         if not fetch(args):
             return 1
     started = time.monotonic()
