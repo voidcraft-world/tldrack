@@ -39,6 +39,9 @@ MAX_RETENTION_DAYS = 7
 JOB_ROOTS = ("${{ runner.temp }}", "${{ github.workspace }}")
 HOME_RE = re.compile(r"^~|\$\{?HOME\b|\benv\.HOME\b|^/(?:home|Users|root)(?:/|$)")
 CLI_DOWNLOAD_RE = re.compile(r"\bgh\s+run\s+download\b")
+#: A `runner.` context inside an expression: it exists only once a job is on its runner, so in a workflow's or
+#: a job's `env:` GitHub rejects the whole file (docs/TESTING.md § The layout).
+RUNNER_CONTEXT_RE = re.compile(r"\$\{\{(?:(?!\}\}).)*\brunner\.")
 
 ACTION_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@([0-9a-f]{40})")
 VERSION_COMMENT_RE = re.compile(r"#\s*v\d")
@@ -235,6 +238,24 @@ def file_findings(name: str, text: str) -> list[str]:
     return found
 
 
+def runner_in_env_findings(name: str, text: str) -> list[str]:
+    """Every `runner.` value in the workflow's `env:` or a job's `env:`, where the context does not exist yet."""
+    tree = outline(text)
+    blocks = [("the workflow's", tree.get("env"))]
+    jobs = tree.get("jobs")
+    blocks += [(f"job `{job}`'s", node.children.get("env")) for job, node in (jobs.children if jobs else {}).items()]
+    found = []
+    for owner, env in blocks:
+        for key, node in (env.children if env else {}).items():
+            if any(RUNNER_CONTEXT_RE.search(value) for value in [node.value, *node.items]):
+                found.append(
+                    f"{name}:{node.line}: {owner} env `{key}` reads the runner context, which does not exist "
+                    "until a step runs: GitHub fails the whole file as a workflow file issue. Read it in a "
+                    "step's `env:`, `with:` or `run:` instead, or as `$RUNNER_TEMP` in the shell"
+                )
+    return found
+
+
 def kind_files() -> dict[str, Path]:
     """Every workflow another can call: the ones that declare `workflow_call`."""
     return {path.stem: path for path in all_workflows() if "workflow_call" in triggers(outline(path.read_text()))}
@@ -275,6 +296,11 @@ def test_every_uses_is_a_local_kind_file_or_a_pinned_action():
 
 def test_no_job_downloads_and_an_upload_is_only_its_own_failure():
     found = [finding for path in all_workflows() for finding in file_findings(path.name, path.read_text())]
+    assert not found, "\n".join(found)
+
+
+def test_no_workflow_or_job_env_reads_the_runner_context():
+    found = [finding for path in all_workflows() for finding in runner_in_env_findings(path.name, path.read_text())]
     assert not found, "\n".join(found)
 
 
@@ -472,6 +498,40 @@ def test_the_rule_passes_an_upload_in_its_shape():
 def test_each_break_of_the_rule_fails_with_its_message(step, message):
     found = evidence(step)
     assert len(found) == 1 and message in found[0], found
+
+
+RUNNER_IN_ENV = """\
+env:
+  {top}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    env:
+      {job}
+    steps:
+      - name: Step-level is fine
+        env:
+          OUT: ${{{{ runner.temp }}}}/out
+        run: echo "$OUT ${{{{ runner.os }}}}"
+"""
+
+
+@pytest.mark.parametrize(
+    ("top", "job", "owner"),
+    [
+        ("OUT: ${{ runner.temp }}/out", "CI: '1'", "the workflow's env `OUT`"),
+        ("CI: '1'", "OUT: ${{ runner.temp }}/out", "job `smoke`'s env `OUT`"),
+        ("CI: '1'", "OS: ${{ format('{0}', runner.os) }}", "job `smoke`'s env `OS`"),
+    ],
+    ids=["workflow-env", "job-env", "inside-a-call"],
+)
+def test_a_runner_context_in_a_workflow_or_job_env_fails_with_where_it_may_go(top, job, owner):
+    found = runner_in_env_findings("invented.yml", RUNNER_IN_ENV.format(top=top, job=job))
+    assert len(found) == 1 and owner in found[0] and "a step's `env:`, `with:` or `run:`" in found[0], found
+
+
+def test_a_runner_context_in_a_step_passes():
+    assert runner_in_env_findings("invented.yml", RUNNER_IN_ENV.format(top="CI: '1'", job="CI: '1'")) == []
 
 
 def test_steps_reads_a_step_on_its_own():

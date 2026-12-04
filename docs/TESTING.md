@@ -85,6 +85,10 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
      with no `..`, no other variable and no home directory. An uploaded file is public on a public
      repository: only what this job's runner made in this job may go up, never a file the machine already
      held.
+
+   `${{ runner.temp }}`, like every `runner.` value, exists only once a job is on its runner: write it in a
+   step (its `env:`, `with:` or `run:`, or `$RUNNER_TEMP` in the shell), never in a job's or the workflow's
+   `env:`, where GitHub rejects the whole file as a workflow file issue and no job runs at all.
 8. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
    the comment true). A tool's version is written into its command, as `ruff@0.17.6` is.
 9. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
