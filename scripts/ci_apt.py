@@ -14,7 +14,8 @@ by `bash -c`, after three things:
    goes silent errors in seconds instead of minutes, and an error moves to the next mirror after one retry.
    Every apt call after it in the job reads the same file.
 2. WHAT THE LINE INSTALLS IS FETCHED ALONE (`apt-get install --download-only`, with the line's own options),
-   in up to `ATTEMPTS` attempts. Every attempt but the last stops at `ATTEMPT_SECONDS`; the last is not
+   in up to `ATTEMPTS` attempts. Every attempt but the last stops at a wall clock sized to the fetch
+   (`attempt_seconds`, at most `ATTEMPT_SECONDS`); the last is not
    stopped here, and runs until the step's own `timeout-minutes`. The why is measured, over the jobs GitHub
    cancelled at their ten minutes on 2026-12-03 and the green runs beside them: `apt-get update` was never
    the slow part, and no fetch ever went silent. The archive fetch from the runner's first mirror ran at
@@ -75,10 +76,18 @@ CONF = Path("/etc/apt/apt.conf.d/zzz-tldrack-ci")
 #: between, so one retry: a mirror that errors twice is left for the next.
 CONF_TEXT = 'Acquire::Retries "1";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n'
 ATTEMPTS = 3
-#: Every attempt but the last. A healthy fetch of the largest line CI runs (46 MB) took 10 seconds, and a
-#: slow one never finished in 60: two early stops cost a slow fetch about two minutes of the step's budget
-#: in the worst case, and nothing fetched is lost.
+#: The most an early attempt gets: a healthy fetch of the largest line CI runs (46 MB) took 10 seconds, and a
+#: slow one never finished in 60. Two early stops cost a slow fetch at most two minutes of the step's budget,
+#: and nothing fetched is lost.
 ATTEMPT_SECONDS = 60
+#: An early attempt's time is sized to its fetch (`attempt_seconds`): this for the attempt's `apt-get update`
+#: (5.4 MB of indexes took 1 s, from a mirror whose archive fetch was stalled), and what apt says it will
+#: fetch at `FLOOR_BYTES_PER_SECOND`. The floor sits between the rates measured: healthy fetches ran at
+#: 1.5-50 MB/s, slow ones at 56-122 kB/s, and the two runs that failed with this guard at 18 kB/s and less
+#: (47269014875) and at no finished file in 180 s (47270307112's zsh step, 5 MB). A small step's budget is
+#: small (3 minutes for zsh), so a 5 MB fetch gets 30 s an attempt where the 46 MB line gets 60.
+UPDATE_SECONDS = 20
+FLOOR_BYTES_PER_SECOND = 500_000
 #: After the wall clock's TERM, how long apt has to stop before KILL.
 KILL_AFTER_SECONDS = 5
 #: `timeout`'s exit when it stopped the command (124), or killed it after the grace (128 + 9).
@@ -95,6 +104,8 @@ UNTAGGED = sys.maxsize
 
 INSTALL_RE = re.compile(r"\bapt(?:-get)?\s+install\s+([^&|;]*)")
 FETCH = 'apt-get -q update && apt-get -q -y install --download-only "$@"'
+#: A `--print-uris` line: the quoted URI, the file name, its size in bytes, its hash.
+PRINT_URI_RE = re.compile(r"^'[^']+' \S+ (\d+) ")
 
 
 def apt_args(line: str) -> list[str]:
@@ -212,11 +223,33 @@ def configure() -> None:
     subprocess.run(as_root(["tee", str(CONF)]), input=CONF_TEXT, text=True, stdout=subprocess.DEVNULL, check=True)
 
 
+def planned_bytes(args: Sequence[str]) -> int | None:
+    """What `apt-get install <args>` would fetch, in bytes, by the image's own index files (a day or two old:
+    a size to budget by, not to verify). None when apt will not say."""
+    done = subprocess.run(
+        as_root(["apt-get", "-qq", "--print-uris", "install", *args]), capture_output=True, text=True, check=False
+    )
+    sizes = [int(match.group(1)) for line in done.stdout.splitlines() if (match := PRINT_URI_RE.match(line))]
+    return sum(sizes) if done.returncode == 0 and sizes else None
+
+
+def attempt_seconds(size: int | None) -> int:
+    """An early attempt's wall clock for a fetch of `size` bytes (the constants above own why), at most
+    `ATTEMPT_SECONDS`; the cap when the size is unknown."""
+    if size is None:
+        return ATTEMPT_SECONDS
+    return min(ATTEMPT_SECONDS, UPDATE_SECONDS + -(-size // FLOOR_BYTES_PER_SECOND))
+
+
 def fetch(args: Sequence[str]) -> bool:
     """Fetch what `apt-get install <args>` installs: short attempts, then one the step's own limit bounds.
     True once one attempt finished."""
     packages = " ".join(arg for arg in args if not arg.startswith("-"))
     mirrors = Mirrors()
+    size = planned_bytes(args)
+    seconds_each = attempt_seconds(size)
+    planned = "an unknown size" if size is None else f"{size / 1e6:.1f} MB"
+    print(f"apt will fetch {planned} for `{packages}`: each early attempt gets {seconds_each} s", flush=True)
     slow = 0
     first = time.monotonic()
     for attempt in range(1, ATTEMPTS + 1):
@@ -231,7 +264,7 @@ def fetch(args: Sequence[str]) -> bool:
         else:
             print(f"apt fetch attempt {attempt} of {ATTEMPTS} asks {asks} first", flush=True)
         started = time.monotonic()
-        bound = [] if last else ["timeout", f"--kill-after={KILL_AFTER_SECONDS}", str(ATTEMPT_SECONDS)]
+        bound = [] if last else ["timeout", f"--kill-after={KILL_AFTER_SECONDS}", str(seconds_each)]
         code = subprocess.run(as_root([*bound, "sh", "-c", FETCH, "sh", *args]), check=False).returncode
         seconds = time.monotonic() - started
         if code == 0:
@@ -241,7 +274,7 @@ def fetch(args: Sequence[str]) -> bool:
             break
         if code in TIMED_OUT:
             slow += 1
-            why = f"ran out its {ATTEMPT_SECONDS} s: a slow mirror; {mirrors.move_on(slow)}"
+            why = f"ran out its {seconds_each} s: a slow mirror; {mirrors.move_on(slow)}"
         else:
             # An error is not the mirror's speed, and apt already offered the item to the list's other mirrors.
             why = f"failed (exit {code})"

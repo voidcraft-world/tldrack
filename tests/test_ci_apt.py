@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import ci_apt  # noqa: E402
 import first_run  # noqa: E402
 
+PLANNED_BYTES = ci_apt.planned_bytes  # the real one: the autouse fixture below replaces the module's
+
 README_STEPS = first_run.plan(first_run.quickstart_commands(first_run.README.read_text()))
 
 
@@ -167,7 +169,45 @@ def no_host_sources(tmp_path, monkeypatch):
     """The guard reads the sources of a directory each case owns, empty unless the case writes them."""
     root = tmp_path / "apt"
     monkeypatch.setattr(ci_apt, "SOURCES", (root / "sources.list", root / "sources.list.d"))
+    # What apt says it will fetch is unknown unless a case says it: the early attempts get the cap.
+    monkeypatch.setattr(ci_apt, "planned_bytes", lambda _args: None)
     return root
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [(None, 60), (0, 20), (4_988_000, 30), (46_400_000, 60)],
+    ids=["unknown", "nothing-to-fetch", "zsh-5-MB", "readme-line-46-MB"],
+)
+def test_an_early_attempt_is_sized_to_its_fetch_at_the_floor_rate(size, expected):
+    # The zsh step of run 47270307112 (5 MB) and the README's line of run 47269014875 (46 MB).
+    assert ci_apt.attempt_seconds(size) == expected
+
+
+def test_planned_bytes_sums_what_apt_will_fetch(monkeypatch):
+    out = (
+        "'http://first.mirror.test/ubuntu/pool/main/z/zsh/zsh-common_5.9_all.deb' zsh-common_5.9_all.deb 4168000 SHA512:ab\n"
+        "'http://first.mirror.test/ubuntu/pool/main/z/zsh/zsh_5.9_amd64.deb' zsh_5.9_amd64.deb 820000 SHA512:cd\n"
+    )
+    calls = []
+
+    def answer(argv, **_kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=out)
+
+    monkeypatch.setattr(ci_apt.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(ci_apt.subprocess, "run", answer)
+    assert PLANNED_BYTES(["-y", "--no-install-recommends", "zsh"]) == 4_988_000
+    (argv,) = calls
+    assert "--print-uris" in argv and argv[-3:] == ["-y", "--no-install-recommends", "zsh"]
+
+
+@pytest.mark.parametrize(
+    ("code", "stdout"), [(100, ""), (0, ""), (0, "garbled line\n")], ids=["apt-refused", "nothing", "unreadable"]
+)
+def test_planned_bytes_unknown_is_none(monkeypatch, code, stdout):
+    monkeypatch.setattr(ci_apt.subprocess, "run", lambda argv, **_k: subprocess.CompletedProcess(argv, code, stdout=stdout))
+    assert PLANNED_BYTES(["zsh"]) is None
 
 
 @pytest.fixture
@@ -250,6 +290,16 @@ def test_the_last_attempt_runs_on_a_mirror_that_was_not_slow_and_says_which(monk
     assert uris(ci_apt.apt_order(recorder.inputs[str(image_list)])) == [THIRD, FIRST, SECOND]
     assert "timeout" not in recorder.calls[-1]
     assert f"runs until the step's own timeout-minutes, asking {THIRD} first" in summary.read_text()
+
+
+def test_a_small_fetch_gets_short_early_attempts(monkeypatch, summary, capsys, image_list):
+    monkeypatch.setattr(ci_apt, "planned_bytes", lambda _args: 4_988_000)
+    recorder = Recorder([124, 0, 0])
+    monkeypatch.setattr(ci_apt.subprocess, "run", recorder)
+    assert ci_apt.fetch(["-y", "zsh"])
+    first, _tee, second = recorder.calls
+    assert first[first.index("timeout") + 2] == "30" and second[second.index("timeout") + 2] == "30"
+    assert "ran out its 30 s" in capsys.readouterr().out
 
 
 def test_an_attempt_that_errors_is_not_slow_and_keeps_the_order(monkeypatch, summary, image_list):
