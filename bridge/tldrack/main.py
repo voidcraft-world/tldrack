@@ -4121,7 +4121,10 @@ def build_status_handler(
                 note_prompt(session, payload.get("prompt"))
                 # The agent's own word that a typed line was sent settles it (pane_typist.py § SUBMITTED).
                 if lead_service is not None:
-                    lead_service.typist.note_prompt(session, payload.get("prompt"))
+                    try:
+                        lead_service.typist.note_prompt(session, payload.get("prompt"))
+                    except Exception as err:  # noqa: BLE001 — a typist bug must not cost the hook its state
+                        click.echo(f"typist: {session} hook confirm failed ({type(err).__name__})", err=True)
                 # Prompting answers a suggested `select`, and overrides any other (next_step.py).
                 if next_steps is not None:
                     next_steps.note_prompt(session)

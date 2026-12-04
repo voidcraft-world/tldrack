@@ -2,6 +2,7 @@
 line is pinned to the agent it was meant for."""
 
 import json
+import sqlite3
 import textwrap
 import threading
 from http.client import HTTPConnection
@@ -17,6 +18,7 @@ from tldrack.icons import SessionIconStore
 from tldrack.ledger.claude_fold import origin_of
 from tldrack.pane_typist import (
     COMPOSER,
+    DRAFT_HOLDS,
     KEYS_REFUSED,
     STALE,
     STALE_SECONDS,
@@ -733,10 +735,76 @@ def test_drop_takes_one_waiting_line_of_the_named_sessions(tmp_path):
     assert [item["id"] for item in typist.pending()] == [second]
 
 
+def test_a_hook_between_the_claim_and_the_keys_types_nothing(tmp_path):
+    pane = Pane()
+    typist = _typist(tmp_path, pane)
+    typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    looks = []
+
+    def capture(session):
+        if not looks:  # the flush has claimed the line; someone else's copy of it is sent now
+            typist.note_prompt("wt-c", S3_LINE)
+        looks.append(session)
+        return pane.screen
+
+    typist._capture = capture
+    typist.flush(_rows(), lambda row: "claude")
+    assert pane.typed == [] and pane.enters == 0 and typist.pending() == []
+
+
+# ── a line of ours left in the box by a bridge before a restart ───────────────
+
+
+@pytest.mark.parametrize("screen", [drafted_box(S3_LINE), scrolled_box(S3_LINE)], ids=["plain", "scrolled"])
+def test_after_a_restart_our_line_in_the_box_is_entered_once_and_never_retyped(tmp_path, screen):
+    pane = Pane()
+    before = _typist(tmp_path, pane)
+    item = before.queue("wt-c", "id-c", "brief", S3_LINE)
+    pane.screen = screen  # the old bridge typed it, then restarted before it was sent
+    log: list[str] = []
+    after = _typist(tmp_path, pane, log)
+    assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [item]
+    assert pane.typed == [] and pane.enters == 1, "entered on the sighting, never typed again"
+    assert log[0] == f"typist: wt-c T-{item} adopted from the input box"
+
+
+@pytest.mark.parametrize(
+    "cli, screen",
+    [
+        ("claude", drafted_box("[Pasted text #1 +3 lines]")),
+        ("claude", scrolled_box(OTHER_LINE)),
+        ("claude", drafted_box("someone else's draft, long enough to count as one")),
+        ("codex", "› [Pasted Content 1834 chars]\n  ? for shortcuts\n"),
+        ("codex", "› someone else's draft, long enough to count\n  ? for shortcuts\n"),
+    ],
+    ids=["placeholder", "scrolled-not-ours", "not-ours", "codex-placeholder", "codex-not-ours"],
+)
+def test_after_a_restart_a_placeholder_or_a_draft_not_ours_is_held_and_never_entered(tmp_path, cli, screen):
+    pane = Pane(screen)
+    typist = _typist(tmp_path, pane)
+    typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    for _ in range(2):
+        assert typist.flush(_rows(), lambda row: cli) == []
+    assert pane.typed == [] and pane.enters == 0
+    assert typist.pending()[0]["hold"] in DRAFT_HOLDS
+
+
+def test_a_codex_line_of_ours_in_the_composer_is_adopted(tmp_path):
+    pane = Pane(DRAFTED_CODEX)
+    calls: list[list[str]] = []
+    pane.run = lambda argv: calls.append(argv) or (argv[-1] == "Enter" and setattr(pane, "screen", IDLE_CODEX)) or True
+    typist = _typist(tmp_path, pane)
+    typist.queue("wt-c", "id-c", "tell", LINE)
+    assert len(typist.flush(_rows(), lambda row: "codex")) == 1 and typist.pending() == []
+    assert [argv[-1] for argv in calls] == ["Enter"], "entered once, never pasted again"
+
+
 # ── the hook, over HTTP (main.py's `UserPromptSubmit` path) ───────────────────
 
 
-def test_a_user_prompt_submit_hook_settles_the_line_through_the_route(tmp_path, monkeypatch):
+@pytest.fixture
+def bridge(tmp_path, monkeypatch):
+    """A real status handler over a rack database, on a loopback port: `(port, db)`."""
     monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
     (tmp_path / ".claude-a").mkdir()
     registry = ProfileRegistry(
@@ -761,19 +829,43 @@ def test_a_user_prompt_submit_hook_settles_the_line_through_the_route(tmp_path, 
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1], db
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _call(port: int, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(method, path, body=json.dumps(body) if body is not None else None)
+    response = conn.getresponse()
+    raw = response.read()
+    conn.close()
     try:
-        queue = PaneTypist(db, capture=lambda s: None)
-        queue.queue("wt-c", "id-c", "tell", LINE)
+        return response.status, json.loads(raw)
+    except ValueError:
+        return response.status, {}
 
-        def hook(prompt):
-            conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
-            conn.request("POST", "/hook?event=UserPromptSubmit&session=wt-c", body=json.dumps({"prompt": prompt}))
-            status = conn.getresponse().status
-            conn.close()
-            return status
 
-        assert hook("please fix the nav") == 200 and len(queue.pending()) == 1, "not ours: the line still waits"
-        assert hook(LINE) == 200 and queue.pending() == [], "the agent's own word settles it"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
+def _prompt(port: int, prompt: str) -> int:
+    return _call(port, "POST", "/hook?event=UserPromptSubmit&session=wt-c", {"prompt": prompt})[0]
+
+
+def test_a_user_prompt_submit_hook_settles_the_line_through_the_route(bridge):
+    port, db = bridge
+    queue = PaneTypist(db, capture=lambda s: None)
+    queue.queue("wt-c", "id-c", "tell", LINE)
+    assert _prompt(port, "please fix the nav") == 200 and len(queue.pending()) == 1, "not ours: the line still waits"
+    assert _prompt(port, LINE) == 200 and queue.pending() == [], "the agent's own word settles it"
+
+
+def test_a_failing_hook_confirm_never_costs_the_hook_its_state(bridge, monkeypatch, capsys):
+    port, _db = bridge
+
+    def locked(self, session, prompt):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(PaneTypist, "note_prompt", locked)
+    assert _prompt(port, LINE) == 200
+    status, row = _call(port, "GET", "/status?session=wt-c")
+    assert status == 200 and row["state"] == "busy", "the turn's state is recorded all the same"
+    assert "typist: wt-c hook confirm failed (OperationalError)" in capsys.readouterr().err

@@ -77,6 +77,11 @@ presses only on a sighting. A line left in the input is never typed again (that 
 and until it is settled it waits as `UNSUBMITTED`. Nothing ever presses Enter on a screen that does
 not show our line: there an Enter would answer an approval prompt.
 
+What this typist typed is kept in memory, so a bridge restart forgets it, and operators restart to
+pick up a fix. A waiting line it never typed, found in the input by its own TEXT, is adopted
+(`_adopt`, `ours_in_input`): never typed again, and entered on that sighting. A paste placeholder
+alone is no proof whose line it is, so it stays a hold, as does any draft that is not ours.
+
 The authoritative confirm is the agent's own: the `UserPromptSubmit` hook whose prompt starts with
 the line's rack marker settles the line (`note_prompt`). The screen read decides when an Enter is
 safe, and settles a line only for an agent whose hook does not come (a running turn, or the box
@@ -96,6 +101,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 
 from tldrack.rack_db import RackDb
 
@@ -130,6 +136,10 @@ UNSUBMITTED = "typed, but not submitted: press Enter in the pane"
 #: A typed line whose last look found it neither in the input nor sent: it waits for a sighting, a
 #: turn or the hook, and is never typed again.
 TYPED_UNSEEN = "typed, but not seen in the input box since"
+#: The holds `decide_typing` gives an input that already holds text: where a line of ours may wait (`ours_in_input`).
+DRAFT_HOLD = "a draft is in the input box"
+NO_CODEX_COMPOSER = "no empty Codex composer in the pane"
+DRAFT_HOLDS = (DRAFT_HOLD, NO_CODEX_COMPOSER)
 KEYS_REFUSED = "tmux refused the keys"
 TMUX_TIMEOUT = 5
 _RULE_MIN = 10
@@ -262,10 +272,11 @@ def _squash(text: str) -> str:
     return "".join(text.split())
 
 
-def prompt_drafted(prompt: str, pane_text: str) -> bool:
+def prompt_drafted(prompt: str, pane_text: str, *, placeholder_proves: bool = True) -> bool:
     """Is OUR line sitting in Claude's input box, unsent? The one screen an Enter is safe on.
     Copied from plugins/worktree/worktree/create.py `prompt_drafted` — see the note there — with one
-    rule more: a scrolled box shows the line's END, so its last piece has to end our line."""
+    rule more: a scrolled box shows the line's END, so its last piece has to end our line.
+    `placeholder_proves` False asks for enough of our TEXT even beside a paste placeholder."""
     box = input_box(pane_text)
     ours = _squash(prompt)
     if box is None or not box[0] or not ours:
@@ -276,7 +287,7 @@ def prompt_drafted(prompt: str, pane_text: str) -> bool:
         return False
     if scrolled and _squash(_PASTE_PLACEHOLDER.split(text)[-1]) and not ours.endswith(pieces[-1]):
         return False
-    if _PASTE_PLACEHOLDER.search(text):
+    if placeholder_proves and _PASTE_PLACEHOLDER.search(text):
         return True
     return sum(map(len, pieces)) >= min(SUBMIT_MATCH_CHARS, len(ours))
 
@@ -339,15 +350,15 @@ def decide_typing(
     if background and not _background_composer(cli, text):
         return "no current worker composer in the pane"
     if background and cli == "codex" and _codex_input_head(text) != COMPOSER:
-        return "no empty Codex composer in the pane"
+        return NO_CODEX_COMPOSER
     if cli == "claude":
         if not claude_ready(text):
             return "no Claude input box in the pane"
         if claude_draft(pane_text):
-            return "a draft is in the input box"
+            return DRAFT_HOLD
         return None
     if cli == "codex":
-        return None if COMPOSER in text else "no empty Codex composer in the pane"
+        return None if COMPOSER in text else NO_CODEX_COMPOSER
     return "not an agent pane"
 
 
@@ -404,6 +415,19 @@ def still_drafted(cli: str | None, text: str, pane_text: object) -> bool:
         line = _codex_input_head(plain(pane_text))
         return line.startswith("[Pasted Content") or (bool(head) and line.startswith(head))
     return prompt_drafted(one_line(text), pane_text)
+
+
+def ours_in_input(cli: str | None, text: str, pane_text: object) -> bool:
+    """Is OUR line in the input, by its TEXT? What a typist that did not type the line itself may
+    adopt (§ SUBMITTED, after a restart). A paste placeholder alone (`[Pasted text …]`, Codex's
+    `[Pasted Content …]`) is no proof whose it is, so it never adopts a line."""
+    if not isinstance(pane_text, str) or any(marker in plain(pane_text) for marker in TRUST_MARKERS):
+        return False
+    line = one_line(text)
+    if cli == "codex":
+        shown, ours = _squash(_codex_input_head(plain(pane_text))), _squash(line)
+        return bool(shown) and ours.startswith(shown) and len(shown) >= min(SUBMIT_MATCH_CHARS, len(ours))
+    return prompt_drafted(line, pane_text, placeholder_proves=False)
 
 
 # Look, Enter only on our line, an empty box only after our Enter, bounded, then an honest False:
@@ -491,12 +515,18 @@ def type_line(
     on_typed: Callable[[], None] | None = None,
     on_enter: Callable[[int], None] | None = None,
     settled: Callable[[], bool] | None = None,
+    keys_lock: AbstractContextManager[object] | None = None,
 ) -> str | None:
     """`put_in_input`, then `submit`.
-    None once the line has provably left the input; `KEYS_REFUSED` when nothing went in (safe to type
-    again); `UNSUBMITTED` once the keys went in, whatever happened after (never type it again)."""
-    if not put_in_input(session, cli, text, run):
-        return KEYS_REFUSED
+    None once the line has provably left the input, or `settled` says it was sent before a key went
+    in (asked under `keys_lock`, the lock its settler takes); `KEYS_REFUSED` when nothing went in
+    (safe to type again); `UNSUBMITTED` once the keys went in, whatever happened after (never type it
+    again)."""
+    with keys_lock if keys_lock is not None else nullcontext():
+        if settled is not None and settled():
+            return None
+        if not put_in_input(session, cli, text, run):
+            return KEYS_REFUSED
     if on_typed is not None:
         on_typed()
     entered = submit(
@@ -571,6 +601,9 @@ class PaneTypist:
         """Type and submit one line: the injected `send`, else this typist's own tmux, logging the keys
         and each Enter and remembering that an Enter followed a sighting."""
         if self._send is not None:
+            with self._claim_lock:
+                if self._settled_by_hook(item_id):
+                    return None  # the hook settled it after the claim: no key goes in
             return self._send(session, cli, text)
 
         def pressed(count: int) -> None:
@@ -589,6 +622,7 @@ class PaneTypist:
             on_typed=lambda: self._log(session, item_id, "typed"),
             on_enter=pressed,
             settled=lambda: self._settled_by_hook(item_id),
+            keys_lock=self._claim_lock,
         )
 
     def _submit_again(self, session: str, cli: str | None, text: str, item_id: int) -> bool:
@@ -628,7 +662,24 @@ class PaneTypist:
     ) -> str | None:
         """Type it now if safe. None on success, else why it waited (nothing is queued); `UNSUBMITTED`
         means the keys went in, so the caller must never type the line again."""
-        hold = decide_typing(cli, state, self._capture(session), first_brief=first_brief, tell=tell)
+        return self._try_on(
+            self._capture(session), session, cli, state, text, first_brief=first_brief, tell=tell, item_id=item_id
+        )
+
+    def _try_on(
+        self,
+        pane: str | None,
+        session: str,
+        cli: str | None,
+        state: object,
+        text: str,
+        *,
+        first_brief: bool,
+        tell: bool,
+        item_id: int | None,
+    ) -> str | None:
+        """`try_now` on a pane already captured."""
+        hold = decide_typing(cli, state, pane, first_brief=first_brief, tell=tell)
         if hold is not None:
             return hold
         result = self._type(session, cli or "claude", one_line(text), item_id)
@@ -774,6 +825,22 @@ class PaneTypist:
             self._pressed.discard(item_id)
         return bool(changed)
 
+    def _adopt(
+        self, session: str, cli: str | None, state: object, item: Mapping, pane: str | None, first_brief: bool, tell: bool
+    ) -> bool:
+        """A waiting line this typist never typed, already in the input by its own text: a bridge
+        before a restart typed it, and nothing in memory says so. Adopted, it is never typed again and
+        takes the retry, which enters it on that sighting. Only where a line could be typed at all
+        (`decide_typing` holds for the draft alone), and only on a text match (`ours_in_input`)."""
+        if decide_typing(cli, state, pane, first_brief=first_brief, tell=tell) not in DRAFT_HOLDS:
+            return False
+        if not ours_in_input(cli, item["text"], pane):
+            return False
+        with self._holds_lock:
+            self._unsubmitted.add(item["id"])
+        self._log(session, item["id"], "adopted from the input box")
+        return True
+
     def _claim(self, item_id: int) -> bool:
         """Mark one line as being typed by this flush, if it is still waiting."""
         with self._claim_lock:
@@ -835,18 +902,22 @@ class PaneTypist:
             with self._holds_lock:
                 typed_before = item["id"] in self._unsubmitted
             try:
+                cli = cli_of(row)
+                first_brief, tell = item["kind"] == FIRST_BRIEF_KIND, item["kind"] == "tell"
+                pane = None if typed_before else self._capture(session)
+                if not typed_before and self._adopt(session, cli, row.get("state"), item, pane, first_brief, tell):
+                    typed_before = True
                 if typed_before:
-                    hold = self._retry_submit(
-                        session, cli_of(row), row.get("state"), item["text"], tell=item["kind"] == "tell", item_id=item["id"]
-                    )
+                    hold = self._retry_submit(session, cli, row.get("state"), item["text"], tell=tell, item_id=item["id"])
                 else:
-                    hold = self.try_now(
+                    hold = self._try_on(
+                        pane,
                         session,
-                        cli_of(row),
+                        cli,
                         row.get("state"),
                         item["text"],
-                        first_brief=item["kind"] == FIRST_BRIEF_KIND,
-                        tell=item["kind"] == "tell",
+                        first_brief=first_brief,
+                        tell=tell,
                         item_id=item["id"],
                     )
             finally:
