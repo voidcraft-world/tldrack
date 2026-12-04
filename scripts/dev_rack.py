@@ -514,7 +514,7 @@ def start_lock(
     fd = _open_lock(path)
     try:
         deadline = time.monotonic() + wait
-        told = False
+        tries = 0
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -525,9 +525,9 @@ def start_lock(
                         f"another sealed rack is starting on :{port}/:{status_port} ({lock_holder(path)}), and its start "
                         f"held the lock past {wait:.0f} s: wait for it to finish, then look again; {path} is never broken"
                     ) from None
-                if not told:
+                tries += 1
+                if tries == 2:  # one poll in: a holder writes its record just after taking the lock
                     say(f"dev-rack: another start holds :{port}/:{status_port} ({lock_holder(path)}): waiting up to {wait:.0f} s")
-                    told = True
                 time.sleep(LOCK_POLL_SECONDS)
         since = datetime.now(timezone.utc).isoformat(timespec="seconds")
         os.ftruncate(fd, 0)
