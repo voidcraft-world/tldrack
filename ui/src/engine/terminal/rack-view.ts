@@ -879,7 +879,9 @@ export function island_for_session(
 /** Lower-case, every non-alphanumeric run one `-`, dash-fenced — a segment
  *  test, so branch `fix` is not "said" by a session named `fixer`. */
 function name_segments(text: string): string {
-    return `-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}-`;
+    // After the first replace every run is one `-`, so trimming one each end is all of it; a `-+$`
+    // retries from every dash of a run, quadratic on a long one.
+    return `-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-`;
 }
 
 /**

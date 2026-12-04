@@ -1,5 +1,17 @@
-# What CodeQL scans and what it is told to leave, each exclusion by its query with its reason.
+# What CodeQL scans and what it is told to leave, each exclusion with its query and its reason.
 # Read by .github/workflows/codeql.yml (`config-file:`); an excluded query's results never reach the SARIF
 # that the workflow's last step judges. An entry here is a decision, not a silence: one that is no longer
 # true comes out with the change that makes it so.
 name: tldrack
+
+# CodeQL's config cannot pair a query with a path: `query-filters` drops a query everywhere, `paths-ignore`
+# drops a path from every query. So an exclusion here is the narrowest of the two, and its comment names
+# the query that asked for it.
+paths-ignore:
+  # js/bad-code-sanitization (alert 6, level error). The file is a build: ui/scripts/export-evals.mjs
+  # bundles the evals page and every library it uses into one script, and nobody edits it. The finding is
+  # zod's own schema compiler (its `Doc.compile`, `new Function` over the object schema's keys, each
+  # quoted with JSON.stringify, which CodeQL does not count as escaping); what reaches it is the schemas
+  # this repository wrote, never a reader's input. The page's own code is scanned where it lives, in
+  # ui/src; a library is not ours to fix.
+  - docs/evals/index.html

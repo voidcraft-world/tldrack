@@ -4,10 +4,17 @@
 # docs/TESTING.md — see the note there.
 #
 # CodeQL uploads its alerts and leaves its own step green, and `ci-ok` stays the one required check, so the
-# last step is the gate: it reads the SARIF the analysis wrote and fails on any result at level `error`.
-# What is right to leave is excluded by its query in .github/codeql/config.yml, with its reason; an excluded
-# query is not in the SARIF at all. A fork's pull request gets a read-only token and cannot upload: there
-# the analysis runs without the upload, and the SARIF still decides.
+# last step is the gate. Its rule is GitHub's own "CodeQL" check, so the two never disagree: a result fails
+# when its level is `error`, or when its rule carries a `security-severity` of 7.0 or above (GitHub's
+# "high" and "critical"). The level is the result's own, else its rule's default; the rules sit in the
+# run's tool extensions (codeql/javascript-queries and the like), not its driver. The check judges only
+# alerts NEW on a pull request, and so does this step: on a pull request the analysis is diff-informed
+# (its `pr-diff-range` pack), so the SARIF holds only results on the lines the pull request changed, while
+# a push to main holds every result in the tree. That is why a standing alert passed a pull request and
+# turned main red. A fork's pull request gets a read-only token and cannot upload: there the analysis runs
+# without the upload, and this step still holds it to the same bar.
+# What is right to leave is excluded in .github/codeql/config.yml, by path with its query and its reason;
+# an excluded result is not in the SARIF at all.
 # Not scanned: Kotlin (android/). CodeQL's java-kotlin extractor needs the app built inside the scan, a
 # Gradle build that would hold this job past the gate's ceiling; `android.yml` runs its tests instead.
 # Planted break: a scratch scripts/planted.py whose request handler passes the request's path to a shell.
@@ -47,14 +54,15 @@ jobs:
           output: ${{ runner.temp }}/codeql-sarif
           # A fork's pull request cannot write security events; every other run uploads.
           upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
-      - name: Fail on a result at level error
-        # A result's level is its own, else its rule's default (SARIF 2.1.0 § 3.27.10); a result suppressed
-        # in the source is CodeQL's own decision and does not count.
+      - name: Fail on what GitHub's CodeQL check fails on
+        # The rule: owned by this file's header. A result suppressed in the source is CodeQL's own decision
+        # and does not count; a severity that does not read as a number fails, never passes unread.
         env:
           SARIF_DIR: ${{ runner.temp }}/codeql-sarif
         run: |
           python3 - <<'PY'
           import json, os, pathlib, sys
+          HIGH = 7.0  # GitHub's "high" starts here (CVSS bands)
           def escaped(text, prop=False):
               # A workflow command's own escapes, so a message can never end the annotation early.
               text = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -62,23 +70,33 @@ jobs:
           files = sorted(pathlib.Path(os.environ["SARIF_DIR"]).glob("*.sarif"))
           if not files:
               sys.exit("::error::the analysis wrote no SARIF: nothing was judged")
-          errors = 0
+          failing = 0
           for path in files:
               for run in json.loads(path.read_text())["runs"]:
                   rules = {}
                   for component in [run["tool"]["driver"], *run["tool"].get("extensions", [])]:
                       for rule in component.get("rules", []):
-                          rules[rule["id"]] = rule.get("defaultConfiguration", {}).get("level", "warning")
+                          rules[rule["id"]] = rule
                   for result in run.get("results", []):
-                      level = result.get("level") or rules.get(result.get("ruleId"), "warning")
-                      if level != "error" or result.get("suppressions"):
+                      if result.get("suppressions"):
                           continue
-                      errors += 1
+                      rule_id = result.get("ruleId") or result.get("rule", {}).get("id")
+                      rule = rules.get(rule_id, {})
+                      level = result.get("level") or rule.get("defaultConfiguration", {}).get("level", "warning")
+                      severity = rule.get("properties", {}).get("security-severity")
+                      try:
+                          high = severity is not None and float(severity) >= HIGH
+                      except (TypeError, ValueError):
+                          high, severity = True, f"{severity!r}, unreadable"
+                      if level != "error" and not high:
+                          continue
+                      failing += 1
                       location = result["locations"][0]["physicalLocation"]
                       file = location["artifactLocation"]["uri"]
                       line = location.get("region", {}).get("startLine", 1)
-                      message = f"{result.get('ruleId')}: {result['message']['text']}"
+                      why = f"level {level}" + (f", security severity {severity}" if severity is not None else "")
+                      message = f"{rule_id} ({why}): {result['message']['text']}"
                       print(f"::error file={escaped(file, True)},line={line}::{escaped(message)}")
-          print(f"{errors} result(s) at level error in {len(files)} SARIF file(s)")
-          sys.exit(1 if errors else 0)
+          print(f"{failing} result(s) at level error or security severity {HIGH}+ in {len(files)} SARIF file(s)")
+          sys.exit(1 if failing else 0)
           PY

@@ -54,6 +54,15 @@
 
     const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]+)\)/g;
 
+    // A link's scheme is written here, never copied from the plan's text: INLINE admits only these
+    // three openings, and rebuilding the href from a constant keeps it so if INLINE ever widens.
+    function link_href(target) {
+        if (target.startsWith('#')) return `#${target.slice(1)}`;
+        if (target.startsWith('https://')) return `https://${target.slice(8)}`;
+        if (target.startsWith('http://')) return `http://${target.slice(7)}`;
+        return '#';
+    }
+
     function inline_into(parent, text) {
         let at = 0;
         for (const match of text.matchAll(INLINE)) {
@@ -62,7 +71,7 @@
             else if (match[2]) parent.append(el('strong', '', match[2].slice(2, -2)));
             else {
                 const link = el('a', '', match[3]);
-                link.setAttribute('href', match[4]);
+                link.setAttribute('href', link_href(match[4]));
                 if (!match[4].startsWith('#')) {
                     link.setAttribute('target', '_blank');
                     link.setAttribute('rel', 'noopener noreferrer');

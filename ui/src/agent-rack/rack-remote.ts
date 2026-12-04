@@ -59,6 +59,14 @@ export const DEFAULT_REMOTE_BRIDGE_PORT = 8443;
  * accepted and reduced to its host so `https://mymac.tailXXXX.ts.net` in the env
  * file does the obvious thing rather than silently matching nothing.
  */
+/** `token` with its trailing `/`s gone, counted back from the end: a `/\/+$/` retries from every
+ *  slash of a run, quadratic on a long one. */
+function without_trailing_slashes(token: string): string {
+    let end = token.length;
+    while (end > 0 && token[end - 1] === '/') end -= 1;
+    return token.slice(0, end);
+}
+
 export function parse_host_list(raw: string | null | undefined): string[] {
     if (typeof raw !== 'string') return [];
     const hosts: string[] = [];
@@ -73,9 +81,9 @@ export function parse_host_list(raw: string | null | undefined): string[] {
                 continue; // unparseable entry — drop it rather than match loosely
             }
         }
-        // Strip a stray port or trailing slash; the pin is on the HOST alone, so
-        // that `mymac.ts.net:8443` in the env file still matches `mymac.ts.net`.
-        hosts.push(token.replace(/:\d+$/, '').replace(/\/+$/, ''));
+        // Strip a stray trailing slash, then a port; the pin is on the HOST alone, so
+        // that `mymac.ts.net:8443/` in the env file still matches `mymac.ts.net`.
+        hosts.push(without_trailing_slashes(token).replace(/:\d+$/, ''));
     }
     return hosts;
 }

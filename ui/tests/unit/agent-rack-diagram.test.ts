@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { section_id, split_rack_diagram } from '../../src/agent-rack-diagram/rack-diagram-sections.ts';
+import { section_id, split_rack_diagram, without_comments } from '../../src/agent-rack-diagram/rack-diagram-sections.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
@@ -30,6 +30,15 @@ test('split: one tab per ## section, lead and fence separated, comments dropped'
         { id: 'status-pipeline', title: 'Status pipeline', lead: 'Hooks are fast but miss things.', mermaid: 'flowchart TD\n    a --> b' },
         { id: 'prose-only', title: 'Prose only', lead: 'Just words.', mermaid: '' },
     ]);
+});
+
+test('comments: a comment the first pass joins together goes too', () => {
+    // One pass of the comment regex took `<!-- -->` out and left `<!-- ## joined -->` standing.
+    const nested = '<!<!-- -->-- ## joined -->';
+    assert.equal(nested.replace(/<!--[\s\S]*?-->/g, ''), '<!-- ## joined -->');
+    assert.equal(without_comments(nested), '');
+    assert.equal(without_comments('a <!-- x --> b <!-- y\nz --> c'), 'a  b  c');
+    assert.deepEqual(split_rack_diagram(`# T\n${nested}\n## Real\nWords.`).map((s) => s.title), ['Real']);
 });
 
 test('section id: hash-safe slug', () => {

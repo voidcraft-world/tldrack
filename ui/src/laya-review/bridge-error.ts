@@ -45,7 +45,10 @@ export function enable_plugin_hint(plugin: string): string {
  * A shut local-access gate is the caller's check, reported as itself before this.
  */
 export function bridge_unreachable_message(error: unknown, url: string, timeout_ms: number): string {
-    const where = url.replace(/^https?:\/\//, '').replace(/\?.*$/, '');
+    const bare = url.replace(/^https?:\/\//, '');
+    // Cut at the first `?` by index: a `/\?.*$/` retries from every `?`, quadratic on a long run of them.
+    const query = bare.indexOf('?');
+    const where = query === -1 ? bare : bare.slice(0, query);
     if (error instanceof DOMException && error.name === 'TimeoutError') {
         return `The bridge did not answer ${where} within ${Math.round(timeout_ms / 1000)}s`;
     }

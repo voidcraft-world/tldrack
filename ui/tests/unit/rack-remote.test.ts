@@ -33,6 +33,16 @@ test('parse_host_list accepts a full URL or a host:port and keeps only the host'
     assert.deepEqual(parse_host_list('https://mbp.tail1234.ts.net'), [PINNED_HOST]);
     assert.deepEqual(parse_host_list('mbp.tail1234.ts.net:8443'), [PINNED_HOST]);
     assert.deepEqual(parse_host_list('mbp.tail1234.ts.net/'), [PINNED_HOST]);
+    // The slash goes before the port: the port was stripped first and stood when a slash followed it.
+    assert.deepEqual(parse_host_list('mbp.tail1234.ts.net:8443//'), [PINNED_HOST]);
+});
+
+test('parse_host_list trims a long run of slashes in linear time', () => {
+    // The old `/\/+$/` retried from every slash: about 5 s on this entry, quadratic in its length.
+    const started = performance.now();
+    assert.deepEqual(parse_host_list(`${'/'.repeat(100_000)}x`), [`${'/'.repeat(100_000)}x`]);
+    assert.deepEqual(parse_host_list(`${PINNED_HOST}${'/'.repeat(100_000)}`), [PINNED_HOST]);
+    assert.ok(performance.now() - started < 1000, 'the trim must not rescan the run once per slash');
 });
 
 test('parse_host_list returns empty for absent/blank input — the feature-off default', () => {
