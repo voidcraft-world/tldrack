@@ -42,6 +42,11 @@ CLI_DOWNLOAD_RE = re.compile(r"\bgh\s+run\s+download\b")
 #: A `runner.` context inside an expression: it exists only once a job is on its runner, so in a workflow's or
 #: a job's `env:` GitHub rejects the whole file (docs/TESTING.md § The layout).
 RUNNER_CONTEXT_RE = re.compile(r"\$\{\{(?:(?!\}\}).)*\brunner\.")
+#: What makes a step an apt step, and the one way it may install (docs/TESTING.md § The layout, the rule on
+#: apt). Its own limit is under its job's, or under CEILING_MINUTES where the job sets none.
+APT_STEP_RE = re.compile(r"\bapt-get\b|\bapt\s+install\b|--install-line\b|--with-deps\b")
+APT_CALL_RE = re.compile(r"\bapt-get\b|\bapt\s+install\b")
+APT_GUARD_RE = re.compile(r"scripts/ci_apt\.py[\"']?\s+run\b")
 
 ACTION_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@([0-9a-f]{40})")
 VERSION_COMMENT_RE = re.compile(r"#\s*v\d")
@@ -256,6 +261,43 @@ def runner_in_env_findings(name: str, text: str) -> list[str]:
     return found
 
 
+def run_lines(step: Step) -> list[str]:
+    """A step's `run:`, one shell line per entry, whether written inline or as a block."""
+    node = step.tree.get("run")
+    if node is None:
+        return []
+    return node.items if node.value in SCALAR_BLOCKS else [node.value]
+
+
+def apt_findings(name: str, text: str) -> list[str]:
+    """Every break of the rule on apt steps in one workflow file (docs/TESTING.md § The layout owns it): an apt
+    step installs through `scripts/ci_apt.py run` and nothing else, and carries a limit of its own under its
+    job's."""
+    found = []
+    jobs = outline(text).get("jobs")
+    for step in steps(text):
+        lines = run_lines(step)
+        if not any(APT_STEP_RE.search(line) for line in lines):
+            continue
+        where = f"{name}:{step.line}: the apt step in job `{step.job}`"
+        bare = [line for line in lines if APT_CALL_RE.search(line) and not APT_GUARD_RE.search(line)]
+        if any("--with-deps" in line for line in lines):
+            found.append(f"{where} runs Playwright's `--with-deps`, apt outside the guard: the image holds the libraries")
+        elif not any(APT_GUARD_RE.search(line) for line in lines):
+            found.append(f"{where} does not install through `scripts/ci_apt.py run`, which configures apt and retries")
+        elif bare:
+            found.append(f"{where} calls apt itself in `{bare[0]}`: every line naming apt-get is the guard's call")
+        job = jobs.children[step.job].children.get("timeout-minutes") if jobs else None
+        ceiling = int(job.value) if job is not None and job.value.isdigit() else CEILING_MINUTES
+        owner = "its job's" if job is not None else "the gate's ceiling of"
+        minutes = step.tree.get("timeout-minutes")
+        if minutes is None:
+            found.append(f"{where} has no timeout-minutes of its own: a slow mirror would hold the job to its ceiling")
+        elif not minutes.value.isdigit() or not 1 <= int(minutes.value) < ceiling:
+            found.append(f"{where} may run {minutes.value} minutes, not under {owner} {ceiling}")
+    return found
+
+
 def kind_files() -> dict[str, Path]:
     """Every workflow another can call: the ones that declare `workflow_call`."""
     return {path.stem: path for path in all_workflows() if "workflow_call" in triggers(outline(path.read_text()))}
@@ -297,6 +339,27 @@ def test_every_uses_is_a_local_kind_file_or_a_pinned_action():
 def test_no_job_downloads_and_an_upload_is_only_its_own_failure():
     found = [finding for path in all_workflows() for finding in file_findings(path.name, path.read_text())]
     assert not found, "\n".join(found)
+
+
+def test_every_apt_step_goes_through_the_guard_under_its_own_limit():
+    found = [finding for path in all_workflows() for finding in apt_findings(path.name, path.read_text())]
+    assert not found, "\n".join(found)
+
+
+def test_the_apt_rule_reads_the_steps_that_install_today():
+    """A rule that matches nothing proves nothing: the steps that install from apt are read as apt steps."""
+    read = [
+        (path.name, step.job)
+        for path in all_workflows()
+        for step in steps(path.read_text())
+        if any(APT_STEP_RE.search(line) for line in run_lines(step))
+    ]
+    assert sorted(read) == [
+        ("ci.yml", "python"),
+        ("coverage.yml", "python"),
+        ("install.yml", "install"),
+        ("journeys.yml", "journeys"),
+    ], read
 
 
 def test_no_workflow_or_job_env_reads_the_runner_context():
@@ -542,6 +605,60 @@ def test_steps_reads_a_step_on_its_own():
     assert upload["if"].value == "failure()" and upload["with"].children["retention-days"].value == "7"
     assert listed(upload["with"].children["path"]) == ["output/", "${{ runner.temp }}/smoke/*.log"]
     assert read[1].line == text.splitlines().index("      - name: Evidence") + 1
+
+
+APT = """\
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Tools
+{step}
+"""
+GOOD_APT = (
+    "        timeout-minutes: 5\n"
+    "        run: |\n"
+    '          line="$(python3 scripts/first_run.py --install-line linux)"\n'
+    '          python3 scripts/ci_apt.py run "$line"'
+)
+
+
+def apt(step: str) -> list[str]:
+    return apt_findings("invented.yml", APT.format(step=step))
+
+
+def test_the_apt_rule_passes_a_step_in_its_shape():
+    assert apt(GOOD_APT) == []
+    inline = (
+        '        timeout-minutes: 3\n        run: python3 "$GITHUB_WORKSPACE/scripts/ci_apt.py" run "sudo apt-get install -y zsh"'
+    )
+    assert apt(inline) == []
+    assert apt("        run: npx playwright install chromium") == [], "a step that runs no apt is not one"
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        (GOOD_APT.replace("        timeout-minutes: 5\n", ""), "has no timeout-minutes of its own"),
+        (GOOD_APT.replace("timeout-minutes: 5", "timeout-minutes: 10"), "may run 10 minutes, not under its job's 10"),
+        (GOOD_APT.replace('python3 scripts/ci_apt.py run "$line"', 'eval "$line"'), "does not install through"),
+        ("        timeout-minutes: 2\n        run: sudo apt-get install -y zsh", "does not install through"),
+        (GOOD_APT + "\n          sudo apt-get install -y jq", "calls apt itself in `sudo apt-get install -y jq`"),
+        ("        timeout-minutes: 2\n        run: npx playwright install --with-deps chromium", "`--with-deps`"),
+    ],
+    ids=["no-timeout", "timeout-at-the-jobs", "eval", "bare-apt", "apt-beside-the-guard", "with-deps"],
+)
+def test_each_break_of_the_apt_rule_fails_with_its_message(step, message):
+    found = apt(step)
+    assert len(found) == 1 and message in found[0], found
+
+
+def test_an_apt_step_in_a_job_with_no_limit_stays_under_the_gates_ceiling():
+    unbounded = APT.replace("    timeout-minutes: 10\n", "")
+    assert apt_findings("invented.yml", unbounded.format(step=GOOD_APT)) == []
+    found = apt_findings("invented.yml", unbounded.format(step=GOOD_APT.replace("minutes: 5", "minutes: 12")))
+    assert len(found) == 1 and "not under the gate's ceiling of 10" in found[0], found
 
 
 # --- the reader itself ---------------------------------------------------------------------------

@@ -90,8 +90,11 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
       - name: zsh
         # A launched pane runs /bin/zsh, and the bridge's tests run that command for real (tests/test_profiles.py).
+        # Through the apt guard, with an apt step's own limit: owned by docs/TESTING.md — see the note there.
+        # zsh is about 1 MB: 5 minutes is a trickle far below any measured.
         if: matrix.project == 'bridge'
-        run: sudo apt-get install -y --no-install-recommends zsh
+        timeout-minutes: 5
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci_apt.py" run "sudo apt-get install -y --no-install-recommends zsh"
       - name: Test
         run: python3 "$GITHUB_WORKSPACE/scripts/projects.py" --run . --kind python
       - name: Types

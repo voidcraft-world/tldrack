@@ -1,8 +1,12 @@
-# Android unit tests: the review app's JVM tests, android/app/src/test.
+# Android unit tests: the review app's JVM tests, android/app/src/test, run by Gradle on a Linux runner.
 # One kind of test, called by ci.yml's `android` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# Not built yet: step 1.1 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# It runs on every pull request, not only on one that touches android/: the app is a port of rules that live
+# outside it (android/README.md § Layout names them), so a change elsewhere can break it too.
+# Not in scripts/projects.py on purpose: the edit hook runs every project's tests after each edit, and a Gradle
+# run there would cost minutes per keystroke.
+# Planted break: flip one assertion in android/app/src/test/.../laya/LayaRulesTest.kt (an assertTrue to
+# assertFalse): `testDebugUnitTest` fails on that test, the job goes red, and ci-ok with it.
 name: android
 
 on:
@@ -17,6 +21,68 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Not built yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The committed Gradle wrapper is Gradle's own
+        # gradle-wrapper.jar is a binary in the tree that every run executes: Gradle's published checksums
+        # are the only check a reviewer cannot do by reading the diff.
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
+      - name: JDK 21 (Temurin), as android/README.md names it
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          # Gradle's downloads (the distribution, plugins and libraries), keyed on the two files that
+          # decide them: a version bump in either is a new key, everything else reuses the last one.
+          cache: gradle
+          cache-dependency-path: |
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Accept the Android SDK licences
+        # The runner image carries the SDK and sets ANDROID_HOME; with the licences accepted, the build
+        # fetches the platform it compiles against (compileSdk, app/build.gradle.kts) by itself.
+        # `yes` dies of SIGPIPE when sdkmanager stops reading; the pipeline's status is sdkmanager's.
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+      - name: The unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Every test ran
+        if: always()
+        # Gradle prints no total; the JUnit XML holds one per class. The totals go to the run summary, so a
+        # reader sees how many ran without opening the log. A run that executed no test is red here: a task
+        # that found no test (a moved source set, a filter) is green to Gradle and proves nothing. Only the
+        # zero case fails, so this step never stands in for the test step's own failure. No fixed count:
+        # the number moves with the suite.
         run: |
-          echo "not built yet: step 1.1"
+          python3 - <<'EOF'
+          import glob
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          paths = glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml")
+          counts = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for path in paths:
+              suite = ET.parse(path).getroot()
+              for key in counts:
+                  counts[key] += int(suite.get(key, "0"))
+          line = ", ".join(f"{value} {key}" for key, value in counts.items())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Android unit tests\n{line} ({len(paths)} result files)\n")
+          print(line)
+          if not paths or counts["tests"] == 0:
+              print("::error::no Android unit test ran: no JUnit result, or a total of 0")
+              sys.exit(1)
+          EOF
+      - name: Upload the test report
+        if: failure()
+        # Evidence of this job's own failure: what may be uploaded, and why nothing is downloaded, is owned by
+        # docs/TESTING.md — see the note there (§ The layout).
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: android-test-report
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest
+            android/app/build/test-results/testDebugUnitTest
+          retention-days: 7
+          if-no-files-found: ignore
