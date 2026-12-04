@@ -221,15 +221,12 @@ def wait_for_free_ports(options: RackOptions, *, say: Callable[[str], None] = pr
 
 
 def require_own(rack: dev_rack.Rack) -> None:
-    """Refuse to time a bridge this run did not start.
-
-    WHY. The dev ports are shared with other agents' sealed racks, and `tldrack up` answers at once
-    when a bridge is already up: one that takes the ports in the moment between `dev_rack.start`'s
-    port check and its `up` is reported as started. Every number would then be another rack's, and
-    every hook would land on it. So the listener must descend from this rack's own bridge pane."""
-    if not dev_rack.owns_listener(rack):
-        held = "; ".join(dev_rack.ports_held(rack.port, rack.status_port)) or "nothing"
-        raise SpeedError(f"the bridge on :{rack.status_port} is not the one this run started ({held}): nothing was timed")
+    """Refuse to time a bridge this run did not start: every number would be another rack's. The
+    proof and its why: owned by `scripts/dev_rack.py` `require_own` — see the note there."""
+    try:
+        dev_rack.require_own(rack)
+    except dev_rack.RackError as exc:
+        raise SpeedError(f"{exc}: nothing was timed") from exc
 
 
 def get_status(status_port: int, path: str, timeout: float = 10.0) -> int:
@@ -495,7 +492,7 @@ def time_cold_start(options: RackOptions, *, say: Callable[[str], None] = print)
         starter.join(COLD_START_SECONDS)
         rack = outcome.get("rack")
         if isinstance(rack, dev_rack.Rack):
-            require_own(rack)  # after the clock stopped: the 200 it stopped on was this rack's (require_own § WHY)
+            require_own(rack)  # after the clock stopped: the 200 it stopped on was this rack's (`dev_rack.require_own`)
     finally:
         rack = outcome.get("rack")
         left = dev_rack.stop(rack, say=say) if isinstance(rack, dev_rack.Rack) else []
