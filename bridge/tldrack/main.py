@@ -43,7 +43,7 @@ from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse, urlsplit
+from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 
 import click
 
@@ -181,6 +181,7 @@ from tldrack.profiles import (
     PROMPT_KINDS,
     ProfileRegistry,
     auth_status,
+    claude_relay_transport,
     install_hooks,
     load_profiles,
     resolve_profiles_path,
@@ -4627,7 +4628,7 @@ def serve_status(
         atexit.register(freshness.stop)
 
 
-def hook_command(status_port: int, event: str, agent: str | None = None) -> str:
+def hook_command(status_port: int, event: str, agent: str | None = None, *, session: str | None = None) -> str:
     """Shell one-liner for a Claude Code hook: pipe the hook's raw stdin JSON to
     POST /hook for the current tmux session. The hook stays dumb on purpose —
     all parsing/classification lives in the bridge, so future changes there
@@ -4640,7 +4641,17 @@ def hook_command(status_port: int, event: str, agent: str | None = None) -> str:
 
     `agent` names a CLI whose payload /hook must translate first (`&agent=`,
     antigravity_hooks.AGENT_PARAM); Claude and Codex send none.
+
+    `session` pins the session instead of asking tmux, and so needs no tmux:
+    only a caller that already knows it (scripts/drift.py, a sealed turn run
+    outside any pane) passes one. No installed relay does.
     """
+    if session is not None:
+        query = urlencode({"session": session, "event": event, **({"agent": agent} if agent else {})})
+        return (
+            f"curl -s -m 2 -X POST {shlex.quote(f'http://127.0.0.1:{status_port}/hook?{query}')} "
+            "-H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 || true"
+        )
     url = f"http://127.0.0.1:{status_port}/hook?session=$(tmux display-message -p '#S')&event={event}"
     if agent is not None:
         url += f"&agent={agent}"
@@ -4667,7 +4678,8 @@ def seeded_missions(store: MissionStore, settings: Settings) -> MissionStore:
 def hook_http_entry(status_port: int, event: str) -> dict:
     """A Claude Code `http` hook (2.1.63+) relaying the raw hook JSON to POST /hook.
 
-    Replaced `hook_command` for Claude on 2026-10-27. The command form forks
+    Replaced `hook_command` for Claude on 2026-10-27, on every event Claude
+    runs an http hook for (`claude_relay_entry` picks). The command form forks
     three processes per event (`sh`, `tmux display-message`, `curl`), and
     PreToolUse fires on every tool call of every agent; this one forks none —
     Claude POSTs in process. The tmux session cannot be computed without a
@@ -4685,18 +4697,38 @@ def hook_http_entry(status_port: int, event: str) -> dict:
     }
 
 
-def build_hooks_settings(status_port: int, events: tuple[str, ...] | None = None, *, transport: str = "http") -> dict:
-    """The `hooks` block to merge into ~/.claude/settings.json (`http` relays),
-    or — with `events=tuple(CODEX_HOOK_STATES), transport="command"` — into a
+#: How long Claude waits on a `command` relay: curl's own `-m 2` plus the shell
+#: and the `tmux display-message` around it.
+CLAUDE_COMMAND_RELAY_TIMEOUT = 5
+
+
+def claude_relay_entry(status_port: int, event: str, *, session: str | None = None) -> dict:
+    """Claude's relay for one event, in the form Claude runs for it: `http`
+    (`hook_http_entry`), or the curl `command` where Claude refuses http — which
+    events, and why: owned by profiles.py `CLAUDE_COMMAND_EVENTS` — see the note
+    there. `session` names the session in the relay (scripts/drift.py's sealed
+    turn); an installed relay never does."""
+    if claude_relay_transport(event) == "command":
+        command = hook_command(status_port, event, session=session)
+        return {"type": "command", "command": command, "timeout": CLAUDE_COMMAND_RELAY_TIMEOUT}
+    entry = hook_http_entry(status_port, event)
+    if session is not None:
+        entry["url"] += "&" + urlencode({"session": session})
+    return entry
+
+
+def build_hooks_settings(status_port: int, events: tuple[str, ...] | None = None, *, kind: str = "claude") -> dict:
+    """The `hooks` block to merge into ~/.claude/settings.json (`claude_relay_entry`
+    per event), or — with `events=tuple(CODEX_HOOK_STATES), kind="codex"` — into a
     Codex `hooks.json`, which has no http hooks and keeps the curl relay."""
 
     def entry(event: str) -> dict:
-        if transport == "http":
-            return hook_http_entry(status_port, event)
+        if kind == "claude":
+            return claude_relay_entry(status_port, event)
         return {"type": "command", "command": hook_command(status_port, event)}
 
     def group(event: str) -> dict:
-        matcher = CLAUDE_MATCHED_HOOKS.get(event) if transport == "http" else None
+        matcher = CLAUDE_MATCHED_HOOKS.get(event) if kind == "claude" else None
         return {"matcher": matcher, "hooks": [entry(event)]} if matcher else {"hooks": [entry(event)]}
 
     chosen = (*HOOK_STATES, *CLAUDE_MATCHED_HOOKS) if events is None else events
@@ -4747,9 +4779,7 @@ def install_profile_hooks(profile, status_port: int) -> tuple[Path, bool, Path |
         return install_hooks(profile, block, None, status_port)
     return install_hooks(
         profile,
-        build_hooks_settings(
-            status_port, HOOK_EVENTS_BY_KIND[profile.kind], transport="command" if profile.kind == "codex" else "http"
-        )["hooks"],
+        build_hooks_settings(status_port, HOOK_EVENTS_BY_KIND[profile.kind], kind=profile.kind)["hooks"],
         build_statusline_settings(status_port)["statusLine"],
         status_port,
     )

@@ -14,6 +14,7 @@ rather than a narrower assertion about one name.
 
 import io
 import json
+import os
 import subprocess
 
 import pytest
@@ -502,8 +503,45 @@ def test_the_installed_claude_hooks_are_http_and_codexs_stay_command():
         {"X-VC-Pane": "$TMUX_PANE"},
     )
     assert claude["allowedEnvVars"] == ["TMUX_PANE"]
-    codex = main_module.build_hooks_settings(7682, ("Stop",), transport="command")["hooks"]["Stop"][0]["hooks"][0]
+    codex = main_module.build_hooks_settings(7682, ("Stop",), kind="codex")["hooks"]["Stop"][0]["hooks"][0]
     assert codex["type"] == "command" and "curl" in codex["command"]
+
+
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+def test_claudes_session_start_is_a_command_relay_and_the_rest_keep_their_form(kind):
+    # Claude Code runs no http hook on SessionStart (profiles.py CLAUDE_COMMAND_EVENTS): an http entry
+    # there was skipped at every start, so `fresh` never arrived. Codex has no http hooks at all.
+    events = main_module.HOOK_EVENTS_BY_KIND[kind]
+    hooks = main_module.build_hooks_settings(7682, events, kind=kind)["hooks"]
+    assert list(hooks) == list(events)
+    forms = {event: groups[0]["hooks"][0]["type"] for event, groups in hooks.items()}
+    if kind == "claude":
+        assert forms == {event: "command" if event == "SessionStart" else "http" for event in events}
+        start = hooks["SessionStart"][0]["hooks"][0]
+        assert start["command"] == main_module.hook_command(7682, "SessionStart")
+        assert start["timeout"] == main_module.CLAUDE_COMMAND_RELAY_TIMEOUT
+    else:
+        assert set(forms.values()) == {"command"}
+    assert (
+        main_module.build_hooks_settings(7682)["hooks"]
+        == main_module.build_hooks_settings(7682, main_module.HOOK_EVENTS_BY_KIND["claude"])["hooks"]
+    )  # --print-hooks prints what an install writes
+
+
+def test_a_pinned_session_relay_names_its_session_and_needs_no_tmux():
+    # scripts/drift.py's sealed turn: no pane, so the relay names the session itself.
+    start = main_module.claude_relay_entry(7791, "SessionStart", session="drift-claude")
+    assert "$TMUX" not in start["command"] and "tmux" not in start["command"]
+    assert "'http://127.0.0.1:7791/hook?session=drift-claude&event=SessionStart'" in start["command"]
+    stop = main_module.claude_relay_entry(7791, "Stop", session="drift-claude")
+    assert stop["url"] == "http://127.0.0.1:7791/hook?event=Stop&session=drift-claude"
+    assert main_module.claude_relay_entry(7791, "Stop") == main_module.hook_http_entry(7791, "Stop")
+    # It still always exits 0 and prints nothing, with nothing listening (port 1 refuses).
+    refused = main_module.claude_relay_entry(1, "SessionStart", session="drift-claude")
+    ran = subprocess.run(
+        ["sh", "-c", refused["command"]], input="{}", capture_output=True, text=True, timeout=10, env={"PATH": os.environ["PATH"]}
+    )
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")
 
 
 def test_permission_requests_land_in_the_ledger_and_its_routes(spawner):

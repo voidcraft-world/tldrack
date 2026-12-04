@@ -154,7 +154,23 @@ RELAY_MARKER = "/hook?session=$(tmux display-message -p '#S')"
 #: …and the same for an `http` relay (Claude's form since 2026-10-27,
 #: `main.hook_http_entry`): its url, which names no session.
 HTTP_RELAY_PATH = "/hook?event="
+#: The Claude events an `http` hook cannot serve, so their relay stays the curl
+#: `command` form. Claude Code runs only `command` and `mcp_tool` hooks on
+#: `SessionStart`; an http entry there is skipped at every start ("Skipping HTTP
+#: hook … HTTP hooks are not supported for SessionStart", measured on 2.1.336,
+#: and the hooks reference says the same), so nothing the rack sets from a session
+#: start (`fresh`, the profile, the conversation id) ever arrived. `Setup` has the
+#: same rule and is not relayed. A new event the bridge relays for Claude is
+#: checked against that reference before it goes in the http column.
+CLAUDE_COMMAND_EVENTS = frozenset({"SessionStart"})
 STATUSLINE_MARKER = "statusline.py"
+
+
+def claude_relay_transport(event: str) -> str:
+    """`command` or `http`: the one form Claude's relay for `event` takes. Every
+    writer (`main.build_hooks_settings`) and reader (`hooks_missing`) asks here. Pure."""
+    return "command" if event in CLAUDE_COMMAND_EVENTS else "http"
+
 
 #: The `env` a Claude account's settings.json must carry, merged by `install_hooks`.
 #: Settings `env` reaches EVERY launch of that account — the rack, the dock, a bare
@@ -823,22 +839,28 @@ def hooks_missing(kind: str, document: object, status_port: int, events: Iterabl
     `statusLine` and `env:<KEY>` for each CLAUDE_SETTINGS_ENV key absent. Empty
     means current. A key the user set to another value counts as present —
     the install keeps theirs, so naming it here would nag forever. Pure."""
-    relayed = _relay_events(document, status_port)
-    missing = [event for event in events if event not in relayed]
     if kind == antigravity_hooks.KIND:
         relayed = antigravity_hooks.relay_events(document, lambda e: is_relay_entry(e, status_port))
         return [event for event in events if event not in relayed]
-    if kind == "claude" and _relay_events(document, status_port, "command"):
-        # Still the curl relay (three forks per event): an install moves it to
-        # `http` (main.hook_http_entry owns why).
+    relayed = _relay_events(document, status_port)
+    if kind != "claude":
+        return [event for event in events if event not in relayed]
+    # An event Claude serves by command only counts when a command relays it: its
+    # http relay is skipped (`CLAUDE_COMMAND_EVENTS`), so it reads missing and the
+    # install rewrites it.
+    by_command = _relay_events(document, status_port, "command")
+    relayed = {event for event in relayed if claude_relay_transport(event) == "http" or event in by_command}
+    missing = [event for event in events if event not in relayed]
+    if any(claude_relay_transport(event) == "http" for event in by_command):
+        # Still the curl relay (three forks per event) where http serves: an
+        # install moves it to `http` (main.hook_http_entry owns why).
         missing.append("transport:http")
-    if kind == "claude":
-        status_line = document.get("statusLine") if isinstance(document, dict) else None
-        command = status_line.get("command") if isinstance(status_line, dict) else None
-        if not (isinstance(command, str) and STATUSLINE_MARKER in command):
-            missing.append("statusLine")
-        env = document.get("env") if isinstance(document, dict) else None
-        missing.extend(f"env:{key}" for key in CLAUDE_SETTINGS_ENV if not (isinstance(env, dict) and key in env))
+    status_line = document.get("statusLine") if isinstance(document, dict) else None
+    command = status_line.get("command") if isinstance(status_line, dict) else None
+    if not (isinstance(command, str) and STATUSLINE_MARKER in command):
+        missing.append("statusLine")
+    env = document.get("env") if isinstance(document, dict) else None
+    missing.extend(f"env:{key}" for key in CLAUDE_SETTINGS_ENV if not (isinstance(env, dict) and key in env))
     return missing
 
 

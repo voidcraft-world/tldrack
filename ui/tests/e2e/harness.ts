@@ -292,19 +292,7 @@ interface KnownFinding {
     path: string;
 }
 
-const KNOWN_FINDINGS: readonly KnownFinding[] = [
-    // The poller is `create_devices_poller` in ui/src/agent-rack/devices-client.ts, wired in
-    // `create_http_transport` (rack-http-transport.ts): it polls while the DEVICES section is open,
-    // whether or not /snapshot's `plugins` lists `devices`. Step S12 fixes it and deletes this entry.
-    {
-        id: 'devices-poll-404',
-        why: 'the page polls /plugin/devices/state every 3 s while the devices plugin, off by default, is not mounted',
-        removed_by: 'removed by the step that fixes the devices poll',
-        method: 'GET',
-        status: 404,
-        path: '/plugin/devices/state',
-    },
-];
+const KNOWN_FINDINGS: readonly KnownFinding[] = [];
 
 /** The console error a browser raises for an answer of 400 or more; its location is the resource. */
 const LOAD_ERROR_RE = /^Failed to load resource: the server responded with a status of (\d{3}) /;

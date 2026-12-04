@@ -60,6 +60,7 @@ import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
 import { create_plans_poller } from './plan-client.ts';
+import { mounted_plugin_fetch } from './plugin-poller.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { RemoteConfig } from './rack-remote.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';
@@ -128,6 +129,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         return `${config.bridge_origin}${path}`;
     }
     const record_metric = create_rack_metric_delivery(url);
+    /** Every plugin client's fetch: a plugin is asked only while `/snapshot` lists it (`mounted_plugin_fetch`). */
+    const plugin_fetch = mounted_plugin_fetch(local_fetch, () => ingestor.last_snapshot()?.plugins);
+    /** `/snapshot`'s `plugins` at the last snapshot, joined: a change reads the plugin pollers at once. */
+    let plugins_key = '';
     const report_next_step = create_next_step_delivery(url);
 
     /**
@@ -153,6 +158,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
      *  payload → no worktree UI at all. */
     const worktrees = create_worktree_poller({
         base_url: url,
+        fetch_impl: plugin_fetch,
         poll_interval_ms: MULTI_TERMINAL_FLAGS.worktree_poll_ms,
         on_change: () => {
             land_island_focus();
@@ -173,6 +179,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     /** dev-services state for the `svc-*` readout; idle while no such row. */
     const dev_services = create_dev_services_poller({
         base_url: url,
+        fetch_impl: plugin_fetch,
         on_change: () => emit(),
         wanted: () => (ingestor.last_snapshot()?.sessions ?? []).some((row) => is_service_session(row.session)),
     });
@@ -181,6 +188,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     let devices_open = read_devices_open();
     const devices = create_devices_poller({
         base_url: url,
+        fetch_impl: plugin_fetch,
         on_change: () => emit(),
         wanted: () => devices_open && !document.hidden,
     });
@@ -225,7 +233,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     /** The REPO view: holds the harbor poller only while the view is open (`repo-owner.ts`). */
     const repo_owner = create_repo_owner({
         base_url: url,
-        fetch_impl: local_fetch,
+        fetch_impl: plugin_fetch,
         sessions: () => ingestor.last_snapshot()?.sessions ?? [],
         on_change: () => emit(),
     });
@@ -334,12 +342,20 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // `pending_new` is the deliberate exception — that one is *supposed*
             // to be created.
             const live = live_sessions(snapshot.sessions);
+            // A plugin listed now that was not (the first snapshot, a restart that mounts one) is
+            // read now, not a poll interval later: every tick before this was refused locally.
+            const next_plugins_key = (snapshot.plugins ?? []).join('\n');
+            const plugins_changed = next_plugins_key !== plugins_key;
+            plugins_key = next_plugins_key;
+            if (plugins_changed) {
+                void dev_services.tick();
+                void devices.tick();
+            }
             // Owned by `worktree_timer_wanted` — see the note there.
             const next_live_key = live.join('\n');
-            if (next_live_key !== live_key) {
-                live_key = next_live_key;
-                if (!worktree_timer_wanted()) void worktrees.tick();
-            }
+            const live_changed = next_live_key !== live_key;
+            live_key = next_live_key;
+            if (plugins_changed || (live_changed && !worktree_timer_wanted())) void worktrees.tick();
             land_island_focus();
             // A session a CLEAN is about to kill is no candidate — `cleaning_sessions` owns why.
             const leaving = cleaning_sessions(snapshot.sessions, worktrees.state()?.worktrees);
@@ -471,7 +487,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     async function make_worktree(value: string | undefined): Promise<void> {
         const request = parse_create_request(value);
         if (!request) return;
-        const result = await create_worktree(url, request);
+        const result = await create_worktree(url, request, plugin_fetch);
         const notice = create_notice(result);
         if (notice) launch_notice.show(notice);
         // The worktree tick comes FIRST and is not optional. `/create` answers 202 with the work
@@ -503,7 +519,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
 
     async function make_pr(row: WorktreeRow): Promise<void> {
         // The row's own repository, never the default (`worktree-client.ts` `repo_base_url`).
-        await open_pr(base_url_for(url, row), row.branch);
+        await open_pr(base_url_for(url, row), row.branch, plugin_fetch);
         // The plugin answers 202 and finishes on a background thread; this tick
         // just picks up `pr_status: "opening"` so the button can show it.
         await worktrees.tick();
@@ -517,7 +533,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             focused = null;
             emit();
         }
-        const notice = cleanup_notice(await clean_up_worktree(base_url_for(url, row), cleanup_request(row, session)));
+        const notice = cleanup_notice(await clean_up_worktree(base_url_for(url, row), cleanup_request(row, session), plugin_fetch));
         if (notice) launch_notice.show(notice);
         await worktrees.tick();
     }
