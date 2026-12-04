@@ -3,6 +3,7 @@
     python3 scripts/first_run.py                      # the whole run, in a sealed root it removes after a pass
     python3 scripts/first_run.py --root DIR           # the same, in DIR, which is kept (CI reads the log there)
     python3 scripts/first_run.py --install-line linux # print the README's package-manager line for a system
+    python3 scripts/first_run.py --install-line linux --tools tmux,ttyd,zsh,uv   # only those tools' part of it
 
 THE README IS THE TEST. `quickstart_commands` reads the fenced blocks under `## Quickstart` from README.md
 itself, and `plan` sorts every line it finds: a line this file does not know is an error that names it, so
@@ -10,6 +11,12 @@ a README edit that adds a step changes this test, and one that breaks a step fai
 lines are the README's too: `install.yml` runs what `--install-line` prints, so the line a reader copies
 is the line CI ran. That makes README.md the one owner of the macOS and the Linux install lines; anything
 else that installs the rack's tools (a weekly run on a Linux host) runs `--install-line` as well.
+
+A SUBSET OF THE LINE (`--tools`, `install_table`). A job that gets some tools elsewhere (Node from
+`actions/setup-node`) asks for the rest: `install_table` reads the README's line into its `&&` parts, each
+naming the tools it installs, and both the full line and a subset are rendered from that one table, so a
+tool added to the README reaches both. The table must render the README's line back to the character, a
+part it cannot read is an error naming it, and a tool the line does not install is refused.
 
 WHAT IS RUN, AND WHAT IS NOT (`plan`). Kept: the editable install of `bridge/` and `tldrack up`, the
 latter from a fresh project directory, as the README's `cd` line asks. Dropped, each with its reason:
@@ -82,6 +89,12 @@ SYSTEMS = {"Darwin": "macos", "Linux": "linux"}
 AGENT_CLIS = ("claude", "codex")
 AGENT_INSTALL_RE = re.compile(r"claude\.ai/install\.sh|@anthropic-ai/claude-code|@openai/codex")
 BRIDGE_ARG_RE = re.compile(r"(^|/)bridge/?$")
+#: The tool a package installs, where the two names differ; every other package is the tool it names.
+PACKAGE_TOOLS = {"nodejs": "node", "npm": "node"}
+#: A part of an install line that fetches one tool's own installer (`curl … | sh`), by the URL it fetches.
+INSTALLERS = {"uv": re.compile(r"//astral\.sh/uv/install\.sh\b")}
+#: How the parts of an install line are joined, which a README line uses exactly so.
+AND = " && "
 
 NOT_BUILT_MARK = "the page is not built"  # ui_static.py `NOT_BUILT`'s heading
 BUILDING_MARK = "building the page"  # what `tldrack up` says while it builds (main.py `build_ui_if_missing`)
@@ -202,12 +215,84 @@ def plan(commands: Sequence[str]) -> list[Step]:
     return steps
 
 
-def install_line(steps: Sequence[Step], system: str) -> str:
-    """The README's package-manager line for `system` (`macos` or `linux`)."""
+def install_line(steps: Sequence[Step], system: str, tools: Sequence[str] | None = None) -> str:
+    """The README's package-manager line for `system` (`macos` or `linux`), or only the part of it that
+    installs `tools`: both rendered from its `install_table`."""
     found = [step.line for step in steps if step.kind == "package-manager" and step.system == system]
     if len(found) != 1:
         raise FirstRunError(f"README Quickstart has {len(found)} package-manager lines for {system}, not one")
-    return found[0]
+    return render_install(install_table(found[0]), tools)
+
+
+@dataclass(frozen=True)
+class Part:
+    """One `&&` part of an install line. `kind` is `prep` (readies its package manager, kept while a part
+    installing through that manager is), `packages` (installs `packages` through `manager`) or
+    `installer` (runs the installer of `tool`)."""
+
+    text: str
+    kind: str
+    manager: str | None = None
+    packages: tuple[str, ...] = ()
+    tool: str | None = None
+
+    def tools(self) -> list[str]:
+        """The tools this part installs, in the line's order."""
+        if self.kind == "installer":
+            return [str(self.tool)]
+        return list(dict.fromkeys(PACKAGE_TOOLS.get(package, package) for package in self.packages))
+
+
+def read_part(text: str) -> Part:
+    """What one `&&` part of a package-manager line installs. A part it does not know is an error naming it."""
+    words = _words(text)
+    command = words[1:] if words[:1] == ["sudo"] else words
+    if command[:1] and command[0] in PACKAGE_MANAGERS:
+        if "install" not in command:
+            return Part(text, "prep", manager=command[0])
+        packages = tuple(word for word in command[command.index("install") + 1 :] if not word.startswith("-"))
+        if not packages:
+            raise FirstRunError(f"README install part `{text}` installs no package")
+        return Part(text, "packages", manager=command[0], packages=packages)
+    tool = next((tool for tool, url in INSTALLERS.items() if url.search(text)), None)
+    if tool is not None:
+        return Part(text, "installer", tool=tool)
+    raise FirstRunError(
+        f"README install part `{text}` is one scripts/first_run.py does not know: "
+        "teach `read_part` (`INSTALLERS`) which tool it installs"
+    )
+
+
+def install_table(line: str) -> list[Part]:
+    """The README's package-manager line as its parts. Rendered whole it is the line, to the character."""
+    parts = [read_part(text) for text in line.split(AND)]
+    if render_install(parts) != line:
+        raise FirstRunError(f"README install line `{line}` does not read back as its `&&` parts")
+    return parts
+
+
+def render_install(parts: Sequence[Part], tools: Sequence[str] | None = None) -> str:
+    """The install line for `tools` (None: every tool, which is the README's line itself). A part that
+    installs packages keeps only the asked tools' packages; a `prep` part stays while a part of its
+    manager does. A tool the line does not install is refused."""
+    if tools is None:
+        return AND.join(part.text for part in parts)
+    known = list(dict.fromkeys(tool for part in parts for tool in part.tools()))
+    unknown = [tool for tool in tools if tool not in known]
+    if unknown or not tools:
+        raise FirstRunError(f"the install line installs {', '.join(known)}; not {', '.join(unknown) or 'an empty list of tools'}")
+    rendered: list[tuple[Part, str]] = []
+    for part in parts:
+        if part.kind == "installer" and part.tool in tools:
+            rendered.append((part, part.text))
+        elif part.kind == "packages":
+            dropped = {package for package in part.packages if PACKAGE_TOOLS.get(package, package) not in tools}
+            if len(dropped) < len(part.packages):
+                rendered.append((part, shlex.join(word for word in _words(part.text) if word not in dropped)))
+        elif part.kind == "prep":
+            rendered.append((part, part.text))
+    installing = {part.manager for part, _ in rendered if part.kind == "packages"}
+    return AND.join(text for part, text in rendered if part.kind != "prep" or part.manager in installing)
 
 
 def install_argv(step: Step, root: Path) -> list[str]:
@@ -385,7 +470,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=sorted(set(SYSTEMS.values())),
         help="print the README's package-manager line for this system, and run nothing",
     )
+    parser.add_argument(
+        "--tools",
+        type=lambda text: [tool.strip() for tool in text.split(",") if tool.strip()],
+        help="with --install-line: only the part of that line that installs these tools (comma-separated)",
+    )
     args = parser.parse_args(argv)
+    if args.tools is not None and not args.install_line:
+        parser.error("--tools reads a subset of --install-line's line: name the system too")
     # Line by line, so a log interleaves the report with the commands' own stderr in the order they ran.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
@@ -393,7 +485,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         readme_text = README.read_text()
         steps = plan(quickstart_commands(readme_text))
         if args.install_line:
-            print(install_line(steps, args.install_line))
+            print(install_line(steps, args.install_line, args.tools))
             return 0
     except FirstRunError as exc:
         print(f"first-run: {exc}", file=sys.stderr)

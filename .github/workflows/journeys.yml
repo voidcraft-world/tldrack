@@ -8,8 +8,10 @@
 # red in every mode (the step `Every journey ran`).
 # In report mode a failed journey uploads nothing: the judge's continue-on-error leaves `failure()` false, and
 # the upload (docs/TESTING.md § The layout rule 7) runs only under it. Step 5.7's one-line deletion turns it on.
-# The tools: tmux and ttyd by the Linux line install.yml runs (`scripts/first_run.py --install-line linux`,
-# never a copy of it), which brings uv too; node from setup-node, at the gate's version.
+# The tools: tmux, ttyd, zsh and uv by the part of the Linux line install.yml runs that installs them
+# (`scripts/first_run.py --install-line linux --tools …`, never a copy of it); node from setup-node, at the
+# gate's version. A subset, because the whole line's apt `nodejs npm` is ~400 packages this job never uses,
+# and a slow mirror ran it past the job's 10 minutes; install.yml stays the whole line's proof.
 # Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
 # `attach:${session}`)` to `assert.notEqual`): the job stays green, and the run summary reads
 # `1 of 5 journeys failed`, naming `+ NEW makes a session`. Each journey's own break is in its header.
@@ -41,10 +43,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
-      - name: tmux, ttyd and uv, by the README's Linux line
+      - name: tmux, ttyd, zsh and uv, by their part of the README's Linux line
+        # Node is setup-node's, above: the header says why the subset.
         run: |
-          line="$(python3 scripts/first_run.py --install-line linux)"
-          echo "README (linux): $line"
+          line="$(python3 scripts/first_run.py --install-line linux --tools tmux,ttyd,zsh,uv)"
+          echo "README (linux, tmux ttyd zsh uv): $line"
           eval "$line"
           # The uv installer puts uv in ~/.local/bin, which is where `uv tool install` puts tldrack too.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
