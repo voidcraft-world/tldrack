@@ -31,7 +31,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`, on macOS and Linux | gate | none |
 | Workflow audit | `.github/zizmor.yml` | `uvx zizmor@1.33.1 --config .github/zizmor.yml .github/` | `zizmor.yml` | gate | none: zero findings |
 | Known vulnerabilities | `osv-scanner.toml` | osv-scanner 2.7.1: `osv-scanner scan source --config osv-scanner.toml --lockfile <file>`, once per tracked lockfile | `osv.yml`, and on its own schedule every Monday | gate | none: zero advisories outside the dated ignore file |
-| Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate | GitHub's code-scanning alerts |
+| Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate: a result at level `error`, or with a security severity of 7.0 and up, fails, GitHub's own bar (`codeql.yml` owns why) | GitHub's code-scanning alerts |
 | Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
 | Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
@@ -40,8 +40,14 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | inside the unit suites | the `python` and `node` jobs; the edit hook | gate | none |
 | Property, long random | the same files, a random seed | `python3 scripts/weekly.py --only property` | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
 | Speed | `scripts/speed.py` | `python3 scripts/speed.py --machine <label> --check` | weekly, on a Linux host | weekly | `tests/speed-baseline.json`, per machine label |
-| Soak | `scripts/soak.py` | `python3 scripts/soak.py` (12 hours; `--minutes 5` for a short run) | weekly, on a Linux host | weekly | none: its counts must stay flat within one run |
+| Soak | `scripts/soak.py` | `python3 scripts/soak.py` (12 hours; `--minutes 5` for a short run) | weekly, on a Linux host | weekly | none: its counts must stay flat within one run; the weekly verdict keeps each judged series' slope per hour |
 | Upstream drift | `scripts/drift.py` | `python3 scripts/drift.py --cli claude` (and `--cli codex`); each spends one short turn | weekly, on the operator's Mac | weekly | the events and key types the bridge reads, written in `scripts/drift.py` |
+
+**The weekly run** is `scripts/weekly.py`: drift here, then speed, the long property run and the soak on a
+Linux host. Its verdict carries the soak's slope per hour for every judged series, pass or fail, so next
+week's numbers read against this week's noise. Drift's real turn never reaches the operator's ledger: the
+ledger leaves a file born less than 15 minutes ago for a later pass, and the turn's files are born, read and
+removed inside that. The budget and the refusal: owned by `scripts/drift.py` — see the note there.
 
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
