@@ -26,11 +26,13 @@ jobs:
     timeout-minutes: 10
     env:
       DEBIAN_FRONTEND: noninteractive
-      # Where the judge reads what the runs wrote. Outside the checkout: nothing here is a source file.
-      RESULTS: ${{ runner.temp }}/journeys
       # The log's reporter, then the judge's: a run appends its junit file's path.
       REPORTERS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination
     steps:
+      - name: Where the runs write and the judge reads
+        # Outside the checkout: nothing there is a source file. Set here, not in the job's `env`: the
+        # `runner` context does not exist at job level, and GitHub refuses the whole workflow file.
+        run: echo "RESULTS=$RUNNER_TEMP/journeys" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
