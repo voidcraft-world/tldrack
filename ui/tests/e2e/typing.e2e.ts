@@ -22,6 +22,8 @@ import {
     spawn_shell,
     start_rack,
     stop_rack,
+    occurrences,
+    terminal_holds,
     terminal_ready,
     type_in_terminal,
     watch,
@@ -58,22 +60,24 @@ describe('typing reaches the pane', () => {
     });
 
     test('the pane holds the nonce: the line typed and the line printed', async () => {
-        // `capture_pane` gives the pane's visible ROWS, cut at its width, and a long prompt wraps the
-        // typed command across two of them (a Linux runner's `user@host:/tmp/…$ ` does). Wrapping adds
-        // no character, so the rows are read joined: the typed `echo <nonce>` is there, and the nonce
-        // is there exactly twice, which only the line typed and the line printed together make.
-        let lines: string[] = [];
-        const joined = (): string => lines.map((line) => line.trimEnd()).join('');
-        const count = (): number => joined().split(NONCE).length - 1;
+        // Read through `unwrapped`: a long prompt wraps the typed line (`harness.ts` owns why).
+        let rows: string[] = [];
         await eventually(
             'the nonce twice in the pane',
             async () => {
-                lines = (await capture_pane(SESSION)).lines;
-                return joined().includes(`echo ${NONCE}`) && count() >= 2;
+                rows = (await capture_pane(SESSION)).lines;
+                return occurrences(rows, `echo ${NONCE}`) === 1 && occurrences(rows, NONCE) >= 2;
             },
-            { last: () => JSON.stringify(lines.filter((line) => line.trim()).slice(-6)) },
+            { last: () => JSON.stringify(rows.filter((row) => row.trim()).slice(-6)) },
         );
-        assert.equal(count(), 2, `the nonce other than twice: ${JSON.stringify(lines)}`);
+        // Twice and no more: the line typed holds it once, the line printed once.
+        assert.equal(occurrences(rows, NONCE), 2, `the nonce other than twice: ${JSON.stringify(rows)}`);
+    });
+
+    test('the terminal in the frame shows the same two lines', async () => {
+        assert.ok(frame, 'no terminal: the row step failed');
+        const rows = await terminal_holds(frame, NONCE, 2);
+        assert.equal(occurrences(rows, `echo ${NONCE}`), 1, `the typed line is not in the terminal: ${JSON.stringify(rows)}`);
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

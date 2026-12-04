@@ -20,6 +20,7 @@ import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
+    occurrences,
     eventually,
     open_rack,
     row_names,
@@ -28,9 +29,8 @@ import {
     start_rack,
     stop_rack,
     terminal_arg,
-    terminal_lines,
+    terminal_holds,
     terminal_ready,
-    terminal_shows,
     type_in_terminal,
     watch,
 } from './harness.ts';
@@ -74,9 +74,10 @@ describe('a session switch', () => {
         const other = session === FIRST ? SECOND : FIRST;
         const frame = await select_and_wait(session);
         assert.equal(arg_session(await terminal_arg(page)), session, "the frame's address names another session");
-        await terminal_shows(frame, `${session}'s marker`, (line) => line.trim() === MARKERS[session]);
-        const shown = await terminal_lines(frame);
-        assert.ok(!shown.some((line) => line.includes(MARKERS[other]!)), `${session}'s terminal shows ${other}'s marker`);
+        // The line typed and the line printed, read through `unwrapped`: a wrap must not hide a marker
+        // that is there, nor half of one that should not be (`harness.ts` owns why).
+        const rows = await terminal_holds(frame, MARKERS[session]!, 2);
+        assert.equal(occurrences(rows, MARKERS[other]!), 0, `${session}'s terminal shows ${other}'s marker: ${JSON.stringify(rows)}`);
     }
 
     before(async () => {
@@ -99,7 +100,7 @@ describe('a session switch', () => {
         for (const session of [SECOND, FIRST]) {
             const frame = await select_and_wait(session);
             await type_in_terminal(page, frame, `echo ${MARKERS[session]}`);
-            await terminal_shows(frame, `${session}'s marker`, (line) => line.trim() === MARKERS[session]);
+            await terminal_holds(frame, MARKERS[session]!, 2);
         }
     });
 

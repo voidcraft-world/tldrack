@@ -349,17 +349,39 @@ export function arg_session(arg: string | null): string | null {
     return arg === null ? null : arg.replace(/^attach:/, '');
 }
 
-/** Every line the terminal in `frame` holds, scrollback included, right-trimmed; [] before ttyd's
- *  page has made its terminal. */
-export async function terminal_lines(frame: Frame): Promise<string[]> {
+/** Every ROW of the terminal in `frame`, scrollback included, right-trimmed; [] before ttyd's page
+ *  has made its terminal. A row is cut at the terminal's width, as `capture_pane`'s rows are. */
+export async function terminal_rows(frame: Frame): Promise<string[]> {
     return frame.evaluate(() => {
         const term = (window as unknown as { term?: { buffer: { active: { length: number; getLine(i: number): { translateToString(trim: boolean): string } | undefined } } } }).term;
         if (!term) return [];
         const buffer = term.buffer.active;
-        const lines: string[] = [];
-        for (let index = 0; index < buffer.length; index += 1) lines.push(buffer.getLine(index)?.translateToString(true) ?? '');
-        return lines;
+        const rows: string[] = [];
+        for (let index = 0; index < buffer.length; index += 1) rows.push(buffer.getLine(index)?.translateToString(true) ?? '');
+        return rows;
     }).catch(() => []);
+}
+
+/**
+ * `rows` as one string that no wrap can split: joined, with every space taken out. Compare what was
+ * typed or printed against this, never row by row.
+ *
+ * WHY. A long prompt (a Linux runner's `user@host:/tmp/…$ `) or a narrow pane wraps a command over
+ * two rows, and both readings a journey has come back as ROWS: `capture_pane` is the pane's visible
+ * rows (no `-J`), and the browser's terminal never learns a row was wrapped, because tmux redraws
+ * through cursor moves (`isWrapped` stayed false on every row, measured with a 1000 px window). tmux
+ * also trims a row's trailing spaces, so a wrap right after `echo ` comes back as `echo` + `nonce`:
+ * joining keeps the text, dropping spaces keeps it comparable. Read row by row, a check that a line
+ * is shown misses one that is, and a check that it is NOT shown misses half of one that is.
+ */
+export function unwrapped(rows: readonly string[]): string {
+    return rows.join('').replace(/\s+/g, '');
+}
+
+/** How often `text` occurs in `rows`, read through `unwrapped`. */
+export function occurrences(rows: readonly string[], text: string): number {
+    const needle = unwrapped([text]);
+    return needle ? unwrapped(rows).split(needle).length - 1 : 0;
 }
 
 /**
@@ -384,7 +406,8 @@ export async function terminal_ready(page: Page, session: string): Promise<Frame
                 seen = `the frame has not navigated to ?arg=${arg} (it is at ${frame?.url()})`;
                 return null;
             }
-            const shown = new Set((await terminal_lines(frame)).map((line) => line.trim()).filter(Boolean));
+            // Rows against rows: `capture_pane` cuts the pane's rows at the same width.
+            const shown = new Set((await terminal_rows(frame)).map((row) => row.trim()).filter(Boolean));
             const pane = (await capture_pane(session)).lines.map((line) => line.trim()).filter(Boolean);
             seen = `the terminal shows ${JSON.stringify([...shown].slice(-4))}; the pane holds ${JSON.stringify(pane.slice(-4))}`;
             return pane.some((line) => shown.has(line)) ? frame : null;
@@ -393,16 +416,31 @@ export async function terminal_ready(page: Page, session: string): Promise<Frame
     );
 }
 
-/** Wait until the terminal in `frame` shows a line `match` accepts, and return that line. */
-export async function terminal_shows(frame: Frame, what: string, match: (line: string) => boolean): Promise<string> {
+/** Wait until the terminal in `frame` shows a ROW `match` accepts, and return that row. For a row
+ *  that cannot wrap (a prompt); text that was typed or printed is `terminal_holds`'s. */
+export async function terminal_shows(frame: Frame, what: string, match: (row: string) => boolean): Promise<string> {
     let seen: string[] = [];
     return eventually(
         `the terminal shows ${what}`,
         async () => {
-            seen = (await terminal_lines(frame)).filter((line) => line.trim());
+            seen = (await terminal_rows(frame)).filter((row) => row.trim());
             return seen.find(match) ?? null;
         },
         { last: () => JSON.stringify(seen.slice(-6)) },
+    );
+}
+
+/** Wait until the terminal in `frame` holds `text` at least `times` times, read through `unwrapped`
+ *  so a wrap cannot hide it, and return its rows. */
+export async function terminal_holds(frame: Frame, text: string, times = 1): Promise<string[]> {
+    let seen: string[] = [];
+    return eventually(
+        `the terminal holds ${JSON.stringify(text)}${times > 1 ? ` ${times} times` : ''}`,
+        async () => {
+            seen = await terminal_rows(frame);
+            return occurrences(seen, text) >= times ? seen : null;
+        },
+        { last: () => JSON.stringify(seen.filter((row) => row.trim()).slice(-6)) },
     );
 }
 
