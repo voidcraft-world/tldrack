@@ -141,3 +141,74 @@ def test_the_run_has_its_own_uv_tool_dirs_first_on_the_path(tmp_path):
 
 def test_the_tree_version_is_the_bridges():
     assert first_run.tree_version().count(".") >= 2
+
+
+# -- the install line's subset (`--tools`) ------------------------------------------------------------
+
+
+def readme_line(system):
+    """The README's package-manager line for `system`, verbatim from the plan, never through the table."""
+    steps = first_run.plan(first_run.quickstart_commands(README_TEXT))
+    return next(step.line for step in steps if step.kind == "package-manager" and step.system == system)
+
+
+@pytest.mark.parametrize("system", ["linux", "macos"])
+def test_the_full_line_is_the_readmes_to_the_character(system, capsys):
+    assert first_run.main(["--install-line", system]) == 0
+    assert capsys.readouterr().out == readme_line(system) + "\n"
+
+
+def packages(line):
+    """The apt packages an install line installs."""
+    for part in line.split(" && "):
+        words = part.split()
+        if "install" in words and "apt-get" in words:
+            return [word for word in words[words.index("install") + 1 :] if not word.startswith("-")]
+    return []
+
+
+def test_the_journeys_subset_holds_exactly_its_tools_packages_from_todays_readme(capsys):
+    assert first_run.main(["--install-line", "linux", "--tools", "tmux,ttyd,zsh,uv"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert packages(line) == ["tmux", "ttyd", "zsh"]
+    assert "nodejs" not in line.split() and "npm" not in line.split()
+    assert line.startswith("sudo apt-get update && ")
+    assert line.endswith("&& curl -LsSf https://astral.sh/uv/install.sh | sh")
+
+
+def test_a_tool_maps_to_every_package_it_needs_and_order_is_the_readmes():
+    parts = first_run.install_table(readme_line("linux"))
+    assert packages(first_run.render_install(parts, ["node"])) == ["nodejs", "npm"]
+    assert packages(first_run.render_install(parts, ["zsh", "tmux"])) == ["tmux", "zsh"]
+
+
+def test_a_subset_with_no_package_drops_the_package_managers_update():
+    parts = first_run.install_table(readme_line("linux"))
+    assert first_run.render_install(parts, ["uv"]) == "curl -LsSf https://astral.sh/uv/install.sh | sh"
+
+
+def test_the_macos_subset_comes_from_the_same_table():
+    parts = first_run.install_table(readme_line("macos"))
+    assert first_run.render_install(parts, ["tmux", "uv"]) == "brew install tmux uv"
+
+
+@pytest.mark.parametrize("tools", [["tmux", "bogus"], ["zsh-but-not"], []])
+def test_a_tool_the_line_does_not_install_is_refused(tools):
+    parts = first_run.install_table(readme_line("linux"))
+    with pytest.raises(first_run.FirstRunError, match="the install line installs tmux, ttyd, node, zsh, uv"):
+        first_run.render_install(parts, tools)
+
+
+def test_a_tool_of_another_systems_line_is_refused_on_the_cli(capsys):
+    assert first_run.main(["--install-line", "macos", "--tools", "zsh"]) == 1
+    assert "not zsh" in capsys.readouterr().err
+
+
+def test_tools_without_a_system_is_a_usage_error():
+    with pytest.raises(SystemExit):
+        first_run.main(["--tools", "uv"])
+
+
+def test_an_install_part_the_table_does_not_know_is_an_error_that_names_it():
+    with pytest.raises(first_run.FirstRunError, match="`curl -LsSf https://example.invalid/uv.sh | sh`"):
+        first_run.install_table("sudo apt-get install -y tmux && curl -LsSf https://example.invalid/uv.sh | sh")
