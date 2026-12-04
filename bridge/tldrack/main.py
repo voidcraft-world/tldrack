@@ -420,7 +420,8 @@ def fresh_for_event(event: str, payload: dict) -> object:
     empty conversation, False for one that continues a conversation or for
     SessionEnd (the agent is gone), else KEEP. Pure."""
     if event == "SessionStart":
-        return payload.get("source") not in NOT_FRESH_SOURCES
+        source = payload.get("source")
+        return not (isinstance(source, str) and source in NOT_FRESH_SOURCES)
     if event == "SessionEnd":
         return False
     return KEEP

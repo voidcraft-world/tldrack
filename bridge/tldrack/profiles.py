@@ -56,6 +56,7 @@ from tldrack import antigravity_hooks, headless
 from tldrack.atomic_store import atomic_write
 from tldrack.session_lineage import prepare_lineage, lineage_args
 from tldrack.codex_usage import CodexUsageReader
+from tldrack.transcript import real_path_of
 
 PROFILE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 PROFILE_KINDS = ("claude", "codex", antigravity_hooks.KIND, "shell")
@@ -1164,9 +1165,9 @@ class ProfileRegistry:
 
         Only realpaths the string; never opens it.
         """
-        if not isinstance(path, str) or not path:
+        real = real_path_of(path)
+        if real is None:
             return None
-        real = os.path.realpath(os.path.expanduser(path))
         best_len = -1
         best: list[str] = []
         for profile in self._profiles:

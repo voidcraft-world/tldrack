@@ -209,6 +209,8 @@ FOLDS = {
 
 
 @given(entries=st.lists(CLAUDE_ENTRIES, max_size=6), cut=st.integers(min_value=0, max_value=6))
+# Drawn by the weekly long run: a tool_use `name` that is a list was tested for membership in a frozenset (TypeError).
+@example(entries=[{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": []}]}}], cut=0)
 def test_a_fold_in_two_halves_is_the_fold_whole(entries, cut):
     for name, (fold, start) in FOLDS.items():
         whole = fold(start, entries)

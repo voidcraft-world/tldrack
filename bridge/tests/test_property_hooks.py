@@ -75,6 +75,8 @@ PAYLOAD = keyed(
 
 
 @given(event=often(st.sampled_from(EVENTS), st.text(max_size=12)), payload=PAYLOAD)
+# Drawn by the weekly long run: a `source` that is a list was tested for membership in a frozenset (TypeError).
+@example(event="SessionStart", payload={"source": []})
 def test_the_hook_helpers_take_any_payload(event, payload):
     assert main.fresh_for_event(event, payload) in (True, False, main.KEEP)
     assert main.is_subagent_hook(payload) in (True, False)
@@ -193,6 +195,10 @@ ROUTE_EXAMPLES = max(1, settings.default.max_examples // 4)
 @example(hooks=[({"event": "Stop"}, HOSTILE_LINES[1], None), ({"event": "Stop"}, HOSTILE_LINES[2], None)])
 # A prompt of every JSON type, on a minted name (its first prompt is read for a label) and on the default session.
 @example(hooks=[*prompts_of_every_type("vc-1"), *prompts_of_every_type(None)])
+# Drawn by the weekly long run: a `transcript_path` holding a NUL raised ValueError in `realpath`, a 5xx.
+@example(hooks=[({"event": "Stop"}, json.dumps({"transcript_path": "/nowhere/\x00.jsonl", "cwd": "/"}).encode(), None)])
+# Drawn by the weekly long run once that was fixed: the same list `source` raised in tasks.fold_task_event.
+@example(hooks=[({"event": "SessionStart"}, json.dumps({"hook_event_name": "SessionStart", "source": []}).encode(), None)])
 def test_any_hook_is_answered_and_the_bridge_keeps_serving(bridge, hooks):
     port, log = bridge
     for query, body, pane in hooks:
