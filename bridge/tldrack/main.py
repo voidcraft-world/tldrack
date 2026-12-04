@@ -43,6 +43,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, MutableMapping
+from typing import TypeVar
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -497,6 +498,18 @@ def subagent_work_state(stored: str | None) -> str | None:
 # forward. Same rationale as KEEP_ACTIVITY — the legacy POST /status path knows
 # nothing about model/usage and must not wipe what a hook read from the transcript.
 KEEP = object()
+
+_V = TypeVar("_V")
+
+
+def carry_on_rename(table: MutableMapping[str, _V], old: str, new: str) -> None:
+    """`/rename-session`'s move of one name-keyed entry that no store owns: `old`'s goes to `new`,
+    and with none, an earlier holder's left under `new` goes. Left under `old`, an entry outlives its
+    row, because no kill or eviction ever names that key again (tests/test_churn_leaks.py)."""
+    if old in table:
+        table[new] = table.pop(old)
+    else:
+        table.pop(new, None)
 
 
 def _session_row(session: str, entry: dict, now: float) -> dict:
@@ -2844,8 +2857,8 @@ def build_status_handler(
             if loops is not None:
                 loops.rename(old, new)
             stuck.rename(old, new)
-            if old in verdict_landed:
-                verdict_landed[new] = verdict_landed.pop(old)
+            carry_on_rename(verdict_landed, old, new)
+            carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
                 auto_names.manual(old, new)
             icon_store.rename(old, new)
@@ -4544,6 +4557,8 @@ def build_status_handler(
     StatusHandler.plans = plans
     StatusHandler.inbox = decision_inbox
     StatusHandler.decision_secret = secret
+    # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
+    StatusHandler.judged_from = judged_from
     return StatusHandler
 
 
