@@ -6,8 +6,10 @@
 # The install line: README.md § Quickstart owns both, and `python3 scripts/first_run.py --install-line
 # <macos|linux>` prints the one to run, so the line a reader copies is the line this job ran. Anything else
 # that installs the rack's tools on a Linux host runs that same command, never a copy of the line.
+# On Linux the line runs through the apt guard, which fetches its packages with bounded retries first and
+# then runs the line unchanged (`scripts/ci_apt.py` owns why); on macOS the guard only runs it.
 # Planted break: on the linux leg only, drop ttyd from the line the install step runs (`line="${line/ ttyd / }"`
-# before its `eval`): that leg goes red at `tldrack doctor` (`✗ ttyd not found`), and ci-ok with it.
+# before `scripts/ci_apt.py run`): that leg goes red at `tldrack doctor` (`✗ ttyd not found`), and ci-ok with it.
 name: install
 
 on:
@@ -46,10 +48,13 @@ jobs:
         with:
           persist-credentials: false
       - name: The README's install line
+        # An apt step's own limit, well under the job's: owned by docs/TESTING.md — see the note there
+        # (§ The layout). brew's leg takes about a minute under the same limit.
+        timeout-minutes: 5
         run: |
           line="$(python3 scripts/first_run.py --install-line "$SYSTEM")"
           echo "README ($SYSTEM): $line"
-          eval "$line"
+          python3 scripts/ci_apt.py run "$line"
           # The uv installer puts uv in ~/.local/bin; brew's tools are already in TOOLS_BIN.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$TOOLS_BIN" >> "$GITHUB_PATH"
