@@ -22,8 +22,8 @@ function has(haystack: string, needle: string, what: string): void {
 }
 
 describe('the one config', () => {
-    test('forbids form controls, style, dialog, popover and invoker attributes, and names', () => {
-        const config = MARKDOWN_PURIFY_CONFIG as { FORBID_TAGS: string[]; FORBID_ATTR: string[]; SANITIZE_NAMED_PROPS: boolean };
+    test('forbids form controls, style, dialog, popover and invoker attributes, and names; parses as body content', () => {
+        const config = MARKDOWN_PURIFY_CONFIG as { FORBID_TAGS: string[]; FORBID_ATTR: string[]; SANITIZE_NAMED_PROPS: boolean; FORCE_BODY: boolean };
         for (const tag of ['form', 'input', 'button', 'select', 'textarea', 'style', 'dialog']) {
             assert.ok(config.FORBID_TAGS.includes(tag), tag);
         }
@@ -31,6 +31,7 @@ describe('the one config', () => {
             assert.ok(config.FORBID_ATTR.includes(attr), attr);
         }
         assert.equal(config.SANITIZE_NAMED_PROPS, true);
+        assert.equal(config.FORCE_BODY, true, 'without it a second pass can change the output (the note on FORCE_BODY)');
         assert.ok(Object.isFrozen(MARKDOWN_PURIFY_CONFIG), 'a caller must not be able to loosen it');
     });
 
@@ -242,6 +243,15 @@ describe('the agent sanitizer (headless Chromium)', () => {
 });
 
 describe('DOMPurify with the config (headless Chromium)', () => {
+    test('a template first in the markup survives a second pass (FORCE_BODY)', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        // The shrunk example `tests/e2e/sanitizer.e2e.ts` found: the forbidden <select> unwraps, leaving a
+        // <template> first, which a whole-document parse put in <head> and lost on the next pass.
+        const clean = await sanitize('<select><template><a></a></template></select>');
+        assert.equal(clean, '<template><a></a></template>');
+        assert.equal(await sanitize(clean), clean);
+    });
+
     test('a fake sign-in form loses every control and its action', async (t) => {
         if (unavailable) return t.skip(unavailable);
         const clean = await sanitize(
