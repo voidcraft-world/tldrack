@@ -43,6 +43,8 @@ from pathlib import Path
 from typing import Protocol
 from collections.abc import Callable
 
+from tldrack import doctor
+
 #: How long a supervisor gets to put a listener on the status port before we start one here.
 SUPERVISOR_GRACE_SECONDS = 10.0
 DEFAULT_TIMEOUT_SECONDS = 90.0
@@ -254,12 +256,9 @@ class MachineIO:
     def spawn(self) -> str | None:
         home = str(Path.home())
         env = clean_env(dict(os.environ), home)
-        for tool, fix in (
-            ("tmux", "brew install tmux, or your package manager's tmux"),
-            ("ttyd", "brew install ttyd, or https://github.com/tsl0922/ttyd"),
-        ):
-            if shutil.which(tool, path=env["PATH"]) is None:
-                return f"{tool} not found — install it: {fix}"
+        missing = doctor.missing_required(which=lambda name: shutil.which(name, path=env["PATH"]))
+        if missing:
+            return "a tool it needs is missing:\n" + "\n".join(check.line() for check in missing)
         socket = bridge_socket(self.status_port)
         try:
             # A session already there is a bridge that has not bound its port yet (or one that

@@ -87,6 +87,15 @@ def test_find_tools_asks_the_bridges_own_shell_resolver(monkeypatch):
     assert asked == ["shell"] and tools["zsh"] == "/x/zsh" and tools["ttyd"] == "/w/ttyd"
 
 
+def test_missing_required_is_doctors_failing_tool_lines_alone(monkeypatch):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda kind, home, which: which("zsh"))
+    found = {"tmux": "/x/tmux", "node": None}
+    failed = doctor.missing_required(which=found.get, system="linux")
+    assert [check.name for check in failed] == ["ttyd", "zsh"], "a missing optional tool is not a refusal"
+    assert failed == [check for check in doctor.tool_checks(doctor.find_tools(found.get), "linux") if check.level == FAIL]
+    assert [check.name for check in doctor.missing_required(("ttyd",), found.get)] == ["ttyd"]
+
+
 def test_install_hints_fit_the_system():
     linux = {check.name: check.fix for check in doctor.tool_checks({}, "linux")}
     mac = {check.name: check.fix for check in doctor.tool_checks({}, "darwin")}

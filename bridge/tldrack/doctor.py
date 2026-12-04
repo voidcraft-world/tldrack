@@ -379,8 +379,19 @@ def wire(sections: list[tuple[str, list[Check]]]) -> dict[str, Any]:
     }
 
 
-def find_tools(which: Callable[[str], str | None] = shutil.which) -> dict[str, str | None]:
+def missing_required(
+    names: tuple[str, ...] = tuple(REQUIRED_TOOLS), which: Callable[[str], str | None] | None = None, system: str = sys.platform
+) -> list[Check]:
+    """The failing checks of the required tools in `names`, exactly as `doctor` prints them: what
+    `tldrack up` and the server's own start refuse with, so no second copy of a hint exists."""
+    tools = find_tools(which)
+    return [check for check in tool_checks(tools, system) if check.level == FAIL and check.name in names]
+
+
+def find_tools(which: Callable[[str], str | None] | None = None) -> dict[str, str | None]:
     """Where each tool is, or None. zsh is the shell the bridge starts panes with, asked of the
-    function that resolves it for the bridge (`profiles.resolve_cli`), never a copy of its rule."""
+    function that resolves it for the bridge (`profiles.resolve_cli`), never a copy of its rule.
+    `which` defaults to `shutil.which` as it is at call time."""
+    which = which or shutil.which
     found = {name: which(name) for name in (*REQUIRED_TOOLS, *OPTIONAL_TOOLS, *AGENT_CLIS, "npm") if name != "zsh"}
     return {**found, "zsh": resolve_cli("shell", Path.home(), which)}
