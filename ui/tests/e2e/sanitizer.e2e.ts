@@ -17,10 +17,14 @@
  * - no `javascript:` and no `data:text/html` address in `href`, `src` or `xlink:href` (`MEDIA_TAGS` owns the
  *   one place a `data:` address stays, and why it cannot run);
  * - sanitizing the result again changes nothing. A string that changes on the second pass is how a mutation
- *   attack starts: the browser re-parses what the sanitizer serialized into something it never checked. It is
- *   compared as the TREE the browser builds (`tree_text`), because two strings can differ in ways no parse
- *   sees (attribute order; a heading nested in a heading, which the parser un-nests either way). The first
- *   two are checked on that same re-parse, after one pass and after two.
+ *   attack starts: the browser re-parses what the sanitizer serialized into something it never checked.
+ *
+ * Every property reads the TREE the browser builds from the sanitized string (`innerHTML`, as `v-html` does),
+ * never the string. That is what makes the third one sound as a tree comparison (`tree_text`): the first two
+ * already hold on the very tree the page will show, after one pass and after two, so what is left to ask of a
+ * second pass is only whether it had to take anything out of that tree. Two strings can differ where no parse
+ * does (attribute order; a heading nested in a heading, which the parser un-nests on any parse), and a string
+ * comparison would fail on those without a tree that differs.
  *
  * Inputs: arbitrary strings; strings built from an alphabet of tags, attributes, URL schemes and the characters
  * that confuse a parser; and `KNOWN_VECTORS`, a corpus written fresh for this file. `gate_params()` owns the seed.

@@ -26,7 +26,9 @@ import type { Tokens } from 'marked';
  *   DOMPurify parses a whole document, and an element that may open one (`<template>`, first in the
  *   markup) lands in `<head>` and is lost, so sanitizing the output again changed it
  *   (`<select><template><a></a></template></select>`, found by `tests/e2e/sanitizer.e2e.ts`). Output a
- *   second pass changes is where a mutation attack starts.
+ *   second pass changes is where a mutation attack starts. For markdown it changes nothing that renders:
+ *   leading whitespace is kept, and raw HTML that opens a document (`<title>`, `<template>`) is sanitized
+ *   in the body instead of dropped, where neither displays.
  */
 export const MARKDOWN_PURIFY_CONFIG: PurifyConfig = Object.freeze({
     FORBID_TAGS: ['form', 'input', 'button', 'select', 'textarea', 'style', 'dialog'],
