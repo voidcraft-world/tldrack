@@ -89,12 +89,15 @@ const usage_window = nearly(['used_percentage', 'resets_at']);
 const usage_limits = nearly(['five_hour', 'seven_day', 'age_seconds'], { five_hour: usage_window, seven_day: usage_window });
 const standing = nearly(['state', 'error', 'message', 'since'], { state: fc.constantFrom('out', 'ok') });
 
+// Legacy (step 6.8): a bridge one release behind names the worker block this; `parse_session_row` folds it in.
+const LEGACY_WORKER_KEY = 'crew';
+
 const ROW_KEYS = [
     'session', 'state', 'lineage', 'auto_name', 'created_at', 'age_seconds', 'message', 'title', 'attached', 'cwd',
     'repo', 'work_tree', 'live', 'activity', 'model', 'usage', 'context_left', 'icon', 'profile', 'tasks',
     'background_jobs', 'open_work', 'open_work_p', 'work_done', 'answer_to_read', 'answer_read', 'starred',
     'children_running', 'open_work_seen', 'open_work_repeat', 'open_work_graded', 'open_work_labelled', 'stuck',
-    'stop_failure', 'fresh', 'exited', 'exit_code', 'next_step', 'lead', 'worker', 'crew',
+    'stop_failure', 'fresh', 'exited', 'exit_code', 'next_step', 'lead', 'worker', LEGACY_WORKER_KEY,
 ] as const;
 
 const session_row = nearly(ROW_KEYS, {
@@ -109,7 +112,7 @@ const session_row = nearly(ROW_KEYS, {
     next_step: nearly(keys_of(next_step_schema)),
     lead: nearly(keys_of(session_lead_schema), { run: fc.string({ minLength: 1, maxLength: 4 }), open_decisions: fc.nat(3) }),
     worker: nearly(keys_of(session_worker_schema), { run: fc.string({ minLength: 1, maxLength: 4 }), step: fc.string({ minLength: 1, maxLength: 4 }) }),
-    crew: nearly(keys_of(session_worker_schema), { run: fc.string({ minLength: 1, maxLength: 4 }), step: fc.string({ minLength: 1, maxLength: 4 }) }),
+    [LEGACY_WORKER_KEY]: nearly(keys_of(session_worker_schema), { run: fc.string({ minLength: 1, maxLength: 4 }), step: fc.string({ minLength: 1, maxLength: 4 }) }),
     exited: fc.constantFrom(true, 'true', 1),
     open_work_p: fc.double({ min: -1, max: 2 }),
 });
@@ -218,7 +221,7 @@ function check_session_row(row: SessionStatus): void {
     if (r.stuck !== undefined && r.stuck !== null) check_stuck(r.stuck);
     if (r.children_running !== undefined) field(is_int(r.children_running) && (r.children_running as number) > 0, 'children_running', r.children_running);
     for (const [key, schema] of SCHEMA_FIELDS) if (r[key] !== undefined) field(schema.safeParse(r[key]).success, key, r[key]);
-    assert.ok(!('crew' in r), 'crew: the legacy name must be folded into worker');
+    assert.ok(!(LEGACY_WORKER_KEY in r), `${LEGACY_WORKER_KEY}: the legacy name must be folded into worker`);
     if (r.exited !== undefined) field(r.exited === true, 'exited', r.exited);
     if (r.exit_code !== undefined) {
         field(r.exited === true, 'exit_code without exited', r.exit_code);
