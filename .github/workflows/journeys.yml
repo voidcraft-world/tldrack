@@ -6,6 +6,8 @@
 # summary counts the journeys that failed. Joining the gate is deleting that one line (step 5.7). A journey
 # that did not run is not a finding: no report, a hang, or fewer journeys reported than the tree holds is
 # red in every mode (the step `Every journey ran`).
+# In report mode a failed journey uploads nothing: the judge's continue-on-error leaves `failure()` false, and
+# the upload (docs/TESTING.md § The layout rule 7) runs only under it. Step 5.7's one-line deletion turns it on.
 # The tools: tmux and ttyd by the Linux line install.yml runs (`scripts/first_run.py --install-line linux`,
 # never a copy of it), which brings uv too; node from setup-node, at the gate's version.
 # Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
@@ -179,7 +181,8 @@ jobs:
         if: always() && (steps.judge.outcome == 'failure' || steps.ran.outcome == 'failure')
         # Into the job log, and each bridge log's tail into the run summary. A failed journey keeps its
         # screenshots and trace under ui/output/e2e/ and its rack's root under /tmp (the harness owns
-        # both); no workflow hands files between runners (docs/TESTING.md § The layout).
+        # both). This runs on the judge's outcome, so it also covers report mode, where the upload below
+        # does not fire; a rack root under /tmp is outside what rule 7 lets a job upload.
         run: |
           shopt -s nullglob
           echo "::group::ui/output/e2e"
@@ -196,3 +199,13 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: The screenshots and traces
+        # A failed journey's own evidence (the harness writes it under ui/output/e2e/), in the one shape the
+        # layout allows. Fires today when a journey did not run, and for a failed one once 5.7 lands.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: journeys-evidence
+          path: ui/output/e2e/
+          retention-days: 7
+          if-no-files-found: ignore
