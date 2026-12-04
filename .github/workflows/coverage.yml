@@ -1,8 +1,13 @@
-# Coverage: missed lines per project, and every route no test runs.
+# Coverage: missed lines per source file of every project, and every route whose handler no test runs.
 # One kind of test, called by ci.yml's `coverage` stanza: the layout, and this file's mode, are owned by
-# docs/TESTING.md — see the note there.
-# Not built yet: step 1.3 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# docs/TESTING.md — see the note there. What is measured and how: owned by scripts/covered.py — see the
+# note there.
+# Report mode: each step that judges carries `continue-on-error: true`, so the job stays green and the run
+# summary names every file that rose. Joining the gate is deleting that one line (step 5.7).
+# The matrix is the gate's own (`scripts/projects.py --github-output`). The bridge's leg also lists the routes
+# whose handler no test runs: one run of its suite gives both, in one job.
+# Planted break: skip the test of `GET /costs` (bridge/tests/test_session_routes.py): `/costs` joins the
+# run summary's "Routes whose handler no test runs", and `bridge/tldrack/main.py` is marked risen.
 name: coverage
 
 on:
@@ -13,10 +18,74 @@ permissions:
   contents: read
 
 jobs:
-  coverage:
+  projects:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      python: ${{ steps.list.outputs.python }}
+      node: ${{ steps.list.outputs.node }}
     steps:
-      - name: Not built yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: python3 scripts/projects.py --github-output
+
+  python:
+    needs: projects
+    if: needs.projects.outputs.python != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.projects.outputs.python) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: python (${{ matrix.project }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - name: zsh
+        # A launched pane runs /bin/zsh, and the bridge's tests run that command for real (tests/test_profiles.py).
+        if: matrix.project == 'bridge'
+        run: sudo apt-get install -y --no-install-recommends zsh
+      - name: Missed lines against the baseline
+        continue-on-error: true
+        shell: bash
+        # Through env, never inlined: the matrix holds directory names from the PR's tree.
+        env:
+          PROJECT: ${{ matrix.project }}
         run: |
-          echo "not built yet: step 1.3"
+          routes=()
+          if [ "$PROJECT" = bridge ]; then routes=(--routes); fi
+          python3 scripts/covered.py --run "$PROJECT" "${routes[@]}" --check | tee -a "$GITHUB_STEP_SUMMARY"
+
+  node:
+    needs: projects
+    if: needs.projects.outputs.node != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.projects.outputs.node) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: node (${{ matrix.project }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26
+      - name: Install
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: cd "$PROJECT" && if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Missed lines against the baseline
+        continue-on-error: true
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: python3 scripts/covered.py --run "$PROJECT" --check | tee -a "$GITHUB_STEP_SUMMARY"
+
