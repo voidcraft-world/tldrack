@@ -347,14 +347,19 @@ def test_every_apt_step_goes_through_the_guard_under_its_own_limit():
 
 
 def test_the_apt_rule_reads_the_steps_that_install_today():
-    """A rule that matches nothing proves nothing: the three steps that install from apt are read as apt steps."""
+    """A rule that matches nothing proves nothing: the steps that install from apt are read as apt steps."""
     read = [
         (path.name, step.job)
         for path in all_workflows()
         for step in steps(path.read_text())
         if any(APT_STEP_RE.search(line) for line in run_lines(step))
     ]
-    assert sorted(read) == [("ci.yml", "python"), ("install.yml", "install"), ("journeys.yml", "journeys")], read
+    assert sorted(read) == [
+        ("ci.yml", "python"),
+        ("coverage.yml", "python"),
+        ("install.yml", "install"),
+        ("journeys.yml", "journeys"),
+    ], read
 
 
 def test_no_workflow_or_job_env_reads_the_runner_context():
