@@ -57,6 +57,7 @@ from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev_rack  # noqa: E402
+from drift import wait_for_ports  # noqa: E402
 from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,6 +187,7 @@ def default_tldrack() -> list[str]:
 def sealed_rack(options: RackOptions, *, say: Callable[[str], None] = print) -> Iterator[dev_rack.Rack]:
     """A sealed rack, started here and stopped on the way out. Its root goes with a clean stop, and
     stays (named) after a failure, so the failure can be read."""
+    wait_for_free_ports(options, say=say)
     root = dev_rack._short_root("speed-")
     rack: dev_rack.Rack | None = None
     clean = False
@@ -204,6 +206,18 @@ def sealed_rack(options: RackOptions, *, say: Callable[[str], None] = print) -> 
             say(f"speed: the rack's root is kept at {root}")
         if left and clean:
             raise SpeedError("the sealed rack did not stop: " + "; ".join(left))
+
+
+def wait_for_free_ports(options: RackOptions, *, say: Callable[[str], None] = print) -> None:
+    """Wait out another agent's short run on the shared dev ports, then go on; a port still held after
+    the looks refuses the measure. Looks only: never stops anything. The wait's pace and why: owned by
+    `scripts/drift.py` `wait_for_ports` — see the note there."""
+    taken = wait_for_ports(
+        lambda: dev_rack.ports_held(options.port, options.status_port),
+        say=lambda line: say(line.replace("drift:", "speed:", 1)),
+    )
+    if taken:
+        raise SpeedError("a dev port is still held, and is not this run's to stop: " + "; ".join(taken))
 
 
 def require_own(rack: dev_rack.Rack) -> None:
@@ -272,9 +286,13 @@ def measure_snapshot(
             code = post_hook(rack, name, "PreToolUse", tool_hook(rack.root, n))
             if code != 200:
                 raise SpeedError(f"POST /hook for {name} answered {code}")
-        missing = sorted(set(names) - set(dev_rack.snapshot_sessions(rack)))
+        rows = {row.get("session"): row for row in dev_rack.snapshot(rack).get("sessions") or [] if isinstance(row, dict)}
+        missing = [name for name in names if name not in rows]
         if missing:
             raise SpeedError(f"/snapshot does not list {len(missing)} of the {sessions} sessions, {missing[0]} first")
+        unreported = [name for name in names if rows[name].get("state") != "busy"]
+        if unreported:
+            raise SpeedError(f"{len(unreported)} rows do not carry their hook's state, {unreported[0]} first")
         for _ in range(WARMUP_CALLS):
             get_status(rack.status_port, "/snapshot")
         samples = []
@@ -440,6 +458,7 @@ def measure_events(
 def time_cold_start(options: RackOptions, *, say: Callable[[str], None] = print) -> float:
     """One cold start in ms: from the moment `dev_rack.start` runs `tldrack up` to the first 200 from
     `/snapshot`. `start` says the command line just before it runs it; that line is the clock's start."""
+    wait_for_free_ports(options, say=say)
     root = dev_rack._short_root("speed-")
     began: list[float] = []
     outcome: dict[str, object] = {}

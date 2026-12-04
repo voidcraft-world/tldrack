@@ -156,3 +156,13 @@ def test_only_the_runs_own_machine_is_compared_banked_or_written():
         "macos-arm64-10c", {"macos-arm64-10c/snapshot_p50_ms": 50.0}, baseline, tighten_drops=False, record=True
     )
     assert written == {"linux-x86_64-8c/snapshot_p50_ms": 3.0, "macos-arm64-10c/snapshot_p50_ms": 50.0}
+
+
+def test_a_dev_port_still_held_after_the_wait_refuses_the_measure_and_stops_nothing(monkeypatch):
+    looked = []
+    monkeypatch.setattr(speed.dev_rack, "ports_held", lambda port, status_port: [f":{status_port} is held by pid 1"])
+    monkeypatch.setattr(speed.dev_rack, "stop", lambda *a, **k: pytest.fail("stopped a rack it never started"))
+    monkeypatch.setattr(speed, "wait_for_ports", lambda held, **kw: looked.append(held()) or held())
+    with pytest.raises(speed.SpeedError, match="still held"):
+        speed.wait_for_free_ports(speed.RackOptions(tldrack=["tldrack"]), say=lambda line: None)
+    assert looked == [[":7791 is held by pid 1"]]
