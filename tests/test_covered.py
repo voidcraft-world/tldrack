@@ -1,0 +1,201 @@
+"""scripts/covered.py: both parsers, the route reader and the run summary, over invented reports.
+
+uvx --from pytest==9.2.0 pytest -q tests/test_covered.py
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import covered  # noqa: E402
+from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary  # noqa: E402
+from ratchet import compare  # noqa: E402
+
+SOURCE = textwrap.dedent(
+    '''\
+    from pkg.verbs import VERBS as ACTIONS
+
+    LOCAL = ("north", "south")
+
+
+    def build():
+        class Handler:
+            GET_ROUTES = {
+                "/kettle": "_handle_kettle",
+                "/teapot": "_handle_teapot",
+            }
+            POST_ROUTES = {
+                "/kettle": "_handle_kettle",
+                **{f"/act/{verb}": "_handle_act" for verb in ACTIONS},
+                **{f"/go/{way}": "_handle_go" for way in LOCAL},
+                **{f"/say/{word}": "_handle_say" for word in ("hi", "bye")},
+            }
+
+            def _handle_kettle(self):
+                """Boils."""
+                return 1
+
+            def _handle_teapot(self):
+                return 2
+
+            def _handle_act(self):
+                return 3
+
+            def _handle_go(self):
+                return 4
+
+            def _handle_say(self):
+                return 5
+
+        return Handler
+    '''
+)
+
+
+def line_of(text: str) -> int:
+    return next(number for number, line in enumerate(SOURCE.splitlines(), 1) if text in line)
+
+
+@pytest.fixture
+def package(tmp_path: Path) -> Path:
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "pkg" / "verbs.py").write_text('VERBS = (\n    "lift",\n    "drop",\n)\n')
+    return tmp_path
+
+
+def test_parse_python_names_each_file_from_the_root_and_skips_one_outside():
+    report = {
+        "files": {
+            "pkg/core.py": {"summary": {"num_statements": 40, "missing_lines": 3}},
+            "pkg/__init__.py": {"summary": {"num_statements": 0, "missing_lines": 0}},
+            "/var/tmp/run-1/conftest.py": {"summary": {"num_statements": 9, "missing_lines": 9}},
+        }
+    }
+    assert parse_python(report, "plugins/widget") == {
+        "plugins/widget/pkg/core.py": Tally(40, 3),
+        "plugins/widget/pkg/__init__.py": Tally(0, 0),
+    }
+
+
+def test_parse_lcov_counts_a_line_once_and_only_the_projects_own_source(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(covered, "ROOT", tmp_path)
+    project = tmp_path / "web"
+    project.mkdir()
+    lcov = textwrap.dedent(
+        """\
+        TN:
+        SF:src/clock.ts
+        DA:1,1
+        DA:2,0
+        DA:3,0
+        LF:3
+        LH:1
+        end_of_record
+        SF:src/clock.ts
+        DA:2,4
+        end_of_record
+        SF:src/idle.ts
+        DA:7,0
+        end_of_record
+        SF:tests/helper.mjs
+        DA:1,0
+        end_of_record
+        SF:../shared/src/other.ts
+        DA:1,0
+        end_of_record
+        SF:node_modules/dep/index.js
+        DA:1,0
+        end_of_record
+        """
+    )
+    assert parse_lcov(lcov, project) == {"web/src/clock.ts": Tally(3, 1), "web/src/idle.ts": Tally(1, 1)}
+
+
+def test_node_command_widens_the_projects_own_test_script(tmp_path: Path):
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import ./tests/setup.mjs --test tests/*.test.ts"}}')
+    command = covered.node_command(tmp_path, tmp_path / "out.info")
+    assert command[0] == "node"
+    assert "--experimental-test-coverage" in command
+    assert f"--test-reporter-destination={tmp_path / 'out.info'}" in command
+    assert command[-4:] == ["--import", "./tests/setup.mjs", "--test", "tests/*.test.ts"]
+
+
+@pytest.mark.parametrize("script", ["vitest run", "node --test a.ts && node --test b.ts", None])
+def test_node_command_refuses_a_script_that_is_not_one_node_command(tmp_path: Path, script):
+    scripts = {} if script is None else {"test": script}
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": scripts}))
+    with pytest.raises(RuntimeError, match="not one node command"):
+        covered.node_command(tmp_path, tmp_path / "out.info")
+
+
+def test_routes_marks_a_handler_that_ran_and_one_that_did_not(package: Path):
+    ran = [line_of("return 1"), line_of("return 3"), line_of("return 5")]
+    found = routes({"executed_lines": ran}, SOURCE, package_root=package)
+    assert {(route.method, route.path): route.ran for route in found} == {
+        ("GET", "/kettle"): True,
+        ("GET", "/teapot"): False,
+        ("POST", "/kettle"): True,
+        ("POST", "/act/lift"): True,
+        ("POST", "/act/drop"): True,
+        ("POST", "/go/north"): False,
+        ("POST", "/go/south"): False,
+        ("POST", "/say/hi"): True,
+        ("POST", "/say/bye"): True,
+    }
+
+
+def test_a_def_line_that_ran_is_not_a_handler_that_ran(package: Path):
+    """The class body runs every `def` line when it is built: only the body says a test called it."""
+    defs = [number for number, line in enumerate(SOURCE.splitlines(), 1) if "def _handle_" in line]
+    assert not any(route.ran for route in routes({"executed_lines": defs}, SOURCE, package_root=package))
+
+
+def test_routes_refuses_a_handler_the_file_does_not_define(package: Path):
+    broken = SOURCE.replace('"/teapot": "_handle_teapot"', '"/teapot": "_handle_missing"')
+    with pytest.raises(ValueError, match="_handle_missing"):
+        routes({}, broken, package_root=package)
+
+
+def test_routes_reads_the_bridges_own_tables():
+    found = routes({}, covered.MAIN.read_text(), package_root=covered.BRIDGE)
+    paths = {(route.method, route.path) for route in found}
+    assert ("GET", "/costs") in paths
+    assert ("POST", "/inbox/answer") in paths
+    assert any(path.startswith("/lead/") for method, path in paths if method == "POST")
+    assert not any(route.ran for route in found)
+
+
+def test_a_rise_is_reported_with_its_file():
+    measured = {"bridge": {"bridge/pkg/a.py": Tally(50, 6), "bridge/pkg/b.py": Tally(20, 0)}}
+    baseline = {"bridge/pkg/a.py": 4, "bridge/pkg/b.py": 2}
+    counts = {name: tally.missed for name, tally in measured["bridge"].items()}
+    risen, dropped = compare(counts, baseline)
+    text = summary(measured, baseline, risen, dropped)
+    assert "| bridge | 2 | 70 | 6 | 1 |" in text
+    assert "bridge/pkg/a.py: 6 missed lines, the baseline allows 4" in text
+    assert "2 fewer missed lines than the baseline in 1 files; bank them with --tighten" in text
+
+
+def test_the_summary_lists_every_route_whose_handler_no_test_runs():
+    measured = {"bridge": {"bridge/pkg/a.py": Tally(10, 0)}}
+    found = [Route("GET", "/costs", "_handle_costs", False), Route("POST", "/hook", "_handle_hook", True)]
+    text = summary(measured, {}, route_list=found)
+    assert "Routes whose handler no test runs** (1 of 2)" in text
+    assert "- `GET /costs` (_handle_costs)" in text
+    assert "/hook" not in text
+
+
+def test_the_baseline_names_only_source_files_of_projects():
+    """Every key is a file of a project that exists, never a test, so a moved file cannot linger."""
+    baseline = covered.load(covered.BASELINE)
+    assert baseline, "the baseline is recorded"
+    for name in baseline:
+        assert (ROOT / name).is_file(), name
+        assert "/tests/" not in name, name
