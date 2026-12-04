@@ -209,6 +209,8 @@ FOLDS = {
 
 
 @given(entries=st.lists(CLAUDE_ENTRIES, max_size=6), cut=st.integers(min_value=0, max_value=6))
+# Drawn by the weekly long run: a tool_use `name` that is a list was tested for membership in a frozenset (TypeError).
+@example(entries=[{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": []}]}}], cut=0)
 def test_a_fold_in_two_halves_is_the_fold_whole(entries, cut):
     for name, (fold, start) in FOLDS.items():
         whole = fold(start, entries)
@@ -218,11 +220,6 @@ def test_a_fold_in_two_halves_is_the_fold_whole(entries, cut):
 @given(CLAUDE_LINES)
 @example([b'{"type": "assistant", "message": {"usage": {"input_tokens": "x"}}}'])
 @example([b'{"type": "assistant", "message": {"content": [{"type": "text", "text": true}]}}'])
-@pytest.mark.xfail(
-    strict=True,
-    reason="S37 (ledger: fold_claude never raises on hostile transcript values): int() of a usage value that "
-    "is not a count, and Fold.agent_text on a block text that is not a string, both raise. More than a guard",
-)
 def test_the_claude_ledger_fold_never_raises(lines):
     fold_claude(lines, path="projects/demo/0000.jsonl")
     fold_claude(lines, path="projects/demo/0000/subagents/agent-a1.jsonl", meta={"name": "helper"})
@@ -233,7 +230,19 @@ def test_the_codex_ledger_fold_never_raises_on_claude_shapes(lines):
     fold_codex(lines)
 
 
+#: JSON inside a field, nested past the decoder's depth: a call's `arguments`, and a guardian thread's verdict text.
+DEEP = "[" * 100_000 + "]" * 100_000
+
+
 @given(CODEX_LINES)
+# Each in-field decode caught ValueError alone, so nesting past the decoder's depth raised RecursionError.
+@example([json.dumps({"type": "response_item", "payload": {"type": "function_call", "arguments": DEEP}}).encode()])
+@example(
+    [
+        json.dumps({"type": "session_meta", "payload": {"id": "s", "thread_source": "guardian_review"}}).encode(),
+        json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": DEEP}}).encode(),
+    ]
+)
 def test_the_codex_ledger_fold_never_raises_on_codex_shapes(lines):
     fold_codex(lines)
 

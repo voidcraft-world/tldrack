@@ -6,10 +6,11 @@ they must never silently suppress a human approval prompt.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID
+
+from tldrack.transcript import json_object
 
 APPROVAL_TAIL_BYTES = 8 * 1024 * 1024
 
@@ -41,11 +42,8 @@ def read_codex_records(
     for line in reversed(lines) if reverse else lines:
         if not line.endswith(b"\n"):
             continue  # The writer has not committed this record yet.
-        try:
-            entry = json.loads(line)
-        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
-            continue
-        if isinstance(entry, dict):
+        entry = json_object(line)
+        if entry is not None:
             yield entry
 
 

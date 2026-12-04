@@ -75,6 +75,8 @@ PAYLOAD = keyed(
 
 
 @given(event=often(st.sampled_from(EVENTS), st.text(max_size=12)), payload=PAYLOAD)
+# Drawn by the weekly long run: a `source` that is a list was tested for membership in a frozenset (TypeError).
+@example(event="SessionStart", payload={"source": []})
 def test_the_hook_helpers_take_any_payload(event, payload):
     assert main.fresh_for_event(event, payload) in (True, False, main.KEEP)
     assert main.is_subagent_hook(payload) in (True, False)
@@ -174,14 +176,23 @@ QUERY = st.fixed_dictionaries(
 PROMPT_VALUES = (None, True, 0, -1.5, "", "a prompt", "<rack-wake x>", [], ["a"], {}, {"text": "a"})
 
 
-def prompts_of_every_type(session: str | None) -> list[tuple[dict, bytes, None]]:
+def prompts_of_every_type(session: str | None) -> list[tuple[dict, bytes, None, None]]:
     query = {"event": "UserPromptSubmit", **({} if session is None else {"session": session})}
     payload = {"hook_event_name": "UserPromptSubmit"}
-    return [(query, json.dumps({**payload, "prompt": prompt}).encode(), None) for prompt in PROMPT_VALUES]
+    return [(query, json.dumps({**payload, "prompt": prompt}).encode(), None, None) for prompt in PROMPT_VALUES]
 
 
-#: One hook as a CLI relays it: the query, the raw body and the pane header the http relay adds.
-HOOK = st.tuples(QUERY, BODY, st.none() | st.sampled_from(["%1", "%999", "", "not a pane"]))
+#: A `Content-Length` no client should send: not a count of bytes. It goes with an empty body, so a declared length
+#: the body does not hold cannot leave the bridge waiting on bytes that never come.
+BAD_LENGTHS = ("x", "", "1.5", "0x10", "twelve", "-", "-1")
+#: One hook as a CLI relays it: the query, the raw body, the pane header the http relay adds, and now and then a
+#: malformed `Content-Length` in place of the true one.
+HOOK = st.tuples(
+    QUERY,
+    BODY,
+    st.none() | st.sampled_from(["%1", "%999", "", "not a pane"]),
+    often(st.none(), st.sampled_from(BAD_LENGTHS)),
+)
 #: Each example is a session's run of hooks and then one `/snapshot`, which shells out to tmux and is the slow
 #: half; a quarter as many examples as the profile's, each up to six hooks, covers more hooks in less time.
 ROUTE_EXAMPLES = max(1, settings.default.max_examples // 4)
@@ -190,18 +201,35 @@ ROUTE_EXAMPLES = max(1, settings.default.max_examples // 4)
 @settings(max_examples=ROUTE_EXAMPLES)
 @given(hooks=st.lists(HOOK, min_size=1, max_size=6))
 # Shrunk on this branch: a body holding a number past the int-parse limit dropped the connection unanswered.
-@example(hooks=[({"event": "Stop"}, HOSTILE_LINES[1], None), ({"event": "Stop"}, HOSTILE_LINES[2], None)])
+@example(hooks=[({"event": "Stop"}, HOSTILE_LINES[1], None, None), ({"event": "Stop"}, HOSTILE_LINES[2], None, None)])
 # A prompt of every JSON type, on a minted name (its first prompt is read for a label) and on the default session.
 @example(hooks=[*prompts_of_every_type("vc-1"), *prompts_of_every_type(None)])
+# Drawn by the weekly long run: a `transcript_path` holding a NUL raised ValueError in `realpath`, a 5xx.
+@example(hooks=[({"event": "Stop"}, json.dumps({"transcript_path": "/nowhere/\x00.jsonl", "cwd": "/"}).encode(), None, None)])
+# Drawn by the weekly long run once that was fixed: the same list `source` raised in tasks.fold_task_event.
+@example(hooks=[({"event": "SessionStart"}, json.dumps({"hook_event_name": "SessionStart", "source": []}).encode(), None, None)])
+# A `Content-Length` that is not a number raised ValueError in `int()` and dropped the connection unanswered.
+@example(hooks=[({"event": "Stop"}, b"", None, "x")])
+# Drawn by the long run (seed 1325288205): a `tool_name` that is a list raised TypeError in missions.note_tool. With it
+# the one key the strategy never draws, read the same way: a SessionEnd `reason` that is a list.
+@example(
+    hooks=[
+        ({"event": "PreToolUse"}, json.dumps({"hook_event_name": "PreToolUse", "tool_name": []}).encode(), None, None),
+        ({"event": "SessionEnd"}, json.dumps({"hook_event_name": "SessionEnd", "reason": []}).encode(), None, None),
+    ]
+)
 def test_any_hook_is_answered_and_the_bridge_keeps_serving(bridge, hooks):
     port, log = bridge
-    for query, body, pane in hooks:
+    for query, body, pane, bad_length in hooks:
         headers = {"Content-Type": "application/json", **({} if pane is None else {main.PANE_HEADER: pane})}
+        if bad_length is not None:
+            body, headers["Content-Length"] = b"", bad_length
         try:
             status, _, answer = raw_post(port, "/hook?" + urlencode(query), body, headers)
         except OSError as err:  # a handler that raised drops the connection with no answer at all
             pytest.fail(f"no answer ({err!r}); the bridge's log ends:\n{log.read_text()[-1500:]}")
         assert 200 <= status < 500, (status, answer[:300], log.read_text()[-1500:])
+        assert bad_length is None or status == 400, (bad_length, status, answer[:300])
     assert request(port, "GET", "/snapshot")[0] == 200
 
 

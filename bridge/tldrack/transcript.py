@@ -123,15 +123,24 @@ def normalize_transcript_path(path: object) -> str | None:
     session (statusline_models.py). Both sides normalize here, so one owner
     decides what "the same transcript" means and the two can never drift.
     """
-    if not isinstance(path, str) or not path:
+    if not isinstance(path, str) or not path.endswith(".jsonl"):
         return None
-    if not path.endswith(".jsonl"):
+    resolved = real_path_of(path)
+    if resolved is None:
         return None
-    resolved = os.path.realpath(os.path.expanduser(path))
     for root in _transcript_roots():
         if resolved == root or resolved.startswith(root + os.sep):
             return resolved
     return None
+
+
+def real_path_of(path: object) -> str | None:
+    """A caller-named path, `~` expanded and then realpathed, or None when it names no file: not a string, empty,
+    or holding a NUL, which no file name can and on which `realpath`'s `lstat` raises ValueError. Every path a
+    hook or a statusline carries is read here before it is resolved. Never opens it."""
+    if not isinstance(path, str) or not path or "\0" in path:
+        return None
+    return os.path.realpath(os.path.expanduser(path))
 
 
 def is_allowed_transcript(path: str) -> bool:
@@ -154,6 +163,18 @@ def _add_usage(totals: dict[str, int], usage: object) -> None:
             totals[key] += value
 
 
+def json_object(raw: bytes | str) -> dict | None:
+    """One JSON record decoded: the object it holds, or None when it holds none. Every JSONL reader decodes a line
+    here (transcripts, rollouts, both ledger folds) and so does a hook's body, so what a reader survives is decided
+    once: bad JSON or UTF-8, a number past the int-parse limit (both ValueError), nesting past the decoder's depth
+    (RecursionError), and a value that is not an object all read as nothing."""
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def parse_entries(lines: list[bytes]) -> list[dict]:
     """JSONL lines → the entries that parse as objects. Pure; garbage is skipped."""
     entries: list[dict] = []
@@ -161,11 +182,8 @@ def parse_entries(lines: list[bytes]) -> list[dict]:
         raw = raw.strip()
         if not raw:
             continue
-        try:
-            entry = json.loads(raw)
-        except (ValueError, RecursionError):  # bad JSON or UTF-8, a number past the int-parse limit, deep nesting
-            continue
-        if isinstance(entry, dict):
+        entry = json_object(raw)
+        if entry is not None:
             entries.append(entry)
     return entries
 
@@ -410,6 +428,7 @@ def fold_turn_trace(prior: dict | None, entries: Iterable[dict]) -> dict:
             if not isinstance(block, dict) or block.get("type") != "tool_use":
                 continue
             name, tool_input = block.get("name"), block.get("input")
+            name = name if isinstance(name, str) else None
             tool_input = tool_input if isinstance(tool_input, dict) else {}
             if name == "Bash" and isinstance(tool_input.get("command"), str):
                 command = tool_input["command"]

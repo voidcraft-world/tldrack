@@ -217,6 +217,7 @@ from tldrack.statusline_models import (
 from tldrack.transcript import (
     TranscriptTracker,
     configure_transcript_roots,
+    json_object,
     normalize_transcript_path,
 )
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
@@ -242,6 +243,7 @@ from voidcraft_world_bridge.guards import (  # noqa: F401 — re-exported: tests
 from voidcraft_world_bridge.builtins import builtin_plugins
 from voidcraft_world_bridge.plugins import close_plugins, load_plugins, plugin_routes
 from voidcraft_world_bridge.server import BridgeHandler, bridge_block
+from voidcraft_world_bridge.shape import typed
 
 #: GET /ledger/status is recounted at most this often.
 LEDGER_STATUS_TTL = 30.0
@@ -309,6 +311,12 @@ MAX_RESTORE_BODY_BYTES = 16 * 1024
 # the only kind that clears a session record's conversation id. Anything else
 # (`other`, a signal at shutdown) leaves it, so a reboot can still resume it.
 USER_ENDED_REASONS = frozenset({"prompt_input_exit", "logout"})
+
+
+def user_ended(event: str, payload: dict) -> bool:
+    """A SessionEnd the user closed (USER_ENDED_REASONS). A `reason` that is not a string is no reason."""
+    return event == "SessionEnd" and typed(payload.get("reason"), str, None) in USER_ENDED_REASONS
+
 
 # Which surface a POST /focus should steer. `world` = an embedding page's own
 # view of the rack, `rack` = the popped-out agent-rack window. The DEFAULT must stay
@@ -420,7 +428,7 @@ def fresh_for_event(event: str, payload: dict) -> object:
     empty conversation, False for one that continues a conversation or for
     SessionEnd (the agent is gone), else KEEP. Pure."""
     if event == "SessionStart":
-        return payload.get("source") not in NOT_FRESH_SOURCES
+        return typed(payload.get("source"), str, None) not in NOT_FRESH_SOURCES
     if event == "SessionEnd":
         return False
     return KEEP
@@ -4132,7 +4140,11 @@ def build_status_handler(
             pane = self.headers.get(PANE_HEADER)
             # Read the body before ANY answer: a 400 sent over an unread body closes onto data the kernel still
             # holds, which resets the connection, so a client mid-send sees a reset instead of the 400.
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self._content_length()
+            if length is None or length < 0:
+                # No count of bytes to read, so nothing can be read first: the one answer sent over an unread body.
+                self._send_json(400, {"error": "Content-Length must be a count of bytes"})
+                return
             body = self.rfile.read(length) if 0 < length <= MAX_HOOK_BODY_BYTES else b""
             # The curl relay names a session and sends this answer to /dev/null: missions.py
             # needs to know, or it marks a briefing nobody received as heard.
@@ -4161,14 +4173,8 @@ def build_status_handler(
                 known = list(dict.fromkeys([*HOOK_STATES, *CODEX_HOOK_STATES]))
                 self._send_json(400, {"error": f"event must be one of: {', '.join(known)}"})
                 return
-            payload: dict = {}
-            if body:
-                try:
-                    parsed = json.loads(body)
-                    if isinstance(parsed, dict):
-                        payload = parsed
-                except (ValueError, RecursionError):
-                    pass  # state-only fallback: not JSON or UTF-8, a number past the int-parse limit, deep nesting
+            # A body that is no JSON object is a state-only update (`json_object` owns what that covers).
+            payload: dict = (json_object(body) if body else None) or {}
             if antigravity:
                 # camelCase → the fields below; the event names stay agy's own.
                 payload = antigravity_hooks.normalize_payload(payload)
@@ -4244,7 +4250,7 @@ def build_status_handler(
                     loops.forget(session)  # a new conversation (startup, /clear) has no loop yet
                 if work_trees is not None:
                     work_trees.forget(session)  # nor anywhere it worked (work_trees.py)
-            elif event == "SessionEnd" and payload.get("reason") in USER_ENDED_REASONS and work_trees is not None:
+            elif user_ended(event, payload) and work_trees is not None:
                 work_trees.forget(session)
             # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
@@ -4323,7 +4329,7 @@ def build_status_handler(
                 # reboot. Cleared only when the USER ended it (`/exit`, logout)
                 # — a SessionEnd from the reboot's own SIGHUP must not erase the
                 # very thing a restore needs.
-                if event == "SessionEnd" and payload.get("reason") in USER_ENDED_REASONS:
+                if user_ended(event, payload):
                     records.clear_agent_session(session)
                 elif event != "SessionEnd":
                     records.note_agent_session(session, payload.get("session_id"))

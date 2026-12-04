@@ -107,6 +107,8 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
+from voidcraft_world_bridge.shape import typed
+
 from tldrack import paths
 from tldrack.atomic_store import atomic_write
 from tldrack.checkouts import checkout_root, repo_identity
@@ -657,7 +659,7 @@ class MissionStore:
     def note_tool(self, session: str, payload: Mapping[str, Any]) -> None:
         """Fold one PreToolUse: a member's edit moves its `touching` areas, and warns
         both agents the first time two members edit one file inside the window."""
-        if payload.get("tool_name") not in EDIT_TOOLS:
+        if typed(payload.get("tool_name"), str, None) not in EDIT_TOOLS:
             return
         tool_input = payload.get("tool_input")
         if not isinstance(tool_input, dict):
