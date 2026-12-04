@@ -70,7 +70,7 @@ def read_island(html: str) -> dict:
         raise PlanError(f"the plan block is over {MAX_PLAN_BYTES // 1024} KiB: split the plan")
     try:
         plan = json.loads(found[0])
-    except ValueError as err:
+    except (ValueError, RecursionError) as err:  # RecursionError: nesting past the decoder's depth
         raise PlanError(f"the tldrack-plan block is not JSON: {err}") from err
     if not isinstance(plan, dict):
         raise PlanError("the tldrack-plan block must be a JSON object")

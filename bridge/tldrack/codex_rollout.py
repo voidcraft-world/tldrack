@@ -43,7 +43,7 @@ def read_codex_records(
             continue  # The writer has not committed this record yet.
         try:
             entry = json.loads(line)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
             continue
         if isinstance(entry, dict):
             yield entry

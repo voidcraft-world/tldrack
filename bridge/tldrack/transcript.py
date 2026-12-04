@@ -145,12 +145,12 @@ def _zero_usage() -> dict[str, int]:
 
 
 def _add_usage(totals: dict[str, int], usage: object) -> None:
-    """Add one message's `usage` block into the running totals (ignore non-ints)."""
+    """Add one message's `usage` block into the running totals (ignore anything but a count: a bool, a negative)."""
     if not isinstance(usage, dict):
         return
     for key in USAGE_KEYS:
         value = usage.get(key)
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             totals[key] += value
 
 
@@ -163,7 +163,7 @@ def parse_entries(lines: list[bytes]) -> list[dict]:
             continue
         try:
             entry = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # bad JSON or UTF-8, a number past the int-parse limit, deep nesting
             continue
         if isinstance(entry, dict):
             entries.append(entry)
@@ -442,7 +442,8 @@ def _await(trace: dict, call_id: object, kind: str) -> None:
 
 def _fold_result(trace: dict, block: dict) -> None:
     """One tool result against the call it answers, when the trace waits on that call."""
-    kind = trace["pending"].pop(block.get("tool_use_id"), None)
+    call_id = block.get("tool_use_id")
+    kind = trace["pending"].pop(call_id, None) if isinstance(call_id, str) else None  # a list id cannot be a key
     if kind is None:
         return
     errored = bool(block.get("is_error"))
@@ -632,7 +633,11 @@ def fold_tool_events(prior: dict[str, dict], entries: Iterable[dict]) -> dict[st
                     "feedback": False,
                     "failed": False,
                 }
-            elif block.get("type") == "tool_result" and block.get("tool_use_id") in events:
+            elif (
+                block.get("type") == "tool_result"
+                and isinstance(block.get("tool_use_id"), str)
+                and block["tool_use_id"] in events
+            ):
                 text = block.get("content")
                 text = text if isinstance(text, str) else json.dumps(text, default=str)
                 rejected = bool(block.get("is_error")) and REJECT_MARKER in text
