@@ -41,13 +41,13 @@ The live screenshot includes configured host controls. The infographic also show
 
 ## Quickstart
 
-You need git, tmux, ttyd, Node 22.18+, uv, and a logged-in Claude Code or Codex CLI.
+You need git, tmux, ttyd, Node 22.18+, uv, zsh (macOS has it), and a logged-in Claude Code or Codex CLI.
 macOS and Linux (Ubuntu 26.04) are tested: every pull request runs this section, as written, on both
 (`scripts/first_run.py`). Laya needs about 2 GB of disk and is optional.
 
 ```bash
 brew install tmux ttyd node uv                   # macOS
-sudo apt-get update && sudo apt-get install -y tmux ttyd nodejs npm \
+sudo apt-get update && sudo apt-get install -y tmux ttyd nodejs npm zsh \
   && curl -LsSf https://astral.sh/uv/install.sh | sh   # Linux (Ubuntu 26.04), instead of the line above
 curl -fsSL https://claude.ai/install.sh | bash   # skip if you already have Claude Code or Codex
 claude                                           # log in once, then /exit
