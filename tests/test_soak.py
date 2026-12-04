@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import math
 import shutil
 import sys
 import urllib.error
@@ -139,9 +140,10 @@ def test_the_ceiling_is_read_even_when_the_window_is_too_short():
 
 
 def test_growth_inside_the_warmup_is_not_counted():
+    # Threads, not memory: memory's window has its own floor past any warm-up (the settling tests below).
     warmup = 600.0
-    mem = lambda i, t: 30_000 + min(t, warmup) * 50  # noqa: E731  climbs 30 MiB, then holds from the warm-up on
-    rows = series(60, 60.0, bridge__mem_kb=mem)
+    threads = lambda i, t: 20 + min(t, warmup) / 60  # noqa: E731  climbs 10 threads, then holds from the warm-up on
+    rows = series(60, 60.0, bridge__threads=threads)
     assert soak.verdict(rows, warmup) == []
     assert soak.verdict(rows, 0.0) != []
 
@@ -217,6 +219,139 @@ def test_a_bridge_without_the_bound_is_refused(tmp_path):
 def test_the_agent_count_is_not_a_judged_series():
     rows = series(40, churn__agents=lambda i, t: 5 * i)
     assert "churn.agents" not in soak.fits(rows, WARMUP)
+
+
+# -- memory that is still settling (module docstring § MEMORY SETTLES LATER) ---------------------
+#
+# Measured, not invented: the bridge's resident size on one Linux host, as (seconds into the run, KiB),
+# each run with the warm-up it recorded. Two 30-minute runs of a healthy tree, a 1-hour run of the same
+# tree, and a 2-hour run of a tree with a real leak.
+
+SETTLING_A = (1800.0, 360.0, (
+    (1, 47144), (11, 55256), (71, 58492), (131, 60952), (192, 61780), (252, 62016), (310, 62120), (369, 62288),
+    (430, 62372), (492, 62568), (552, 62768), (612, 62912), (672, 62964), (732, 62980), (792, 63444), (851, 63520),
+    (913, 63592), (974, 63892), (1033, 63948), (1093, 63956), (1151, 63956), (1212, 64048), (1272, 64080),
+    (1333, 64084), (1393, 64108), (1453, 64108), (1512, 64108), (1573, 64380), (1632, 64392), (1692, 64392),
+    (1751, 64460),
+))  # fmt: skip
+SETTLING_B = (1800.0, 360.0, (
+    (1, 41360), (11, 50324), (72, 53160), (130, 55376), (191, 56144), (252, 56644), (311, 56924), (371, 57096),
+    (432, 57168), (490, 57292), (550, 57912), (608, 58076), (670, 58188), (730, 58268), (792, 58284), (851, 58288),
+    (911, 58468), (972, 58468), (1033, 58700), (1092, 58804), (1152, 58876), (1212, 58972), (1272, 59036),
+    (1332, 59036), (1392, 59076), (1451, 59076), (1511, 59076), (1571, 59080), (1632, 59084), (1692, 59084),
+    (1752, 59084),
+))  # fmt: skip
+SETTLED_HOUR = (3600.0, 720.0, (
+    (0, 47248), (11, 55268), (71, 58496), (133, 60804), (192, 61824), (251, 62200), (312, 62576), (372, 63008),
+    (432, 63144), (491, 63376), (552, 64108), (612, 64288), (671, 64332), (732, 64400), (792, 64408), (851, 64412),
+    (912, 64440), (972, 64472), (1031, 64472), (1092, 64572), (1152, 64572), (1212, 64572), (1272, 64648),
+    (1331, 64696), (1392, 64696), (1452, 64696), (1511, 64744), (1572, 64744), (1632, 64776), (1692, 64776),
+    (1752, 64784), (1811, 64784), (1872, 64784), (1933, 64788), (1991, 64788), (2053, 64800), (2112, 64804),
+    (2173, 64816), (2232, 64816), (2293, 64816), (2351, 64824), (2412, 64824), (2472, 64824), (2533, 64872),
+    (2592, 64872), (2652, 64872), (2711, 64872), (2771, 64872), (2832, 64876), (2891, 64876), (2952, 64904),
+    (3012, 64904), (3072, 64992), (3131, 65020), (3193, 65064), (3252, 65064), (3312, 65064), (3372, 65068),
+    (3429, 65068), (3492, 65068), (3552, 65072),
+))  # fmt: skip
+LEAKING_TWO_HOURS = (7200.0, 1440.0, (
+    (0, 41284), (5, 48116), (66, 50680), (126, 52364), (186, 53304), (246, 53384), (305, 53700), (366, 54032),
+    (426, 54068), (486, 54128), (546, 54372), (606, 54508), (666, 54540), (726, 54652), (786, 54680), (849, 55308),
+    (910, 55372), (969, 55688), (1029, 55776), (1092, 57348), (1152, 57480), (1212, 57672), (1271, 57704),
+    (1332, 57736), (1391, 57936), (1453, 57996), (1507, 58044), (1567, 58068), (1626, 58220), (1686, 58252),
+    (1747, 58380), (1806, 58504), (1867, 58620), (1926, 58672), (1987, 58724), (2047, 59020), (2107, 59204),
+    (2167, 59280), (2226, 59404), (2287, 59456), (2347, 59612), (2407, 59708), (2467, 59892), (2527, 60072),
+    (2587, 60112), (2647, 60184), (2709, 60300), (2770, 60368), (2832, 61500), (2893, 61664), (2954, 61920),
+    (3014, 62224), (3075, 62500), (3135, 62540), (3195, 62640), (3255, 63720), (3314, 64016), (3375, 64160),
+    (3436, 64264), (3495, 65152), (3556, 65252), (3616, 65504), (3676, 65676), (3735, 66176), (3795, 66236),
+    (3855, 66392), (3916, 66508), (3972, 66572), (4037, 67324), (4097, 67392), (4156, 67444), (4216, 67536),
+    (4276, 67576), (4336, 67640), (4395, 67672), (4456, 67724), (4516, 67868), (4576, 67984), (4637, 68060),
+    (4689, 68076), (4757, 68136), (4816, 69072), (4876, 69104), (4937, 69144), (4998, 69236), (5057, 69368),
+    (5116, 69376), (5174, 69412), (5237, 69440), (5297, 69580), (5357, 69596), (5417, 69724), (5477, 69920),
+    (5537, 70116), (5597, 70124), (5658, 70132), (5717, 70196), (5778, 70228), (5838, 70444), (5896, 70616),
+    (5957, 71428), (6018, 71536), (6079, 71560), (6136, 71956), (6199, 72092), (6258, 72552), (6317, 72724),
+    (6379, 73228), (6437, 73256), (6499, 73352), (6559, 73420), (6617, 73516), (6679, 73516), (6738, 73588),
+    (6797, 73760), (6859, 74212), (6920, 74292), (6979, 74320), (7039, 74400), (7099, 74452), (7159, 74992),
+))  # fmt: skip
+
+
+def measured(run):
+    seconds, warmup, points = run
+    rows = [{"t": float(t), "bridge.mem_kb": float(kib), "bridge.fds": 12.0} for t, kib in points]
+    return seconds, warmup, rows
+
+
+def flat_result(seconds: float, warmup: float, rows) -> dict:
+    """The JSON `soak.run` would print for these samples, short of the churn's own counts."""
+    lines = soak.verdict(rows, warmup)
+    fits = {name: {**vars(line), "grows": line.grows} for name, line in soak.fits(rows, warmup).items()}
+    churn = {"agents": int(seconds / 2), "readers": int(seconds / 20)}
+    return {
+        "flat": not lines,
+        "verdict": lines,
+        "seconds": seconds,
+        "warmup": warmup,
+        "churn": churn,
+        "fits": fits,
+        "samples": rows,
+    }
+
+
+@pytest.mark.parametrize("run", [SETTLING_A, SETTLING_B], ids=["first", "second"])
+def test_a_half_hour_run_does_not_read_settling_memory_as_a_leak(run):
+    seconds, warmup, rows = measured(run)
+    # What a straight line from the warm-up on reads: the bend, as a leak of about 5 MiB an hour.
+    after = [row for row in rows if row["t"] >= warmup]
+    slope, stderr = soak.fit_line([row["t"] / 3600.0 for row in after], [row["bridge.mem_kb"] for row in after])
+    assert slope - 2 * stderr > soak.tolerance_for("bridge.mem_kb", 60_000)
+    # The verdict: not judged, said so, and never flat on memory without saying so.
+    line = soak.fits(rows, warmup)["bridge.mem_kb"]
+    assert not line.judged
+    assert not line.grows
+    assert line.held == soak.TOO_SHORT_FOR_MEMORY
+    assert soak.verdict(rows, warmup) == []
+    said = soak.verdict_line(flat_result(seconds, warmup, rows))
+    assert said.startswith("soak: flat (")
+    assert f"not judged: {soak.TOO_SHORT_FOR_MEMORY}: bridge.mem_kb" in said
+    assert "bridge.fds" not in said
+
+
+def test_the_settled_hour_is_judged_and_flat_as_before():
+    seconds, warmup, rows = measured(SETTLED_HOUR)
+    line = soak.fits(rows, warmup)["bridge.mem_kb"]
+    assert line.judged
+    assert line.start >= soak.MEMORY_SETTLE
+    assert line.slope + 2 * line.stderr < line.tolerance  # flat by its whole error, not just by its slope
+    assert soak.verdict(rows, warmup) == []
+    assert "not judged" not in soak.verdict_line(flat_result(seconds, warmup, rows))
+
+
+def test_a_real_leak_still_reads_as_one():
+    seconds, warmup, rows = measured(LEAKING_TWO_HOURS)
+    line = soak.fits(rows, warmup)["bridge.mem_kb"]
+    assert line.judged
+    assert line.slope - 2 * line.stderr > 4 * line.tolerance
+    lines = soak.verdict(rows, warmup)
+    assert len(lines) == 1
+    assert lines[0].startswith("bridge.mem_kb grows +")
+
+
+def test_a_twelve_hour_run_judges_memory_from_where_its_warmup_ends():
+    # The settle floor never moves a long run's window: its warm-up already reaches it.
+    assert soak.MEMORY_SETTLE <= soak.MAX_WARMUP
+    rows = series(720, 60.0, bridge__mem_kb=per_hour(3000.0), churn__agents=lambda i, t: 30 * i)
+    warmup = soak.warmup_end(rows, 12 * 3600, 70)
+    line = soak.fits(rows, warmup)["bridge.mem_kb"]
+    assert line.start == warmup == soak.MAX_WARMUP
+    assert line.points == sum(1 for row in rows if row["t"] >= warmup)
+    assert line.grows
+
+
+def test_memory_with_too_few_samples_past_the_floor_is_still_named():
+    # A run that ends right at the floor: one sample past it. The series is never dropped from the fits.
+    rows = series(31, 60.0, bridge__mem_kb=per_hour(50_000.0))
+    line = soak.fits(rows, 360.0)["bridge.mem_kb"]
+    assert not line.judged
+    assert line.held == soak.TOO_SHORT_FOR_MEMORY
+    assert math.isfinite(line.slope)
 
 
 # -- reading a process ---------------------------------------------------------------

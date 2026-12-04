@@ -37,7 +37,8 @@ pass in a short run, and it shrinks as a run gets longer, so twelve hours sees a
 cannot. The tolerances are per series kind, decided here:
 
 - `mem_kb`: 2 MiB an hour, or 2% of the series' median an hour if that is more. A Python process's
-  arenas settle in the warm-up; a real leak after it is steady.
+  resident size settles later than the warm-up of a short run, so its slope has a window of its own
+  (§ MEMORY SETTLES LATER); a real leak after it is steady.
 - `fds` and `threads`: 2 an hour. Sampled at rest, a healthy count does not move at all.
 - `snapshot_rows`: never above the keeper plus the bridge's `ENDED_ROWS_MAX`, on any sample of any run
   (`row_ceiling`): that is the bound the bridge keeps, so one row past it is a leak, however short the
@@ -87,6 +88,29 @@ So these kinds (`LONG_WINDOW_KINDS`) are judged by their slope only when the sam
 span `LONG_WINDOW_SPAN`, several of those cycles; a shorter run names them as not judged, and is never
 called flat on them. The rows are still held to their ceiling on every sample, which is exact and needs
 no window: a leaked row climbs past it within `ENDED_ROWS_MAX` agents.
+
+MEMORY SETTLES LATER. The warm-up waits for the bridge's bounds to fill, but its resident size keeps
+settling after them, and on Linux that takes about 25 minutes. Two 30-minute runs of a healthy tree on
+an 8-CPU Linux host ended their warm-up at 6 minutes (the agent count was reached at 2.3); the bridge's
+VmRSS then bent and stopped, 62,288 KiB at 6 minutes, 63,592 at 15, 64,108 at 23 and 64,460 at 29 in
+one run, +1,372 KiB from 6 to 15 minutes, +608 from 15 to 23 and +48 from 23 to 29 in the other. A
+straight line through that bend reads +5,522 ± 374 and +4,980 ± 453 KiB an hour, a leak against 2,048,
+that is not there: a 1-hour run of the same tree read +773 ± 34, flat (64.3 MB at 11 minutes, 65.1 MB
+at 59). A real leak does not bend: step 5.6's 2-hour run of one read VmRSS 54.1 MB at 7 minutes, 58.6
+at 31 and 75.0 at 119, a steady +11,191 ± 160 an hour.
+
+So memory's slope reads only samples from `MEMORY_SETTLE` (30 minutes) into the run on, or from the
+warm-up's end if that is later, and those must still span `LONG_WINDOW_SPAN` (`window_start`): memory
+is judged in a run of 50 minutes or more. A shorter run says "not judged: the run is too short for
+memory" (`TOO_SHORT_FOR_MEMORY`), never flat on it and never a leak; its line from the warm-up on is
+kept in the JSON as evidence, marked not judged. A floor in time, rather than a test that the slope is
+no longer falling, because the floor is the same for every run and moves no long one: the warm-up of a
+run of 2.5 hours or more already ends at `MAX_WARMUP`, which the floor does not pass, so a 12-hour run's
+window is unchanged. A curvature test would read the slope's own noise, and could call a leak that
+varies its pace "still settling". On those runs: the 1-hour run reads +687 ± 46 from 30 minutes (judged,
+flat), step 5.6's leak +11,202 ± 182 (judged, NOT FLAT). Thirty, not 25, because one 30-minute run still
+climbed 352 KiB between 23 and 29 minutes. The cost is named: a run under 50 minutes cannot tell a leak
+from settling, so it judges no memory at all.
 
 WHAT A SHORT RUN PROVES. `--minutes 5` at the default rate ends 70 agents at about 130 seconds, which
 leaves 17 samples, 10 seconds apart, over the last 160 seconds. That judges every count that should
@@ -187,6 +211,16 @@ MIN_WARMUP, MAX_WARMUP = 60.0, 30 * 60.0
 #: (module docstring § A LONG WINDOW).
 LONG_WINDOW_SPAN = 20 * 60.0
 LONG_WINDOW_KINDS = frozenset({"mem_kb", "snapshot_rows", "snapshot_bytes"})
+#: Memory's slope reads only samples from this many seconds into a run on, however early the warm-up ends,
+#: and still over `LONG_WINDOW_SPAN` (module docstring § MEMORY SETTLES LATER). Never past `MAX_WARMUP`, so a
+#: long run's window is where its warm-up ends.
+MEMORY_SETTLE = 30 * 60.0
+MEMORY_KINDS = frozenset({"mem_kb"})
+#: Why a series is not judged (`Fit.held`), as the verdict line names it.
+WINDOW_UNDER_SPAN = f"the window is under {LONG_WINDOW_SPAN / 60:.0f} min"
+TOO_SHORT_FOR_MEMORY = (
+    f"the run is too short for memory (judged from {MEMORY_SETTLE / 60:.0f} min on, over {LONG_WINDOW_SPAN / 60:.0f} min)"
+)
 #: The rows a sample may hold beside the ended ones: the keeper, the only session alive between rounds.
 LIVE_BETWEEN_ROUNDS = 1
 #: Ended agents past the bridge's `ENDED_ROWS_MAX` before the warm-up ends (module docstring § THE WARM-UP).
@@ -701,15 +735,21 @@ def churn(
 
 @dataclass
 class Fit:
-    """A series' least-squares line after the warm-up, per hour."""
+    """A series' least-squares line over its window, per hour. The window starts where the warm-up ends, or
+    for memory at `MEMORY_SETTLE` if that is later (`window_start`)."""
 
     slope: float
     stderr: float
     median: float
     points: int
     tolerance: float
-    #: False when the window is too short to judge this kind (module docstring § A LONG WINDOW).
+    #: False when the window is too short to judge this kind (module docstring § A LONG WINDOW and
+    #: § MEMORY SETTLES LATER); `held` then says which.
     judged: bool = True
+    #: Seconds into the run where the window starts.
+    start: float = 0.0
+    #: Why the series is not judged: `WINDOW_UNDER_SPAN` or `TOO_SHORT_FOR_MEMORY`; empty when it is.
+    held: str = ""
 
     @property
     def grows(self) -> bool:
@@ -741,20 +781,37 @@ def series_names(samples: Sequence[Mapping[str, float]]) -> list[str]:
     return sorted(name for name in names if name.rsplit(".", 1)[-1] in TOLERANCE_PER_HOUR)
 
 
+def window_start(name: str, warmup: float) -> float:
+    """Where the slope of `name` starts reading, in seconds: the warm-up's end, and for memory never
+    before `MEMORY_SETTLE` (module docstring § MEMORY SETTLES LATER)."""
+    return max(warmup, MEMORY_SETTLE) if name.rsplit(".", 1)[-1] in MEMORY_KINDS else warmup
+
+
 def fits(samples: Sequence[Mapping[str, float]], warmup: float) -> dict[str, Fit]:
-    """Every series' line after `warmup` seconds, in units per hour."""
+    """Every series' line over its window (`window_start`), in units per hour. A series with two samples
+    after the warm-up is always here: memory whose own window holds fewer is fitted from the warm-up on,
+    as evidence, and not judged."""
     after = [row for row in samples if row["t"] >= warmup]
     out = {}
     for name in series_names(after):
-        points = [(row["t"] / 3600.0, float(row[name])) for row in after if name in row]
+        kind = name.rsplit(".", 1)[-1]
+        start = window_start(name, warmup)
+        points = [(row["t"] / 3600.0, float(row[name])) for row in after if name in row and row["t"] >= start]
+        if len(points) < 2 and start > warmup:
+            start = warmup
+            points = [(row["t"] / 3600.0, float(row[name])) for row in after if name in row]
         if len(points) < 2:
             continue
         ts, ys = zip(*points)
         slope, stderr = fit_line(ts, ys)
         median = statistics.median(ys)
-        span = (ts[-1] - ts[0]) * 3600.0
-        judged = name.rsplit(".", 1)[-1] not in LONG_WINDOW_KINDS or span >= LONG_WINDOW_SPAN
-        out[name] = Fit(slope, stderr, median, len(points), tolerance_for(name, median), judged)
+        short = (ts[-1] - ts[0]) * 3600.0 < LONG_WINDOW_SPAN or start < window_start(name, warmup)
+        held = ""
+        if kind in MEMORY_KINDS and short:
+            held = TOO_SHORT_FOR_MEMORY
+        elif kind in LONG_WINDOW_KINDS and short:
+            held = WINDOW_UNDER_SPAN
+        out[name] = Fit(slope, stderr, median, len(points), tolerance_for(name, median), not held, start, held)
     return out
 
 
@@ -1044,8 +1101,12 @@ def run(
 def verdict_line(result: Mapping) -> str:
     churned = result["churn"]
     span = f"{result['seconds'] / 60:.1f} min, {churned['agents']} agents, {churned['readers']} readers"
-    unjudged = sorted(name for name, line in result["fits"].items() if not line["judged"])
-    held = f"; not judged, the window is under {LONG_WINDOW_SPAN / 60:.0f} min: {', '.join(unjudged)}" if unjudged else ""
+    # A result written before `held` existed names only the window (module docstring § A LONG WINDOW).
+    unjudged: dict[str, list[str]] = {}
+    for name, line in sorted(result["fits"].items()):
+        if not line["judged"]:
+            unjudged.setdefault(line.get("held") or WINDOW_UNDER_SPAN, []).append(name)
+    held = "".join(f"; not judged: {why}: {', '.join(names)}" for why, names in unjudged.items())
     if result["flat"]:
         return f"soak: flat ({span}, {len(result['samples'])} samples, warm-up {result['warmup'] / 60:.1f} min{held})"
     kept = result.get("kept")
