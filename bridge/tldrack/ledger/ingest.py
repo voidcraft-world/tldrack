@@ -9,18 +9,22 @@ Two profiles on one real folder are walked once. Symlinks are never followed: on
 links back into the repo, and following it walked the same files under several names (a naive
 walk reported many times the real size of the transcripts).
 
-── A FILE STILL BEING WRITTEN ──────────────────────────────────────────────────
-A conversation file whose mtime is less than `SETTLE_SECONDS` old is left for a later pass: not
-archived, not folded, not even given a row (it is still `seen`, so nothing is marked gone). Two
-reasons, one rule. A turn still being written is folded once, when it is quiet, not once per tick
-mid-turn. And a program that runs a turn and deletes its files inside that window (scripts/drift.py,
-which promises to keep nothing of its turn) is never archived: an archive outlives the file, so a
-pass that read it in those seconds would keep it for good. That is a guarantee by construction only
-while such a program's whole turn fits inside the window, which is that program's to check against
-this constant. The age is the wall clock against the file's mtime, never the injected `now` (the
-ledger's own stamps); a file dated in the future reads as young. The cost is lag: the ledger reads an
-active conversation once it has been quiet this long, and the rack's search folds the live tail
-itself (`rack_search.py` § THE FRESH TAIL). Side ledgers are the bridge's own files and are not held.
+── A NEW FILE ──────────────────────────────────────────────────────────────────
+A conversation file BORN less than `SETTLE_SECONDS` ago is left for a later pass: not archived, not
+folded, not even given a row (it is still `seen`, so nothing is marked gone). From then on every pass
+reads it as before, however busy it is: the wait is counted from birth, never from the last write, so
+a conversation written every minute for hours is read on every pass like any other. Why: a program
+that runs a turn and deletes its files inside that window (scripts/drift.py, which promises to keep
+nothing of its turn) is never archived, where an archive would outlive the file and keep it for good.
+That holds by construction while such a program's whole turn, from before the file is born to its
+removal, fits inside the window, which is that program's to check against this constant. The cost is
+that a new conversation reaches the ledger up to `SETTLE_SECONDS` later, once.
+A file's birth is `st_birthtime`, where the platform records one (macOS and the BSDs; an append never
+moves it). Python's `os.stat` has none on Linux, and there a new file is read at once, as before this
+rule: no stored state stands in for it, and drift.py refuses to run where the ingest reads no birth
+(`settle_refusal`). The age is the wall clock against that birth, never the injected `now` (the
+ledger's own stamps); a file born in the future reads as new. Side ledgers are the bridge's own files
+and are not held.
 
 ── PER FILE ────────────────────────────────────────────────────────────────────
 Unchanged size + mtime → nothing. A transcript that grew → its new lines go to the archive
@@ -89,7 +93,7 @@ DEFAULT_REAPER_DAYS = 30
 #: A transcript this close to its account's reaper and not fully archived is AT RISK.
 AT_RISK_MARGIN_DAYS = 5
 SKIP_NAMES = frozenset({".DS_Store"})
-#: A conversation file younger than this is left for a later pass (§ A FILE STILL BEING WRITTEN).
+#: A conversation file born less than this long ago is left for a later pass (§ A NEW FILE).
 SETTLE_SECONDS = 15 * 60
 PROGRESS_EVERY = 25
 
@@ -179,9 +183,19 @@ def role_of(source: str, rel: str) -> str:
     return "transcript"
 
 
+def birth_time(st: os.stat_result) -> float | None:
+    """When the file was created, where the platform records it; None where it does not (§ A NEW FILE)."""
+    born = getattr(st, "st_birthtime", None)
+    return float(born) if isinstance(born, (int, float)) and born > 0 else None
+
+
 def settling(path: Path, settle_seconds: float, clock: Callable[[], float] = time.time) -> bool:
-    """Whether `path` was written less than `settle_seconds` ago (§ A FILE STILL BEING WRITTEN). 0 turns it off."""
-    return settle_seconds > 0 and clock() - path.stat().st_mtime < settle_seconds
+    """Whether `path` was born less than `settle_seconds` ago (§ A NEW FILE). 0 turns it off; a file with no
+    readable birth is never held."""
+    if settle_seconds <= 0:
+        return False
+    born = birth_time(path.stat())
+    return born is not None and clock() - born < settle_seconds
 
 
 def reaper_days(config_dir: Path) -> int:

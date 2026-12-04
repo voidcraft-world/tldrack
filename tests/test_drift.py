@@ -300,13 +300,18 @@ def test_the_turn_budget_covers_every_deadline_the_run_waits_on():
 def test_the_turn_budget_fits_inside_the_ledgers_settle_time():
     settle = ledger_settle_seconds()
     assert settle > drift.TURN_BUDGET_SECONDS
-    assert drift.settle_refusal(settle) is None
+    assert drift.settle_refusal(settle, births=True) is None
 
 
 def test_a_settle_time_the_budget_does_not_fit_refuses_the_turn():
-    refusal = drift.settle_refusal(drift.TURN_BUDGET_SECONDS)
+    refusal = drift.settle_refusal(drift.TURN_BUDGET_SECONDS, births=True)
     assert refusal is not None and "no turn was spent" in refusal
-    assert drift.settle_refusal(0) is not None  # an ingest with the settle time off keeps everything
+    assert drift.settle_refusal(0, births=True) is not None  # an ingest with the settle time off keeps everything
+
+
+def test_a_machine_where_the_ingest_reads_no_birth_time_refuses_the_turn():
+    refusal = drift.settle_refusal(ledger_settle_seconds(), births=False)
+    assert refusal is not None and "birth time" in refusal and "no turn was spent" in refusal
 
 
 def test_a_turn_that_outlived_the_settle_time_is_a_leak():

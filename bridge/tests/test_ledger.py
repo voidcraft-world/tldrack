@@ -28,8 +28,8 @@ SETTLE_SECONDS = ingest_module.SETTLE_SECONDS
 
 @pytest.fixture(autouse=True)
 def settled_at_once(monkeypatch):
-    """Every tree here is written and ingested in the same second; the settle time (ingest.py § A FILE STILL
-    BEING WRITTEN) is only the subject of the tests that pass `settle_seconds`."""
+    """Every tree here is written and ingested in the same second; the settle time (ingest.py § A NEW FILE) is
+    only the subject of the tests that pass `settle_seconds`."""
     monkeypatch.setattr(ingest_module, "SETTLE_SECONDS", 0)
 
 
@@ -736,14 +736,17 @@ def drift_script():
     return drift
 
 
-def age(path: Path, seconds: float) -> None:
-    then = time.time() - seconds
-    os.utime(path, (then, then))
+def born(monkeypatch, ages: dict[Path, float | None]) -> None:
+    """Each file's birth, in seconds ago (None: unreadable), as `ingest.birth_time` will read it. Said here,
+    because Linux's stat has no birth time to set; the platform's own reader has its test below."""
+    now = time.time()
+    by_inode = {path.stat().st_ino: None if ago is None else now - ago for path, ago in ages.items()}
+    monkeypatch.setattr(ingest_module, "birth_time", lambda st: by_inode.get(st.st_ino))
 
 
-def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path):
-    """What a drift turn leaves, Claude's under the default account and Codex's under its home, each as old as
-    the run's budget lets it get before drift removes it, beside an ordinary settled conversation of each."""
+def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path, monkeypatch):
+    """What a drift turn leaves, Claude's under the default account and Codex's under its home, each born as
+    long ago as the run's budget allows before drift removes it, beside an ordinary settled conversation of each."""
     drift = drift_script()
     account, codex_home = tmp_path / ".claude", tmp_path / ".codex"
     roots = [
@@ -767,10 +770,8 @@ def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path):
     ordinary.write_bytes(b"".join(claude_transcript()))
     ordinary_rollout = day / "rollout-2026-12-03T09-00-00-c-1.jsonl"
     ordinary_rollout.write_bytes(b"".join(codex_lines()))
-    for path in (turn_file, sidecar, rollout):
-        age(path, drift.TURN_BUDGET_SECONDS)
-    for path in (ordinary, ordinary_rollout):
-        age(path, SETTLE_SECONDS + 60)
+    budget, settled = drift.TURN_BUDGET_SECONDS, SETTLE_SECONDS + 60
+    born(monkeypatch, {turn_file: budget, sidecar: budget, rollout: budget, ordinary: settled, ordinary_rollout: settled})
     ledger = tmp_path / "agent-ledger"
 
     first = ingest(ledger, roots=roots, side=[], settle_seconds=SETTLE_SECONDS)
@@ -789,12 +790,13 @@ def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path):
     assert first["files_settling"] == 3 and first["files_changed"] == 2 and first["errors"] == 0
 
 
-def test_a_settled_file_is_read_on_a_later_pass(tmp_path: Path):
+def test_a_new_file_is_read_once_it_is_old_enough(tmp_path: Path, monkeypatch):
     claude, _, transcript = make_tree(tmp_path)
     ledger = tmp_path / "agent-ledger"
+    born(monkeypatch, {transcript: 0})
     young = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
     assert young["files_settling"] == 1 and young["files_changed"] == 0
-    age(transcript, SETTLE_SECONDS)
+    born(monkeypatch, {transcript: SETTLE_SECONDS})
     settled = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
     assert settled["files_settling"] == 0 and settled["files_changed"] == 1
     conn = connect(ledger, readonly=True)
@@ -802,16 +804,38 @@ def test_a_settled_file_is_read_on_a_later_pass(tmp_path: Path):
     conn.close()
 
 
-def test_a_file_that_is_written_again_waits_again_and_is_never_marked_gone(tmp_path: Path):
+def test_a_busy_file_is_read_on_every_pass_however_recently_written(tmp_path: Path, monkeypatch):
+    """The wait counts from birth: a conversation written a moment ago is still read, once it is old enough."""
     claude, _, transcript = make_tree(tmp_path)
     ledger = tmp_path / "agent-ledger"
-    age(transcript, SETTLE_SECONDS)
-    ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    born(monkeypatch, {transcript: SETTLE_SECONDS + 60})
+    assert ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)["files_changed"] == 1
     with transcript.open("ab") as handle:
         handle.write(line(user(900, "one more thing")))
     again = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
-    assert again["files_settling"] == 1 and again["files_changed"] == 0 and again["files_gone"] == 0
+    assert again["files_settling"] == 0 and again["files_changed"] == 1
     conn = connect(ledger, readonly=True)
-    row = conn.execute("SELECT gone_at, size FROM files WHERE path = ?", (str(transcript),)).fetchone()
-    assert row["gone_at"] is None and row["size"] < transcript.stat().st_size
+    assert conn.execute("SELECT size FROM files WHERE path = ?", (str(transcript),)).fetchone()[0] == transcript.stat().st_size
     conn.close()
+
+
+def test_a_file_with_no_readable_birth_is_read_at_once(tmp_path: Path, monkeypatch):
+    claude, _, transcript = make_tree(tmp_path)
+    born(monkeypatch, {transcript: None})
+    totals = ingest(tmp_path / "agent-ledger", roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert totals["files_settling"] == 0 and totals["files_changed"] == 1
+
+
+def test_the_platforms_birth_time_stays_put_while_the_file_grows(tmp_path: Path):
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(line(user(0, "first")))
+    if ingest_module.birth_time(path.stat()) is None:
+        pytest.skip("this platform's stat records no birth time (Linux): the ingest reads a new file at once")
+    assert time.time() - ingest_module.birth_time(path.stat()) < 60
+    then = time.time() - (SETTLE_SECONDS + 60)
+    os.utime(path, (then, then))  # an mtime before the birth moves the birth back with it
+    with path.open("ab") as handle:
+        handle.write(line(user(1, "second")))
+    st = path.stat()
+    assert time.time() - st.st_mtime < 60 and ingest_module.birth_time(st) == pytest.approx(then, abs=1)
+    assert not ingest_module.settling(path, SETTLE_SECONDS)

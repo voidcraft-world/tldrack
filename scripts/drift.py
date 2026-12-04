@@ -98,12 +98,13 @@ rows (the app-server's own trace) stay until Codex rotates them.
 
 THE LEDGER NEVER SEES THE TURN. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`,
 every 15 minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` and `~/.codex/sessions/`,
-and what it archives it keeps after the file is gone. It leaves alone every file written less than its
-`SETTLE_SECONDS` ago (`ledger/ingest.py` § A FILE STILL BEING WRITTEN), so a file that is created and
-removed inside that window is never read. This script holds its side of that by construction: every
-deadline it waits on, from just before the turn to the removal of its files, sums under
+and what it archives it keeps after the file is gone. It leaves alone every file born less than its
+`SETTLE_SECONDS` ago (`ledger/ingest.py` § A NEW FILE), so a file that is created and removed inside
+that window is never read. This script holds its side of that by construction: every deadline it
+waits on, from just before the turn (so before any of its files is born) to their removal, sums under
 `TURN_BUDGET_SECONDS`, and a run refuses before the rack starts when that budget does not fit inside the
-ingest's settle time (`settle_refusal`). The files are removed after the sealed rack has stopped, so the
+ingest's settle time, or when the ingest reads no birth time on this machine and so holds nothing
+back (`settle_refusal`). The files are removed after the sealed rack has stopped, so the
 CLI that wrote them is gone and cannot write them again. And the clock is read once more at removal: a
 run that outlived the settle time anyway (a machine that slept mid-turn) is a LEAK line
 (`outlived_settle`). Nothing here pauses, stops or reconfigures the live rack.
@@ -1311,9 +1312,12 @@ def home_changes(before: Mapping[str, tuple[int, int]], after: Mapping[str, tupl
     return lines
 
 
-def settle_refusal(settle: float, budget: float = TURN_BUDGET_SECONDS) -> str | None:
+def settle_refusal(settle: float, births: bool, budget: float = TURN_BUDGET_SECONDS) -> str | None:
     """Why no turn may run: the ledger ingest would not leave this turn's files alone for as long as they
-    can stand (§ THE LEDGER NEVER SEES THE TURN). None when the budget fits inside the settle time. Pure."""
+    can stand (§ THE LEDGER NEVER SEES THE TURN). `births`: whether it reads a file's birth time here.
+    None when it does and the budget fits inside the settle time. Pure."""
+    if not births:
+        return "the ledger ingest reads no file's birth time on this machine, so it holds no new file back: no turn was spent"
     if budget < settle:
         return None
     return (
@@ -1362,9 +1366,12 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     """Start a sealed rack, run one turn in it, check it, stop the rack. 0 pass, 1 drift, 2 refused."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import dev_rack
-    from tldrack.ledger.ingest import SETTLE_SECONDS
+    from tldrack.ledger.ingest import SETTLE_SECONDS, birth_time
 
-    refusal = settle_refusal(SETTLE_SECONDS)
+    config_dir = Path.home() / (".claude" if kind == "claude" else ".codex")
+    # The volume the turn's files are born on: the config dir, or the home that will hold it.
+    births = birth_time((config_dir if config_dir.is_dir() else Path.home()).stat()) is not None
+    refusal = settle_refusal(SETTLE_SECONDS, births=births)
     if refusal:
         print(f"drift: refused: {refusal}", file=sys.stderr)
         return 2
@@ -1377,7 +1384,6 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     tldrack = Path(sys.executable).with_name("tldrack")
     root = dev_rack._short_root("drift-")
     rack = None
-    config_dir = Path.home() / (".claude" if kind == "claude" else ".codex")
     home_before = home_files(config_dir) if kind == "codex" else None
     problems: list[str] = []
     turn = None
