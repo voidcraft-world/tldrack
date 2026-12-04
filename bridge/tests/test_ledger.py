@@ -742,40 +742,51 @@ def age(path: Path, seconds: float) -> None:
 
 
 def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path):
-    """What a drift turn leaves under the default account, as old as its budget lets it get before
-    `forget_turn` removes it, beside an ordinary conversation that has settled."""
+    """What a drift turn leaves, Claude's under the default account and Codex's under its home, each as old as
+    the run's budget lets it get before drift removes it, beside an ordinary settled conversation of each."""
     drift = drift_script()
-    account = tmp_path / ".claude"
-    root = Root("claude", "claude", account, ("projects",))
-    sid = str(uuid.uuid4())
+    account, codex_home = tmp_path / ".claude", tmp_path / ".codex"
+    roots = [
+        Root("claude", "claude", account, ("projects",)),
+        Root("codex", "codex", codex_home, ("sessions", "archived_sessions")),
+    ]
+    sid, thread = str(uuid.uuid4()), str(uuid.uuid4())
     turn_dir = account / "projects" / ("-sealed-" + drift.WORK_DIR_NAME.format(kind="claude"))
     (turn_dir / sid / "tool-results").mkdir(parents=True)
     turn_file = turn_dir / f"{sid}.jsonl"
     turn_file.write_bytes(line({**user(0, "a drift fixture prompt"), "sessionId": sid}))
     sidecar = turn_dir / sid / "tool-results" / "out.txt"
     sidecar.write_text("a drift fixture tool result")
+    day = codex_home / "sessions" / "2026" / "12" / "03"
+    day.mkdir(parents=True)
+    rollout = day / f"rollout-2026-12-03T10-00-00-{thread}.jsonl"
+    rollout.write_bytes(b"".join(codex_lines()).replace(b'"c-1"', f'"{thread}"'.encode()))
     ordinary_dir = account / "projects" / "-repo"
     ordinary_dir.mkdir(parents=True)
     ordinary = ordinary_dir / "s-1.jsonl"
     ordinary.write_bytes(b"".join(claude_transcript()))
-    for path in (turn_file, sidecar):
+    ordinary_rollout = day / "rollout-2026-12-03T09-00-00-c-1.jsonl"
+    ordinary_rollout.write_bytes(b"".join(codex_lines()))
+    for path in (turn_file, sidecar, rollout):
         age(path, drift.TURN_BUDGET_SECONDS)
-    age(ordinary, SETTLE_SECONDS + 60)
+    for path in (ordinary, ordinary_rollout):
+        age(path, SETTLE_SECONDS + 60)
     ledger = tmp_path / "agent-ledger"
 
-    first = ingest(ledger, roots=[root], side=[], settle_seconds=SETTLE_SECONDS)
+    first = ingest(ledger, roots=roots, side=[], settle_seconds=SETTLE_SECONDS)
     drift.forget_turn(drift.Turn("claude", "9.8.7", "drift-claude", sid, tmp_path / "sealed", 0), account)
+    rollout.unlink()  # forget_codex_turn: Codex's own `thread/delete`, else this, by the thread id
     assert not turn_file.exists() and ordinary.exists()
-    ingest(ledger, roots=[root], side=[], settle_seconds=SETTLE_SECONDS)
+    ingest(ledger, roots=roots, side=[], settle_seconds=SETTLE_SECONDS)
 
     conn = connect(ledger, readonly=True)
-    assert [r[0] for r in conn.execute("SELECT path FROM files")] == [str(ordinary)]
-    assert [r[0] for r in conn.execute("SELECT session_id FROM sessions")] == ["s-1"]
+    assert sorted(r[0] for r in conn.execute("SELECT path FROM files")) == sorted([str(ordinary), str(ordinary_rollout)])
+    assert sorted(r[0] for r in conn.execute("SELECT session_id FROM sessions")) == ["c-1", "s-1"]
     assert not conn.execute("SELECT COUNT(*) FROM messages WHERE text LIKE '%drift fixture%'").fetchone()[0]
     conn.close()
     archived = [p for p in (ledger / RAW_DIRNAME).rglob("*") if p.is_file()]
-    assert archived and not [p for p in archived if sid in str(p)]
-    assert first["files_settling"] == 2 and first["files_changed"] == 1 and first["errors"] == 0
+    assert len(archived) == 2 and not [p for p in archived if sid in str(p) or thread in str(p)]
+    assert first["files_settling"] == 3 and first["files_changed"] == 2 and first["errors"] == 0
 
 
 def test_a_settled_file_is_read_on_a_later_pass(tmp_path: Path):
