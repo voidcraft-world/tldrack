@@ -79,3 +79,30 @@ def test_doctor_json_prints_what_the_settings_page_reads(monkeypatch):
     # A stored key no offered plugin answers to is not this machine's switch, so it is not listed.
     assert checks["switched off"]["level"] == "off" and "code_watch" in checks["switched off"]["detail"]
     assert "not-in-this-checkout" not in checks["switched off"]["detail"]
+
+
+def no_zsh(monkeypatch):
+    """A machine with tmux and ttyd but no zsh anywhere: the line doctor prints for it."""
+    monkeypatch.setattr("tldrack.profiles.SYSTEM_ZSH", paths.config_dir() / "no-zsh")
+    monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: None if name == "zsh" else f"/x/{name}")
+    monkeypatch.setattr(main, "shed_pane_identity", lambda _env: [])
+
+    def started(_port):  # the start's first step past the tool check: never serve from a test
+        raise AssertionError("the start went past the tool check")
+
+    monkeypatch.setattr(main, "port_in_use", started)
+    return next(check.line() for check in main.doctor_mod.tool_checks({"tmux": "t", "ttyd": "t"}) if check.name == "zsh")
+
+
+def test_the_server_refuses_to_start_without_zsh_with_doctors_own_line(monkeypatch):
+    line = no_zsh(monkeypatch)
+    result = run("--port", "7781", "--status-port", "7791")
+    assert result.exit_code == 1 and line in result.output, result.output
+    assert "brew" not in result.output or main.sys.platform == "darwin"
+
+
+def test_a_cmd_override_needs_ttyd_alone(monkeypatch):
+    no_zsh(monkeypatch)
+    monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: None)
+    result = run("--port", "7781", "--status-port", "7791", "--cmd", "true")
+    assert result.exit_code == 1 and "✗ ttyd" in result.output and "zsh" not in result.output and "tmux" not in result.output
