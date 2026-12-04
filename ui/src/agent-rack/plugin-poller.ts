@@ -7,6 +7,8 @@
  * nobody can see move. `signature` is the visible surface: two answers with one signature are one
  * answer.
  *
+ * It also owns whether the page may ask a plugin at all (`mounted_plugin_fetch`).
+ *
  * Free of the DOM, like `worktree-client.ts`: every rack payload owner loads it, and it runs
  * under bare `node --test`.
  */
@@ -15,6 +17,47 @@ import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './wo
 
 /** The same budget as the status poll; loopback answers in milliseconds. */
 const STATE_TIMEOUT_MS = 2500;
+
+/** `/plugin/<name>` and everything under it: a plugin's routes (`plugins/README.md` § The contract). */
+const PLUGIN_ROUTE_RE = /^\/plugin\/([^/]+)(?:\/|$)/;
+
+/** The plugin a request URL belongs to, or null for one of the bridge's own routes. */
+export function plugin_of_url(input: Parameters<typeof fetch>[0]): string | null {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    try {
+        return PLUGIN_ROUTE_RE.exec(new URL(href, 'http://bridge.invalid').pathname)?.[1] ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * THE decision whether the page may ask a plugin anything: a fetch that sends a plugin's route
+ * only while `mounted()` (the last `/snapshot`'s `plugins`) lists that plugin. Every other route
+ * passes straight through.
+ *
+ * Why at the fetch, not in each poller's `wanted`: a section reads its plugin through more than
+ * one client (the worktree poller, the REPO owner, the harbor poller under it), and a `wanted`
+ * that one of them forgot is a request every few seconds that can only 404 and log a console
+ * error. Every plugin client takes a `fetch_impl`, so the owner hands them all this one.
+ *
+ * A refused request answers here what the bridge itself answers for a plugin it does not mount:
+ * a 404. Every client already reads that as "no plugin" (`fetch_plugin_state`), so a section
+ * draws exactly what it draws for no data, and a plugin that appears in a later snapshot is read
+ * on its owner's next tick.
+ *
+ * Unknown is not listed. The bridge omits `plugins` when it mounts none, and before the first
+ * snapshot nothing is known, so neither sends a plugin request.
+ */
+export function mounted_plugin_fetch(fetch_impl: FetchImpl, mounted: () => readonly string[] | undefined): FetchImpl {
+    return (input, init) => {
+        const plugin = plugin_of_url(input);
+        if (plugin !== null && !(mounted() ?? []).includes(plugin)) {
+            return Promise.resolve(new Response(null, { status: 404, statusText: 'Not Found' }));
+        }
+        return fetch_impl(input, init);
+    };
+}
 
 /**
  * `path`'s JSON through `parse`, or null when the plugin is not mounted (a 404) or the bridge

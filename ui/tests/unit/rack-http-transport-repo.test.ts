@@ -54,6 +54,8 @@ function install_bridge(): Sent[] {
         const url = new URL(String(input));
         log.push({ method: init?.method ?? 'GET', path: url.pathname, by_repo: by_repo(stack()) });
         const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        // The page asks only a plugin the snapshot lists (`plugin-poller.ts` `mounted_plugin_fetch`).
+        if (url.pathname === '/snapshot') return json({ sessions: [], plugins: { worktree: {}, coordinator: {} } });
         if (url.pathname === '/plugin/worktree/branches') return json(not_a_repository_document(Date.now() / 1000));
         if (url.pathname === '/plugin/coordinator/live') return json({ agents: [] });
         if (url.pathname === '/plugin/worktree/repos') {
