@@ -64,8 +64,14 @@ starts with `-c` flags alone (`codex_seal_flags`), measured on codex-cli 0.173.0
    server, refuses the turn before a token is spent (`audit_codex_hooks`, `audit_codex_config`).
 4. Audited AFTER: every hook run the server reported (`hook/completed`) must come from the session
    flags, none at all is a leak, and so is an event our recorder saw with no run reported, save the
-   ones Codex runs after its last report (`CODEX_UNREPORTED_EVENTS`, `audit_codex_runs`); the server's stderr must not name the live status port; the live rack's
-   session names are compared as for Claude.
+   ones Codex runs after its last report (`CODEX_UNREPORTED_EVENTS`, `audit_codex_runs`); the
+   server's stderr must not name the live status port; the live rack's session names are compared
+   as for Claude.
+
+The two servers that start no thread, the one that only lists and the one that deletes afterwards,
+start with the live hooks still on. Neither may report a hook run or send a request
+(`audit_quiet_server`): the listing one's leak refuses the run before the sealed one starts (exit
+2, no turn spent), the deleting one's is a LEAK line.
 
 The thread is deleted afterwards through the same sealed server (`forget_codex_turn`); its rollout
 under `~/.codex/sessions` is what the Codex half of `check` reads, with the bridge's own readers
@@ -79,6 +85,16 @@ directories the CLI wrote under its config dir are removed by `forget_turn`, by 
 script chose (a Codex thread and its rollout by `forget_codex_turn`, by the thread's id). The turn
 always runs in one fixed folder (`WORK_DIR_NAME`): a CLI that keeps a line per working directory in
 its own `.claude.json` then has one line to reuse, never one more per run.
+
+WHAT CODEX LEAVES, which this script does not remove: a Codex run lists the Codex home's file names
+and sizes before and after (`home_files`, nothing opened) and prints what changed. Measured on
+codex-cli 0.173.0, with other Codex sessions running on the machine: no history line
+(`history.jsonl` unchanged), no login refresh (`auth.json` unchanged), and no rollout of the turn;
+but Codex wrote its own databases (`state_5`, `thread_history_1` and `logs_2` sqlite files and
+their WAL files, a new empty `memories_1.sqlite-wal`) and its `models_cache.json`, and removed a
+stale folder of its own under `tmp/`. What those rows hold was not read: the thread is deleted
+through Codex itself (`thread/delete`) so its state rows go the way Codex removes them, and its log
+rows (the app-server's own trace) stay until Codex rotates them.
 
 ONE KNOWN WAY OUT. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`, every 15
 minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` and `~/.codex/sessions/`
