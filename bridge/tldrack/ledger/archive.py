@@ -8,7 +8,9 @@ them as one more compressed frame. zstd and gzip both decode concatenated frames
 (`read_archive`), so a 200 MB conversation is compressed once, in pieces, never again whole.
 
 A file that SHRANK, or whose first 4 KiB changed, was rewritten; its archive so far is kept as a
-numbered generation (`<name>.g1.zst`) and a new one starts. Nothing in the archive is ever deleted.
+numbered generation (`<name>.g1.zst`) and a new one starts. Nothing in the archive is ever deleted,
+and no generation is ever written over: a rotation takes the next free name (`rotate_generation`).
+The one cut is `cut_back`'s, of frames past a length the index committed.
 
 Sidecars (`*.meta.json`, workflow journals, `tool-results/*`) are small and rewritten in place by
 their writer, so each change replaces their archive copy whole, atomically.
@@ -117,7 +119,11 @@ def append_lines(source: Path, dest: Path, start: int, size: int) -> int:
 def cut_back(dest: Path, size: int) -> int:
     """Cut the archive back to `size`, the length the ledger last committed for it, and return the bytes cut:
     frames past it were written by a run that died before its commit (ingest.py § THE ARCHIVE'S COMMIT POINT).
-    An archive shorter than `size` is left as it is: nothing here repairs what it did not write."""
+    Only to a POSITIVE length: 0 is also what an index that never measured this archive says (a lost or
+    restored `ledger.sqlite`), and that archive is kept whole by the caller instead. An archive shorter than
+    `size` is left as it is: nothing here repairs what it did not write."""
+    if size <= 0:
+        return 0
     try:
         actual = dest.stat().st_size
     except FileNotFoundError:
@@ -128,10 +134,30 @@ def cut_back(dest: Path, size: int) -> int:
     return actual - size
 
 
-def rotate_generation(dest: Path, generation: int) -> None:
-    """Keep the archive of a file that was rewritten as generation `generation`."""
-    if dest.exists():
-        dest.replace(generation_path(dest, generation))
+def archive_bytes(dest: Path) -> int:
+    """The archive file's size on disk, 0 when there is none."""
+    try:
+        return dest.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def rotate_generation(dest: Path, generation: int) -> int:
+    """Keep the archive of a rewritten file as generation `generation`, or the first free number above it, and
+    return the number used. Never over a file: the counter lives in the index, which can be lost while the
+    generations stay, so a name already taken is skipped. A hard link then an unlink, because a link refuses an
+    existing name where a rename would replace it; a crash between the two leaves the archive under both
+    names, which the next rotation keeps as one more generation."""
+    if not dest.exists():
+        return generation
+    while True:
+        try:
+            os.link(dest, generation_path(dest, generation))
+        except FileExistsError:
+            generation += 1
+            continue
+        dest.unlink()
+        return generation
 
 
 def replace_whole(source: Path, dest: Path) -> int:

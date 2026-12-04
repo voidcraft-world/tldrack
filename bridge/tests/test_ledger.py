@@ -17,7 +17,7 @@ from tldrack.ledger.codex_fold import fold_codex
 from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, IngestLock, Root, discover_roots, ingest, ledger_status
 from tldrack.ledger.side_ledgers import SideLedger, parse_row
-from tldrack.ledger.store import RAW_DIRNAME, connect
+from tldrack.ledger.store import DB_NAME, RAW_DIRNAME, connect
 
 T0 = "2026-11-01T10:00:00.000Z"
 
@@ -507,6 +507,7 @@ def fold_fails_for(monkeypatch, failing: Path, error: BaseException) -> list[Pat
             raise error
         return real(source, path)
 
+    fold_file.__wrapped__ = real  # type: ignore[attr-defined]
     monkeypatch.setattr(ingest_module, "fold_file", fold_file)
     return asked
 
@@ -605,6 +606,76 @@ def test_a_small_transcript_that_grows_is_not_a_rewrite(tmp_path: Path):
     dest = archive_of(ledger, root, small)
     assert not archive.generation_path(dest, 1).exists()
     assert archive.read_archive(dest) == small.read_bytes()
+
+
+def lose_the_index(ledger: Path) -> None:
+    """The index gone (a wiped or restored `ledger.sqlite`) while the archives under `raw/` stay."""
+    for path in ledger.glob(DB_NAME + "*"):
+        path.unlink()
+
+
+def test_an_archive_the_index_does_not_measure_is_kept_whole(tmp_path: Path):
+    """With the index lost, a row starts at `archive_size` 0 over an archive that holds bytes: cutting back to 0
+    wiped it, and with the source rewritten meanwhile those were the only copy of its old lines."""
+    root, failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    ingest(ledger, roots=[root], side=[])
+    old = failing.read_bytes()
+    lose_the_index(ledger)
+    failing.write_bytes(line(user(9, "rewritten while the index was gone " + LONG)))
+    ingest(ledger, roots=[root], side=[])
+    dest = archive_of(ledger, root, failing)
+    assert archive.read_archive(archive.generation_path(dest, 1)) == old
+    assert archive.read_archive(dest) == failing.read_bytes()
+
+
+def test_a_rotation_never_overwrites_a_generation(tmp_path: Path):
+    """The generation counter lives in the index: after an index loss it restarts at 0, and `dest.replace` put the
+    next rotation over the kept generation 1."""
+    root, failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    contents = []
+    for text in ("first", "second"):
+        failing.write_bytes(line(user(0, f"{text} {LONG}")))
+        contents.append(failing.read_bytes())
+        ingest(ledger, roots=[root], side=[])
+    lose_the_index(ledger)
+    failing.write_bytes(line(user(0, "third " + LONG)))
+    ingest(ledger, roots=[root], side=[])
+    dest = archive_of(ledger, root, failing)
+    kept = [archive.read_archive(archive.generation_path(dest, g)) for g in (1, 2)]
+    assert kept == contents
+    assert archive.read_archive(dest) == failing.read_bytes()
+
+
+def test_rotate_generation_takes_the_next_free_name(tmp_path: Path):
+    dest = tmp_path / "t.jsonl.zst"
+    archive.generation_path(dest, 1).write_bytes(b"kept")
+    dest.write_bytes(b"current")
+    assert archive.rotate_generation(dest, 1) == 2
+    assert archive.generation_path(dest, 1).read_bytes() == b"kept"
+    assert archive.generation_path(dest, 2).read_bytes() == b"current" and not dest.exists()
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("disk full"), sqlite3.OperationalError("database is locked")], ids=lambda e: type(e).__name__
+)
+def test_a_transient_failure_is_tried_again_next_tick(tmp_path: Path, monkeypatch, error):
+    """Stamping the size and mtime a file failed at makes it wait for its next change, right for a failure of its
+    content and wrong for this: a finished transcript never changes again and would stay unfolded."""
+    root, failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    asked = fold_fails_for(monkeypatch, failing, error)
+    assert ingest(ledger, roots=[root], side=[])["errors"] == 1
+    monkeypatch.setattr(ingest_module, "fold_file", ingest_module.fold_file.__wrapped__)
+    totals = ingest(ledger, roots=[root], side=[])
+    assert totals["errors"] == 0 and totals["files_changed"] == 1
+    assert asked.count(failing) == 1
+    conn = connect(ledger)
+    assert conn.execute("SELECT error FROM files WHERE path = ?", (str(failing),)).fetchone()[0] is None
+    assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 2
+    assert archive.read_archive(archive_of(ledger, root, failing)) == failing.read_bytes()
+    conn.close()
 
 
 def test_a_side_ledger_that_fails_is_its_own_error(tmp_path: Path, monkeypatch):

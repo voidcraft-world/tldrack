@@ -26,6 +26,10 @@ same source bytes again. So a crash between an append and its commit leaves only
 tail, and a crash between the two commits leaves an archive that is current and a file that is
 folded again next tick. A REWRITE commits its rotation before the new archive gets a byte: the old
 archive, unmeasured tail included, is kept whole as a generation, never cut and never rotated twice.
+The archive is the one copy that outlives the reaper, so a cut needs a POSITIVE committed length: a
+row at `archive_size` 0 over an archive that holds bytes means this index never measured it (it was
+lost or restored while `raw/` stayed), and that archive is kept whole as a generation too, under the
+first free name (`archive.rotate_generation` never writes over one).
 
 ── A REWRITE ───────────────────────────────────────────────────────────────────
 A file is rewritten when it shrank below what was read, or no longer begins with the bytes already
@@ -38,8 +42,8 @@ Each loop has ONE catch site, and it takes any exception: a fold or a reader tha
 file's content is that file's `error` (`record_failure`), the pass goes on to every other file and
 the side ledgers, and the run gets `finished_at`. Before this, anything but the few named types left
 `ingest()` itself, every tick, and the lines appended before the raise were appended again each tick.
-A file that failed after its archive step waits for its next change; one that failed before it (an
-I/O error) is tried again next tick. Only `Exception`: a kill or Ctrl-C still stops the run.
+A failure of the file's content after its archive step waits for the file's next change; a failure
+of the machine (`TRANSIENT_FAILURES`), or any failure before the archive step, is tried next tick. Only `Exception`: a kill or Ctrl-C still stops the run.
 
 ── ONE AT A TIME ───────────────────────────────────────────────────────────────
 An `flock` on `.ingest.lock` makes a second ingest (the bridge's timer and a hand-run CLI) answer
@@ -313,6 +317,10 @@ def write_fold(conn: sqlite3.Connection, file_id: int, profile: str | None, fold
     )
 
 
+#: Failures of the machine, not of a file's content: the disk, the filesystem, a locked or busy database.
+TRANSIENT_FAILURES = (OSError, sqlite3.OperationalError)
+
+
 @dataclass(frozen=True)
 class Archived:
     """A changed file whose archive step is committed: what its fold step stamps it with."""
@@ -343,11 +351,13 @@ def ingest_conversation_file(
         appended = archive.replace_whole(path, dest)
         archived = appended
     else:
-        if st.st_size < archived or not _same_head(path, row["head_hash"], min(archive.HEAD_BYTES, archived)):
-            # Rewritten. The old archive, with any frames no commit measured, becomes a generation whole, and
-            # that is committed before the new archive gets a byte, so a crash after this rotates nothing twice.
-            generation += 1
-            archive.rotate_generation(dest, generation)
+        rewritten = st.st_size < archived or not _same_head(path, row["head_hash"], min(archive.HEAD_BYTES, archived))
+        unmeasured = row["archive_size"] <= 0 and archive.archive_bytes(dest) > 0
+        if rewritten or unmeasured:
+            # Rewritten, or an archive this index never measured (§ THE ARCHIVE'S COMMIT POINT): the archive, with
+            # any frames no commit measured, becomes a generation whole, and that is committed before the new
+            # archive gets a byte, so a crash after this rotates nothing twice.
+            generation = archive.rotate_generation(dest, generation + 1)
             archived = 0
             conn.execute(
                 "UPDATE files SET archive_generation = ?, archived_bytes = 0, archive_size = 0 WHERE id = ?",
@@ -398,12 +408,13 @@ def record_failure(
     *,
     done: Archived | None,
 ) -> None:
-    """One file's failure, as that file's own error (§ ONE FILE'S FAILURE). After a committed archive step the
-    file is stamped with the size and mtime it failed at, so it is tried again when it changes, not every tick;
-    a failure before it leaves the file to the next tick."""
+    """One file's failure, as that file's own error (§ ONE FILE'S FAILURE). A failure of the file's CONTENT after
+    a committed archive step stamps the size and mtime it failed at, so it is tried again when it changes, not
+    every tick; anything else (`TRANSIENT_FAILURES`, or a failure before the archive step) is left to the next
+    tick, because a finished transcript never changes again and would stay unfolded."""
     _upsert_file(conn, path, source, profile, role, now)
     error = f"{type(exc).__name__}: {exc}"[:300]
-    if done is None:
+    if done is None or isinstance(exc, TRANSIENT_FAILURES):
         conn.execute("UPDATE files SET error = ? WHERE path = ?", (error, str(path)))
     else:
         conn.execute(
