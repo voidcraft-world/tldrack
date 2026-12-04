@@ -524,7 +524,8 @@ def merge_snapshot(
     Store-only rows (session was killed, or reported before tmux listing worked)
     are `live: False` — clients that only care about attachable sessions (a
     native client's list) filter on it, while the store row itself is kept so
-    history-minded consumers still see the last reported state.
+    history-minded consumers still see the last reported state: for the most
+    recent `ENDED_ROWS_MAX` ended sessions, owned by main.py — see the note there.
 
     `models` maps session → {model, usage} remembered across restarts
     (SessionModelStore.get_all()). It is consulted ONLY where the store row has

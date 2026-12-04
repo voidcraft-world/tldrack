@@ -1,0 +1,5 @@
+# What CodeQL scans and what it is told to leave, each exclusion by its query with its reason.
+# Read by .github/workflows/codeql.yml (`config-file:`); an excluded query's results never reach the SARIF
+# that the workflow's last step judges. An entry here is a decision, not a silence: one that is no longer
+# true comes out with the change that makes it so.
+name: tldrack

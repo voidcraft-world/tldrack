@@ -1,0 +1,15 @@
+# What zizmor is told to leave, each with its reason: the rest of .github/ holds zero findings.
+# Read by .github/workflows/zizmor.yml, which runs `zizmor --config .github/zizmor.yml .github/`.
+# An entry here is a decision, not a silence: one that is no longer true comes out with the change that
+# makes it so.
+rules:
+  # `$/` for a workflow of this repository. The layout writes a kind's stanza as
+  # `uses: ./.github/workflows/<kind>.yml` (docs/TESTING.md § The layout, held by tests/test_workflows.py), and
+  # `./` is not a hazard here: it names a file of the same commit. Moving to `$/` is a layout change.
+  self-repository:
+    disable: true
+  # Dependabot's cooldown, which holds a release back a few days before proposing it. Right, and outside this
+  # file set: dependabot.yml is not step 1.2's to edit, so adding it is its own step, which removes this line.
+  dependabot-cooldown:
+    ignore:
+      - dependabot.yml
