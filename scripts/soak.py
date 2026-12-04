@@ -97,6 +97,25 @@ hour), and a leaked row passes the ceiling. It judges no memory, and no slope of
 the bridge's memory slope was 1.0 MiB an hour in one run and 8.1 in the next, against a tolerance of
 2. Those, and a count that leaks slower than about one an hour, need the twelve hours.
 
+WHEN IT IS NOT FLAT, the run keeps its evidence, because the sealed rack's root goes when the rack stops.
+
+- A churn request that got no answer is recorded by kind (`failure_kind`): `timed out` (no answer in
+  `HTTP_TIMEOUT`), `refused` (nothing listened), `reset or closed early` (the bridge dropped the
+  connection), or the HTTP status it did answer. Each failure carries its route, its round and its
+  seconds into the run. The JSON keeps the first `FAILURES_KEPT` of them whole and counts every one by
+  route and kind (`failures_by`), and says how many it did not keep: a run of thousands still counts
+  them all. The verdict line counts them by route and kind.
+- Each sample also holds the machine's 1-minute load average and CPU count (`host.load_1m`,
+  `host.cpus`), so a failure can be set beside the load at that minute. Evidence only: no tolerance
+  reads them.
+- Before the rack stops, every `*.log` under its root (the bridge's `state/bridge-<status port>.log`,
+  into which ttyd writes too, and any other a rack writes) is copied to `<state>/soak/<UTC time>/rack/`,
+  beside the whole result as `result.json` (`keep_evidence`). `<state>` is the state directory
+  `scripts/weekly.py` `state_dir` resolves, on the machine the soak ran on. The JSON names the directory
+  (`kept`) and so does the verdict line, both as `<state>/soak/<UTC time>`, never with a home path:
+  a weekly run keeps that line and its JSON in its `soak.log` (weekly.py § WHAT IS KEPT). A flat run
+  keeps nothing. A kept log is local evidence: it never goes into a commit or a pull request.
+
 The planted break: `EventBroker.unregister` (`bridge/tldrack/events.py`) made to do nothing, as a
 scratch edit on a sealed rack. Every closed reader then stays counted, the broker refuses the 17th, and
 `rack.events_refused` grows.
@@ -107,11 +126,14 @@ Stdlib only, like `scripts/dev_rack.py`: `/proc` on Linux; `footprint`, `ps` and
 from __future__ import annotations
 
 import argparse
+import errno
+import http.client
 import json
 import math
 import os
 import re
 import shlex
+import shutil
 import socket
 import statistics
 import subprocess
@@ -120,6 +142,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
@@ -164,6 +187,12 @@ REST_GAP = 0.5
 REST_COUNTS = frozenset({"fds", "threads"})
 #: Tool events per fake turn: a PreToolUse and a PostToolUse each.
 TOOL_CALLS = 3
+#: The churn failures a run keeps whole; past it each is still counted (module docstring § WHEN IT IS NOT FLAT).
+FAILURES_KEPT = 500
+#: The kinds of a request that got no HTTP answer (`failure_kind`).
+TIMED_OUT, REFUSED, CLOSED = "timed out", "refused", "reset or closed early"
+#: Under the state directory: where a run that is not flat keeps its evidence.
+KEEP_FOLDER = "soak"
 
 #: Per series kind (the name after the last dot): (absolute per hour, share of the median per hour).
 #: The why of each: the module docstring § WHAT FLAT MEANS.
@@ -277,30 +306,69 @@ def _url(rack: dev_rack.Rack, path: str) -> str:
     return f"http://127.0.0.1:{rack.status_port}{path}"
 
 
-def call(rack: dev_rack.Rack, method: str, path: str, body: object = None) -> tuple[int, bytes]:
-    """One request with no Origin, as the CLI and the hook relay send; (status, body). Never raises
-    on an HTTP status; a socket failure is status 0."""
+#: What a request to the rack can raise instead of answering: a socket's error, an HTTP exchange cut
+#: short (`http.client` raises those apart from `OSError`), or a bad URL or body.
+NO_ANSWER = (OSError, http.client.HTTPException, ValueError)
+
+
+def failure_kind(exc: BaseException) -> str:
+    """Why a request got no HTTP answer (module docstring § WHEN IT IS NOT FLAT). urllib wraps a failed
+    connect in `URLError`, whose `reason` is the socket's own error, so that is what is read. Pure."""
+    seen = exc
+    while isinstance(seen, urllib.error.URLError) and isinstance(seen.reason, BaseException):
+        seen = seen.reason
+    if isinstance(seen, TimeoutError):
+        return TIMED_OUT
+    if isinstance(seen, ConnectionRefusedError):
+        return REFUSED
+    if isinstance(seen, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, http.client.HTTPException)):
+        return CLOSED
+    if isinstance(seen, OSError) and seen.errno:
+        return f"socket error {errno.errorcode.get(seen.errno, seen.errno)}"
+    return f"raised {type(seen).__name__}"
+
+
+@dataclass(frozen=True)
+class Reply:
+    """One request's outcome: the HTTP status (0 when none came), the body, and why none came."""
+
+    status: int
+    body: bytes = b""
+    failure: str = ""
+
+    @property
+    def kind(self) -> str:
+        """The failure's kind: why no answer came, or the status that did."""
+        return self.failure or f"HTTP {self.status}"
+
+
+def call(rack: dev_rack.Rack, method: str, path: str, body: object = None) -> Reply:
+    """One request with no Origin, as the CLI and the hook relay send. Never raises: an HTTP status is
+    the reply's, and a request that got none carries its kind (`failure_kind`)."""
     data = None if body is None else json.dumps(body).encode()
     headers = {} if data is None else {"Content-Type": "application/json"}
-    request = urllib.request.Request(_url(rack, path), data=data, headers=headers, method=method)
     try:
+        request = urllib.request.Request(_url(rack, path), data=data, headers=headers, method=method)
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as resp:
-            return resp.status, resp.read()
+            return Reply(resp.status, resp.read())
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
-    except (OSError, ValueError):
-        return 0, b""
+        try:
+            return Reply(exc.code, exc.read())
+        except NO_ANSWER:
+            return Reply(exc.code)  # the status came; its body was cut short
+    except NO_ANSWER as exc:
+        return Reply(0, failure=failure_kind(exc))
 
 
 def snapshot(rack: dev_rack.Rack) -> tuple[dict, int]:
     """`/snapshot` and its size in bytes."""
-    code, raw = call(rack, "GET", "/snapshot")
-    if code != 200:
-        raise SoakError(f"/snapshot answered {code}")
-    body = json.loads(raw)
+    reply = call(rack, "GET", "/snapshot")
+    if reply.status != 200:
+        raise SoakError(f"/snapshot: {reply.kind}")
+    body = json.loads(reply.body)
     if not isinstance(body, dict):
         raise SoakError("/snapshot did not answer an object")
-    return body, len(raw)
+    return body, len(reply.body)
 
 
 def tmux_server_pid(rack: dev_rack.Rack) -> int:
@@ -345,15 +413,31 @@ def rack_counts(body: Mapping, size: int) -> dict[str, int]:
 # -- churn -------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Failure:
+    """One churn request that failed: its route (method and path, no query), its kind (`Reply.kind`),
+    the round it fell in, its seconds into the run, and which request it was."""
+
+    route: str
+    kind: str
+    round: int
+    t: float
+    what: str = ""
+
+
 @dataclass
 class Tally:
-    """What the churn did, across rounds; `events_refused` is a sampled series, the rest the report."""
+    """What the churn did, across rounds; `events_refused` is a sampled series, the rest the report.
+    `round` is the round under way, set by `churn`; `started` is when the run's clock began."""
 
     agents: int = 0
     readers: int = 0
     events_refused: int = 0
     polls: int = 0
-    failures: list[str] = field(default_factory=list)
+    round: int = 0
+    started: float = field(default_factory=time.monotonic)
+    failures: list[Failure] = field(default_factory=list)
+    failures_by: Counter[tuple[str, str]] = field(default_factory=Counter)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def add(self, **counts: int) -> None:
@@ -361,33 +445,52 @@ class Tally:
             for key, value in counts.items():
                 setattr(self, key, getattr(self, key) + value)
 
-    def fail(self, what: str) -> None:
+    def fail(self, route: str, kind: str, what: str = "") -> None:
+        """Count a failure by route and kind, and keep it whole while under `FAILURES_KEPT`."""
         with self.lock:
-            self.failures.append(what)
+            self.failures_by[(route, kind)] += 1
+            if len(self.failures) < FAILURES_KEPT:
+                at = round(time.monotonic() - self.started, 3)
+                self.failures.append(Failure(route, kind, self.round, at, what))
 
     def report(self) -> dict[str, object]:
         with self.lock:
+            failed = sum(self.failures_by.values())
+            by_route: dict[str, dict[str, int]] = {}
+            for (route, kind), count in sorted(self.failures_by.items(), key=lambda item: (-item[1], item[0])):
+                by_route.setdefault(route, {})[kind] = count
             return {
                 "agents": self.agents,
                 "readers": self.readers,
                 "events_refused": self.events_refused,
                 "polls": self.polls,
-                "failures": len(self.failures),
-                "first_failures": self.failures[:5],
+                "failures": failed,
+                "failures_by": dict(sorted(by_route.items(), key=lambda item: -sum(item[1].values()))),
+                "failures_kept": [asdict(failure) for failure in self.failures],
+                "failures_not_kept": failed - len(self.failures),
+                "failures_bound": FAILURES_KEPT,
             }
+
+
+def failure_summary(by_route: Mapping[str, Mapping[str, int]]) -> str:
+    """`Tally.report`'s `failures_by` as one clause of the verdict: each route, then each kind's count,
+    in the order the report holds them (most first). Pure."""
+    return "; ".join(
+        f"{route}: " + ", ".join(f"{count} {kind}" for kind, count in kinds.items()) for route, kinds in by_route.items()
+    )
 
 
 def fake_agent(rack: dev_rack.Rack, name: str, seq: int, tally: Tally) -> None:
     """One agent's whole life: spawn, one turn of hooks in order, a rename, a kill."""
 
-    def expect(code: int, ok: Sequence[int], what: str) -> bool:
-        if code in ok:
+    def expect(reply: Reply, ok: int, route: str, what: str) -> bool:
+        if reply.status == ok:
             return True
-        tally.fail(f"{what} answered {code}")
+        tally.fail(route, reply.kind, what)
         return False
 
-    code, _ = call(rack, "POST", "/spawn", {"name": name, "profile": dev_rack.SHELL_PROFILE["id"]})
-    if not expect(code, (201,), f"spawn {name}"):
+    reply = call(rack, "POST", "/spawn", {"name": name, "profile": dev_rack.SHELL_PROFILE["id"]})
+    if not expect(reply, 201, "POST /spawn", f"spawn {name}"):
         return
     tool, tool_input = TOOLS[seq % len(TOOLS)]
     turn: list[tuple[str, dict]] = [
@@ -400,15 +503,14 @@ def fake_agent(rack: dev_rack.Rack, name: str, seq: int, tally: Tally) -> None:
     for event, payload in turn:
         body = {"session_id": f"{name}-conversation", "hook_event_name": event, **payload}
         try:
-            code = speed.post_hook(rack, name, event, body)
-        except OSError:
-            code = 0
-        expect(code, (200,), f"hook {event} on {name}")
+            reply = Reply(speed.post_hook(rack, name, event, body))
+        except NO_ANSWER as exc:
+            reply = Reply(0, failure=failure_kind(exc))
+        expect(reply, 200, "POST /hook", f"hook {event} on {name}")
     renamed = f"{name}-r"
-    code, _ = call(rack, "POST", "/rename-session", {"session": name, "name": renamed})
-    target = renamed if expect(code, (200,), f"rename {name}") else name
-    code, _ = call(rack, "POST", f"/kill-session?session={target}")
-    expect(code, (200,), f"kill {target}")
+    reply = call(rack, "POST", "/rename-session", {"session": name, "name": renamed})
+    target = renamed if expect(reply, 200, "POST /rename-session", f"rename {name}") else name
+    expect(call(rack, "POST", f"/kill-session?session={target}"), 200, "POST /kill-session", f"kill {target}")
     tally.add(agents=1)
 
 
@@ -420,17 +522,26 @@ class EventsReader:
         self.rack, self.timeout = rack, timeout
         self.sock: socket.socket | None = None
         self.reader: BinaryIO | None = None
+        #: Why the last `open` got no status line (`failure_kind`); empty when one came.
+        self.failure = ""
 
     def open(self) -> int:
+        self.failure = ""
         try:
             self.sock, self.reader, code = speed.open_stream(self.rack, timeout=self.timeout)
-            if code == 200:
+            if code == 0:
+                self.failure = CLOSED  # the connection closed before a status line
+            elif code == 200:
                 self.reader.readline()  # `event: snapshot`: the stream is really open
-        except OSError:
-            code = 0
+        except NO_ANSWER as exc:
+            code, self.failure = 0, failure_kind(exc)
         if code != 200:
             self.close()
         return code
+
+    def kind(self, code: int) -> str:
+        """The last `open`'s failure, as `Reply.kind` names one."""
+        return Reply(code, failure=self.failure).kind
 
     def read_line(self) -> bytes:
         return self.reader.readline() if self.reader is not None else b""
@@ -467,13 +578,13 @@ class Page:
                 if code == 503:
                     self.tally.add(events_refused=1)
                 else:
-                    self.tally.fail(f"the page's /events answered {code}")
+                    self.tally.fail("GET /events", reader.kind(code), "the page's stream")
                 self.stopping.wait(PAGE_POLL_SECONDS)
                 continue
             try:
                 while not self.stopping.is_set() and reader.read_line():
                     pass
-            except OSError:
+            except NO_ANSWER:
                 pass  # a heartbeat-less gap past the timeout, or the stop: open again
             finally:
                 reader.close()
@@ -481,11 +592,11 @@ class Page:
     def _poll(self) -> None:
         while not self.stopping.wait(PAGE_POLL_SECONDS):
             with self.quiet:
-                code, _ = call(self.rack, "GET", "/snapshot")
-            if code == 200:
+                reply = call(self.rack, "GET", "/snapshot")
+            if reply.status == 200:
                 self.tally.add(polls=1)
             else:
-                self.tally.fail(f"the page's /snapshot poll answered {code}")
+                self.tally.fail("GET /snapshot", reply.kind, "the page's poll")
 
     def start(self) -> None:
         for thread in self.threads:
@@ -510,7 +621,7 @@ def churn_round(rack: dev_rack.Rack, index: int, agents: int, readers: int, tall
         elif code == 503:
             tally.add(events_refused=1)
         else:
-            tally.fail(f"/events answered {code}")
+            tally.fail("GET /events", reader.kind(code), f"a reader in round {index}")
     workers = [
         threading.Thread(target=fake_agent, args=(rack, f"{SESSION_PREFIX}{index}-{i}", index * agents + i, tally))
         for i in range(agents)
@@ -545,6 +656,8 @@ def churn(
     index = 0
     while time.monotonic() - start < seconds:
         index += 1
+        with tally.lock:
+            tally.round = index
         began = time.monotonic()
         churn_round(rack, index, per_round, readers, tally)
         time.sleep(SETTLE_SECONDS)
@@ -684,6 +797,20 @@ def period_for(seconds: float) -> float:
 # -- the run ------------------------------------------------------------------------------
 
 
+def host_load(
+    loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg, cpus: Callable[[], int | None] = os.cpu_count
+) -> dict[str, float]:
+    """The machine's 1-minute load average and CPU count, as a sample's `host.` columns: evidence beside a
+    failure, never judged (module docstring § WHEN IT IS NOT FLAT). A machine that reads neither gives none."""
+    row: dict[str, float] = {}
+    with suppress(OSError):
+        row["host.load_1m"] = round(loadavg()[0], 2)
+    count = cpus()
+    if count:
+        row["host.cpus"] = count
+    return row
+
+
 def take_sample(rack: dev_rack.Rack, started: float, tally: Tally) -> dict[str, float]:
     """One row: seconds since the start, each process's three counts and pid, the rack's counts."""
     speed.require_own(rack)
@@ -701,7 +828,46 @@ def take_sample(rack: dev_rack.Rack, started: float, tally: Tally) -> dict[str, 
     with tally.lock:
         row["rack.events_refused"] = tally.events_refused
         row["churn.agents"] = tally.agents
+    row.update(host_load())
     return row
+
+
+def state_dir() -> Path:
+    """The rack's state directory on this machine: owned by `scripts/weekly.py` `state_dir` — see the note
+    there. Imported when called, since weekly.py imports this file."""
+    import weekly  # noqa: PLC0415
+
+    return weekly.state_dir()
+
+
+def keep_evidence(root: Path, under: Path, result: Mapping[str, object]) -> dict[str, object]:
+    """Copy every `*.log` under a sealed rack's `root` into a fresh `<under>/<UTC time>/rack/`, and the
+    whole `result` beside it as `result.json`; what was kept, named from `under`'s parent (module
+    docstring § WHEN IT IS NOT FLAT). Walks without following a link: a log is the rack's own file."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    under.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, 100):
+        where = under / (stamp if attempt == 1 else f"{stamp}-{attempt}")
+        try:
+            where.mkdir()
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise OSError(f"no fresh directory for {stamp} under {under}")
+    files: list[str] = []
+    for folder, _, names in sorted(os.walk(root, followlinks=False)):
+        for name in sorted(names):
+            path = Path(folder) / name
+            if path.suffix != ".log" or path.is_symlink() or not path.is_file():
+                continue
+            copy = where / "rack" / path.relative_to(root)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, copy)
+            files.append(copy.relative_to(where).as_posix())
+    kept = {"dir": where.relative_to(under.parent).as_posix(), "files": files}
+    (where / "result.json").write_text(json.dumps({**result, "kept": kept}, indent=2) + "\n")
+    return kept
 
 
 def soak_sessions_on_default_server() -> list[str]:
@@ -715,9 +881,12 @@ def run(
     rate: float = DEFAULT_RATE,
     readers: int = DEFAULT_READERS,
     options: speed.RackOptions | None = None,
+    keep_under: Path | None = None,
     say: Callable[[str], None] = print,
 ) -> dict[str, object]:
-    """Start a sealed rack, churn it for `seconds`, stop it; the whole result."""
+    """Start a sealed rack, churn it for `seconds`, stop it; the whole result. A run that is not flat
+    keeps the rack's logs under `keep_under` before the rack's root goes (`keep_evidence`), by default
+    `<state>/soak`, resolved only then: a flat run reads and writes nothing there."""
     options = options or speed.RackOptions()
     # Before the rack: a bridge with no bound is refused without starting one.
     agents, ceilings = warmup_agents(), {"rack.snapshot_rows": float(row_ceiling())}
@@ -728,12 +897,12 @@ def run(
     with speed.sealed_rack(options, say=say) as rack:
         # Read once the rack is up and before it holds a session: a refused start reads nothing.
         before = soak_sessions_on_default_server()
-        code, _ = call(rack, "POST", "/spawn", {"name": KEEPER_SESSION, "profile": dev_rack.SHELL_PROFILE["id"]})
-        if code != 201:
-            raise SoakError(f"the keeper session could not be spawned ({code})")
+        reply = call(rack, "POST", "/spawn", {"name": KEEPER_SESSION, "profile": dev_rack.SHELL_PROFILE["id"]})
+        if reply.status != 201:
+            raise SoakError(f"the keeper session could not be spawned ({reply.kind})")
         page = Page(rack, tally, quiet)
         page.start()
-        started = time.monotonic()
+        started = tally.started = time.monotonic()
 
         def between(index: int) -> None:
             with quiet:
@@ -746,27 +915,36 @@ def run(
         finally:
             page.stop()
         speed.require_own(rack)  # and at the end: every sample was this rack's
-    leaked = [name for name in soak_sessions_on_default_server() if name not in before]
-    warmup = warmup_end(samples, seconds, agents)
-    lines = verdict(samples, warmup, ceilings)
-    with tally.lock:
-        failures = list(tally.failures)
-    if failures:
-        lines.append(f"the churn failed {len(failures)}×: {'; '.join(failures[:5])}")
-    if leaked:
-        lines.append(f"the seal broke: the default tmux server gained {', '.join(leaked)}")
-    return {
-        "flat": not lines,
-        "verdict": lines,
-        "seconds": seconds,
-        "warmup": warmup if math.isfinite(warmup) else None,
-        "warmup_agents": agents,
-        "ceilings": ceilings,
-        "period": period,
-        "churn": tally.report(),
-        "fits": {name: asdict(line) | {"grows": line.grows} for name, line in fits(samples, warmup).items()},
-        "samples": samples,
-    }
+        # The verdict is drawn while the rack still stands: a run that is not flat keeps its logs, and
+        # its root goes when this block ends. A session leaked to the default server stays there either way.
+        leaked = [name for name in soak_sessions_on_default_server() if name not in before]
+        warmup = warmup_end(samples, seconds, agents)
+        lines = verdict(samples, warmup, ceilings)
+        churned = tally.report()
+        if churned["failures"]:
+            lines.append(f"the churn failed {churned['failures']}×: {failure_summary(churned['failures_by'])}")
+        if leaked:
+            lines.append(f"the seal broke: the default tmux server gained {', '.join(leaked)}")
+        result: dict[str, object] = {
+            "flat": not lines,
+            "verdict": lines,
+            "seconds": seconds,
+            "warmup": warmup if math.isfinite(warmup) else None,
+            "warmup_agents": agents,
+            "ceilings": ceilings,
+            "period": period,
+            "churn": churned,
+            "fits": {name: asdict(line) | {"grows": line.grows} for name, line in fits(samples, warmup).items()},
+            "samples": samples,
+            "kept": None,
+        }
+        if lines:
+            try:
+                result["kept"] = keep_evidence(Path(rack.root), keep_under or state_dir() / KEEP_FOLDER, result)
+                say(f"soak: the rack's logs are kept in <state>/{result['kept']['dir']}")
+            except OSError as exc:
+                lines.append(f"the rack's logs could not be kept: {exc}")
+    return result
 
 
 def verdict_line(result: Mapping) -> str:
@@ -776,7 +954,9 @@ def verdict_line(result: Mapping) -> str:
     held = f"; not judged, the window is under {LONG_WINDOW_SPAN / 60:.0f} min: {', '.join(unjudged)}" if unjudged else ""
     if result["flat"]:
         return f"soak: flat ({span}, {len(result['samples'])} samples, warm-up {result['warmup'] / 60:.1f} min{held})"
-    return f"soak: NOT FLAT ({span}): " + "; ".join(result["verdict"])
+    kept = result.get("kept")
+    where = f" — the rack's logs are kept in <state>/{kept['dir']}" if isinstance(kept, Mapping) else ""
+    return f"soak: NOT FLAT ({span}): " + "; ".join(result["verdict"]) + where
 
 
 def main(argv: Sequence[str] | None = None) -> int:
