@@ -39,9 +39,10 @@ cannot. The tolerances are per series kind, decided here:
 - `mem_kb`: 2 MiB an hour, or 2% of the series' median an hour if that is more. A Python process's
   arenas settle in the warm-up; a real leak after it is steady.
 - `fds` and `threads`: 2 an hour. Sampled at rest, a healthy count does not move at all.
-- `snapshot_rows`: 1 an hour. After the warm-up the rack lists the keeper and its newest ended rows,
-  and that number holds (§ THE WARM-UP).
-- `snapshot_bytes`: 1 KiB an hour, or 2% of the median. Ages and timestamps change width, nothing more.
+- `snapshot_rows`: never above the keeper plus the bridge's `ENDED_ROWS_MAX`, on any sample of any run
+  (`row_ceiling`): that is the bound the bridge keeps, so one row past it is a leak, however short the
+  run. Over a long window, also 1 an hour (§ A LONG WINDOW).
+- `snapshot_bytes`: 1 KiB an hour, or 2% of the median, over a long window. The bytes follow the rows.
 - `events_refused`: 1 an hour. The churn never holds more streams than `events.MAX_SSE_CLIENTS`
   allows, so a refused reader means the bridge still counts streams that closed long ago.
 
@@ -57,31 +58,48 @@ count, and would hide the very leak that caused it.
 
 THE WARM-UP is counted in fake agents as well as in time, because what it waits for is filled by
 agents, not by the clock. The bridge keeps a row for each ended session up to its newest
-`ENDED_ROWS_MAX` (`bridge/tldrack/main.py`), so `rack.snapshot_rows` climbs to the keeper plus that
-many and then holds; its transition ring keeps 100 entries (`history.py` `DEFAULT_MAXLEN`), about
+`ENDED_ROWS_MAX` (`bridge/tldrack/main.py`), so `rack.snapshot_rows` climbs toward the keeper plus
+that many and then stays under it; its transition ring keeps 100 entries (`history.py` `DEFAULT_MAXLEN`), about
 three for each agent, and its closed list 20 (`closed_sessions.py` `CLOSED_MAX`). Until all three are
 full the rows, the bytes of `/snapshot` and the bridge's memory climb by design. The ended rows are
 the largest bound, so the warm-up waits for `ENDED_ROWS_MAX` plus `WARMUP_MARGIN` ended agents
 (`warmup_agents`), read from the bridge's own source, never a second literal: a bound the bridge
 raises moves the warm-up with it, and a bridge without the constant is refused, because then its ended
 rows have no bound and the rows series could never be flat. The margin is 20: four rounds at a short
-run's pace (5 agents a round), so the rows have held at their bound for 40 seconds before the first
+run's pace (5 agents a round), so the rows have stood at their bound for 40 seconds before the first
 sample the slope reads, and the closed list's whole bound again. The warm-up ends at the first sample
 after that many agents, and never before a fifth of the run or `MIN_WARMUP`; the time part stops at
 `MAX_WARMUP` (`warmup_end`). Each sample carries `churn.agents` for this, a column no tolerance reads.
 
-MEMORY NEEDS A LONG WINDOW. A Python bridge's memory is a sawtooth, not a line: in a 15-minute run on
-this Mac its footprint climbed about 4 MiB over two to four minutes and dropped back, again and again,
-around a flat middle (40 to 44 MiB, slope −0.4 ± 5.6 MiB an hour over 13 minutes). A window that holds
-one rising leg fits a line of tens of MiB an hour with a small error, and calls a flat bridge a leak.
-So a memory series is judged only when the samples after the warm-up span `MEMORY_MIN_SPAN`, several
-of those cycles; a shorter run says its memory went unjudged, and is never called flat on memory.
+A LONG WINDOW: MEMORY AND THE ROWS. Two kinds of series are bounded but not still, so a slope over a
+few minutes reads their wobble as a trend.
 
-WHAT A SHORT RUN PROVES. `--minutes 5` at the default rate ends 70 agents at about 140 seconds, which
-leaves about 15 samples, 10 seconds apart, over the last 160 seconds. That judges every count: a row,
-a refused stream, a descriptor or a thread that leaks once per agent or per round reads as hundreds an
-hour, with a standard error under one. It does not judge memory at all (§ MEMORY NEEDS A LONG WINDOW):
-a memory leak, and a count that leaks slower than about one an hour, needs the twelve hours.
+- A Python bridge's memory is a sawtooth: in a 15-minute run on this Mac its footprint climbed about
+  4 MiB over two to four minutes and dropped back, again and again, around a flat middle (40 to 44 MiB,
+  slope −0.4 ± 5.6 MiB an hour over 13 minutes). A window that holds one rising leg fits a line of tens
+  of MiB an hour with a small error.
+- The rows, once the bound is reached, wander under it: on the bridge that bounds them, two 5-minute
+  runs held between 31 and 39 rows after the warm-up, moving by up to 8 between samples, never at the
+  keeper plus 50. Over 160 seconds that wander fit −155 ± 27 an hour in one run and +46 ± 17 in the
+  next. The bytes of `/snapshot` follow the rows.
+
+So these kinds (`LONG_WINDOW_KINDS`) are judged by their slope only when the samples after the warm-up
+span `LONG_WINDOW_SPAN`, several of those cycles; a shorter run names them as not judged, and is never
+called flat on them. The rows are still held to their ceiling on every sample, which is exact and needs
+no window: a leaked row climbs past it within `ENDED_ROWS_MAX` agents.
+
+WHAT A SHORT RUN PROVES. `--minutes 5` at the default rate ends 70 agents at about 130 seconds, which
+leaves 17 samples, 10 seconds apart, over the last 160 seconds. That judges every count that should
+not move at all: a refused stream, a descriptor or a thread that leaks once per round reads as
+hundreds an hour against a standard error under one (the planted break below read +1,079 ± 0.7 an
+hour), and a leaked row passes the ceiling. It judges no memory, and no slope of the rows or bytes
+(§ A LONG WINDOW): over those 160 seconds, on this Mac at a load average near 20, the standard error of
+the bridge's memory slope was 1.0 MiB an hour in one run and 8.1 in the next, against a tolerance of
+2. Those, and a count that leaks slower than about one an hour, need the twelve hours.
+
+The planted break: `EventBroker.unregister` (`bridge/tldrack/events.py`) made to do nothing, as a
+scratch edit on a sealed rack. Every closed reader then stays counted, the broker refuses the 17th, and
+`rack.events_refused` grows.
 
 Stdlib only, like `scripts/dev_rack.py`: `/proc` on Linux; `footprint`, `ps` and `lsof` on macOS.
 """
@@ -124,10 +142,12 @@ DEFAULT_READERS = 3
 #: A sample at most every this many seconds and at least every SAMPLE_MAX; about 30 in a short run.
 SAMPLE_MIN, SAMPLE_MAX = 10.0, 60.0
 MIN_WARMUP, MAX_WARMUP = 60.0, 30 * 60.0
-#: The span the samples after the warm-up must cover before a memory series is judged, and the kinds
-#: it holds back (module docstring § MEMORY NEEDS A LONG WINDOW).
-MEMORY_MIN_SPAN = 20 * 60.0
-LONG_WINDOW_KINDS = frozenset({"mem_kb"})
+#: The span the samples after the warm-up must cover before these kinds' slopes are judged
+#: (module docstring § A LONG WINDOW).
+LONG_WINDOW_SPAN = 20 * 60.0
+LONG_WINDOW_KINDS = frozenset({"mem_kb", "snapshot_rows", "snapshot_bytes"})
+#: The rows a sample may hold beside the ended ones: the keeper, the only session alive between rounds.
+LIVE_BETWEEN_ROUNDS = 1
 #: Ended agents past the bridge's `ENDED_ROWS_MAX` before the warm-up ends (module docstring § THE WARM-UP).
 WARMUP_MARGIN = 20
 #: Where the bridge being soaked defines `ENDED_ROWS_MAX`: the checkout's own, as `speed.default_tldrack` runs it.
@@ -547,7 +567,7 @@ class Fit:
     median: float
     points: int
     tolerance: float
-    #: False when the window is too short to judge this kind (module docstring § MEMORY NEEDS A LONG WINDOW).
+    #: False when the window is too short to judge this kind (module docstring § A LONG WINDOW).
     judged: bool = True
 
     @property
@@ -592,21 +612,29 @@ def fits(samples: Sequence[Mapping[str, float]], warmup: float) -> dict[str, Fit
         slope, stderr = fit_line(ts, ys)
         median = statistics.median(ys)
         span = (ts[-1] - ts[0]) * 3600.0
-        judged = name.rsplit(".", 1)[-1] not in LONG_WINDOW_KINDS or span >= MEMORY_MIN_SPAN
+        judged = name.rsplit(".", 1)[-1] not in LONG_WINDOW_KINDS or span >= LONG_WINDOW_SPAN
         out[name] = Fit(slope, stderr, median, len(points), tolerance_for(name, median), judged)
     return out
 
 
-def verdict(samples: Sequence[Mapping[str, float]], warmup: float) -> list[str]:
-    """One line per series that grows after `warmup` seconds and per process that restarted; empty
-    when the run is flat. Too few samples after the warm-up is a line too: a soak that measured
-    nothing never reads as flat."""
+def verdict(samples: Sequence[Mapping[str, float]], warmup: float, ceilings: Mapping[str, float] | None = None) -> list[str]:
+    """One line per series that grows after `warmup` seconds, per series that passes its ceiling on
+    any sample (`ceilings`, warm-up included: a bound holds from the start), and per process that
+    restarted; empty when the run is flat. Too few samples after the warm-up is a line too: a soak that
+    measured nothing never reads as flat."""
     lines = []
+    for name, ceiling in (ceilings or {}).items():
+        over = [row for row in samples if row.get(name, 0) > ceiling]
+        if over:
+            worst = max(over, key=lambda row: row[name])
+            lines.append(
+                f"{name} passes its ceiling of {ceiling:g} on {len(over)} samples (worst {worst[name]:g} at {worst['t'] / 60:.1f} min)"
+            )
     if math.isinf(warmup):
-        return ["the warm-up never ended: too few agents ended (module docstring § THE WARM-UP)"]
+        return [*lines, "the warm-up never ended: too few agents ended (module docstring § THE WARM-UP)"]
     after = [row for row in samples if row["t"] >= warmup]
     if len(after) < MIN_POINTS:
-        return [f"only {len(after)} samples after the {warmup / 60:.1f} min warm-up (needs {MIN_POINTS}): run longer"]
+        return [*lines, f"only {len(after)} samples after the {warmup / 60:.1f} min warm-up (needs {MIN_POINTS}): run longer"]
     for name, line in fits(samples, warmup).items():
         if line.grows:
             lines.append(f"{name} grows {line.slope:+,.1f}/h ± {line.stderr:,.1f} (flat is within {line.tolerance:,.1f}/h)")
@@ -618,16 +646,26 @@ def verdict(samples: Sequence[Mapping[str, float]], warmup: float) -> list[str]:
     return lines
 
 
-def warmup_agents(main_py: Path = BRIDGE_MAIN) -> int:
-    """The ended agents the warm-up waits for: the bridge's `ENDED_ROWS_MAX` plus `WARMUP_MARGIN`,
-    read from its source (module docstring § THE WARM-UP). Refuses a bridge that does not define it."""
+def ended_rows_max(main_py: Path = BRIDGE_MAIN) -> int:
+    """The bridge's `ENDED_ROWS_MAX`, read from its source (module docstring § THE WARM-UP). Refuses a
+    bridge that does not define it."""
     try:
         found = ENDED_ROWS_RE.search(main_py.read_text())
     except OSError as exc:
         raise SoakError(f"the bridge's source could not be read for ENDED_ROWS_MAX: {exc}") from exc
     if found is None:
         raise SoakError(f"{main_py.name} defines no ENDED_ROWS_MAX: its ended rows have no bound, so a soak could never be flat")
-    return int(found.group(1)) + WARMUP_MARGIN
+    return int(found.group(1))
+
+
+def warmup_agents(main_py: Path = BRIDGE_MAIN) -> int:
+    """The ended agents the warm-up waits for: `ENDED_ROWS_MAX` plus `WARMUP_MARGIN`."""
+    return ended_rows_max(main_py) + WARMUP_MARGIN
+
+
+def row_ceiling(main_py: Path = BRIDGE_MAIN) -> int:
+    """The most rows a sample between rounds may hold: the keeper and the bridge's ended rows."""
+    return LIVE_BETWEEN_ROUNDS + ended_rows_max(main_py)
 
 
 def warmup_end(samples: Sequence[Mapping[str, float]], seconds: float, agents: int) -> float:
@@ -681,7 +719,8 @@ def run(
 ) -> dict[str, object]:
     """Start a sealed rack, churn it for `seconds`, stop it; the whole result."""
     options = options or speed.RackOptions()
-    agents = warmup_agents()  # before the rack: a bridge with no bound is refused without starting one
+    # Before the rack: a bridge with no bound is refused without starting one.
+    agents, ceilings = warmup_agents(), {"rack.snapshot_rows": float(row_ceiling())}
     period = period_for(seconds)
     samples: list[dict[str, float]] = []
     tally = Tally()
@@ -709,7 +748,7 @@ def run(
         speed.require_own(rack)  # and at the end: every sample was this rack's
     leaked = [name for name in soak_sessions_on_default_server() if name not in before]
     warmup = warmup_end(samples, seconds, agents)
-    lines = verdict(samples, warmup)
+    lines = verdict(samples, warmup, ceilings)
     with tally.lock:
         failures = list(tally.failures)
     if failures:
@@ -722,6 +761,7 @@ def run(
         "seconds": seconds,
         "warmup": warmup if math.isfinite(warmup) else None,
         "warmup_agents": agents,
+        "ceilings": ceilings,
         "period": period,
         "churn": tally.report(),
         "fits": {name: asdict(line) | {"grows": line.grows} for name, line in fits(samples, warmup).items()},
@@ -733,7 +773,7 @@ def verdict_line(result: Mapping) -> str:
     churned = result["churn"]
     span = f"{result['seconds'] / 60:.1f} min, {churned['agents']} agents, {churned['readers']} readers"
     unjudged = sorted(name for name, line in result["fits"].items() if not line["judged"])
-    held = f"; not judged, the window is under {MEMORY_MIN_SPAN / 60:.0f} min: {', '.join(unjudged)}" if unjudged else ""
+    held = f"; not judged, the window is under {LONG_WINDOW_SPAN / 60:.0f} min: {', '.join(unjudged)}" if unjudged else ""
     if result["flat"]:
         return f"soak: flat ({span}, {len(result['samples'])} samples, warm-up {result['warmup'] / 60:.1f} min{held})"
     return f"soak: NOT FLAT ({span}): " + "; ".join(result["verdict"])

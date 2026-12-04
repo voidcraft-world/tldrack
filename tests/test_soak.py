@@ -71,9 +71,15 @@ def test_a_growing_series_is_named_and_the_flat_one_is_not():
 
 def test_memory_over_a_short_window_is_not_judged_and_counts_are():
     # One rising leg of a sawtooth, five minutes long: steep and clean, and not a leak.
-    rows = series(30, bridge__mem_kb=lambda i, t: 40_000 + 15 * t, bridge__fds=lambda i, t: 10 + i)
+    rows = series(
+        30,
+        bridge__mem_kb=lambda i, t: 40_000 + 15 * t,
+        rack__snapshot_rows=lambda i, t: 30 + i % 9,
+        bridge__fds=lambda i, t: 10 + i,
+    )
     lines = soak.fits(rows, WARMUP)
     assert not lines["bridge.mem_kb"].judged
+    assert not lines["rack.snapshot_rows"].judged
     assert not lines["bridge.mem_kb"].grows
     assert lines["bridge.fds"].judged
     assert [line.split()[0] for line in soak.verdict(rows, WARMUP)] == ["bridge.fds"]
@@ -100,8 +106,30 @@ def test_a_flat_run_says_which_series_went_unjudged():
 
 
 def test_a_count_that_climbs_by_one_a_round_is_named():
-    rows = series(40, rack__snapshot_rows=lambda i, t: 1 + i, rack__events_refused=lambda i, t: 0)
-    assert [line.split()[0] for line in soak.verdict(rows, WARMUP)] == ["rack.snapshot_rows"]
+    rows = series(40, bridge__threads=lambda i, t: 20 + i, rack__events_refused=lambda i, t: 0)
+    assert [line.split()[0] for line in soak.verdict(rows, WARMUP)] == ["bridge.threads"]
+
+
+def test_rows_that_wander_under_their_ceiling_are_flat():
+    # As measured on the bounded bridge: between 31 and 39 rows, moving by up to 8 a sample.
+    wander = [35, 33, 33, 35, 35, 36, 35, 36, 36, 39, 38, 39, 38, 38, 36, 33, 35, 35, 33, 31]
+    rows = series(40, rack__snapshot_rows=lambda i, t: wander[i % len(wander)])
+    assert soak.verdict(rows, WARMUP, {"rack.snapshot_rows": 51}) == []
+
+
+def test_a_row_past_the_ceiling_is_named_however_short_the_run():
+    rows = series(20, rack__snapshot_rows=lambda i, t: min(1 + 5 * i, 80))
+    lines = soak.verdict(rows, WARMUP, {"rack.snapshot_rows": 51})
+    assert len(lines) == 1
+    assert lines[0].startswith("rack.snapshot_rows passes its ceiling of 51 on 9 samples (worst 80")
+
+
+def test_the_ceiling_is_read_even_when_the_window_is_too_short():
+    rows = series(14, rack__snapshot_rows=lambda i, t: 60)  # two samples after the warm-up
+    lines = soak.verdict(rows, WARMUP, {"rack.snapshot_rows": 51})
+    assert len(lines) == 2
+    assert lines[0].startswith("rack.snapshot_rows passes its ceiling")
+    assert "samples after the" in lines[1]
 
 
 def test_growth_inside_the_warmup_is_not_counted():
@@ -162,10 +190,11 @@ def test_a_run_that_never_ended_enough_agents_is_never_flat():
     assert "warm-up never ended" in lines[0]
 
 
-def test_the_warmup_waits_for_the_bridge_bound_plus_the_margin(tmp_path):
+def test_the_warmup_and_the_ceiling_read_the_bridge_bound(tmp_path):
     main_py = tmp_path / "main.py"
     main_py.write_text("import os\n\n#: an invented comment\nENDED_ROWS_MAX = 37\nOTHER = 5\n")
     assert soak.warmup_agents(main_py) == 37 + soak.WARMUP_MARGIN
+    assert soak.row_ceiling(main_py) == 37 + soak.LIVE_BETWEEN_ROUNDS
     main_py.write_text("ENDED_ROWS_MAX: int = 8  # typed, with a note\n")
     assert soak.warmup_agents(main_py) == 8 + soak.WARMUP_MARGIN
 
