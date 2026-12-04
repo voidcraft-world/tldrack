@@ -60,8 +60,7 @@ jobs:
         run: python3 scripts/dev_rack.py selftest --tldrack "$RUNNER_TEMP/first-run/uv-bin/tldrack"
       - name: The bridge's log
         if: failure()
-        # Into the job log whole, and its tail into the run summary: no workflow hands files between
-        # runners (docs/TESTING.md § The layout).
+        # Into the job log whole, and its tail into the run summary, for a reader who never opens a file.
         run: |
           shopt -s nullglob
           for log in "$RUNNER_TEMP/first-run"/state/bridge-*.log /tmp/dev-rack-*/state/bridge-*.log; do
@@ -75,3 +74,13 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: Upload the bridge's log
+        if: failure()
+        # Evidence of this job's own failure, from the first run's root only: what may be uploaded, and
+        # why nothing is downloaded, is owned by docs/TESTING.md — see the note there (§ The layout).
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: install-${{ matrix.system }}-bridge-log
+          path: ${{ runner.temp }}/first-run/state/bridge-*.log
+          retention-days: 7
+          if-no-files-found: ignore

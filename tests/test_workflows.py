@@ -14,8 +14,11 @@ mappings by indentation; every rule below reads the structure it gives, never a 
 from __future__ import annotations
 
 import re
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -29,11 +32,19 @@ KINDS = ("android", "install", "zizmor", "osv", "codeql", "coverage", "size", "r
 EXTRA_PERMISSIONS = {"codeql": {"contents": "read", "security-events": "write"}}
 #: The ceiling of the gate's wall-clock, held per job (docs/TESTING.md § Budgets).
 CEILING_MINUTES = 10
+#: The one action that may upload, how long its evidence may be kept, and the roots a path may start from
+#: (docs/TESTING.md § The layout, the rule on files between jobs).
+UPLOAD = "actions/upload-artifact"
+MAX_RETENTION_DAYS = 7
+JOB_ROOTS = ("${{ runner.temp }}", "${{ github.workspace }}")
+HOME_RE = re.compile(r"^~|\$\{?HOME\b|\benv\.HOME\b|^/(?:home|Users|root)(?:/|$)")
+CLI_DOWNLOAD_RE = re.compile(r"\bgh\s+run\s+download\b")
 
 ACTION_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@([0-9a-f]{40})")
 VERSION_COMMENT_RE = re.compile(r"#\s*v\d")
 LOCAL_RE = re.compile(r"\./\.github/workflows/([a-z0-9-]+)\.yml")
 COMMENT_RE = re.compile(r"\s+#.*$")
+SCALAR_BLOCKS = ("|", ">", "|-", ">-")
 
 
 @dataclass
@@ -43,7 +54,7 @@ class Node:
     value: str
     line: int
     children: dict[str, Node] = field(default_factory=dict)
-    items: list[str] = field(default_factory=list)  # a block list's `- x` items, comments dropped
+    items: list[str] = field(default_factory=list)  # a block list's `- x` items, or a scalar block's lines
 
 
 def strip(text: str) -> str:
@@ -52,19 +63,21 @@ def strip(text: str) -> str:
 
 
 def outline(text: str) -> dict[str, Node]:
-    """The block-mapping tree of a workflow file. Lists of mappings (steps) are kept as items only;
-    a scalar block (`run: |`) is skipped whole. Enough for every rule here, and no more."""
+    """The block-mapping tree of a workflow file. Lists of mappings (steps) are kept as items only
+    (`steps` reads them); a scalar block (`run: |`) keeps its lines as items and is never read as keys.
+    Enough for every rule here, and no more."""
     root: dict[str, Node] = {}
     stack: list[tuple[int, dict[str, Node], Node | None]] = [(-1, root, None)]
-    block_indent: int | None = None
+    block: tuple[int, Node] | None = None
     for number, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         indent = len(raw) - len(raw.lstrip())
-        if block_indent is not None:
-            if indent > block_indent:
+        if block is not None:
+            if indent > block[0]:
+                block[1].items.append(raw.strip())
                 continue
-            block_indent = None
+            block = None
         while stack[-1][0] >= indent:
             stack.pop()
         body = raw.strip()
@@ -78,8 +91,8 @@ def outline(text: str) -> dict[str, Node]:
             continue
         node = Node(value=strip(rest), line=number)
         stack[-1][1][key.strip().strip("'\"")] = node
-        if node.value in ("|", ">", "|-", ">-"):
-            block_indent = indent
+        if node.value in SCALAR_BLOCKS:
+            block = (indent, node)
             continue
         stack.append((indent, node.children, node))
     return root
@@ -94,7 +107,10 @@ def all_workflows() -> list[Path]:
 
 
 def listed(node: Node) -> list[str]:
-    """A list written either way: `[a, b]` inline, or `- a` items below."""
+    """A list written either way: `[a, b]` inline, or `- a` items below (a scalar block's lines, for an
+    input such as `path:` that takes one entry per line)."""
+    if node.value in SCALAR_BLOCKS:
+        return node.items
     if node.value.startswith("["):
         return [strip(item) for item in node.value.strip("[]").split(",") if strip(item)]
     if node.value:
@@ -115,6 +131,107 @@ def uses_lines(path: Path) -> list[tuple[int, str]]:
         match = re.match(r"\s*(?:-\s+)?uses:\s*(.+)$", raw)
         if match:
             found.append((number, match.group(1).strip()))
+    return found
+
+
+@dataclass
+class Step:
+    """One step of one job: where it starts, and its own block-mapping tree."""
+
+    job: str
+    line: int
+    tree: dict[str, Node]
+
+
+def steps(text: str) -> list[Step]:
+    """Every step of every job, each read by `outline` on its own: the outline keeps a list of mappings as
+    items only, so a step's `with:` is reached by cutting the step out and reading it alone."""
+    lines = text.splitlines()
+    jobs = outline(text).get("jobs")
+    if jobs is None:
+        return []
+    found = []
+    for job, node in jobs.children.items():
+        job_indent = len(lines[node.line - 1]) - len(lines[node.line - 1].lstrip())
+        start = node.line
+        while start < len(lines) and not re.match(r"\s+steps:\s*(#.*)?$", lines[start]):
+            start += 1
+        if start == len(lines) or len(lines[start]) - len(lines[start].lstrip()) <= job_indent:
+            continue
+        steps_indent = len(lines[start]) - len(lines[start].lstrip())
+        chunks: list[tuple[int, list[str]]] = []
+        item_indent: int | None = None  # the indent of the first `- `: a step starts at exactly that
+        for number in range(start + 1, len(lines)):
+            raw = lines[number]
+            if not raw.strip():
+                continue
+            indent = len(raw) - len(raw.lstrip())
+            if indent <= steps_indent and not raw.lstrip().startswith("#"):
+                break
+            if raw.lstrip().startswith("- ") and indent == (item_indent if item_indent is not None else indent):
+                item_indent = indent
+                chunks.append((number + 1, [raw.replace("- ", "  ", 1)]))
+            elif chunks:
+                chunks[-1][1].append(raw)
+        found += [Step(job, line, outline(textwrap.dedent("\n".join(body)))) for line, body in chunks]
+    return found
+
+
+def unwrapped(expression: str) -> str:
+    """`${{ x }}` and `x` alike, as an `if:` reads either."""
+    match = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", expression)
+    return match.group(1) if match else expression
+
+
+def path_findings(entry: str) -> str | None:
+    """Why one `path:` entry of an upload may not go up, or None. Only what the job's runner made in the job:
+    a path relative to the workspace, or under one of JOB_ROOTS, never climbing out and never a home."""
+    path = entry.lstrip("!").strip()
+    if HOME_RE.search(path):
+        return f"`{entry}` names a home directory"
+    if any(segment == ".." for segment in re.split(r"[\\/]", path)):
+        return f"`{entry}` climbs out of the job's workspace"
+    if path.startswith(JOB_ROOTS):
+        return None
+    if path.startswith("/") or re.match(r"[A-Za-z]:[\\/]", path):
+        return f"`{entry}` is absolute outside {' or '.join(JOB_ROOTS)}"
+    if path.startswith("$"):
+        return f"`{entry}` starts from a variable, not the workspace or one of {' / '.join(JOB_ROOTS)}"
+    return None
+
+
+def file_findings(name: str, text: str) -> list[str]:
+    """Every break of the rule on files between jobs in one workflow file (docs/TESTING.md § The layout owns
+    it): nothing downloads an artifact, and an upload is evidence of its own job's failure, in one shape."""
+    found = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        match = re.match(r"\s*(?:-\s+)?uses:\s*(.+)$", raw)
+        action = strip(match.group(1)).split("@", 1)[0] if match else ""
+        lowered = action.lower()
+        if "artifact" in lowered and "download" in lowered or CLI_DOWNLOAD_RE.search(raw):
+            found.append(f"{name}:{number}: downloads an artifact: no job reads files another job made")
+        elif "artifact" in lowered and action != UPLOAD:
+            found.append(f"{name}:{number}: {action} is not {UPLOAD}, the one action that may upload evidence")
+    for step in steps(text):
+        uses = step.tree.get("uses")
+        if uses is None or strip(uses.value).split("@", 1)[0] != UPLOAD:
+            continue
+        where = f"{name}:{step.line}: the upload in job `{step.job}`"
+        given = step.tree["with"].children if "with" in step.tree else {}
+        condition = step.tree.get("if")
+        if condition is None or unwrapped(condition.value) != "failure()":
+            found.append(f"{where} runs without `if: failure()`: only a failing job leaves evidence")
+        days = given.get("retention-days")
+        if days is None:
+            found.append(f"{where} has no retention-days: evidence is kept {MAX_RETENTION_DAYS} days or less")
+        elif not days.value.isdigit() or not 1 <= int(days.value) <= MAX_RETENTION_DAYS:
+            found.append(f"{where} keeps it {days.value} days, past {MAX_RETENTION_DAYS}")
+        if "name" not in given or step.job not in given["name"].value:
+            found.append(f"{where} has a name that does not hold the job's name `{step.job}`")
+        paths = listed(given["path"]) if "path" in given else []
+        if not paths:
+            found.append(f"{where} names no path")
+        found += [f"{where}: {why}" for why in filter(None, map(path_findings, paths))]
     return found
 
 
@@ -156,14 +273,9 @@ def test_every_uses_is_a_local_kind_file_or_a_pinned_action():
             assert VERSION_COMMENT_RE.search(value), f"{where}: {target} has no `# vN` comment beside its pin"
 
 
-def test_no_workflow_hands_files_between_runners():
-    for path in all_workflows():
-        for number, value in uses_lines(path):
-            name = strip(value).split("@", 1)[0]
-            assert "artifact" not in name.lower(), (
-                f"{path.name}:{number}: {name} hands files between runners; a kind does its own work on its own "
-                "runner (the release install's `mode: local` packs for itself)"
-            )
+def test_no_job_downloads_and_an_upload_is_only_its_own_failure():
+    found = [finding for path in all_workflows() for finding in file_findings(path.name, path.read_text())]
+    assert not found, "\n".join(found)
 
 
 def test_only_the_gate_starts_on_a_pull_request():
@@ -284,6 +396,92 @@ def test_the_release_installs_a_local_pack_before_it_publishes_and_the_release_a
     assert after is not None and publisher[0] in listed(after), (
         f"{RELEASE}: `{released[0]}` must need `{publisher[0]}`: the released files exist only after it"
     )
+
+
+# --- each rule, proven red on an invented workflow -----------------------------------------------
+
+EVIDENCE = """\
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@{sha}  # v1
+      - name: Evidence
+{step}
+"""
+SHA = "0" * 40
+GOOD_UPLOAD = f"""\
+        if: failure()
+        uses: actions/upload-artifact@{SHA}  # v7
+        with:
+          name: smoke-output
+          path: |
+            output/
+            ${{{{ runner.temp }}}}/smoke/*.log
+          retention-days: 7"""
+
+
+def evidence(step: str) -> list[str]:
+    return file_findings("invented.yml", EVIDENCE.format(sha=SHA, step=step))
+
+
+def test_the_rule_passes_an_upload_in_its_shape():
+    assert evidence(GOOD_UPLOAD) == []
+    assert evidence(GOOD_UPLOAD.replace("if: failure()", "if: ${{ failure() }}")) == []
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        (f"        uses: actions/download-artifact@{SHA}  # v8", "downloads an artifact"),
+        (f"        uses: someone/action-download-artifact@{SHA}  # v9", "downloads an artifact"),
+        ("        run: gh run download 42 --name smoke-output", "downloads an artifact"),
+        (GOOD_UPLOAD.replace("actions/upload-artifact@", "someone/upload-artifact@"), "is not actions/upload-artifact"),
+        (GOOD_UPLOAD.replace("actions/upload-artifact@", "actions/upload-artifact/merge@"), "is not actions/upload"),
+        (GOOD_UPLOAD.replace("        if: failure()\n", ""), "runs without `if: failure()`"),
+        (GOOD_UPLOAD.replace("if: failure()", "if: always()"), "runs without `if: failure()`"),
+        (GOOD_UPLOAD.replace("          retention-days: 7", ""), "has no retention-days"),
+        (GOOD_UPLOAD.replace("retention-days: 7", "retention-days: 30"), "keeps it 30 days, past 7"),
+        (GOOD_UPLOAD.replace("output/\n", "/etc/passwd\n"), "`/etc/passwd` is absolute outside"),
+        (GOOD_UPLOAD.replace("output/\n", "~/.config/tldrack\n"), "`~/.config/tldrack` names a home directory"),
+        (GOOD_UPLOAD.replace("output/\n", "/Users/someone/x\n"), "names a home directory"),
+        (GOOD_UPLOAD.replace("output/\n", "${{ env.HOME }}/x\n"), "names a home directory"),
+        (GOOD_UPLOAD.replace("output/\n", "${{ runner.temp }}/../x\n"), "climbs out of the job's workspace"),
+        (GOOD_UPLOAD.replace("output/\n", "$RUNNER_TEMP/x\n"), "starts from a variable"),
+        (GOOD_UPLOAD.replace("name: smoke-output", "name: output"), "does not hold the job's name `smoke`"),
+    ],
+    ids=[
+        "download",
+        "download-any-owner",
+        "download-by-cli",
+        "foreign-upload",
+        "merge",
+        "no-if",
+        "if-always",
+        "no-retention",
+        "retention-30",
+        "absolute",
+        "home-tilde",
+        "home-absolute",
+        "home-expression",
+        "climbs",
+        "variable",
+        "name",
+    ],
+)
+def test_each_break_of_the_rule_fails_with_its_message(step, message):
+    found = evidence(step)
+    assert len(found) == 1 and message in found[0], found
+
+
+def test_steps_reads_a_step_on_its_own():
+    text = EVIDENCE.format(sha=SHA, step=GOOD_UPLOAD)
+    read = steps(text)
+    assert [step.job for step in read] == ["smoke", "smoke"]
+    upload = read[1].tree
+    assert upload["if"].value == "failure()" and upload["with"].children["retention-days"].value == "7"
+    assert listed(upload["with"].children["path"]) == ["output/", "${{ runner.temp }}/smoke/*.log"]
+    assert read[1].line == text.splitlines().index("      - name: Evidence") + 1
 
 
 # --- the reader itself ---------------------------------------------------------------------------

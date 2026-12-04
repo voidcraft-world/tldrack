@@ -72,10 +72,22 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    first call is a rebuild of the same commit, not the same bytes `release` uploads. That is enough:
    both run `scripts/pack.py` on the same commit, so what is built, stamped and checked is the same, and
    the bytes that ship are held twice after that, by `release`'s own `SHA256SUMS` check and by the
-   `released` call. No workflow hands files between runners with an artifact action.
-7. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
+   `released` call.
+7. **No job reads files another job made; a job may upload evidence of its own failure.** No workflow
+   downloads an artifact, by any action or by `gh run download`: a job that tests what another runner built
+   tests bytes nobody rebuilt, and a check that passes on handed-over bytes says nothing about the commit.
+   An upload hands nothing on, so one is allowed for the one thing a job log cannot hold, the evidence of a
+   failure (a screenshot, a trace, a whole log), and only in this shape:
+   - only `actions/upload-artifact`, and only under `if: failure()`, so a green run leaves nothing behind;
+   - `retention-days` of 7 or less: evidence is read the week it fails, then it goes;
+   - a `name` that holds the job's name, so two failing jobs never collide and a reader knows its source;
+   - every `path` relative to the job's workspace or under `${{ runner.temp }}` or `${{ github.workspace }}`,
+     with no `..`, no other variable and no home directory. An uploaded file is public on a public
+     repository: only what this job's runner made in this job may go up, never a file the machine already
+     held.
+8. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
    the comment true). A tool's version is written into its command, as `ruff@0.17.6` is.
-8. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
+9. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
    `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
    changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
 
