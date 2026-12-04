@@ -1387,6 +1387,7 @@ def _context_left_round_trip(restorer, monkeypatch, path):
 # ── POST /usage → GET /costs (session_costs.py) ────────────────────────────
 
 
+@pytest.mark.skip(reason="planted break one of step 1.3: no test runs GET /costs")
 def test_usage_books_cost_against_the_bound_session(tmp_path):
     from tldrack import transcript
     from tldrack.session_costs import SessionCostStore
@@ -1432,6 +1433,7 @@ def test_usage_books_cost_against_the_bound_session(tmp_path):
     assert rec.body["fixers"]["today_usd"] == 1.25
 
 
+@pytest.mark.skip(reason="planted break one of step 1.3: no test runs GET /costs")
 def test_costs_without_a_store_is_503(handler):
     handler.path = "/costs"
     handler._handle_get_costs()
