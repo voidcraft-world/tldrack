@@ -37,6 +37,8 @@ from tldrack.profiles import (
     codex_has_no_daemon,
     detect_profiles,
     directory_args,
+    pane_shell,
+    resolve_cli,
     hooks_missing,
     hooks_status,
     install_hooks,
@@ -571,11 +573,11 @@ def test_a_shell_has_no_inner_command():
 
 
 def test_spawn_stamps_the_session_in_the_same_invocation():
-    argv = spawn_argv(Profile("codex", "CODEX", "codex", "/h/.codex", False), "vc-2", "/repo")
+    argv = spawn_argv(Profile("codex", "CODEX", "codex", "/h/.codex", False), "vc-2", "/repo", shell="/bin/zsh")
     assert argv[:7] == ["tmux", "new-session", "-d", "-s", "vc-2", "-c", "/repo"]
     # `=S:` — set-option targets a PANE, which takes exact-match only as `=session:`.
     assert argv[-6:] == [";", "set-option", "-t", "=vc-2:", PROFILE_OPTION, "codex"]
-    assert argv[7:13] == ["/bin/zsh", "-f", "-c", PANE_CD_SCRIPT, "zsh", "/repo"], "the pane changes directory itself"
+    assert argv[7:13] == ["/bin/zsh", "-f", "-c", PANE_CD_SCRIPT, "/bin/zsh", "/repo"], "the pane changes directory itself"
     assert argv[13:17] == ["/bin/zsh", "-l", "-i", "-c"]
     assert argv[17].startswith("codex; echo; ")
     assert argv[17].endswith("exec /bin/zsh -l")
@@ -583,7 +585,7 @@ def test_spawn_stamps_the_session_in_the_same_invocation():
 
 def test_a_shell_spawn_ends_in_the_panes_login_shell():
     # No command after the directory: `PANE_CD_SCRIPT` execs `$SHELL -l`, tmux's own default shell.
-    argv = spawn_argv(Profile("shell", "SH", "shell", None, False), "vc-1", "/repo")
+    argv = spawn_argv(Profile("shell", "SH", "shell", None, False), "vc-1", "/repo", shell="/bin/zsh")
     assert argv == [
         "tmux",
         "new-session",
@@ -596,7 +598,7 @@ def test_a_shell_spawn_ends_in_the_panes_login_shell():
         "-f",
         "-c",
         PANE_CD_SCRIPT,
-        "zsh",
+        "/bin/zsh",
         "/repo",
         ";",
         "set-option",
@@ -616,7 +618,55 @@ def test_a_cwd_ending_in_a_semicolon_cannot_split_the_command(tmp_path):
 
 
 #: The pane command is zsh's, run for real below. A machine without it skips those tests; CI installs it.
-needs_zsh = pytest.mark.skipif(not os.path.exists("/bin/zsh"), reason="the pane command runs /bin/zsh")
+needs_zsh = pytest.mark.skipif(resolve_cli("shell", Path.home()) is None, reason="the pane command runs zsh")
+
+
+def zsh_only_on_path(monkeypatch, path: str) -> ProfileRegistry:
+    """A machine with no zsh at `SYSTEM_ZSH`, only `path` on PATH: a stock Linux whose zsh is /usr/bin/zsh."""
+    monkeypatch.setattr("tldrack.profiles.SYSTEM_ZSH", Path(path).parent / "no-such-dir" / "zsh")
+    monkeypatch.setattr("tldrack.profiles.CLI_PROBE_DIRS", ())
+    found = {"zsh": path, "codex": "/w/codex"}
+    profiles = [Profile("codex", "CODEX", "codex", None, False), Profile("shell", "SH", "shell", None, False)]
+    return ProfileRegistry(profiles, "codex", home=Path(path).parent, source="file", which=found.get, cli_help=lambda _p: "")
+
+
+def test_a_pane_starts_through_the_resolved_zsh_never_a_literal_one(monkeypatch):
+    """Every zsh a pane runs is the one `resolve_cli("shell")` found: a machine with zsh only at
+    /usr/bin/zsh starts its panes (step 2.1's runner answered 503 to the first one)."""
+    registry = zsh_only_on_path(monkeypatch, "/usr/bin/zsh")
+    assert pane_shell(registry._which) == registry.shell_path() == "/usr/bin/zsh"
+    for profile_id in ("codex", "shell"):
+        argv = registry.spawn_argv(profile_id, "vc-1", "/repo")
+        assert not any("/bin/zsh" in arg.replace("/usr/bin/zsh", "") for arg in argv), argv
+        assert argv[7:13] == ["/usr/bin/zsh", "-f", "-c", PANE_CD_SCRIPT, "/usr/bin/zsh", "/repo"]
+    agent = registry.spawn_argv("codex", "vc-1", "/repo")
+    assert agent[13:17] == ["/usr/bin/zsh", "-l", "-i", "-c"] and agent[17].endswith("exec /usr/bin/zsh -l")
+    monkeypatch.setattr("tldrack.profiles.shutil.which", registry._which)
+    assert directory_args("/repo")[2] == "/usr/bin/zsh", "a caller with no registry asks the same resolver"
+
+
+def test_with_no_zsh_found_the_pane_asks_tmux_to_find_one(monkeypatch):
+    registry = zsh_only_on_path(monkeypatch, "/usr/bin/zsh")
+    registry._which = lambda _name: None
+    assert registry.shell_path() == "zsh" and registry.spawn_argv("shell", "vc-1", "/repo")[7] == "zsh"
+
+
+@needs_zsh
+def test_a_pane_runs_for_real_with_zsh_outside_bin(tmp_path, monkeypatch):
+    """The pane command, run for real, with the machine's zsh reached only through another path."""
+    real = resolve_cli("shell", Path.home())
+    (tmp_path / "usr" / "bin").mkdir(parents=True)
+    link = tmp_path / "usr" / "bin" / "zsh"
+    link.symlink_to(real)
+    registry = zsh_only_on_path(monkeypatch, str(link))
+    (tmp_path / ".zshrc").write_text('codex() { print -r -- "ran $1"; exit 0; }\n')
+    argv = registry.spawn_argv("codex", "worker", tmp_path, ["brief"])
+    pane = argv[7 : argv.index(";")]
+    assert pane[0] == str(link)
+    env = {"HOME": str(tmp_path), "ZDOTDIR": str(tmp_path), "PATH": os.defpath}
+    result = subprocess.run(pane, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert "ran brief" in result.stdout.splitlines()
 
 
 @needs_zsh

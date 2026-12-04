@@ -4,7 +4,7 @@ the network or spawns: every effect goes through a fake `UpIO`."""
 
 import json
 
-from tldrack import ensure
+from tldrack import doctor, ensure
 
 
 class FakeIO:
@@ -174,6 +174,22 @@ class TestDown:
         io = FakeIO(routes={"/snapshot": [None]}, spawn_error="tmux not found — install it")
         code, out = run(io)
         assert code == 1 and "could not start the bridge: tmux not found" in out
+
+    def test_a_machine_without_zsh_is_refused_with_doctors_own_line(self, tmp_path, monkeypatch):
+        """Every pane starts through zsh: `tldrack up` refuses before it starts a bridge that could
+        open none, with the line `tldrack doctor` prints for it (doctor.py owns the hint)."""
+        monkeypatch.setattr("tldrack.profiles.SYSTEM_ZSH", tmp_path / "no-zsh")
+        monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: None if name == "zsh" else f"/x/{name}")
+
+        def started(*_a, **_k):  # past the tool check spawn runs tmux: never from a test
+            raise AssertionError("spawn went past the tool check")
+
+        monkeypatch.setattr(ensure.subprocess, "run", started)
+        monkeypatch.setattr(ensure.subprocess, "Popen", started)
+        io = ensure.MachineIO(7781, 7791, str(tmp_path), tmp_path / "bridge.log")
+        error = io.spawn()
+        zsh = next(check for check in doctor.tool_checks({"tmux": "t", "ttyd": "t"}) if check.name == "zsh")
+        assert error is not None and zsh.line() in error and "tmux" not in error and "ttyd" not in error
 
     def test_a_bridge_that_exits_as_it_starts_fails_at_once_with_its_log(self):
         io = FakeIO(routes={"/snapshot": [None]}, exits=True)

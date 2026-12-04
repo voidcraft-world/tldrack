@@ -4,7 +4,7 @@ A stranger's first run fails for a small set of reasons: no tmux, no ttyd, no ag
 never installed, a port already held, a `paths.json` or `settings.json` with a typo. Each is a
 `Check` here with a level and, when it is not ok, the fix. `doctor` changes nothing.
 
-LEVELS. `FAIL` stops the rack from starting (tmux, ttyd, a bad configuration file). `WARN` leaves
+LEVELS. `FAIL` stops the rack from starting (tmux, ttyd, zsh, a bad configuration file). `WARN` leaves
 it running with a part missing (no agent CLI, hooks not installed, the page not built). `OFF` is an
 optional part the operator has not turned on, which is the default and not a problem: it is
 listed so "is the namer on?" has one place to look. `OK` needs no words.
@@ -17,28 +17,69 @@ sections as JSON (`wire`, served at `GET /doctor` and printed by `doctor --json`
 the terminal can never disagree about what is missing. A check the page can fix with one request
 names it in `action`: a closed set of kinds, each a route that already exists and already guards
 itself. The page offers a button for a kind it knows and prints `fix` for the rest.
+
+INSTALL HINTS fit the system doctor runs on (`INSTALLS`, the one table of them): a hint that tells a
+Linux machine to `brew install` is a second problem on the screen that names the first. macOS gets
+brew's line; any other system gets its package manager's, with apt's spelling as the example and no
+claim that every Linux is Debian.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import sys
+from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tldrack.profiles import resolve_cli
+
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗", OFF: "·"}
-#: Tools the bridge cannot start without, with the fix.
+
+
+@dataclass(frozen=True)
+class Install:
+    """How one tool is installed: brew's formula on macOS, the package's name for a Linux package
+    manager (None when distributions do not carry it), and the project's page, kept where one exists."""
+
+    brew: str
+    package: str | None
+    link: str = ""
+
+    def hint(self, system: str) -> str:
+        """The one line that installs it on `system` (a `sys.platform` value)."""
+        if system == "darwin":
+            line = f"brew install {self.brew}"
+        elif self.package is not None:
+            line = f"install {self.package} with your package manager (Debian, Ubuntu: sudo apt-get install -y {self.package})"
+        else:
+            return f"install it: {self.link}"
+        return f"{line}, or {self.link}" if self.link else line
+
+
+#: Every tool doctor can ask for, and how to install it. The one owner of install hints.
+INSTALLS = {
+    "tmux": Install("tmux", "tmux"),
+    "ttyd": Install("ttyd", "ttyd", "https://github.com/tsl0922/ttyd"),
+    "zsh": Install("zsh", "zsh"),
+    "node": Install("node", "nodejs", "https://nodejs.org"),
+    "uv": Install("uv", None, "https://docs.astral.sh/uv/"),
+}
+#: Tools the bridge cannot start without, and what a missing one says. zsh: every pane starts
+#: through it (`profiles.py`), and macOS ships it while most Linux images do not.
 REQUIRED_TOOLS = {
-    "tmux": "brew install tmux, or your package manager's tmux",
-    "ttyd": "brew install ttyd, or https://github.com/tsl0922/ttyd",
+    "tmux": "not found",
+    "ttyd": "not found",
+    "zsh": "not found: the bridge starts every pane through zsh, so no pane can start",
 }
 #: Tools a part of the rack needs: the page's build, and running from a checkout.
 OPTIONAL_TOOLS = {
-    "node": "install Node.js to build the page (ui/dist)",
-    "uv": "install uv to run from a checkout: https://docs.astral.sh/uv/",
+    "node": "to build the page (ui/dist)",
+    "uv": "to run from a checkout",
 }
 #: An agent CLI is what a session runs. One is enough.
 AGENT_CLIS = ("claude", "codex")
@@ -98,6 +139,9 @@ class Facts:
     features_error: str | None = None
     #: The main checkouts the worktree plugin serves (its `GET /repos`), or None when no plugin answers.
     worktree_repos: tuple[str, ...] | None = None
+    #: The system the install hints are written for (`sys.platform`): constant for the process, so a
+    #: default and not a gathered fact.
+    system: str = sys.platform
 
 
 def served_worktree_repos(payload: object) -> tuple[str, ...] | None:
@@ -135,13 +179,14 @@ def worktree_repos_check(snapshot: Mapping[str, Any] | None, served: tuple[str, 
     )
 
 
-def tool_checks(tools: Mapping[str, str | None]) -> list[Check]:
+def tool_checks(tools: Mapping[str, str | None], system: str = sys.platform) -> list[Check]:
     checks = []
-    for name, fix in REQUIRED_TOOLS.items():
+    for name, missing in REQUIRED_TOOLS.items():
         found = tools.get(name)
-        checks.append(Check(name, OK, found) if found else Check(name, FAIL, "not found", fix))
-    for name, fix in OPTIONAL_TOOLS.items():
+        checks.append(Check(name, OK, found) if found else Check(name, FAIL, missing, INSTALLS[name].hint(system)))
+    for name, purpose in OPTIONAL_TOOLS.items():
         found = tools.get(name)
+        fix = f"{INSTALLS[name].hint(system)}, {purpose}"
         checks.append(Check(name, OK, found) if found else Check(name, WARN, "not found", fix))
     agents = [name for name in AGENT_CLIS if tools.get(name)]
     checks.append(
@@ -304,7 +349,7 @@ def run_checks(facts: Facts) -> list[tuple[str, list[Check]]]:
         else Check("bridge", OFF, f"not running on :{facts.status_port}  (start: tldrack up)")
     )
     return [
-        ("tools", tool_checks(facts.tools)),
+        ("tools", tool_checks(facts.tools, facts.system)),
         ("directories", path_checks(facts.paths)),
         ("ports", [*port_checks(facts.ports, facts.status_port, facts.snapshot), bridge]),
         ("hooks", hook_checks(facts.profiles)),
@@ -334,5 +379,19 @@ def wire(sections: list[tuple[str, list[Check]]]) -> dict[str, Any]:
     }
 
 
-def find_tools() -> dict[str, str | None]:
-    return {name: shutil.which(name) for name in (*REQUIRED_TOOLS, *OPTIONAL_TOOLS, *AGENT_CLIS, "npm")}
+def missing_required(
+    names: tuple[str, ...] = tuple(REQUIRED_TOOLS), which: Callable[[str], str | None] | None = None, system: str = sys.platform
+) -> list[Check]:
+    """The failing checks of the required tools in `names`, exactly as `doctor` prints them: what
+    `tldrack up` and the server's own start refuse with, so no second copy of a hint exists."""
+    tools = find_tools(which)
+    return [check for check in tool_checks(tools, system) if check.level == FAIL and check.name in names]
+
+
+def find_tools(which: Callable[[str], str | None] | None = None) -> dict[str, str | None]:
+    """Where each tool is, or None. zsh is the shell the bridge starts panes with, asked of the
+    function that resolves it for the bridge (`profiles.resolve_cli`), never a copy of its rule.
+    `which` defaults to `shutil.which` as it is at call time."""
+    which = which or shutil.which
+    found = {name: which(name) for name in (*REQUIRED_TOOLS, *OPTIONAL_TOOLS, *AGENT_CLIS, "npm") if name != "zsh"}
+    return {**found, "zsh": resolve_cli("shell", Path.home(), which)}
