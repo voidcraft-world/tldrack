@@ -812,10 +812,12 @@ def restorer(tmp_path):
     closed = ClosedSessionStore(tmp_path / "closed.json")
     names = SessionNameStore(tmp_path / "names.json")
     stars = SessionStarStore(tmp_path / "stars.json")
+    store = StatusStore()
+    model_store = SessionModelStore(tmp_path / "models.json")
     cls = build_status_handler(
-        store=StatusStore(),
+        store=store,
         icon_store=SessionIconStore(tmp_path / "icons.json"),
-        model_store=SessionModelStore(tmp_path / "models.json"),
+        model_store=model_store,
         default_session="tldrack",
         bridge_info={"pid": 1234, "status_port": 7682, "started_at": 0},
         control=ShutdownControl("status-only"),
@@ -838,6 +840,7 @@ def restorer(tmp_path):
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.path = "/"
     h.records, h.closed, h.names, h.stars, h.tmp = records, closed, names, stars, tmp_path
+    h.store, h.model_store = store, model_store
     return h
 
 
@@ -1063,6 +1066,153 @@ def test_a_removed_worktree_is_left_off_the_list(restorer, monkeypatch):
     _record_tmux(monkeypatch)
     assert _closed_rows(restorer) == []
     assert "closed" not in restorer.snapshot_payload()
+
+
+# ── ended rows: kept, and bounded (main.py `ENDED_ROWS_MAX`) ──────────────
+
+
+def _store_names(h):
+    return {row["session"] for row in h.store.list()}
+
+
+def _kill(h, monkeypatch, name, *, gone=False, live=()):
+    """✕ on `name`; tmux lists `live` afterwards. `gone`: tmux no longer had it."""
+    _record_tmux(monkeypatch, live=live, returncode=1 if gone else 0, stderr=f"can't find session: {name}" if gone else "")
+    h.path = f"/kill-session?session={name}"
+    h._handle_kill_session()
+    assert h.recorded.status == 200, h.recorded.body
+
+
+def _end_many(h, monkeypatch, count, *, live=()):
+    """`count` hooked sessions, each killed: as many ends."""
+    for n in range(count):
+        name = f"vc-{n + 100}"
+        _hook(h, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _kill(h, monkeypatch, name, live=live)
+
+
+def test_a_killed_session_keeps_its_last_row(restorer, monkeypatch):
+    _killed(restorer, monkeypatch)
+    _record_tmux(monkeypatch)
+    (row,) = (row for row in restorer.snapshot_payload()["sessions"] if row["session"] == "vc-2")
+    assert row["live"] is False
+
+
+def test_the_store_keeps_only_the_newest_ended_rows(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="keeper")  # never ended
+    extra = 5
+    total = main_module.ENDED_ROWS_MAX + extra
+    for n in range(total):
+        restorer.model_store.set(f"vc-{n + 100}", "claude-opus-5")
+    _end_many(restorer, monkeypatch, total)
+    newest = {f"vc-{n + 100}" for n in range(extra, total)}
+    assert _store_names(restorer) == newest | {"keeper"}
+    # What the store forgot for a name goes at the same moment: its model reading too.
+    assert restorer.model_store.get_all().keys() == newest
+
+
+def test_an_already_gone_kill_is_an_end_too(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
+    _kill(restorer, monkeypatch, "vc-2", gone=True)
+    assert restorer.recorded.body["killed"] is False and "vc-2" in _store_names(restorer)
+    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX)
+    assert "vc-2" not in _store_names(restorer)
+
+
+def _tmux_lists(h, monkeypatch, *names):
+    monkeypatch.setattr(
+        main_module,
+        "list_tmux_sessions",
+        lambda: {name: {"title": None, "attached": False, "cwd": str(h.tmp), "profile": "claude-a"} for name in names},
+    )
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    h.snapshot_payload()
+
+
+def _end_by_itself(h, monkeypatch, names, *, keep=("keeper",)):
+    """Each of `names` appears in tmux, reports, and its shell exits while `keep` stays live."""
+    for name in names:
+        _tmux_lists(h, monkeypatch, *keep, name)
+        _hook(h, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _tmux_lists(h, monkeypatch, *keep)
+
+
+def test_sessions_that_ended_by_themselves_count_the_same_way(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="keeper")
+    extra = 3
+    names = [f"vc-{n + 100}" for n in range(main_module.ENDED_ROWS_MAX + extra)]
+    _end_by_itself(restorer, monkeypatch, names)
+    assert _store_names(restorer) == set(names[extra:]) | {"keeper"}
+
+
+def test_a_reboot_is_not_an_end(restorer, monkeypatch):
+    _tmux_lists(restorer, monkeypatch, "vc-3", "vc-9")
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-3")
+    _tmux_lists(restorer, monkeypatch)  # the tmux server died: nothing ended
+    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX)
+    assert "vc-3" in _store_names(restorer)
+
+
+def test_a_respawned_name_opens_clean_and_is_counted_once(restorer, monkeypatch):
+    _hook(restorer, "PermissionRequest", {"session_id": SID, "tool_name": "Bash"}, session="vc-2")
+    _kill(restorer, monkeypatch, "vc-2")
+    _record_tmux(monkeypatch)
+    _with_body(restorer, {"name": "vc-2", "profile": "claude-a"})
+    restorer._handle_spawn()
+    assert restorer.recorded.status == 201, restorer.recorded.body
+    assert restorer.store.get("vc-2")["state"] == "unknown"  # nothing of its predecessor
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
+    _kill(restorer, monkeypatch, "vc-2")  # its second end: one slot, not two
+    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX - 1)
+    assert len(_store_names(restorer)) == main_module.ENDED_ROWS_MAX and "vc-2" in _store_names(restorer)
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-999")
+    _kill(restorer, monkeypatch, "vc-999")
+    assert "vc-2" not in _store_names(restorer)  # it was the oldest end
+
+
+def test_an_evicted_name_holding_a_live_session_again_keeps_its_row(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
+    _kill(restorer, monkeypatch, "vc-2")
+    # Re-created outside /spawn (a shell, an attach-or-create URL), and reporting again.
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
+    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX, live=("vc-2",))
+    assert "vc-2" in _store_names(restorer)
+
+
+@pytest.mark.parametrize("rounds", [1, 3])
+def test_the_store_returns_to_live_plus_the_bound_however_many_churn(restorer, monkeypatch, rounds):
+    live = ("keeper", "lead", "worker")
+    for name in live:
+        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
+    killed = [f"vc-{n + 100}" for n in range(rounds * main_module.ENDED_ROWS_MAX)]
+    for name in killed:
+        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _kill(restorer, monkeypatch, name, live=live)
+    _end_by_itself(restorer, monkeypatch, [f"wt-{n}" for n in range(rounds * 7)], keep=live)
+    assert len(restorer.store.list()) == len(live) + main_module.ENDED_ROWS_MAX
+
+
+def test_a_kill_keeps_the_undo_entry_and_what_a_reopen_reads(restorer, monkeypatch):
+    restorer.model_store.set("vc-2", "claude-opus-5")
+    _killed(restorer, monkeypatch)
+    _record_tmux(monkeypatch)
+    (row,) = _closed_rows(restorer)  # filed before anything is forgotten, with the label the rack showed
+    assert row["session"] == "vc-2" and row["label"] == "fix the nav sidebar" and row["resumable"] is True
+    # The reopen resumes the same conversation, and `_respawn` keeps this reading for it.
+    assert restorer.model_store.get_all()["vc-2"]["model"] == "claude-opus-5"
+    assert _reopen(restorer, row["id"]).body["resumed"] is True
+
+
+def test_a_judgement_in_flight_for_a_forgotten_name_never_lands_on_the_next_occupant():
+    store = StatusStore()
+    store.set("vc-2", "free", None)
+    stale = store.begin_open_work("vc-2")  # the judge starts reading the dead session's last turn
+    store.forget("vc-2")
+    store.set("vc-2", "free", None)  # a new agent under the freed name ends its first turn
+    fresh = store.begin_open_work("vc-2")
+    assert stale != fresh
+    assert store.set_open_work("vc-2", stale, {"p": 0.9}) is False
+    assert store.get("vc-2").get("open_work") is None
 
 
 def test_reopen_refuses_a_foreign_origin_a_bad_id_and_an_unknown_one(restorer, monkeypatch):
