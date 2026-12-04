@@ -3,6 +3,7 @@ the bridge reads it. A CLI that renames a hook event, retypes a payload key or a
 never seen is caught here, on this Mac, before a row on the operator's page quietly stops changing.
 
     python3 scripts/drift.py --cli claude      # one short turn ("reply with the word ok"); exit 1 on DRIFT
+    python3 scripts/drift.py --cli codex       # the same for Codex (§ THE CODEX SEAL)
     python3 scripts/drift.py --versions        # what each CLI answers to --version; spends nothing
 
 It runs on this Mac only: it needs a logged-in CLI, and no login ever leaves this machine. Each run
@@ -44,24 +45,51 @@ The session runs on the sealed tmux server, so the row is one the sealed bridge 
 its session in the URL instead of resolving a pane (layer 2), which is how the curl relay has always
 spoken to `/hook`; what drifts upstream is the CLI's payload, and that arrives unchanged.
 
-Codex is refused (`CodexRefused`): its hooks live only in `$CODEX_HOME/hooks.json`, which is the live
-configuration, and another `CODEX_HOME` would need a copy of its login. `cli_versions` still reads it.
+THE CODEX SEAL. Codex reads hooks from every config layer: `$CODEX_HOME/hooks.json` (the live relays)
+and the `[hooks]` table of each layer's TOML, the session's `-c` flags included. `--ignore-user-config`
+empties the user layer's TOML but keeps its `hooks.json`, and another `CODEX_HOME` would need a copy of
+the login, so neither is the seal. What is: the turn runs in a `codex app-server` this script starts
+on stdio (`codex_turn`), never `codex exec` (which may hand the turn to Codex's shared, auto-started
+daemon, whose hooks run in ITS environment: profiles.py `build_inner` owns that), and that server
+starts with `-c` flags alone (`codex_seal_flags`), measured on codex-cli 0.173.0 with no turn spent:
+
+1. Our hooks, the bridge's curl relay (`main.hook_command`, named session) and the recorder, as
+   `-c hooks.<Event>=…`, trusted for this run only by `-c hooks.state` naming their own hash; every
+   other hook the server lists is switched off in the same table (`enabled = false`). Codex's
+   `notify` program, its MCP servers, plugins and apps are switched off too. No file is written.
+2. No tmux identity and no `CODEX_HOME`, as for Claude (`turn_env`); a live relay that fired anyway
+   would find no `$TMUX` and skip (`main.hook_command`).
+3. Audited BEFORE the turn: the server is asked what it would run (`hooks/list`, before and after the
+   thread starts, and `config/read`), and any enabled hook that is not ours, any `notify` or MCP
+   server, refuses the turn before a token is spent (`audit_codex_hooks`, `audit_codex_config`).
+4. Audited AFTER: every hook run the server reported (`hook/completed`) must come from the session
+   flags, none at all is a leak, and so is an event our recorder saw with no run reported, save the
+   ones Codex runs after its last report (`CODEX_UNREPORTED_EVENTS`, `audit_codex_runs`); the server's stderr must not name the live status port; the live rack's
+   session names are compared as for Claude.
+
+The thread is deleted afterwards through the same sealed server (`forget_codex_turn`); its rollout
+under `~/.codex/sessions` is what the Codex half of `check` reads, with the bridge's own readers
+(`codex_rollout.read_codex_records`, `ledger.codex_fold.fold_codex`, `codex_closing.fold_codex_closing`):
+every record is one they read (`ROLLOUT_READ`) or a known extra (`ROLLOUT_EXTRAS`), and the fold
+finds the thread, its model, its tokens, one prompt and a closing reply.
 
 WHAT IS KEPT. Nothing of the turn but key names and value types (`shape`). The CLI's output and debug
 log stay in the sealed root, which is removed after a clean run; the transcript and the per-session
 directories the CLI wrote under its config dir are removed by `forget_turn`, by the session id this
-script chose. The turn always runs in one fixed folder (`WORK_DIR_NAME`): a CLI that keeps a line per
-working directory in its own `.claude.json` then has one line to reuse, never one more per run.
+script chose (a Codex thread and its rollout by `forget_codex_turn`, by the thread's id). The turn
+always runs in one fixed folder (`WORK_DIR_NAME`): a CLI that keeps a line per working directory in
+its own `.claude.json` then has one line to reuse, never one more per run.
 
 ONE KNOWN WAY OUT. The live bridge's ledger ingest (`bridge/tldrack/ledger/scheduler.py`, every 15
-minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` (`ledger/ingest.py`
-`discover_roots`). A tick that walks past the transcript in the seconds it exists archives it, and
-the ledger keeps what it archived after the file is gone (`gone_at`). Switching that loop off would
-be a change to the live rack, which this script never makes.
+minutes, or at once on INGEST NOW) walks every `~/.claude*/projects/` and `~/.codex/sessions/`
+(`ledger/ingest.py` `discover_roots`). A tick that walks past the transcript or the rollout in the
+seconds it exists archives it, and the ledger keeps what it archived after the file is gone (`gone_at`).
+Switching that loop off would be a change to the live rack, which this script never makes.
 
-The module's top is stdlib only: the recorder runs as `python3 -I` from the CLI's hook, and the tests
-import `check` with no project installed. Everything that needs the bridge imports it where it is used;
-run from a plain `python3`, `main` re-runs itself under the bridge's environment (`uv run`).
+The module's top is stdlib only: the recorder runs as `python3 -I` from the CLI's hook, the Codex
+driver (`codex_turn`) the same way in the drift pane, and the tests import `check` with no project
+installed. Everything that needs the bridge imports it where it is used; run from a plain `python3`,
+`main` re-runs itself under the bridge's environment (`uv run`).
 """
 
 from __future__ import annotations
@@ -107,8 +135,12 @@ PORT_LOOK_SECONDS = 60.0
 #: Set on the re-run under the bridge's environment, so a missing bridge never loops.
 REEXEC_MARK = "DRIFT_UNDER_UV"
 
-#: The events a plain one-turn, no-tool run always fires, by kind (measured on claude 2.1.336).
-EXPECTED_EVENTS = {"claude": ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd")}
+#: The events a plain one-turn, no-tool run always fires, by kind (measured on claude 2.1.336, and on
+#: codex-cli 0.173.0 through its app-server).
+EXPECTED_EVENTS = {
+    "claude": ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"),
+    "codex": ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"),
+}
 
 #: Every hook payload key a bridge parser reads, with the type it reads it as (None: any). A new
 #: reader of a hook key adds it here, or the next drift run calls the key unknown.
@@ -145,6 +177,55 @@ KNOWN_EXTRAS = frozenset(
     }
 )
 
+#: A Codex rollout line's top-level keys, with the type the bridge's readers take each as
+#: (`codex_rollout.read_codex_records`, `ledger.codex_fold._normalize`).
+ROLLOUT_KEYS: dict[str, str] = {"timestamp": "str", "type": "str", "payload": "dict"}
+#: The records whose payload `type` the readers branch on: such a record is named `<type>/<payload type>`.
+ROLLOUT_SUBTYPED = ("event_msg", "response_item")
+#: Every rollout record the bridge reads: `ledger/codex_fold.py` `fold_codex` and `codex_closing.py`
+#: `fold_codex_closing`. A new reader of a record adds it here, or the next drift run calls it unknown.
+ROLLOUT_READ = frozenset(
+    {
+        "session_meta",
+        "turn_context",
+        "compacted",
+        "event_msg/item_completed",
+        "event_msg/user_message",
+        "event_msg/agent_message",
+        "event_msg/token_count",
+        "event_msg/turn_aborted",
+        "event_msg/task_started",
+        "event_msg/task_complete",
+        "response_item/message",
+        "response_item/function_call",
+        "response_item/custom_tool_call",
+        "response_item/local_shell_call",
+        "response_item/web_search_call",
+    }
+)
+#: Records a Codex turn writes that no reader reads, each measured on a real turn: known, so not drift.
+ROLLOUT_EXTRAS = frozenset(
+    {
+        "world_state",  # codex-cli 0.173.0
+        "token_usage_record",  # codex-cli 0.173.0: the fold reads tokens from event_msg/token_count
+        "event_msg/thread_settings_applied",  # codex-cli 0.173.0
+        "response_item/additional_tools",  # codex-cli 0.173.0
+    }
+)
+#: Top-level rollout keys no reader reads, each measured on a real turn: known, so not drift.
+ROLLOUT_KEY_EXTRAS = frozenset({"ordinal", "metadata"})  # codex-cli 0.173.0
+#: What a `-c` hook's `hooks/list` source path holds (codex-cli 0.173.0: `/<session-flags>/config.toml`).
+SESSION_FLAGS_PATH = "<session-flags>"
+#: Events Codex runs after its server's last report, so `hook/completed` never names them (codex-cli
+#: 0.173.0: SessionEnd fires at shutdown, and `thread/unsubscribe` did not close the thread within 15s).
+#: Their seal is the pre-turn listing, which holds them, and the missing tmux identity.
+CODEX_UNREPORTED_EVENTS = frozenset({"SessionEnd"})
+#: Codex features that load programs the turn has no use for: off for the sealed turn (§ THE CODEX SEAL).
+CODEX_OFF_FEATURES = ("plugins", "apps")
+#: How long one app-server request may take, and how long the server may take to exit once its input closes.
+CODEX_RPC_SECONDS = 30.0
+CODEX_EXIT_SECONDS = 15.0
+
 RECORD_FILE = "hooks.jsonl"
 #: The one value the recorder keeps: the path the transcript check opens, and `forget_turn` removes.
 KEPT_VALUE = "transcript_path"
@@ -174,10 +255,6 @@ class KnownDrift:
 
 
 KNOWN_DRIFT: tuple[KnownDrift, ...] = ()
-
-
-class CodexRefused(RuntimeError):
-    """No way found to keep a codex turn off the live configuration (module docstring § THE SEAL)."""
 
 
 class Refused(RuntimeError):
@@ -242,6 +319,9 @@ class Known:
     expected: tuple[str, ...]
     parsed: Mapping[str, str | None] = field(default_factory=lambda: dict(PARSED_KEYS))
     extras: frozenset[str] = KNOWN_EXTRAS
+    rollout_read: frozenset[str] = ROLLOUT_READ
+    rollout_extras: frozenset[str] = ROLLOUT_EXTRAS
+    rollout_key_extras: frozenset[str] = ROLLOUT_KEY_EXTRAS
 
 
 @dataclass
@@ -258,6 +338,10 @@ class Seen:
     leaks: list[str] = field(default_factory=list)
     #: Relays the CLI refused to send, one line each (`skipped_relays`).
     skips: list[str] = field(default_factory=list)
+    #: Codex only: the rollout's lines as shapes (`rollout_shape`), None when none was read.
+    rollout: list[dict[str, Any]] | None = None
+    #: Codex only: what the bridge's folds made of that rollout (`fold_facts`).
+    folded: Mapping[str, Any] | None = None
 
 
 def _tokens(usage: Mapping[str, Any] | None) -> int:
@@ -277,6 +361,7 @@ def check(seen: Seen, known: Known) -> list[str]:
     who = f"{seen.cli} {seen.version}"
     problems = [f"LEAK ({who}): {leak}" for leak in seen.leaks]
     problems += [f"DRIFT ({who}): {skip}" for skip in seen.skips]
+    table = "CODEX_HOOK_STATES" if seen.cli == "codex" else "HOOK_STATES"
     arrived = []
     for hook in seen.hooks:
         registered, name, keys = hook.get("event"), hook.get("name"), hook.get("keys")
@@ -286,7 +371,7 @@ def check(seen: Seen, known: Known) -> list[str]:
         if name != registered:
             problems.append(f"DRIFT ({who}): the hook registered as {registered} arrived named {name!r}")
         if name not in known.events:
-            problems.append(f"DRIFT ({who}): event {name!r} arrived and HOOK_STATES does not know it")
+            problems.append(f"DRIFT ({who}): event {name!r} arrived and {table} does not know it")
         arrived.append(name)
         for key, kind in sorted(keys.items()):
             if key in known.parsed:
@@ -302,10 +387,61 @@ def check(seen: Seen, known: Known) -> list[str]:
         problems.append(f"FAIL ({who}): the sealed row did not go busy and then free (states seen: {seen.states})")
     if not seen.model:
         problems.append(f"FAIL ({who}): the sealed row's model is not set")
-    if _tokens(seen.usage) <= 0:
+    if seen.cli == "codex":
+        # A Codex row's tokens are not the row's: the bridge reads them from the rollout (codex_usage.py).
+        problems += check_rollout(seen, known)
+    elif _tokens(seen.usage) <= 0:
         problems.append(f"FAIL ({who}): the sealed row's usage holds no tokens")
     if seen.transcript_model != seen.model:
         problems.append(f"FAIL ({who}): the transcript parses to model {seen.transcript_model!r}, the row says {seen.model!r}")
+    return problems
+
+
+def rollout_shape(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """One rollout line as its record name (`ROLLOUT_SUBTYPED`) and top-level shape; nothing of a value. Pure."""
+    kind, payload = entry.get("type"), entry.get("payload")
+    record = str(kind)
+    if kind in ROLLOUT_SUBTYPED and isinstance(payload, Mapping):
+        record = f"{kind}/{payload.get('type')}"
+    return {"record": record, "keys": shape(entry)}
+
+
+def check_rollout(seen: Seen, known: Known) -> list[str]:
+    """The Codex half of `check`: the rollout's shapes against what the bridge reads, and what its folds
+    made of it. Pure."""
+    who = f"{seen.cli} {seen.version}"
+    if not seen.rollout:
+        return [f"FAIL ({who}): no rollout of this turn was read"]
+    problems = []
+    records: dict[str, None] = {}
+    for line in seen.rollout:
+        for key, kind in sorted((line.get("keys") or {}).items()):
+            want = ROLLOUT_KEYS.get(key)
+            if want is None and key in known.rollout_key_extras:
+                continue
+            if want is None:
+                problem = f"DRIFT ({who}): rollout key {key!r} ({kind}) is one no reader reads"
+            elif kind != want:
+                problem = f"DRIFT ({who}): rollout key {key!r} is {kind}; the readers take it as {want}"
+            else:
+                continue
+            if problem not in problems:
+                problems.append(problem)
+        records.setdefault(str(line.get("record")))
+    for record in records:
+        if record not in known.rollout_read and record not in known.rollout_extras:
+            problems.append(f"DRIFT ({who}): rollout record {record!r} is neither read nor a known extra")
+    folded = seen.folded or {}
+    if not folded.get("thread"):
+        problems.append(f"DRIFT ({who}): fold_codex reads no session id matching the thread (session_meta)")
+    if not folded.get("model"):
+        problems.append(f"DRIFT ({who}): fold_codex reads no model (turn_context)")
+    if not isinstance(folded.get("tokens"), int) or folded["tokens"] <= 0:
+        problems.append(f"DRIFT ({who}): fold_codex reads no tokens (event_msg/token_count)")
+    if folded.get("prompts") != 1:
+        problems.append(f"DRIFT ({who}): fold_codex reads {folded.get('prompts')} human prompts in a one-prompt turn")
+    if not folded.get("closing"):
+        problems.append(f"DRIFT ({who}): fold_codex_closing reads no closing reply")
     return problems
 
 
@@ -331,6 +467,71 @@ def audit_debug_log(text: str, ours: Iterable[str], live_port: int = LIVE_STATUS
             leaks.append(f"the CLI registered {match.group('count')} plugin hooks")
     if re.search(rf"(127\.0\.0\.1|localhost):{live_port}\b", text):
         leaks.append(f"the debug log names the live status port {live_port}")
+    return leaks
+
+
+def _is_ours(hook: Mapping[str, Any], ours: Iterable[str]) -> bool:
+    """A `hooks/list` entry this script wrote: from the session flags, its command naming one of `ours`."""
+    command = str(hook.get("command") or "")
+    return hook.get("source") == "sessionFlags" and any(mark and mark in command for mark in ours)
+
+
+def audit_codex_hooks(listed: Iterable[Mapping[str, Any]], ours: Iterable[str]) -> list[str]:
+    """Every hook a Codex app-server says it would run (`hooks/list`) that is not ours; and a list
+    holding none of ours, which audits nothing. Pure."""
+    ours = list(ours)
+    leaks, mine = [], 0
+    for hook in listed:
+        if not hook.get("enabled"):
+            continue
+        if _is_ours(hook, ours):
+            mine += 1
+            if hook.get("trustStatus") not in ("trusted", "managed"):
+                leaks.append(f"codex lists our {hook.get('eventName')} hook as {hook.get('trustStatus')}: it would not run")
+        else:
+            leaks.append(
+                f"codex would run a {hook.get('source')} {hook.get('eventName')} hook that is not ours: {hook.get('key')}"
+            )
+    if not mine:
+        leaks.append("codex lists none of our hooks, so the seal cannot be audited")
+    return leaks
+
+
+def audit_codex_config(config: Mapping[str, Any]) -> list[str]:
+    """Every program Codex's effective config (`config/read`) would start besides its hooks. Pure."""
+    leaks = []
+    if config.get("notify"):
+        leaks.append("codex would run a notify program")
+    servers = config.get("mcp_servers")
+    for name, server in sorted((servers if isinstance(servers, Mapping) else {}).items()):
+        if not isinstance(server, Mapping) or server.get("enabled") is not False:
+            leaks.append(f"codex would start the MCP server {name!r}")
+    features = config.get("features")
+    for feature in CODEX_OFF_FEATURES:
+        if not isinstance(features, Mapping) or features.get(feature) is not False:
+            leaks.append(f"codex has the {feature} feature on")
+    return leaks
+
+
+def audit_codex_runs(
+    runs: Iterable[Mapping[str, Any]], stderr: str, recorded: Iterable[str] = (), live_port: int = LIVE_STATUS_PORT
+) -> list[str]:
+    """Every hook run a Codex app-server reported (`hook/completed`) that did not come from our session
+    flags; none at all is a leak too, and so is an event our recorder saw (`recorded`) with no run
+    reported, which ran unaudited. And any mention of the live status port in its stderr. Pure."""
+    leaks, count, reported = [], 0, set()
+    for run in runs:
+        count += 1
+        reported.add(str(run.get("eventName")).lower())
+        if run.get("source") != "sessionFlags" or SESSION_FLAGS_PATH not in str(run.get("sourcePath") or ""):
+            leaks.append(f"codex ran a {run.get('source')} {run.get('eventName')} hook: {run.get('sourcePath')}")
+    if not count:
+        leaks.append("codex reported no hook run, so the seal cannot be audited")
+    for event in dict.fromkeys(recorded):
+        if count and event.lower() not in reported and event not in CODEX_UNREPORTED_EVENTS:
+            leaks.append(f"our recorder saw {event}, and codex reported no run of it to audit")
+    if re.search(rf"(127\.0\.0\.1|localhost):{live_port}\b", stderr):
+        leaks.append(f"the codex app-server's stderr names the live status port {live_port}")
     return leaks
 
 
@@ -418,7 +619,7 @@ def turn_env(clean: Mapping[str, str], tmux_tmpdir: str, shed: Iterable[str] = (
     """The CLI's whole environment: `clean` (the one `up` gives a bridge, `ensure.clean_env`) without
     the rack's own variables, a tmux identity, a config dir or anything in `shed`, plus the sealed
     `TMUX_TMPDIR`, so a tmux call the CLI makes lands on the sealed server. Pure."""
-    drop = {"TMUX", "TMUX_PANE", "CLAUDE_CONFIG_DIR", *shed}
+    drop = {"TMUX", "TMUX_PANE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", *shed}
     env = {
         key: value for key, value in clean.items() if key not in drop and not key.startswith(("TLDRACK_", "VOIDCRAFT_BRIDGE_"))
     }
@@ -485,10 +686,13 @@ class Turn:
     kind: str
     version: str
     session: str
+    #: Claude's, chosen by this script; a Codex thread's id, known once `codex_turn` has written it.
     session_id: str
     folder: Path
     exit_code: int | None
     work: Path | None = None
+    #: The CLI's whole environment (`turn_env`); `forget_codex_turn` starts its server with it again.
+    env: dict[str, str] = field(default_factory=dict)
 
     @property
     def record_file(self) -> Path:
@@ -496,7 +700,18 @@ class Turn:
 
     @property
     def debug_file(self) -> Path:
+        """Claude's `--debug-file`; the Codex app-server's stderr."""
         return self.folder / "debug.log"
+
+    @property
+    def codex_file(self) -> Path:
+        """What `codex_turn` writes: the thread, the hook runs, the audits' leaks, the seal's flags."""
+        return self.folder / "codex.json"
+
+
+def ours_marks(turn: Turn, status_port: int) -> list[str]:
+    """What every hook command this script writes holds, and no other hook does."""
+    return [str(turn.record_file), f"http://127.0.0.1:{status_port}/hook?"]
 
 
 def _get_json(port: int, route: str, timeout: float = 10.0) -> Any:
@@ -504,40 +719,62 @@ def _get_json(port: int, route: str, timeout: float = 10.0) -> Any:
         return json.loads(resp.read())
 
 
+def codex_relay_entry(hook_command: Callable[..., str]) -> Callable[..., dict[str, Any]]:
+    """Codex's relay for one event, in `turn_settings`' form: the curl command an installed Codex
+    `hooks.json` holds (`main.build_hooks_settings`), with the session named in it."""
+
+    def entry(status_port: int, event: str, *, session: str | None = None) -> dict[str, Any]:
+        return {"type": "command", "command": hook_command(status_port, event, session=session)}
+
+    return entry
+
+
 def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> Turn:
     """One short real turn of the installed `kind` CLI, in a session on `rack`'s sealed tmux server,
     with hooks that post to its sealed status port only. Returns once the CLI has exited."""
-    if kind == "codex":
-        raise CodexRefused(
-            "codex reads hooks only from $CODEX_HOME/hooks.json, the live configuration, and another"
-            " CODEX_HOME would need a copy of its login: no codex turn is run"
-        )
-    if kind != "claude":
+    if kind not in KINDS:
         raise Refused(f"unknown CLI kind {kind!r}")
-    preflight()
+    if kind == "claude":
+        preflight()
     from tldrack.ensure import clean_env
-    from tldrack.main import claude_relay_entry
+    from tldrack.main import claude_relay_entry, hook_command
     from tldrack.profiles import SHED_ENV
 
     known = known_for(kind)
     session = f"drift-{kind}"
-    session_id = str(uuid.uuid4())
+    session_id = str(uuid.uuid4()) if kind == "claude" else ""
     folder = Path(rack.root) / "drift"
     folder.mkdir(parents=True, mode=0o700)
     work = fresh_work_dir(work_dir(kind))
     turn = Turn(kind, version_number(cli_versions([kind])[kind]), session, session_id, folder, None, work)
     settings = folder / "settings.json"
     events = [*known.events, *known.expected]
-    settings.write_text(
-        json.dumps(turn_settings(claude_relay_entry, rack.status_port, session, events, turn.record_file), indent=2)
-    )
+    relay = claude_relay_entry if kind == "claude" else codex_relay_entry(hook_command)
+    settings.write_text(json.dumps(turn_settings(relay, rack.status_port, session, events, turn.record_file), indent=2))
     sealed = rack.env()
-    env = turn_env(clean_env(dict(os.environ), str(Path.home())), sealed["TMUX_TMPDIR"], SHED_ENV)
+    turn.env = turn_env(clean_env(dict(os.environ), str(Path.home())), sealed["TMUX_TMPDIR"], SHED_ENV)
     exit_file = folder / "exit"
-    argv = turn_argv(settings, session_id, turn.debug_file)
+    if kind == "claude":
+        argv = turn_argv(settings, session_id, turn.debug_file)
+    else:
+        plan = folder / "codex-plan.json"
+        plan.write_text(
+            json.dumps(
+                {
+                    "settings": str(settings),
+                    "work": str(work),
+                    "ours": ours_marks(turn, rack.status_port),
+                    "result": str(turn.codex_file),
+                    "stderr": str(turn.debug_file),
+                    "timeout": timeout,
+                },
+                indent=2,
+            )
+        )
+        argv = ["python3", "-I", str(SCRIPT), "codex-turn", str(plan)]
     # The pane outlives the CLI, so the row stays a live session until the rack stops.
     script = (
-        f"env -i {shlex.join(f'{k}={v}' for k, v in sorted(env.items()))} {shlex.join(argv)}"
+        f"env -i {shlex.join(f'{k}={v}' for k, v in sorted(turn.env.items()))} {shlex.join(argv)}"
         f" </dev/null >{shlex.quote(str(folder / 'out.txt'))} 2>&1;"
         f" echo $? >{shlex.quote(str(exit_file))}; exec sleep {int(timeout) + 600}"
     )
@@ -551,14 +788,276 @@ def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> 
     )
     if made.returncode != 0:
         raise Refused(f"could not make the sealed session: {made.stderr.strip()}")
-    deadline = time.monotonic() + timeout
+    # The Codex driver starts two servers before the turn and waits on the exit of one after it.
+    deadline = time.monotonic() + timeout + (4 * CODEX_RPC_SECONDS + CODEX_EXIT_SECONDS if kind == "codex" else 0)
     while not exit_file.exists() and time.monotonic() < deadline:
         time.sleep(0.25)
     try:
         turn.exit_code = int(exit_file.read_text().strip())
     except (OSError, ValueError):
         turn.exit_code = None
+    if kind == "codex":
+        thread = (_read_json(turn.codex_file).get("thread") or {}).get("id")
+        turn.session_id = thread if isinstance(thread, str) else ""
     return turn
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        body = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+# -- the codex turn: a stdio app-server, sealed by flags (module docstring § THE CODEX SEAL) --------
+
+
+class CodexError(RuntimeError):
+    """The Codex app-server did not answer as its protocol says."""
+
+
+def toml_value(value: Any) -> str:
+    """`value` as one inline TOML value, for a `-c key=value` flag. Pure. A string is a basic string:
+    JSON's escapes are TOML's, once non-ASCII is left as it is (TOML refuses a surrogate escape)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, Mapping):
+        return "{" + ", ".join(f"{toml_key(str(k))} = {toml_value(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    raise TypeError(f"no TOML form for {type(value).__name__}")
+
+
+def toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def codex_hook_flags(hooks: Mapping[str, Any]) -> list[str]:
+    """`turn_settings`' hooks as Codex session flags: one `-c hooks.<Event>=[…]` per event. Pure.
+    Codex takes a `-c` value that does not parse as TOML as a plain string, silently: such a hook
+    would simply not be listed, which `audit_codex_hooks` refuses."""
+    flags = []
+    for event, groups in hooks.items():
+        if not re.fullmatch(r"[A-Za-z]+", event):
+            raise ValueError(f"not an event name: {event!r}")
+        flags += ["-c", f"hooks.{event}={toml_value(groups)}"]
+    return flags
+
+
+def codex_seal_flags(listed: Iterable[Mapping[str, Any]], config: Mapping[str, Any], ours: Iterable[str]) -> list[str]:
+    """The flags that seal a Codex app-server, from what an unsealed one listed (§ THE CODEX SEAL, 1):
+    ours trusted by their own hash, every other hook off, notify, MCP servers, plugins and apps off. Pure."""
+    ours = list(ours)
+    state: dict[str, dict[str, Any]] = {}
+    for hook in listed:
+        key = hook.get("key")
+        if not isinstance(key, str):
+            continue
+        if _is_ours(hook, ours):
+            if isinstance(hook.get("currentHash"), str):
+                state[key] = {"trusted_hash": hook["currentHash"]}
+        else:
+            state[key] = {"enabled": False}
+    flags = ["-c", f"hooks.state={toml_value(state)}", "-c", "notify=[]"]
+    servers = config.get("mcp_servers")
+    if isinstance(servers, Mapping) and servers:
+        flags += ["-c", f"mcp_servers={toml_value({str(name): {'enabled': False} for name in servers})}"]
+    for feature in CODEX_OFF_FEATURES:
+        flags += ["--disable", feature]
+    return flags
+
+
+def listed_hooks(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A `hooks/list` answer's hooks, every working directory's, in one list."""
+    found = []
+    for entry in answer.get("data") or []:
+        if isinstance(entry, dict):
+            found += [hook for hook in entry.get("hooks") or [] if isinstance(hook, dict)]
+    return found
+
+
+class AppServer:
+    """One `codex app-server` on stdio, this process its only client: JSON-RPC, a line each way."""
+
+    def __init__(
+        self,
+        flags: Sequence[str],
+        cwd: str,
+        stderr: str,
+        env: Mapping[str, str] | None = None,
+        program: Sequence[str] = ("codex",),
+    ) -> None:
+        self.argv = [*program, "app-server", *flags]
+        self.cwd, self.stderr_path, self.env = cwd, stderr, env
+        self.notes: list[dict[str, Any]] = []
+        self.buffer = b""
+        self.next_id = 0
+
+    def __enter__(self) -> AppServer:
+        self.stderr = open(self.stderr_path, "ab")  # noqa: SIM115 — closed by __exit__
+        self.proc = subprocess.Popen(
+            self.argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.stderr,
+            cwd=self.cwd,
+            env=None if self.env is None else dict(self.env),
+        )
+        try:
+            self.request("initialize", {"clientInfo": {"name": "tldrack-drift", "version": "0"}})
+            self._send({"method": "initialized"})
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def _send(self, body: Mapping[str, Any]) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(json.dumps(body).encode() + b"\n")
+        self.proc.stdin.flush()
+
+    def _read(self, deadline: float) -> dict[str, Any] | None:
+        """The next message, or None at the deadline. Raises at the server's exit."""
+        import select
+
+        assert self.proc.stdout is not None
+        while b"\n" not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
+                return None
+            chunk = os.read(self.proc.stdout.fileno(), 1 << 16)
+            if not chunk:
+                raise CodexError("the codex app-server exited")
+            self.buffer += chunk
+        line, _, self.buffer = self.buffer.partition(b"\n")
+        try:
+            body = json.loads(line)
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def _take(self, body: dict[str, Any]) -> None:
+        if "method" in body and "id" in body:
+            # A request from the server (an approval, a question): the sealed turn answers none.
+            self._send({"id": body["id"], "error": {"code": -32601, "message": "the drift client answers no request"}})
+        elif "method" in body:
+            self.notes.append(body)
+
+    def request(self, method: str, params: Mapping[str, Any], timeout: float = CODEX_RPC_SECONDS) -> dict[str, Any]:
+        self.next_id += 1
+        ident = self.next_id
+        self._send({"id": ident, "method": method, "params": params})
+        deadline = time.monotonic() + timeout
+        while True:
+            body = self._read(deadline)
+            if body is None:
+                raise CodexError(f"{method}: no answer in {timeout:.0f}s")
+            if body.get("id") == ident and "method" not in body:
+                if "error" in body:
+                    error = body["error"]
+                    raise CodexError(f"{method}: {error.get('message') if isinstance(error, dict) else error}")
+                result = body.get("result")
+                return result if isinstance(result, dict) else {}
+            self._take(body)
+
+    def wait_for(self, method: str, timeout: float) -> dict[str, Any] | None:
+        """The first `method` notification from now (or already taken), or None at the timeout."""
+        seen = len(self.notes)
+        if any(note.get("method") == method for note in self.notes):
+            return next(note for note in self.notes if note.get("method") == method)
+        deadline = time.monotonic() + timeout
+        while True:
+            body = self._read(deadline)
+            if body is None:
+                return None
+            self._take(body)
+            for note in self.notes[seen:]:
+                if note.get("method") == method:
+                    return note
+            seen = len(self.notes)
+
+    def __exit__(self, *_: object) -> None:
+        """Close its input and read it out, so the hooks it runs on the way down are reported too."""
+        try:
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+            deadline = time.monotonic() + CODEX_EXIT_SECONDS
+            while (body := self._read(deadline)) is not None:
+                self._take(body)
+        except (CodexError, OSError, ValueError):
+            pass
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(5)
+        self.stderr.close()
+
+
+def codex_turn(plan_path: Path) -> int:
+    """The sealed Codex turn, run in the drift pane under `python3 -I` (stdlib only). Two servers: one
+    that only lists what is there, and the sealed one, audited before the turn is started at all.
+    Writes `Turn.codex_file`; 0 when the turn completed with no leak."""
+    plan = json.loads(plan_path.read_text())
+    work, ours = str(plan["work"]), [str(mark) for mark in plan["ours"]]
+    program = [str(part) for part in plan.get("program") or ["codex"]]  # a test's fake server, else the CLI
+    result: dict[str, Any] = {"thread": None, "status": None, "leaks": [], "runs": [], "flags": [], "error": None}
+    server: AppServer | None = None
+    try:
+        hook_flags = codex_hook_flags(json.loads(Path(plan["settings"]).read_text())["hooks"])
+        with AppServer(hook_flags, work, plan["stderr"], program=program) as looking:
+            listed = listed_hooks(looking.request("hooks/list", {"cwds": [work]}))
+            config = looking.request("config/read", {"cwd": work, "includeLayers": False}).get("config") or {}
+        result["flags"] = flags = [*hook_flags, *codex_seal_flags(listed, config, ours)]
+        with AppServer(flags, work, plan["stderr"], program=program) as server:
+            leaks = audit_codex_hooks(listed_hooks(server.request("hooks/list", {"cwds": [work]})), ours)
+            sealed = server.request("config/read", {"cwd": work, "includeLayers": False}).get("config") or {}
+            leaks += audit_codex_config(sealed)
+            if not leaks:
+                params = {"cwd": work, "approvalPolicy": "never", "sandbox": "read-only"}
+                thread = server.request("thread/start", params).get("thread") or {}
+                result["thread"] = {key: thread.get(key) for key in ("id", "sessionId", "path")}
+                leaks += audit_codex_hooks(listed_hooks(server.request("hooks/list", {"threadId": thread.get("id")})), ours)
+            if not leaks:
+                text = [{"type": "text", "text": PROMPT}]
+                server.request("turn/start", {"threadId": result["thread"]["id"], "input": text})
+                done = server.wait_for("turn/completed", float(plan["timeout"]))
+                result["status"] = ((done or {}).get("params") or {}).get("turn", {}).get("status") if done else "timeout"
+            result["leaks"] = leaks
+    except (CodexError, OSError, ValueError, KeyError, TypeError) as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    if server is not None:
+        runs = [note.get("params", {}).get("run") for note in server.notes if note.get("method") == "hook/completed"]
+        keep = ("source", "sourcePath", "eventName", "status")
+        result["runs"] = [{key: run.get(key) for key in keep} for run in runs if isinstance(run, dict)]
+    Path(plan["result"]).write_text(json.dumps(result, indent=2))
+    return 0 if result["status"] == "completed" and not result["leaks"] and not result["error"] else 1
+
+
+def forget_codex_turn(turn: Turn, config_dir: Path, flags: Sequence[str]) -> list[str]:
+    """Delete this turn's thread through a server sealed as the turn's was, then remove a rollout of
+    it that is still there, found by the thread id and nothing else; returns what was removed."""
+    sid = str(uuid.UUID(turn.session_id))  # a uuid, never a path fragment
+    removed: list[str] = []
+    try:
+        with AppServer(flags, str(turn.work or turn.folder), str(turn.debug_file), env=turn.env) as server:
+            server.request("thread/delete", {"threadId": sid})
+            removed.append(f"codex thread {sid}")
+    except (CodexError, OSError) as exc:
+        print(f"drift: codex did not delete the thread ({exc}); removing its rollout by name", file=sys.stderr)
+    config = Path(os.path.realpath(config_dir))
+    for folder in ("sessions", "archived_sessions"):
+        for rollout in sorted((config / folder).rglob(f"rollout-*-{sid}.jsonl")):
+            rollout.unlink()
+            removed.append(str(rollout))
+    return removed
 
 
 def known_for(kind: str) -> Known:
@@ -579,16 +1078,23 @@ def transcript_in(path: object, config_dir: Path, session_id: str) -> Path | Non
     return resolved
 
 
-def observe(rack: Any, turn: Turn, config_dir: Path) -> Seen:
-    """Read the turn back off the sealed rack, the recorder and the transcript."""
-    from tldrack.transcript import scan_lines
-
+def _row_and_states(rack: Any, turn: Turn) -> tuple[dict[str, Any], list[str]]:
     activity = _get_json(rack.status_port, "/activity?limit=500").get("entries") or []
     mine = sorted(
         (e for e in activity if isinstance(e, dict) and e.get("session") == turn.session), key=lambda e: e.get("ts") or 0
     )
     rows = _get_json(rack.status_port, "/snapshot").get("sessions") or []
     row = next((r for r in rows if isinstance(r, dict) and r.get("session") == turn.session), {})
+    return row, [str(e.get("to_state")) for e in mine]
+
+
+def observe(rack: Any, turn: Turn, config_dir: Path) -> Seen:
+    """Read the turn back off the sealed rack, the recorder and the transcript."""
+    if turn.kind == "codex":
+        return observe_codex(rack, turn, config_dir)
+    from tldrack.transcript import scan_lines
+
+    row, states = _row_and_states(rack, turn)
     hooks = read_records(turn.record_file)
     transcript_model = None
     named = {path for hook in hooks if isinstance(path := hook.get(KEPT_VALUE), str)}
@@ -602,17 +1108,75 @@ def observe(rack: Any, turn: Turn, config_dir: Path) -> Seen:
     except OSError:
         debug = ""
         leaks.append("the CLI wrote no debug log, so the seal cannot be audited")
-    leaks += audit_debug_log(debug, [str(turn.record_file), f"http://127.0.0.1:{rack.status_port}/hook?"])
+    leaks += audit_debug_log(debug, ours_marks(turn, rack.status_port))
     return Seen(
         cli=turn.kind,
         version=turn.version,
-        states=[str(e.get("to_state")) for e in mine],
+        states=states,
         model=row.get("model"),
         usage=row.get("usage"),
         transcript_model=transcript_model,
         hooks=[{key: hook.get(key) for key in ("event", "name", "keys")} for hook in hooks],
         leaks=leaks,
         skips=skipped_relays(debug),
+    )
+
+
+#: The most of a rollout `observe_codex` reads: a one-prompt turn writes a few dozen kilobytes.
+ROLLOUT_MAX_BYTES = 8 * 1024 * 1024
+
+
+def fold_facts(fold: Any, closing: str | None, thread_id: str) -> dict[str, Any]:
+    """What `check_rollout` asks of the bridge's folds of one rollout; nothing of the text. Pure."""
+    session = fold.session
+    return {
+        "thread": bool(thread_id) and session.get("session_id") == thread_id,
+        "model": session.get("model"),
+        "tokens": int(session.get("input_tokens") or 0) + int(session.get("output_tokens") or 0),
+        "prompts": sum(1 for each in fold.turns if each.origin == "human"),
+        "closing": bool(closing and closing.strip()),
+    }
+
+
+def observe_codex(rack: Any, turn: Turn, config_dir: Path) -> Seen:
+    """Read a Codex turn back: the sealed row, the recorder, the driver's report, and the rollout
+    through the bridge's own readers."""
+    from tldrack.codex_closing import fold_codex_closing
+    from tldrack.codex_rollout import read_codex_records
+    from tldrack.ledger.codex_fold import fold_codex
+
+    row, states = _row_and_states(rack, turn)
+    hooks = read_records(turn.record_file)
+    report = _read_json(turn.codex_file)
+    entries: list[dict[str, Any]] = []
+    named = {path for hook in hooks if isinstance(path := hook.get(KEPT_VALUE), str)}
+    for path in sorted(named):
+        entries = list(read_codex_records(path, str(config_dir), turn.session_id, ROLLOUT_MAX_BYTES))
+        if entries:
+            break
+    closing = None
+    for entry in entries:
+        closing = fold_codex_closing(closing, entry)
+    folded = fold_facts(fold_codex(json.dumps(entry).encode() for entry in entries), closing, turn.session_id)
+    try:
+        stderr = turn.debug_file.read_text(errors="replace")
+    except OSError:
+        stderr = ""
+    leaks = [str(leak) for leak in report.get("leaks") or []]
+    if report.get("status") is not None:  # the turn ran: its hook runs are audited too
+        recorded = [str(hook.get("event")) for hook in hooks]
+        leaks += audit_codex_runs(report.get("runs") or [], stderr, recorded)
+    return Seen(
+        cli=turn.kind,
+        version=turn.version,
+        states=states,
+        model=row.get("model"),
+        usage=row.get("usage"),
+        transcript_model=folded["model"],
+        hooks=[{key: hook.get(key) for key in ("event", "name", "keys")} for hook in hooks],
+        leaks=leaks,
+        rollout=[rollout_shape(entry) for entry in entries] if entries else None,
+        folded=folded,
     )
 
 
@@ -690,7 +1254,7 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     tldrack = Path(sys.executable).with_name("tldrack")
     root = dev_rack._short_root("drift-")
     rack = None
-    config_dir = Path.home() / ".claude"
+    config_dir = Path.home() / (".claude" if kind == "claude" else ".codex")
     problems: list[str] = []
     turn = None
     try:
@@ -700,15 +1264,29 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
         problems = check(seen, known_for(kind))
         if turn.exit_code != 0:
             problems.append(f"FAIL ({kind} {turn.version}): the CLI exited {turn.exit_code}")
+        if kind == "codex":
+            report = _read_json(turn.codex_file)
+            if report.get("error"):
+                problems.append(f"FAIL ({kind} {turn.version}): the app-server driver stopped: {report['error']}")
+            if report.get("status") not in (None, "completed"):
+                problems.append(f"FAIL ({kind} {turn.version}): the turn ended {report['status']!r}")
+            print(
+                f"drift: codex ran {len(report.get('runs') or [])} hooks, all from: {sorted({str(r.get('source')) for r in report.get('runs') or []})}"
+            )
         keys = sorted({key for hook in seen.hooks for key in (hook.get("keys") or {})})
         print(f"drift: {len(seen.hooks)} hooks arrived: {', '.join(str(h.get('name')) for h in seen.hooks)}")
         print(f"drift: keys seen: {', '.join(keys)}")
-    except (CodexRefused, Refused, dev_rack.RackError) as exc:
+    except (Refused, dev_rack.RackError) as exc:
         print(f"drift: refused: {exc}", file=sys.stderr)
         return 2
     finally:
         if turn is not None:
-            for path in forget_turn(turn, config_dir):
+            if kind == "claude":
+                removed = forget_turn(turn, config_dir)
+            else:
+                flags = _read_json(turn.codex_file).get("flags")
+                removed = forget_codex_turn(turn, config_dir, flags) if turn.session_id and flags else []
+            for path in removed:
                 print(f"drift: removed {path.replace(str(Path.home()), '~')}")
             for scratch in (turn.debug_file, turn.folder / "out.txt"):
                 scratch.unlink(missing_ok=True)
@@ -753,6 +1331,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args_in[:1] == ["record"] and len(args_in) == 3:
         record(Path(args_in[1]), args_in[2], sys.stdin)
         return 0
+    if args_in[:1] == ["codex-turn"] and len(args_in) == 2:
+        return codex_turn(Path(args_in[1]))
     parser = argparse.ArgumentParser(
         description="One real agent-CLI turn into a sealed rack, checked for upstream drift.",
         epilog=__doc__,
@@ -767,12 +1347,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.versions:
         print(json.dumps(cli_versions(), indent=2))
         return 0
-    if args.cli == "codex":
-        try:
-            run_turn("codex", None)
-        except CodexRefused as exc:
-            print(f"drift: refused: {exc}", file=sys.stderr)
-            return 2
     if not _bridge_importable():
         if os.environ.get(REEXEC_MARK):
             print("drift: the bridge does not import even under its own environment", file=sys.stderr)
