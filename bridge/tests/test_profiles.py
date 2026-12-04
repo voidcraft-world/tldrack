@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from tldrack.profiles import (
+    CLAUDE_COMMAND_EVENTS,
     CLAUDE_SETTINGS_ENV,
     PANE_CD_SCRIPT,
     PERMISSION_MODE_OPTION,
@@ -30,6 +31,7 @@ from tldrack.profiles import (
     apply_profile_env,
     build_inner,
     choose_default,
+    claude_relay_transport,
     clean_permission_mode,
     cli_offers_permission,
     codex_has_no_daemon,
@@ -879,6 +881,76 @@ def test_an_http_relay_counts_and_an_install_migrates_the_curl_one():
     merged, _notes = merge_hooks(doc, build_hooks_settings(7682, ("Stop",))["hooks"], STATUS_LINE, 7682)
     assert merged["hooks"]["Stop"] == [theirs, {"hooks": [hook_http_entry(7682, "Stop")]}]
     assert hooks_status("claude", merged, 7682, ["Stop"]) is True
+
+
+# Claude skips an http hook on SessionStart (profiles.py CLAUDE_COMMAND_EVENTS): an http relay there is
+# no relay. What every machine held before that rule: SessionStart relayed over http like the rest.
+START_EVENTS = ["SessionStart", "Stop"]
+
+
+def _http_start_doc():
+    return {"hooks": _block(7682, START_EVENTS), "statusLine": STATUS_LINE, "env": ENV}
+
+
+def _command_start_doc():
+    from tldrack.main import build_hooks_settings
+
+    merged, _notes = merge_hooks(_http_start_doc(), build_hooks_settings(7682, tuple(START_EVENTS))["hooks"], STATUS_LINE, 7682)
+    return merged
+
+
+def test_an_http_session_start_reads_missing():
+    assert hooks_missing("claude", _http_start_doc(), 7682, START_EVENTS) == ["SessionStart"]
+    assert hooks_status("claude", _http_start_doc(), 7682, START_EVENTS) is False
+    assert hooks_missing("codex", _http_start_doc(), 7682, START_EVENTS) == []  # the rule is Claude's
+
+
+def test_a_command_session_start_reads_present():
+    from tldrack.main import claude_relay_entry
+
+    merged = _command_start_doc()
+    assert merged["hooks"]["SessionStart"] == [{"hooks": [claude_relay_entry(7682, "SessionStart")]}]
+    assert merged["hooks"]["SessionStart"][0]["hooks"][0]["type"] == "command"
+    # The current form: no `transport:http`, so the install never loops on it.
+    assert hooks_missing("claude", merged, 7682, START_EVENTS) == []
+    assert hooks_status("claude", merged, 7682, START_EVENTS) is True
+    # Both forms side by side (a hand-merged file): the command one serves, so nothing is missing.
+    starts = [*merged["hooks"]["SessionStart"], *_http_start_doc()["hooks"]["SessionStart"]]
+    both = {**merged, "hooks": {**merged["hooks"], "SessionStart": starts}}
+    assert hooks_missing("claude", both, 7682, START_EVENTS) == []
+
+
+def test_a_command_relay_on_any_other_claude_event_still_reads_transport_http():
+    forking = _command_start_doc()
+    forking["hooks"]["Stop"] = [_curl_relay(7682, "Stop")]
+    assert hooks_missing("claude", forking, 7682, START_EVENTS) == ["transport:http"]
+
+
+def test_the_install_rewrites_an_http_session_start_in_a_sealed_config_dir(tmp_path):
+    # The bridge's own install path, on a config directory of this test's own: never a real profile.
+    from tldrack.main import HOOK_EVENTS_BY_KIND, claude_relay_entry, install_profile_hooks
+
+    config = tmp_path / "sealed-config"
+    config.mkdir()
+    events = list(HOOK_EVENTS_BY_KIND["claude"])
+    before = {"hooks": _block(7682, events), "statusLine": STATUS_LINE, "env": ENV}
+    (config / "settings.json").write_text(json.dumps(before))
+    assert hooks_missing("claude", before, 7682, events) == ["SessionStart"]
+    profile = Profile("claude-sealed", "S", "claude", str(config), True)
+    path, changed, backup, _notes = install_profile_hooks(profile, 7682)
+    after = json.loads(path.read_text())
+    assert changed and backup is not None and json.loads(backup.read_text()) == before
+    assert after["hooks"]["SessionStart"] == [{"hooks": [claude_relay_entry(7682, "SessionStart")]}]
+    assert hooks_missing("claude", after, 7682, events) == []
+    assert install_profile_hooks(profile, 7682)[1] is False  # once: the next install changes nothing
+
+
+def test_every_claude_event_takes_one_transport():
+    from tldrack.main import HOOK_EVENTS_BY_KIND
+
+    assert claude_relay_transport("SessionStart") == "command"
+    assert {claude_relay_transport(e) for e in HOOK_EVENTS_BY_KIND["claude"] if e != "SessionStart"} == {"http"}
+    assert set(HOOK_EVENTS_BY_KIND["claude"]) >= CLAUDE_COMMAND_EVENTS
 
 
 def test_relay_marker_matches_the_real_hook_command():
