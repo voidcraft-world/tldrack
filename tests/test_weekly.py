@@ -5,6 +5,7 @@ run is `python3 scripts/weekly.py`, on the operator's Mac."""
 from __future__ import annotations
 
 import json
+import math
 import plistlib
 import sys
 from pathlib import Path
@@ -417,7 +418,6 @@ def test_a_series_not_judged_is_named_and_carries_no_slope():
         "",
         "[1, 2, 3]\n",
         json.dumps({"flat": True, "fits": {}}),  # JSON, but not the soak's: no churn, no seconds
-        soak_json({"bridge.fds": {"slope": "fast", "stderr": 0.1, "tolerance": 2.0, "judged": True}}),
     ],
 )
 def test_soak_output_that_is_not_its_json_fails_the_check_and_says_so(stdout):
@@ -428,32 +428,67 @@ def test_soak_output_that_is_not_its_json_fails_the_check_and_says_so(stdout):
         assert "the sealed tmux server did not answer" in result.summary
 
 
-def test_a_host_report_with_an_unreadable_slope_fails_here_too():
-    line = weekly.RESULT_MARK + json.dumps(
-        {"ok": True, "summary": "soak: flat", "figures": {"slopes": {"bridge.fds": {"slope": None}}, "not_judged": []}}
-    )
-    result = weekly.run_soak(REMOTE, 1.0, env={}, runner=fake_runner(0, [line]))
+def host_says(figures: object, summary: str = "soak: flat (invented)") -> weekly.Result:
+    """run_soak on a host report that says the soak was flat and carries `figures`."""
+    line = weekly.RESULT_MARK + json.dumps({"ok": True, "summary": summary, "figures": figures})
+    return weekly.run_soak(REMOTE, 1.0, env={}, runner=fake_runner(0, [line]))
+
+
+def test_a_host_report_with_an_unreadable_slope_fails_here_too_and_keeps_the_rest():
+    good = slope_fields(fit(0.4, 0.3, 2.0))
+    result = host_says({"slopes": {"bridge.fds": {"slope": None}, "bridge.threads": good}, "not_judged": []})
     assert result.status == weekly.FAIL
-    assert "bridge.fds" in result.summary
+    assert result.summary == "soak: flat (invented)"
+    assert result.details[0].startswith("unreadable: bridge.fds has no number for slope")
+    assert "bridge.threads +0.4/h ± 0.3 (flat within 2.0/h)" in result.details
+    assert list(result.figures["slopes"]) == ["bridge.threads"]
+
+
+@pytest.mark.parametrize("figures", [None, [], {"slopes": []}, {"slopes": {}, "not_judged": [3]}])
+def test_host_figures_of_the_wrong_shape_fail_beside_the_verdict_line(figures):
+    result = host_says(figures)
+    assert result.status == weekly.FAIL
+    assert result.summary == "soak: flat (invented)"
+    assert result.details[0].startswith("unreadable: ")
+
+
+def test_a_run_too_short_keeps_soak_pys_verdict_and_names_the_series_it_could_not_read():
+    # Two samples after the warm-up: soak.py says run longer, and fits holds 2-point lines with an Infinity error.
+    fits = {
+        "bridge.fds": fit(3.0, math.inf, 2.0),
+        "bridge.mem_kb": fit(100.0, math.inf, 2048.0, judged=False),
+        "rack.snapshot_rows": fit(0.0, 0.0, 1.0),
+    }
+    stdout = soak_json(fits, verdict=["only 2 samples after the 12.0 min warm-up (needs 5): run longer"])
+    host = weekly.soak_report(1, stdout)
+    assert host["ok"] is False
+    assert host["summary"] == weekly.soak.verdict_line(json.loads(stdout))
+    assert "run longer" in host["summary"]
+    assert host["figures"]["unreadable"] == ["bridge.fds has a stderr that is not finite: inf"]
+    result = soak_on_host(1, stdout)
+    assert result.status == weekly.FAIL
+    assert "run longer" in result.summary
+    assert result.details == [
+        "unreadable: bridge.fds has a stderr that is not finite: inf",
+        "rack.snapshot_rows +0.0/h ± 0.0 (flat within 1.0/h)",
+        "not judged, the window is too short: bridge.mem_kb",
+    ]
 
 
 @pytest.mark.parametrize("key", ["slope", "stderr", "tolerance"])
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
-def test_a_figure_that_is_not_finite_is_unreadable_on_the_host_and_here(key, value):
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), "fast"])
+def test_a_figure_that_is_not_a_finite_number_is_unreadable_on_the_host_and_here(key, value):
     # json.loads reads NaN and Infinity as numbers: a NaN slope with grows false would otherwise pass as flat.
     line = {**fit(0.4, 0.3, 2.0), key: value}
-    host = weekly.soak_report(0, soak_json({**FLAT_FITS, "bridge.fds": line}))
+    stdout = soak_json({**FLAT_FITS, "bridge.fds": line})
+    host = weekly.soak_report(0, stdout)
     assert host["ok"] is False
-    assert "bridge.fds" in host["summary"] and "not finite" in host["summary"]
-    reported = {"slopes": {"bridge.fds": {**slope_fields(line)}}, "not_judged": []}
-    here = weekly.run_soak(
-        REMOTE,
-        1.0,
-        env={},
-        runner=fake_runner(0, [weekly.RESULT_MARK + json.dumps({"ok": True, "summary": "soak: flat", "figures": reported})]),
-    )
+    assert host["summary"] == weekly.soak.verdict_line(json.loads(stdout))
+    assert [why.split(" ")[0] for why in host["figures"]["unreadable"]] == ["bridge.fds"]
+    assert "bridge.threads" in host["figures"]["slopes"]
+    here = host_says({"slopes": {"bridge.fds": slope_fields(line)}, "not_judged": []})
     assert here.status == weekly.FAIL
-    assert "bridge.fds" in here.summary and "not finite" in here.summary
+    assert here.details[0].startswith(f"unreadable: bridge.fds has {'no number' if value == 'fast' else 'a ' + key}")
 
 
 def slope_fields(line: dict) -> dict:

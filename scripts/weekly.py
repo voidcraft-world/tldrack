@@ -28,7 +28,9 @@ THE CHECKS, in the order they run (the soak last: it holds the host for hours):
   line per judged series, its slope per hour, standard error and tolerance (the bridge's memory, file handles and
   threads first, then the rack's series, then the other processes'), and the series not judged, by name: a flat
   line names no slope, and a flat run's numbers are what tell next week's drift from noise. `last.json` keeps
-  them as numbers (`figures`). Output that is not soak.py's JSON fails the check, with its first line.
+  them as numbers (`figures`). Output that is not soak.py's JSON fails the check, with its first line. A figure
+  that does not read, a slope, error or tolerance that is not a finite number, fails it too: it is named on a
+  detail line, soak.py's line stays the summary (a run too short says so there), and the figures that read print.
 
 THE HOST. `TLDRACK_REMOTE_RUN` names, split like a shell line, the command that runs something on the Linux
 host (`remote_command`). This tree never names the tool or the host: the operator sets the variable, outside
@@ -396,11 +398,9 @@ def run_soak(
     result = from_report("soak", reported)
     if "figures" not in reported:  # soak.py printed no JSON: the summary already says so
         return result
-    try:
-        figures = read_figures(reported["figures"])
-    except (ValueError, TypeError, KeyError) as exc:
-        return Result("soak", FAIL, f"the host reported an unreadable soak figure: {exc}", result.details)
-    return Result("soak", result.status, result.summary, [*slope_lines(figures), *result.details], figures)
+    figures = read_figures(reported["figures"])
+    status = FAIL if figures["unreadable"] else result.status
+    return Result("soak", status, result.summary, [*slope_lines(figures), *result.details], figures)
 
 
 # -- the soak's slopes ---------------------------------------------------------------------------------------
@@ -446,32 +446,74 @@ def slope_of(name: str, line: Mapping) -> dict:
     }
 
 
-def soak_figures(fits: Mapping) -> dict:
-    """soak.py's `fits` as the figures a host reports: each judged series' slope (`slope_of`), in verdict order,
-    and the series not judged by name (soak.py's module docstring § A LONG WINDOW)."""
+#: What reading one series can raise: a figure of the wrong type, a missing key, a value that is no mapping.
+SERIES_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
+
+
+def _why(name: str, exc: Exception) -> str:
+    """Why a series did not read: `_number` and `_flag` name it themselves; anything else is named here."""
+    text = str(exc) if type(exc) is ValueError else f"{name} did not read ({type(exc).__name__}: {exc})"
+    return text[:EVIDENCE_CHARS]
+
+
+def read_slopes(lines: Mapping) -> tuple[dict[str, dict], list[str]]:
+    """Each series' slope (`slope_of`) in verdict order, and why each series that did not read failed. One series
+    that does not read never hides the others."""
     slopes: dict[str, dict] = {}
+    unreadable: list[str] = []
+    for name in sorted(lines, key=soak_order):
+        try:
+            slopes[name] = slope_of(name, lines[name])
+        except SERIES_ERRORS as exc:
+            unreadable.append(_why(name, exc))
+    return slopes, unreadable
+
+
+def soak_figures(fits: Mapping) -> dict:
+    """soak.py's `fits` as the figures a host reports: each judged series' slope, in verdict order, the series not
+    judged by name (soak.py's module docstring § A LONG WINDOW), and why each series that did not read failed: a
+    run too short leaves 2-point lines whose standard error is Infinity."""
+    judged: dict[str, object] = {}
     not_judged: list[str] = []
+    unreadable: list[str] = []
     for name in sorted(fits, key=soak_order):
-        if _flag(name, "judged", fits[name]["judged"]):
-            slopes[name] = slope_of(name, fits[name])
-        else:
-            not_judged.append(name)
-    return {"slopes": slopes, "not_judged": not_judged}
+        try:
+            if _flag(name, "judged", fits[name]["judged"]):
+                judged[name] = fits[name]
+            else:
+                not_judged.append(name)
+        except SERIES_ERRORS as exc:
+            unreadable.append(_why(name, exc))
+    slopes, failed = read_slopes(judged)
+    return {"slopes": slopes, "not_judged": not_judged, "unreadable": [*unreadable, *failed]}
 
 
 def read_figures(raw: object) -> dict:
-    """A host's reported figures, read as untrusted: every slope a number, every name a string, in verdict order."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("slopes"), dict) or not isinstance(raw.get("not_judged"), list):
-        raise ValueError("no slopes and not-judged list")
-    if not all(isinstance(name, str) for name in raw["not_judged"]):
-        raise ValueError("a not-judged series without a name")
-    slopes = {name: slope_of(name, raw["slopes"][name]) for name in sorted(raw["slopes"], key=soak_order)}
-    return {"slopes": slopes, "not_judged": sorted(raw["not_judged"], key=soak_order)}
+    """A host's reported figures, read as untrusted, in `soak_figures`' shape. Never raises: whatever does not read
+    is a reason in `unreadable`, which fails the check."""
+    body = raw if isinstance(raw, dict) else {}
+    unreadable: list[str] = [] if isinstance(raw, dict) else ["the host reported no figures"]
+    said = body.get("unreadable", [])
+    if isinstance(said, list) and all(isinstance(why, str) for why in said):
+        unreadable += [why[:EVIDENCE_CHARS] for why in said]
+    else:
+        unreadable.append("the host's list of figures that did not read is not a list of lines")
+    lines = body.get("slopes", {})
+    if not isinstance(lines, dict):
+        unreadable.append("the host's slopes are not one per series")
+        lines = {}
+    names = body.get("not_judged", [])
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        unreadable.append("the host's series not judged are not a list of names")
+        names = []
+    slopes, failed = read_slopes(lines)
+    return {"slopes": slopes, "not_judged": sorted(names, key=soak_order), "unreadable": [*unreadable, *failed]}
 
 
 def slope_lines(figures: Mapping) -> list[str]:
-    """The detail lines under the soak's verdict: one per judged series, then the series not judged."""
-    lines = []
+    """The detail lines under the soak's verdict: what did not read first, then one per judged series, then the
+    series not judged."""
+    lines = [f"unreadable: {why}" for why in figures["unreadable"]]
     for name, line in figures["slopes"].items():
         text = f"{name} {line['slope']:+,.1f}/h ± {line['stderr']:,.1f} (flat within {line['tolerance']:,.1f}/h)"
         lines.append(text + (": GROWS" if line["grows"] else ""))
@@ -483,20 +525,21 @@ def slope_lines(figures: Mapping) -> list[str]:
 def soak_report(code: int, stdout: str) -> dict:
     """What the host reports of one `soak.py --json` run that exited `code` and printed `stdout`: soak.py's own
     verdict line and the figures, or a failure that quotes the output's first line when it is not soak.py's JSON
-    (`soak: could not run: …` is printed as text)."""
+    (`soak: could not run: …` is printed as text). The verdict line is read apart from the figures: a figure that
+    does not read fails the check beside it and never takes its place."""
     first = next((line.strip() for line in stdout.splitlines() if line.strip()), "nothing")[:EVIDENCE_CHARS]
     try:
         result = json.loads(stdout)
     except json.JSONDecodeError:
         return {"ok": False, "summary": f"soak.py exited {code} and printed no JSON: {first}"}
     try:
-        summary = soak.verdict_line(result)
-        figures = soak_figures(result["fits"])
+        summary = soak.verdict_line(result)  # reads `fits` as a mapping, which soak_figures relies on
         flat = result["flat"] is True
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
         why = f"{type(exc).__name__}: {exc}"[:EVIDENCE_CHARS]
         return {"ok": False, "summary": f"soak.py exited {code} and its JSON is not a soak result ({why})"}
-    return {"ok": code == 0 and flat, "summary": summary, "figures": figures}
+    figures = soak_figures(result["fits"])
+    return {"ok": code == 0 and flat and not figures["unreadable"], "summary": summary, "figures": figures}
 
 
 # -- the host's half -----------------------------------------------------------------------------------------
