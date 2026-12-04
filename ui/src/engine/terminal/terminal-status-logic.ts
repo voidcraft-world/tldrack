@@ -354,13 +354,18 @@ export function parse_session_row(value: unknown): SessionStatus | null {
 }
 
 /** The snapshot's `sessions` list: malformed rows dropped (`parse_session_row`),
- *  a non-list read as empty. */
+ *  a non-list read as empty. The bridge keys rows by session name and the page
+ *  does too, so a repeated name keeps its first row, as `parse_profiles` keeps
+ *  a repeated id's first entry. */
 export function parse_session_rows(value: unknown): SessionStatus[] {
     if (!Array.isArray(value)) return [];
     const rows: SessionStatus[] = [];
+    const seen = new Set<string>();
     for (const entry of value) {
         const row = parse_session_row(entry);
-        if (row) rows.push(row);
+        if (!row || seen.has(row.session)) continue;
+        seen.add(row.session);
+        rows.push(row);
     }
     return rows;
 }
@@ -731,6 +736,8 @@ export interface TransitionEntry {
     activity: SessionActivity | null;
 }
 
+const text_or_null = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
 /** Malformed → null (SSE frames and /activity rows are untrusted JSON). */
 export function parse_transition_entry(value: unknown): TransitionEntry | null {
     if (typeof value !== 'object' || value === null) return null;
@@ -746,7 +753,7 @@ export function parse_transition_entry(value: unknown): TransitionEntry | null {
         event: typeof raw.event === 'string' ? raw.event : '',
         activity:
             typeof activity === 'object' && activity !== null && typeof (activity as SessionActivity).zone === 'string'
-                ? (activity as SessionActivity)
+                ? { zone: (activity as SessionActivity).zone, tool: text_or_null((activity as SessionActivity).tool), detail: text_or_null((activity as SessionActivity).detail) }
                 : null,
     };
 }
