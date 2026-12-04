@@ -28,8 +28,9 @@ SETTLE_SECONDS = ingest_module.SETTLE_SECONDS
 
 @pytest.fixture(autouse=True)
 def settled_at_once(monkeypatch):
-    """Every tree here is written and ingested in the same second; the settle time (ingest.py § A NEW FILE) is
-    only the subject of the tests that pass `settle_seconds`."""
+    """Every tree here is born and ingested in the same second, so where stat records a birth (macOS) each test
+    that ingests a fresh tree would see it held (ingest.py § A NEW FILE): measured, all 16 of them here and
+    test_laya_links.py's one. On Linux none would. The tests whose subject it is pass `settle_seconds`."""
     monkeypatch.setattr(ingest_module, "SETTLE_SECONDS", 0)
 
 
@@ -790,13 +791,17 @@ def test_a_drift_turn_never_reaches_the_ledger(tmp_path: Path, monkeypatch):
     assert first["files_settling"] == 3 and first["files_changed"] == 2 and first["errors"] == 0
 
 
-def test_a_new_file_is_read_once_it_is_old_enough(tmp_path: Path, monkeypatch):
+def test_a_file_born_five_minutes_ago_waits_for_its_fifteenth_minute(tmp_path: Path, monkeypatch):
+    assert SETTLE_SECONDS == 15 * 60
     claude, _, transcript = make_tree(tmp_path)
     ledger = tmp_path / "agent-ledger"
-    born(monkeypatch, {transcript: 0})
+    born(monkeypatch, {transcript: 5 * 60})
     young = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
     assert young["files_settling"] == 1 and young["files_changed"] == 0
-    born(monkeypatch, {transcript: SETTLE_SECONDS})
+    conn = connect(ledger, readonly=True)
+    assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+    conn.close()
+    born(monkeypatch, {transcript: 15 * 60 + 1})  # the next pass, past its 15th minute
     settled = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
     assert settled["files_settling"] == 0 and settled["files_changed"] == 1
     conn = connect(ledger, readonly=True)
@@ -804,17 +809,17 @@ def test_a_new_file_is_read_once_it_is_old_enough(tmp_path: Path, monkeypatch):
     conn.close()
 
 
-def test_a_busy_file_is_read_on_every_pass_however_recently_written(tmp_path: Path, monkeypatch):
-    """The wait counts from birth: a conversation written a moment ago is still read, once it is old enough."""
+def test_a_file_busy_for_an_hour_is_ingested(tmp_path: Path, monkeypatch):
+    """The wait counts from birth: born an hour ago and written a second ago, it is read on this pass."""
     claude, _, transcript = make_tree(tmp_path)
-    ledger = tmp_path / "agent-ledger"
-    born(monkeypatch, {transcript: SETTLE_SECONDS + 60})
-    assert ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)["files_changed"] == 1
     with transcript.open("ab") as handle:
         handle.write(line(user(900, "one more thing")))
-    again = ingest(ledger, roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
-    assert again["files_settling"] == 0 and again["files_changed"] == 1
-    conn = connect(ledger, readonly=True)
+    written = time.time() - 1
+    os.utime(transcript, (written, written))
+    born(monkeypatch, {transcript: 60 * 60})
+    totals = ingest(tmp_path / "agent-ledger", roots=[claude], side=[], settle_seconds=SETTLE_SECONDS)
+    assert totals["files_settling"] == 0 and totals["files_changed"] == 1
+    conn = connect(tmp_path / "agent-ledger", readonly=True)
     assert conn.execute("SELECT size FROM files WHERE path = ?", (str(transcript),)).fetchone()[0] == transcript.stat().st_size
     conn.close()
 
