@@ -1,8 +1,10 @@
 # Release install: both release tarballs installed into an empty project, built and type-checked.
 # One kind of test, called by ci.yml's `release-install` stanza: the layout, and this file's mode, are owned by
-# docs/TESTING.md — see the note there.
-# Not built yet: step 1.4 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# docs/TESTING.md — see the note there. What is installed, built and checked, and why: owned by
+# scripts/install_check.py — see the note there.
+# Planted break: add an `exports` key to ui/package.json that names a file the package does not hold
+# (`"./planted/missing.ts": "./src/planted/missing.ts"`): the check prints `@tldrack/ui: exports
+# './planted/missing.ts' names ./src/planted/missing.ts, which the package does not hold`, and `ci-ok` is red.
 name: release-install
 
 on:
@@ -40,10 +42,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Not built yet
+      - name: A mode this file knows
         # Through env, never inlined: a tag name is pushed text.
         env:
           MODE: ${{ inputs.mode }}
           TAG: ${{ inputs.tag }}
         run: |
-          echo "not built yet: step 1.4 (mode '${MODE}', tag '${TAG}')"
+          case "$MODE" in
+            local) ;;
+            released) [[ "$TAG" == v* ]] || { echo "mode released needs a tag as v0.1.0, got '${TAG}'"; exit 1; } ;;
+            *) echo "mode is local or released, got '${MODE}'"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26
+      - name: Pack both tarballs from this commit
+        if: inputs.mode == 'local'
+        run: python3 scripts/pack.py --out "$RUNNER_TEMP/release"
+      - name: Install, build and type-check the packed tarballs
+        if: inputs.mode == 'local'
+        run: python3 scripts/install_check.py "$RUNNER_TEMP/release"
+      - name: Install, build and type-check the published release
+        if: inputs.mode == 'released'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python3 scripts/install_check.py --released "${TAG#v}"
