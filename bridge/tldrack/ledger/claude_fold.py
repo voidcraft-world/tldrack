@@ -42,7 +42,6 @@ The raw archive still keeps them.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Iterable
@@ -51,7 +50,7 @@ from typing import Any
 
 from tldrack.ledger.fold import Fold, clip, dumps
 from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, redact, summarize, tool_pattern
-from tldrack.transcript import _add_usage, _zero_usage
+from tldrack.transcript import _add_usage, _zero_usage, json_object
 
 SKIP_HEADS = (b'"type":"api-request', b'"type":"file-history', b'"type":"queue-operation"', b'"type":"attachment"')
 HEAD_BYTES = 96
@@ -227,11 +226,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
         head = raw[:HEAD_BYTES]
         if any(marker in head for marker in SKIP_HEADS):
             continue
-        try:
-            entry = json.loads(raw)
-        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
-            continue
-        if not isinstance(entry, dict):
+        entry = json_object(raw)
+        if entry is None:
             continue
         etype = entry.get("type")
         ts = iso_epoch(entry.get("timestamp"))

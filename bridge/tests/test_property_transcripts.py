@@ -230,7 +230,19 @@ def test_the_codex_ledger_fold_never_raises_on_claude_shapes(lines):
     fold_codex(lines)
 
 
+#: JSON inside a field, nested past the decoder's depth: a call's `arguments`, and a guardian thread's verdict text.
+DEEP = "[" * 100_000 + "]" * 100_000
+
+
 @given(CODEX_LINES)
+# Each in-field decode caught ValueError alone, so nesting past the decoder's depth raised RecursionError.
+@example([json.dumps({"type": "response_item", "payload": {"type": "function_call", "arguments": DEEP}}).encode()])
+@example(
+    [
+        json.dumps({"type": "session_meta", "payload": {"id": "s", "thread_source": "guardian_review"}}).encode(),
+        json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": DEEP}}).encode(),
+    ]
+)
 def test_the_codex_ledger_fold_never_raises_on_codex_shapes(lines):
     fold_codex(lines)
 

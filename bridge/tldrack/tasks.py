@@ -38,6 +38,8 @@ Pure functions only (no I/O); malformed input never raises
 
 from __future__ import annotations
 
+from voidcraft_world_bridge.shape import typed
+
 from tldrack.activity import clip, squash
 
 STATUSES = ("pending", "in_progress", "completed")
@@ -139,9 +141,7 @@ def _update_task(state: dict | None, tool_input: dict) -> dict | None:
 def fold_task_event(event: str, payload: dict, state: dict | None) -> dict | None:
     """The session's task state after this hook event (`state` itself when the
     event says nothing about tasks). None means no tasks."""
-    source = payload.get("source")
-    continuing = isinstance(source, str) and source in CONTINUING_SOURCES
-    if event == "SessionEnd" or (event == "SessionStart" and not continuing):
+    if event == "SessionEnd" or (event == "SessionStart" and typed(payload.get("source"), str, None) not in CONTINUING_SOURCES):
         return None
     if event == "TaskCreated":
         return _task_created(state, payload)

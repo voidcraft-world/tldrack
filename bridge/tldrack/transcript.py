@@ -163,6 +163,18 @@ def _add_usage(totals: dict[str, int], usage: object) -> None:
             totals[key] += value
 
 
+def json_object(raw: bytes | str) -> dict | None:
+    """One JSON record decoded: the object it holds, or None when it holds none. Every JSONL reader decodes a line
+    here (transcripts, rollouts, both ledger folds) and so does a hook's body, so what a reader survives is decided
+    once: bad JSON or UTF-8, a number past the int-parse limit (both ValueError), nesting past the decoder's depth
+    (RecursionError), and a value that is not an object all read as nothing."""
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def parse_entries(lines: list[bytes]) -> list[dict]:
     """JSONL lines → the entries that parse as objects. Pure; garbage is skipped."""
     entries: list[dict] = []
@@ -170,11 +182,8 @@ def parse_entries(lines: list[bytes]) -> list[dict]:
         raw = raw.strip()
         if not raw:
             continue
-        try:
-            entry = json.loads(raw)
-        except (ValueError, RecursionError):  # bad JSON or UTF-8, a number past the int-parse limit, deep nesting
-            continue
-        if isinstance(entry, dict):
+        entry = json_object(raw)
+        if entry is not None:
             entries.append(entry)
     return entries
 

@@ -28,12 +28,12 @@ source) is where a Codex approval prompt and its outcome are recorded.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 
 from tldrack.ledger.claude_fold import TMUX_TYPING, TYPING_SUMMARY_MAX, iso_epoch
 from tldrack.ledger.fold import Fold, clip, dumps
 from tldrack.permission_ledger import redact
+from tldrack.transcript import json_object
 
 INJECTED_PREFIXES = (
     "# AGENTS.md",
@@ -116,11 +116,8 @@ def _response_tool_row(payload: dict) -> tuple[str, str]:
     args = payload.get("arguments") if isinstance(payload.get("arguments"), str) else payload.get("input")
     summary = ""
     if isinstance(args, str):
-        try:
-            parsed = json.loads(args)
-        except ValueError:
-            parsed = None
-        command = parsed.get("command") or parsed.get("cmd") if isinstance(parsed, dict) else None
+        parsed = json_object(args)
+        command = parsed.get("command") or parsed.get("cmd") if parsed is not None else None
         summary = " ".join(command) if isinstance(command, list) else str(command or args)
     elif isinstance(payload.get("action"), dict):
         summary = " ".join(str(c) for c in payload["action"].get("command") or ())
@@ -136,11 +133,8 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
     for raw in lines:
         if not raw.strip():
             continue
-        try:
-            entry = json.loads(raw)
-        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
-            continue
-        if not isinstance(entry, dict):
+        entry = json_object(raw)
+        if entry is None:
             continue
         etype, payload = _normalize(entry)
         entries.append((etype, payload, iso_epoch(entry.get("timestamp"))))
@@ -281,11 +275,8 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
 
 
 def _guardian_verdict(fold: Fold, ts: float | None, text: str) -> None:
-    try:
-        verdict = json.loads(text)
-    except ValueError:
-        return
-    if not isinstance(verdict, dict) or "outcome" not in verdict:
+    verdict = json_object(text)
+    if verdict is None or "outcome" not in verdict:
         return
     fold.machine_event(
         "auto_review",
