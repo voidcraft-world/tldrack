@@ -1,9 +1,11 @@
 """scripts/drift.py: the check over recorded turn shapes, the seal's audit, and what a turn keeps.
-Nothing is started and no CLI is run here: `python3 scripts/drift.py --cli claude` is what spends a
-real turn. Every shape below is invented for this file."""
+No agent CLI is run here: the Codex driver talks to a stand-in server this file writes, and
+`python3 scripts/drift.py --cli claude|codex` is what spends a real turn. Every shape below is
+invented for this file."""
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import shlex
@@ -310,9 +312,9 @@ def test_only_this_turns_transcript_is_opened(tmp_path):
     assert drift.transcript_in(None, tmp_path, sid) is None
 
 
-def test_codex_is_refused_before_anything_starts():
-    with pytest.raises(drift.CodexRefused):
-        drift.run_turn("codex", None)
+def test_an_unknown_kind_is_refused_before_anything_starts():
+    with pytest.raises(drift.Refused):
+        drift.run_turn("other", None)
 
 
 def test_a_held_dev_port_is_looked_at_again_and_never_stopped():
@@ -337,3 +339,400 @@ def test_version_numbers():
     assert drift.version_number("2.0.1 (Claude Code)") == "2.0.1"
     assert drift.version_number("codex-cli 0.1.0") == "0.1.0"
     assert drift.version_number(None) == "unknown"
+
+
+# -- the codex leg ----------------------------------------------------------------------------------
+
+CODEX_KNOWN = drift.Known(
+    events=frozenset({"SessionStart", "UserPromptSubmit", "Stop"}),
+    expected=("SessionStart", "Stop"),
+    parsed=KNOWN.parsed,
+    extras=frozenset({"turn_id"}),
+    rollout_read=frozenset({"session_meta", "turn_context", "event_msg/token_count", "event_msg/task_complete"}),
+    rollout_extras=frozenset({"event_msg/fixture_extra"}),
+)
+LINE = {"timestamp": "str", "type": "str", "payload": "dict"}
+FOLDED = {"thread": True, "model": "model-fixture-2", "tokens": 9, "prompts": 1, "closing": True}
+
+
+def line(record: str, **keys: str) -> dict:
+    return {"record": record, "keys": {**LINE, **keys}}
+
+
+def codex_seen(**change) -> drift.Seen:
+    body = {
+        "cli": "codex",
+        "version": "0.9.1",
+        "states": ["busy", "free"],
+        "model": "model-fixture-2",
+        "usage": None,
+        "transcript_model": "model-fixture-2",
+        "hooks": [hook("SessionStart"), hook("Stop", turn_id="str")],
+        "rollout": [line("session_meta"), line("turn_context"), line("event_msg/token_count"), line("event_msg/task_complete")],
+        "folded": dict(FOLDED),
+    }
+    body.update(change)
+    return drift.Seen(**body)
+
+
+def test_a_clean_codex_turn_passes_with_no_row_usage():
+    assert drift.check(codex_seen(), CODEX_KNOWN) == []
+
+
+def test_a_renamed_rollout_record_is_drift():
+    rollout = [*codex_seen().rollout[:3], line("event_msg/task_finished")]
+    problems = drift.check(codex_seen(rollout=rollout), CODEX_KNOWN)
+    assert problems == ["DRIFT (codex 0.9.1): rollout record 'event_msg/task_finished' is neither read nor a known extra"]
+
+
+def test_a_known_rollout_extra_passes():
+    rollout = [*codex_seen().rollout, line("event_msg/fixture_extra"), line("event_msg/fixture_extra", ordinal="int")]
+    assert drift.check(codex_seen(rollout=rollout), CODEX_KNOWN) == []
+
+
+def test_a_record_taken_out_of_the_read_set_is_drift_and_named():
+    # The planted break of `done_when`: one record type taken out of the known set.
+    without = dataclasses.replace(CODEX_KNOWN, rollout_read=CODEX_KNOWN.rollout_read - {"turn_context"})
+    problems = drift.check(codex_seen(), without)
+    assert problems == ["DRIFT (codex 0.9.1): rollout record 'turn_context' is neither read nor a known extra"]
+
+
+def test_a_new_or_retyped_rollout_key_is_drift_once():
+    rollout = [
+        line("session_meta", payload="list"),
+        line("turn_context", fresh="int"),
+        line("event_msg/token_count", fresh="int"),
+    ]
+    problems = drift.check(codex_seen(rollout=rollout), CODEX_KNOWN)
+    assert problems == [
+        "DRIFT (codex 0.9.1): rollout key 'payload' is list; the readers take it as dict",
+        "DRIFT (codex 0.9.1): rollout key 'fresh' (int) is one no reader reads",
+    ]
+
+
+def test_an_unknown_codex_event_names_codex_table():
+    hooks = [hook("SessionStart"), hook("Stop"), hook("TurnStop")]
+    problems = drift.check(codex_seen(hooks=hooks), CODEX_KNOWN)
+    assert "DRIFT (codex 0.9.1): event 'TurnStop' arrived and CODEX_HOOK_STATES does not know it" in problems
+
+
+@pytest.mark.parametrize(
+    ("change", "wanted"),
+    [
+        ({"thread": False}, "DRIFT (codex 0.9.1): fold_codex reads no session id matching the thread (session_meta)"),
+        ({"model": None}, "DRIFT (codex 0.9.1): fold_codex reads no model (turn_context)"),
+        ({"tokens": 0}, "DRIFT (codex 0.9.1): fold_codex reads no tokens (event_msg/token_count)"),
+        ({"prompts": 2}, "DRIFT (codex 0.9.1): fold_codex reads 2 human prompts in a one-prompt turn"),
+        ({"closing": False}, "DRIFT (codex 0.9.1): fold_codex_closing reads no closing reply"),
+    ],
+)
+def test_what_the_folds_no_longer_find_is_drift(change, wanted):
+    problems = drift.check(codex_seen(folded={**FOLDED, **change}, transcript_model=FOLDED["model"]), CODEX_KNOWN)
+    assert wanted in problems
+
+
+def test_no_rollout_is_a_fail():
+    assert drift.check(codex_seen(rollout=None), CODEX_KNOWN) == ["FAIL (codex 0.9.1): no rollout of this turn was read"]
+
+
+def test_a_rollout_line_is_kept_as_its_record_and_shape_only():
+    entry = {"timestamp": "t", "type": "event_msg", "payload": {"type": "agent_message", "message": "private words"}}
+    assert drift.rollout_shape(entry) == {"record": "event_msg/agent_message", "keys": LINE}
+    assert drift.rollout_shape({"type": "turn_context", "payload": {"type": "x"}})["record"] == "turn_context"
+    assert "private" not in json.dumps(drift.rollout_shape(entry))
+
+
+CODEX_OURS = ["/sealed/drift/hooks.jsonl", "http://127.0.0.1:7791/hook?"]
+OUR_HOOK = {
+    "key": "/<session-flags>/config.toml:stop:0:0",
+    "source": "sessionFlags",
+    "eventName": "stop",
+    "enabled": True,
+    "trustStatus": "trusted",
+    "currentHash": "sha256:00",
+    "command": "python3 -I drift.py record /sealed/drift/hooks.jsonl Stop",
+}
+LIVE_HOOK = {
+    "key": "/fixture/codex/hooks.json:stop:0:0",
+    "source": "user",
+    "eventName": "stop",
+    "enabled": True,
+    "trustStatus": "trusted",
+    "currentHash": "sha256:11",
+    "command": "curl live",
+}
+
+
+def test_the_hook_audit_passes_ours_and_names_any_other_enabled_hook():
+    assert drift.audit_codex_hooks([OUR_HOOK, {**LIVE_HOOK, "enabled": False}], CODEX_OURS) == []
+    assert drift.audit_codex_hooks([OUR_HOOK, LIVE_HOOK], CODEX_OURS) == [
+        "codex would run a user stop hook that is not ours: /fixture/codex/hooks.json:stop:0:0"
+    ]
+
+
+def test_a_session_flag_hook_that_is_not_ours_is_a_leak_and_an_untrusted_one_of_ours_too():
+    stranger = {**OUR_HOOK, "command": "echo hi"}
+    assert drift.audit_codex_hooks([OUR_HOOK, stranger], CODEX_OURS) == [
+        f"codex would run a sessionFlags stop hook that is not ours: {OUR_HOOK['key']}"
+    ]
+    assert drift.audit_codex_hooks([{**OUR_HOOK, "trustStatus": "untrusted"}], CODEX_OURS) == [
+        "codex lists our stop hook as untrusted: it would not run"
+    ]
+
+
+def test_a_hook_list_with_none_of_ours_audits_nothing():
+    assert drift.audit_codex_hooks([], CODEX_OURS) == ["codex lists none of our hooks, so the seal cannot be audited"]
+
+
+def test_the_config_audit_names_every_program_left_on():
+    sealed = {"notify": [], "mcp_servers": {"repl": {"enabled": False}}, "features": {"plugins": False, "apps": False}}
+    assert drift.audit_codex_config(sealed) == []
+    loud = {"notify": ["/bin/notifier"], "mcp_servers": {"repl": {"command": "x"}}, "features": {"plugins": True}}
+    assert drift.audit_codex_config(loud) == [
+        "codex would run a notify program",
+        "codex would start the MCP server 'repl'",
+        "codex has the plugins feature on",
+        "codex has the apps feature on",
+    ]
+
+
+def test_the_run_audit_passes_session_flag_runs_only():
+    run = {"source": "sessionFlags", "sourcePath": "/<session-flags>/config.toml", "eventName": "stop"}
+    assert drift.audit_codex_runs([run], "") == []
+    live = {"source": "user", "sourcePath": "/fixture/codex/hooks.json", "eventName": "stop"}
+    assert drift.audit_codex_runs([run, live], "") == ["codex ran a user stop hook: /fixture/codex/hooks.json"]
+    assert drift.audit_codex_runs([], "") == ["codex reported no hook run, so the seal cannot be audited"]
+    assert drift.audit_codex_runs([run], "", ["Stop", "UserPromptSubmit", "UserPromptSubmit"]) == [
+        "our recorder saw UserPromptSubmit, and codex reported no run of it to audit"
+    ]
+    assert drift.audit_codex_runs([run], "", ["Stop", "SessionEnd"]) == []  # run after the last report
+    assert drift.audit_codex_runs([run], "posting to 127.0.0.1:7682/hook") == [
+        "the codex app-server's stderr names the live status port 7682"
+    ]
+
+
+def test_toml_values_are_inline_and_quoted():
+    assert (
+        drift.toml_value({"a-b": True, "odd key/:0": [1, 'x"y\\\\z\\n']})
+        == '{a-b = true, "odd key/:0" = [1, "x\\"y\\\\\\\\z\\\\n"]}'
+    )
+    assert drift.toml_value("ü") == '"ü"'
+    with pytest.raises(TypeError):
+        drift.toml_value(1.5)
+
+
+def test_hook_flags_are_one_c_flag_per_event_and_refuse_an_odd_name():
+    hooks = {"Stop": [{"hooks": [{"type": "command", "command": "echo 'a'"}]}]}
+    assert drift.codex_hook_flags(hooks) == ["-c", 'hooks.Stop=[{hooks = [{type = "command", command = "echo \'a\'"}]}]']
+    with pytest.raises(ValueError):
+        drift.codex_hook_flags({"Stop.x": []})
+
+
+def test_the_seal_trusts_ours_and_switches_off_everything_else():
+    flags = drift.codex_seal_flags([OUR_HOOK, LIVE_HOOK], {"mcp_servers": {"repl": {}}}, CODEX_OURS)
+    assert flags == [
+        "-c",
+        'hooks.state={"/<session-flags>/config.toml:stop:0:0" = {trusted_hash = "sha256:00"}, '
+        '"/fixture/codex/hooks.json:stop:0:0" = {enabled = false}}',
+        "-c",
+        "notify=[]",
+        "-c",
+        "mcp_servers={repl = {enabled = false}}",
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+    ]
+
+
+def test_the_codex_relay_is_the_installed_curl_command_with_the_session_named():
+    seen_args = []
+
+    def hook_command(port, event, *, session=None):
+        seen_args.append((port, event, session))
+        return f"curl {port} {event} {session}"
+
+    entry = drift.codex_relay_entry(hook_command)(7791, "Stop", session="drift-codex")
+    assert entry == {"type": "command", "command": "curl 7791 Stop drift-codex"}
+    assert seen_args == [(7791, "Stop", "drift-codex")]
+
+
+def test_the_turn_env_drops_codex_home():
+    env = drift.turn_env({"CODEX_HOME": "/elsewhere", "PATH": "/bin"}, "/sealed/tmux")
+    assert env == {"PATH": "/bin", "TMUX_TMPDIR": "/sealed/tmux"}
+
+
+def test_the_folds_facts_keep_no_text():
+    class Fold:
+        session = {"session_id": "t-1", "model": "m", "input_tokens": 4, "output_tokens": 1}
+        turns = [type("T", (), {"origin": "human"})(), type("T", (), {"origin": "machine"})()]
+
+    assert drift.fold_facts(Fold(), " ok ", "t-1") == {"thread": True, "model": "m", "tokens": 5, "prompts": 1, "closing": True}
+    assert drift.fold_facts(Fold(), None, "")["thread"] is False
+
+
+# A stand-in `codex app-server`: JSON-RPC on stdio, a live hook listed until the seal's flags switch
+# it off, one server request mid-turn, and a hook run reported on the way down.
+FAKE_SERVER = r"""
+import json, sys
+flags = sys.argv[2:]
+sealed = any(flag.startswith("hooks.state=") for flag in flags)
+leaky = "leaky" in sys.argv
+noisy = "noisy" in sys.argv
+ours = {"key": "/<session-flags>/config.toml:stop:0:0", "source": "sessionFlags", "eventName": "stop",
+        "enabled": True, "trustStatus": "trusted" if sealed else "untrusted", "currentHash": "sha256:00",
+        "command": next((f for f in flags if f.startswith("hooks.Stop=")), "")}
+live = {"key": "/fixture/codex/hooks.json:stop:0:0", "source": "user", "eventName": "stop",
+        "enabled": not sealed or leaky, "trustStatus": "trusted", "currentHash": "sha256:11", "command": "curl live"}
+off = {"plugins": False, "apps": False} if sealed else {"plugins": True, "apps": True}
+def say(body):
+    sys.stdout.write(json.dumps(body) + "\n"); sys.stdout.flush()
+run = {"source": "sessionFlags", "sourcePath": "/<session-flags>/config.toml", "eventName": "stop", "status": "completed"}
+turned = False
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    method, ident = msg.get("method"), msg.get("id")
+    if ident is None:
+        continue
+    if method == "initialize":
+        say({"id": ident, "result": {}})
+        if noisy:
+            say({"method": "hook/started", "params": {"threadId": "t", "run": {**run, "source": "user", "eventName": "sessionStart"}}})
+            say({"id": 77, "method": "account/chatgptAuthTokens/refresh", "params": {}})
+    elif method == "thread/delete":
+        say({"id": ident, "result": {}})
+    elif method == "hooks/list":
+        say({"id": ident, "result": {"data": [{"cwd": "/w", "hooks": [ours, live], "warnings": [], "errors": []}]}})
+    elif method == "config/read":
+        say({"id": ident, "result": {"config": {"notify": [] if sealed else ["n"], "mcp_servers": {}, "features": off}}})
+    elif method == "thread/start":
+        say({"id": ident, "result": {"thread": {"id": "0190a000-0000-7000-8000-000000000001", "path": "/r.jsonl"}}})
+    elif method == "turn/start":
+        turned = True
+        say({"id": ident, "result": {}})
+        say({"id": 99, "method": "item/commandExecution/requestApproval", "params": {}})
+        say({"method": "hook/completed", "params": {"threadId": "t", "run": {**run, "secret": "kept out"}}})
+        say({"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
+    elif "result" in msg or "error" in msg:
+        pass
+if turned:
+    say({"method": "hook/completed", "params": {"threadId": "t", "run": {**run, "eventName": "sessionEnd"}}})
+"""
+
+
+def codex_plan(tmp_path: Path, *extra: str) -> Path:
+    fake = tmp_path / "fake_server.py"
+    fake.write_text(FAKE_SERVER)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"record {CODEX_OURS[0]}"}]}]}}))
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "settings": str(settings),
+                "work": str(tmp_path),
+                "ours": CODEX_OURS,
+                "result": str(tmp_path / "codex.json"),
+                "stderr": str(tmp_path / "stderr.log"),
+                "timeout": 10,
+                "program": [sys.executable, "-I", str(fake), *extra],
+            }
+        )
+    )
+    return plan
+
+
+def test_the_codex_driver_seals_audits_and_runs_one_turn(tmp_path):
+    assert drift.codex_turn(codex_plan(tmp_path)) == 0
+    result = json.loads((tmp_path / "codex.json").read_text())
+    assert result["status"] == "completed" and result["leaks"] == [] and result["error"] is None
+    assert result["thread"]["id"] == "0190a000-0000-7000-8000-000000000001"
+    assert [run["eventName"] for run in result["runs"]] == ["stop", "sessionEnd"]
+    assert "secret" not in json.dumps(result["runs"])
+    assert '"/fixture/codex/hooks.json:stop:0:0" = {enabled = false}' in " ".join(result["flags"])
+
+
+def test_the_codex_driver_spends_no_turn_while_a_live_hook_is_on(tmp_path):
+    # "leaky": the fake keeps the live hook on even under the seal's flags.
+    assert drift.codex_turn(codex_plan(tmp_path, "leaky")) == 1
+    result = json.loads((tmp_path / "codex.json").read_text())
+    assert result["thread"] is None and result["status"] is None
+    assert result["leaks"] == ["codex would run a user stop hook that is not ours: /fixture/codex/hooks.json:stop:0:0"]
+
+
+def test_the_codex_driver_reports_a_server_that_is_not_there(tmp_path):
+    plan = codex_plan(tmp_path)
+    body = json.loads(plan.read_text())
+    body["program"] = [str(tmp_path / "no-such-codex")]
+    plan.write_text(json.dumps(body))
+    assert drift.codex_turn(plan) == 1
+    assert json.loads((tmp_path / "codex.json").read_text())["error"].startswith("FileNotFoundError")
+
+
+NOISE = [
+    "the {role} codex server, which starts no thread, reported hook/started for a user sessionStart hook",
+    "the {role} codex server, which starts no thread, sent a 'account/chatgptAuthTokens/refresh' request",
+]
+
+
+def test_a_listing_server_that_runs_a_hook_or_asks_refuses_the_run_before_the_sealed_one(tmp_path):
+    assert drift.codex_turn(codex_plan(tmp_path, "noisy")) == 2
+    result = json.loads((tmp_path / "codex.json").read_text())
+    assert result["refused"] == [line.format(role="listing") for line in NOISE]
+    assert result["flags"] == [] and result["thread"] is None and result["status"] is None
+
+
+def codex_turn_record(tmp_path: Path) -> drift.Turn:
+    sid = "0190a000-0000-7000-8000-000000000002"
+    return drift.Turn("codex", "0.9.1", "drift-codex", sid, tmp_path, 0, tmp_path, {"PATH": "/usr/bin:/bin"})
+
+
+def fake_program(tmp_path: Path, *extra: str) -> list[str]:
+    fake = tmp_path / "fake_server.py"
+    fake.write_text(FAKE_SERVER)
+    return [sys.executable, "-I", str(fake), *extra]
+
+
+def test_forget_deletes_the_thread_and_only_its_rollout(tmp_path):
+    turn = codex_turn_record(tmp_path)
+    day = tmp_path / "home" / "sessions" / "2030" / "01" / "02"
+    day.mkdir(parents=True)
+    (mine := day / f"rollout-2030-01-02T00-00-00-{turn.session_id}.jsonl").write_text("{}\n")
+    (other := day / "rollout-2030-01-02T00-00-00-0190a000-0000-7000-8000-000000000003.jsonl").write_text("{}\n")
+    removed, leaks = drift.forget_codex_turn(turn, tmp_path / "home", ["-c", "notify=[]"], fake_program(tmp_path))
+    assert removed == [f"codex thread {turn.session_id}", str(mine.resolve())]
+    assert leaks == [] and other.exists() and not mine.exists()
+
+
+def test_a_delete_server_that_runs_a_hook_or_asks_is_reported(tmp_path):
+    removed, leaks = drift.forget_codex_turn(codex_turn_record(tmp_path), tmp_path, [], fake_program(tmp_path, "noisy"))
+    assert removed == ["codex thread 0190a000-0000-7000-8000-000000000002"]
+    assert leaks == [line.format(role="delete") for line in NOISE]
+
+
+def test_forget_refuses_a_thread_id_that_is_not_a_uuid(tmp_path):
+    turn = codex_turn_record(tmp_path)
+    turn.session_id = "../x"
+    with pytest.raises(ValueError):
+        drift.forget_codex_turn(turn, tmp_path, [], fake_program(tmp_path))
+
+
+def test_the_home_listing_reports_each_change_and_counts_rollouts():
+    before = {"state.sqlite-wal": (10, 1), "auth.json": (5, 1), "old.log": (1, 1), "sessions/2030/r-a.jsonl": (3, 1)}
+    after = {"state.sqlite-wal": (40, 2), "auth.json": (5, 1), "history.jsonl": (7, 2), "sessions/2030/r-a.jsonl": (9, 2)}
+    assert drift.home_changes(before, after) == [
+        "+ history.jsonl (7 bytes)",
+        "- old.log",
+        "~ state.sqlite-wal (+30 bytes)",
+        "~ 1 rollout file(s) under sessions or archived_sessions",
+    ]
+    assert drift.home_changes(after, after) == []
+
+
+def test_the_home_listing_reads_names_and_sizes_only(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "f.txt").write_text("four")
+    (tmp_path / "file-link").symlink_to(tmp_path / "a" / "f.txt")
+    (tmp_path / "dir-link").symlink_to(tmp_path / "a")
+    listing = drift.home_files(tmp_path)
+    assert set(listing) == {"a/f.txt", "file-link"} and listing["a/f.txt"][0] == 4  # a linked folder is not walked
