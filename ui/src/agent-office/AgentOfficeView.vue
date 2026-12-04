@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /** Shared office renderer. The window supplies the rack it hears on the channel; the Canvas supplies its own. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { PerspectiveCamera, Raycaster, Scene, Vector2, WebGLRenderer } from 'three';
+import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { AgentOfficeScene, board_reach } from '../engine/terminal/agent-office-scene.ts';
-import { build_office, type OfficeAgent, type OfficeLayout } from '../engine/terminal/agent-office-logic.ts';
+import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
+import { build_office, type OfficeAgent, type OfficeDesk, type OfficeLayout } from '../engine/terminal/agent-office-logic.ts';
 import { board_lines } from '../engine/terminal/office-board.ts';
 import { office_worktree_for, type OfficeAction, type OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -17,15 +17,17 @@ import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
+import {
+    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, focus_point, focus_view, move_progress, view_between,
+    type CameraView, type Point3,
+} from './office-camera.ts';
+import { should_animate } from '../config/fui-motion-flags.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
 import { RepoScene } from '../engine/terminal/repo-scene.ts';
 import { build_repo_layout, type RepoLayout } from '../engine/terminal/repo-scene-logic.ts';
 import { repo_value } from './repo-verbs.ts';
 import { MODE_HUE, RACK_DEAD, mode_switch, repo_notice, repo_states, repo_tip, type OfficeMode } from './repo-mode.ts';
 import RepoVerbBar from './RepoVerbBar.vue';
-
-/** The camera's default pitch above the floor, looking down over the office. */
-const OVERLOOK_PITCH_DEG = 52;
 
 const props = defineProps<{ rack: OfficeRack | null; stale?: boolean; embedded?: boolean }>();
 const emit = defineEmits<{
@@ -72,7 +74,8 @@ let scene: Scene | null = null;
 /** Re-measure the drawing buffer; set once the renderer exists. */
 let resize_buffer: (() => void) | null = null;
 let last_draw_ms = -Infinity;
-/** Once the operator orbits, a growing rack no longer re-frames the camera under them. */
+/** Once the operator orbits, or sends the camera to an agent by pressing its row, a growing
+ *  rack no longer re-frames the camera under them. */
 let user_moved = false;
 let framed_size = '';
 const raycaster = new Raycaster();
@@ -91,6 +94,7 @@ function select_session(session: string | null): void {
     if (!session || !usable.value) return;
     emit('select', session);
     sent.value = session;
+    pressed_here = { session, at: performance.now() };
     dismissed_map.value = null;
 }
 const gesture = office_pointer_gesture(props.embedded === true);
@@ -139,6 +143,11 @@ function set_mode(next: OfficeMode): void {
     if (office) office.group.visible = next === 'office';
     if (repo) repo.group.visible = next === 'repo';
     labels_dirty = true;
+    stage_dirty = true;
+    // The other stage is another place: a camera sent to an agent is let go, and FIT frames what is shown.
+    move = null;
+    sent_to = null;
+    awaited = null;
     user_moved = false;
     fit();
 }
@@ -166,6 +175,7 @@ function update_repo(): void {
     if (!repo) return;
     const next = repo_layout.value;
     repo.update(next ?? EMPTY_REPO, island_states.value);
+    stage_dirty = true;
     // Re-frame only when the footprint changed and the operator has not taken the camera.
     const size = next ? `${next.width.toFixed(1)}x${next.depth.toFixed(1)}` : '';
     if (mode.value === 'repo' && !user_moved && size !== repo_framed_size) {
@@ -263,50 +273,135 @@ function on_document_press(event: Event): void {
     if (menu.value && !menu_el.value?.contains(event.target as Node | null)) close_menu();
 }
 
-function agent_for(session: string | null): OfficeAgent | null {
+function desk_for(session: string | null): OfficeDesk | null {
     if (!session || !layout.value) return null;
     for (const room of layout.value.rooms) {
-        for (const desk of room.desks) if (desk.agent.session === session) return desk.agent;
+        for (const desk of room.desks) if (desk.agent.session === session) return desk;
     }
     return null;
 }
+function agent_for(session: string | null): OfficeAgent | null {
+    return desk_for(session)?.agent ?? null;
+}
 
-/** Frame the whole office from the overlook pitch: its floor, and the wall monitor behind it.
- *  From this pitch a point `y` above the floor sits where the floor `y / tan(pitch)` further
- *  back would, so the monitor's top is framed as that much more floor at the back. */
-function fit(): void {
+// ── the camera ──────────────────────────────────────────────────────────
+//
+// What FIT frames, where a pressed row sends the camera and how deep it sees: owned by
+// office-camera.ts — see the note there. This holds the camera and applies it.
+/** A move onto an agent, while it is in flight. `held` is how far along the camera stands. */
+let move: { from: CameraView; to: CameraView; at: number; held: number } | null = null;
+/** The agent the camera was sent to, and the point it was left pivoting on. */
+let sent_to: { session: string; point: Point3 } | null = null;
+/** A focused session with no desk yet (a new session a poll ahead of its row): sent once it sits. */
+let awaited: string | null = null;
+/** The robot pressed in THIS office, and when: its focus coming back is not a row pressed in the rack. */
+let pressed_here: { session: string; at: number } | null = null;
+const PRESS_ECHO_MS = 5000;
+/** Everything on stage as one box, for the clip planes: measured when the stage changes, never per frame. */
+const stage = new Box3();
+let stage_dirty = true;
+/** A nameplate faces the camera and is nudged on screen, and the box holds only where it is
+ *  anchored: the box is this much wider all round. */
+const STAGE_PAD = 3;
+const forward = new Vector3();
+
+function place_camera(view: CameraView): void {
     if (!camera || !controls) return;
-    const pitch = (OVERLOOK_PITCH_DEG * Math.PI) / 180;
-    const extent = fit_extent(pitch);
-    if (!extent) return;
-    const { width, front, back } = extent;
-    const centre_z = (front - back) / 2;
-    const radius = Math.max(width, front + back, 6) / 2 + 2;
-    const half_fov = (camera.fov * Math.PI) / 360;
-    const fit_h = radius / Math.tan(half_fov);
-    const fit_w = radius / (Math.tan(half_fov) * camera.aspect);
-    const distance = Math.max(fit_h, fit_w) * 1.05;
-    controls.target.set(0, 0, centre_z);
-    camera.position.set(0, distance * Math.sin(pitch), centre_z + distance * Math.cos(pitch));
-    camera.lookAt(0, 0, centre_z);
+    controls.target.set(view.target.x, view.target.y, view.target.z);
+    camera.position.set(view.position.x, view.position.y, view.position.z);
     controls.update();
 }
 
-/** What `fit` frames: the repository's layout in REPO mode (it has no wall monitor), else the office's. */
-function fit_extent(pitch: number): { width: number; front: number; back: number } | null {
-    if (mode.value === 'repo') {
-        const next = repo_layout.value;
-        return next ? { width: next.width, front: next.depth / 2, back: next.depth / 2 } : null;
-    }
-    if (!layout.value) return null;
-    const reach = board_reach(layout.value);
-    const front = layout.value.depth / 2;
-    return { width: layout.value.width, front, back: front + (reach ? reach.back + reach.top / Math.tan(pitch) : 0) };
+/** Frame the whole stage: the office with its wall monitor, or the repository. */
+function fit(): void {
+    if (!camera) return;
+    const points = mode.value === 'repo'
+        ? (repo && repo_layout.value ? repo.frame_points(repo_layout.value) : [])
+        : (office && layout.value ? office.frame_points(layout.value) : []);
+    const view = fit_view(points, camera.aspect);
+    if (!view) return;
+    move = null;
+    sent_to = null;
+    place_camera(view);
 }
 
 function on_fit(): void {
     user_moved = false;
     fit();
+}
+
+/** Send the camera to `session`'s desk. False with no desk to go to, or no office on stage. */
+function send_camera(session: string): boolean {
+    const desk = desk_for(session);
+    if (!camera || !controls || mode.value !== 'office' || !desk) return false;
+    const from: CameraView = { position: camera.position.clone(), target: controls.target.clone() };
+    const to = focus_view(from, focus_point(desk), camera.aspect);
+    move = { from, to, at: performance.now(), held: 0 };
+    sent_to = { session, point: to.target };
+    user_moved = true;
+    return true;
+}
+
+/** Stand the camera where a move in flight holds it at `now`. */
+function step_move(now: number): void {
+    if (!move) return;
+    const progress = move_progress(now - move.at, should_animate() ? OFFICE_FOCUS.steps : 1);
+    if (progress !== move.held) {
+        move.held = progress;
+        place_camera(view_between(move.from, move.to, progress));
+    }
+    if (progress >= 1) move = null;
+}
+
+/**
+ * A layout that re-seats the agent the camera was sent to (its state crossed a band) takes the
+ * camera along, while the camera still pivots on the point it was left on. A pan, FIT or the
+ * other view moved that pivot, and with it let go; an orbit or a zoom did not.
+ */
+function follow_camera(): void {
+    if (awaited !== null) {
+        if (rack.value?.focused !== awaited) awaited = null;
+        else if (send_camera(awaited)) awaited = null;
+    }
+    if (!sent_to || !controls) return;
+    const desk = desk_for(sent_to.session);
+    const on_it = move?.to.target === sent_to.point || controls.target.distanceToSquared(sent_to.point) < 1e-6;
+    if (!desk || !on_it) {
+        sent_to = null;
+        return;
+    }
+    const point = focus_point(desk);
+    if (point.x !== sent_to.point.x || point.z !== sent_to.point.z) send_camera(sent_to.session);
+}
+
+watch(() => (rack.value ? rack.value.focused : undefined), (now, was) => {
+    const echo = pressed_here;
+    pressed_here = null;
+    awaited = null;
+    // The first rack to arrive says where the pane already was: nobody pressed a row.
+    if (was === undefined || !now) return;
+    // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
+    if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
+    if (mode.value === 'office' && !send_camera(now)) awaited = now;
+});
+
+/** Hold the clip planes to the stage as the camera stands now. */
+function update_clip(): void {
+    if (!camera) return;
+    if (stage_dirty) {
+        stage_dirty = false;
+        const group = mode.value === 'repo' ? repo?.group : office?.group;
+        stage.makeEmpty();
+        if (group) stage.setFromObject(group);
+        if (!stage.isEmpty()) stage.expandByScalar(STAGE_PAD);
+    }
+    const planes = stage.isEmpty()
+        ? { near: OFFICE_CAMERA.near_min, far: OFFICE_CAMERA.far_max }
+        : clip_planes(camera.position, camera.getWorldDirection(forward), stage, camera.aspect);
+    if (planes.near === camera.near && planes.far === camera.far) return;
+    camera.near = planes.near;
+    camera.far = planes.far;
+    camera.updateProjectionMatrix();
 }
 
 function ray_at(event: PointerEvent): void {
@@ -391,6 +486,7 @@ function update_office(next: OfficeLayout | null): void {
         framed_size = size;
         fit();
     }
+    follow_camera();
     // A hovered agent's tooltip follows its live state.
     if (hovered.value) hovered.value = agent_for(hovered.value.session);
 }
@@ -398,6 +494,7 @@ watch(layout, update_office);
 function update_resources(): void {
     if (!office || !layout.value) return;
     const resources = rack.value?.resources;
+    stage_dirty = true;
     office.update_resources(layout.value, resources ? { ...resources, stale: resources.stale || stale.value || !rack.value?.reachable || !!rack.value?.frozen } : undefined);
 }
 watch(() => [rack.value?.resources, stale.value], update_resources);
@@ -405,6 +502,7 @@ watch(() => [rack.value?.resources, stale.value], update_resources);
  *  greyed once the rack stops answering (`office-board.ts` `board_lines`). */
 function update_board(): void {
     if (!office || !layout.value) return;
+    stage_dirty = true;
     office.update_board(layout.value, board_lines(layout.value, rack.value?.board,
         stale.value || !rack.value?.reachable || !!rack.value?.frozen));
 }
@@ -415,7 +513,9 @@ function loop(now: number = performance.now()): void {
     // The camera advances on EVERY animation frame, whatever is drawn: OrbitControls' damping
     // decays per `update`, so stepping it only on drawn frames would make a `light` orbit coast
     // twice as long as a `sharp` one. The update is arithmetic; the frame is what costs.
+    step_move(now);
     controls?.update();
+    update_clip();
     if (!office_frame_due(quality.value, now, last_draw_ms)) return;
     last_draw_ms = now;
     if (mode.value === 'repo') repo?.tick(now);
@@ -452,7 +552,7 @@ onMounted(() => {
     const gl = renderer.getContext();
     const max_dimension = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
     el.appendChild(renderer.domElement);
-    camera = new PerspectiveCamera(42, 1, 0.1, 2000);
+    camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, 1, OFFICE_CAMERA.near_min, OFFICE_CAMERA.far_max);
     scene = new Scene();
     office = new AgentOfficeScene();
     scene.add(office.group);
@@ -468,6 +568,8 @@ onMounted(() => {
     controls.addEventListener('change', () => { labels_dirty = true; });
     controls.addEventListener('start', () => {
         user_moved = true;
+        // The operator's hand outranks a move in flight: the camera stops where they took it.
+        move = null;
     });
 
     const size = (): void => {

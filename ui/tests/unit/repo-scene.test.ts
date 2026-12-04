@@ -237,6 +237,25 @@ test('dispose frees every geometry, material and texture and leaves the group em
     } finally { globalThis.document = previous; }
 });
 
+test('a frame of the repository holds its plate’s corners with room for the back row’s names, and nothing when empty', () => {
+    with_scene((scene) => {
+        const empty = build_repo_layout(payload([]));
+        scene.update(empty);
+        assert.deepEqual(scene.frame_points(empty), []);
+        const layout = small_layout();
+        scene.update(layout);
+        const points = scene.frame_points(layout);
+        const [w, d] = [layout.width / 2, layout.depth / 2];
+        for (const x of [-w, w]) {
+            assert.ok(points.some((point) => point.x === x && point.y === 0 && point.z === d), 'a front corner');
+            assert.ok(points.some((point) => point.x === x && point.y === 0 && point.z === -d), 'a back corner');
+        }
+        const names = named(scene, 'repo-name') as Sprite[];
+        const tallest = Math.max(...names.map((name) => name.position.y + name.scale.y / 2));
+        assert.ok(Math.max(...points.map((point) => point.y)) >= tallest, 'over the tallest name');
+    });
+});
+
 test('the hull fits its slot: a branch island is the slot footprint', () => {
     assert.equal(REPO_HULL.x * 2, REPO_GEOMETRY.island_width);
     assert.equal(REPO_HULL.z_front - REPO_HULL.z_back, REPO_GEOMETRY.island_depth);

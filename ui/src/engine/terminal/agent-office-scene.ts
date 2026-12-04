@@ -131,6 +131,24 @@ function shaded_box(width: number, height: number, depth: number, hex: number): 
     return geometry;
 }
 
+/**
+ * THE FLOOR STACK. The ground, a room's floor and a band's tint are sheets a millimetre or two
+ * apart: one floor to the eye, and closer than a depth buffer can tell apart once the camera
+ * backs off, so from across a big office they tore through each other in stripes. Their ORDER
+ * is therefore stated, not measured. Each sheet is pushed back in depth by polygon offset, the
+ * lowest the furthest, in units of the buffer's own resolution and scaled by the sheet's slope
+ * to the eye: the order holds at every distance and every angle. Nothing above the stack needs
+ * one: lines take no polygon offset, and with floor text and water they lie over sheets that
+ * have all been pushed away from them. The camera's side of the same fight: owned by
+ * agent-office/office-camera.ts — see the note there.
+ */
+export const FLOOR_STACK = { ground: 3, floor: 2, band: 1 } as const;
+
+/** The material of one sheet of the floor stack. */
+function floor_sheet(hex: number, layer: number): MeshBasicMaterial {
+    return new MeshBasicMaterial({ color: hex, polygonOffset: true, polygonOffsetFactor: layer, polygonOffsetUnits: layer });
+}
+
 /** A closed rectangle outline on the floor plane (y = 0), centred on the origin. */
 function rect_outline(width: number, depth: number, material: LineBasicMaterial): LineLoop {
     const w = width / 2;
@@ -619,8 +637,9 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group
     const owned: { dispose: () => void }[] = [];
     const floor_hex = room.kind === 'team' ? PALETTE.floor_team : PALETTE.floor;
     const floor_geometry = new PlaneGeometry(room.width, room.depth);
-    const floor_material = new MeshBasicMaterial({ color: floor_hex });
+    const floor_material = floor_sheet(floor_hex, FLOOR_STACK.floor);
     const floor = new Mesh(floor_geometry, floor_material);
+    floor.name = 'room-floor';
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = 0.002;
     group.add(floor);
@@ -635,7 +654,7 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group
         const local_z = band.z - room.z;
         if (hue !== null) {
             const tint_geometry = new PlaneGeometry(band.width, band.depth);
-            const tint_material = new MeshBasicMaterial({ color: mix_hex(floor_hex, hue, BAND_FLOOR_TINT) });
+            const tint_material = floor_sheet(mix_hex(floor_hex, hue, BAND_FLOOR_TINT), FLOOR_STACK.band);
             const tint = new Mesh(tint_geometry, tint_material);
             tint.name = `band:${band.key}`;
             tint.rotation.x = -Math.PI / 2;
@@ -698,12 +717,8 @@ function board_height(layout: OfficeLayout): number {
     return Math.min(BOARD.max_height, Math.max(BOARD.min_height, layout.depth * 0.45));
 }
 
-/** How far the wall monitor reaches past the office: `back` behind its back edge, `top` above
- *  the floor. Null for an empty office, which has none. What a camera framing the office adds
- *  to the floor it frames. */
-export function board_reach(layout: OfficeLayout): { back: number; top: number } | null {
-    return layout.rooms.length ? { back: BOARD.gap, top: BOARD.clearance + board_height(layout) + 0.15 } : null;
-}
+/** A nameplate's top over the floor, near enough: what a frame of the office leaves above its back row. */
+const NAMEPLATE_TOP = 3;
 
 /**
  * The office's WALL MONITOR: one big screen standing behind the back row, facing the default
@@ -764,6 +779,14 @@ class OfficeBoard {
         this.group.position.set(0, 0, -layout.depth / 2 - BOARD.gap);
     }
 
+    /** The monitor's top corners as it stands, in the office's frame. None while it is down. */
+    top_corners(): { x: number; y: number; z: number }[] {
+        if (!this.group.visible) return [];
+        const half = this.frame.scale.x / 2;
+        const top = this.frame.position.y + this.frame.scale.y / 2;
+        return [-half, half].map((x) => ({ x, y: top, z: this.group.position.z }));
+    }
+
     dispose(): void {
         this.screen.geometry.dispose();
         this.screen_material.map?.dispose();
@@ -822,7 +845,8 @@ export class AgentOfficeScene {
 
     constructor(floating_names = true) {
         this.floating_names = floating_names;
-        this.ground = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ color: PALETTE.ground }));
+        this.ground = new Mesh(new PlaneGeometry(1, 1), floor_sheet(PALETTE.ground, FLOOR_STACK.ground));
+        this.ground.name = 'ground';
         this.ground.rotation.x = -Math.PI / 2;
         this.group.add(this.ground, this.rooms_group, this.board.group);
     }
@@ -873,6 +897,29 @@ export class AgentOfficeScene {
 
     label_anchor(session: string, target: Vector3): Vector3 | null {
         return this.rigs.get(session)?.label_anchor(target) ?? null;
+    }
+
+    /**
+     * The points a camera must hold to show the whole office, in the group's own frame: every
+     * room's corners, the nameplates over each room's back edge, the totals line along the
+     * front and the wall monitor's top, each as it is drawn now. The rooms' own corners and not
+     * the layout's box: a short front row leaves the box a corner with nothing in it, and a frame
+     * held off by that corner is a frame held off the office. None for an empty office. How a
+     * view is framed round them: owned by agent-office/office-camera.ts — see the note there.
+     */
+    frame_points(layout: OfficeLayout): { x: number; y: number; z: number }[] {
+        if (!layout.rooms.length) return [];
+        const points = layout.rooms.flatMap((room) => [-1, 1].flatMap((side) => {
+            const x = room.x + (side * room.width) / 2;
+            const back = room.z - room.depth / 2;
+            return [{ x, y: 0, z: room.z + room.depth / 2 }, { x, y: 0, z: back }, { x, y: NAMEPLATE_TOP, z: back }];
+        }));
+        // The totals line lies flat on the ground past the front edge: its width is its scale's x, its depth the y.
+        const total = this.readouts.get('total')?.mesh;
+        if (total) {
+            for (const side of [-1, 1]) points.push({ x: (side * total.scale.x) / 2, y: 0, z: total.position.z + total.scale.y / 2 });
+        }
+        return [...points, ...this.board.top_corners()];
     }
 
     /** Re-plan only on camera/layout changes; sprites still follow perspective on every frame. */

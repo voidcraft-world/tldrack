@@ -93,6 +93,8 @@ const LAMP_INSET = 0.3;
 const NAME_COLOR = '#e4edf2';
 /** A name floats this far over the deck, under it the island it names. */
 const NAME_LIFT = 0.3;
+/** A name's top over the floor, near enough: what a frame of the repository leaves above its back row. */
+const NAME_TOP = 1.2;
 
 const EMPTY_STATES: ReadonlyMap<string, TerminalDisplayState> = new Map();
 
@@ -181,6 +183,18 @@ export class RepoScene {
         this.update_texts(layout.texts);
         if (this.hovered !== null && !this.islands.has(this.hovered)) this.hovered = null;
         this.draw_hover();
+    }
+
+    /**
+     * The points a camera must hold to show the whole repository, in the group's own frame: its
+     * plate's corners, and the back row's names over them. None for an empty layout. How a view
+     * is framed round them: owned by agent-office/office-camera.ts — see the note there.
+     */
+    frame_points(layout: RepoLayout): { x: number; y: number; z: number }[] {
+        if (!layout.islands.length) return [];
+        const w = layout.width / 2;
+        const d = layout.depth / 2;
+        return [-w, w].flatMap((x) => [{ x, y: 0, z: d }, { x, y: 0, z: -d }, { x, y: NAME_TOP, z: -d }]);
     }
 
     /** The island key under a ray (its hull or its name), or null. */
