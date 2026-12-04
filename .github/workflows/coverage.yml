@@ -3,7 +3,8 @@
 # docs/TESTING.md — see the note there. What is measured and how: owned by scripts/covered.py — see the
 # note there.
 # Report mode: each step that judges carries `continue-on-error: true`, so the job stays green and the run
-# summary names every file that rose. Joining the gate is deleting that one line (step 5.7).
+# summary names every file that rose. Joining the gate is deleting that one line, once docs/TESTING.md
+# § The kinds says its condition holds.
 # The matrix is the gate's own (`scripts/projects.py --github-output`). The bridge's leg also lists the routes
 # whose handler no test runs: one run of its suite gives both, in one job.
 # Planted break: skip the test of `GET /costs` (bridge/tests/test_session_routes.py): `/costs` joins the

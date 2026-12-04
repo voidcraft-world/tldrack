@@ -4,8 +4,8 @@
 #
 # Laya is never proposed. `lab` and `plugins/laya/runtime` pin `laya[serve]` exactly (their
 # pyproject.toml owns why), so neither directory is listed, and the `ignore` below holds if one ever is.
-# The tool versions written into commands (ruff, oxlint, pytest, mypy) are not manifests: no updater
-# reads them, and they move by hand.
+# The tool versions written into commands (ruff, oxlint, pytest, mypy, coverage, zizmor, osv-scanner) are
+# not manifests: no updater reads them, and they move by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions

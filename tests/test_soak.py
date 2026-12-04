@@ -4,7 +4,13 @@ ttyd and the CLI exist. Every number and line below is invented for this file.""
 
 from __future__ import annotations
 
+import contextlib
+import http.client
+import json
+import shutil
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -312,3 +318,217 @@ def test_main_refuses_the_live_ports_before_anything(capsys, monkeypatch):
 def test_main_refuses_a_nonpositive_length():
     with pytest.raises(SystemExit):
         soak.main(["--minutes", "0"])
+
+
+# -- a churn failure, by kind ---------------------------------------------------------
+
+
+def test_a_timeout_and_a_refused_connection_are_told_apart():
+    assert soak.failure_kind(TimeoutError("timed out")) == soak.TIMED_OUT
+    assert soak.failure_kind(urllib.error.URLError(TimeoutError("timed out"))) == soak.TIMED_OUT
+    assert soak.failure_kind(urllib.error.URLError(ConnectionRefusedError(61, "refused"))) == soak.REFUSED
+    assert soak.failure_kind(ConnectionResetError(54, "reset")) == soak.CLOSED
+    assert soak.failure_kind(http.client.RemoteDisconnected("closed")) == soak.CLOSED
+    assert soak.failure_kind(http.client.IncompleteRead(b"half")) == soak.CLOSED
+    assert soak.failure_kind(ValueError("an invented oddity")) == "raised ValueError"
+
+
+def test_call_names_the_kind_of_a_request_that_got_no_answer(monkeypatch):
+    rack = dev_rack.Rack(root="/nonexistent", port=1, status_port=2)
+    raised: list[BaseException] = [TimeoutError("timed out"), urllib.error.URLError(ConnectionRefusedError(61, "no"))]
+
+    def urlopen(request, timeout):
+        raise raised.pop(0)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    first, second = soak.call(rack, "POST", "/spawn", {}), soak.call(rack, "POST", "/spawn", {})
+    assert (first.status, first.kind) == (0, soak.TIMED_OUT)
+    assert (second.status, second.kind) == (0, soak.REFUSED)
+    assert soak.Reply(503, b"").kind == "HTTP 503"
+
+
+def test_failures_are_counted_by_route_and_kind_with_their_round_and_time():
+    tally = soak.Tally()
+    tally.round = 7
+    for _ in range(3):
+        tally.fail("POST /spawn", soak.TIMED_OUT, "spawn soak-7-0")
+    tally.fail("POST /spawn", soak.REFUSED, "spawn soak-7-1")
+    tally.fail("GET /snapshot", "HTTP 500", "the page's poll")
+    report = tally.report()
+    assert report["failures"] == 5
+    assert report["failures_by"] == {
+        "POST /spawn": {soak.TIMED_OUT: 3, soak.REFUSED: 1},
+        "GET /snapshot": {"HTTP 500": 1},
+    }
+    first = report["failures_kept"][0]
+    assert (first["route"], first["kind"], first["round"]) == ("POST /spawn", soak.TIMED_OUT, 7)
+    assert first["t"] >= 0
+    assert soak.failure_summary(report["failures_by"]) == (
+        f"POST /spawn: 3 {soak.TIMED_OUT}, 1 {soak.REFUSED}; GET /snapshot: 1 HTTP 500"
+    )
+
+
+def test_failures_past_the_bound_are_counted_not_dropped(monkeypatch):
+    monkeypatch.setattr(soak, "FAILURES_KEPT", 3)
+    tally = soak.Tally()
+    for i in range(140):
+        tally.fail("POST /spawn", soak.TIMED_OUT if i % 2 else soak.REFUSED)
+    report = tally.report()
+    assert report["failures"] == 140
+    assert len(report["failures_kept"]) == 3
+    assert report["failures_not_kept"] == 137
+    assert report["failures_bound"] == 3
+    assert report["failures_by"] == {"POST /spawn": {soak.TIMED_OUT: 70, soak.REFUSED: 70}}
+
+
+def test_a_sample_holds_the_load_and_it_is_not_judged():
+    load = soak.host_load(lambda: (3.5, 2.0, 1.0), lambda: 8)
+    assert load == {"host.load_1m": 3.5, "host.cpus": 8}
+    assert soak.host_load(lambda: (_ for _ in ()).throw(OSError("no load here")), lambda: None) == {}
+    rows = series(40, host__load_1m=lambda i, t: float(i), host__cpus=flat(8), bridge__fds=flat(10))
+    assert "host.load_1m" not in soak.fits(rows, WARMUP)
+    assert soak.verdict(rows, WARMUP) == []
+
+
+# -- a run that is not flat keeps its evidence; a flat one keeps nothing ---------------------
+
+LOG_TEXT = "an invented bridge line: spawn refused\n"
+
+
+@pytest.fixture
+def stand_in(tmp_path, monkeypatch):
+    """`soak.run` on a stand-in rack: no port, no tmux, no bridge. The root holds an invented bridge log
+    and goes on a clean stop, as `speed.sealed_rack`'s does; `fail` is what the churn records."""
+    root = tmp_path / "root"
+    plan: dict = {"fail": []}
+
+    @contextlib.contextmanager
+    def sealed_rack(options, say=print):
+        (root / "state").mkdir(parents=True)
+        (root / "state" / "bridge-7791.log").write_text(LOG_TEXT)
+        (root / "tmux").mkdir()
+        (root / "tmux" / "not-a-log.sock").write_text("")
+        try:
+            yield dev_rack.Rack(root=str(root), port=7781, status_port=7791)
+        finally:
+            shutil.rmtree(root)
+
+    rows = iter(series(40, churn__agents=lambda i, t: 5 * i, bridge__fds=flat(10), tmux__threads=flat(1)))
+
+    def churn(rack, rate, *, seconds, period, readers, between, tally):
+        for index in range(40):
+            tally.round = index
+            between(index)
+        for route, kind in plan["fail"]:
+            tally.fail(route, kind, "an invented request")
+        return tally
+
+    class Page:
+        def __init__(self, *args):
+            pass
+
+        start = stop = lambda self: None
+
+    monkeypatch.setattr(soak.speed, "sealed_rack", sealed_rack)
+    monkeypatch.setattr(soak.speed, "require_own", lambda rack: None)
+    monkeypatch.setattr(soak, "call", lambda *args, **kwargs: soak.Reply(201, b""))
+    monkeypatch.setattr(soak, "Page", Page)
+    monkeypatch.setattr(soak, "churn", churn)
+    monkeypatch.setattr(soak, "take_sample", lambda rack, started, tally: next(rows))
+    monkeypatch.setattr(soak, "soak_sessions_on_default_server", list)
+    plan["keep_under"] = tmp_path / "state" / "soak"
+    plan["root"] = root
+    return plan
+
+
+def test_a_run_that_is_not_flat_keeps_the_bridge_log_and_names_where(stand_in):
+    stand_in["fail"] = [("POST /spawn", soak.TIMED_OUT)] * 2 + [("POST /hook", soak.REFUSED)]
+    result = soak.run(300.0, keep_under=stand_in["keep_under"], say=lambda line: None)
+    assert not result["flat"]
+    assert not stand_in["root"].exists()  # the root went, as on a clean stop
+    kept = result["kept"]
+    where = stand_in["keep_under"].parent / kept["dir"]
+    assert kept["dir"].startswith("soak/")
+    assert (where / "rack" / "state" / "bridge-7791.log").read_text() == LOG_TEXT
+    assert kept["files"] == ["rack/state/bridge-7791.log"]
+    assert not (where / "rack" / "tmux").exists()  # only logs are copied
+    saved = json.loads((where / "result.json").read_text())
+    assert saved["churn"]["failures"] == 3
+    line = soak.verdict_line(result)
+    assert f"POST /spawn: 2 {soak.TIMED_OUT}; POST /hook: 1 {soak.REFUSED}" in line
+    assert line.endswith(f"the rack's logs are kept in <state>/{kept['dir']}")
+
+
+def test_a_flat_run_keeps_nothing(stand_in):
+    result = soak.run(300.0, keep_under=stand_in["keep_under"], say=lambda line: None)
+    assert result["flat"], result["verdict"]
+    assert result["kept"] is None
+    assert not stand_in["keep_under"].exists()
+    assert "kept" not in soak.verdict_line(result)
+
+
+def test_only_the_newest_kept_runs_stay(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "KEEP_RUNS", 2)
+    root = tmp_path / "root"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "bridge-7791.log").write_text(LOG_TEXT)
+    under = tmp_path / "state" / "soak"
+    under.mkdir(parents=True)
+    # Beside the runs, things that are not a kept run's: never removed, and a link never followed.
+    (under / "notes").mkdir()
+    (under / "20261101T000000Z.txt").write_text("not a run directory")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "rack").mkdir(parents=True)
+    (under / "20261001T000000Z").symlink_to(elsewhere, target_is_directory=True)
+    for stamp in ("20261203T220000Z", "20261210T220000Z", "20261217T220000Z"):
+        soak.keep_evidence(root, under, {"flat": False}, stamp=stamp)
+    runs = sorted(path.name for path in under.iterdir() if path.is_dir() and not path.is_symlink())
+    assert runs == ["20261210T220000Z", "20261217T220000Z", "notes"]
+    assert (under / "20261101T000000Z.txt").exists()
+    assert (under / "20261001T000000Z").is_symlink() and (elsewhere / "rack").is_dir()
+
+
+def test_runs_kept_in_one_second_are_ordered_by_their_suffix(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "KEEP_RUNS", 2)
+    root = tmp_path / "root"
+    root.mkdir()
+    under = tmp_path / "soak"
+    names = [soak.keep_evidence(root, under, {}, stamp="20261203T220000Z")["dir"] for _ in range(11)]
+    assert names[1] == "soak/20261203T220000Z-2"
+    assert sorted(path.name for path in under.iterdir()) == ["20261203T220000Z-10", "20261203T220000Z-11"]
+
+
+def test_a_log_past_the_cap_keeps_its_head_and_tail_and_counts_the_middle(tmp_path):
+    lines = [f"invented line {i:05d}: a request raised\n".encode() for i in range(2000)]
+    source = tmp_path / "bridge-7791.log"
+    source.write_bytes(b"".join(lines))
+    copy = tmp_path / "copy.log"
+    left_out = soak.copy_capped(source, copy, cap=4096)
+    kept = copy.read_bytes()
+    assert kept.startswith(lines[0] + lines[1])  # the first traceback
+    assert kept.endswith(lines[-2] + lines[-1])  # the run's end
+    assert left_out > 0
+    assert f"soak.py left out {left_out:,} bytes of this log here".encode() in kept
+    note = next(line for line in kept.splitlines(keepends=True) if b"left out" in line)
+    assert len(kept) - len(note) + left_out == source.stat().st_size  # every byte is kept or counted
+    for line in kept.splitlines(keepends=True):
+        assert line == note or line in lines  # cut at line ends, never mid-line
+    assert len(kept) <= 4096 + len(note)
+
+
+def test_a_log_under_the_cap_is_copied_byte_for_byte(tmp_path):
+    source = tmp_path / "bridge-7791.log"
+    source.write_bytes(b"invented \xff bytes\nno newline at the end")
+    copy = tmp_path / "copy.log"
+    assert soak.copy_capped(source, copy, cap=4096) == 0
+    assert copy.read_bytes() == source.read_bytes()
+
+
+def test_a_kept_run_names_a_log_it_cut(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "LOG_COPY_MAX", 1024)
+    root = tmp_path / "root"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "bridge-7791.log").write_bytes(b"an invented line\n" * 500)
+    kept = soak.keep_evidence(root, tmp_path / "soak", {}, stamp="20261203T220000Z")
+    assert kept["files"] == ["rack/state/bridge-7791.log"]
+    assert kept["left_out"]["rack/state/bridge-7791.log"] > 0

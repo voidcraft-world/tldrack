@@ -9,7 +9,7 @@ from tldrack.permission_ledger import (
     tool_key,
     tool_pattern,
 )
-from tldrack.transcript import fold_tool_events
+from tldrack.transcript import TOOL_EVENTS_MAX, fold_tool_events
 
 REJECT = (
     "The user doesn't want to proceed with this tool use. The tool use was rejected "
@@ -100,6 +100,16 @@ def test_fold_tool_events_reads_outcomes_and_skips_subagents():
         ("t3", "denied", True),
         ("t4", None, False),
     ]
+
+
+def test_fold_tool_events_keeps_only_the_newest_calls():
+    """A long transcript's every call is not held in memory: the newest TOOL_EVENTS_MAX stay, in order, and a result
+    for a call already dropped binds to nothing."""
+    calls = [_use(f"t{n}", "Bash", {"command": f"echo {n}"}) for n in range(TOOL_EVENTS_MAX + 3)]
+    events = fold_tool_events({}, calls)
+    assert list(events) == [f"t{n}" for n in range(3, TOOL_EVENTS_MAX + 3)]
+    later = fold_tool_events(events, [_result("t0", REJECT, is_error=True), _result("t3")])
+    assert "t0" not in later and later["t3"]["outcome"] == "approved"
 
 
 # ── the ledger ───────────────────────────────────────────────────────────────

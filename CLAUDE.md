@@ -21,8 +21,8 @@ A session here starts with no memory. What follows is everything durable it need
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
 | `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |
-| `scripts/` | `projects.py` (what a project is and how it is tested), `pack.py`, `check_archive.py` and `release.py` (a release) |
-| `tests/` | The root's tests: `test_purity.py`, `test_projects.py`, `test_release.py`, `test_affected_tests.py` |
+| `scripts/` | `projects.py` (what a project is and how it is tested); `pack.py`, `check_archive.py`, `install_check.py` and `release.py` (a release); `typecheck.py`, `ratchet.py` (a count that only goes down), `covered.py` and `bundle_size.py`; `dev_rack.py` (the sealed dev rack) and `first_run.py`; `speed.py`, `soak.py`, `drift.py` and `weekly.py` (the weekly run); `ci_apt.py` (apt in CI); `readme-images/` |
+| `tests/` | The root's tests: `test_purity.py`, `test_vocabulary.py`, `test_workflows.py` (the CI layout), `test_affected_tests.py`, and the scripts' tests, `test_<script>.py` (`test_release.py` holds `pack.py` and `check_archive.py`); the baselines a ratchet holds, `*-baseline.json` |
 
 ## House rules
 
@@ -134,6 +134,16 @@ npm run typecheck                             # in ui/ or schemas/: the TypeScri
 uvx --from pytest==9.2.0 pytest -q tests      # the root's own tests
 python3 scripts/pack.py                       # build both release tarballs here, into dist/release/
 python3 scripts/release.py tag X.Y.Z --dry-run   # every release check and the plan; changes nothing
+python3 scripts/dev_rack.py selftest          # a sealed dev rack on 7781/7791 proves its seal (start/status/stop/run: its docstring)
+python3 scripts/covered.py --check            # missed lines per source file against tests/coverage-baseline.json
+python3 scripts/bundle_size.py --check        # gzip bytes per page against tests/size-baseline.json, after `npm run build` in ui/
+python3 scripts/first_run.py                  # the README Quickstart in a sealed root, removed after a pass
+python3 scripts/install_check.py dist/release/   # pack.py's two tarballs, installed into an empty project and type-checked
+python3 scripts/speed.py --machine macos-arm64-12c   # /snapshot, /events and a cold start; --help names this machine's label
+python3 scripts/soak.py --minutes 5           # a short soak; the weekly one is 12 hours
+python3 scripts/drift.py --help               # upstream drift: `--cli claude|codex` needs a logged-in CLI and spends one short turn; `--versions` spends nothing
+python3 scripts/weekly.py --help              # the weekly run: speed, property and soak need a Linux host (TLDRACK_REMOTE_RUN); `--install` prints the job, the operator installs it
+npm run test:e2e                              # in ui/: the browser journeys, on a sealed rack
 ```
 
 ## During the move to 0.1
