@@ -14,7 +14,7 @@
  *
  * And three properties of every result, read back through a parser:
  * - no element a config forbids (and none of `NEVER_TAGS`), and no attribute whose name starts with `on`;
- * - no `javascript:` and no `data:text/html` address in `href`, `src` or `xlink:href` (`MEDIA_TAGS` owns the
+ * - no `javascript:`, `vbscript:` or `data:` address in `href`, `src` or `xlink:href` (`MEDIA_TAGS` owns the
  *   one place a `data:` address stays, and why it cannot run);
  * - sanitizing the result again changes nothing. A string that changes on the second pass is how a mutation
  *   attack starts: the browser re-parses what the sanitizer serialized into something it never checked.
@@ -53,8 +53,9 @@ const NEVER_ATTRS = ['style', 'popover', 'popovertarget', 'popovertargetaction',
 /** The attributes whose value the browser follows as an address. */
 const URL_ATTRS = ['href', 'src', 'xlink:href'];
 /** DOMPurify's `DATA_URI_TAGS`: it keeps a `data:` address on these, by design (a document's inline image), and a
- *  browser only ever decodes an image or media from them, never a page. So `data:text/html` is a finding on every
- *  other element; `javascript:` is a finding on every element. Seen: `<img href="data:text/html,…">` survives. */
+ *  browser only ever decodes an image or media from them, never a page, even from `data:text/html`. So any `data:`
+ *  address is a finding on every other element; `javascript:` and `vbscript:` are findings on every element. Seen:
+ *  `<img href="data:text/html,…">` survives. */
 const MEDIA_TAGS = ['img', 'image', 'video', 'audio', 'source', 'track'];
 
 type Pipeline = 'markdown' | 'agent' | 'agent markdown';
@@ -133,7 +134,8 @@ function install(setup: PageSetup): void {
                 }
                 if (url_attrs.has(name) || name.endsWith(':href')) {
                     const scheme = scheme_text(attr.value);
-                    if (scheme.startsWith('javascript:') || (scheme.startsWith('data:text/html') && !media_tags.has(tag))) found.push(`<${tag} ${name}="${attr.value}">: a script address`);
+                    const runs = scheme.startsWith('javascript:') || scheme.startsWith('vbscript:');
+                    if (runs || (scheme.startsWith('data:') && !media_tags.has(tag))) found.push(`<${tag} ${name}="${attr.value}">: a script address`);
                 }
             }
         }
