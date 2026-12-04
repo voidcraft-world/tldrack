@@ -199,3 +199,31 @@ def test_the_baseline_names_only_source_files_of_projects():
     for name in baseline:
         assert (ROOT / name).is_file(), name
         assert "/tests/" not in name, name
+
+
+def test_a_runs_counts_read_back_from_its_logs_through_the_runners_prefix_and_colours():
+    bridge = {"bridge/pkg/a.py": Tally(50, 6), "bridge/pkg/b.py": Tally(20, 0)}
+    widget = {"widget/src/c.ts": Tally(9, 2)}
+    logs = [
+        f"2026-12-03T10:00:00.0000000Z \x1b[36;1m{covered.counts_line('bridge', bridge)}\x1b[0m\nunrelated line\n",
+        f"2026-12-03T10:00:01.0000000Z {covered.counts_line('widget', widget)}\n",
+    ]
+    measured, unstable = covered.parse_logs(logs)
+    assert measured == {"bridge": bridge, "widget": widget}
+    assert unstable == {}
+
+
+def test_two_jobs_that_measured_one_file_differently_name_it_and_keep_the_higher_count():
+    """The matrix's bridge job and the routes job both measure the bridge: a file they disagree on is
+    not stable, and is named."""
+    first = covered.counts_line("bridge", {"bridge/pkg/a.py": Tally(50, 6), "bridge/pkg/b.py": Tally(20, 1)})
+    second = covered.counts_line("bridge", {"bridge/pkg/a.py": Tally(50, 8), "bridge/pkg/b.py": Tally(20, 1)})
+    measured, unstable = covered.parse_logs([first, second])
+    assert measured == {"bridge": {"bridge/pkg/a.py": Tally(50, 8), "bridge/pkg/b.py": Tally(20, 1)}}
+    assert unstable == {"bridge/pkg/a.py": [6, 8]}
+
+
+def test_from_run_takes_no_project_of_its_own(capsys):
+    with pytest.raises(SystemExit):
+        covered.main(["--from-run", "1", "--run", "bridge"])
+    assert "--from-run takes every project of the run" in capsys.readouterr().err

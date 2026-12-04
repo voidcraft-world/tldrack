@@ -18,13 +18,22 @@ The tools are driven the way `scripts/typecheck.py` drives mypy, with their vers
 as text and lists every route whose handler no test runs. Not named `coverage.py`: a script of that name
 beside the others shadows the module.
 
-The output is Markdown, so CI appends it to the run summary as it is; the tests' own output goes to stderr.
+The output is Markdown, so CI appends it to the run summary as it is; the tests' own output goes to stderr,
+with one `covered-counts` line per project that a later `--from-run` reads back.
+
+**A baseline is recorded from the gate's own run**, never from a laptop: a file's count is a fact of the
+platform that measures it (Mac-only code is unrun on the Linux runner, and the reverse), so a number taken
+anywhere else is a rise or a drop nobody made. `--record --from-run <id>` reads every `coverage / …` job
+of that `ci` run through `gh`, and refuses a run whose commit differs from HEAD in anything but the
+baseline itself. Two jobs that measured one file differently are named: that file is not stable, and the
+higher count is kept until it is.
 
     python3 scripts/covered.py --check                # every project against the baseline (exit 1 on a rise)
     python3 scripts/covered.py --run bridge --check   # one project (CI's matrix)
     python3 scripts/covered.py --routes               # the bridge, and every route whose handler no test runs
     python3 scripts/covered.py --tighten              # bank every drop into the baseline
     python3 scripts/covered.py --record               # write today's counts as they are (a rise too: say why in the commit)
+    python3 scripts/covered.py --record --from-run ID # the same, from the counts a `ci` run's coverage jobs printed
 """
 
 from __future__ import annotations
@@ -36,6 +45,7 @@ import os
 import shlex
 import subprocess
 import sys
+import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -48,12 +58,19 @@ from projects import find_projects as _find_projects  # noqa: E402
 from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
 from typecheck import NOT_SOURCE, targets  # noqa: E402
 
+import pack  # noqa: E402
+
 COVERAGE = "coverage==7.18.0"
 BASELINE = ROOT / "tests" / "coverage-baseline.json"
 #: The bridge project and the file whose route tables `--routes` reads.
 BRIDGE = ROOT / "bridge"
 MAIN = BRIDGE / "tldrack" / "main.py"
 ROUTE_TABLES = {"GET_ROUTES": "GET", "POST_ROUTES": "POST"}
+#: The line each run leaves in its log for `--from-run`: `covered-counts <project> <json>`.
+COUNTS_LINE = re.compile(r"covered-counts (?P<project>\S+) (?P<tallies>\{.*\})\s*$")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+#: The jobs of a `ci` run that measured coverage: the stanza's name, then the job's.
+COVERAGE_JOBS = "coverage / "
 #: The flags that turn a plain `node --test` run into one that also writes lcov to a file.
 NODE_COVERAGE = ("--experimental-test-coverage", "--test-reporter=dot", "--test-reporter-destination=stdout")
 
@@ -256,6 +273,63 @@ def _strings(node: ast.expr, tree: ast.Module, package_root: Path | None) -> lis
     raise ValueError(f"line {node.lineno}: {node.id} is neither a constant of this file nor one it imports")
 
 
+# ── A run's counts ──────────────────────────────────────────────────────────────────────────────
+
+
+def counts_line(project: str, tallies: Mapping[str, Tally]) -> str:
+    """One project's tallies as the one line its log keeps for `--from-run`."""
+    return f"covered-counts {project} {json.dumps({name: list(t) for name, t in sorted(tallies.items())}, separators=(',', ':'))}"
+
+
+def parse_logs(logs: Iterable[str]) -> tuple[dict[str, dict[str, Tally]], dict[str, list[int]]]:
+    """`(measured, unstable)` from job logs: every project's tallies, and each file two jobs measured
+    differently with every count it got. The higher count is kept."""
+    measured: dict[str, dict[str, Tally]] = {}
+    seen: dict[str, set[int]] = {}
+    for log in logs:
+        for line in ANSI.sub("", log).splitlines():
+            match = COUNTS_LINE.search(line)
+            if match is None:
+                continue
+            tallies = measured.setdefault(match["project"], {})
+            for name, (lines, missed) in json.loads(match["tallies"]).items():
+                seen.setdefault(name, set()).add(missed)
+                if name not in tallies or missed > tallies[name].missed:
+                    tallies[name] = Tally(lines, missed)
+    unstable = {name: sorted(counts) for name, counts in seen.items() if len(counts) > 1}
+    return measured, unstable
+
+
+def run_logs(run: str) -> list[str]:
+    """The logs of every coverage job of a `ci` run, after checking that the run measured this tree."""
+    sha = _gh("api", f"repos/{pack.REPO_SLUG}/actions/runs/{run}", "--jq", ".head_sha").strip()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    if sha != head:
+        moved = subprocess.run(["git", "diff", "--name-only", sha, head], cwd=ROOT, capture_output=True, text=True, check=False)
+        if moved.returncode != 0:
+            raise RuntimeError(f"run {run} measured {sha[:12]}, which this checkout does not hold")
+        other = sorted(set(moved.stdout.split()) - {BASELINE.relative_to(ROOT).as_posix()})
+        if other:
+            raise RuntimeError(f"run {run} measured {sha[:12]}, and HEAD differs from it in {', '.join(other[:5])}")
+    # One compact object per line, whatever the page count.
+    listing = _gh(
+        "api", "--paginate", f"repos/{pack.REPO_SLUG}/actions/runs/{run}/jobs", "--jq", ".jobs[] | {id, name, conclusion}"
+    )
+    jobs = [json.loads(line) for line in listing.splitlines() if line.strip()]
+    mine = [job for job in jobs if job["name"].startswith(COVERAGE_JOBS)]
+    if not mine or any(job["conclusion"] != "success" for job in mine):
+        raise RuntimeError(f"run {run}: its coverage jobs did not all finish: {[(j['name'], j['conclusion']) for j in mine]}")
+    # A job log carries the runner's colour codes, which `gh` passes on only when told to.
+    return [_gh("api", "--allow-escape-sequences", f"repos/{pack.REPO_SLUG}/actions/jobs/{job['id']}/logs") for job in mine]
+
+
+def _gh(*args: str) -> str:
+    result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh {args[1] if len(args) > 1 else ''}: {result.stderr.strip()[:300]}")
+    return result.stdout
+
+
 # ── Report ───────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -310,8 +384,13 @@ def main(argv: list[str] | None = None) -> int:
         "--routes", action="store_true", help="measure the bridge and list every route whose handler no test runs"
     )
     parser.add_argument("--check", action="store_true", help="exit 1 when a file's missed lines rise over the baseline")
+    parser.add_argument("--from-run", metavar="ID", help="take the counts a `ci` run's coverage jobs printed, measure nothing")
     add_flags(parser)
     args = parser.parse_args(argv)
+    if args.from_run:
+        if args.run or args.routes:
+            parser.error("--from-run takes every project of the run: drop --run and --routes")
+        return from_run(args)
     if args.run:
         chosen = projects_at(args.run.resolve())
         if not chosen:
@@ -332,11 +411,32 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 # A directory with both manifests is one project per kind: its files are one table row.
                 measured.setdefault(project.rel(), {}).update(measure(project))
+            print(counts_line(project.rel(), measured[project.rel()]), file=sys.stderr)
     except (RuntimeError, ValueError, OSError) as error:
         print(f"covered: {error}", file=sys.stderr)
         return 2
     if args.routes and route_list is None:
         parser.error("--routes measures the bridge: drop --run, or name bridge")
+    return judge(args, measured, route_list)
+
+
+def from_run(args: argparse.Namespace) -> int:
+    try:
+        measured, unstable = parse_logs(run_logs(args.from_run))
+    except (RuntimeError, ValueError, OSError) as error:
+        print(f"covered: {error}", file=sys.stderr)
+        return 2
+    missing = sorted({project.rel() for project in find_projects()} - set(measured))
+    if missing:
+        print(f"covered: run {args.from_run} measured no {', '.join(missing)}", file=sys.stderr)
+        return 2
+    for name, counts in sorted(unstable.items()):
+        print(f"covered: {name} is not stable: one run's jobs gave {' and '.join(map(str, counts))} missed lines")
+    return judge(args, measured, None)
+
+
+def judge(args: argparse.Namespace, measured: dict[str, dict[str, Tally]], route_list: list[Route] | None) -> int:
+    """Compare, bank or record the measured counts, print the summary, and say how the run ended."""
     counts = {name: tally.missed for tallies in measured.values() for name, tally in tallies.items()}
     inside = tuple(f"{rel}/" for rel in measured)
     baseline = load(BASELINE)
