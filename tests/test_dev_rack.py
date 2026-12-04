@@ -387,3 +387,34 @@ def test_a_free_port_is_not_this_racks_own(root):
     assert len(dev_rack.not_own(rack)) == 2
     with pytest.raises(dev_rack.RackError, match="answers nothing"):
         dev_rack.require_own(rack)
+
+
+# Takes the start lock in a process of its own, says so, and holds it until it is killed.
+HOLD_LOCK = """
+import pathlib, sys, time
+sys.path.insert(0, sys.argv[1])
+import dev_rack
+with dev_rack.start_lock(int(sys.argv[2]), int(sys.argv[3]), pathlib.Path("/"), say=lambda _: None):
+    pathlib.Path(sys.argv[4]).write_text("held")
+    time.sleep(120)
+"""
+
+
+def test_a_killed_holder_never_blocks_the_next_start_and_starts_run_one_after_another(port_pair, tmp_path):
+    port, status_port = port_pair
+    held = tmp_path / "held"
+    scripts = str(Path(dev_rack.__file__).parent)
+    holder = subprocess.Popen([sys.executable, "-c", HOLD_LOCK, scripts, str(port), str(status_port), str(held)])
+    try:
+        deadline = time.monotonic() + 30
+        while not held.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not lock_is_free(port, status_port)
+    finally:
+        holder.kill()  # a run killed mid-start: no release ever ran, and the file stays behind
+        holder.wait()
+    assert dev_rack.start_lock_path(port, status_port).exists()
+    # weekly.py's sequence (speed, then the property run, then the soak) is starts one after another.
+    for _ in range(3):
+        with dev_rack.start_lock(port, status_port, tmp_path, wait=0.5, say=lambda _: None):
+            pass
