@@ -35,7 +35,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
 | Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
-| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml` | report; a gate after seven green days on `main` | none: pass or fail |
+| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml` | report until seven green days on `main`: the earliest is 2026-12-10, then a gate | none: pass or fail |
 | `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | inside the unit suites of `bridge` and `ui` | the `python` and `node` jobs | gate | the key list itself |
 | Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | inside the unit suites | the `python` and `node` jobs; the edit hook | gate | none |
 | Property, long random | the same files, a random seed | `python3 scripts/weekly.py --only property` | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
