@@ -48,9 +48,12 @@ jobs:
         with:
           persist-credentials: false
       - name: The README's install line
-        # An apt step's own limit, well under the job's: owned by docs/TESTING.md — see the note there
-        # (§ The layout). brew's leg takes about a minute under the same limit.
-        timeout-minutes: 5
+        # An apt step's own limit, under the job's: owned by docs/TESTING.md — see the note there
+        # (§ The layout). 9, the most a whole number allows under the job's 10, because this line is the
+        # largest fetch CI runs (46 MB) and a slow mirror has passed it in up to 9 min 16 s. That leaves the
+        # rest of the job 1 minute; 60 green linux runs took 21 s for it at the median and 29 s at the 90th
+        # percentile. brew's leg takes about a minute under the same limit.
+        timeout-minutes: 9
         run: |
           line="$(python3 scripts/first_run.py --install-line "$SYSTEM")"
           echo "README ($SYSTEM): $line"

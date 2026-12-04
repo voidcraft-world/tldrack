@@ -1,5 +1,5 @@
-"""CI's apt guard: an install line run so that a slow Ubuntu mirror fails its step in minutes, saying so,
-instead of holding the job until GitHub cancels it at its ceiling.
+"""CI's apt guard: an install line run so that a slow Ubuntu mirror gets fresh connections early, and a
+mirror that stays slow stops its own step, by name, instead of the job at its ceiling.
 
     python3 scripts/ci_apt.py run "<install line>"    # in a workflow step: configure apt, fetch, run the line
     python3 scripts/ci_apt.py args "<install line>"   # what the line's `apt-get install` is given, one per line
@@ -13,22 +13,27 @@ by `bash -c`, after three things:
    goes silent errors in seconds instead of minutes and apt retries it, the runner's mirror list
    (`mirror+file:`) moving on to its next mirror. Every apt call after it in the job reads the same file.
 2. WHAT THE LINE INSTALLS IS FETCHED ALONE (`apt-get install --download-only`, with the line's own options),
-   in `ATTEMPTS` attempts of at most `ATTEMPT_SECONDS` each. The why is measured, over the jobs GitHub
+   in up to `ATTEMPTS` attempts. Every attempt but the last stops at `ATTEMPT_SECONDS`; the last is not
+   stopped here, and runs until the step's own `timeout-minutes`. The why is measured, over the jobs GitHub
    cancelled at their ten minutes on 2026-12-03 and the green runs beside them: `apt-get update` was never
    the slow part, and no fetch ever went silent. The archive fetch from the runner's first mirror ran at
    56-122 kB/s where a healthy fetch runs at 1.5-50 MB/s, with nothing between. apt has no floor on speed,
    so a trickle never trips its timeouts: only a wall clock stops it. A stopped attempt keeps every package
    it finished and resumes its partial one, and a new attempt opens new connections; in one measured job
-   the same mirror went from 62 kB/s to 1.5 MB/s a minute later. Stopping is safe here and only here: a
-   download-only run never reaches dpkg, so nothing is left half unpacked.
+   the same mirror went from 62 kB/s to 1.5 MB/s a minute later. So the early attempts are short, to buy
+   new connections, and the last is long, because a slow fetch that would finish must finish: a red check
+   costs a new push and a whole CI cycle, and a slow green costs nothing. Stopping is safe here and only
+   here: a download-only run never reaches dpkg, so nothing is left half unpacked.
 3. THE LINE RUNS, finds its packages in apt's cache, and unpacks them.
 
 A line with no `apt-get install` in it (the macOS line, through brew) is only run. The seconds each phase
 took go to the log and the run summary, so a slow mirror reads as one in the summary.
 
-What this does not fix: a mirror slow on every attempt still fails the step, after `ATTEMPTS` x
-`ATTEMPT_SECONDS`, and names the mirror as the cause. Before, it cancelled the job at ten minutes or
-passed it at nine.
+What this does not fix: a mirror too slow to finish inside the step's limit still fails the job, as it
+did before; only now the step that met it fails, by name, with the summary saying apt was on its last
+attempt, instead of a job cancelled at its ceiling. The step's limit is the one budget (each workflow's
+step comment says how its number was chosen), and it sits under the job's, so a fetch that would have
+passed before still passes.
 
 Stdlib only: it runs before anything is installed.
 """
@@ -52,7 +57,9 @@ CONF = Path("/etc/apt/apt.conf.d/80-tldrack-ci-fail-fast")
 #: free to take the mirror list's next mirror.
 CONF_TEXT = 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n'
 ATTEMPTS = 3
-#: A healthy fetch of the largest line CI runs (46 MB) took 10 seconds; a slow one never finished in 60.
+#: Every attempt but the last. A healthy fetch of the largest line CI runs (46 MB) took 10 seconds, and a
+#: slow one never finished in 60: two early stops cost a slow fetch about two minutes of the step's budget
+#: in the worst case, and nothing fetched is lost.
 ATTEMPT_SECONDS = 60
 #: After the wall clock's TERM, how long apt has to stop before KILL.
 KILL_AFTER_SECONDS = 5
@@ -92,23 +99,35 @@ def configure() -> None:
 
 
 def fetch(args: Sequence[str]) -> bool:
-    """Fetch what `apt-get install <args>` installs, in bounded attempts. True once one attempt finished."""
+    """Fetch what `apt-get install <args>` installs: short attempts, then one the step's own limit bounds.
+    True once one attempt finished."""
     packages = " ".join(arg for arg in args if not arg.startswith("-"))
+    first = time.monotonic()
     for attempt in range(1, ATTEMPTS + 1):
+        last = attempt == ATTEMPTS
+        if last and attempt > 1:
+            # Written before it starts: if the step's limit stops it, this is the summary's last word.
+            note(
+                f"apt fetch attempt {attempt} of {ATTEMPTS} for `{packages}` began after {time.monotonic() - first:.0f} s "
+                "of a slow mirror, and runs until the step's own timeout-minutes"
+            )
         started = time.monotonic()
-        argv = ["timeout", f"--kill-after={KILL_AFTER_SECONDS}", str(ATTEMPT_SECONDS), "sh", "-c", FETCH, "sh", *args]
-        code = subprocess.run(as_root(argv), check=False).returncode
+        bound = [] if last else ["timeout", f"--kill-after={KILL_AFTER_SECONDS}", str(ATTEMPT_SECONDS)]
+        code = subprocess.run(as_root([*bound, "sh", "-c", FETCH, "sh", *args]), check=False).returncode
         seconds = time.monotonic() - started
         if code == 0:
             note(f"apt fetched `{packages}` in {seconds:.0f} s, attempt {attempt} of {ATTEMPTS}")
             return True
+        if last:
+            break
         why = f"ran out its {ATTEMPT_SECONDS} s: a slow mirror" if code in TIMED_OUT else f"failed (exit {code})"
         print(f"::warning::apt fetch attempt {attempt} of {ATTEMPTS} {why}; what it fetched is kept", flush=True)
     note(
-        f"apt could not fetch `{packages}` in {ATTEMPTS} attempts of {ATTEMPT_SECONDS} s: the Ubuntu mirror "
-        "is slow or down, which is the runner's network and not this change. Re-run the job."
+        f"apt could not fetch `{packages}`: its last attempt failed (exit {code}) after "
+        f"{time.monotonic() - first:.0f} s in all. The Ubuntu mirror is down or refusing, which is the runner's "
+        "network and not this change. Re-run the job."
     )
-    print("::error::apt: the Ubuntu mirror is slow or down (the run summary has each attempt)", flush=True)
+    print("::error::apt: the Ubuntu mirror is down or refusing (the run summary has each attempt)", flush=True)
     return False
 
 

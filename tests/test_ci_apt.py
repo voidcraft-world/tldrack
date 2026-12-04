@@ -1,5 +1,5 @@
-"""scripts/ci_apt.py: CI's apt guard fetches exactly what the line installs, in bounded attempts, then runs
-the line as written.
+"""scripts/ci_apt.py: CI's apt guard fetches exactly what the line installs, in short attempts and then one
+the step's own limit bounds, then runs the line as written.
 
     uvx --from pytest==9.2.0 pytest -q tests/test_ci_apt.py
 
@@ -99,23 +99,28 @@ def test_a_healthy_fetch_takes_one_attempt_under_the_wall_clock(monkeypatch, sum
     assert "attempt 1 of 3" in summary.read_text()
 
 
-def test_a_slow_attempt_is_retried_and_the_summary_says_which_won(monkeypatch, summary, capsys):
+def test_slow_attempts_are_retried_and_the_last_runs_to_the_steps_own_limit(monkeypatch, summary, capsys):
     recorder = Recorder([124, 137, 0])
     monkeypatch.setattr(ci_apt.subprocess, "run", recorder)
     assert ci_apt.fetch(["-y", "zsh"])
-    assert len(recorder.calls) == 3
+    assert len(recorder.calls) == ci_apt.ATTEMPTS == 3
+    early, last = recorder.calls[:-1], recorder.calls[-1]
+    assert all(argv[1] == "timeout" for argv in early), "every attempt but the last stops at ATTEMPT_SECONDS"
+    assert "timeout" not in last and last[:3] == ["sudo", "sh", "-c"], "a slow fetch that would finish, finishes"
     out = capsys.readouterr().out
     assert out.count("::warning::") == 2 and "a slow mirror" in out
-    assert "attempt 3 of 3" in summary.read_text()
+    written = summary.read_text()
+    assert "runs until the step's own timeout-minutes" in written, "said before the last attempt, in case it is stopped"
+    assert "fetched `zsh`" in written and "attempt 3 of 3" in written
 
 
-def test_a_mirror_slow_on_every_attempt_fails_naming_the_mirror(monkeypatch, summary, capsys):
-    recorder = Recorder([124] * ci_apt.ATTEMPTS)
+def test_a_last_attempt_that_errors_fails_naming_the_mirror(monkeypatch, summary, capsys):
+    recorder = Recorder([124, 124, 100])
     monkeypatch.setattr(ci_apt.subprocess, "run", recorder)
     assert not ci_apt.fetch(["-y", "zsh"])
     assert len(recorder.calls) == ci_apt.ATTEMPTS
-    assert "::error::apt: the Ubuntu mirror is slow or down" in capsys.readouterr().out
-    assert "not this change" in summary.read_text()
+    assert "::error::apt: the Ubuntu mirror is down or refusing" in capsys.readouterr().out
+    assert "exit 100" in summary.read_text() and "not this change" in summary.read_text()
 
 
 def test_run_configures_then_fetches_then_runs_the_line_unchanged(monkeypatch, summary):
@@ -131,7 +136,7 @@ def test_run_configures_then_fetches_then_runs_the_line_unchanged(monkeypatch, s
 
 
 def test_run_stops_before_the_line_when_no_attempt_fetched(monkeypatch, summary):
-    recorder = Recorder([0, *([124] * ci_apt.ATTEMPTS)])
+    recorder = Recorder([0, 124, 124, 100])
     monkeypatch.setattr(ci_apt.subprocess, "run", recorder)
     monkeypatch.setattr(ci_apt.shutil, "which", lambda name: f"/usr/bin/{name}")
     assert ci_apt.run("sudo apt-get install -y zsh") == 1

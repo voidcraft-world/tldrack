@@ -42,12 +42,11 @@ CLI_DOWNLOAD_RE = re.compile(r"\bgh\s+run\s+download\b")
 #: A `runner.` context inside an expression: it exists only once a job is on its runner, so in a workflow's or
 #: a job's `env:` GitHub rejects the whole file (docs/TESTING.md § The layout).
 RUNNER_CONTEXT_RE = re.compile(r"\$\{\{(?:(?!\}\}).)*\brunner\.")
-#: What makes a step an apt step, the one way it may install, and its own ceiling (docs/TESTING.md § The layout,
-#: the rule on apt).
+#: What makes a step an apt step, and the one way it may install (docs/TESTING.md § The layout, the rule on
+#: apt). Its own limit is under its job's, or under CEILING_MINUTES where the job sets none.
 APT_STEP_RE = re.compile(r"\bapt-get\b|\bapt\s+install\b|--install-line\b|--with-deps\b")
 APT_CALL_RE = re.compile(r"\bapt-get\b|\bapt\s+install\b")
 APT_GUARD_RE = re.compile(r"scripts/ci_apt\.py[\"']?\s+run\b")
-APT_STEP_MINUTES = 5
 
 ACTION_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@([0-9a-f]{40})")
 VERSION_COMMENT_RE = re.compile(r"#\s*v\d")
@@ -272,8 +271,10 @@ def run_lines(step: Step) -> list[str]:
 
 def apt_findings(name: str, text: str) -> list[str]:
     """Every break of the rule on apt steps in one workflow file (docs/TESTING.md § The layout owns it): an apt
-    step installs through `scripts/ci_apt.py run` and nothing else, and carries a short limit of its own."""
+    step installs through `scripts/ci_apt.py run` and nothing else, and carries a limit of its own under its
+    job's."""
     found = []
+    jobs = outline(text).get("jobs")
     for step in steps(text):
         lines = run_lines(step)
         if not any(APT_STEP_RE.search(line) for line in lines):
@@ -286,11 +287,14 @@ def apt_findings(name: str, text: str) -> list[str]:
             found.append(f"{where} does not install through `scripts/ci_apt.py run`, which configures apt and retries")
         elif bare:
             found.append(f"{where} calls apt itself in `{bare[0]}`: every line naming apt-get is the guard's call")
+        job = jobs.children[step.job].children.get("timeout-minutes") if jobs else None
+        ceiling = int(job.value) if job is not None and job.value.isdigit() else CEILING_MINUTES
+        owner = "its job's" if job is not None else "the gate's ceiling of"
         minutes = step.tree.get("timeout-minutes")
         if minutes is None:
             found.append(f"{where} has no timeout-minutes of its own: a slow mirror would hold the job to its ceiling")
-        elif not minutes.value.isdigit() or not 1 <= int(minutes.value) <= APT_STEP_MINUTES:
-            found.append(f"{where} may run {minutes.value} minutes, past an apt step's {APT_STEP_MINUTES}")
+        elif not minutes.value.isdigit() or not 1 <= int(minutes.value) < ceiling:
+            found.append(f"{where} may run {minutes.value} minutes, not under {owner} {ceiling}")
     return found
 
 
@@ -632,17 +636,24 @@ def test_the_apt_rule_passes_a_step_in_its_shape():
     ("step", "message"),
     [
         (GOOD_APT.replace("        timeout-minutes: 5\n", ""), "has no timeout-minutes of its own"),
-        (GOOD_APT.replace("timeout-minutes: 5", "timeout-minutes: 8"), "may run 8 minutes, past an apt step's 5"),
+        (GOOD_APT.replace("timeout-minutes: 5", "timeout-minutes: 10"), "may run 10 minutes, not under its job's 10"),
         (GOOD_APT.replace('python3 scripts/ci_apt.py run "$line"', 'eval "$line"'), "does not install through"),
         ("        timeout-minutes: 2\n        run: sudo apt-get install -y zsh", "does not install through"),
         (GOOD_APT + "\n          sudo apt-get install -y jq", "calls apt itself in `sudo apt-get install -y jq`"),
         ("        timeout-minutes: 2\n        run: npx playwright install --with-deps chromium", "`--with-deps`"),
     ],
-    ids=["no-timeout", "timeout-8", "eval", "bare-apt", "apt-beside-the-guard", "with-deps"],
+    ids=["no-timeout", "timeout-at-the-jobs", "eval", "bare-apt", "apt-beside-the-guard", "with-deps"],
 )
 def test_each_break_of_the_apt_rule_fails_with_its_message(step, message):
     found = apt(step)
     assert len(found) == 1 and message in found[0], found
+
+
+def test_an_apt_step_in_a_job_with_no_limit_stays_under_the_gates_ceiling():
+    unbounded = APT.replace("    timeout-minutes: 10\n", "")
+    assert apt_findings("invented.yml", unbounded.format(step=GOOD_APT)) == []
+    found = apt_findings("invented.yml", unbounded.format(step=GOOD_APT.replace("minutes: 5", "minutes: 12")))
+    assert len(found) == 1 and "not under the gate's ceiling of 10" in found[0], found
 
 
 # --- the reader itself ---------------------------------------------------------------------------

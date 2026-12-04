@@ -94,10 +94,13 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
 9. **An apt step fails in minutes, as apt.** A step that installs from apt (it names `apt-get`, `apt install`
    or an `--install-line`) does it through `scripts/ci_apt.py run`, which writes the job's one apt
    configuration file and fetches with bounded retries before the line runs, and every line of it that names
-   `apt-get` is that call. It carries a `timeout-minutes` of its own, 5 or less, so a slow mirror fails the
-   step that met it, under its own name, instead of holding the job until the ceiling cancels it. Nothing
-   runs Playwright's `--with-deps`, which is apt outside the guard. Why a wall clock and not apt's own
-   timeouts, and what that leaves unfixed: owned by `scripts/ci_apt.py` — see the note there.
+   `apt-get` is that call. It carries a `timeout-minutes` of its own, under its job's (under the gate's
+   ceiling where the job sets none), sized so a slow fetch that would pass still passes: the step's comment
+   says how its number was chosen. The guard's early attempts are short, to buy new connections; its last
+   runs until that limit, so a mirror too slow even for it fails the step that met it, by name, instead of
+   a job cancelled at its ceiling. Nothing runs Playwright's `--with-deps`, which is apt outside the guard.
+   Why a wall clock and not apt's own timeouts, and what that leaves unfixed: owned by `scripts/ci_apt.py`
+   — see the note there.
 10. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
    `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
    changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
