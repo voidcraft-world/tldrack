@@ -117,7 +117,9 @@
       "/inbox",
       "/decision-secret",
       "/plans",
-      "/plan/page"
+      "/plan/page",
+      "/session-images",
+      "/session-images/file"
     ],
     "POST": [
       "/profile-availability",

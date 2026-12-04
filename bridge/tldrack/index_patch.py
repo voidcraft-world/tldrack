@@ -314,7 +314,9 @@ INJECTED_SCRIPT = r"""
                 fetch(attachment_url('/images'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ data: String(reader.result).split(',')[1] }),
+                    // The session rides along so the picture is on its canvas before the prompt
+                    // is sent (session_images.py § A DRAFT); a pane that names none sends none.
+                    body: JSON.stringify({ data: String(reader.result).split(',')[1], session: arg_session() || undefined }),
                     signal: AbortSignal.timeout(30000)
                 }).then(function (response) {
                     return response.json().then(function (result) {
@@ -635,7 +637,7 @@ INJECTED_SCRIPT = r"""
         image_notice.setAttribute('aria-live', 'polite');
         image_button = document.createElement('button');
         image_button.textContent = '+ IMAGE';
-        image_button.title = 'Attach image — or paste an image here (up to 8 MB)';
+        image_button.title = 'Attach image — or paste or drop an image here (up to 8 MB)';
         image_button.setAttribute('aria-label', 'Attach image');
         image_button.style.cssText = 'font:inherit;color:inherit;background:transparent;border:1px solid #527476;padding:4px 8px;cursor:pointer;white-space:nowrap;';
         var draw_button = document.createElement('button');
@@ -704,6 +706,29 @@ INJECTED_SCRIPT = r"""
             event.preventDefault();
             event.stopImmediatePropagation();
             attach_images(files);
+        }, true);
+        /* A dropped file. The browser's own answer to a file dropped on this page is to OPEN it in
+           place of the terminal, so every file drop is claimed here, picture or not; dragged text
+           is left alone. Only a real drop reads bytes, as with a paste. */
+        function drags_files(event) {
+            var types = event.dataTransfer && event.dataTransfer.types;
+            return !!types && Array.prototype.indexOf.call(types, 'Files') !== -1;
+        }
+        window.addEventListener('dragover', function (event) {
+            if (!drags_files(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+        }, true);
+        window.addEventListener('drop', function (event) {
+            if (!drags_files(event)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!event.isTrusted) return;
+            var files = Array.prototype.filter.call(event.dataTransfer.files || [], function (file) {
+                return file.type.indexOf('image/') === 0;
+            });
+            if (files.length) attach_images(files);
+            else image_result('Drop a PNG, JPEG, GIF or WebP image');
         }, true);
     }
     install_image_paste();

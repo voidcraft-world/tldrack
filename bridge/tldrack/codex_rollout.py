@@ -15,26 +15,36 @@ from tldrack.transcript import json_object
 APPROVAL_TAIL_BYTES = 8 * 1024 * 1024
 
 
-def read_codex_records(
-    path: object, config_dir: str, session_id: object, max_bytes: int, *, reverse: bool = False
-) -> Iterator[dict]:
-    """config_dir and the byte cap come from the bridge, never from the hook."""
+def fenced_rollout(path: object, config_dir: str, session_id: object) -> Path | None:
+    """THE fence every rollout read passes: the resolved file when `path` is the rollout of the conversation
+    `session_id` inside `config_dir`'s sessions directory, else None. Never opens it."""
     if not isinstance(path, str) or not isinstance(session_id, str):
-        return
+        return None
     try:
         UUID(session_id)
         source = Path(path).expanduser().resolve()
         root = Path(config_dir).expanduser().resolve() / "sessions"
         source.relative_to(root)
         if not source.name.startswith("rollout-") or not source.name.endswith(f"-{session_id}.jsonl"):
-            return
-        if not source.is_file():
-            return
+            return None
+        return source if source.is_file() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def read_codex_records(
+    path: object, config_dir: str, session_id: object, max_bytes: int, *, reverse: bool = False
+) -> Iterator[dict]:
+    """config_dir and the byte cap come from the bridge, never from the hook."""
+    source = fenced_rollout(path, config_dir, session_id)
+    if source is None:
+        return
+    try:
         with source.open("rb") as handle:
             start = max(0, handle.seek(0, 2) - max_bytes)
             handle.seek(start)
             data = handle.read(max_bytes)
-    except (OSError, ValueError, RuntimeError):
+    except OSError:
         return
     lines = data.splitlines(keepends=True)
     if start:

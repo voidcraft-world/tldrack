@@ -74,3 +74,16 @@ def test_unconfigured_or_symlinked_transcript_cannot_hide_a_prompt(rollout, tmp_
         },
         str(path.parent.parent),
     )
+
+
+def test_a_rollout_that_cannot_be_opened_is_no_evidence(rollout, monkeypatch):
+    path, read = rollout
+    assert read(context())
+
+    def refused(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(type(path), "open", refused)
+    assert list(codex_rollout.read_codex_records(str(path), str(path.parents[1]), SESSION, 1024)) == []
+    assert codex_rollout.fenced_rollout(str(path), str(path.parents[1]), SESSION) == path.resolve(), "the fence opens nothing"
+    assert codex_rollout.fenced_rollout(None, str(path.parents[1]), SESSION) is None

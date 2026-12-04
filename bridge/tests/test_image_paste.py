@@ -56,7 +56,7 @@ global.fetch = async (url, options) => {
 """
 
 PROBE = r"""
-let claimed = false, stopped = false;
+let claimed = false, stopped = false, drop_effect = null;
 const file = {type:'image/png', size:config.oversize ? 9000000 : 10};
 const item = {kind:'file',type:'image/png',getAsFile:()=>file};
 const event = {isTrusted:!config.synthetic,clipboardData:{items:config.text ? [] : [item, ...(config.multiple ? [item] : [])]},
@@ -93,9 +93,19 @@ else if (config.messages) {
         for (const fn of listeners.message || []) fn({source, origin:message.origin, data:message.data});
     }
 }
+else if (config.drop) {
+    // What the operator drags onto the pane: a picture, another kind of file, or text.
+    const files = {image:[file, file], pdf:[{type:'application/pdf', size:10}], text:[]}[config.drop];
+    const dropped = {isTrusted:!config.synthetic,
+        dataTransfer:{types:config.drop === 'text' ? ['text/plain'] : ['Files'], files},
+        preventDefault(){claimed=true;},stopImmediatePropagation(){stopped=true;}};
+    for (const fn of listeners.dragover || []) fn(dropped);
+    drop_effect = dropped.dataTransfer.dropEffect || null;
+    for (const fn of listeners.drop || []) fn(dropped);
+}
 else for (const fn of listeners.paste || []) fn(event);
 const on_page = (node) => { while (node.parent) node = node.parent; return node === document.body; };
-setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,uploads,pasted,typed,
+setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,uploads,pasted,typed,
     font_size:window.term?.options?.fontSize ?? null,
     drawn:elements.filter(e=>e.textContent && on_page(e)).map(e=>e.textContent),
     pane_row:(elements.find(e=>e.textContent === '+ IMAGE').parent?.children || [])
@@ -119,8 +129,27 @@ def run_paste(trusted_parents=(), **config):
 def test_image_paste_transports_bytes_and_inserts_path_without_enter():
     result = run_paste(multiple=True)
     assert result["claimed"] and result["stopped"]
-    assert result["uploads"] == [{"url": "http://localhost:7792/images", "body": {"data": "aW1hZ2U="}}] * 2
+    upload = {"url": "http://localhost:7792/images", "body": {"data": "aW1hZ2U=", "session": "codex"}}
+    assert result["uploads"] == [upload] * 2, "each upload names the pane's session (session_images.py § A DRAFT)"
     assert result["pasted"] == ["/tmp/image.png "] * 2
+
+
+def test_a_dropped_picture_is_uploaded_like_a_pasted_one():
+    result = run_paste(drop="image")
+    assert result["claimed"] and result["stopped"] and result["drop_effect"] == "copy"
+    assert [upload["body"] for upload in result["uploads"]] == [{"data": "aW1hZ2U=", "session": "codex"}] * 2
+    assert result["pasted"] == ["/tmp/image.png "] * 2
+
+
+def test_a_dropped_file_never_replaces_the_terminal_and_only_a_real_picture_drop_uploads():
+    other = run_paste(drop="pdf")
+    assert other["claimed"] and other["stopped"], "unclaimed, the browser opens the file in place of the terminal"
+    assert other["uploads"] == [] and "Drop a PNG, JPEG, GIF or WebP image" in other["notices"]
+    synthetic = run_paste(drop="image", synthetic=True)
+    assert synthetic["claimed"] and synthetic["uploads"] == synthetic["pasted"] == []
+    text = run_paste(drop="text")
+    assert not text["claimed"] and not text["stopped"] and text["drop_effect"] is None
+    assert text["uploads"] == []
 
 
 @pytest.mark.parametrize("config", [{"text": True}, {"synthetic": True}])
@@ -149,6 +178,7 @@ def test_remote_upload_uses_viewed_host_and_mapped_port():
     assert result["uploads"][0]["url"] == "https://mac.tail.example:8443/images"
     result = run_paste(url="https://mac.tail.example/?imageBridgePort=9443")
     assert result["uploads"][0]["url"] == "https://mac.tail.example:9443/images"
+    assert result["uploads"][0]["body"] == {"data": "aW1hZ2U="}, "a pane that names no session sends none"
 
 
 def test_patch_has_the_configured_status_port():

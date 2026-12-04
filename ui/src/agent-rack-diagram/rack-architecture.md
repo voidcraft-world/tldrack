@@ -37,6 +37,7 @@ flowchart LR
     bridge -->|"/spawn via spawn_argv"| tmux
     ttyd -->|"tmux attach"| tmux
     ttyd -->|"pane tools: /images · /lead/state<br/>/pane-buttons, then the plugin's own route"| bridge
+    rp -->|"canvas page: /session-images<br/>the pictures in a session's prompts"| bridge
     tmux --> claude
     tmux --> codex
     tmux --> agy
