@@ -58,16 +58,22 @@ describe('typing reaches the pane', () => {
     });
 
     test('the pane holds the nonce: the line typed and the line printed', async () => {
+        // `capture_pane` gives the pane's visible ROWS, cut at its width, and a long prompt wraps the
+        // typed command across two of them (a Linux runner's `user@host:/tmp/…$ ` does). Wrapping adds
+        // no character, so the rows are read joined: the typed `echo <nonce>` is there, and the nonce
+        // is there exactly twice, which only the line typed and the line printed together make.
         let lines: string[] = [];
+        const joined = (): string => lines.map((line) => line.trimEnd()).join('');
+        const count = (): number => joined().split(NONCE).length - 1;
         await eventually(
             'the nonce twice in the pane',
             async () => {
                 lines = (await capture_pane(SESSION)).lines;
-                return lines.some((line) => line.trimEnd().endsWith(`echo ${NONCE}`)) && lines.some((line) => line.trim() === NONCE);
+                return joined().includes(`echo ${NONCE}`) && count() >= 2;
             },
             { last: () => JSON.stringify(lines.filter((line) => line.trim()).slice(-6)) },
         );
-        assert.equal(lines.filter((line) => line.includes(NONCE)).length, 2, `the nonce on other than two lines: ${JSON.stringify(lines)}`);
+        assert.equal(count(), 2, `the nonce other than twice: ${JSON.stringify(lines)}`);
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {
