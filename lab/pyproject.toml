@@ -2,7 +2,8 @@
 name = "laya-lab"
 version = "0.1.0"
 description = "Fine-tune, calibrate and evaluate Laya checkpoints for the agent rack's decision surfaces, then register the winners for the laya bridge plugin"
-requires-python = ">=3.10,<3.14"
+# The range: owned by plugins/laya/runtime/pyproject.toml — see the note there.
+requires-python = ">=3.11,<3.14"
 readme = "README.md"
 # Pinned exactly, like plugins/laya/runtime: a checkpoint trained here is served there.
 dependencies = [
@@ -16,6 +17,10 @@ laya-lab = "laya_lab.cli:main"
 dev = [
     "pytest>=9.1.1,<10",
 ]
+
+# CI tests at the floor of requires-python, not the newest: owned by scripts/projects.py — see the note there.
+[tool.tldrack]
+test-python = "floor"
 
 [tool.uv]
 default-groups = "all"

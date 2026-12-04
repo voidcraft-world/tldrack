@@ -78,3 +78,26 @@ def test_the_matrix_and_run_leave_out_a_project_with_nothing_to_run(tmp_path, mo
     monkeypatch.setattr(projects.subprocess, "run", lambda *a, **k: pytest.fail("a runner was started"))
     assert projects.main(["--run", str(tmp_path / "both"), "--kind", "python"]) == 0
     assert "no tests" in capsys.readouterr().out
+
+
+def test_a_project_that_asks_for_its_floor_runs_there(tmp_path):
+    def project(text: str) -> Project:
+        (tmp_path / "p").mkdir(exist_ok=True)
+        (tmp_path / "p" / "pyproject.toml").write_text(text)
+        return Project("python", tmp_path / "p")
+
+    asks = '[tool.tldrack]\ntest-python = "floor"\n'
+    assert project('[project]\nrequires-python = ">=3.11,<3.14"\n' + asks).test_command() == [
+        *("uv", "run", "--python", "3.11", "pytest", "-q")
+    ]
+    assert project('[project]\nrequires-python = " < 4 , >= 3.10.1 "\n' + asks).python_floor() == "3.10.1"
+    assert project('[project]\nrequires-python = ">=3.11,<3.14"\n').python_floor() is None  # not asked: the newest
+    for refused in ('[project]\nrequires-python = "<3.14"\n', "[project]\n", '[project]\nrequires-python = "==3.12"\n'):
+        with pytest.raises(ValueError, match="floor"):
+            project(refused + asks).python_floor()
+
+
+def test_the_laya_projects_are_tested_at_one_floor():
+    """lab trains what plugins/laya/runtime serves: one range, and CI proves its floor (projects.py's note)."""
+    lab, runtime = (Project("python", projects.ROOT / d) for d in ("lab", "plugins/laya/runtime"))
+    assert lab.python_floor() == runtime.python_floor() == "3.11"
