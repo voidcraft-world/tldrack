@@ -178,6 +178,85 @@ def test_claude_fold_plan_and_subagent_shape():
     assert sub.turns[0].origin == "parent" and not sub.events  # a spawner's prompt is not a human's
 
 
+# ── a value of the wrong shape (claude_fold.py § A VALUE OF THE WRONG SHAPE) ──
+# Each was a raise in fold_claude, and a raise there failed every ingest pass that reached the file.
+
+
+def usage_line(value: object, mid: str = "m1") -> bytes:
+    entry = assistant(1, [], mid)
+    entry["message"]["usage"] = {"input_tokens": value}
+    return line(entry)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["x", float("nan"), float("inf"), [1], {"n": 1}, -1, True, 1.5],
+    ids=["string", "nan", "infinity", "list", "object", "negative", "bool", "float"],
+)
+def test_a_usage_value_that_is_not_a_count_adds_nothing(value):
+    """Shrunk by test_property_transcripts: `int()` of a usage value raised ValueError on a string or NaN,
+    OverflowError on an infinity and TypeError on a list, and silently counted a bool, a float, a negative."""
+    fold = fold_claude([usage_line(7, "m0"), usage_line(value)], path="/x/projects/p/s-1.jsonl")
+    assert fold.session["input_tokens"] == 7
+
+
+def test_a_usage_total_stays_inside_an_sqlite_integer():
+    """An int past SQLite's 64-bit INTEGER is a count by `_add_usage`'s rule, and binding it raised in write_fold."""
+    fold = fold_claude([usage_line(7, "m0"), usage_line(10**30)], path="/x/projects/p/s-1.jsonl")
+    assert fold.session["input_tokens"] == 7
+
+
+@pytest.mark.parametrize("value", [True, 5, ["x"], {"a": 1}], ids=["bool", "int", "list", "object"])
+def test_a_text_block_that_is_not_a_string_is_skipped(value):
+    """Shrunk by test_property_transcripts: Fold.agent_text called `.strip` on a block's `text` of any type."""
+    rows = [user(0, "go"), assistant(1, [{"type": "text", "text": value}, {"type": "text", "text": "kept"}])]
+    fold = fold_claude([line(r) for r in rows], path="/x/projects/p/s-1.jsonl")
+    assert [m["text"] for m in fold.messages] == ["go", "kept"]
+
+
+def test_question_options_that_are_not_a_list_are_none():
+    """`q.get("options") or ()` iterated whatever was there: an int raised TypeError, in the call's summary
+    and again in the answer's event."""
+    question = {"questions": [{"question": "Which?", "options": 5}]}
+    rows = [
+        user(0, "ask me"),
+        assistant(1, [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": question}]),
+        tool_result(9, "q1", "answered", toolUseResult={"questions": question["questions"], "answers": {"Which?": "this"}}),
+    ]
+    fold = fold_claude([line(r) for r in rows], path="/x/projects/p/s-1.jsonl")
+    event = next(e for e in fold.events if e["kind"] == "question")
+    assert json.loads(event["data"])["questions"][0]["options"] == []
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [(1.25, 1.25), (3, 3.0), (10**400, None), (True, None), (-1, None)],
+    ids=["float", "int", "past-a-float", "bool", "negative"],
+)
+def test_only_a_finite_cost_is_kept(value, kept):
+    """`float()` of an int too large for a float raised OverflowError."""
+    lines = [line({"type": "cost-state", "totalCostUSD": value})]
+    assert fold_claude(lines, path="/x/projects/p/s-1.jsonl").session.get("cost_usd") == kept
+
+
+def test_a_permission_field_that_is_not_a_string_is_none():
+    """SQLite refuses a list or an object: a `permissionDecision` field of either failed the file's write."""
+    rows = [
+        user(0, "go"),
+        assistant(1, [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "ls"}}]),
+        tool_result(
+            5,
+            "b1",
+            "ok",
+            permissionDecision={"decision": ["accept"], "source": "user_temporary", "reasonType": {}, "grantScope": [1]},
+        ),
+    ]
+    fold = fold_claude([line(r) for r in rows], path="/x/projects/p/s-1.jsonl")
+    call = fold.tool_calls[0]
+    assert (call["decision"], call["decision_source"], call["reason_type"]) == (None, "user_temporary", None)
+    assert fold.events[-1]["scope"] == "user_temporary"
+
+
 def codex_lines(source: object = "cli", thread_source: str = "user") -> list[bytes]:
     def ev(at, etype, payload):
         return line({"timestamp": iso(at), "type": etype, "payload": payload})

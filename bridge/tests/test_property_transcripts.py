@@ -218,11 +218,6 @@ def test_a_fold_in_two_halves_is_the_fold_whole(entries, cut):
 @given(CLAUDE_LINES)
 @example([b'{"type": "assistant", "message": {"usage": {"input_tokens": "x"}}}'])
 @example([b'{"type": "assistant", "message": {"content": [{"type": "text", "text": true}]}}'])
-@pytest.mark.xfail(
-    strict=True,
-    reason="S37 (ledger: fold_claude never raises on hostile transcript values): int() of a usage value that "
-    "is not a count, and Fold.agent_text on a block text that is not a string, both raise. More than a guard",
-)
 def test_the_claude_ledger_fold_never_raises(lines):
     fold_claude(lines, path="projects/demo/0000.jsonl")
     fold_claude(lines, path="projects/demo/0000/subagents/agent-a1.jsonl", meta={"name": "helper"})

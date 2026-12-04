@@ -19,6 +19,20 @@ shape degrades to fewer rows, never to an exception:
 - `AskUserQuestion`'s result carries `toolUseResult.{questions, answers, annotations}`;
   `ExitPlanMode` is approved unless its result is the rejection text.
 
+── A VALUE OF THE WRONG SHAPE ──────────────────────────────────────────────────
+A file can hold any JSON under any key: a crash mid-write, a truncation, a format change. The ingest
+re-folds a transcript whole on every change, so a fold that raises on one file fails every pass that
+reaches it. Each kind of value is read one way, at every site, and a wrong shape is not counted:
+
+- a token count is `transcript._add_usage`'s rule (an int at or above zero), shared, never copied,
+  and a total stops short of SQLite's 64-bit INTEGER (`SQLITE_INTEGER_MAX`);
+- a text is a string or it is skipped, and a list is a list or it is empty;
+- a cost is a finite number at or above zero (`cost_of`);
+- a transcript value bound for an index column is a string or None (`text_or_none`): SQLite
+  refuses a list or an object.
+
+No guard is a bare `except`: each names the shape it refuses.
+
 ── WHAT IS SKIPPED UNPARSED ────────────────────────────────────────────────────
 `api-request` / `api-request-blob` lines are the full request bodies Claude now logs — most of a
 transcript's bytes and none of its decisions. `SKIP_HEADS` drops them by their first bytes, before
@@ -29,6 +43,7 @@ The raw archive still keeps them.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable
 from datetime import datetime
@@ -36,6 +51,7 @@ from typing import Any
 
 from tldrack.ledger.fold import Fold, clip, dumps
 from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, redact, summarize, tool_pattern
+from tldrack.transcript import _add_usage, _zero_usage
 
 SKIP_HEADS = (b'"type":"api-request', b'"type":"file-history', b'"type":"queue-operation"', b'"type":"attachment"')
 HEAD_BYTES = 96
@@ -67,14 +83,50 @@ QUESTION_TOOL = "AskUserQuestion"
 PLAN_TOOL = "ExitPlanMode"
 PLAN_MAX = 8_000
 
+#: The largest integer an SQLite INTEGER column holds; binding a larger one raises OverflowError.
+SQLITE_INTEGER_MAX = 2**63 - 1
+#: A usage key → the session column its total lands in.
+TOTAL_COLUMNS = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read_input_tokens": "cache_read_tokens",
+    "cache_creation_input_tokens": "cache_write_tokens",
+}
+
 
 def iso_epoch(value: object) -> float | None:
     if not isinstance(value, str) or not value:
         return None
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):  # not an ISO time, or one the platform clock cannot place
         return None
+
+
+def text_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def cost_of(value: object) -> float | None:
+    """A cost in dollars: a finite number at or above zero. A bool, NaN, an infinity or an int too large
+    for a float is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        cost = float(value)
+    except OverflowError:
+        return None
+    return cost if math.isfinite(cost) and cost >= 0 else None
+
+
+def add_usage_totals(totals: dict[str, int], usage: object) -> None:
+    """One message's `usage` into the running totals, by `transcript._add_usage`'s rule; a count that would
+    carry a total past `SQLITE_INTEGER_MAX` is not counted."""
+    counted = _zero_usage()
+    _add_usage(counted, usage)
+    for key, value in counted.items():
+        if totals[key] + value <= SQLITE_INTEGER_MAX:
+            totals[key] += value
 
 
 def block_text(content: object) -> str:
@@ -141,7 +193,8 @@ def _question_rows(questions: object) -> list[dict]:
     for q in questions if isinstance(questions, list) else ():
         if not isinstance(q, dict):
             continue
-        options = [o.get("label") for o in q.get("options") or () if isinstance(o, dict)]
+        offered = q.get("options")
+        options = [o.get("label") for o in offered if isinstance(o, dict)] if isinstance(offered, list) else []
         rows.append(
             {
                 "question": clip(q.get("question"), 2_000),
@@ -165,7 +218,7 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
     #: tool_use_id → (call row, tool name, tool input)
     pending: dict[str, tuple[dict, str, Any]] = {}
     seen_usage: set[str] = set()
-    totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+    totals = _zero_usage()
     compactions = 0
 
     for raw in lines:
@@ -197,8 +250,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
         if etype == "pr-link" and isinstance(entry.get("prUrl"), str):
             s["pr_url"] = entry["prUrl"]
             continue
-        if etype == "cost-state" and isinstance(entry.get("totalCostUSD"), (int, float)):
-            s["cost_usd"] = float(entry["totalCostUSD"])
+        if etype == "cost-state" and (cost := cost_of(entry.get("totalCostUSD"))) is not None:
+            s["cost_usd"] = cost
             continue
         if etype == "system":
             subtype = entry.get("subtype")
@@ -234,15 +287,13 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
             if isinstance(usage, dict) and (not isinstance(mid, str) or mid not in seen_usage):
                 if isinstance(mid, str):
                     seen_usage.add(mid)
-                totals["input_tokens"] += int(usage.get("input_tokens") or 0)
-                totals["output_tokens"] += int(usage.get("output_tokens") or 0)
-                totals["cache_read_tokens"] += int(usage.get("cache_read_input_tokens") or 0)
-                totals["cache_write_tokens"] += int(usage.get("cache_creation_input_tokens") or 0)
+                add_usage_totals(totals, usage)
             for block in content if isinstance(content, list) else ():
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text":
-                    fold.agent_text(ts, block.get("text") or "")
+                    if isinstance(block.get("text"), str):
+                        fold.agent_text(ts, block["text"])
                 elif block.get("type") == "tool_use":
                     name = block.get("name") if isinstance(block.get("name"), str) else "?"
                     tool_input = block.get("input")
@@ -304,7 +355,7 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
         event = fold.human_event("prompt", ts, text=clip(text)) if origin == "human" else None
         fold.prompt_turn(origin, ts, ROLE_FOR_ORIGIN.get(origin, "machine"), text, event)
 
-    s.update(totals)
+    s.update({column: totals[key] for key, column in TOTAL_COLUMNS.items()})
     s["compactions"] = compactions
     fold.finish()
     return fold
@@ -330,14 +381,16 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
     text = block_text(block.get("content"))
     is_error = bool(block.get("is_error"))
     decision = entry.get("permissionDecision") if isinstance(entry.get("permissionDecision"), dict) else {}
-    denial = entry.get("toolDenialKind") if isinstance(entry.get("toolDenialKind"), str) else None
-    source = decision.get("source") if isinstance(decision.get("source"), str) else None
+    denial = text_or_none(entry.get("toolDenialKind"))
+    source = text_or_none(decision.get("source"))
+    picked = text_or_none(decision.get("decision"))
+    reason_type = text_or_none(decision.get("reasonType"))
     rejected = is_error and REJECT_MARKER in text
     if call is not None:
         call.update(
-            decision=decision.get("decision"),
+            decision=picked,
             decision_source=source,
-            reason_type=decision.get("reasonType"),
+            reason_type=reason_type,
             denial_kind=denial,
             is_error=int(is_error),
         )
@@ -346,9 +399,7 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
     waited = round(max(0.0, ts - call["ts"]), 3) if ts is not None and call and call["ts"] is not None else None
     feedback = feedback_of(entry, text) if rejected else None
     summary = call["summary"] if call else None
-    by_machine = denial in ("automode-blocked", "permission-rule") or (
-        decision.get("decision") == "reject" and source == "config"
-    )
+    by_machine = denial in ("automode-blocked", "permission-rule") or (picked == "reject" and source == "config")
     if by_machine:
         fold.machine_event(
             "auto_block",
@@ -356,7 +407,7 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
             decision="reject",
             tool=name,
             summary=summary,
-            data=dumps({"denial": denial, "reason_type": decision.get("reasonType"), "reason_code": decision.get("reasonCode")}),
+            data=dumps({"denial": denial, "reason_type": reason_type, "reason_code": decision.get("reasonCode")}),
         )
         return
     if name == QUESTION_TOOL:
@@ -410,5 +461,5 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
             summary=summary,
             text=feedback,
             latency_s=waited,
-            scope=decision.get("grantScope") or source,
+            scope=text_or_none(decision.get("grantScope")) or source,
         )
