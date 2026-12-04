@@ -115,6 +115,9 @@ WHEN IT IS NOT FLAT, the run keeps its evidence, because the sealed rack's root 
   (`kept`) and so does the verdict line, both as `<state>/soak/<UTC time>`, never with a home path:
   a weekly run keeps that line and its JSON in its `soak.log` (weekly.py § WHAT IS KEPT). A flat run
   keeps nothing. A kept log is local evidence: it never goes into a commit or a pull request.
+- A log is copied whole up to `LOG_COPY_MAX`; past it, its first and last halves of that, cut at line
+  ends, with one line between them counting the bytes left out (`copy_capped`): the first traceback and
+  the end of the run are what a reader needs. The JSON's `kept.left_out` names each log that was cut.
 - Only the newest `KEEP_RUNS` kept runs stay: each new one removes the older ones (`prune_kept`), and
   only directories in the keep folder named like a kept run, never a link and never anything else.
 
@@ -125,10 +128,11 @@ grows it is a request that raises inside the bridge: `socketserver`'s `handle_er
 of about 2 KiB for each one. A 12-hour run at the default rate sends about 380 requests a minute (30
 agents of 12 requests each, the page's 20 polls, 3 readers), about 275,000 in all. So the log is a few
 KiB on a run whose failures are all on the client's side, about 300 KiB for step 5.6's 140 failures if
-each left a traceback, and about 550 MiB at worst, every request raising. `result.json` adds about 0.5
-KiB a sample (720 in 12 hours: about 340 KiB) and about 0.15 KiB a failure kept whole (at most 75 KiB).
-One kept 12-hour run is therefore under 1 MiB unless the bridge itself is raising, and `KEEP_RUNS` of
-them stay.
+each left a traceback, and about 550 MiB at worst, every request raising, which `LOG_COPY_MAX` cuts to
+32 MiB. `result.json` adds about 0.5 KiB a sample (720 in 12 hours: about 340 KiB) and about 0.15 KiB a
+failure kept whole (at most 75 KiB). One kept 12-hour run is therefore under 1 MiB unless the bridge
+itself is raising, and never much over 32 MiB; `KEEP_RUNS` of them stay, so the folder never holds much
+over 130 MiB.
 
 The planted break: `EventBroker.unregister` (`bridge/tldrack/events.py`) made to do nothing, as a
 scratch edit on a sealed rack. Every closed reader then stays counted, the broker refuses the 17th, and
@@ -210,6 +214,11 @@ KEEP_FOLDER = "soak"
 #: The newest kept runs that stay; an older one goes when a new one is kept (module docstring § WHEN IT IS
 #: NOT FLAT). Four is a month of weekly runs: enough to tell a failure that recurs from one that happened once.
 KEEP_RUNS = 4
+#: The most of one log a kept run copies whole; past it, its first and last halves and one line saying how
+#: much was left out between them (`copy_capped`). 32 MiB is thirty times the largest kept run the module
+#: docstring estimates short of a bridge that raises on every request, so in practice a log is copied whole,
+#: and it bounds the worst case (§ HOW LARGE ONE KEPT RUN IS) at 32 MiB a log, `KEEP_RUNS` times over.
+LOG_COPY_MAX = 32 * 1024 * 1024
 #: A kept run's directory name: its UTC time, and a suffix when two were kept in one second.
 KEPT_RUN_RE = re.compile(r"^(\d{8}T\d{6}Z)(?:-(\d+))?$")
 
@@ -881,6 +890,31 @@ def prune_kept(under: Path, keep: int) -> list[str]:
     return failed
 
 
+def copy_capped(source: Path, copy: Path, cap: int) -> int:
+    """Copy `source` to `copy` whole when it holds at most `cap` bytes; past that, its first half and its
+    last half of `cap`, each cut at a line's end where one is near, with one line between them saying how
+    many bytes were left out. The first part holds the first failure's traceback, the last part the end of
+    the run. Reads only the bytes there when it starts: a bridge still writing grows the file meanwhile.
+    Returns the bytes left out (0 when copied whole)."""
+    with source.open("rb") as src:
+        size = os.fstat(src.fileno()).st_size
+        if size <= cap:
+            copy.write_bytes(src.read(size))
+            return 0
+        head = src.read(cap // 2)
+        src.seek(size - (cap - cap // 2))
+        tail = src.read(cap - cap // 2)
+    if b"\n" in head[:-1]:
+        head = head[: head.rindex(b"\n") + 1]
+    if b"\n" in tail[:-1]:
+        tail = tail[tail.index(b"\n") + 1 :]
+    left_out = size - len(head) - len(tail)
+    note = f"[soak.py left out {left_out:,} bytes of this log here: a log past {cap:,} bytes keeps its first and last parts]\n"
+    lead = b"" if not head or head.endswith(b"\n") else b"\n"
+    copy.write_bytes(head + lead + note.encode() + tail)
+    return left_out
+
+
 def keep_evidence(root: Path, under: Path, result: Mapping[str, object], stamp: str | None = None) -> dict[str, object]:
     """Copy every `*.log` under a sealed rack's `root` into a fresh `<under>/<UTC time>/rack/`, and the
     whole `result` beside it as `result.json`, then remove all but the newest `KEEP_RUNS` there; what was
@@ -904,6 +938,7 @@ def keep_evidence(root: Path, under: Path, result: Mapping[str, object], stamp: 
     else:
         raise OSError(f"no fresh directory for {stamp} under {under}")
     files: list[str] = []
+    left_out: dict[str, int] = {}
     for folder, _, names in sorted(os.walk(root, followlinks=False)):
         for name in sorted(names):
             path = Path(folder) / name
@@ -911,9 +946,17 @@ def keep_evidence(root: Path, under: Path, result: Mapping[str, object], stamp: 
                 continue
             copy = where / "rack" / path.relative_to(root)
             copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, copy)
-            files.append(copy.relative_to(where).as_posix())
-    kept: dict[str, object] = {"dir": where.relative_to(under.parent).as_posix(), "files": files, "runs_kept": KEEP_RUNS}
+            name = copy.relative_to(where).as_posix()
+            cut = copy_capped(path, copy, LOG_COPY_MAX)
+            if cut:
+                left_out[name] = cut
+            files.append(name)
+    kept: dict[str, object] = {
+        "dir": where.relative_to(under.parent).as_posix(),
+        "files": files,
+        "left_out": left_out,
+        "runs_kept": KEEP_RUNS,
+    }
     (where / "result.json").write_text(json.dumps({**result, "kept": kept}, indent=2) + "\n")
     not_removed = prune_kept(under, KEEP_RUNS)
     if not_removed:

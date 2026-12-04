@@ -496,3 +496,39 @@ def test_runs_kept_in_one_second_are_ordered_by_their_suffix(tmp_path, monkeypat
     names = [soak.keep_evidence(root, under, {}, stamp="20261203T220000Z")["dir"] for _ in range(11)]
     assert names[1] == "soak/20261203T220000Z-2"
     assert sorted(path.name for path in under.iterdir()) == ["20261203T220000Z-10", "20261203T220000Z-11"]
+
+
+def test_a_log_past_the_cap_keeps_its_head_and_tail_and_counts_the_middle(tmp_path):
+    lines = [f"invented line {i:05d}: a request raised\n".encode() for i in range(2000)]
+    source = tmp_path / "bridge-7791.log"
+    source.write_bytes(b"".join(lines))
+    copy = tmp_path / "copy.log"
+    left_out = soak.copy_capped(source, copy, cap=4096)
+    kept = copy.read_bytes()
+    assert kept.startswith(lines[0] + lines[1])  # the first traceback
+    assert kept.endswith(lines[-2] + lines[-1])  # the run's end
+    assert left_out > 0
+    assert f"soak.py left out {left_out:,} bytes of this log here".encode() in kept
+    note = next(line for line in kept.splitlines(keepends=True) if b"left out" in line)
+    assert len(kept) - len(note) + left_out == source.stat().st_size  # every byte is kept or counted
+    for line in kept.splitlines(keepends=True):
+        assert line == note or line in lines  # cut at line ends, never mid-line
+    assert len(kept) <= 4096 + len(note)
+
+
+def test_a_log_under_the_cap_is_copied_byte_for_byte(tmp_path):
+    source = tmp_path / "bridge-7791.log"
+    source.write_bytes(b"invented \xff bytes\nno newline at the end")
+    copy = tmp_path / "copy.log"
+    assert soak.copy_capped(source, copy, cap=4096) == 0
+    assert copy.read_bytes() == source.read_bytes()
+
+
+def test_a_kept_run_names_a_log_it_cut(tmp_path, monkeypatch):
+    monkeypatch.setattr(soak, "LOG_COPY_MAX", 1024)
+    root = tmp_path / "root"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "bridge-7791.log").write_bytes(b"an invented line\n" * 500)
+    kept = soak.keep_evidence(root, tmp_path / "soak", {}, stamp="20261203T220000Z")
+    assert kept["files"] == ["rack/state/bridge-7791.log"]
+    assert kept["left_out"]["rack/state/bridge-7791.log"] > 0
