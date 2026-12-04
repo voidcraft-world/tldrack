@@ -578,6 +578,7 @@ import json, sys
 flags = sys.argv[2:]
 sealed = any(flag.startswith("hooks.state=") for flag in flags)
 leaky = "leaky" in sys.argv
+noisy = "noisy" in sys.argv
 ours = {"key": "/<session-flags>/config.toml:stop:0:0", "source": "sessionFlags", "eventName": "stop",
         "enabled": True, "trustStatus": "trusted" if sealed else "untrusted", "currentHash": "sha256:00",
         "command": next((f for f in flags if f.startswith("hooks.Stop=")), "")}
@@ -587,12 +588,18 @@ off = {"plugins": False, "apps": False} if sealed else {"plugins": True, "apps":
 def say(body):
     sys.stdout.write(json.dumps(body) + "\n"); sys.stdout.flush()
 run = {"source": "sessionFlags", "sourcePath": "/<session-flags>/config.toml", "eventName": "stop", "status": "completed"}
+turned = False
 for raw in sys.stdin:
     msg = json.loads(raw)
     method, ident = msg.get("method"), msg.get("id")
     if ident is None:
         continue
     if method == "initialize":
+        say({"id": ident, "result": {}})
+        if noisy:
+            say({"method": "hook/started", "params": {"threadId": "t", "run": {**run, "source": "user", "eventName": "sessionStart"}}})
+            say({"id": 77, "method": "account/chatgptAuthTokens/refresh", "params": {}})
+    elif method == "thread/delete":
         say({"id": ident, "result": {}})
     elif method == "hooks/list":
         say({"id": ident, "result": {"data": [{"cwd": "/w", "hooks": [ours, live], "warnings": [], "errors": []}]}})
@@ -601,13 +608,15 @@ for raw in sys.stdin:
     elif method == "thread/start":
         say({"id": ident, "result": {"thread": {"id": "0190a000-0000-7000-8000-000000000001", "path": "/r.jsonl"}}})
     elif method == "turn/start":
+        turned = True
         say({"id": ident, "result": {}})
         say({"id": 99, "method": "item/commandExecution/requestApproval", "params": {}})
         say({"method": "hook/completed", "params": {"threadId": "t", "run": {**run, "secret": "kept out"}}})
         say({"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
     elif "result" in msg or "error" in msg:
         pass
-say({"method": "hook/completed", "params": {"threadId": "t", "run": {**run, "eventName": "sessionEnd"}}})
+if turned:
+    say({"method": "hook/completed", "params": {"threadId": "t", "run": {**run, "eventName": "sessionEnd"}}})
 """
 
 
@@ -658,3 +667,72 @@ def test_the_codex_driver_reports_a_server_that_is_not_there(tmp_path):
     plan.write_text(json.dumps(body))
     assert drift.codex_turn(plan) == 1
     assert json.loads((tmp_path / "codex.json").read_text())["error"].startswith("FileNotFoundError")
+
+
+NOISE = [
+    "the {role} codex server, which starts no thread, reported hook/started for a user sessionStart hook",
+    "the {role} codex server, which starts no thread, sent a 'account/chatgptAuthTokens/refresh' request",
+]
+
+
+def test_a_listing_server_that_runs_a_hook_or_asks_refuses_the_run_before_the_sealed_one(tmp_path):
+    assert drift.codex_turn(codex_plan(tmp_path, "noisy")) == 2
+    result = json.loads((tmp_path / "codex.json").read_text())
+    assert result["refused"] == [line.format(role="listing") for line in NOISE]
+    assert result["flags"] == [] and result["thread"] is None and result["status"] is None
+
+
+def codex_turn_record(tmp_path: Path) -> drift.Turn:
+    sid = "0190a000-0000-7000-8000-000000000002"
+    return drift.Turn("codex", "0.9.1", "drift-codex", sid, tmp_path, 0, tmp_path, {"PATH": "/usr/bin:/bin"})
+
+
+def fake_program(tmp_path: Path, *extra: str) -> list[str]:
+    fake = tmp_path / "fake_server.py"
+    fake.write_text(FAKE_SERVER)
+    return [sys.executable, "-I", str(fake), *extra]
+
+
+def test_forget_deletes_the_thread_and_only_its_rollout(tmp_path):
+    turn = codex_turn_record(tmp_path)
+    day = tmp_path / "home" / "sessions" / "2030" / "01" / "02"
+    day.mkdir(parents=True)
+    (mine := day / f"rollout-2030-01-02T00-00-00-{turn.session_id}.jsonl").write_text("{}\n")
+    (other := day / "rollout-2030-01-02T00-00-00-0190a000-0000-7000-8000-000000000003.jsonl").write_text("{}\n")
+    removed, leaks = drift.forget_codex_turn(turn, tmp_path / "home", ["-c", "notify=[]"], fake_program(tmp_path))
+    assert removed == [f"codex thread {turn.session_id}", str(mine.resolve())]
+    assert leaks == [] and other.exists() and not mine.exists()
+
+
+def test_a_delete_server_that_runs_a_hook_or_asks_is_reported(tmp_path):
+    removed, leaks = drift.forget_codex_turn(codex_turn_record(tmp_path), tmp_path, [], fake_program(tmp_path, "noisy"))
+    assert removed == ["codex thread 0190a000-0000-7000-8000-000000000002"]
+    assert leaks == [line.format(role="delete") for line in NOISE]
+
+
+def test_forget_refuses_a_thread_id_that_is_not_a_uuid(tmp_path):
+    turn = codex_turn_record(tmp_path)
+    turn.session_id = "../x"
+    with pytest.raises(ValueError):
+        drift.forget_codex_turn(turn, tmp_path, [], fake_program(tmp_path))
+
+
+def test_the_home_listing_reports_each_change_and_counts_rollouts():
+    before = {"state.sqlite-wal": (10, 1), "auth.json": (5, 1), "old.log": (1, 1), "sessions/2030/r-a.jsonl": (3, 1)}
+    after = {"state.sqlite-wal": (40, 2), "auth.json": (5, 1), "history.jsonl": (7, 2), "sessions/2030/r-a.jsonl": (9, 2)}
+    assert drift.home_changes(before, after) == [
+        "+ history.jsonl (7 bytes)",
+        "- old.log",
+        "~ state.sqlite-wal (+30 bytes)",
+        "~ 1 rollout file(s) under sessions or archived_sessions",
+    ]
+    assert drift.home_changes(after, after) == []
+
+
+def test_the_home_listing_reads_names_and_sizes_only(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "f.txt").write_text("four")
+    (tmp_path / "file-link").symlink_to(tmp_path / "a" / "f.txt")
+    (tmp_path / "dir-link").symlink_to(tmp_path / "a")
+    listing = drift.home_files(tmp_path)
+    assert set(listing) == {"a/f.txt", "file-link"} and listing["a/f.txt"][0] == 4  # a linked folder is not walked

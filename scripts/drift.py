@@ -797,7 +797,10 @@ def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> 
     except (OSError, ValueError):
         turn.exit_code = None
     if kind == "codex":
-        thread = (_read_json(turn.codex_file).get("thread") or {}).get("id")
+        report = _read_json(turn.codex_file)
+        if report.get("refused"):
+            raise Refused("LEAK, so no turn was spent: " + "; ".join(str(leak) for leak in report["refused"]))
+        thread = (report.get("thread") or {}).get("id")
         turn.session_id = thread if isinstance(thread, str) else ""
     return turn
 
@@ -895,6 +898,8 @@ class AppServer:
         self.argv = [*program, "app-server", *flags]
         self.cwd, self.stderr_path, self.env = cwd, stderr, env
         self.notes: list[dict[str, Any]] = []
+        #: The methods of the requests the server sent this client, each refused (`_take`).
+        self.requests: list[str] = []
         self.buffer = b""
         self.next_id = 0
 
@@ -944,6 +949,7 @@ class AppServer:
     def _take(self, body: dict[str, Any]) -> None:
         if "method" in body and "id" in body:
             # A request from the server (an approval, a question): the sealed turn answers none.
+            self.requests.append(str(body["method"]))
             self._send({"id": body["id"], "error": {"code": -32601, "message": "the drift client answers no request"}})
         elif "method" in body:
             self.notes.append(body)
@@ -1001,10 +1007,26 @@ class AppServer:
         self.stderr.close()
 
 
+def audit_quiet_server(notes: Iterable[Mapping[str, Any]], requests: Iterable[str], role: str) -> list[str]:
+    """A Codex server that starts no thread (the one that lists, the one that deletes) starts with
+    the live hooks still on, so it must run none of them and ask nothing: each hook it reported
+    running and each request it sent is a leak. Pure."""
+    leaks = []
+    for note in notes:
+        if note.get("method") in ("hook/started", "hook/completed"):
+            run = (note.get("params") or {}).get("run") or {}
+            what = f"{run.get('source')} {run.get('eventName')} hook" if isinstance(run, Mapping) else "hook"
+            leaks.append(f"the {role} codex server, which starts no thread, reported {note.get('method')} for a {what}")
+    for method in requests:
+        leaks.append(f"the {role} codex server, which starts no thread, sent a {method!r} request")
+    return leaks
+
+
 def codex_turn(plan_path: Path) -> int:
     """The sealed Codex turn, run in the drift pane under `python3 -I` (stdlib only). Two servers: one
     that only lists what is there, and the sealed one, audited before the turn is started at all.
-    Writes `Turn.codex_file`; 0 when the turn completed with no leak."""
+    Writes `Turn.codex_file`; 0 when the turn completed with no leak, 2 when the listing server was
+    not quiet (`audit_quiet_server`) and the sealed one was never started."""
     plan = json.loads(plan_path.read_text())
     work, ours = str(plan["work"]), [str(mark) for mark in plan["ours"]]
     program = [str(part) for part in plan.get("program") or ["codex"]]  # a test's fake server, else the CLI
@@ -1015,6 +1037,10 @@ def codex_turn(plan_path: Path) -> int:
         with AppServer(hook_flags, work, plan["stderr"], program=program) as looking:
             listed = listed_hooks(looking.request("hooks/list", {"cwds": [work]}))
             config = looking.request("config/read", {"cwd": work, "includeLayers": False}).get("config") or {}
+        result["refused"] = audit_quiet_server(looking.notes, looking.requests, "listing")
+        if result["refused"]:
+            Path(plan["result"]).write_text(json.dumps(result, indent=2))
+            return 2
         result["flags"] = flags = [*hook_flags, *codex_seal_flags(listed, config, ours)]
         with AppServer(flags, work, plan["stderr"], program=program) as server:
             leaks = audit_codex_hooks(listed_hooks(server.request("hooks/list", {"cwds": [work]})), ours)
@@ -1041,13 +1067,17 @@ def codex_turn(plan_path: Path) -> int:
     return 0 if result["status"] == "completed" and not result["leaks"] and not result["error"] else 1
 
 
-def forget_codex_turn(turn: Turn, config_dir: Path, flags: Sequence[str]) -> list[str]:
+def forget_codex_turn(
+    turn: Turn, config_dir: Path, flags: Sequence[str], program: Sequence[str] = ("codex",)
+) -> tuple[list[str], list[str]]:
     """Delete this turn's thread through a server sealed as the turn's was, then remove a rollout of
-    it that is still there, found by the thread id and nothing else; returns what was removed."""
+    it that is still there, found by the thread id and nothing else. Returns (what was removed, the
+    leaks of that server, which starts no thread: `audit_quiet_server`)."""
     sid = str(uuid.UUID(turn.session_id))  # a uuid, never a path fragment
     removed: list[str] = []
+    server = AppServer(flags, str(turn.work or turn.folder), str(turn.debug_file), env=turn.env or None, program=program)
     try:
-        with AppServer(flags, str(turn.work or turn.folder), str(turn.debug_file), env=turn.env) as server:
+        with server:
             server.request("thread/delete", {"threadId": sid})
             removed.append(f"codex thread {sid}")
     except (CodexError, OSError) as exc:
@@ -1057,7 +1087,7 @@ def forget_codex_turn(turn: Turn, config_dir: Path, flags: Sequence[str]) -> lis
         for rollout in sorted((config / folder).rglob(f"rollout-*-{sid}.jsonl")):
             rollout.unlink()
             removed.append(str(rollout))
-    return removed
+    return removed, audit_quiet_server(server.notes, server.requests, "delete")
 
 
 def known_for(kind: str) -> Known:
@@ -1211,6 +1241,48 @@ def forget_turn(turn: Turn, config_dir: Path) -> list[str]:
 # -- the run --------------------------------------------------------------------------------------
 
 
+#: Folders of a Codex home whose files are per-session rollouts: `home_changes` counts their changes as
+#: one line, since every other Codex session on the machine writes there too (and this turn's rollout
+#: is gone by the time the home is listed again).
+ROLLOUT_FOLDERS = ("sessions", "archived_sessions")
+
+
+def home_files(root: Path) -> dict[str, tuple[int, int]]:
+    """Every file under `root`, by its path relative to it: (size, mtime in ns). Names and sizes
+    only: nothing is opened. Links are not followed."""
+    found: dict[str, tuple[int, int]] = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                stat = os.lstat(path)
+            except OSError:
+                continue
+            found[os.path.relpath(path, root)] = (stat.st_size, stat.st_mtime_ns)
+    return found
+
+
+def home_changes(before: Mapping[str, tuple[int, int]], after: Mapping[str, tuple[int, int]]) -> list[str]:
+    """What changed between two `home_files` listings, one line a file (`+` new, `-` gone, `~`
+    written), the rollout folders' changes as one count. Pure."""
+    lines, rollouts = [], 0
+    for rel in sorted(set(before) | set(after)):
+        old, new = before.get(rel), after.get(rel)
+        if old == new:
+            continue
+        if Path(rel).parts[0] in ROLLOUT_FOLDERS:
+            rollouts += 1
+        elif old is None and new is not None:
+            lines.append(f"+ {rel} ({new[0]} bytes)")
+        elif new is None:
+            lines.append(f"- {rel}")
+        else:
+            lines.append(f"~ {rel} ({new[0] - old[0]:+d} bytes)")
+    if rollouts:
+        lines.append(f"~ {rollouts} rollout file(s) under {' or '.join(ROLLOUT_FOLDERS)}")
+    return lines
+
+
 def live_session_names(port: int = LIVE_STATUS_PORT) -> list[str] | None:
     """The live rack's `/snapshot` session names, read only; None when nothing answers."""
     try:
@@ -1255,6 +1327,7 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     root = dev_rack._short_root("drift-")
     rack = None
     config_dir = Path.home() / (".claude" if kind == "claude" else ".codex")
+    home_before = home_files(config_dir) if kind == "codex" else None
     problems: list[str] = []
     turn = None
     try:
@@ -1285,7 +1358,8 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
                 removed = forget_turn(turn, config_dir)
             else:
                 flags = _read_json(turn.codex_file).get("flags")
-                removed = forget_codex_turn(turn, config_dir, flags) if turn.session_id and flags else []
+                removed, leaks = forget_codex_turn(turn, config_dir, flags) if turn.session_id and flags else ([], [])
+                problems += [f"LEAK ({kind} {turn.version}): {leak}" for leak in leaks]
             for path in removed:
                 print(f"drift: removed {path.replace(str(Path.home()), '~')}")
             for scratch in (turn.debug_file, turn.folder / "out.txt"):
@@ -1295,6 +1369,11 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
             problems.append(f"FAIL: the sealed rack did not stop: {left}")
         if remove_work_dir(work_dir(kind)):  # after the stop: the pane's shell stood in it
             print("drift: removed the turn's working directory")
+        if home_before is not None:
+            changed = home_changes(home_before, home_files(config_dir))
+            print(f"drift: left under the codex home ({len(changed)} changes, other sessions' included):")
+            for line in changed:
+                print(f"drift:   {line}")
     after = live_session_names()
     if before is None or after is None:
         print("drift: the live rack did not answer, so its session names were not compared")
