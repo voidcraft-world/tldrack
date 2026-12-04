@@ -47,21 +47,32 @@ jobs:
       - name: The unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --no-daemon
-      - name: Count the tests
+      - name: Every test ran
         if: always()
-        # Gradle prints no total; the JUnit XML holds one per class. Into the run summary, so a reader sees
-        # how many ran without opening the log.
+        # Gradle prints no total; the JUnit XML holds one per class. The totals go to the run summary, so a
+        # reader sees how many ran without opening the log. A run that executed no test is red here: a task
+        # that found no test (a moved source set, a filter) is green to Gradle and proves nothing. Only the
+        # zero case fails, so this step never stands in for the test step's own failure. No fixed count:
+        # the number moves with the suite.
         run: |
-          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'EOF'
           import glob
+          import os
+          import sys
           import xml.etree.ElementTree as ET
+          paths = glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml")
           counts = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
-          for path in glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml"):
+          for path in paths:
               suite = ET.parse(path).getroot()
               for key in counts:
                   counts[key] += int(suite.get(key, "0"))
-          print("### Android unit tests")
-          print(", ".join(f"{value} {key}" for key, value in counts.items()))
+          line = ", ".join(f"{value} {key}" for key, value in counts.items())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Android unit tests\n{line} ({len(paths)} result files)\n")
+          print(line)
+          if not paths or counts["tests"] == 0:
+              print("::error::no Android unit test ran: no JUnit result, or a total of 0")
+              sys.exit(1)
           EOF
       - name: Upload the test report
         if: failure()
