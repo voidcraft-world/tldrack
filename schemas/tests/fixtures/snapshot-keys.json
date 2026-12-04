@@ -187,7 +187,8 @@
       "/lead/report",
       "/inbox/answer",
       "/inbox/defer",
-      "/inbox/dismiss"
+      "/inbox/dismiss",
+      "/lead/nudge"
     ]
   }
 }
