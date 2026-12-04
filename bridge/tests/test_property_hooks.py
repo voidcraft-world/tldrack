@@ -23,7 +23,7 @@ from hypothesis import strategies as st
 from test_property_transcripts import HOSTILE_LINES, JSON, TEXT, keyed, often, words
 from test_standalone import RUNNER, free_port, request
 
-from tldrack import antigravity_hooks, main
+from tldrack import antigravity_hooks, attention, main, pane_typist, session_names
 
 # ── strategies ───────────────────────────────────────────────────────────────
 
@@ -96,6 +96,21 @@ def test_every_event_a_table_holds_maps_to_a_known_state(pair, payload):
     assert state in HOOK_TABLE_STATES, (kind, event, state)
 
 
+@pytest.fixture(scope="module")
+def names(tmp_path_factory):
+    return session_names.SessionNameStore(tmp_path_factory.mktemp("names") / "names.json")
+
+
+@given(prompt=often(TEXT, JSON))
+def test_a_prompt_of_any_shape_is_read_without_raising(names, prompt):
+    """`UserPromptSubmit` hands the payload's `prompt`, any JSON value, to each of these unguarded."""
+    assert session_names.rack_typed(prompt) in (True, False)
+    assert session_names.prompt_name(prompt) is None or isinstance(prompt, str)
+    names.note_prompt("vc-1", prompt)
+    attention.prompt_origin(prompt)
+    pane_typist.rack_marker(prompt)
+
+
 # ── the route, on a whole status-only bridge ─────────────────────────────────
 
 
@@ -148,10 +163,21 @@ BODY = often(
 QUERY = st.fixed_dictionaries(
     {"event": often(st.sampled_from(EVENTS), st.text(max_size=8))},
     optional={
-        "session": words("property-row", "bad name", ""),
+        # vc-1 is a name the rack mints: the only kind whose first prompt writes a label (session_names.py).
+        "session": words("property-row", "vc-1", "bad name", ""),
         "agent": words(antigravity_hooks.AGENT_PARAM),
     },
 )
+
+
+#: A `prompt` of each JSON type, and one the rack types: `UserPromptSubmit` reads it in four places (main.py).
+PROMPT_VALUES = (None, True, 0, -1.5, "", "a prompt", "<rack-wake x>", [], ["a"], {}, {"text": "a"})
+
+
+def prompts_of_every_type(session: str | None) -> list[tuple[dict, bytes, None]]:
+    query = {"event": "UserPromptSubmit", **({} if session is None else {"session": session})}
+    payload = {"hook_event_name": "UserPromptSubmit"}
+    return [(query, json.dumps({**payload, "prompt": prompt}).encode(), None) for prompt in PROMPT_VALUES]
 
 
 #: One hook as a CLI relays it: the query, the raw body and the pane header the http relay adds.
@@ -165,6 +191,8 @@ ROUTE_EXAMPLES = max(1, settings.default.max_examples // 4)
 @given(hooks=st.lists(HOOK, min_size=1, max_size=6))
 # Shrunk on this branch: a body holding a number past the int-parse limit dropped the connection unanswered.
 @example(hooks=[({"event": "Stop"}, HOSTILE_LINES[1], None), ({"event": "Stop"}, HOSTILE_LINES[2], None)])
+# A prompt of every JSON type, on a minted name (its first prompt is read for a label) and on the default session.
+@example(hooks=[*prompts_of_every_type("vc-1"), *prompts_of_every_type(None)])
 def test_any_hook_is_answered_and_the_bridge_keeps_serving(bridge, hooks):
     port, log = bridge
     for query, body, pane in hooks:
