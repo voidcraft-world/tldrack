@@ -5195,11 +5195,10 @@ def main(
     if shed:
         click.echo(f"tldrack: dropped {', '.join(shed)} inherited from a tmux pane (ttyd's attaches would read as nesting).")
 
-    if shutil.which("ttyd") is None:
-        click.echo("tldrack: ttyd not found — install with: brew install ttyd", err=True)
-        sys.exit(1)
-    if cmd is None and shutil.which("tmux") is None:
-        click.echo("tldrack: tmux not found — install with: brew install tmux", err=True)
+    # `--cmd` runs its own command in ttyd, with no tmux session and no pane shell of the rack's.
+    missing = doctor_mod.missing_required(("ttyd",) if cmd is not None else tuple(doctor_mod.REQUIRED_TOOLS))
+    if missing:
+        click.echo("tldrack: a tool the rack needs is missing:\n" + "\n".join(check.line() for check in missing), err=True)
         sys.exit(1)
     # The default session name lands inside a shell snippet below — keep it to
     # characters tmux accepts anyway (it rejects ':' and '.' in session names).

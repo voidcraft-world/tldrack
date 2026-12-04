@@ -597,11 +597,18 @@ def choose_default(profiles: list[Profile], requested: object, env: Mapping[str,
     return claude[0].id if claude else ids[0]
 
 
+#: Where macOS (and a merged-/usr Linux) keeps zsh. `resolve_cli("shell")` prefers it to PATH, so a
+#: pane's shell never depends on the PATH the bridge happened to start with.
+SYSTEM_ZSH = Path("/bin/zsh")
+#: What a pane runs when no zsh was found: owned by `pane_shell` — see the note there.
+ZSH_ON_PATH = "zsh"
+
+
 def resolve_cli(kind: str, home: Path, which: Callable[[str], str | None] = shutil.which) -> str | None:
     """Path to the kind's CLI, or None. PATH first, then the fixed install
-    locations — see CLI_PROBE_DIRS."""
+    locations — see CLI_PROBE_DIRS. The shell is `SYSTEM_ZSH`, else zsh on PATH."""
     if kind == "shell":
-        return "/bin/zsh" if Path("/bin/zsh").exists() else which("zsh")
+        return str(SYSTEM_ZSH) if SYSTEM_ZSH.exists() else which("zsh")
     name = CLI_NAMES.get(kind, kind)
     found = which(name)
     if found:
@@ -611,6 +618,14 @@ def resolve_cli(kind: str, home: Path, which: Callable[[str], str | None] = shut
         if candidate.is_file():
             return str(candidate)
     return None
+
+
+def pane_shell(which: Callable[[str], str | None] | None = None) -> str:
+    """THE shell every pane starts through: `resolve_cli("shell")`, never a literal path, so a
+    machine with zsh only at /usr/bin/zsh starts panes too. None found: bare `zsh`, so tmux's own
+    PATH search makes the last try and its error names zsh (`tldrack doctor` and `tldrack up`
+    refuse before that: doctor.py `REQUIRED_TOOLS`)."""
+    return resolve_cli("shell", Path.home(), which or shutil.which) or ZSH_ON_PATH
 
 
 def codex_has_no_daemon(help_text: object) -> bool:
@@ -709,17 +724,19 @@ def build_inner(
 #: - A directory that vanished since the caller checked falls back to home, as
 #:   tmux's own `-c` does.
 #: - No command after the directory: the pane's login shell (`$SHELL` is tmux's
-#:   `default-shell` inside a pane), which is what tmux runs when given none.
+#:   `default-shell` inside a pane), which is what tmux runs when given none. With
+#:   no `$SHELL`, the shell running this hop (`$0`: `directory_args` passes its path).
 #: - An agent loads the interactive profile for PATH and shell functions. Suppress
 #:   Oh My Zsh's default update question before that profile can read worker input.
 PANE_CD_SCRIPT = (
-    'cd -- "$1" 2>/dev/null || cd; shift; [[ -n "$1" ]] && DISABLE_AUTO_UPDATE=true exec "$@"; exec "${SHELL:-/bin/zsh}" -l'
+    'cd -- "$1" 2>/dev/null || cd; shift; [[ -n "$1" ]] && DISABLE_AUTO_UPDATE=true exec "$@"; exec "${SHELL:-$0}" -l'
 )
 
 
-def directory_args(cwd: str | os.PathLike[str], command: Iterable[str] = ()) -> list[str]:
+def directory_args(cwd: str | os.PathLike[str], command: Iterable[str] = (), shell: str | None = None) -> list[str]:
     """The tail of a `tmux new-session` that opens its pane in `cwd`: `-c CWD` plus
-    the pane command that changes into it (`PANE_CD_SCRIPT` owns why both). Pure.
+    the pane command that changes into it (`PANE_CD_SCRIPT` owns why both). Pure
+    when `shell` is given; None asks `pane_shell`.
 
     `command` is the argv the pane runs once it is there; none means a login shell.
     tmux splits a command sequence on any argv element ENDING in `;`, so a cwd
@@ -728,7 +745,8 @@ def directory_args(cwd: str | os.PathLike[str], command: Iterable[str] = ()) -> 
     cwd_arg = str(cwd)
     if cwd_arg.endswith(";"):
         cwd_arg += os.sep
-    return ["-c", cwd_arg, "/bin/zsh", "-f", "-c", PANE_CD_SCRIPT, "zsh", cwd_arg, *command]
+    shell = shell or pane_shell()
+    return ["-c", cwd_arg, shell, "-f", "-c", PANE_CD_SCRIPT, shell, cwd_arg, *command]
 
 
 def spawn_argv(
@@ -742,20 +760,22 @@ def spawn_argv(
     permission_mode: str | None = None,
     model: str | None = None,
     subagent_model: str | None = None,
+    shell: str | None = None,
 ) -> list[str]:
-    """THE spawn shape, for every door that starts an agent. Pure.
+    """THE spawn shape, for every door that starts an agent. Pure when `shell`
+    is given; None asks `pane_shell`, the one owner of which zsh a pane runs.
 
-    `tmux new-session -d -s S -c CWD <cd CWD> /bin/zsh -l -i -c '<inner>; …' ";"
+    `tmux new-session -d -s S -c CWD <cd CWD> ZSH -l -i -c '<inner>; …' ";"
     set-option -t =S: @vc_profile ID` — ONE invocation, so the session is
     stamped before any poll can list it. A `permission_mode` that gave the CLI
     args is stamped the same way (`PERMISSION_MODE_OPTION`); one that gave none
     (a shell) is not, so the stamp only ever records what the spawn applied.
     A launch `model` / `subagent_model` (§ LAUNCH MODELS) follows the same rule.
 
-    - `/bin/zsh -l -i`: login + interactive, so the user's PATH and functions
+    - `ZSH -l -i`: login + interactive, so the user's PATH and functions
       (`codex`) resolve, and an exotic-PATH failure surfaces INSIDE the
       visible pane rather than in a 500 nobody reads.
-    - The trailing `exec /bin/zsh -l` keeps the pane alive after the agent
+    - The trailing `exec ZSH -l` keeps the pane alive after the agent
       exits; the echo before it is the only place that exit status is shown.
     - `=S:` with the colon: `set-option -t` parses a target PANE, which
       accepts the exact-match `=` only in `=session:` form (measured, tmux
@@ -768,12 +788,13 @@ def spawn_argv(
     model_applied = model_args(profile.kind, model)
     env = subagent_env(profile.kind, subagent_model)
     inner = build_inner(profile, [*model_applied, *applied, *extra_args], cli_bin, codex_no_daemon=codex_no_daemon, env=env)
+    shell = shell or pane_shell()
     command = (
-        ["/bin/zsh", "-l", "-i", "-c", f'{inner}; echo; echo "[{profile.id} exited $?]"; exec /bin/zsh -l']
+        [shell, "-l", "-i", "-c", f'{inner}; echo; echo "[{profile.id} exited $?]"; exec {shlex.quote(shell)} -l']
         if inner is not None
         else []
     )
-    argv = ["tmux", "new-session", "-d", "-s", session, *directory_args(cwd, command)]
+    argv = ["tmux", "new-session", "-d", "-s", session, *directory_args(cwd, command, shell)]
     argv += [";", "set-option", "-t", f"={session}:", PROFILE_OPTION, profile.id]
     if applied:
         argv += [";", "set-option", "-t", f"={session}:", PERMISSION_MODE_OPTION, permission_mode]
@@ -1192,16 +1213,22 @@ class ProfileRegistry:
     def cli_path(self, profile_id: object) -> str | None:
         """The profile's CLI, cached per kind for CLI_CACHE_SECONDS."""
         profile = self.resolve(profile_id)
-        if profile is None:
-            return None
+        return None if profile is None else self._kind_cli(profile.kind)
+
+    def shell_path(self) -> str:
+        """The shell this registry's panes start through: `pane_shell`'s answer, through the same
+        cache and `which` as every CLI."""
+        return self._kind_cli("shell") or ZSH_ON_PATH
+
+    def _kind_cli(self, kind: str) -> str | None:
         now = time.monotonic()
         with self._lock:
-            cached = self._cli_cache.get(profile.kind)
+            cached = self._cli_cache.get(kind)
         if cached is not None and now - cached[0] < CLI_CACHE_SECONDS:
             return cached[1]
-        found = resolve_cli(profile.kind, self._home, self._which)
+        found = resolve_cli(kind, self._home, self._which)
         with self._lock:
-            self._cli_cache[profile.kind] = (now, found)
+            self._cli_cache[kind] = (now, found)
         return found
 
     def cli_found(self, profile_id: object) -> bool:
@@ -1254,6 +1281,7 @@ class ProfileRegistry:
             permission_mode=permission_mode,
             model=model,
             subagent_model=subagent_model,
+            shell=self.shell_path(),
         )
         return argv + lineage_args(session, lineage or prepare_lineage())
 

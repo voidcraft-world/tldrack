@@ -8,6 +8,7 @@ from tldrack.doctor import FAIL, OFF, OK, WARN, Facts
 ALL_TOOLS = {
     "tmux": "/bin/tmux",
     "ttyd": "/bin/ttyd",
+    "zsh": "/bin/zsh",
     "node": "/bin/node",
     "uv": "/bin/uv",
     "claude": "/bin/claude",
@@ -36,6 +37,7 @@ def facts(**over) -> Facts:
         status_port=7682,
         snapshot=None,
         ui_dist=Path("/repo/ui/dist"),
+        system="darwin",
     )
     return Facts(**{**base, **over})
 
@@ -47,7 +49,7 @@ def levels(sections) -> dict[str, str]:
 def test_a_ready_machine_with_nothing_running():
     sections = doctor.run_checks(facts())
     got = levels(sections)
-    assert got["tmux"] == got["ttyd"] == got["agent CLI"] == got["port 7682"] == got["hooks claude"] == OK
+    assert got["tmux"] == got["ttyd"] == got["zsh"] == got["agent CLI"] == got["port 7682"] == got["hooks claude"] == OK
     assert got["bridge"] == OFF and got["session namer"] == OFF and got["phone pushes"] == OFF
     assert "hooks shell" not in got, "a plain shell has no hooks"
     assert got["store ledger"] == OK and "store rack" not in got, "only a mapped store is worth a line"
@@ -61,6 +63,48 @@ def test_missing_tmux_or_ttyd_stops_the_rack_and_names_the_fix():
     assert code == 1 and closing.startswith("2 problems")
     line = next(check.line() for _, checks in sections for check in checks if check.name == "ttyd")
     assert "✗ ttyd" in line and "→ brew install ttyd" in line
+
+
+def test_a_missing_zsh_stops_the_rack_and_says_why():
+    """Every pane starts through zsh (profiles.py): a machine without it starts the bridge and then
+    no pane, so doctor must not call it ready."""
+    sections = doctor.run_checks(facts(tools={**ALL_TOOLS, "zsh": None}, system="linux"))
+    assert levels(sections)["zsh"] == FAIL
+    assert doctor.verdict(sections) == (1, "1 problem to fix before the rack starts")
+    line = next(check.line() for _, checks in sections for check in checks if check.name == "zsh")
+    assert "✗ zsh" in line and "every pane" in line and "sudo apt-get install -y zsh" in line
+
+
+def test_a_present_zsh_prints_its_path():
+    zsh = next(check for check in doctor.tool_checks(ALL_TOOLS, "linux") if check.name == "zsh")
+    assert zsh.level == OK and zsh.line().split() == ["✓", "zsh", "/bin/zsh"]
+
+
+def test_find_tools_asks_the_bridges_own_shell_resolver(monkeypatch):
+    asked = []
+    monkeypatch.setattr(doctor, "resolve_cli", lambda kind, home, which: asked.append(kind) or "/x/zsh")
+    tools = doctor.find_tools(lambda name: f"/w/{name}")
+    assert asked == ["shell"] and tools["zsh"] == "/x/zsh" and tools["ttyd"] == "/w/ttyd"
+
+
+def test_missing_required_is_doctors_failing_tool_lines_alone(monkeypatch):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda kind, home, which: which("zsh"))
+    found = {"tmux": "/x/tmux", "node": None}
+    failed = doctor.missing_required(which=found.get, system="linux")
+    assert [check.name for check in failed] == ["ttyd", "zsh"], "a missing optional tool is not a refusal"
+    assert failed == [check for check in doctor.tool_checks(doctor.find_tools(found.get), "linux") if check.level == FAIL]
+    assert [check.name for check in doctor.missing_required(("ttyd",), found.get)] == ["ttyd"]
+
+
+def test_install_hints_fit_the_system():
+    linux = {check.name: check.fix for check in doctor.tool_checks({}, "linux")}
+    mac = {check.name: check.fix for check in doctor.tool_checks({}, "darwin")}
+    assert "brew" not in linux["ttyd"] and "sudo apt-get install -y ttyd" in linux["ttyd"]
+    assert "https://github.com/tsl0922/ttyd" in linux["ttyd"], "the project link stays"
+    assert "package manager" in linux["ttyd"], "apt is the example, not a claim that every Linux is Debian"
+    assert mac["ttyd"].startswith("brew install ttyd") and mac["tmux"] == "brew install tmux"
+    assert not any("brew" in fix for fix in linux.values())
+    assert "apt-get" not in linux["uv"], "no distribution packages uv: its page is the hint"
 
 
 def test_no_agent_cli_and_no_node_are_warnings_not_failures():
@@ -170,7 +214,7 @@ def test_the_page_reads_the_same_checks_as_json():
         "name": "ttyd",
         "level": FAIL,
         "detail": "not found",
-        "fix": doctor.REQUIRED_TOOLS["ttyd"],
+        "fix": "brew install ttyd, or https://github.com/tsl0922/ttyd",
         "action": None,
     }
     # The one check a page can fix with a request names the route's kind and its argument.
