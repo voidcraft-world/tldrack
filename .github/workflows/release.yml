@@ -42,9 +42,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # the tag's commit is checked against main's history below
+          persist-credentials: false  # `gh` publishes with GH_TOKEN; git needs no token on disk
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: 26
+          package-manager-cache: false  # a release builds from no cache a pull request could have written
       - name: A release is cut from main
         run: |
           git fetch --quiet origin main

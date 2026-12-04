@@ -1,8 +1,13 @@
-# Workflow audit: zizmor over .github/.
+# Workflow audit: zizmor over .github/, every workflow and dependabot.yml.
 # One kind of test, called by ci.yml's `zizmor` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# Not built yet: step 1.2 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+#
+# The level is zero findings: any finding of zizmor's default persona, at any severity, fails the job. What
+# is right to leave sits in .github/zizmor.yml with its reason, and nowhere else. The stricter personas are
+# not run: they flag a kind file's missing `concurrency`, which the layout forbids on purpose.
+# The online audits run too (an action pinned to a commit its repository does not hold, a pin with a known
+# advisory): they read GitHub's API with this job's read-only token, passed by name.
+# Planted break: a pull request title inlined into a `run:` line (`echo "${{ github.event.pull_request.title }}"`).
 name: zizmor
 
 on:
@@ -17,6 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Not built yet
-        run: |
-          echo "not built yet: step 1.2"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - name: Audit the workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uvx zizmor@1.33.1 --config .github/zizmor.yml .github/
