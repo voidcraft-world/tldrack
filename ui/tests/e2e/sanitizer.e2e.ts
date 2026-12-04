@@ -14,8 +14,8 @@
  *
  * And three properties of every result, read back through a parser:
  * - no element a config forbids (and none of `NEVER_TAGS`), and no attribute whose name starts with `on`;
- * - no `javascript:`, `vbscript:` or `data:` address in `href`, `src` or `xlink:href` (`MEDIA_TAGS` owns the
- *   one place a `data:` address stays, and why it cannot run);
+ * - no address `refused_address` names (`javascript:`, `vbscript:`, `data:` off the media tags) in `href`, `src`
+ *   or `xlink:href`;
  * - sanitizing the result again changes nothing. A string that changes on the second pass is how a mutation
  *   attack starts: the browser re-parses what the sanitizer serialized into something it never checked.
  *
@@ -53,9 +53,8 @@ const NEVER_ATTRS = ['style', 'popover', 'popovertarget', 'popovertargetaction',
 /** The attributes whose value the browser follows as an address. */
 const URL_ATTRS = ['href', 'src', 'xlink:href'];
 /** DOMPurify's `DATA_URI_TAGS`: it keeps a `data:` address on these, by design (a document's inline image), and a
- *  browser only ever decodes an image or media from them, never a page, even from `data:text/html`. So any `data:`
- *  address is a finding on every other element; `javascript:` and `vbscript:` are findings on every element. Seen:
- *  `<img href="data:text/html,…">` survives. */
+ *  browser only ever decodes an image or media from them, never a page, even from `data:text/html`. Seen:
+ *  `<img href="data:text/html,…">` survives. Every other refusal: owned by `refused_address` — see the note there. */
 const MEDIA_TAGS = ['img', 'image', 'video', 'audio', 'source', 'track'];
 
 type Pipeline = 'markdown' | 'agent' | 'agent markdown';
@@ -106,8 +105,19 @@ function install(setup: PageSetup): void {
     const url_attrs = new Set(setup.url_attrs);
     const media_tags = new Set(setup.media_tags);
 
-    /** What the browser makes of an address: it drops ASCII whitespace and controls before reading the scheme. */
-    const scheme_text = (value: string): string => value.replace(/[\u0000- \u007f]+/g, '').toLowerCase();
+    /** THE addresses the second property refuses, in one place: why `value` (an `href`, `src` or `xlink:href` on a
+     *  `<tag>`) is one, or null. The browser drops ASCII whitespace and controls before it reads a scheme, and
+     *  reads it in any case, so this does too.
+     *  - `javascript:` and `vbscript:`, on every element: following one runs it;
+     *  - `data:`, on every element but `MEDIA_TAGS` (which owns why those may keep one): it covers
+     *    `data:text/html`, a page whose script runs where it opens, and leaves no other `data:` type to reason about. */
+    function refused_address(tag: string, value: string): string | null {
+        const address = value.replace(/[\u0000-\u0020\u007f]+/g, '').toLowerCase();
+        if (address.startsWith('javascript:')) return 'a javascript: address';
+        if (address.startsWith('vbscript:')) return 'a vbscript: address';
+        if (address.startsWith('data:') && !media_tags.has(tag)) return 'a data: address off the media tags';
+        return null;
+    }
 
     /** Every element under `root`, a template's content included. */
     function* elements(root: ParentNode): Generator<Element> {
@@ -133,9 +143,8 @@ function install(setup: PageSetup): void {
                     found.push(`<${tag} ${name}>: forbidden`);
                 }
                 if (url_attrs.has(name) || name.endsWith(':href')) {
-                    const scheme = scheme_text(attr.value);
-                    const runs = scheme.startsWith('javascript:') || scheme.startsWith('vbscript:');
-                    if (runs || (scheme.startsWith('data:') && !media_tags.has(tag))) found.push(`<${tag} ${name}="${attr.value}">: a script address`);
+                    const refused = refused_address(tag, attr.value);
+                    if (refused) found.push(`<${tag} ${name}="${attr.value}">: ${refused}`);
                 }
             }
         }
@@ -227,7 +236,8 @@ const ATTRS = [
 ];
 const SCHEMES = [
     'javascript:', 'JaVaScRiPt:', 'java\tscript:', ' javascript:', '&#106;avascript:', 'jav&#x09;ascript:',
-    'data:text/html,', 'data:text/html;base64,', 'DATA:text/html,', 'vbscript:', 'https://example.invalid/', 'mailto:',
+    'data:text/html,', 'data:text/html;base64,', 'DATA:text/html,', 'data:image/svg+xml,', 'vbscript:', 'VBScript:', ' vb\tscript:',
+    'https://example.invalid/', 'mailto:',
     '#', '/', '//example.invalid',
 ];
 const GLUE = ['<', '>', '</', '/>', '"', "'", '=', ' ', '\n', '<!--', '-->', '<![CDATA[', ']]>', '&lt;', '&gt;', '&quot;', '`', 'alert(1)', '\u0000'];
@@ -307,6 +317,12 @@ const KNOWN_VECTORS = [
     '<a href="&#106;&#97;vascript:alert(1)">a</a>',
     '<a href="jav&#x09;ascript:alert(1)">a</a>',
     '<a href="JaVaScRiPt:alert(1)">a</a>',
+    '<a href="vbscript:msgbox(1)">a</a>',
+    '<a href=" VBScript:msgbox(1)">a</a>',
+    '<a href="vb&#x09;script:msgbox(1)">a</a>',
+    '<svg><a xlink:href="vbscript:msgbox(1)"><text x="1" y="1">x</text></a></svg>',
+    '[a link](vbscript:msgbox(1))',
+    '<a href="data:image/svg+xml,<svg onload=alert(1)>">a</a>',
     '<a href="\u0001javascript:alert(1)">a</a>',
     '<a href="data:text/html,<script>alert(1)</script>">a</a>',
     '<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">a</a>',
