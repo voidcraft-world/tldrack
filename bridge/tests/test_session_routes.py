@@ -1101,16 +1101,14 @@ def test_a_killed_session_keeps_its_last_row(restorer, monkeypatch):
 def test_the_store_keeps_only_the_newest_ended_rows(restorer, monkeypatch):
     _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="keeper")  # never ended
     extra = 5
-    for n in range(main_module.ENDED_ROWS_MAX + extra):
+    total = main_module.ENDED_ROWS_MAX + extra
+    for n in range(total):
         restorer.model_store.set(f"vc-{n + 100}", "claude-opus-5")
-    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX + extra)
-    oldest = {f"vc-{n + 100}" for n in range(extra)}
-    names = _store_names(restorer)
-    assert len(names) == main_module.ENDED_ROWS_MAX + 1 and "keeper" in names
-    assert not oldest & names  # oldest ended first
+    _end_many(restorer, monkeypatch, total)
+    newest = {f"vc-{n + 100}" for n in range(extra, total)}
+    assert _store_names(restorer) == newest | {"keeper"}
     # What the store forgot for a name goes at the same moment: its model reading too.
-    assert not oldest & restorer.model_store.get_all().keys()
-    assert "vc-149" in restorer.model_store.get_all()
+    assert restorer.model_store.get_all().keys() == newest
 
 
 def test_an_already_gone_kill_is_an_end_too(restorer, monkeypatch):
@@ -1131,28 +1129,45 @@ def _tmux_lists(h, monkeypatch, *names):
     h.snapshot_payload()
 
 
-def test_a_session_that_ended_by_itself_is_an_end_and_a_reboot_is_not(restorer, monkeypatch):
-    _tmux_lists(restorer, monkeypatch, "vc-2", "vc-3", "vc-9")
-    for name in ("vc-2", "vc-3"):
-        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
-    _tmux_lists(restorer, monkeypatch, "vc-3", "vc-9")  # vc-2's shell exited; tmux is fine
-    _tmux_lists(restorer, monkeypatch)  # then the tmux server died: a reboot, nothing ended
+def _end_by_itself(h, monkeypatch, names, *, keep=("keeper",)):
+    """Each of `names` appears in tmux, reports, and its shell exits while `keep` stays live."""
+    for name in names:
+        _tmux_lists(h, monkeypatch, *keep, name)
+        _hook(h, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _tmux_lists(h, monkeypatch, *keep)
+
+
+def test_sessions_that_ended_by_themselves_count_the_same_way(restorer, monkeypatch):
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="keeper")
+    extra = 3
+    names = [f"vc-{n + 100}" for n in range(main_module.ENDED_ROWS_MAX + extra)]
+    _end_by_itself(restorer, monkeypatch, names)
+    assert _store_names(restorer) == set(names[extra:]) | {"keeper"}
+
+
+def test_a_reboot_is_not_an_end(restorer, monkeypatch):
+    _tmux_lists(restorer, monkeypatch, "vc-3", "vc-9")
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-3")
+    _tmux_lists(restorer, monkeypatch)  # the tmux server died: nothing ended
     _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX)
-    names = _store_names(restorer)
-    assert "vc-2" not in names and "vc-3" in names
+    assert "vc-3" in _store_names(restorer)
 
 
-def test_a_name_spawned_again_is_not_an_ended_row(restorer, monkeypatch):
-    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
+def test_a_respawned_name_opens_clean_and_is_counted_once(restorer, monkeypatch):
+    _hook(restorer, "PermissionRequest", {"session_id": SID, "tool_name": "Bash"}, session="vc-2")
     _kill(restorer, monkeypatch, "vc-2")
     _record_tmux(monkeypatch)
     _with_body(restorer, {"name": "vc-2", "profile": "claude-a"})
     restorer._handle_spawn()
     assert restorer.recorded.status == 201, restorer.recorded.body
+    assert restorer.store.get("vc-2")["state"] == "unknown"  # nothing of its predecessor
     _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
-    # Even with tmux not listing it, the respawned name's row is not an end to evict.
-    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX)
-    assert "vc-2" in _store_names(restorer)
+    _kill(restorer, monkeypatch, "vc-2")  # its second end: one slot, not two
+    _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX - 1)
+    assert len(_store_names(restorer)) == main_module.ENDED_ROWS_MAX and "vc-2" in _store_names(restorer)
+    _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-999")
+    _kill(restorer, monkeypatch, "vc-999")
+    assert "vc-2" not in _store_names(restorer)  # it was the oldest end
 
 
 def test_an_evicted_name_holding_a_live_session_again_keeps_its_row(restorer, monkeypatch):
@@ -1162,6 +1177,19 @@ def test_an_evicted_name_holding_a_live_session_again_keeps_its_row(restorer, mo
     _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session="vc-2")
     _end_many(restorer, monkeypatch, main_module.ENDED_ROWS_MAX, live=("vc-2",))
     assert "vc-2" in _store_names(restorer)
+
+
+@pytest.mark.parametrize("rounds", [1, 3])
+def test_the_store_returns_to_live_plus_the_bound_however_many_churn(restorer, monkeypatch, rounds):
+    live = ("keeper", "lead", "worker")
+    for name in live:
+        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
+    killed = [f"vc-{n + 100}" for n in range(rounds * main_module.ENDED_ROWS_MAX)]
+    for name in killed:
+        _hook(restorer, "UserPromptSubmit", {"session_id": SID}, session=name)
+        _kill(restorer, monkeypatch, name, live=live)
+    _end_by_itself(restorer, monkeypatch, [f"wt-{n}" for n in range(rounds * 7)], keep=live)
+    assert len(restorer.store.list()) == len(live) + main_module.ENDED_ROWS_MAX
 
 
 def test_a_kill_keeps_the_undo_entry_and_what_a_reopen_reads(restorer, monkeypatch):
