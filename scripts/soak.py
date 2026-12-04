@@ -70,12 +70,18 @@ sample the slope reads, and the closed list's whole bound again. The warm-up end
 after that many agents, and never before a fifth of the run or `MIN_WARMUP`; the time part stops at
 `MAX_WARMUP` (`warmup_end`). Each sample carries `churn.agents` for this, a column no tolerance reads.
 
+MEMORY NEEDS A LONG WINDOW. A Python bridge's memory is a sawtooth, not a line: in a 15-minute run on
+this Mac its footprint climbed about 4 MiB over two to four minutes and dropped back, again and again,
+around a flat middle (40 to 44 MiB, slope −0.4 ± 5.6 MiB an hour over 13 minutes). A window that holds
+one rising leg fits a line of tens of MiB an hour with a small error, and calls a flat bridge a leak.
+So a memory series is judged only when the samples after the warm-up span `MEMORY_MIN_SPAN`, several
+of those cycles; a shorter run says its memory went unjudged, and is never called flat on memory.
+
 WHAT A SHORT RUN PROVES. `--minutes 5` at the default rate ends 70 agents at about 140 seconds, which
-leaves about 15 samples for the slope over the last 160 seconds. That is enough to catch what grows
-once per agent or per reader (a leaked row, a refused stream, a descriptor or a thread each round) by
-orders of magnitude, and a memory leak of tens of MiB an hour. It is not enough for a slow leak: the
-slope's standard error on memory, over 160 seconds, is about a MiB an hour on an idle Mac and several
-on a loaded one, so a leak below the 2 MiB an hour tolerance, or near it, needs the twelve hours.
+leaves about 15 samples, 10 seconds apart, over the last 160 seconds. That judges every count: a row,
+a refused stream, a descriptor or a thread that leaks once per agent or per round reads as hundreds an
+hour, with a standard error under one. It does not judge memory at all (§ MEMORY NEEDS A LONG WINDOW):
+a memory leak, and a count that leaks slower than about one an hour, needs the twelve hours.
 
 Stdlib only, like `scripts/dev_rack.py`: `/proc` on Linux; `footprint`, `ps` and `lsof` on macOS.
 """
@@ -118,6 +124,10 @@ DEFAULT_READERS = 3
 #: A sample at most every this many seconds and at least every SAMPLE_MAX; about 30 in a short run.
 SAMPLE_MIN, SAMPLE_MAX = 10.0, 60.0
 MIN_WARMUP, MAX_WARMUP = 60.0, 30 * 60.0
+#: The span the samples after the warm-up must cover before a memory series is judged, and the kinds
+#: it holds back (module docstring § MEMORY NEEDS A LONG WINDOW).
+MEMORY_MIN_SPAN = 20 * 60.0
+LONG_WINDOW_KINDS = frozenset({"mem_kb"})
 #: Ended agents past the bridge's `ENDED_ROWS_MAX` before the warm-up ends (module docstring § THE WARM-UP).
 WARMUP_MARGIN = 20
 #: Where the bridge being soaked defines `ENDED_ROWS_MAX`: the checkout's own, as `speed.default_tldrack` runs it.
@@ -537,10 +547,12 @@ class Fit:
     median: float
     points: int
     tolerance: float
+    #: False when the window is too short to judge this kind (module docstring § MEMORY NEEDS A LONG WINDOW).
+    judged: bool = True
 
     @property
     def grows(self) -> bool:
-        return self.slope - 2.0 * self.stderr > self.tolerance
+        return self.judged and self.slope - 2.0 * self.stderr > self.tolerance
 
 
 def tolerance_for(series: str, median: float) -> float:
@@ -579,7 +591,9 @@ def fits(samples: Sequence[Mapping[str, float]], warmup: float) -> dict[str, Fit
         ts, ys = zip(*points)
         slope, stderr = fit_line(ts, ys)
         median = statistics.median(ys)
-        out[name] = Fit(slope, stderr, median, len(points), tolerance_for(name, median))
+        span = (ts[-1] - ts[0]) * 3600.0
+        judged = name.rsplit(".", 1)[-1] not in LONG_WINDOW_KINDS or span >= MEMORY_MIN_SPAN
+        out[name] = Fit(slope, stderr, median, len(points), tolerance_for(name, median), judged)
     return out
 
 
@@ -718,8 +732,10 @@ def run(
 def verdict_line(result: Mapping) -> str:
     churned = result["churn"]
     span = f"{result['seconds'] / 60:.1f} min, {churned['agents']} agents, {churned['readers']} readers"
+    unjudged = sorted(name for name, line in result["fits"].items() if not line["judged"])
+    held = f"; not judged, the window is under {MEMORY_MIN_SPAN / 60:.0f} min: {', '.join(unjudged)}" if unjudged else ""
     if result["flat"]:
-        return f"soak: flat ({span}, {len(result['samples'])} samples, warm-up {result['warmup'] / 60:.1f} min)"
+        return f"soak: flat ({span}, {len(result['samples'])} samples, warm-up {result['warmup'] / 60:.1f} min{held})"
     return f"soak: NOT FLAT ({span}): " + "; ".join(result["verdict"])
 
 

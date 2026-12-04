@@ -17,11 +17,11 @@ WARMUP = 120.0
 STEP = 10.0
 
 
-def series(count: int, **columns) -> list[dict[str, float]]:
-    """`count` samples STEP seconds apart; each column is a function of (index, seconds)."""
+def series(count: int, step: float = STEP, **columns) -> list[dict[str, float]]:
+    """`count` samples `step` seconds apart; each column is a function of (index, seconds)."""
     rows = []
     for i in range(count):
-        t = i * STEP
+        t = i * step
         row: dict[str, float] = {"t": t}
         for name, value in columns.items():
             row[name.replace("__", ".")] = value(i, t)
@@ -51,20 +51,52 @@ def test_a_noisy_flat_series_is_flat():
     swing = [0, 900, -700, 400, -900, 600, -300, 800, -600, -200]
     mem = lambda i, t: 41_000 + swing[i % len(swing)]  # noqa: E731
     fds = lambda i, t: 10 + (3 if i % 7 == 3 else 0)  # noqa: E731
-    rows = series(40, bridge__mem_kb=mem, bridge__fds=fds)
+    rows = series(60, 60.0, bridge__mem_kb=mem, bridge__fds=fds)
     lines = soak.fits(rows, WARMUP)
+    assert lines["bridge.mem_kb"].judged
     assert lines["bridge.mem_kb"].stderr > 0
     assert soak.verdict(rows, WARMUP) == []
 
 
 def test_a_growing_series_is_named_and_the_flat_one_is_not():
+    # An hour of samples a minute apart: a window long enough to judge memory.
     noise = [0, 40, -30, 20, -40, 10]
     mem = lambda i, t: 41_000 + 20_000 * t / 3600.0 + noise[i % len(noise)]  # noqa: E731
-    rows = series(40, bridge__mem_kb=mem, ttyd__mem_kb=flat(18_000), rack__events_refused=flat(0))
+    rows = series(60, 60.0, bridge__mem_kb=mem, ttyd__mem_kb=flat(18_000), rack__events_refused=flat(0))
     lines = soak.verdict(rows, WARMUP)
     assert len(lines) == 1
     assert lines[0].startswith("bridge.mem_kb grows +")
     assert soak.fits(rows, WARMUP)["bridge.mem_kb"].slope == pytest.approx(20_000, rel=0.01)
+
+
+def test_memory_over_a_short_window_is_not_judged_and_counts_are():
+    # One rising leg of a sawtooth, five minutes long: steep and clean, and not a leak.
+    rows = series(30, bridge__mem_kb=lambda i, t: 40_000 + 15 * t, bridge__fds=lambda i, t: 10 + i)
+    lines = soak.fits(rows, WARMUP)
+    assert not lines["bridge.mem_kb"].judged
+    assert not lines["bridge.mem_kb"].grows
+    assert lines["bridge.fds"].judged
+    assert [line.split()[0] for line in soak.verdict(rows, WARMUP)] == ["bridge.fds"]
+
+
+def test_a_flat_run_says_which_series_went_unjudged():
+    rows = series(30, bridge__mem_kb=flat(41_000), bridge__fds=flat(10), churn__agents=lambda i, t: 5 * i)
+    warmup = soak.warmup_end(rows, 5 * 60, 70)
+    fits = {name: {**vars(line), "judged": line.judged} for name, line in soak.fits(rows, warmup).items()}
+    result = {
+        "flat": True,
+        "verdict": [],
+        "seconds": 300.0,
+        "warmup": warmup,
+        "churn": {"agents": 145, "readers": 90},
+        "fits": fits,
+        "samples": rows,
+    }
+    line = soak.verdict_line(result)
+    assert line.startswith("soak: flat (")
+    assert "not judged" in line
+    assert "bridge.mem_kb" in line
+    assert "bridge.fds" not in line
 
 
 def test_a_count_that_climbs_by_one_a_round_is_named():
@@ -73,9 +105,10 @@ def test_a_count_that_climbs_by_one_a_round_is_named():
 
 
 def test_growth_inside_the_warmup_is_not_counted():
-    mem = lambda i, t: 30_000 + min(t, WARMUP) * 100  # noqa: E731  climbs, then holds from the warm-up on
-    rows = series(40, bridge__mem_kb=mem)
-    assert soak.verdict(rows, WARMUP) == []
+    warmup = 600.0
+    mem = lambda i, t: 30_000 + min(t, warmup) * 50  # noqa: E731  climbs 30 MiB, then holds from the warm-up on
+    rows = series(60, 60.0, bridge__mem_kb=mem)
+    assert soak.verdict(rows, warmup) == []
     assert soak.verdict(rows, 0.0) != []
 
 
