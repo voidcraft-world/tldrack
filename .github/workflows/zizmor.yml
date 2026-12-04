@@ -30,5 +30,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uvx zizmor@1.33.1 --config .github/zizmor.yml .github/
-      - name: Planted break (step 1.2; removed before the last push)
-        run: echo "${{ github.event.pull_request.title }}"
