@@ -202,6 +202,16 @@ def test_a_worker_first_seen_before_its_session_start_still_never_starts():
     assert s["observed"]["started"] is False and s["observed"]["never_started"] is True
 
 
+def test_a_worker_whose_session_start_never_comes_still_never_starts():
+    """A rack whose Claude hooks predate the command relay never hears SessionStart: `fresh` is never set,
+    and the row reads `free` with `fresh` false for good. Idle and unprompted is still not started."""
+    s, events = walk([(10.0, row_facts()), (60.0, row_facts()), (135.0, row_facts()), (9999.0, row_facts())])
+    assert events == [("never_started", {})], "exactly once, with no SessionStart at all"
+    # And its first prompt, which the http relay always delivered, is what starts it.
+    s, events = walk([(10.0, row_facts()), (15.0, row_facts(prompted=True)), (9999.0, row_facts(prompted=True))])
+    assert events == [] and s["observed"]["started"] is True
+
+
 def test_a_fast_turn_between_ticks_is_started_with_no_event():
     """The turn began and ended between two ticks: the row reads `free`, and `prompted` says it ran."""
     s, events = walk([(10.0, row_facts(fresh=True)), (15.0, row_facts(prompted=True)), (9999.0, row_facts(prompted=True))])
