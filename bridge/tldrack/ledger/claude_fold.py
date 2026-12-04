@@ -176,7 +176,7 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
             continue
         try:
             entry = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
             continue
         if not isinstance(entry, dict):
             continue

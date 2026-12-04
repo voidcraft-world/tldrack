@@ -19,6 +19,9 @@ tldrack = "tldrack.main:main"
 [dependency-groups]
 dev = [
     "pytest>=9.1.1,<10",
+    # Property tests (tests/test_property_*.py). 6.142 is the floor because it is the oldest line
+    # that still installs on Python 3.10, which requires-python keeps; 3.11 and up resolve newer.
+    "hypothesis>=6.142,<7",
 ]
 
 [tool.uv]

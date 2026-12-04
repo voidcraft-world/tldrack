@@ -4130,6 +4130,10 @@ def build_status_handler(
             query = parse_qs(urlparse(self.path).query)
             event = (query.get("event") or [""])[0]
             pane = self.headers.get(PANE_HEADER)
+            # Read the body before ANY answer: a 400 sent over an unread body closes onto data the kernel still
+            # holds, which resets the connection, so a client mid-send sees a reset instead of the 400.
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if 0 < length <= MAX_HOOK_BODY_BYTES else b""
             # The curl relay names a session and sends this answer to /dev/null: missions.py
             # needs to know, or it marks a briefing nobody received as heard.
             answerable = "session" not in query
@@ -4137,9 +4141,6 @@ def build_status_handler(
                 # The `http` relay (hook_http_entry): it names a pane, not a session.
                 session = pane_sessions.session_of(pane.strip())
                 if session is None:  # outside tmux, or a pane this server does not hold
-                    length = int(self.headers.get("Content-Length") or 0)
-                    if 0 < length <= MAX_HOOK_BODY_BYTES:
-                        self.rfile.read(length)  # drain, so a kept-alive connection stays in sync
                     self._send_json(200, {"ok": True, "ignored": "no tmux session"})
                     return
             else:
@@ -4161,14 +4162,13 @@ def build_status_handler(
                 self._send_json(400, {"error": f"event must be one of: {', '.join(known)}"})
                 return
             payload: dict = {}
-            length = int(self.headers.get("Content-Length") or 0)
-            if 0 < length <= MAX_HOOK_BODY_BYTES:
+            if body:
                 try:
-                    parsed = json.loads(self.rfile.read(length))
+                    parsed = json.loads(body)
                     if isinstance(parsed, dict):
                         payload = parsed
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    pass  # state-only fallback
+                except (ValueError, RecursionError):
+                    pass  # state-only fallback: not JSON or UTF-8, a number past the int-parse limit, deep nesting
             if antigravity:
                 # camelCase → the fields below; the event names stay agy's own.
                 payload = antigravity_hooks.normalize_payload(payload)
