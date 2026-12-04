@@ -1,8 +1,18 @@
-# Browser journeys: ui/tests/e2e/*.e2e.ts on a sealed dev rack.
+# Browser journeys: ui/tests/e2e/*.e2e.ts on a sealed dev rack, then the browser half of
+# ui/tests/unit/markdown-sanitize.test.ts, which skips itself where there is no browser.
 # One kind of test, called by ci.yml's `journeys` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# Not built yet: step 3.2 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# Report mode: the step that judges carries `continue-on-error: true`, so the job stays green and the run
+# summary counts the journeys that failed. Joining the gate is deleting that one line (step 5.7). A journey
+# that did not run is not a finding: no report, a hang, or fewer journeys reported than the tree holds is
+# red in every mode (the step `Every journey ran`).
+# In report mode a failed journey uploads nothing: the judge's continue-on-error leaves `failure()` false, and
+# the upload (docs/TESTING.md § The layout rule 7) runs only under it. Step 5.7's one-line deletion turns it on.
+# The tools: tmux and ttyd by the Linux line install.yml runs (`scripts/first_run.py --install-line linux`,
+# never a copy of it), which brings uv too; node from setup-node, at the gate's version.
+# Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
+# `attach:${session}`)` to `assert.notEqual`): the job stays green, and the run summary reads
+# `1 of 5 journeys failed`, naming `+ NEW makes a session`. Each journey's own break is in its header.
 name: journeys
 
 on:
@@ -16,7 +26,186 @@ jobs:
   journeys:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # The log's reporter, then the judge's: a run appends its junit file's path.
+      REPORTERS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination
     steps:
-      - name: Not built yet
+      - name: Where the runs write and the judge reads
+        # Outside the checkout: nothing there is a source file. Set here, not in the job's `env`: the
+        # `runner` context does not exist at job level, and GitHub refuses the whole workflow file.
+        run: echo "RESULTS=$RUNNER_TEMP/journeys" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26
+      - name: tmux, ttyd and uv, by the README's Linux line
         run: |
-          echo "not built yet: step 3.2"
+          line="$(python3 scripts/first_run.py --install-line linux)"
+          echo "README (linux): $line"
+          eval "$line"
+          # The uv installer puts uv in ~/.local/bin, which is where `uv tool install` puts tldrack too.
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: The bridge, from this checkout
+        run: uv tool install --editable ./bridge
+      - name: The page's dependencies
+        working-directory: ui
+        # ui reads its sibling `file:../schemas`: owned by CLAUDE.md § Durable rack facts.
+        run: |
+          (cd ../schemas && npm ci)
+          npm ci
+      - name: The Playwright version the lockfile holds
+        id: playwright
+        working-directory: ui
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")" >> "$GITHUB_OUTPUT"
+      - name: Playwright's browser, cached on that version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Chromium and the system libraries it needs
+        working-directory: ui
+        # On a cache hit the download is skipped; `--with-deps` still installs the libraries, which no
+        # cache holds.
+        run: npx playwright install --with-deps chromium
+      - name: The journeys
+        working-directory: ui
+        # Never fails here: the judge below reads what this run wrote. `timeout` turns a hang into a
+        # failure the judge can count, inside the job's own ceiling. The reporters ride in NODE_OPTIONS:
+        # npm puts arguments after the script's file glob, where `node --test` reads them as more files.
+        run: |
+          mkdir -p "$RESULTS"
+          set +e
+          NODE_OPTIONS="$REPORTERS=$RESULTS/journeys.xml" timeout 300 npm run test:e2e
+          echo "$?" > "$RESULTS/journeys.exit"
+      - name: markdown-sanitize.test.ts, its browser half
+        working-directory: ui
+        # It skips its browser tests where it cannot launch one, so a run that skips proves nothing:
+        # here a skip is a failure, counted by the judge.
+        run: |
+          set +e
+          NODE_OPTIONS="$REPORTERS=$RESULTS/sanitize.xml" timeout 120 node --import ./tests/register.mjs --test tests/unit/markdown-sanitize.test.ts
+          echo "$?" > "$RESULTS/sanitize.exit"
+      - name: The judge's script
+        # Written once, run twice: as the verdict (report mode, below) and as the check that every
+        # journey ran (a gate, after it). A journey that fails is a finding; a journey that did not run
+        # is a broken kind, and that is red in every mode.
+        run: |
+          cat > "$RESULTS/judge.py" <<'PY'
+          """`judge.py verdict`: the journeys that failed, into the run summary; exit 1 on any.
+          `judge.py ran`: every journey file in the tree reported, the runs exited as they reported, and
+          the sanitize test reported its cases; exit 1 otherwise. What ran and failed is the verdict's,
+          a sanitize skip included; what did not run is never forgiven."""
+          import os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          results = Path(os.environ["RESULTS"])
+          in_tree = sorted(p.name for p in Path("ui/tests/e2e").glob("*.e2e.ts"))
+
+          def read(name):
+              """The run's test cases, the suite name per file, and its exit code (None: no exit file)."""
+              exit_file = results / f"{name}.exit"
+              code = int(exit_file.read_text().strip() or "1") if exit_file.exists() else None
+              try:
+                  root = ET.parse(results / f"{name}.xml").getroot()
+              except (OSError, ET.ParseError):
+                  return [], {}, code
+              names = {}
+              for suite in root.iter("testsuite"):
+                  for case in suite.iter("testcase"):
+                      names.setdefault(Path(case.get("file", "")).name, suite.get("name", ""))
+              return list(root.iter("testcase")), names, code
+
+          def failure_line(case):
+              failure = case.find("failure")
+              return " ".join((failure.get("message") or failure.text or "").split())[:300]
+
+          # A journey is one file: it fails when any of its steps does.
+          cases, names, code = read("journeys")
+          journeys = {}
+          for case in cases:
+              journeys.setdefault(Path(case.get("file") or case.get("name", "?")).name, []).append(case)
+          failed = sorted(f for f, steps in journeys.items() if any(s.find("failure") is not None for s in steps))
+          sanitize, _, sanitize_code = read("sanitize")
+          skipped = [c.get("name") for c in sanitize if c.find("skipped") is not None]
+          broken = [c for c in sanitize if c.find("failure") is not None]
+
+          lines, bad = [], False
+          if sys.argv[1] == "verdict":
+              lines.append(f"## Browser journeys: {len(failed)} of {len(journeys)} journeys failed")
+              lines += ["", "| journey | file | result |", "|---|---|---|"]
+              for file in sorted(journeys):
+                  lines.append(f"| {names.get(file) or '?'} | `{file}` | {'✖ failed' if file in failed else '✔ passed'} |")
+              for file in failed:
+                  for step in journeys[file]:
+                      if step.find("failure") is not None:
+                          lines.append(f"- `{file}` at **{step.get('name')}**: {failure_line(step)}")
+              lines += ["", f"## markdown-sanitize.test.ts: {len(sanitize)} tests, {len(broken)} failed, {len(skipped)} skipped"]
+              lines += [f"- failed: {c.get('name')}: {failure_line(c)}" for c in broken]
+              # It skips its browser half where it cannot launch one: here that half never ran in CI.
+              lines += [f"- skipped, so its browser half did not run: {name}" for name in skipped]
+              bad = bool(failed or broken or skipped)
+          else:
+              missing = sorted(set(in_tree) - set(journeys))
+              if missing:
+                  lines.append(f"- {len(missing)} of {len(in_tree)} journeys did not run: {', '.join(missing)} (exit {code})")
+              if code != 0 and not failed:
+                  lines.append(f"- the journeys exited {code} with no failing step reported: a timeout, or a file that did not load")
+              if not sanitize:
+                  lines.append(f"- markdown-sanitize.test.ts wrote no report (exit {sanitize_code})")
+              if sanitize and sanitize_code != 0 and not broken:
+                  lines.append(f"- markdown-sanitize.test.ts exited {sanitize_code} with no failing test reported")
+              if lines:
+                  bad = True
+                  lines.insert(0, "## Browser journeys did not all run")
+
+          text = "\n".join(lines) + "\n" if lines else ""
+          print(text or f"every journey ran: {len(journeys)} of {len(in_tree)}; the sanitize browser half ran")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(text)
+          sys.exit(1 if bad else 0)
+          PY
+      - name: The judge
+        id: judge
+        # Report mode: this one line keeps the job green while a journey fails. Joining the gate is
+        # deleting it (step 5.7).
+        continue-on-error: true
+        run: python3 "$RESULTS/judge.py" verdict
+      - name: Every journey ran
+        id: ran
+        if: always()
+        run: python3 "$RESULTS/judge.py" ran
+      - name: The evidence
+        if: always() && (steps.judge.outcome == 'failure' || steps.ran.outcome == 'failure')
+        # Into the job log, and each bridge log's tail into the run summary. A failed journey keeps its
+        # screenshots and trace under ui/output/e2e/ and its rack's root under /tmp (the harness owns
+        # both). This runs on the judge's outcome, so it also covers report mode, where the upload below
+        # does not fire; a rack root under /tmp is outside what rule 7 lets a job upload.
+        run: |
+          shopt -s nullglob
+          echo "::group::ui/output/e2e"
+          ls -la ui/output/e2e || true
+          echo "::endgroup::"
+          for log in /tmp/tldrack-e2e-*/state/bridge-*.log; do
+            echo "::group::$log"
+            cat "$log"
+            echo "::endgroup::"
+            {
+              echo "### \`$log\`"
+              echo '```'
+              tail -n 60 "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: The screenshots and traces
+        # A failed journey's own evidence (the harness writes it under ui/output/e2e/), in the one shape the
+        # layout allows. Fires today when a journey did not run, and for a failed one once 5.7 lands.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: journeys-evidence
+          path: ui/output/e2e/
+          retention-days: 7
+          if-no-files-found: ignore

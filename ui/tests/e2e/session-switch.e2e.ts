@@ -1,0 +1,122 @@
+/**
+ * Journey: a session switch. Two shells, each with its own marker printed. Select the second row:
+ * the terminal frame's address names it and its terminal shows the second marker, not the first.
+ * Select the first: the same, the other way round. Through both switches `watch` saw no dialog:
+ * the browser never asked "Leave site?".
+ *
+ * WHY THE MARKERS ARE TYPED. Chrome raises "Leave site?" only for a page the user has pressed or
+ * typed into. Printed any other way, the markers would leave ttyd's page untouched, and the
+ * no-dialog check would pass with the leave alert on. Typed, every switch navigates away from a
+ * page that has had the keyboard, which is the operator's case.
+ *
+ * The planted break: `-t disableLeaveAlert=true` taken off ttyd (`bridge/tldrack/main.py`) and off
+ * the frame's address (`LEAVE_ALERT_OFF` in `src/engine/terminal/multi-terminal-layout.ts`, which
+ * ttyd merges last) fails this at "no dialog".
+ */
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { after, before, describe, test } from 'node:test';
+import type { Frame, Page } from 'playwright';
+import {
+    UI_TIMEOUT_MS,
+    arg_session,
+    occurrences,
+    eventually,
+    open_rack,
+    row_names,
+    select_row,
+    spawn_shell,
+    start_rack,
+    stop_rack,
+    terminal_arg,
+    terminal_holds,
+    terminal_ready,
+    type_in_terminal,
+    watch,
+} from './harness.ts';
+
+const FIRST = 'journey-first';
+const SECOND = 'journey-second';
+/** Fresh per run and per session, so neither terminal can show the other's, or an old run's. */
+const MARKERS: Record<string, string> = {
+    [FIRST]: `marker-first-${randomBytes(4).toString('hex')}`,
+    [SECOND]: `marker-second-${randomBytes(4).toString('hex')}`,
+};
+
+describe('a session switch', () => {
+    let page: Page;
+
+    /** Select `session`'s row and wait for its terminal to be ready. A "Leave site?" fails this at
+     *  once and by name: dismissed (`watch` dismisses every dialog), it cancels the navigation, so
+     *  the frame would otherwise only read as stuck on the other session. */
+    async function select_and_wait(session: string): Promise<Frame> {
+        const before = watch(page).dialogs.length;
+        let stop = false;
+        const dialog = (async (): Promise<never> => {
+            while (!stop) {
+                const raised = watch(page).dialogs.slice(before);
+                if (raised.length) throw new Error(`no dialog: the browser asked on the switch to ${session}: ${raised.join('; ')}`);
+                await new Promise((done) => setTimeout(done, 100));
+            }
+            return new Promise<never>(() => undefined);
+        })();
+        try {
+            await select_row(page, session);
+            return await Promise.race([terminal_ready(page, session), dialog]);
+        } finally {
+            stop = true;
+        }
+    }
+
+    /** A switch: the frame's address names `session`, and its terminal shows its marker and never
+     *  the other session's. */
+    async function switch_to(session: string): Promise<void> {
+        const other = session === FIRST ? SECOND : FIRST;
+        const frame = await select_and_wait(session);
+        assert.equal(arg_session(await terminal_arg(page)), session, "the frame's address names another session");
+        // The line typed and the line printed, read through `unwrapped`: a wrap must not hide a marker
+        // that is there, nor half of one that should not be (`harness.ts` owns why).
+        const rows = await terminal_holds(frame, MARKERS[session]!, 2);
+        assert.equal(occurrences(rows, MARKERS[other]!), 0, `${session}'s terminal shows ${other}'s marker: ${JSON.stringify(rows)}`);
+    }
+
+    before(async () => {
+        await start_rack();
+        await spawn_shell(FIRST);
+        await spawn_shell(SECOND);
+        page = await open_rack();
+        await page.locator('#app .rack-window').waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        await eventually('both rows in the rack', async () => {
+            const names = await row_names(page);
+            return names.includes(FIRST) && names.includes(SECOND);
+        });
+    });
+    after(async () => {
+        await stop_rack();
+    });
+
+    test('each shell prints its own marker, typed', async () => {
+        // The second first, so the frame is on the first when the switches begin.
+        for (const session of [SECOND, FIRST]) {
+            const frame = await select_and_wait(session);
+            await type_in_terminal(page, frame, `echo ${MARKERS[session]}`);
+            await terminal_holds(frame, MARKERS[session]!, 2);
+        }
+    });
+
+    test('select the second row: its address, its marker', async () => {
+        await switch_to(SECOND);
+    });
+
+    test('select the first row: its address, its marker', async () => {
+        await switch_to(FIRST);
+    });
+
+    test('no dialog: the browser never asked "Leave site?"', async () => {
+        assert.deepEqual(watch(page).dialogs, []);
+    });
+
+    test('watch saw no console error and no failed request', async () => {
+        assert.deepEqual(watch(page).problems(), []);
+    });
+});
