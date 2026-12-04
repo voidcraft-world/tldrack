@@ -91,8 +91,9 @@ export interface SessionStatus {
     /** The linked worktree the session works in, by its cwd or by what its tools did (owned by
      *  `bridge/tldrack/work_trees.py`). Absent on main and on older bridges; validated by `parse_work_tree`. */
     work_tree?: WorkTree;
-    /** False when the tmux session no longer exists (the bridge keeps killed
-     *  sessions' last reported state forever as "store-only" rows). Absent on
+    /** False when the tmux session no longer exists (the bridge keeps the last reported
+     *  state of its most recent ended sessions as "store-only" rows: owned by
+     *  `bridge/tldrack/main.py` `ENDED_ROWS_MAX` — see the note there). Absent on
      *  pre-2026-07-12 bridges and on the legacy /status fallback path. */
     live?: boolean;
     /** Absent on pre-activity bridges (< 2026-07-12) and the /status fallback;
