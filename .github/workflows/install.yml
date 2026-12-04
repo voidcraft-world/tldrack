@@ -57,21 +57,7 @@ jobs:
         run: |
           line="$(python3 scripts/first_run.py --install-line "$SYSTEM")"
           echo "README ($SYSTEM): $line"
-          if [ "$SYSTEM" = linux ]; then
-            # PLANTED BREAK (S47 proof): attempt 1 stops at 1 s, attempt 2 is the last.
-            sed -i 's/^ATTEMPTS = 3$/ATTEMPTS = 2/; s/^ATTEMPT_SECONDS = 60$/ATTEMPT_SECONDS = 1/' scripts/ci_apt.py
-            grep -n '^ATTEMPTS = \|^ATTEMPT_SECONDS = ' scripts/ci_apt.py
-            echo '--- the image: sources naming a mirror list, the list, apt.conf.d'
-            grep -rn 'mirror+file' /etc/apt/sources.list /etc/apt/sources.list.d || true
-            cat -A /etc/apt/apt-mirrors.txt
-            ls /etc/apt/apt.conf.d
-          fi
           python3 scripts/ci_apt.py run "$line"
-          if [ "$SYSTEM" = linux ]; then
-            echo '--- after: the list, the effective acquire settings'
-            cat -A /etc/apt/apt-mirrors.txt
-            apt-config dump Acquire::Retries Acquire::http::Timeout Acquire::https::Timeout
-          fi
           # The uv installer puts uv in ~/.local/bin; brew's tools are already in TOOLS_BIN.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$TOOLS_BIN" >> "$GITHUB_PATH"
