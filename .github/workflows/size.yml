@@ -1,8 +1,13 @@
-# Bundle size: the gzip bytes each page loads first.
+# Bundle size: the gzip bytes each page of the rack loads first, and the whole of `ui/dist/`.
 # One kind of test, called by ci.yml's `size` stanza: the layout, and this file's mode, are owned by
-# docs/TESTING.md — see the note there.
-# Not built yet: step 1.3 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+# docs/TESTING.md — see the note there. What is measured and how: owned by scripts/bundle_size.py — see the
+# note there.
+# Report mode: the step that judges carries `continue-on-error: true`, so the job stays green and the run
+# summary marks every page that rose past the tolerance. Joining the gate is deleting that one line (step 5.7).
+# The build runs here, on the runner, from this commit: never a `dist/` built anywhere else.
+# Planted break: import `three` into the rack's entry (atop ui/src/agent-rack/main.ts, `import * as three from
+# 'three'; console.debug(three);`, used so the bundler cannot drop it): `index` is marked risen past the
+# tolerance in the run summary.
 name: size
 
 on:
@@ -17,6 +22,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Not built yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26
+      - name: Build the pages
+        working-directory: ui
+        # ui reads its sibling `file:../schemas`: owned by CLAUDE.md § Durable rack facts.
         run: |
-          echo "not built yet: step 1.3"
+          (cd ../schemas && npm ci)
+          npm ci
+          npm run build
+      - name: Bytes against the baseline
+        continue-on-error: true
+        shell: bash
+        run: python3 scripts/bundle_size.py --check | tee -a "$GITHUB_STEP_SUMMARY"
