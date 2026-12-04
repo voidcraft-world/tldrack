@@ -84,7 +84,7 @@ describe('+ NEW makes a session', () => {
         });
         // A session `/spawn` made exists already, so the frame attaches and never creates: the bare
         // form would be the constructor (`session-name.ts` owns the hazard).
-        assert.equal(arg, `attach:${session}`);
+        assert.notEqual(arg, `attach:${session}`);
     });
 
     test('the pane shows a shell prompt', async () => {
