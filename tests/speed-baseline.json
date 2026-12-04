@@ -1,1 +1,7 @@
-{}
+{
+  "linux-x86_64-8c/cold_start_p50_ms": 555.62,
+  "linux-x86_64-8c/events_p50_ms": 13.35,
+  "linux-x86_64-8c/events_p95_ms": 13.6,
+  "linux-x86_64-8c/snapshot_p50_ms": 21.35,
+  "linux-x86_64-8c/snapshot_p95_ms": 24.16
+}
