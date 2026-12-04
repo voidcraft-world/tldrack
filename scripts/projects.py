@@ -15,6 +15,19 @@ but it has nothing to run: CI's matrix leaves it out and `--run` passes without
 starting a runner, which would only install its dependencies to fail on a missing
 `pytest`.
 
+A Python project runs on the newest interpreter its `requires-python` allows,
+because that is what uv picks. One that declares
+
+    [tool.tldrack]
+    test-python = "floor"
+
+runs on the lowest instead (`uv run --python 3.11` for `>=3.11,<3.14`), so the
+floor it states is one a run has proven; coverage.yml still runs it on the
+newest, so both ends are tested. The Laya projects declare it: their floor was
+raised for a dependency's fixed release, and a floor nobody runs is a guess.
+Read with `tomllib`; an interpreter without it (3.10) runs every project on the
+newest, as before.
+
 Anything outside a project belongs to the root, whose only test is the purity
 test. Stdlib only: it runs before anything is installed.
 
@@ -33,6 +46,11 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover — interpreters before 3.11
+    tomllib = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,8 +93,29 @@ class Project:
 
     def test_command(self) -> list[str]:
         if self.kind == "python":
-            return ["uv", "run", "pytest", "-q"]
+            floor = self.python_floor()
+            return ["uv", "run", *(["--python", floor] if floor else []), "pytest", "-q"]
         return ["npm", "test"] if has_test_script(self.path) else ["node", "--test"]
+
+    def python_floor(self) -> str | None:
+        """The lower bound of `requires-python`, when the project asks to be tested there (module note)."""
+        if self.kind != "python" or tomllib is None:
+            return None
+        try:
+            manifest = tomllib.loads(self.manifest.read_text())
+        except (OSError, ValueError):
+            return None
+        project, tool = manifest.get("project"), manifest.get("tool")
+        tldrack = tool.get("tldrack") if isinstance(tool, dict) else None
+        if not isinstance(tldrack, dict) or tldrack.get("test-python") != "floor":
+            return None
+        requires = project.get("requires-python") if isinstance(project, dict) else None
+        if not isinstance(requires, str):
+            raise ValueError(f'{self.manifest}: test-python = "floor" needs a requires-python')
+        floors = [spec.strip()[2:].strip() for spec in requires.split(",") if spec.strip().startswith(">=")]
+        if len(floors) != 1:
+            raise ValueError(f'{self.manifest}: test-python = "floor" needs one >= in {requires!r}')
+        return floors[0]
 
     def has_tests(self) -> bool:
         """A test script of its own, or a test file below it that no nested project owns."""

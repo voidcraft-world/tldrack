@@ -2,13 +2,19 @@
 name = "laya-runtime"
 version = "0.1.0"
 description = "The venv the laya plugin spawns laya-serve from: torch lives here, never in the bridge's venv"
-# laya needs >=3.10; torch's macOS arm64 wheels set the ceiling.
-requires-python = ">=3.10,<3.14"
+# The floor is 3.11, not laya's own 3.10: filelock (pulled in by torch and huggingface-hub) fixes its
+# advisories only from 4.2.1, which needs 3.11, and a 3.10 fork would keep 4.1.0 in this lock. torch's
+# macOS arm64 wheels set the ceiling. lab/pyproject.toml keeps the same range.
+requires-python = ">=3.11,<3.14"
 # Pinned exactly: a Laya release can change the wire's extra fields or the
 # checkpoint revision, and both reach every stored verdict's meaning.
 dependencies = [
     "laya[serve]==0.4.19",
 ]
+
+# CI tests at the floor of requires-python, not the newest: owned by scripts/projects.py — see the note there.
+[tool.tldrack]
+test-python = "floor"
 
 [tool.uv]
 package = false
