@@ -1,7 +1,18 @@
 """The bridge's typist (pane_typist.py): it types only into a free agent's empty input, and a queued
 line is pinned to the agent it was meant for."""
 
+import json
+import textwrap
+import threading
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+
 import pytest
+from dev_page import DEV_SETTINGS
+
+from tldrack import main as main_module
+from tldrack.decision_secret import DecisionSecret
+from tldrack.icons import SessionIconStore
 
 from tldrack.ledger.claude_fold import origin_of
 from tldrack.pane_typist import (
@@ -10,17 +21,23 @@ from tldrack.pane_typist import (
     STALE,
     STALE_SECONDS,
     SUBMIT_TRIES,
+    TYPED_UNSEEN,
     UNSUBMITTED,
     PaneTypist,
     claude_draft,
+    claude_ready,
     decide_typing,
     one_line,
     plain,
     still_drafted,
+    submit,
     submitted,
     type_line,
     undimmed,
 )
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
 
 BOX = "────────────────\n❯  \n────────────────\n"
@@ -226,13 +243,16 @@ APPROVAL_CODEX = "Allow command?\n› 1. Yes, proceed\n  2. No, and tell Codex w
 
 
 class FakeTmux:
-    """`run` records argv; `capture` replays the panes the agent would draw after each Enter."""
+    """`run` records argv; `capture` replays `frames`, one per look (the last one repeats), until the
+    first Enter, and from then on `after_enter[n - 1]` after the nth Enter (the last one repeats)."""
 
-    def __init__(self, *after_enter: str | None, refuse: bool = False) -> None:
+    def __init__(self, *frames: str | None, after_enter: tuple[str | None, ...] = (), refuse: bool = False) -> None:
+        self.frames = list(frames)
         self.after_enter = list(after_enter)
         self.calls: list[list[str]] = []
         self.refuse = refuse
         self.enters = 0
+        self.looks = 0
 
     def run(self, argv: list[str]) -> bool:
         self.calls.append(argv)
@@ -241,44 +261,259 @@ class FakeTmux:
         return not self.refuse
 
     def capture(self, session: str) -> str | None:
-        index = min(self.enters, len(self.after_enter)) - 1
-        return self.after_enter[index] if index >= 0 else None
+        self.looks += 1
+        if self.enters and self.after_enter:
+            return self.after_enter[min(self.enters, len(self.after_enter)) - 1]
+        return self.frames[min(self.looks, len(self.frames)) - 1]
 
 
-def _type(cli: str, tmux: FakeTmux) -> str | None:
-    return type_line("wt-c", cli, LINE, run=tmux.run, capture=tmux.capture, sleep=lambda s: None)
+def _type(cli: str, tmux: FakeTmux, line: str = LINE) -> str | None:
+    return type_line("wt-c", cli, line, run=tmux.run, capture=tmux.capture, sleep=lambda s: None)
 
 
-def test_submit_is_confirmed_by_the_input_coming_back_empty():
-    tmux = FakeTmux(IDLE_CODEX)
+def test_submit_is_confirmed_by_the_input_coming_back_empty_after_our_enter():
+    tmux = FakeTmux(DRAFTED_CODEX, after_enter=(IDLE_CODEX,))
     assert _type("codex", tmux) is None and tmux.enters == 1
     assert tmux.calls[1][:3] == ["tmux", "paste-buffer", "-p"], "Codex gets a bracketed paste"
-    tmux = FakeTmux(BOX)
+    tmux = FakeTmux(drafted_box(LINE), after_enter=(BOX,))
     assert _type("claude", tmux) is None and tmux.enters == 1
     assert tmux.calls[0][-2:] == ["--", LINE], "Claude gets the text as literal keys"
 
 
 def test_a_line_still_in_the_input_gets_another_enter_bounded():
-    tmux = FakeTmux(DRAFTED_CODEX, WORKING_CODEX)
+    tmux = FakeTmux(DRAFTED_CODEX, after_enter=(DRAFTED_CODEX, WORKING_CODEX))
     assert _type("codex", tmux) is None and tmux.enters == 2, "a running turn proves it left"
     tmux = FakeTmux(DRAFTED_CODEX)
     assert _type("codex", tmux) == UNSUBMITTED, "an honest answer: in the input, not sent"
     assert tmux.enters == SUBMIT_TRIES
-    tmux = FakeTmux(drafted_box(LINE), BOX)
+    tmux = FakeTmux(drafted_box(LINE), after_enter=(drafted_box(LINE), BOX))
     assert _type("claude", tmux) is None and tmux.enters == 2
+
+
+def test_an_enter_waits_while_a_slow_tui_still_shows_our_line():
+    looks = iter([drafted_box(LINE), drafted_box(LINE), BOX])  # one look behind the Enter, then sent
+    tmux = FakeTmux()
+    tmux.capture = lambda session: next(looks, BOX)
+    assert _type("claude", tmux) is None and tmux.enters == 1, "one look later is not yet a lost Enter"
 
 
 def test_no_enter_is_pressed_into_a_screen_that_does_not_show_our_line():
     tmux = FakeTmux(APPROVAL_CODEX)
     assert _type("codex", tmux) == UNSUBMITTED, "the keys went in: it must never be typed again"
-    assert tmux.enters == 1, "an Enter here would approve the command"
+    assert tmux.enters == 0, "an Enter here would approve the command"
     tmux = FakeTmux(None)
-    assert _type("codex", tmux) == UNSUBMITTED and tmux.enters == 1, "an unreadable pane is not proof of anything"
+    assert _type("codex", tmux) == UNSUBMITTED and tmux.enters == 0, "an unreadable pane is not proof of anything"
+    tmux = FakeTmux(drafted_box("someone else's draft, long enough to count as one"))
+    assert _type("claude", tmux) == UNSUBMITTED and tmux.enters == 0
 
 
 def test_a_refused_paste_presses_no_enter_and_may_be_typed_again():
     tmux = FakeTmux(IDLE_CODEX, refuse=True)
     assert _type("codex", tmux) == KEYS_REFUSED and tmux.enters == 0
+
+
+# ── the brief that sat unsent (§ SUBMITTED) ───────────────────────────────────
+# Claude Code's input box once a long draft has scrolled it: the top rule says how many rows are
+# above, the caret line is off screen, and only the draft's end shows. Built here from a made-up
+# brief, wrapped at 40 columns, styled the way `capture-pane -e` writes the box (grey rules, the
+# count dim).
+
+GREY = "\x1b[38;5;244m"
+S3_LINE = one_line(
+    '<lead-message from="lead-a" run="R1" step="S3"/> You are a worker on LEAD run R1, step S3: '
+    "split the ledger reader in two. Your brief: run `tldrack lead brief`. Work only in this worktree. "
+    "When done, commit, run the affected tests, then `tldrack lead ready --title` with a body file."
+)
+OTHER_LINE = one_line(
+    "A draft the operator is still writing, long enough to scroll the box: rename the store, keep "
+    "the old key for one release, and say so in the changelog before anyone merges the branch."
+)
+
+
+def scrolled_box(line: str, *, empty_row: bool = False, trailing_row: bool = False) -> str:
+    rows = textwrap.wrap(line, 38)
+    shown = rows[-4:]
+    top = f"{GREY}{'─' * 12} \x1b[2m↑ {len(rows) - len(shown)} more\x1b[22m {'─' * 18}\x1b[39m"
+    body = [f"\x1b[39m  {row}" for row in shown] + (["\x1b[39m  "] if empty_row else [])
+    status = "\x1b[39m  \x1b[38;5;246m⏵⏵ auto mode on · 61% left\x1b[39m"
+    lines = ["\x1b[39m⏺ Ready when you are.", "", top, *body, f"{GREY}{'─' * 40}\x1b[39m", status]
+    return "\n".join(lines) + ("\n\n" if trailing_row else "\n")
+
+
+S3_SHAPES = [{}, {"empty_row": True}, {"trailing_row": True}]
+
+
+@pytest.mark.parametrize("shape", S3_SHAPES)
+def test_a_scrolled_box_is_a_box_and_our_line_in_it_is_ours(shape):
+    pane = scrolled_box(S3_LINE, **shape)
+    assert claude_ready(plain(pane)), "a scrolled box is still a box"
+    assert still_drafted("claude", S3_LINE, pane), "our line, read by its end"
+    assert claude_draft(pane) and decide_typing("claude", "free", pane) == "a draft is in the input box"
+    assert decide_typing("claude", "free", pane, tell=True) == "a draft is in the input box"
+    assert not submitted("claude", pane)
+
+
+@pytest.mark.parametrize("shape", S3_SHAPES)
+def test_a_scrolled_draft_that_is_not_ours_holds_and_is_never_entered(shape):
+    pane = scrolled_box(OTHER_LINE, **shape)
+    assert decide_typing("claude", "free", pane, tell=True) == "a draft is in the input box"
+    assert not still_drafted("claude", S3_LINE, pane)
+    middle = one_line(S3_LINE[:-60])  # our line's start, scrolled to an end that is not the line's
+    assert not still_drafted("claude", S3_LINE, scrolled_box(middle, **shape)), "scrolled: matched by its end"
+
+
+def test_submit_presses_once_after_the_sighting_and_is_true_only_after_it():
+    frames = [BOX, BOX, scrolled_box(S3_LINE), BOX]
+    looked: list[int] = []
+    pressed_at: list[int] = []
+
+    def capture(session):
+        looked.append(len(looked) + 1)
+        return frames[min(len(looked), len(frames)) - 1]
+
+    sent = submit(
+        "wt-c",
+        "claude",
+        S3_LINE,
+        capture=capture,
+        enter=lambda name: pressed_at.append(len(looked)) is None,
+        sleep=lambda s: None,
+    )
+    assert pressed_at == [3], "exactly one Enter, on the look that showed our line"
+    assert sent and looked == [1, 2, 3, 4], "True on the empty box after that Enter, and no sooner"
+
+
+def test_an_empty_box_never_seen_holding_our_line_is_not_delivered():
+    tmux = FakeTmux(BOX)
+    assert _type("claude", tmux, S3_LINE) == UNSUBMITTED and tmux.enters == 0, "the box was not painted yet"
+
+
+class Pane:
+    """One Claude pane: typed keys land in its box, an Enter sends what is there, and `paint` decides
+    whether the box shows the keys yet (a TUI still starting up does not)."""
+
+    def __init__(self, screen: str = BOX) -> None:
+        self.screen = screen
+        self.typed: list[str] = []
+        self.enters = 0
+        self.on_enter = None
+
+    def run(self, argv: list[str]) -> bool:
+        if "-l" in argv:
+            self.typed.append(argv[-1])
+        elif argv[-1] == "Enter":
+            self.enters += 1
+            if self.screen != BOX:
+                self.screen = BOX
+                if self.on_enter is not None:
+                    self.on_enter()
+        return True
+
+    def capture(self, session: str) -> str:
+        return self.screen
+
+
+def _rows(state: str = "free") -> dict:
+    return {"wt-c": {"live": True, "state": state, "lineage": {"id": "id-c"}, "profile": "claude"}}
+
+
+def _typist(tmp_path, pane: Pane, log: list[str] | None = None) -> PaneTypist:
+    return PaneTypist(
+        RackDb(tmp_path / "rack.sqlite"),
+        capture=pane.capture,
+        run=pane.run,
+        sleep=lambda s: None,
+        log=(log.append if log is not None else None),
+    )
+
+
+def test_a_brief_typed_before_paint_is_entered_on_the_next_flush_once_seen(tmp_path):
+    pane = Pane()
+    log: list[str] = []
+    typist = _typist(tmp_path, pane, log)
+    item = typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    assert typist.flush(_rows(), lambda row: "claude") == [], "never seen: left typed, not called delivered"
+    assert pane.enters == 0 and typist.pending()[0]["hold"] == UNSUBMITTED
+    assert typist.flush(_rows(), lambda row: "claude") == [] and typist.pending()[0]["hold"] == TYPED_UNSEEN
+    pane.screen = scrolled_box(S3_LINE)  # the TUI caught up: the brief fills and scrolls the box
+    assert [line["id"] for line in typist.flush(_rows(), lambda row: "claude")] == [item]
+    assert pane.enters == 1 and pane.typed == [S3_LINE], "one Enter, on the sighting; never typed twice"
+    assert log == [
+        f"typist: wt-c T-{item} typed",
+        f"typist: wt-c T-{item} held: {UNSUBMITTED}",
+        f"typist: wt-c T-{item} held: {TYPED_UNSEEN}",
+        f"typist: wt-c T-{item} Enter 1",
+        f"typist: wt-c T-{item} confirmed by screen",
+    ]
+    assert not any("worker" in line or "lead-message" in line for line in log), "never the text"
+
+
+def test_a_line_settles_on_its_hook_and_not_on_an_empty_box_alone(tmp_path):
+    pane = Pane()
+    log: list[str] = []
+    typist = _typist(tmp_path, pane, log)
+    item = typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    for _ in range(3):
+        assert typist.flush(_rows(), lambda row: "claude") == [], "an empty box alone proves nothing"
+    assert typist.note_prompt("wt-c", "please fix the nav") is None, "the operator's own prompt"
+    assert typist.note_prompt("wt-c", '<lead-message from="lead-a" run="R1" step="S9"/> other') is None
+    assert typist.note_prompt("wt-other", S3_LINE) is None
+    assert typist.note_prompt("wt-c", S3_LINE) == item
+    assert typist.pending() == [] and pane.enters == 0 and pane.typed == [S3_LINE]
+    assert log[-1] == f"typist: wt-c T-{item} confirmed by hook"
+    assert typist.note_prompt("wt-c", S3_LINE) is None, "settled once"
+
+
+def test_the_hook_settles_a_line_someone_else_typed_only_on_its_text(tmp_path):
+    pane = Pane(drafted_box("a draft of the operator's"))
+    typist = _typist(tmp_path, pane)
+    first = typist.queue("wt-c", "id-c", "tell", '<lead-message from="lead-a" run="R1" step="S3"/> use 410')
+    assert typist.note_prompt("wt-c", '<lead-message from="lead-a" run="R1" step="S3"/> use 409') is None
+    assert typist.note_prompt("wt-c", '<lead-message from="lead-a" run="R1" step="S3"/> use 410') == first
+    assert typist.pending() == [] and pane.typed == []
+
+
+def test_a_late_hook_for_the_line_before_never_settles_the_next(tmp_path):
+    pane = Pane()
+    typist = _typist(tmp_path, pane)
+    marker = '<lead-message from="lead-a" run="R1" step="S3"/>'
+    typist.queue("wt-c", "id-c", "tell", f"{marker} use 410")
+    second = typist.queue("wt-c", "id-c", "tell", f"{marker} and say so in the changelog")
+    typist.note_prompt("wt-c", f"{marker} use 410")
+    typist.flush(_rows(), lambda row: "claude")  # the second is typed, not seen yet
+    assert typist.note_prompt("wt-c", f"{marker} use 410") is None, "the same marker, another line"
+    assert [item["id"] for item in typist.pending()] == [second]
+    assert typist.note_prompt("wt-c", f"{marker} and say so in the changelog") == second
+
+
+def test_a_hook_that_lands_mid_submit_settles_the_line_once(tmp_path):
+    pane = Pane()
+    typist = _typist(tmp_path, pane)
+    item = typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    typist.flush(_rows(), lambda row: "claude")
+    pane.screen = scrolled_box(S3_LINE)
+    # The agent's hook lands while the flush is still looking at the pane, and the screen lags.
+    pane.on_enter = lambda: (typist.note_prompt("wt-c", S3_LINE), setattr(pane, "screen", scrolled_box(S3_LINE)))
+    assert [line["id"] for line in typist.flush(_rows(), lambda row: "claude")] == [item]
+    assert typist.pending() == [] and pane.enters == 1
+    with typist.db.read() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM typed_queue WHERE delivered_at IS NOT NULL").fetchone()[0] == 1
+
+
+def test_a_line_the_hook_settled_is_never_typed(tmp_path):
+    pane = Pane()
+    typist = _typist(tmp_path, pane)
+    typist.queue("wt-c", "id-c", "tell", LINE)
+    real_pending = typist.pending
+
+    def pending_then_hook(session=None):
+        rows = real_pending(session)
+        if session is None:
+            typist.note_prompt("wt-c", LINE)  # lands between the flush's listing and its typing
+        return rows
+
+    typist.pending = pending_then_hook
+    assert typist.flush(_rows(), lambda row: "claude") == [] and pane.typed == []
 
 
 def test_still_drafted_reads_pasted_stubs_and_ignores_history():
@@ -309,8 +544,10 @@ def test_an_unsubmitted_line_is_never_typed_twice(tmp_path):
     assert typist.pending()[0]["hold"] == UNSUBMITTED
     typist.flush(_codex_rows(), lambda row: "codex")
     assert sends == [LINE] and resubmits == [LINE], "the second pass presses Enter again, it does not retype"
-    panes["wt-c"] = IDLE_CODEX  # the operator pressed Enter
+    panes["wt-c"] = IDLE_CODEX  # the operator pressed Enter, or cleared the box: no Enter of ours says which
     typist.flush(_codex_rows(), lambda row: "codex")
+    assert sends == [LINE] and typist.pending()[0]["hold"] == TYPED_UNSEEN
+    typist.note_prompt("wt-c", LINE)  # the agent's hook says which
     assert sends == [LINE] and typist.pending() == []
 
 
@@ -357,7 +594,8 @@ def test_a_line_that_went_through_to_an_approval_prompt_is_never_retyped(tmp_pat
     typist = PaneTypist(
         RackDb(tmp_path / "rack.sqlite"),
         capture=codex.capture,
-        send=lambda s, cli, text: type_line(s, cli, text, run=codex.run, capture=codex.capture, sleep=lambda _: None),
+        run=codex.run,
+        sleep=lambda _: None,
         resubmit=lambda s, cli, text: resubmits.append(text) or False,
     )
     typist.queue("wt-c", "id-c", "tell", LINE)
@@ -367,7 +605,7 @@ def test_a_line_that_went_through_to_an_approval_prompt_is_never_retyped(tmp_pat
     assert codex.enters == 1 and resubmits == [], "no Enter on the prompt"
     codex.pane = IDLE_CODEX  # answered; the turn ran and ended
     typist.flush(_codex_rows(state="free"), lambda row: "codex")
-    assert typist.pending() == [], "delivered"
+    assert typist.pending() == [], "delivered: the input is empty after an Enter that followed a sighting"
     assert codex.pastes == 1 and codex.enters == 1, "never retyped"
 
 
@@ -493,3 +731,49 @@ def test_drop_takes_one_waiting_line_of_the_named_sessions(tmp_path):
     assert typist.drop(first, "dropped by the lead", sessions={"wt-a"})["text"] == "one"
     assert typist.drop(first, "again") is None
     assert [item["id"] for item in typist.pending()] == [second]
+
+
+# ── the hook, over HTTP (main.py's `UserPromptSubmit` path) ───────────────────
+
+
+def test_a_user_prompt_submit_hook_settles_the_line_through_the_route(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
+    (tmp_path / ".claude-a").mkdir()
+    registry = ProfileRegistry(
+        [Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True)],
+        "claude-a",
+        home=tmp_path,
+        source="file",
+        which=lambda name: f"/usr/bin/{name}",
+    )
+    db = RackDb(tmp_path / "rack.sqlite")
+    handler = build_status_handler(
+        profiles=registry,
+        rack_db=db,
+        decision_secret=DecisionSecret("a-secret"),
+        store=StatusStore(),
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        settings=DEV_SETTINGS,
+    )
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        queue = PaneTypist(db, capture=lambda s: None)
+        queue.queue("wt-c", "id-c", "tell", LINE)
+
+        def hook(prompt):
+            conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+            conn.request("POST", "/hook?event=UserPromptSubmit&session=wt-c", body=json.dumps({"prompt": prompt}))
+            status = conn.getresponse().status
+            conn.close()
+            return status
+
+        assert hook("please fix the nav") == 200 and len(queue.pending()) == 1, "not ours: the line still waits"
+        assert hook(LINE) == 200 and queue.pending() == [], "the agent's own word settles it"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
