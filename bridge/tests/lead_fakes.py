@@ -211,6 +211,8 @@ class FakeBridge:
         self.killed: list[str] = []
         self.typed: list[tuple[str, str]] = []
         self.panes: dict[str, str] = {}
+        self.enters: list[str] = []  # every Enter the service pressed itself (`lead nudge`)
+        self.pane_after_enter: dict[str, str] = {}  # what a session's pane shows once an Enter lands
         self.worktree = FakeWorktree(root / "trees")
         self.git = FakeGit()
         self.gh = FakeGh()
@@ -278,7 +280,16 @@ class FakeBridge:
             gh=self.gh,
             start_dir="/repo",
             label_lead=self.label_lead,
+            capture=lambda s: self.panes.get(s),
+            press_enter=self.press_enter,
+            sleep=lambda seconds: None,
         )
+
+    def press_enter(self, session):
+        self.enters.append(session)
+        if session in self.pane_after_enter:
+            self.panes[session] = self.pane_after_enter.pop(session)
+        return True
 
     def _restamp(self, session, stamp):
         row = next(r for r in self.rows if r["session"] == session)

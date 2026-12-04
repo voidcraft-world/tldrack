@@ -305,9 +305,15 @@ def step_add(
 @lead.command()
 @click.argument("step_id")
 @click.option("--follow-up", is_flag=True, help="Into the step's existing worktree (reopened, CI red, worker gone).")
-def spawn(step_id: str, follow_up: bool) -> None:
+@click.option(
+    "--respawn",
+    is_flag=True,
+    help="Replace a live worker that never ran a turn (its brief never went): the bridge checks that, kills it, "
+    "and starts a new one in the same worktree.",
+)
+def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
     """Start a worker session for a step: its own worktree, routed profile, parent = you."""
-    show(post("spawn", {"step": step_id, "follow_up": follow_up}))
+    show(post("spawn", {"step": step_id, "follow_up": follow_up, **({"respawn": True} if respawn else {})}))
     reconcile_plan()
 
 
@@ -409,8 +415,17 @@ def peek(step_id: str) -> None:
 
 @lead.command()
 @click.argument("step_id")
+def nudge(step_id: str) -> None:
+    """Press Enter once more on a worker's unsent brief: only while its pane shows that brief in the input box."""
+    show(post("nudge", {"step": step_id}))
+
+
+@lead.command()
+@click.argument("step_id")
 @click.option("--reason", required=True)
 def abandon(step_id: str, reason: str) -> None:
+    """End a step. A live worker goes too only when the bridge proves it never ran a turn; its worktree and branch
+    stay for the operator's cleanup."""
     show(post("abandon", {"step": step_id, "reason": reason}))
     reconcile_plan()
 

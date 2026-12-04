@@ -61,8 +61,20 @@ from tldrack.lead.runs import (
     next_actions,
 )
 from tldrack.lead.subscription import SubscriptionGate
-from tldrack.lead.watcher import TICK_SECONDS, worker_facts, observe
-from tldrack.pane_typist import FIRST_BRIEF_KIND, STALE, UNSUBMITTED, PaneTypist
+from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
+from tldrack.pane_typist import (
+    FIRST_BRIEF_KIND,
+    STALE,
+    UNSUBMITTED,
+    WORKING_MARKER,
+    PaneTypist,
+    capture_pane,
+    one_line,
+    ours_in_input,
+    plain,
+    still_drafted,
+    submit,
+)
 
 BODY_MAX = 600 * 1024
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
@@ -86,6 +98,7 @@ LEAD_VERBS = (
     "merge-mode",
     "peek",
     "abandon",
+    "nudge",
     "end",
     "adopt",
     "cap",
@@ -145,6 +158,11 @@ class Bridge:
     # One `gh` call (lead/merge.py `run_gh`): (exit code, stdout, or the error). Only `lead merge` uses it, and
     # main.py wires the real one: a bridge built without it (a test) never reaches GitHub.
     gh: Callable[[list[str]], tuple[int, str]] = lambda argv: (127, "this bridge has no gh runner")
+    # The pane, for `lead nudge` and the never-ran checks (§ A WORKER THAT NEVER RAN A TURN): a capture, an Enter
+    # (None: pane_typist `submit`'s own tmux) and the pause between looks. A test's fakes replace all three.
+    capture: Callable[[str], str | None] = capture_pane
+    press_enter: Callable[[str], bool] | None = None
+    sleep: Callable[[float], None] = time.sleep
 
 
 class LeadService:
@@ -173,6 +191,8 @@ class LeadService:
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
         self._lock = threading.Lock()
+        # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
+        self._typing = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -690,14 +710,27 @@ class LeadService:
         step = self.runs.step(run["id"], str(payload.get("step")))
         mode = SPAWNABLE.get(step["state"])
         follow_up = bool(payload.get("follow_up"))
+        respawn = bool(payload.get("respawn"))
         if mode is None:
             raise LeadError(f"{step['step_id']} is {step['state']}: nothing to spawn", 409)
-        if mode == "follow_up" and not follow_up:
+        if respawn and follow_up:
+            raise LeadError("--respawn starts the step over with its first brief; --follow-up continues work: pick one")
+        if respawn and self._worker_row(step, live) is None:
+            raise LeadError(f"{step['step_id']} has no live worker to replace: `spawn {step['step_id']}` (or --follow-up)", 409)
+        if mode == "follow_up" and not follow_up and not respawn:
             raise LeadError(f"{step['step_id']} already has work: use `spawn {step['step_id']} --follow-up`", 409)
         if mode == "fresh" and follow_up:
             follow_up = False
-        if self._worker_row(step, live) is not None:
-            raise LeadError(f"{step['step_id']} has a live worker ({step['worker_session']}): `lead tell` it instead", 409)
+        if respawn:
+            # Only a worker the bridge proves never ran a turn is replaced (§ A WORKER THAT NEVER RAN A TURN).
+            # Checked now, killed only once every other refusal below has passed, so none leaves it dead.
+            self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), "respawn")
+        elif self._worker_row(step, live) is not None:
+            raise LeadError(
+                f"{step['step_id']} has a live worker ({step['worker_session']}): `lead tell` it instead, or `lead nudge` "
+                "it if its brief sits unsent",
+                409,
+            )
         if step["step_id"] in self.inbox.parked_steps(run["id"]):
             raise LeadError(f"{step['step_id']} is parked by a blocking decision", 409)
         groups = self._groups(run.get("repo"))
@@ -707,7 +740,9 @@ class LeadService:
             merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
             if not deps_met(step, {s["step_id"]: s for s in steps}, merged):
                 raise LeadError(f"{step['step_id']} waits for {', '.join(step['after'])}", 409)
-        worker_live = sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
+        # A respawn's own worker is about to go: it does not count against the cap it frees.
+        others = [s for s in steps if not (respawn and s["step_id"] == step["step_id"])]
+        worker_live = sum(1 for s in others if self._worker_row(s, live) is not None or s["state"] == "spawning")
         if worker_live >= run["parallel_max"]:
             raise LeadError(f"{worker_live} workers are live (cap {run['parallel_max']}); close one first", 429)
         kind = "ladder_step" if step["kind"] == "change" else "report"
@@ -740,6 +775,8 @@ class LeadService:
         if step["kind"] == "change" and not run.get("group_id"):
             run = self._ensure_group(run, base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
+        if respawn:
+            self._kill_unstarted(run, step, live, "respawn")
         self.runs.note_spawn(
             run["id"],
             step["step_id"],
@@ -791,6 +828,7 @@ class LeadService:
             "branch": branch,
             "route": why,
             "follow_up": follow_up,
+            **({"respawn": True} if respawn else {}),
         }
 
     def _ensure_group(self, run: Mapping, base: str) -> dict:
@@ -1217,15 +1255,165 @@ class LeadService:
         step = self.runs.step(run["id"], str(payload.get("step")))
         if step["state"] in FINAL:
             raise LeadError(f"{step['step_id']} is already {step['state']}", 409)
-        if self._worker_row(step, live) is not None:
-            raise LeadError(f"{step['step_id']}'s worker is live: close it (or let it finish) first", 409)
         reason = " ".join(str(payload.get("reason") or "").split())[:300]
         if not reason:
             raise LeadError("say why it is abandoned")
-        self.runs.update_step(
-            run["id"], step["step_id"], state="abandoned", expect=(step["state"],), event=("abandoned", {"reason": reason})
-        )
-        return 200, {"ok": True, "step": step["step_id"]}
+        killed = None
+        if self._worker_row(step, live) is not None:
+            # A live worker goes only when the bridge proves it never ran a turn (§ A WORKER THAT NEVER RAN A TURN).
+            killed = self._kill_unstarted(run, step, live, "abandon")
+        detail = {"reason": reason, **({"killed": killed} if killed else {})}
+        self.runs.update_step(run["id"], step["step_id"], state="abandoned", expect=(step["state"],), event=("abandoned", detail))
+        return 200, {"ok": True, "step": step["step_id"], **({"killed": killed} if killed else {})}
+
+    # ── A WORKER THAT NEVER RAN A TURN ──────────────────────────────────────────
+    # A worker whose brief was never submitted holds its step and a worker slot for as long as it lives:
+    # close refuses (nothing was delivered), a follow-up spawn refuses (the worker is live), and so did
+    # abandon, so a step sat 55 minutes until a person pressed Enter in the pane (2026-12-02). Three ways
+    # out, in order of preference:
+    #   - `lead nudge <step>`: one more submit of the brief, pressed only while the pane shows OUR brief in
+    #     the input box (pane_typist.py § SUBMITTED owns why nothing else is safe). The worker is not lost.
+    #   - `lead spawn <step> --respawn`: the worker is replaced by a new one with the same brief.
+    #   - `lead abandon <step>`: the step ends.
+    # The last two kill a LIVE session, so the bridge first proves, itself and never on the lead's word,
+    # that killing it loses nothing (`_unstarted_refusal`): the worker is this run's own; it never ran a
+    # turn (no `prompted` on its row, no turn state, no `started` the watcher persisted, no stage it
+    # reported); it has no open question; it has no pull request, no saved report, and its worktree is
+    # clean with HEAD still the commit it was cut from; and it has been up `NEVER_STARTED_SECONDS`, the
+    # watcher's own alarm, so a TUI that is merely slow is not killed. The quick facts are read again
+    # under `_typing`, the lock every flush of the typist holds, so no line of it is mid-submit when it
+    # dies, and a pane drawing a running turn refuses. Each failing check refuses with its own words.
+    # The kill is the ✕'s (`Bridge.kill`, main.py `kill_session_now`); the worktree and the branch stay,
+    # because cleanup is the operator's button.
+
+    def _unstarted_refusal(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> str | None:
+        """Why this step's live worker may NOT be killed as never started, or None when every check holds.
+        The slow half (git, the worktree plugin); `_turn_refusal` is the quick half, read again under the lock."""
+        row = self._worker_row(step, live)
+        if row is None:
+            return "it has no live worker"
+        lineage = row.get("lineage") or {}
+        if not step.get("worker_lineage") or lineage.get("parent_id") != run["lead_identity"]:
+            return "its session is not proven this run's worker yet (no lineage recorded): wait a tick"
+        turn = self._turn_refusal(step, row)
+        if turn:
+            return turn
+        questions = [q["id"] for q in self.runs.questions(run["id"]) if q["step_id"] == step["step_id"]]
+        questions += self.inbox.open_for_step(run["id"], step["step_id"])
+        if questions:
+            return f"it has an open question ({', '.join(questions)}): answer or escalate it first"
+        worker = self._workers(run).get(step.get("branch") or "") or {}
+        if worker.get("pr_url"):
+            return f"it has a pull request ({worker['pr_url']})"
+        if worker.get("stage") not in (None, "queued"):
+            return f"it reported its stage ({worker['stage']})"
+        if step.get("report_path"):
+            return "it saved a report"
+        tree = self._trees(run.get("repo")).get(step.get("branch") or "") or {}
+        path = Path(tree["path"]) if tree.get("path") else None
+        clean = tree_clean(path, self.bridge.git)
+        if clean is None:
+            return "git could not read its worktree"
+        if not clean:
+            return "its worktree has changes"
+        start = worker.get("start_sha") or (run.get("start_sha") if step["kind"] == "change" else None)
+        at_start = head_is(path, start, self.bridge.git) if start else self._head_on_base(path, run)
+        if at_start is None:
+            return "git could not read its HEAD"
+        if not at_start:
+            return "it has a commit (its HEAD is not the commit it was cut from)"
+        return None
+
+    def _head_on_base(self, path: Path | None, run: Mapping) -> bool | None:
+        """No commit of its own, for a worker with no recorded start (a report step): HEAD is on origin's base."""
+        if path is None:
+            return None
+        code, head = self.bridge.git(["git", "-C", str(path), "rev-parse", "HEAD"])
+        if code or not SHA_RE.fullmatch(head.strip()):
+            return None
+        base = f"refs/remotes/origin/{run['base']}"
+        code, _ = self.bridge.git(["git", "-C", str(path), "merge-base", "--is-ancestor", head.strip(), base])
+        return True if code == 0 else False if code == 1 else None
+
+    def _turn_refusal(self, step: Mapping, row: Mapping) -> str | None:
+        """The quick half of `_unstarted_refusal`: what a live row and the watcher's stored facts say."""
+        observed = step.get("observed") or {}
+        if row.get("prompted"):
+            return "it has been prompted (a turn ran)"
+        if row.get("state") in TURN_STATES:
+            return f"it is {row.get('state')} (a turn ran)"
+        if observed.get("started"):
+            return "the watcher saw it run a turn"
+        seen_at = observed.get("seen_at")
+        if not isinstance(seen_at, (int, float)) or self._clock() - seen_at < NEVER_STARTED_SECONDS:
+            return f"it has been up under {int(NEVER_STARTED_SECONDS)} s: give it time, or `lead nudge` it"
+        return None
+
+    @staticmethod
+    def _refuse_unless_unstarted(step: Mapping, why: str | None, verb: str) -> None:
+        if why:
+            raise LeadError(f"{step['step_id']}'s worker ({step['worker_session']}) is live and {why}: no {verb} of it", 409)
+
+    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str) -> str:
+        """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
+        check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay."""
+        session = step["worker_session"]
+        self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
+        with self._typing:  # no flush is mid-submit while this holds
+            row = self._live().get(session)
+            if row is None or self._identity(row) != step["worker_lineage"]:
+                raise LeadError(f"{step['step_id']}'s worker changed mid-check: look again (`lead status`)", 409)
+            why = self._turn_refusal(self.runs.step(run["id"], step["step_id"]), row)
+            if why is None and WORKING_MARKER in plain(self.bridge.capture(session) or "").lower():
+                why = "its pane draws a running turn"
+            self._refuse_unless_unstarted(step, why, verb)
+            status, body = self.bridge.kill(session)
+            if status >= 400:
+                raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
+            self.typist.drop_pending(session, f"its worker was killed by {verb}, never started")
+        self.runs.event(run["id"], "killed_unstarted", step["step_id"], {"session": session, "verb": verb})
+        return session
+
+    def verb_nudge(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead nudge <step>`: one more submit of the step's first brief, only on a sighting of it in the
+        worker's input box (§ A WORKER THAT NEVER RAN A TURN). A brief the typist still holds goes through the
+        typist's own flush, which presses on that sighting and settles it; one it already settled (a screen
+        that lied before the hook confirm) is pressed here, because the typist will never press it again."""
+        live = self._live()
+        _, run = self._lead(caller, live)
+        step = self.runs.step(run["id"], str(payload.get("step")))
+        row = self._worker_row(step, live)
+        if row is None:
+            raise LeadError(f"{step['step_id']} has no live worker: nothing to nudge", 409)
+        observed = step.get("observed") or {}
+        if row.get("prompted") or row.get("state") in TURN_STATES or observed.get("started"):
+            raise LeadError(f"{step['step_id']}'s worker has run a turn, so its brief went: `lead tell` it instead", 409)
+        session, cli = step["worker_session"], self._cli_of(row) or "claude"
+        with self._typing:
+            waiting = next((i for i in self.typist.pending(session) if i["kind"] == FIRST_BRIEF_KIND), None)
+            text = waiting["text"] if waiting is not None else one_line(brief.worker_prompt(run, step))
+            pane = self.bridge.capture(session)
+            # A line this typist typed may be known by its paste placeholder; any other only by its text.
+            typed = waiting is not None and brief_typed(waiting["hold"])
+            if not (ours_in_input(cli, text, pane) or (typed and still_drafted(cli, text, pane))):
+                hold = (waiting or {}).get("hold")
+                return 409, {
+                    "ok": False,
+                    "code": "not_in_input",
+                    "error": f"{step['step_id']}'s brief is not in its input box, so nothing was pressed"
+                    + (f" (the typist holds it: {hold})" if hold else ""),
+                }
+            if waiting is not None:
+                self._flush_held(self._live())
+                left = next((i for i in self.typist.pending(session) if i["id"] == waiting["id"]), None)
+                submitted, hold = left is None, (left or {}).get("hold")
+            else:
+                submitted = submit(
+                    session, cli, text, capture=self.bridge.capture, enter=self.bridge.press_enter, sleep=self.bridge.sleep
+                )
+                hold = None if submitted else UNSUBMITTED
+        self.runs.event(run["id"], "nudged", step["step_id"], {"submitted": submitted})
+        return 200, {"ok": True, "step": step["step_id"], "submitted": submitted, **({"hold": hold} if hold else {})}
 
     def verb_end(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
@@ -1557,6 +1745,11 @@ class LeadService:
         return self.bridge.kind_of(row.get("profile")) if isinstance(row.get("profile"), str) else None
 
     def _flush(self, live: Mapping[str, dict]) -> list[dict]:
+        with self._typing:
+            return self._flush_held(live)
+
+    def _flush_held(self, live: Mapping[str, dict]) -> list[dict]:
+        """`_flush`, by a caller already holding `_typing`."""
         typed = self.typist.flush(live, self._cli_of)
         for item in self.typist.take_dropped():
             # A tell held past its age was dropped, never typed late (pane_typist.py § QUEUED): its lead hears.

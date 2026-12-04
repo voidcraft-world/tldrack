@@ -84,7 +84,12 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   Only your own run's escalations, never one the operator has answered.
 - **A worker never started** (`S2's worker never started`): its brief did not reach it. QUEUED says whether
   the brief still waits and what holds it (a trust prompt, a shell question, a draft); if nothing waits,
-  `tldrack lead tell S2 "Run tldrack lead brief and start."`.
+  `tldrack lead tell S2 "Run tldrack lead brief and start."`. A brief sitting typed and unsent in its box:
+  `tldrack lead nudge S2` presses Enter once more, only while the pane shows that brief. Still nothing?
+  `tldrack lead spawn S2 --respawn` replaces the worker, or `lead abandon S2 --reason "…"` ends the step.
+  Either kills a live worker only once the bridge proves it never ran a turn (no prompt, no commit, no
+  PR, no report, no open question, up two minutes); a refusal names the check that failed. The worktree
+  and branch stay.
 - **Escalate only a real decision** — product direction, money, a security or data-model call, a
   preference with no dominant answer. If nearly every operator would answer the same, it is a
   default: decide it and say so. Decide whether it blocks:
