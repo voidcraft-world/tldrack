@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 
 import pytest
 
 from tldrack.ledger import archive
+from tldrack.ledger import ingest as ingest_module
 from tldrack.ledger.claude_fold import fold_claude
 from tldrack.ledger.codex_fold import fold_codex
 from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, IngestLock, Root, discover_roots, ingest, ledger_status
 from tldrack.ledger.side_ledgers import SideLedger, parse_row
-from tldrack.ledger.store import connect
+from tldrack.ledger.store import RAW_DIRNAME, connect
 
 T0 = "2026-11-01T10:00:00.000Z"
 
@@ -468,6 +470,163 @@ def test_side_rows_dedupe_across_rotation():
     history = parse_row("claude-history:x", b'{"display":"hi","timestamp":1700000000123,"sessionId":"s"}\n')
     assert history[1] == 1700000000.123 and history[3] == "prompt"
     assert parse_row("x", b"not json\n") is None
+
+
+# ── one file's failure is that file's own (ingest.py § ONE FILE'S FAILURE) ───
+
+
+class Crash(BaseException):
+    """The process dying between two statements: no handler in the bridge catches it, as none catches a kill."""
+
+
+#: A first prompt past `archive.HEAD_BYTES`, so a file's head is whole from its first run and growing never moves it.
+LONG = "a pasted log " * 400
+
+
+def two_transcripts(tmp_path: Path) -> tuple[Root, Path, Path]:
+    base = tmp_path / ".claude-a"
+    folder = base / "projects" / "-repo"
+    folder.mkdir(parents=True)
+    failing, folding = folder / "a-fails.jsonl", folder / "b-folds.jsonl"
+    failing.write_bytes(line(user(0, "this one fails to fold " + LONG)))
+    folding.write_bytes(line(user(0, "this one folds " + LONG)))
+    return Root("claude", "claude-a", base, ("projects",)), failing, folding
+
+
+def archive_of(ledger: Path, root: Root, path: Path) -> Path:
+    return archive.archive_path_for(ledger / RAW_DIRNAME, root.source, root.profile, str(path.relative_to(root.base)))
+
+
+def fold_fails_for(monkeypatch, failing: Path, error: BaseException) -> list[Path]:
+    """Make the fold raise `error` for one file; returns every path the fold was asked for."""
+    real, asked = ingest_module.fold_file, []
+
+    def fold_file(source: str, path: Path):
+        asked.append(path)
+        if path == failing:
+            raise error
+        return real(source, path)
+
+    monkeypatch.setattr(ingest_module, "fold_file", fold_file)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TypeError("t"), AttributeError("a"), OverflowError("o"), KeyError("k"), RuntimeError("r"), sqlite3.InterfaceError("i")],
+    ids=lambda error: type(error).__name__,
+)
+def test_a_file_that_fails_to_fold_is_its_own_error(tmp_path: Path, monkeypatch, error):
+    """Found by S37's probe: a fold raising anything but ValueError left `ingest()` itself, so every later file,
+    the side ledgers and the run's `finished_at` were lost, on every tick, and the failing file's lines were
+    appended to its archive again each time (80 B, then 160 B)."""
+    root, failing, folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    asked = fold_fails_for(monkeypatch, failing, error)
+    for _tick in range(2):
+        totals = ingest(ledger, roots=[root], side=[])
+    assert totals["errors"] == 0 and totals["files_changed"] == 0  # tick 2: it waits for the file to change
+    assert asked.count(failing) == 1
+    conn = connect(ledger)
+    rows = {r["path"]: r for r in conn.execute("SELECT path, error, last_ingest FROM files")}
+    assert rows[str(failing)]["error"].startswith(type(error).__name__ + ":")
+    assert rows[str(folding)]["error"] is None
+    assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1  # the other file folded
+    assert conn.execute("SELECT COUNT(*) FROM ingest_runs WHERE finished_at IS NULL").fetchone()[0] == 0
+    assert archive.read_archive(archive_of(ledger, root, failing)) == failing.read_bytes()  # never twice
+
+    with failing.open("ab") as handle:  # it changes: folded again, and only its new line is archived
+        handle.write(line(user(5, "and again")))
+    assert ingest(ledger, roots=[root], side=[])["errors"] == 1
+    assert asked.count(failing) == 2
+    assert archive.read_archive(archive_of(ledger, root, failing)) == failing.read_bytes()
+    conn.close()
+
+
+def test_a_crash_between_the_append_and_its_commit_archives_no_line_twice(tmp_path: Path, monkeypatch):
+    """The commit is what measures an archive. Frames written past `archive_size` were never measured, so the next
+    run cuts them off before it appends the same source bytes again."""
+    root, failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    ingest(ledger, roots=[root], side=[])
+    with failing.open("ab") as handle:
+        handle.write(line(user(5, "a second line")))
+    real = archive.append_lines
+
+    def append_then_die(*args):
+        real(*args)
+        raise Crash
+
+    monkeypatch.setattr(archive, "append_lines", append_then_die)
+    with pytest.raises(Crash):
+        ingest(ledger, roots=[root], side=[])
+    monkeypatch.setattr(archive, "append_lines", real)
+    ingest(ledger, roots=[root], side=[])
+    assert archive.read_archive(archive_of(ledger, root, failing)) == failing.read_bytes()
+
+
+def test_a_crash_inside_a_rewrite_keeps_the_old_generation(tmp_path: Path, monkeypatch):
+    """A rewritten file's archive becomes generation 1 and a new one starts. A crash after the new one's first
+    append, before any commit, once made the next run rotate THAT over generation 1, losing the old archive."""
+    root, failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    ingest(ledger, roots=[root], side=[])
+    old = failing.read_bytes()
+    failing.write_bytes(line(user(9, "rewritten from the top")))
+    real = archive.append_lines
+
+    def append_then_die(*args):
+        real(*args)
+        raise Crash
+
+    monkeypatch.setattr(archive, "append_lines", append_then_die)
+    with pytest.raises(Crash):
+        ingest(ledger, roots=[root], side=[])
+    monkeypatch.setattr(archive, "append_lines", real)
+    ingest(ledger, roots=[root], side=[])
+    dest = archive_of(ledger, root, failing)
+    assert archive.read_archive(archive.generation_path(dest, 1)) == old
+    assert archive.read_archive(dest) == failing.read_bytes()
+
+
+def test_a_small_transcript_that_grows_is_not_a_rewrite(tmp_path: Path):
+    """The head was hashed over min(4 KiB, the file's size NOW), so a file under 4 KiB had a new head on every growth
+    and was archived again whole as one more generation: its first lines once per run that saw it grow."""
+    base = tmp_path / ".claude-a"
+    small = base / "projects" / "-repo" / "s.jsonl"
+    small.parent.mkdir(parents=True)
+    small.write_bytes(line(user(0, "short")))
+    root, ledger = Root("claude", "claude-a", base, ("projects",)), tmp_path / "ledger"
+    for at in (1, 2, 3):
+        ingest(ledger, roots=[root], side=[])
+        with small.open("ab") as handle:
+            handle.write(line(user(at, f"line {at}")))
+    ingest(ledger, roots=[root], side=[])
+    dest = archive_of(ledger, root, small)
+    assert not archive.generation_path(dest, 1).exists()
+    assert archive.read_archive(dest) == small.read_bytes()
+
+
+def test_a_side_ledger_that_fails_is_its_own_error(tmp_path: Path, monkeypatch):
+    root, _failing, _folding = two_transcripts(tmp_path)
+    ledger = tmp_path / "ledger"
+    broken, kept = tmp_path / "broken.jsonl", tmp_path / "kept.jsonl"
+    for path in (broken, kept):
+        path.write_text('{"t":"request","id":"r1","at":1793527200,"session":"vc-1"}\n')
+    real = ingest_module.parse_row
+
+    def parse_row(source: str, raw: bytes):
+        if source == "broken":
+            raise TypeError("a reader bug")
+        return real(source, raw)
+
+    monkeypatch.setattr(ingest_module, "parse_row", parse_row)
+    totals = ingest(ledger, roots=[root], side=[SideLedger("broken", broken), SideLedger("permissions", kept)])
+    assert totals["errors"] == 1 and totals["rows_inserted"] == 1
+    conn = connect(ledger)
+    assert conn.execute("SELECT error FROM files WHERE path = ?", (str(broken),)).fetchone()[0].startswith("TypeError:")
+    assert conn.execute("SELECT COUNT(*) FROM ingest_runs WHERE finished_at IS NULL").fetchone()[0] == 0
+    conn.close()
 
 
 def test_one_ingest_at_a_time(tmp_path: Path):

@@ -114,6 +114,20 @@ def append_lines(source: Path, dest: Path, start: int, size: int) -> int:
     return consumed
 
 
+def cut_back(dest: Path, size: int) -> int:
+    """Cut the archive back to `size`, the length the ledger last committed for it, and return the bytes cut:
+    frames past it were written by a run that died before its commit (ingest.py § THE ARCHIVE'S COMMIT POINT).
+    An archive shorter than `size` is left as it is: nothing here repairs what it did not write."""
+    try:
+        actual = dest.stat().st_size
+    except FileNotFoundError:
+        return 0
+    if actual <= size:
+        return 0
+    os.truncate(dest, size)
+    return actual - size
+
+
 def rotate_generation(dest: Path, generation: int) -> None:
     """Keep the archive of a file that was rewritten as generation `generation`."""
     if dest.exists():

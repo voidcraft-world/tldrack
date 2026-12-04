@@ -15,6 +15,32 @@ Unchanged size + mtime → nothing. A transcript that grew → its new lines go 
 re-deriving whole is what keeps a turn that spans two runs correct). A file that is gone keeps its
 rows and archive and gets `gone_at` — that is the reaper, and outliving it is the point.
 
+── THE ARCHIVE'S COMMIT POINT ──────────────────────────────────────────────────
+A file is two steps, each its own commit, in this order: the ARCHIVE step appends the new lines to
+the archive file and then commits the row columns that measure it (`archived_bytes`, `archive_size`,
+`head_hash`, `archive_generation`); the FOLD step writes the rows and stamps `size`, `mtime_ns` and
+`last_ingest`, which say the file is done. The commit is the truth: frames on disk past
+`archive_size` were written by a run that died before its commit (a kill, a power cut, a raise the
+old ingest did not catch), and the next run cuts them off (`archive.cut_back`) before it appends the
+same source bytes again. So a crash between an append and its commit leaves only that unmeasured
+tail, and a crash between the two commits leaves an archive that is current and a file that is
+folded again next tick. A REWRITE commits its rotation before the new archive gets a byte: the old
+archive, unmeasured tail included, is kept whole as a generation, never cut and never rotated twice.
+
+── A REWRITE ───────────────────────────────────────────────────────────────────
+A file is rewritten when it shrank below what was read, or no longer begins with the bytes already
+read: its head is hashed over min(`archive.HEAD_BYTES`, the bytes read), stored with them, and
+compared over that same length. Over the file's size NOW, every growth of a file under 4 KiB read
+as a rewrite and archived its first lines again as one more generation.
+
+── ONE FILE'S FAILURE ──────────────────────────────────────────────────────────
+Each loop has ONE catch site, and it takes any exception: a fold or a reader that raises on one
+file's content is that file's `error` (`record_failure`), the pass goes on to every other file and
+the side ledgers, and the run gets `finished_at`. Before this, anything but the few named types left
+`ingest()` itself, every tick, and the lines appended before the raise were appended again each tick.
+A file that failed after its archive step waits for its next change; one that failed before it (an
+I/O error) is tried again next tick. Only `Exception`: a kill or Ctrl-C still stops the run.
+
 ── ONE AT A TIME ───────────────────────────────────────────────────────────────
 An `flock` on `.ingest.lock` makes a second ingest (the bridge's timer and a hand-run CLI) answer
 "already running" instead of racing it. The running one writes `ingest-progress.json`.
@@ -287,54 +313,104 @@ def write_fold(conn: sqlite3.Connection, file_id: int, profile: str | None, fold
     )
 
 
+@dataclass(frozen=True)
+class Archived:
+    """A changed file whose archive step is committed: what its fold step stamps it with."""
+
+    file_id: int
+    size: int
+    mtime_ns: int
+    appended: int
+
+
+def _same_head(path: Path, head: str | None, covered: int) -> bool:
+    """Whether the file still begins with the bytes already read from it (owned by § A REWRITE)."""
+    return head is None or archive.head_hash(path, covered) == head
+
+
 def ingest_conversation_file(
     conn: sqlite3.Connection, raw_root: Path, root: Root, path: Path, rel: str, role: str, now: float
-) -> tuple[bool, int, int]:
-    """Archive + re-fold one file if it changed. Returns (changed, bytes read, bytes archived)."""
+) -> Archived | None:
+    """The archive step for one file: None when its size and mtime did not move, else the new bytes are in
+    its archive and the row columns that measure the archive are COMMITTED (§ THE ARCHIVE'S COMMIT POINT)."""
     st = path.stat()
     row = _upsert_file(conn, path, root.source, root.profile, role, now)
     if row["size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns and row["last_ingest"] is not None:
-        return False, 0, 0
+        return None
     dest = archive.archive_path_for(raw_root, root.source, root.profile, rel)
-    head = archive.head_hash(path, st.st_size) if st.st_size else ""
-    generation = row["archive_generation"]
-    archived = row["archived_bytes"]
-    if role == "transcript":
-        rewritten = (row["head_hash"] is not None and head != row["head_hash"]) or st.st_size < archived
-        if rewritten:
+    generation, archived = row["archive_generation"], row["archived_bytes"]
+    if role != "transcript":
+        appended = archive.replace_whole(path, dest)
+        archived = appended
+    else:
+        if st.st_size < archived or not _same_head(path, row["head_hash"], min(archive.HEAD_BYTES, archived)):
+            # Rewritten. The old archive, with any frames no commit measured, becomes a generation whole, and
+            # that is committed before the new archive gets a byte, so a crash after this rotates nothing twice.
             generation += 1
             archive.rotate_generation(dest, generation)
             archived = 0
+            conn.execute(
+                "UPDATE files SET archive_generation = ?, archived_bytes = 0, archive_size = 0 WHERE id = ?",
+                (generation, row["id"]),
+            )
+            conn.commit()
+        else:
+            # Frames past `archive_size` were written by a run that died before its commit: the same source
+            # bytes are appended again below, so they go first.
+            archive.cut_back(dest, row["archive_size"])
         appended = archive.append_lines(path, dest, archived, st.st_size)
         archived += appended
-    else:
-        appended = archive.replace_whole(path, dest)
-        archived = appended
-    archive_size = dest.stat().st_size if dest.exists() else 0
-    error = None
-    if role == "transcript":
-        try:
-            write_fold(conn, row["id"], root.profile, fold_file(root.source, path))
-        except (OSError, ValueError, sqlite3.DatabaseError) as exc:
-            error = f"{type(exc).__name__}: {exc}"[:300]
     conn.execute(
-        "UPDATE files SET size = ?, mtime_ns = ?, head_hash = ?, archive_path = ?, archived_bytes = ?, "
-        "archive_size = ?, archive_generation = ?, read_bytes = ?, last_ingest = ?, error = ? WHERE id = ?",
+        "UPDATE files SET head_hash = ?, archive_path = ?, archived_bytes = ?, archive_size = ?, archive_generation = ? "
+        "WHERE id = ?",
         (
-            st.st_size,
-            st.st_mtime_ns,
-            head,
+            archive.head_hash(path, min(archive.HEAD_BYTES, archived)) if archived else None,
             str(dest),
             archived,
-            archive_size,
+            dest.stat().st_size if dest.exists() else 0,
             generation,
-            st.st_size if role == "transcript" else 0,
-            now,
-            error,
             row["id"],
         ),
     )
-    return True, st.st_size, appended
+    conn.commit()
+    return Archived(row["id"], st.st_size, st.st_mtime_ns, appended)
+
+
+def fold_conversation_file(conn: sqlite3.Connection, root: Root, path: Path, role: str, done: Archived, now: float) -> None:
+    """The fold step: re-fold a transcript whole into its rows, and stamp the size and mtime that mark the file
+    done. The caller commits, so a fold that raises leaves the previous rows as they were."""
+    if role == "transcript":
+        write_fold(conn, done.file_id, root.profile, fold_file(root.source, path))
+    conn.execute(
+        "UPDATE files SET size = ?, mtime_ns = ?, read_bytes = ?, last_ingest = ?, error = NULL WHERE id = ?",
+        (done.size, done.mtime_ns, done.size if role == "transcript" else 0, now, done.file_id),
+    )
+
+
+def record_failure(
+    conn: sqlite3.Connection,
+    path: Path,
+    source: str,
+    profile: str | None,
+    role: str,
+    exc: BaseException,
+    now: float,
+    *,
+    done: Archived | None,
+) -> None:
+    """One file's failure, as that file's own error (§ ONE FILE'S FAILURE). After a committed archive step the
+    file is stamped with the size and mtime it failed at, so it is tried again when it changes, not every tick;
+    a failure before it leaves the file to the next tick."""
+    _upsert_file(conn, path, source, profile, role, now)
+    error = f"{type(exc).__name__}: {exc}"[:300]
+    if done is None:
+        conn.execute("UPDATE files SET error = ? WHERE path = ?", (error, str(path)))
+    else:
+        conn.execute(
+            "UPDATE files SET size = ?, mtime_ns = ?, last_ingest = ?, error = ? WHERE id = ?",
+            (done.size, done.mtime_ns, now, error, done.file_id),
+        )
+    conn.commit()
 
 
 def ingest_side_ledger(conn: sqlite3.Connection, ledger: SideLedger, now: float) -> tuple[bool, int, int]:
@@ -344,9 +420,8 @@ def ingest_side_ledger(conn: sqlite3.Connection, ledger: SideLedger, now: float)
     row = _upsert_file(conn, path, "bridge", ledger.source, "side_ledger", now)
     if row["size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns and row["last_ingest"] is not None:
         return False, 0, 0
-    head = archive.head_hash(path, st.st_size) if st.st_size else ""
     start = row["read_bytes"]
-    if head != row["head_hash"] or st.st_size < start:
+    if st.st_size < start or not _same_head(path, row["head_hash"], min(archive.HEAD_BYTES, start)):
         start = 0  # rotated or rewritten: re-read, the UNIQUE key drops what is already in
     inserted = 0
     consumed = start
@@ -366,6 +441,7 @@ def ingest_side_ledger(conn: sqlite3.Connection, ledger: SideLedger, now: float)
                 "INSERT OR IGNORE INTO bridge_rows (source, row_key, ts, session, kind, data) VALUES (?, ?, ?, ?, ?, ?)", batch
             )
             inserted = conn.total_changes - before
+    head = archive.head_hash(path, min(archive.HEAD_BYTES, consumed)) if consumed else None
     conn.execute(
         "UPDATE files SET size = ?, mtime_ns = ?, head_hash = ?, read_bytes = ?, last_ingest = ?, error = NULL WHERE id = ?",
         (st.st_size, st.st_mtime_ns, head, consumed, now, row["id"]),
@@ -464,18 +540,22 @@ def ingest(
                 for path, rel, role in walk_root(root):
                     seen.add(str(path))
                     totals["files_seen"] += 1
+                    done = None
                     try:
-                        changed, read, archived_bytes = ingest_conversation_file(conn, raw_root, root, path, rel, role, now())
-                        conn.commit()
-                    except (OSError, sqlite3.DatabaseError) as exc:
+                        done = ingest_conversation_file(conn, raw_root, root, path, rel, role, now())
+                        if done is not None:
+                            fold_conversation_file(conn, root, path, role, done, now())
+                            conn.commit()
+                    except Exception as exc:  # any kind: one file's failure is its own (§ ONE FILE'S FAILURE)
                         conn.rollback()
                         totals["errors"] += 1
+                        record_failure(conn, path, root.source, root.profile, role, exc, now(), done=done)
                         say(f"ledger · ! {path}: {type(exc).__name__}: {exc}")
                         continue
-                    if changed:
+                    if done is not None:
                         totals["files_changed"] += 1
-                        totals["bytes_read"] += read
-                        totals["bytes_archived"] += archived_bytes
+                        totals["bytes_read"] += done.size
+                        totals["bytes_archived"] += done.appended
                     if totals["files_seen"] % PROGRESS_EVERY == 0:
                         progress.update(
                             files_seen=totals["files_seen"],
@@ -489,9 +569,10 @@ def ingest(
                     try:
                         changed, read, inserted = ingest_side_ledger(conn, ledger, now())
                         conn.commit()
-                    except (OSError, sqlite3.DatabaseError) as exc:
+                    except Exception as exc:  # any kind: one file's failure is its own (§ ONE FILE'S FAILURE)
                         conn.rollback()
                         totals["errors"] += 1
+                        record_failure(conn, ledger.path, "bridge", ledger.source, "side_ledger", exc, now(), done=None)
                         say(f"ledger · ! {ledger.path}: {type(exc).__name__}: {exc}")
                         continue
                     if changed:
