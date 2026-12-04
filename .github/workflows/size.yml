@@ -2,12 +2,12 @@
 # One kind of test, called by ci.yml's `size` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there. What is measured and how: owned by scripts/bundle_size.py — see the
 # note there.
-# Report mode: the step that judges carries `continue-on-error: true`, so the job stays green and the run
-# summary marks every page that rose past the tolerance. Joining the gate is deleting that one line (step 5.7).
+# Gate: a page risen past the tolerance fails the job, and with it `ci-ok`. It was a report until five runs in
+# a row on `main` printed the same bytes for every page (step 5.7 deleted its `continue-on-error` line).
 # The build runs here, on the runner, from this commit: never a `dist/` built anywhere else.
 # Planted break: import `three` into the rack's entry (atop ui/src/agent-rack/main.ts, `import * as three from
 # 'three'; console.debug(three);`, used so the bundler cannot drop it): `index` is marked risen past the
-# tolerance in the run summary.
+# tolerance in the run summary, and `size / size` and `ci-ok` fail.
 name: size
 
 on:
@@ -36,6 +36,5 @@ jobs:
           npm ci
           npm run build
       - name: Bytes against the baseline
-        continue-on-error: true
         shell: bash
         run: python3 scripts/bundle_size.py --check | tee -a "$GITHUB_STEP_SUMMARY"
