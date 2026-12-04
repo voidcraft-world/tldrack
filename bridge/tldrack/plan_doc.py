@@ -350,7 +350,7 @@ def validate(plan: object) -> list[str]:
             problems.append(f"{at}.done: only a done step carries done")
     if problems:
         return problems
-    loop = None  # PLANTED BREAK: the loop check skipped
+    loop = _loop(steps)
     if loop:
         return [f"steps: a loop in after: {' → '.join(loop)}"]
     for index, step in enumerate(steps):

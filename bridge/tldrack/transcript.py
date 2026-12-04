@@ -150,7 +150,7 @@ def _add_usage(totals: dict[str, int], usage: object) -> None:
         return
     for key in USAGE_KEYS:
         value = usage.get(key)
-        if True:  # PLANTED BREAK: the type guard removed
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             totals[key] += value
 
 
