@@ -28,9 +28,26 @@ rack holds); no settings file, so no supervisor app is ever asked to start it; a
 would read this machine's own history switched off (`SEALED_FEATURES_OFF`).
 
 WHAT IT MAY STOP. Only what it started: `start` refuses while anything listens on either port, and
-never adopts or stops it. `stop` runs `tldrack kill` with both ports named only while the listener
-on the status port descends from the sealed tmux server's bridge pane (`owns_listener`), then kills
-the tmux servers whose sockets sit inside the sealed `TMUX_TMPDIR`. Nothing else is ever signalled.
+never adopts or stops it. `stop` runs `tldrack kill` with both ports named only while no listener on
+either port lies outside the sealed tmux server's bridge pane (`foreign_ports`), then kills the tmux
+servers whose sockets sit inside the sealed `TMUX_TMPDIR`. Nothing else is ever signalled.
+
+WHY START PROVES THE BRIDGE IS ITS OWN. The dev ports are shared with other callers' sealed racks,
+and `tldrack up` answers at once when a bridge is already up on its port. A rack that takes the ports
+in the gap between `start`'s port check and its `up` would be reported as started: the caller then
+measures, drives or tests someone else's rack and believes it is its own (step 5.1's speed harness
+was answered so). So `start` returns only once the listener on each of its two ports descends from
+its own bridge pane (`require_own`, the same proof `stop` makes before it kills anything), and
+refuses otherwise, having stopped only its own tmux server.
+
+WHY TWO STARTS CANNOT INTERLEAVE. Proving ownership after the fact catches the theft; the start lock
+(`start_lock`) prevents it between two `start`s on one machine. Each holds an advisory `flock` on one
+file per port pair from the port check until `up` has returned and ownership is proven, so only one
+of them can be between "the ports are free" and "the ports are mine". It is released then, never held
+for the rack's life: from there on a held port is the lock. A second `start` waits a bounded time,
+then refuses naming the holder; nothing ever breaks the lock (the kernel drops it when its holder
+exits). The file lives in the system temp directory, `/tmp` where there is one, because a caller's
+own `TMPDIR` can be private to its session, and a lock no one else opens locks nothing.
 
 WHY THE SELFTEST HAS AN OUTER SERVER. `selftest` runs the whole rack under a second throwaway
 `TMUX_TMPDIR` that stands in for the default server, with a decoy session in it. A broken seal then
@@ -42,12 +59,14 @@ Stdlib only: it runs in the root's test job, before any project is installed.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -57,6 +76,7 @@ import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +117,11 @@ SOCKET_PATH_MAX = 100
 DECOY_SESSION = "dev-rack-decoy"
 PROBE_SESSION = "dev-rack-probe"
 PORT_FREE_SECONDS = 10.0
+#: How long a second `start` waits for the start lock: past one holder's worst case, which is `up`
+#: (its default timeout, plus the 30 s `start` allows it) and then a failed start's `stop` (`tldrack
+#: kill`'s 60 s and the port wait). Past it the holder is wedged, and that is the operator's to read.
+START_LOCK_WAIT_SECONDS = 240.0
+LOCK_POLL_SECONDS = 0.25
 
 
 class RackError(RuntimeError):
@@ -291,16 +316,16 @@ def _command_of(pid: int) -> str:
         return ""
 
 
+def _holder(pid: int | None) -> str:
+    """Who `pid` is, for a person: its pid and command line, or that no pid could be named."""
+    if pid is None:
+        return "an unnamed process"
+    return f"pid {pid} ({' '.join(_command_of(pid).split())[:80] or '?'})"
+
+
 def ports_held(port: int, status_port: int) -> list[str]:
     """One line per port something listens on, found by connecting; `lsof` only names the holder."""
-    held = []
-    for each in (port, status_port):
-        if not _accepts(each):
-            continue
-        pid = _listener_pid(each)
-        who = f"pid {pid} ({' '.join(_command_of(pid).split())[:80] or '?'})" if pid is not None else "an unnamed process"
-        held.append(f":{each} is held by {who}")
-    return held
+    return [f":{each} is held by {_holder(_listener_pid(each))}" for each in (port, status_port) if _accepts(each)]
 
 
 def _parent_of(pid: int) -> int | None:
@@ -391,11 +416,129 @@ def bridge_pane_pid(rack: Rack) -> int | None:
         return None
 
 
-def owns_listener(rack: Rack) -> bool:
-    """Does the listener on the status port descend from this rack's own bridge pane?"""
+def foreign_ports(rack: Rack) -> dict[int, str]:
+    """Each of the rack's ports something listens on that does not descend from this rack's own
+    bridge pane, with a line naming the holder. A listener `lsof` cannot name is foreign: what cannot
+    be proven the rack's own is never treated as its own. Empty: every held port is the rack's."""
     pane = bridge_pane_pid(rack)
-    pid = _listener_pid(rack.status_port)
-    return pane is not None and pid is not None and descends_from(pid, pane)
+    foreign = {}
+    for port in (rack.port, rack.status_port):
+        if not _accepts(port):
+            continue
+        pid = _listener_pid(port)
+        if pane is None or pid is None or not descends_from(pid, pane):
+            foreign[port] = f":{port} is held by {_holder(pid)}, outside this rack's bridge pane"
+    return foreign
+
+
+def not_own(rack: Rack) -> list[str]:
+    """One line per port of the rack its own bridge does not hold: free, or held by another process
+    (`foreign_ports`). Empty: both ports are this rack's."""
+    foreign = foreign_ports(rack)
+    return [
+        foreign.get(port) or f":{port} answers nothing"
+        for port in (rack.port, rack.status_port)
+        if port in foreign or not _accepts(port)
+    ]
+
+
+def require_own(rack: Rack) -> None:
+    """Refuse a rack whose bridge is not its own: the one ownership proof every caller makes
+    (module docstring § WHY START PROVES THE BRIDGE IS ITS OWN)."""
+    lines = not_own(rack)
+    if lines:
+        raise RackError("another rack holds the dev ports, not the one started here: " + "; ".join(lines))
+
+
+# -- the start lock ----------------------------------------------------------------
+
+
+def lock_dir() -> Path:
+    """The system temp directory the start lock lives in: `/tmp` where there is one, never under a
+    home directory (module docstring § WHY TWO STARTS CANNOT INTERLEAVE)."""
+    found = Path("/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()).resolve()
+    home = Path.home().resolve()
+    if found == home or home in found.parents:
+        raise RackError(f"the temp directory {found} is under the home directory: the start lock is never put there")
+    return found
+
+
+def start_lock_path(port: int, status_port: int) -> Path:
+    """The start lock of one port pair: one file per pair, so racks on other ports never wait."""
+    return lock_dir() / f"tldrack-dev-rack-{port}-{status_port}.lock"
+
+
+def _open_lock(path: Path) -> int:
+    """Open the lock file, made 0600 here when missing; refuse a link, or a file not this user's."""
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise RackError(f"cannot open the start lock {path} ({exc}): another user's rack may hold these ports") from exc
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        os.close(fd)
+        raise RackError(f"the start lock {path} is not a file of this user's: it is never used or removed here")
+    os.fchmod(fd, 0o600)
+    return fd
+
+
+def lock_holder(path: Path) -> str:
+    """Who the lock file says holds it, for a person: what its holder wrote on taking it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return "a holder that left no record"
+    with os.fdopen(fd) as held:
+        body = held.read(4096)
+    try:
+        record = json.loads(body)
+        return f"pid {record['pid']} ({_command_of(int(record['pid']))[:80] or 'gone'}), root {record['root']}, since {record['since']}"
+    except (ValueError, KeyError, TypeError):
+        return "a holder that left no record"
+
+
+@contextmanager
+def start_lock(
+    port: int,
+    status_port: int,
+    root: Path,
+    *,
+    wait: float = START_LOCK_WAIT_SECONDS,
+    say: Callable[[str], None] = print,
+) -> Iterator[Path]:
+    """Hold the port pair's start lock for the body, waiting at most `wait` seconds for it; refuse,
+    naming the holder, when it does not come. Never breaks it. Why: module docstring § WHY TWO
+    STARTS CANNOT INTERLEAVE."""
+    path = start_lock_path(port, status_port)
+    fd = _open_lock(path)
+    try:
+        deadline = time.monotonic() + wait
+        tries = 0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RackError(
+                        f"another sealed rack is starting on :{port}/:{status_port} ({lock_holder(path)}), and its start "
+                        f"held the lock past {wait:.0f} s: wait for it to finish, then look again; {path} is never broken"
+                    ) from None
+                tries += 1
+                if tries == 2:  # one poll in: a holder writes its record just after taking the lock
+                    say(f"dev-rack: another start holds :{port}/:{status_port} ({lock_holder(path)}): waiting up to {wait:.0f} s")
+                time.sleep(LOCK_POLL_SECONDS)
+        since = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, json.dumps({"pid": os.getpid(), "root": str(root), "since": since}).encode(), 0)
+        try:
+            yield path
+        finally:
+            os.ftruncate(fd, 0)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def start(
@@ -406,15 +549,33 @@ def start(
     tldrack: Sequence[str] = ("tldrack",),
     base: Mapping[str, str] | None = None,
     timeout: float = 90.0,
+    lock_wait: float = START_LOCK_WAIT_SECONDS,
     say: Callable[[str], None] = print,
 ) -> Rack:
-    """Start a sealed rack at `root` with `tldrack up`, and record it. Refuses while anything
-    listens on either port; a start that fails stops what it may have started."""
+    """Start a sealed rack at `root` with `tldrack up`, record it, and prove its bridge is its own.
+    Refuses while anything listens on either port, and while another `start` on the same ports is
+    between its port check and its proof (`start_lock`); a start that fails stops what it may have
+    started, and only that."""
     refuse_live_ports(port, status_port)
-    held = ports_held(port, status_port)
-    if held:
-        raise RackError("a dev port is taken, and a sealed rack never adopts or stops it: " + "; ".join(held))
     root = Path(root).resolve()
+    with start_lock(port, status_port, root, wait=lock_wait, say=say):
+        held = ports_held(port, status_port)
+        if held:
+            raise RackError("a dev port is taken, and a sealed rack never adopts or stops it: " + "; ".join(held))
+        return _start_up(root, port, status_port, tldrack=tldrack, base=base, timeout=timeout, say=say)
+
+
+def _start_up(
+    root: Path,
+    port: int,
+    status_port: int,
+    *,
+    tldrack: Sequence[str],
+    base: Mapping[str, str] | None,
+    timeout: float,
+    say: Callable[[str], None],
+) -> Rack:
+    """`start`'s body under the start lock, once the ports were found free."""
     env = sealed_env(root, port, status_port, base=base)
     write_config(root)
     # A selftest's outer TMUX_TMPDIR is part of its base, not of the seal: it is recorded so `stop`
@@ -445,37 +606,45 @@ def start(
         tail = "\n".join((ran.stderr or ran.stdout).strip().splitlines()[-6:])
         stop(rack, say=say)
         raise RackError(f"tldrack up failed ({ran.returncode}):\n{tail}")
+    try:
+        require_own(rack)
+    except RackError:
+        stop(rack, say=say)
+        raise
     say(f"dev-rack: up at {rack.url}")
     return rack
 
 
-def _wait_ports_free(rack: Rack, seconds: float = PORT_FREE_SECONDS) -> list[str]:
+def _wait_ports_free(rack: Rack, foreign: Sequence[int] = (), seconds: float = PORT_FREE_SECONDS) -> list[str]:
+    """Wait for the rack's own ports to free; a `foreign` one is not this stop's to free, so it is
+    never waited on. Returns every port still held."""
     deadline = time.monotonic() + seconds
     while True:
-        held = ports_held(rack.port, rack.status_port)
-        if not held or time.monotonic() >= deadline:
-            return held
+        waiting = [port for port in (rack.port, rack.status_port) if port not in foreign and _accepts(port)]
+        if not waiting or time.monotonic() >= deadline:
+            return ports_held(rack.port, rack.status_port)
         time.sleep(0.25)
 
 
 def stop(rack: Rack, *, say: Callable[[str], None] = print) -> list[str]:
     """Stop the rack `start` recorded and only that; returns what still holds a port (empty: stopped)."""
     env = rack.env()
-    if _accepts(rack.status_port):
-        if owns_listener(rack):
-            argv = [*rack.tldrack, "kill", "--port", str(rack.port), "--status-port", str(rack.status_port)]
-            say(f"dev-rack: {shlex.join(argv)}")
-            with suppress(OSError, subprocess.TimeoutExpired):
-                subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60, check=False)
-        else:
-            say(f"dev-rack: :{rack.status_port} is not this rack's bridge: left alone")
+    foreign = foreign_ports(rack)
+    if foreign:
+        # `tldrack kill` stops whatever ttyd holds the port it names: never while another holds one.
+        say("dev-rack: not this rack's, left alone: " + "; ".join(foreign.values()))
+    elif _accepts(rack.status_port):
+        argv = [*rack.tldrack, "kill", "--port", str(rack.port), "--status-port", str(rack.status_port)]
+        say(f"dev-rack: {shlex.join(argv)}")
+        with suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60, check=False)
     sockets = tmux_socket_dir(Path(env["TMUX_TMPDIR"]))
     for path in sorted(sockets.iterdir()) if sockets.is_dir() else []:
         # Only a socket inside the sealed directory: by construction this rack's own server.
         if path.is_socket() and path.resolve().parent == sockets.resolve():
             _tmux(env, "kill-server", socket_path=path)
             say(f"dev-rack: tmux kill-server on {path.name}")
-    held = _wait_ports_free(rack)
+    held = _wait_ports_free(rack, list(foreign))
     say("dev-rack: stopped" if not held else "dev-rack: still held: " + "; ".join(held))
     return held
 
@@ -513,7 +682,7 @@ def status(rack: Rack) -> dict[str, object]:
         "root": rack.root,
         "url": rack.url,
         "ports_held": ports_held(rack.port, rack.status_port),
-        "ours": up and owns_listener(rack),
+        "ours": not not_own(rack),
         "tmux_sessions": tmux_sessions(rack.env()),
     }
     if up:
