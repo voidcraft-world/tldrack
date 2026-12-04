@@ -11,6 +11,7 @@ can import the same modules as a package.
 | `office.html` | Every agent at a desk, in 3D (the rack's office button) |
 | `evals.html` | The eval results: one results file from `bench/results/`, eight panels |
 | `settings.html` | The rack's settings: setup, features, the terminal's appearance, launch directories (the rack's ALL SETTINGS button) |
+| `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
 
 ## Build and run
 

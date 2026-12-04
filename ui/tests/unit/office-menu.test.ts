@@ -6,7 +6,7 @@ import type { OfficeAgent } from '../../src/engine/terminal/agent-office-logic.t
 
 function agent(over: Partial<OfficeAgent> = {}): OfficeAgent {
     return { kind: 'agent', session: 'wt-nav', label: 'Fix the nav', emoji: '🤔', state: 'busy', pose: 'working', screen: 'CODE',
-        tool: null, detail: null, lead: false, focused: false, ...over };
+        tool: null, detail: null, lead: false, focused: false, decisions: 0, ...over };
 }
 function worktree(over: Partial<WorktreeButtonRow> = {}): WorktreeButtonRow {
     return { branch: 'fix/nav', dirty: false, ahead: 2, pr_status: null, pr_url: null, pr_error: null, ...over };

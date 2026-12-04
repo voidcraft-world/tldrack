@@ -659,6 +659,9 @@ function state_color(agent: OfficeAgent): string {
             <span v-if="hovered.tool && hovered.pose !== 'idle'" class="office__tip-detail">
                 {{ hovered.tool }}<template v-if="hovered.detail"> · {{ hovered.detail }}</template>
             </span>
+            <span v-if="hovered.decisions" class="office__tip-ask">
+                {{ hovered.decisions === 1 ? '1 decision waits' : `${hovered.decisions} decisions wait` }} on you · open it to answer
+            </span>
             <template v-if="hovered.island">
                 <IslandMark :island="hovered.island" />
                 <span :style="{ color: island_status(hovered.island).color }">{{ island_status(hovered.island).label }}</span>
@@ -744,6 +747,8 @@ function state_color(agent: OfficeAgent): string {
     opacity: 0.75;
     overflow-wrap: anywhere;
 }
+/* The DECISIONS card's amber (`LeadDecisionsCard.vue`): the one line here that asks for something. */
+.office__tip-ask { color: #f8c146; }
 .office__tip-hint {
     font-size: 0.72rem;
     opacity: 0.55;

@@ -14,6 +14,7 @@ registerHooks({ load(url, context, next) {
 } });
 const { AgentOfficeScene, OFFICE_MOTION, office_hop } = await import('../../src/engine/terminal/agent-office-scene.ts');
 const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts');
+const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
 const { Vector3, PerspectiveCamera } = await import('three');
@@ -180,6 +181,36 @@ test('an agent that wants you hops with a hand up, and its nameplate is planned 
         assert.equal(waiting.position.y, 0);
         assert.equal(hands.filter(item => item.visible).length, 0);
         assert.equal(pivot.rotation.z, 0);
+    });
+});
+
+test('a lead with decisions waiting hops and waves like a blocked agent, under a lamp that holds its own state', () => {
+    with_scene((scene) => {
+        const lead = { session: 'agent-b', live: true, state: 'free' as const, repo: 'app', waiting_decisions: 2 };
+        scene.update(build_office([rows[0], lead], null));
+        const named = (name: string) => objects(scene, object => object.name === name);
+        const waiting = named('robot').find(robot => robot.position.y > 0)!;
+        const floor = waiting.position.y;
+        const hand = named('raised-hand').find(item => item.visible)!;
+        assert.ok(waiting.getObjectById(hand.id), 'the raised hand is the lead\'s');
+        // It hops on the alarm's own beat with no alarm running.
+        scene.tick(OFFICE_MOTION.hop_air_ms / 2);
+        assert.equal(waiting.position.y, floor + OFFICE_MOTION.hop_height);
+        scene.tick(1000);
+        assert.equal(waiting.position.y, floor);
+        // The lamp is the state, the hop is the ask: `free` green, the same at the alarm's peak and its trough.
+        const lamp = hand.material as unknown as { color: { getHex(): number } };
+        scene.tick(0);
+        const at_peak = lamp.color.getHex();
+        scene.tick(800);
+        assert.equal(lamp.color.getHex(), at_peak);
+        assert.equal(at_peak, TERMINAL_STATUS_FLAGS.free_color);
+
+        // Answered or deferred: the count is gone, and it stands idle, arm at its side.
+        scene.update(build_office([rows[0], { ...lead, waiting_decisions: undefined }], null));
+        scene.tick(OFFICE_MOTION.hop_air_ms / 2);
+        assert.equal(waiting.position.y, floor);
+        assert.equal(named('raised-hand').filter(item => item.visible).length, 0);
     });
 });
 

@@ -12,12 +12,23 @@
  * Placement (the canvas pane where one is mounted, under the row anywhere else) is the rack's
  * (`AgentRackComponent.vue`, the `<Teleport>`).
  *
- * A decision is text the operator must read whole to answer, so its title, stance and detail wrap
- * and never end in an ellipsis: a hover `title` does not exist on touch. Only the labels (the
- * header, the buttons) keep one clipped line. The detail scrolls inside itself past about six
- * lines, so a long one never pushes the answers off the card.
+ * A DECISION IS TEXT THE OPERATOR MUST READ WHOLE TO ANSWER. So nothing the lead wrote ends in an
+ * ellipsis: the title, the stance, the detail and each option wrap, because a hover `title` does not
+ * exist on touch and an option cut off after its first words is not a choice. Only the card's own
+ * verbs (KEEP, ANSWER, DEFER, POP OUT) keep one line. A detail longer than `DETAIL_LINES` is cut
+ * where the reader can see it and opened with one press (`ExpandableText.vue` owns why it never
+ * scrolls inside itself).
+ *
+ * THE TYPE FOLLOWS THE SURFACE. Every size here is an `em` of the card's own, which is
+ * `--canvas-card-font`: the canvas pane sets it from its width, so a pane dragged wider reads
+ * larger (`AgentCanvasPane.vue`), and the DECISIONS window sets a reading size. Under a row,
+ * where nothing sets it, the card takes its floor.
+ *
+ * `reader` is that window's card (`decisions/DecisionsPage.vue`): the detail is never cut, the head
+ * carries the run's title, and there is no POP OUT, which would open the window it is already in.
  */
 import { computed, nextTick, ref, watch } from 'vue';
+import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import {
     decision_choices,
@@ -31,8 +42,16 @@ import {
     type LeadRun,
 } from './lead-client.ts';
 
-const props = defineProps<{ run: LeadRun; decisions: Decision[]; frozen: boolean }>();
-const emit = defineEmits<{ (event: 'decide', request: DecisionRequest): void }>();
+const props = defineProps<{ run: LeadRun; decisions: Decision[]; frozen: boolean; reader?: boolean }>();
+const emit = defineEmits<{
+    (event: 'decide', request: DecisionRequest): void;
+    /** POP OUT: the surface that holds the card opens the DECISIONS window (`config/pages.ts`). */
+    (event: 'pop_out'): void;
+}>();
+
+/** A detail shows this many lines before it is cut: most are whole at any pane width, and the longest
+ *  the bridge takes (2000 characters) still leaves its answers within a scroll. */
+const DETAIL_LINES = 12;
 
 /** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
 const ARM_MS = 4000;
@@ -140,11 +159,21 @@ function stance_title(line: CardLine): string {
 <template>
     <section
         class="lead"
+        :class="{ 'lead--reader': reader }"
         :aria-label="`LEAD ${run.id}: ${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'} waiting on you`"
         @click.stop
     >
-        <header class="lead__head fui-techtext" :title="run.title || run.id">
-            DECISIONS · {{ run.id }}
+        <header class="lead__head">
+            <span class="lead__run fui-techtext" :title="run.title || run.id">
+                DECISIONS · {{ run.id }}<template v-if="reader && run.title"> · {{ run.title }}</template>
+            </span>
+            <button
+                v-if="!reader"
+                type="button"
+                class="lead__btn lead__btn--quiet"
+                title="Every decision waiting on you, whole and at reading size, with the same answers (opens a window)"
+                @click.stop="emit('pop_out')"
+            >POP OUT</button>
         </header>
         <div v-for="line in lines" :key="line.decision.key" class="lead__item">
             <div class="lead__line">
@@ -154,7 +183,12 @@ function stance_title(line: CardLine): string {
                     :title="stance_title(line)"
                 >{{ line.stance.text }}</span>
             </div>
-            <p v-if="line.decision.detail.trim()" class="lead__detail">{{ line.decision.detail }}</p>
+            <ExpandableText
+                v-if="line.decision.detail.trim()"
+                class="lead__detail"
+                :text="line.decision.detail"
+                :lines="reader ? 0 : DETAIL_LINES"
+            />
             <div class="lead__acts">
                 <button
                     v-if="line.choices.keep"
@@ -225,37 +259,52 @@ function stance_title(line: CardLine): string {
 .lead {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 0.5em;
     min-width: 0;
-    padding: 6px 8px;
+    padding: 0.5em 0.65em;
     border-left: 2px solid rgba(244, 247, 255, 0.28);
     background: var(--rack-raised, #383c42);
     color: var(--rack-text, #edf0f3);
-    font-size: 12.5px;
+    /* The one size every other size here is an `em` of. Who sets the variable: this file's note. */
+    font-size: var(--canvas-card-font, 13px);
+    line-height: 1.45;
     cursor: default;
 }
 .lead__head {
-    font-size: 0.68rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    min-width: 0;
+}
+.lead__run {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.85em;
     letter-spacing: 0.12em;
     color: var(--rack-muted, #b5bdc6);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* In the window the run's title is part of the head, and a title is never cut. */
+.lead--reader .lead__run {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .lead__item {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 0.4em;
     min-width: 0;
 }
 .lead__item + .lead__item {
-    padding-top: 6px;
+    padding-top: 0.6em;
     border-top: 1px solid rgba(244, 247, 255, 0.08);
 }
 .lead__line {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 0.2em;
     min-width: 0;
 }
 .lead__title,
@@ -265,9 +314,15 @@ function stance_title(line: CardLine): string {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+/* The question itself: the strongest ink on the card. */
+.lead__title {
+    font-size: 1.08em;
+    font-weight: 600;
+    line-height: 1.35;
+}
 .lead__stance {
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-    font-size: 0.72rem;
+    font-size: 0.88em;
     letter-spacing: 0.04em;
     color: var(--rack-muted, #b5bdc6);
 }
@@ -275,30 +330,20 @@ function stance_title(line: CardLine): string {
     color: #f8c146;
     letter-spacing: 0.1em;
 }
-/* The lead's own words, in the card's body ink. About six lines, then it scrolls in place. The
-   newlines the lead wrote are kept. */
+/* The lead's own words, in the card's body ink. */
 .lead__detail {
-    --lead-detail-line: 1.4;
-    margin: 0;
-    max-height: calc(6em * var(--lead-detail-line));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    white-space: pre-line;
-    line-height: var(--lead-detail-line);
     color: var(--rack-text, #edf0f3);
 }
 .lead__acts,
 .lead__defer {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 0.5em;
 }
 .lead__btn {
-    min-height: 28px;
-    max-width: 16em;
-    padding: 0 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: 0 0 auto;
+    min-height: 2.5em;
+    padding: 0 0.9em;
     white-space: nowrap;
     border-radius: 2px;
     border: 1px solid rgba(244, 247, 255, 0.32);
@@ -306,17 +351,26 @@ function stance_title(line: CardLine): string {
     color: var(--rack-text, #edf0f3);
     font: inherit;
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-    font-size: 0.72rem;
+    font-size: 0.88em;
     letter-spacing: 0.1em;
     cursor: pointer;
 }
 .lead__btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 .lead__btn:focus-visible { outline: 1px solid #42ffa8; outline-offset: 2px; }
 .lead__btn:disabled { cursor: not-allowed; opacity: 0.45; }
-/* An option is the lead's own words: sentence case, not a mono verb. */
+/* An option is the lead's own words: sentence case, not a mono verb, and it wraps whole. A button
+   may be as wide as the card and as tall as its words need. */
 .lead__btn--option {
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0.45em 0.9em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    line-height: 1.3;
     font-family: inherit;
-    font-size: 0.78rem;
+    font-size: 0.96em;
     letter-spacing: 0;
 }
 .lead__btn--quiet {
@@ -330,14 +384,14 @@ function stance_title(line: CardLine): string {
 }
 .lead__answer {
     display: flex;
-    gap: 6px;
+    gap: 0.5em;
     min-width: 0;
 }
 .lead__answer input {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 28px;
-    padding: 0 8px;
+    min-height: 2.2em;
+    padding: 0 0.6em;
     border-radius: 2px;
     border: 1px solid rgba(244, 247, 255, 0.28);
     background: rgba(0, 0, 0, 0.25);

@@ -19,6 +19,7 @@ import {
     parse_lead_state,
     post_decision,
     run_progress,
+    waiting_decisions,
     with_decision_secret,
     type Decision,
     type LeadRun,
@@ -108,6 +109,23 @@ describe('the reads both surfaces share', () => {
         ] });
         assert.deepEqual(open_decisions(r).map((d) => d.key), ['a']);
         assert.equal(deferred_count(r), 1);
+    });
+
+    test('waiting decisions is the count the card draws: the row\'s own run, open and not deferred', () => {
+        const state = { runs: [
+            run({ decisions: [
+                decision({ key: 'a' }),
+                decision({ key: 'b', deferred: true, defer_until: 999 }),
+                decision({ key: 'c', state: 'answered' }),
+            ] }),
+            run({ id: 'R8' }),
+        ] };
+        // The snapshot row's own count includes the deferred one: it is not what waits NOW.
+        assert.equal(waiting_decisions(state, { run: 'R7', open_decisions: 2 }), 1);
+        assert.equal(waiting_decisions(state, { run: 'R8', open_decisions: 0 }), 0);
+        assert.equal(waiting_decisions(state, { run: null, open_decisions: 0 }), 0);
+        assert.equal(waiting_decisions(state, undefined), 0);
+        assert.equal(waiting_decisions(undefined, { run: 'R7', open_decisions: 2 }), 0, 'no lead state, no claim');
     });
 
     test('stance: BLOCKS with its steps, or ASSUMING with the assumption', () => {

@@ -87,6 +87,8 @@ export interface RackSession {
     auto_name?: string;
     /** The office relay's resolved rack status mark; owned by session-status-emoji.ts. */
     status_emoji?: string;
+    /** Decisions waiting, on a relayed office session only: owned by agent-office-link.ts — see the note there. */
+    waiting_decisions?: number;
     /** Carried from the snapshot's `created_at` (`SessionStatus.created_at`). */
     created_at?: number;
     state: RackState;

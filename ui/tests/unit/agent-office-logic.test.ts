@@ -12,6 +12,7 @@ import {
     office_screen,
     office_summary,
     room_extent,
+    waiting_words,
     type OfficeLayout,
 } from '../../src/engine/terminal/agent-office-logic.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
@@ -46,6 +47,41 @@ describe('pose and screen', () => {
         assert.equal(office_screen('attention', 'desk'), '?');
         assert.equal(office_screen('background', 'desk'), 'BG');
         assert.equal(office_screen('free', 'codebase'), '');
+    });
+
+    test('a decision waiting stands the agent up whatever its state, and the screen asks once its turn is over', () => {
+        for (const state of ['free', 'done', 'unknown', 'background', 'busy', 'attention'] as const) {
+            assert.equal(office_pose(state, 'codebase', 1), 'waiting', state);
+        }
+        assert.equal(office_pose('free', 'desk', 0), 'idle');
+        assert.equal(office_screen('free', 'desk', 2), '?');
+        assert.equal(office_screen('done', 'desk', 1), '?');
+        assert.equal(office_screen('busy', 'tests', 1), 'TEST', 'while it works, the work\'s word');
+        assert.equal(office_screen('background', 'desk', 1), 'BG');
+        assert.equal(office_screen('free', 'desk', 0), '');
+    });
+
+    test('a lead with decisions waiting takes the NEEDS YOU band and says how many', () => {
+        const layout = build_office([
+            agent('lead', { state: 'free', waiting_decisions: 2, status_emoji: '🙋' }),
+            agent('quiet', { state: 'free' }),
+            agent('svc-vite', { state: 'free', waiting_decisions: 3 }),
+        ]);
+        const by_session = new Map(desks(layout).map(({ desk }) => [desk.agent.session, desk.agent]));
+        const lead = by_session.get('lead')!;
+        assert.deepEqual([lead.pose, lead.screen, lead.decisions, lead.emoji], ['waiting', '?', 2, '🙋']);
+        assert.equal(office_band(lead), 'waiting');
+        assert.equal(waiting_words(lead), '2 DECISIONS');
+        assert.equal(waiting_words({ state: 'free', decisions: 1 }), '1 DECISION');
+        // A blocked prompt is answered in the terminal: it outranks the count.
+        assert.equal(waiting_words({ state: 'attention', decisions: 2 }), 'WANTS YOU');
+        assert.equal(waiting_words({ state: 'attention', decisions: 0 }), 'WANTS YOU');
+        assert.deepEqual([by_session.get('quiet')!.pose, by_session.get('quiet')!.decisions], ['idle', 0]);
+        assert.equal(by_session.get('svc-vite')!.decisions, 0, 'a cabinet leads nothing');
+        assert.equal(office_summary(layout), '2 agents · 1 service · 1 wants you');
+        // Without the relay's resolved mark, the same precedence runs here.
+        const [{ desk }] = desks(build_office([agent('lead', { state: 'free', waiting_decisions: 1 })]));
+        assert.equal(desk.agent.emoji, '🙋');
     });
 
     test('an agent reads its activity zone off the row', () => {

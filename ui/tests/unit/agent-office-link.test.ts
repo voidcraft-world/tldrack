@@ -81,6 +81,61 @@ describe('the projection a rack relays', () => {
         });
     });
 
+    test('a lead\'s decisions waiting are counted from the rack\'s lead state, and only for a live session', () => {
+        const decision = (key: string, over: Record<string, unknown> = {}) => ({
+            key, source: 'lead', session: 'lead-a', run_id: 'R7', title: 'Which store?', detail: '', options: null, opened_at: 1,
+            defer_until: null, deferred: false, blocking: false, assumption: 'sqlite', state: 'open' as const, steps: [], ...over,
+        });
+        const run = (id: string, decisions: ReturnType<typeof decision>[]) => ({
+            id, title: id, state: 'open' as const, lead_session: null, lead_live: true, profile: null, plan_path: null,
+            created_at: 1, steps: [], decisions,
+        });
+        const source: OfficeSource = {
+            sessions: [
+                row('lead-a', { state: 'free', lead: { run: 'R7', open_decisions: 3 } }),
+                row('lead-b', { state: 'free', lead: { run: 'R8', open_decisions: 1 } }),
+                row('lead-gone', { state: 'free', live: false, lead: { run: 'R7', open_decisions: 3 } }),
+                row('worker', { state: 'busy' }),
+            ],
+            focused: null,
+            reachable: true,
+            lead: { runs: [
+                run('R7', [decision('a'), decision('b'), decision('c', { deferred: true, defer_until: 99 })]),
+                run('R8', [decision('d', { deferred: true, defer_until: 99 })]),
+            ] },
+        };
+        const rack = office_rack(source);
+        assert.deepEqual(rack.sessions.map((entry) => [entry.session, entry.waiting_decisions, entry.status_emoji]), [
+            ['lead-a', 2, '🙋'],
+            ['lead-b', undefined, '○'],
+            ['lead-gone', undefined, '💀'],
+            ['worker', undefined, '🤔'],
+        ]);
+        // The office draws nothing else of a run: the row's `lead` does not cross.
+        assert.equal('lead' in rack.sessions[0], false);
+        // Across the channel, and into the pose.
+        const message = parse_office_message(JSON.parse(JSON.stringify({ type: 'office:rack', rack })));
+        assert.ok(message?.type === 'office:rack');
+        assert.deepEqual(message.rack.sessions, rack.sessions);
+        const agents = build_office(message.rack.sessions).rooms.flatMap((room) => room.desks.map((desk) => desk.agent));
+        assert.deepEqual(agents.map((agent) => [agent.session, agent.pose, agent.decisions]).sort(),
+            [['lead-a', 'waiting', 2], ['lead-b', 'idle', 0], ['worker', 'thinking', 0]]);
+        // A rack with no lead state claims nothing, whatever a row's own count says.
+        assert.equal(office_rack({ ...source, lead: undefined }).sessions[0].waiting_decisions, undefined);
+    });
+
+    test('a count off the wire is a whole number in range, or it is nothing', () => {
+        const parsed = (value: unknown, live = true) => {
+            const message = parse_office_message({ type: 'office:rack', rack: { sessions: [{ ...row('a'), live, waiting_decisions: value }] } });
+            assert.ok(message?.type === 'office:rack');
+            return message.rack.sessions[0].waiting_decisions;
+        };
+        assert.equal(parsed(2), 2);
+        assert.equal(parsed(9999), 64, 'a run holds at most 64');
+        for (const junk of [0, -1, 1.5, NaN, '2', null, true]) assert.equal(parsed(junk), undefined, String(junk));
+        assert.equal(parsed(2, false), undefined, 'a dead session waits for nothing');
+    });
+
     test('a detached rack relays itself frozen', () => {
         const rack = office_rack({ sessions: [row('a')], focused: 'a', reachable: true, attached: false });
         assert.equal(rack.frozen, true);

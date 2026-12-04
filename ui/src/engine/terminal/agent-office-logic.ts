@@ -6,6 +6,11 @@
  * exactly when they need reading. Here what an agent is doing is drawn ON its
  * desk (the screen's word, the lamp's hue, standing up when it wants you).
  *
+ * WANTS YOU is two things, and one pose. A session in `attention` is blocked at its
+ * prompt. A lead with decisions waiting is not: it ended its turn, reads `free`, and
+ * the answer it needs is on its DECISIONS card. Both stand up and take the NEEDS YOU
+ * band (`office_pose`); state alone would leave the lead idle among the finished.
+ *
  * BANDS. A room is cut into up to three: NEEDS YOU, WORKING, IDLE
  * (`OFFICE_BANDS`), side by side, each a block of desks of its own. A screen
  * faces only its seat, so in a room where the working agents sat wherever their
@@ -40,7 +45,7 @@ export type OfficePose =
     | 'working'
     /** Busy, no tool yet (Claude reasoning): seated, screen on, `···`. */
     | 'thinking'
-    /** Attention — it asked you something: STANDING beside the desk. */
+    /** It asked you something (`attention`, or decisions waiting): STANDING beside the desk. */
     | 'waiting'
     /** Turn over (free / done / unknown): standing without furniture. Background keeps its desk. */
     | 'idle';
@@ -63,6 +68,8 @@ export interface OfficeAgent {
     lead: boolean;
     /** The rack's live pane is on this session. */
     focused: boolean;
+    /** Decisions its run has waiting on the operator now; 0 for any session that leads none. */
+    decisions: number;
     island?: SessionIsland;
 }
 
@@ -173,11 +180,19 @@ export const OFFICE_GEOMETRY = {
 /** The project room for agents with no repo and no cwd. */
 export const OFFICE_UNPLACED_LABEL = 'OTHER';
 
-/** A pose for a state + activity. State outranks activity (`agent-zone-logic.ts` `target_zone`). */
-export function office_pose(state: TerminalDisplayState, zone: AgentZoneKey): OfficePose {
-    if (state === 'attention') return 'waiting';
+/** A pose for a state + activity. State outranks activity (`agent-zone-logic.ts` `target_zone`),
+ *  and a decision waiting outranks both: the operator owes an answer whatever the lead does meanwhile. */
+export function office_pose(state: TerminalDisplayState, zone: AgentZoneKey, decisions = 0): OfficePose {
+    if (state === 'attention' || decisions > 0) return 'waiting';
     if (state !== 'busy') return 'idle';
     return zone === 'thinking' ? 'thinking' : 'working';
+}
+
+/** The nameplate's second line for an agent in the `waiting` pose: `WANTS YOU` at a blocked prompt
+ *  (the terminal is where it is answered), else how many decisions wait on its card. */
+export function waiting_words(agent: Pick<OfficeAgent, 'state' | 'decisions'>): string {
+    if (agent.state === 'attention' || agent.decisions <= 0) return 'WANTS YOU';
+    return agent.decisions === 1 ? '1 DECISION' : `${agent.decisions} DECISIONS`;
 }
 
 /** The monitor's word per zone. `desk` never shows: idle agents have no furniture. */
@@ -191,11 +206,13 @@ const SCREEN_WORD: Readonly<Record<AgentZoneKey, string>> = {
     web: 'WEB',
 };
 
-/** The screen for a state + zone. A background session keeps its screen on: work is still running. */
-export function office_screen(state: TerminalDisplayState, zone: AgentZoneKey): string {
+/** The screen for a state + zone. A background session keeps its screen on: work is still running.
+ *  A lead with decisions waiting shows `?` once its turn is over; while it works, the work's word. */
+export function office_screen(state: TerminalDisplayState, zone: AgentZoneKey, decisions = 0): string {
     if (state === 'background') return 'BG';
     if (state === 'attention') return '?';
-    return state === 'busy' ? SCREEN_WORD[zone] : '';
+    if (state === 'busy') return SCREEN_WORD[zone];
+    return decisions > 0 ? '?' : '';
 }
 
 /** Does this row get a desk? Live agents only; a service shell is machinery. */
@@ -206,18 +223,20 @@ export function has_desk(entry: RackSession): boolean {
 function to_agent(entry: RackSession, lead: boolean, focused: string | null): OfficeAgent {
     const zone = target_zone(entry.state, entry.activity);
     const service = is_service_session(entry.session);
+    const decisions = service ? 0 : entry.waiting_decisions ?? 0;
     return {
         kind: service ? 'service' : 'agent',
         session: entry.session,
         label: service ? entry.session : entry.auto_name || entry.session,
         emoji: service ? '' : entry.status_emoji ?? session_status_emoji(entry, 0),
         state: entry.state,
-        pose: service ? 'idle' : office_pose(entry.state, zone),
-        screen: service ? (entry.state === 'unknown' ? 'SERVICE' : entry.state.toUpperCase()) : office_screen(entry.state, zone),
+        pose: service ? 'idle' : office_pose(entry.state, zone, decisions),
+        screen: service ? (entry.state === 'unknown' ? 'SERVICE' : entry.state.toUpperCase()) : office_screen(entry.state, zone, decisions),
         tool: entry.activity?.tool ?? null,
         detail: entry.activity?.detail ?? null,
         lead,
         focused: entry.session === focused,
+        decisions,
         ...(!service && entry.island ? { island: entry.island } : {}),
     };
 }

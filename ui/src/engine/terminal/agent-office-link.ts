@@ -26,6 +26,13 @@
  * it through the transport its own buttons use. The rack re-checks the verb against
  * the rack it holds NOW (`office_action_allowed`): the office's picture is up to a
  * poll old, and a PR button that became CLEAN under an armed menu must not clean.
+ *
+ * DECISIONS WAITING. A lead that escalated a decision ends its turn and reads `free`, so its
+ * state alone would stand it idle while the operator owes it an answer. The relay therefore
+ * resolves `waiting_decisions` per session from the lead state the rack already holds
+ * (`agent-rack/lead-client.ts` `waiting_decisions` owns the count) and the office stands that
+ * robot up to hop (`agent-office-logic.ts` `office_pose`). Resolved HERE, like `status_emoji`:
+ * the office never sees a run, only the one number it draws.
  */
 import { parse_status_emoji, session_status_emoji } from './session-status-emoji.ts';
 import { parse_office_resources, type OfficeResources } from './office-resources.ts';
@@ -35,6 +42,7 @@ import { z } from 'zod';
 import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
 import type { ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
+import { waiting_decisions, type LeadState } from '../../agent-rack/lead-client.ts';
 import { worktree_button_view, worktree_for_session, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
 import { parse_repo_payload, REPO_LIMITS, type RepoSlot } from './repo-payload.ts';
 
@@ -47,6 +55,8 @@ export const OFFICE_LISTENER_TTL_MS = 12_000;
 export const OFFICE_STALE_MS = 15_000;
 /** A rack bigger than this is malformed, not large. */
 const MAX_SESSIONS = 500;
+/** A run holds at most this many decisions (`@tldrack/schemas/lead.ts` `lead_run_schema`). */
+const MAX_WAITING_DECISIONS = 64;
 
 /** A verb the office's menu sends: each is the `RackAction` of the same name. */
 export type OfficeAction = 'kill' | 'pr' | 'cleanup';
@@ -86,13 +96,16 @@ export type OfficeMessage =
 
 const STATES: readonly TerminalDisplayState[] = ['busy', 'background', 'attention', 'free', 'unknown', 'done'];
 
-/** The fields the office draws, and nothing else: the projection a rack relays. */
-export function office_session(entry: RackSession, now_s = Date.now() / 1000): RackSession {
+/** The fields the office draws, and nothing else: the projection a rack relays. `waiting` is the
+ *  session's decisions waiting on the operator; a session tmux no longer has waits for nothing. */
+export function office_session(entry: RackSession, now_s = Date.now() / 1000, waiting = 0): RackSession {
+    const decisions = entry.live ? valid_waiting(waiting) : 0;
     return {
         session: entry.session,
         state: entry.state,
         live: entry.live,
-        status_emoji: session_status_emoji({ ...entry, dim: !entry.live }, now_s),
+        status_emoji: session_status_emoji({ ...entry, dim: !entry.live, waiting_decisions: decisions }, now_s),
+        ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(entry.auto_name ? { auto_name: entry.auto_name } : {}),
         ...(entry.model_label ? { model_label: entry.model_label } : {}),
         ...(valid_context(entry.context_left) ? { context_left: entry.context_left } : {}),
@@ -102,6 +115,11 @@ export function office_session(entry: RackSession, now_s = Date.now() / 1000): R
         ...(entry.activity ? { activity: entry.activity } : {}),
         ...(entry.island ? { island: entry.island } : {}),
     };
+}
+
+/** A count of waiting decisions off either side of the wire: a whole number in range, else none. */
+function valid_waiting(value: unknown): number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_WAITING_DECISIONS) : 0;
 }
 
 function valid_context(value: unknown): value is number {
@@ -207,10 +225,13 @@ export function parse_office_session(raw: unknown): RackSession | null {
     const model_label = optional_string(row.model_label);
     const repo = optional_string(row.repo);
     const cwd = optional_string(row.cwd);
+    const live = row.live !== false;
+    const decisions = live ? valid_waiting(row.waiting_decisions) : 0;
     return {
         session,
         state,
-        live: row.live !== false,
+        live,
+        ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(auto_name ? { auto_name } : {}),
         ...(status_emoji ? { status_emoji } : {}),
         ...(model_label ? { model_label } : {}),
@@ -306,6 +327,8 @@ export interface OfficeSource {
     profiles?: readonly ProfileInfo[];
     devices?: readonly DeviceRow[];
     repo?: RepoSlot;
+    /** The runs and their decisions (`RackPayload.lead`): what `waiting_decisions` is counted from. */
+    lead?: LeadState;
 }
 
 /** What a rack relays for its payload. */
@@ -320,7 +343,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
         machines: office_machines(payload.devices ?? []),
     });
     return {
-        sessions: payload.sessions.map(entry => office_session(entry)),
+        sessions: payload.sessions.map(entry => office_session(entry, undefined, waiting_decisions(payload.lead, entry.lead))),
         focused: payload.focused,
         reachable: payload.reachable,
         frozen: payload.attached === false,
