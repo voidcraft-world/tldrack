@@ -165,6 +165,18 @@ def test_refuses_paths_outside_the_config_dir(candidate):
     assert is_allowed_transcript(candidate) is False
 
 
+def test_refuses_a_path_holding_a_nul_under_the_config_dir(tmp_path):
+    """No file name holds a NUL, and `realpath` raises on one: a hook body carrying it is refused like any path
+    outside the root, and the tracker keeps its prior reading instead of turning the hook into a 500."""
+    hostile = f"{tmp_path}/projects/a\0b.jsonl"
+    assert normalize_transcript_path(hostile) is None
+    path = str(tmp_path / "t.jsonl")
+    _write(path, _line(model="claude-opus-4-8", usage=_usage(o=3)))
+    tracker = TranscriptTracker()
+    tracker.update("s", path)
+    assert tracker.update("s", hostile) == ("claude-opus-4-8", _usage(o=3))
+
+
 def test_refuses_traversal_back_out_of_the_config_dir(tmp_path):
     # realpath collapses `..` before the prefix test, so this cannot escape.
     assert is_allowed_transcript(f"{tmp_path}/../../../../etc/hosts.jsonl") is False
@@ -769,6 +781,8 @@ def test_the_edit_count_is_bounded():
         (None, False),
         ("What now?\n\nNothing left to do.", False),
         ("Ready to merge?\n`", True),
+        ("\n   \n\t\n", False),
+        ("**\n``", False),
     ],
 )
 def test_ends_on_question_reads_the_last_line(text, asks):
@@ -960,3 +974,54 @@ def test_the_tracker_serves_the_opening_and_keeps_it_across_reads(tmp_path):
         handle.write(json.dumps(_assistant("m2", _text("Green."))) + "\n")
     tracker.update("vc-1", str(path))
     assert tracker.turn_opening("vc-1") == ask, "a reply is not a new turn: the incremental read keeps it"
+
+
+# ── a test run's result in the shapes a tool_result carries ──────────────────
+
+
+def test_a_result_given_as_text_blocks_is_read_like_a_string():
+    """Claude Code sends some results as a list of content blocks: the text blocks are joined and read by the same
+    rule, so a summary in the last block decides and a non-text block (an image) adds nothing. Each block starts a
+    line, so a runner whose summary is read at a line's start (node --test's TAP) still reads."""
+    blocks = [{"type": "text", "text": "...."}, {"type": "image", "source": {}}, {"type": "text", "text": "4 passed"}]
+    assert fold_turn_trace(None, [_call("a", "pytest -q"), _answer("a", blocks)])["tests_passed"] is True
+    tap = [{"type": "text", "text": "# tests 2"}, {"type": "text", "text": "# pass 2"}]
+    assert fold_turn_trace(None, [_call("t", "node --test a.test.ts"), _answer("t", tap)])["tests_passed"] is True
+    failed = [{"type": "text", "text": "F..."}, {"type": "text", "text": "1 failed, 3 passed in 0.2s"}]
+    assert fold_turn_trace(None, [_call("b", "pytest -q"), _answer("b", failed)])["tests_passed"] is False
+    rejected = [{"type": "text", "text": "The user doesn't want to proceed with this tool use. The tool use was rejected"}]
+    assert fold_turn_trace(None, [_call("c", "pytest"), _answer("c", rejected, is_error=True)])["tests_passed"] is None
+
+
+@pytest.mark.parametrize("content", [None, {"text": "12 passed"}, 12])
+def test_a_result_with_no_readable_text_says_nothing(content):
+    """A content shape the reader does not know is no evidence: the run's result is unknown, never a pass read off a
+    stray field, and the call is no longer waited on."""
+    trace = fold_turn_trace(None, [_call("a", "pytest -q"), _answer("a", content)])
+    assert (trace["tests"], trace["tests_passed"], trace["pending"]) == (True, None, {})
+
+
+def test_a_call_with_no_id_ran_but_waits_on_nothing():
+    """A tool_use with no string id cannot be paired with a result: the turn still ran tests, its outcome stays
+    unknown, a commit without one is never counted, and nothing is held waiting for an answer that cannot match."""
+    no_id = [_call(None, "pytest -q"), _answer(None, "3 passed"), _call(None, "git commit -m x"), _answer(None, "[x] y")]
+    trace = fold_turn_trace(None, no_id)
+    assert (trace["tests"], trace["tests_passed"], trace["commit"], trace["pending"]) == (True, None, False, {})
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_tracker_keeps_prior_when_the_transcript_turns_unreadable(tmp_path):
+    """The file is there (its size is read) but cannot be opened: the read changes nothing, so the reading so far
+    stands, never an error out of a hook."""
+    path = tmp_path / "t.jsonl"
+    _write(str(path), _line(model="claude-opus-4-8", usage=_usage(o=3)))
+    tracker = TranscriptTracker()
+    assert tracker.update("s", str(path)) == ("claude-opus-4-8", _usage(o=3))
+    with open(path, "ab") as handle:
+        handle.write(_line(model="claude-opus-5", usage=_usage(o=9)) + b"\n")
+    path.chmod(0)
+    try:
+        assert tracker.update("s", str(path)) == ("claude-opus-4-8", _usage(o=3))
+    finally:
+        path.chmod(0o600)
+    assert tracker.update("s", str(path)) == ("claude-opus-5", _usage(o=12)), "readable again: the new line folds once"

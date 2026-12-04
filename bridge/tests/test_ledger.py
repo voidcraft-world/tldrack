@@ -669,6 +669,90 @@ def test_rotate_generation_takes_the_next_free_name(tmp_path: Path):
     assert archive.generation_path(dest, 2).read_bytes() == b"current" and not dest.exists()
 
 
+def test_rotating_an_archive_that_is_not_there_takes_no_name(tmp_path: Path):
+    """A file the index saw rewritten whose archive is gone (deleted by hand, or never written): there is nothing to
+    keep, so no generation name is spent and none is created; the number asked for comes back unused."""
+    dest = tmp_path / "raw" / "t.jsonl.zst"
+    assert archive.rotate_generation(dest, 3) == 3
+    assert not dest.parent.exists() or not any(dest.parent.iterdir())
+
+
+def test_cut_back_leaves_an_archive_that_is_not_there_alone(tmp_path: Path):
+    """The index committed a length for an archive since deleted: nothing to cut, nothing created in its place."""
+    dest = tmp_path / "raw" / "t.jsonl.zst"
+    assert archive.cut_back(dest, 128) == 0
+    assert not dest.exists()
+
+
+def test_a_source_shorter_than_its_measured_size_archives_what_it_holds(tmp_path: Path):
+    """`size` comes from a stat taken before the read: a file cut down in between ends the read at its real end,
+    every whole line it did hold is archived once, and the count says exactly that much."""
+    src, dest = tmp_path / "t.jsonl", tmp_path / "raw" / "t.jsonl.zst"
+    src.write_bytes(b'{"a":1}\n{"b":2}\n')
+    assert archive.append_lines(src, dest, 0, 4096) == src.stat().st_size
+    assert archive.read_archive(dest) == src.read_bytes()
+
+
+def test_a_backlog_with_no_whole_line_archives_nothing(tmp_path: Path):
+    """A line still being written (no newline yet) waits for the next run: no frame, and 0 consumed, so the next
+    run starts at the same offset."""
+    src, dest = tmp_path / "t.jsonl", tmp_path / "raw" / "t.jsonl.zst"
+    src.write_bytes(b'{"half": "of a line')
+    assert archive.append_lines(src, dest, 0, src.stat().st_size) == 0
+    assert dest.stat().st_size == 0
+    src.write_bytes(src.read_bytes() + b'"}\n')
+    assert archive.append_lines(src, dest, 0, src.stat().st_size) == src.stat().st_size
+    assert archive.read_archive(dest) == src.read_bytes()
+
+
+def test_a_gzip_archive_round_trips_and_reads_by_its_extension(tmp_path: Path):
+    """The codec is the extension's, not the interpreter's: a ledger written as `.gz` (an interpreter with no zstd)
+    still reads after a move to one with it, frames joined the same way."""
+    first, second = b'{"a":1}\n', b'{"b":2}\n'
+    dest = tmp_path / "t.jsonl.gz"
+    dest.write_bytes(archive.compress(first, "gz") + archive.compress(second, "gz"))
+    assert archive.read_archive(dest) == first + second
+    assert archive.compress(first, "gz") == archive.compress(first, "gz"), "mtime 0: the same bytes every run"
+    assert archive.decompress(archive.compress(second, "gz"), "gz") == second
+
+
+def test_a_zst_archive_without_zstd_says_so(monkeypatch):
+    """An interpreter with no `compression.zstd` handed a `.zst` archive refuses by name, never falls back to gzip
+    and reads garbage or writes a `.zst` that holds gzip."""
+    monkeypatch.setattr(archive, "_zstd", None)
+    with pytest.raises(RuntimeError, match="zstd is not available"):
+        archive.compress(b"x\n", "zst")
+    with pytest.raises(RuntimeError, match="zstd is not available"):
+        archive.decompress(b"\x28\xb5\x2f\xfd", "zst")
+
+
+def test_replace_whole_archives_a_sidecar_atomically_and_privately(tmp_path: Path):
+    src, dest = tmp_path / "abc.meta.json", tmp_path / "raw" / "abc.meta.json.zst"
+    src.write_bytes(b'{"agentType": "first"}')
+    assert archive.replace_whole(src, dest) == src.stat().st_size
+    src.write_bytes(b'{"x": 1}')
+    assert archive.replace_whole(src, dest) == src.stat().st_size
+    assert archive.read_archive(dest) == b'{"x": 1}', "a rewrite replaces the copy whole, never appends to it"
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name], "no .tmp is left behind"
+    assert oct(dest.stat().st_mode & 0o777) == "0o600" and oct(dest.parent.stat().st_mode & 0o777) == "0o700"
+
+
+def test_ingest_keeps_a_sidecar_as_its_latest_copy(tmp_path: Path):
+    """A sidecar (here a session's `.meta.json`) is rewritten in place by its writer, so the archive keeps its newest
+    content whole: never frames of every version, never a generation."""
+    root, _failing, _folding = two_transcripts(tmp_path)
+    meta = root.base / "projects" / "-repo" / "a-fails.meta.json"
+    meta.write_text('{"agentType": "general-purpose"}')
+    ledger = tmp_path / "ledger"
+    ingest(ledger, roots=[root], side=[], settle_seconds=0)
+    dest = archive_of(ledger, root, meta)
+    assert archive.read_archive(dest) == meta.read_bytes()
+    meta.write_text('{"agentType": "Explore", "description": "a longer rewrite"}')
+    ingest(ledger, roots=[root], side=[], settle_seconds=0)
+    assert archive.read_archive(dest) == meta.read_bytes()
+    assert not archive.generation_path(dest, 1).exists()
+
+
 @pytest.mark.parametrize(
     "error", [OSError("disk full"), sqlite3.OperationalError("database is locked")], ids=lambda e: type(e).__name__
 )
