@@ -25,12 +25,17 @@ with one `covered-counts` line per project that a later `--from-run` reads back.
 platform that measures it (Mac-only code is unrun on the Linux runner, and the reverse), so a number taken
 anywhere else is a rise or a drop nobody made. `--record --from-run <id>` reads every `coverage / …` job
 of that `ci` run through `gh`, and refuses a run whose commit differs from HEAD in anything but the
-baseline itself. Two jobs that measured one file differently are named: that file is not stable, and the
-higher count is kept until it is.
+baseline itself. A file two logs measured differently is named, and the higher count is kept.
+
+**A file whose count moves between runs of one tree is not judged** (`UNSTABLE`): the grain holds only
+what repeats, and a count that moves on its own would fail a pull request that never touched it. Each is
+held out by name with its reason, printed in every summary as `not judged: unstable`, never silently. Its
+count is still measured and recorded; `--tighten` never banks it, because a low draw is luck. The fix is
+in the file's tests, and the name leaves this list with it.
 
     python3 scripts/covered.py --check                # every project against the baseline (exit 1 on a rise)
     python3 scripts/covered.py --run bridge --check   # one project (CI's matrix)
-    python3 scripts/covered.py --routes               # the bridge, and every route whose handler no test runs
+    python3 scripts/covered.py --run bridge --routes  # the bridge, and every route whose handler no test runs (CI's bridge leg)
     python3 scripts/covered.py --tighten              # bank every drop into the baseline
     python3 scripts/covered.py --record               # write today's counts as they are (a rise too: say why in the commit)
     python3 scripts/covered.py --record --from-run ID # the same, from the counts a `ci` run's coverage jobs printed
@@ -66,6 +71,12 @@ BASELINE = ROOT / "tests" / "coverage-baseline.json"
 BRIDGE = ROOT / "bridge"
 MAIN = BRIDGE / "tldrack" / "main.py"
 ROUTE_TABLES = {"GET_ROUTES": "GET", "POST_ROUTES": "POST"}
+#: Files whose count moves between runs of one tree, each with the reason: held out of judgement.
+UNSTABLE = {
+    "bridge/tldrack/ttyd_front.py": "20 or 22 missed lines in two runs of one tree on the Linux runner",
+    "plugins/phone-link/phone_link/link_server.py": "27 or 28 missed lines in two runs of one tree on the Linux runner",
+    "plugins/worktree/worktree/create.py": "13 to 18 missed lines over runs of one tree: its tests reach the real tmux server",
+}
 #: The line each run leaves in its log for `--from-run`: `covered-counts <project> <json>`.
 COUNTS_LINE = re.compile(r"covered-counts (?P<project>\S+) (?P<tallies>\{.*\})\s*$")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -282,8 +293,8 @@ def counts_line(project: str, tallies: Mapping[str, Tally]) -> str:
 
 
 def parse_logs(logs: Iterable[str]) -> tuple[dict[str, dict[str, Tally]], dict[str, list[int]]]:
-    """`(measured, unstable)` from job logs: every project's tallies, and each file two jobs measured
-    differently with every count it got. The higher count is kept."""
+    """`(measured, unstable)` from job logs: every project's tallies, and each file two logs measured
+    differently (a project measured twice) with every count it got. The higher count is kept."""
     measured: dict[str, dict[str, Tally]] = {}
     seen: dict[str, set[int]] = {}
     for log in logs:
@@ -339,9 +350,11 @@ def summary(
     risen: Sequence[str] = (),
     dropped: Sequence[str] = (),
     route_list: Sequence[Route] | None = None,
+    held: Mapping[str, str] | None = None,
 ) -> str:
     """The run summary in Markdown: one row per project (files, lines, uncovered), every file that rose
-    against the baseline with its count, and the routes whose handler no test runs."""
+    against the baseline with its count, every file not judged and why, and the routes whose handler no
+    test runs."""
     lines = [
         "### Coverage: missed lines per source file",
         "",
@@ -358,6 +371,12 @@ def summary(
     said = report(risen, dropped, counts, baseline, name="covered", unit="missed lines", keys="files")
     if said:
         lines += ["", "**Against the baseline**", "", "```", said, "```"]
+    if held:
+        lines += ["", "**Not judged: unstable**", ""]
+        lines += [
+            f"- `{name}`: {counts.get(name, 0)} missed lines, the baseline holds {baseline.get(name, 0):g}. {why}"
+            for name, why in sorted(held.items())
+        ]
     if route_list is not None:
         untested = [route for route in route_list if not route.ran]
         lines += ["", f"**Routes whose handler no test runs** ({len(untested)} of {len(route_list)})", ""]
@@ -441,15 +460,22 @@ def judge(args: argparse.Namespace, measured: dict[str, dict[str, Tally]], route
     inside = tuple(f"{rel}/" for rel in measured)
     baseline = load(BASELINE)
     scoped = {name: allowed for name, allowed in baseline.items() if name.startswith(inside)}
-    risen, dropped = compare(counts, scoped)
+    held = {name: why for name, why in UNSTABLE.items() if name.startswith(inside)}
+    judged = {name: count for name, count in counts.items() if name not in held}
+    judged_scoped = {name: allowed for name, allowed in scoped.items() if name not in held}
+    risen, dropped = compare(judged, judged_scoped)
     if args.tighten or args.record:
         kept = {name: allowed for name, allowed in baseline.items() if not name.startswith(inside)}
-        kept.update({name: count for name, count in counts.items() if count} if args.record else tighten(counts, scoped))
+        if args.record:
+            kept.update({name: count for name, count in counts.items() if count})
+        else:
+            kept.update({name: allowed for name, allowed in scoped.items() if name in held})
+            kept.update(tighten(judged, judged_scoped))
         save(BASELINE, kept)
         print(f"covered: baseline is {sum(kept.values())} missed lines in {len(kept)} files\n")
         if args.record:
             risen, dropped, scoped = [], [], {name: allowed for name, allowed in kept.items() if name.startswith(inside)}
-    print(summary(measured, scoped, risen, [] if args.tighten else dropped, route_list))
+    print(summary(measured, scoped, risen, [] if args.tighten else dropped, route_list, held))
     return 1 if args.check and risen else 0
 
 

@@ -5,6 +5,7 @@ uvx --from pytest==9.2.0 pytest -q tests/test_covered.py
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import textwrap
@@ -227,3 +228,37 @@ def test_from_run_takes_no_project_of_its_own(capsys):
     with pytest.raises(SystemExit):
         covered.main(["--from-run", "1", "--run", "bridge"])
     assert "--from-run takes every project of the run" in capsys.readouterr().err
+
+
+def judged(tmp_path: Path, monkeypatch, baseline: dict, measured: dict, **flags) -> tuple[int, str]:
+    """Run `judge` against a baseline of its own, with one unstable file of its own."""
+    path = tmp_path / "coverage-baseline.json"
+    covered.save(path, baseline)
+    monkeypatch.setattr(covered, "BASELINE", path)
+    monkeypatch.setattr(covered, "UNSTABLE", {"bridge/pkg/flaky.py": "moves with the machine's load"})
+    args = argparse.Namespace(**{"check": True, "tighten": False, "record": False, **flags})
+    return covered.judge(args, measured, None), path.read_text()
+
+
+def test_an_unstable_file_is_held_out_by_name_with_its_reason_never_silently(tmp_path: Path, monkeypatch, capsys):
+    baseline = {"bridge/pkg/flaky.py": 5, "bridge/pkg/steady.py": 3}
+    measured = {"bridge": {"bridge/pkg/flaky.py": Tally(40, 9), "bridge/pkg/steady.py": Tally(30, 3)}}
+    code, _ = judged(tmp_path, monkeypatch, baseline, measured)
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "**Not judged: unstable**" in out
+    assert "- `bridge/pkg/flaky.py`: 9 missed lines, the baseline holds 5. moves with the machine's load" in out
+    assert "the baseline allows" not in out
+
+
+def test_tighten_never_banks_an_unstable_files_lucky_draw(tmp_path: Path, monkeypatch, capsys):
+    baseline = {"bridge/pkg/flaky.py": 5, "bridge/pkg/steady.py": 3}
+    measured = {"bridge": {"bridge/pkg/flaky.py": Tally(40, 1), "bridge/pkg/steady.py": Tally(30, 2)}}
+    _, written = judged(tmp_path, monkeypatch, baseline, measured, check=False, tighten=True)
+    assert json.loads(written) == {"bridge/pkg/flaky.py": 5, "bridge/pkg/steady.py": 2}
+
+
+def test_every_unstable_name_is_a_source_file_with_a_reason():
+    for name, why in covered.UNSTABLE.items():
+        assert (ROOT / name).is_file(), name
+        assert why.strip(), name

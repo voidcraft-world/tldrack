@@ -4,8 +4,8 @@
 # note there.
 # Report mode: each step that judges carries `continue-on-error: true`, so the job stays green and the run
 # summary names every file that rose. Joining the gate is deleting that one line (step 5.7).
-# The matrix is the gate's own (`scripts/projects.py --github-output`); `routes` runs the bridge's suite
-# once more on its own runner, because no job reads what another made.
+# The matrix is the gate's own (`scripts/projects.py --github-output`). The bridge's leg also lists the routes
+# whose handler no test runs: one run of its suite gives both, in one job.
 # Planted break: skip the test of `GET /costs` (bridge/tests/test_session_routes.py): `/costs` joins the
 # run summary's "Routes whose handler no test runs", and `bridge/tldrack/main.py` is marked risen.
 name: coverage
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
       - name: zsh
         # A launched pane runs /bin/zsh, and the bridge's tests run that command for real (tests/test_profiles.py).
         if: matrix.project == 'bridge'
@@ -56,7 +56,10 @@ jobs:
         # Through env, never inlined: the matrix holds directory names from the PR's tree.
         env:
           PROJECT: ${{ matrix.project }}
-        run: python3 scripts/covered.py --run "$PROJECT" --check | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          routes=()
+          if [ "$PROJECT" = bridge ]; then routes=(--routes); fi
+          python3 scripts/covered.py --run "$PROJECT" "${routes[@]}" --check | tee -a "$GITHUB_STEP_SUMMARY"
 
   node:
     needs: projects
@@ -86,17 +89,3 @@ jobs:
           PROJECT: ${{ matrix.project }}
         run: python3 scripts/covered.py --run "$PROJECT" --check | tee -a "$GITHUB_STEP_SUMMARY"
 
-  routes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-      - name: zsh
-        run: sudo apt-get install -y --no-install-recommends zsh
-      - name: Routes whose handler no test runs
-        continue-on-error: true
-        shell: bash
-        run: python3 scripts/covered.py --routes | tee -a "$GITHUB_STEP_SUMMARY"
