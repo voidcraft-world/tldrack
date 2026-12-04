@@ -77,7 +77,7 @@ class LayaRulesTest {
     @Test
     fun `a request the strict routes would refuse is never sendable`() {
         val key = "0123456789abcdef"
-        assertTrue(LayaRules.sendable(AnswerRequest("agent_open_work", key, ReviewAnswer.flip, reference_open = false, needs = Needs.you)))
+        assertFalse(LayaRules.sendable(AnswerRequest("agent_open_work", key, ReviewAnswer.flip, reference_open = false, needs = Needs.you)))
         assertTrue(LayaRules.sendable(AnswerRequest("agent_open_work", "golden:case-1", ReviewAnswer.skip, reference_open = true)))
         assertFalse("needs on a DONE", LayaRules.sendable(AnswerRequest("agent_open_work", key, ReviewAnswer.agree, reference_open = false, needs = Needs.you)))
         assertFalse("needs on a skip", LayaRules.sendable(AnswerRequest("agent_open_work", key, ReviewAnswer.skip, reference_open = true, needs = Needs.you)))
