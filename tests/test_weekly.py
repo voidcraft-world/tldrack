@@ -313,3 +313,125 @@ def test_the_cron_line_is_marked_so_installing_again_replaces_it():
 def test_a_system_with_no_job_says_so():
     with pytest.raises(ValueError, match="no weekly job"):
         weekly.job_text("Windows", {}, Path("x.log"))
+
+
+# -- the soak's slopes ---------------------------------------------------------------------------------------
+
+
+def fit(slope: float, stderr: float, tolerance: float, *, judged: bool = True, grows: bool = False) -> dict:
+    return {
+        "slope": slope,
+        "stderr": stderr,
+        "median": 100.0,
+        "points": 30,
+        "tolerance": tolerance,
+        "judged": judged,
+        "grows": grows,
+    }
+
+
+def soak_json(fits: dict, *, verdict: list[str] | None = None, seconds: float = 3600.0) -> str:
+    """What `soak.py --json` prints, invented: the keys the verdict line and the slopes read, and no samples."""
+    lines = verdict or []
+    body = {
+        "flat": not lines,
+        "verdict": lines,
+        "seconds": seconds,
+        "warmup": 720.0,
+        "warmup_agents": 70,
+        "ceilings": {"rack.snapshot_rows": 51.0},
+        "period": 60.0,
+        "churn": {"agents": 1800, "readers": 3, "events_refused": 0, "failures": 0},
+        "fits": fits,
+        "samples": [{"t": float(t)} for t in range(30)],
+    }
+    return json.dumps(body, indent=2) + "\n"
+
+
+def soak_on_host(code: int, stdout: str) -> weekly.Result:
+    """The soak's host half on `stdout`, read back here through the result line, as a real run would be."""
+    line = weekly.RESULT_MARK + json.dumps(weekly.soak_report(code, stdout))
+    return weekly.run_soak(REMOTE, 1.0, env={}, runner=fake_runner(code, ["soak: round 10, 9.0 min", line]))
+
+
+#: Out of order on purpose: the verdict puts the bridge's memory, file handles and threads first.
+FLAT_FITS = {
+    "rack.snapshot_rows": fit(0.2, 0.3, 1.0),
+    "tmux.fds": fit(0.0, 0.1, 2.0),
+    "bridge.threads": fit(-0.1, 0.2, 2.0),
+    "bridge.fds": fit(0.4, 0.3, 2.0),
+    "bridge.mem_kb": fit(512.5, 210.3, 2048.0),
+}
+
+
+def test_a_flat_soak_reports_each_slope_bridge_first_and_keeps_them_as_numbers(tmp_path):
+    stdout = soak_json(FLAT_FITS)
+    result = soak_on_host(0, stdout)
+    assert result.status == weekly.PASS
+    assert result.summary == weekly.soak.verdict_line(json.loads(stdout))  # soak.py's own wording
+    assert result.details == [
+        "bridge.mem_kb +512.5/h ± 210.3 (flat within 2,048.0/h)",
+        "bridge.fds +0.4/h ± 0.3 (flat within 2.0/h)",
+        "bridge.threads -0.1/h ± 0.2 (flat within 2.0/h)",
+        "rack.snapshot_rows +0.2/h ± 0.3 (flat within 1.0/h)",
+        "tmux.fds +0.0/h ± 0.1 (flat within 2.0/h)",
+    ]
+    _, text = weekly.verdict([result])
+    assert "weekly:   bridge.mem_kb +512.5/h ± 210.3 (flat within 2,048.0/h)" in text.splitlines()
+    weekly.write_verdict(tmp_path / "last.json", [result], 0, None)
+    kept = json.loads((tmp_path / "last.json").read_text())["checks"][0]["figures"]
+    assert kept["slopes"]["bridge.mem_kb"] == {"slope": 512.5, "stderr": 210.3, "tolerance": 2048.0, "grows": False}
+    assert list(kept["slopes"]) == ["bridge.mem_kb", "bridge.fds", "bridge.threads", "rack.snapshot_rows", "tmux.fds"]
+    assert kept["not_judged"] == []
+
+
+def test_a_growing_series_is_named_with_its_slope_and_fails_the_soak():
+    fits = {**FLAT_FITS, "bridge.fds": fit(12.0, 0.5, 2.0, grows=True)}
+    stdout = soak_json(fits, verdict=["bridge.fds grows +12.0/h ± 0.5 (flat is within 2.0/h)"])
+    result = soak_on_host(1, stdout)
+    assert result.status == weekly.FAIL
+    assert result.summary.startswith("soak: NOT FLAT") and "bridge.fds grows +12.0/h" in result.summary
+    assert "bridge.fds +12.0/h ± 0.5 (flat within 2.0/h): GROWS" in result.details
+    assert result.figures["slopes"]["bridge.fds"]["grows"] is True
+
+
+def test_a_series_not_judged_is_named_and_carries_no_slope():
+    fits = {
+        **FLAT_FITS,
+        "bridge.mem_kb": fit(9000.0, 4000.0, 2048.0, judged=False),
+        "rack.snapshot_bytes": fit(1.0, 1.0, 1024.0, judged=False),
+    }
+    result = soak_on_host(0, soak_json(fits, seconds=900.0))
+    assert result.status == weekly.PASS
+    assert not any(line.startswith("bridge.mem_kb +") for line in result.details)
+    assert result.details[0] == "bridge.fds +0.4/h ± 0.3 (flat within 2.0/h)"
+    assert result.details[-1] == "not judged, the window is too short: bridge.mem_kb, rack.snapshot_bytes"
+    assert result.figures["not_judged"] == ["bridge.mem_kb", "rack.snapshot_bytes"]
+    assert "bridge.mem_kb" not in result.figures["slopes"]
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        "soak: could not run: the sealed tmux server did not answer\n",
+        "",
+        "[1, 2, 3]\n",
+        json.dumps({"flat": True, "fits": {}}),  # JSON, but not the soak's: no churn, no seconds
+        soak_json({"bridge.fds": {"slope": "fast", "stderr": 0.1, "tolerance": 2.0, "judged": True}}),
+    ],
+)
+def test_soak_output_that_is_not_its_json_fails_the_check_and_says_so(stdout):
+    result = soak_on_host(0, stdout)
+    assert result.status == weekly.FAIL
+    assert "soak.py" in result.summary and "JSON" in result.summary
+    if stdout.startswith("soak: could not run"):
+        assert "the sealed tmux server did not answer" in result.summary
+
+
+def test_a_host_report_with_an_unreadable_slope_fails_here_too():
+    line = weekly.RESULT_MARK + json.dumps(
+        {"ok": True, "summary": "soak: flat", "figures": {"slopes": {"bridge.fds": {"slope": None}}, "not_judged": []}}
+    )
+    result = weekly.run_soak(REMOTE, 1.0, env={}, runner=fake_runner(0, [line]))
+    assert result.status == weekly.FAIL
+    assert "bridge.fds" in result.summary

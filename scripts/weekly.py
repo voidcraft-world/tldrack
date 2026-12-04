@@ -23,7 +23,12 @@ THE CHECKS, in the order they run (the soak last: it holds the host for hours):
   (`TLDRACK_PROPERTY_SEED=random`, which each suite prints first; docs/TESTING.md § Names owns that contract).
   A failure's seed and shrunk counterexample are lifted out of the log into the verdict (`evidence`). A seed set
   here in `TLDRACK_PROPERTY_SEED` is sent instead, which is how a weekly failure is replayed.
-- `soak`, ON THE HOST: `scripts/soak.py --hours <--soak-hours>`, 12 by default; its verdict line is the summary.
+- `soak`, ON THE HOST: `scripts/soak.py --hours <--soak-hours> --json`, 12 by default. The summary is soak.py's own
+  verdict line (`soak.verdict_line`, one owner of its wording), drawn from that JSON. Under it, pass or fail, one
+  line per judged series, its slope per hour, standard error and tolerance (the bridge's memory, file handles and
+  threads first, then the rack's series, then the other processes'), and the series not judged, by name: a flat
+  line names no slope, and a flat run's numbers are what tell next week's drift from noise. `last.json` keeps
+  them as numbers (`figures`). Output that is not soak.py's JSON fails the check, with its first line.
 
 THE HOST. `TLDRACK_REMOTE_RUN` names, split like a shell line, the command that runs something on the Linux
 host (`remote_command`). This tree never names the tool or the host: the operator sets the variable, outside
@@ -71,6 +76,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import soak  # noqa: E402
 import speed  # noqa: E402
 from ratchet import load, save  # noqa: E402
 
@@ -118,12 +124,14 @@ JOB_WEEKDAY, JOB_HOUR = 0, 22
 
 @dataclass
 class Result:
-    """One check's outcome: `status` is PASS, FAIL or NOT_CONFIGURED; `details` are the lines a reader needs."""
+    """One check's outcome: `status` is PASS, FAIL or NOT_CONFIGURED; `details` are the lines a reader needs;
+    `figures` are the numbers behind them that `last.json` keeps (the soak's slopes)."""
 
     name: str
     status: str
     summary: str
     details: list[str] = field(default_factory=list)
+    figures: dict = field(default_factory=dict)
 
 
 # -- the host ------------------------------------------------------------------------------------------------
@@ -379,9 +387,111 @@ def run_soak(
     log_dir: Path | None = None,
     runner: Callable[..., tuple[int, list[str]]] = run_logged,
 ) -> Result:
-    """soak.py on the host for `hours`."""
+    """soak.py on the host for `hours`: its verdict line, and its slopes as detail lines (module docstring § THE
+    CHECKS). The host's figures are read again here: a result line is data from another machine."""
     failed, reported = on_host("soak", remote, {}, ["--soak-hours", str(hours)], env=env, log_dir=log_dir, runner=runner)
-    return failed or from_report("soak", reported)
+    if failed is not None:
+        return failed
+    result = from_report("soak", reported)
+    if "figures" not in reported:  # soak.py printed no JSON: the summary already says so
+        return result
+    try:
+        figures = read_figures(reported["figures"])
+    except (ValueError, TypeError, KeyError) as exc:
+        return Result("soak", FAIL, f"the host reported an unreadable soak figure: {exc}", result.details)
+    return Result("soak", result.status, result.summary, [*slope_lines(figures), *result.details], figures)
+
+
+# -- the soak's slopes ---------------------------------------------------------------------------------------
+
+#: The verdict lists the bridge's series first, then the rack's, then the other processes'; within each, the kinds
+#: in soak.py's own order.
+SOAK_OWNERS = ("bridge", "rack", *(name for name in soak.PROCESSES if name != "bridge"))
+SOAK_KINDS = tuple(soak.TOLERANCE_PER_HOUR)
+
+
+def soak_order(name: str) -> tuple[int, int, str]:
+    owner, _, kind = name.rpartition(".")
+    return (
+        SOAK_OWNERS.index(owner) if owner in SOAK_OWNERS else len(SOAK_OWNERS),
+        SOAK_KINDS.index(kind) if kind in SOAK_KINDS else len(SOAK_KINDS),
+        name,
+    )
+
+
+def _number(name: str, key: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} has no number for {key}: {value!r}"[:EVIDENCE_CHARS])
+    return float(value)
+
+
+def _flag(name: str, key: str, value: object) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} has no true or false for {key}: {value!r}"[:EVIDENCE_CHARS])
+    return value
+
+
+def slope_of(name: str, line: Mapping) -> dict:
+    """One series' slope per hour, its standard error, its tolerance and whether it grows, checked to be numbers."""
+    return {
+        "slope": _number(name, "slope", line["slope"]),
+        "stderr": _number(name, "stderr", line["stderr"]),
+        "tolerance": _number(name, "tolerance", line["tolerance"]),
+        "grows": _flag(name, "grows", line["grows"]),
+    }
+
+
+def soak_figures(fits: Mapping) -> dict:
+    """soak.py's `fits` as the figures a host reports: each judged series' slope (`slope_of`), in verdict order,
+    and the series not judged by name (soak.py's module docstring § A LONG WINDOW)."""
+    slopes: dict[str, dict] = {}
+    not_judged: list[str] = []
+    for name in sorted(fits, key=soak_order):
+        if _flag(name, "judged", fits[name]["judged"]):
+            slopes[name] = slope_of(name, fits[name])
+        else:
+            not_judged.append(name)
+    return {"slopes": slopes, "not_judged": not_judged}
+
+
+def read_figures(raw: object) -> dict:
+    """A host's reported figures, read as untrusted: every slope a number, every name a string, in verdict order."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("slopes"), dict) or not isinstance(raw.get("not_judged"), list):
+        raise ValueError("no slopes and not-judged list")
+    if not all(isinstance(name, str) for name in raw["not_judged"]):
+        raise ValueError("a not-judged series without a name")
+    slopes = {name: slope_of(name, raw["slopes"][name]) for name in sorted(raw["slopes"], key=soak_order)}
+    return {"slopes": slopes, "not_judged": sorted(raw["not_judged"], key=soak_order)}
+
+
+def slope_lines(figures: Mapping) -> list[str]:
+    """The detail lines under the soak's verdict: one per judged series, then the series not judged."""
+    lines = []
+    for name, line in figures["slopes"].items():
+        text = f"{name} {line['slope']:+,.1f}/h ± {line['stderr']:,.1f} (flat within {line['tolerance']:,.1f}/h)"
+        lines.append(text + (": GROWS" if line["grows"] else ""))
+    if figures["not_judged"]:
+        lines.append(f"not judged, the window is too short: {', '.join(figures['not_judged'])}")
+    return lines
+
+
+def soak_report(code: int, stdout: str) -> dict:
+    """What the host reports of one `soak.py --json` run that exited `code` and printed `stdout`: soak.py's own
+    verdict line and the figures, or a failure that quotes the output's first line when it is not soak.py's JSON
+    (`soak: could not run: …` is printed as text)."""
+    first = next((line.strip() for line in stdout.splitlines() if line.strip()), "nothing")[:EVIDENCE_CHARS]
+    try:
+        result = json.loads(stdout)
+    except json.JSONDecodeError:
+        return {"ok": False, "summary": f"soak.py exited {code} and printed no JSON: {first}"}
+    try:
+        summary = soak.verdict_line(result)
+        figures = soak_figures(result["fits"])
+        flat = result["flat"] is True
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
+        why = f"{type(exc).__name__}: {exc}"[:EVIDENCE_CHARS]
+        return {"ok": False, "summary": f"soak.py exited {code} and its JSON is not a soak result ({why})"}
+    return {"ok": code == 0 and flat, "summary": summary, "figures": figures}
 
 
 # -- the host's half -----------------------------------------------------------------------------------------
@@ -457,9 +567,19 @@ def host_soak(hours: float) -> dict:
     ok, why = ready_bridge()
     if not ok:
         return {"ok": False, "summary": why}
-    code, lines = run_logged([sys.executable, str(ROOT / "scripts" / "soak.py"), "--hours", str(hours)], None)
-    verdicts = [line for line in lines if line.startswith("soak: ")]
-    return {"ok": code == 0, "summary": verdicts[-1] if verdicts else f"soak.py exited {code}"}
+    # stdout is the JSON, read whole once the run ends; stderr, the run's progress, streams through as it comes.
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "soak.py"), "--hours", str(hours), "--json"],
+        cwd=ROOT,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        stdout=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    sys.stdout.write(proc.stdout)  # every sample, into this run's soak.log (module docstring § WHAT IS KEPT)
+    sys.stdout.flush()
+    return soak_report(proc.returncode, proc.stdout)
 
 
 def run_on_host(check: str, soak_hours: float) -> int:
