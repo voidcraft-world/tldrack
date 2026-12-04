@@ -12,7 +12,7 @@ registerHooks({ load(url, context, next) {
         }).outputText };
     return next(url, context);
 } });
-const { AgentOfficeScene, OFFICE_MOTION, office_hop } = await import('../../src/engine/terminal/agent-office-scene.ts');
+const { AgentOfficeScene, FLOOR_STACK, OFFICE_MOTION, office_hop } = await import('../../src/engine/terminal/agent-office-scene.ts');
 const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
@@ -295,6 +295,75 @@ test('a room draws activity sections with tint and dividers, without status text
         assert.deepEqual(named('band:').sort(), ['band:waiting']);
         assert.deepEqual(named('band-name:'), []);
         assert.equal(named('band-divider').length, 1);
+    });
+});
+
+test('the floor is a stack with a stated depth order: the ground behind a room’s floor behind a band’s tint', () => {
+    with_scene((scene) => {
+        scene.update(build_office(rows));
+        type Sheet = { polygonOffset: boolean; polygonOffsetFactor: number; polygonOffsetUnits: number };
+        const pushed = (name: string): number => {
+            const sheets = objects(scene, object => object.name === name).map(object => object.material as unknown as Sheet);
+            assert.ok(sheets.length > 0, `${name} is drawn`);
+            for (const sheet of sheets) {
+                assert.equal(sheet.polygonOffset, true, `${name} states its place`);
+                // Both terms, together: resolution for a sheet seen square on, slope for one seen edge on.
+                assert.equal(sheet.polygonOffsetUnits, sheet.polygonOffsetFactor);
+                assert.equal(sheet.polygonOffsetFactor, sheets[0].polygonOffsetFactor, `every ${name} at one depth`);
+            }
+            return sheets[0].polygonOffsetFactor;
+        };
+        const [ground, floor, working, waiting] = ['ground', 'room-floor', 'band:working', 'band:waiting'].map(pushed);
+        assert.deepEqual([ground, floor, working], [FLOOR_STACK.ground, FLOOR_STACK.floor, FLOOR_STACK.band]);
+        assert.equal(waiting, working);
+        assert.ok(ground > floor && floor > working && working > 0, 'the lower the sheet, the further it is pushed back');
+        // Nothing that lies on the stack is pushed with it: an outline, a name or a pool that was would sink into the floor.
+        const others = objects(scene, object => (object.material as unknown as Partial<Sheet> | undefined)?.polygonOffset === true)
+            .filter(object => !['ground', 'room-floor'].includes(object.name) && !object.name.startsWith('band:'));
+        assert.deepEqual(others.map(object => object.name), []);
+    });
+});
+
+test('a frame of the office holds each room’s corners, the totals line and the wall monitor as they stand', () => {
+    with_scene((scene) => {
+        assert.deepEqual(scene.frame_points(build_office([])), [], 'an empty office has nothing to frame');
+        const layout = build_office([...rows, { session: 'agent-z', live: true, state: 'free' as const, repo: 'tools' }]);
+        assert.equal(layout.rooms.length, 2);
+        scene.update(layout);
+        const bare = scene.frame_points(layout);
+        const has = (points: { x: number; y: number; z: number }[], x: number, y: number, z: number): boolean =>
+            points.some(point => Math.abs(point.x - x) < 1e-9 && Math.abs(point.y - y) < 1e-9 && Math.abs(point.z - z) < 1e-9);
+        for (const room of layout.rooms) {
+            for (const side of [-1, 1]) {
+                const x = room.x + side * room.width / 2;
+                assert.ok(has(bare, x, 0, room.z + room.depth / 2), `${room.key}: a front corner`);
+                assert.ok(has(bare, x, 0, room.z - room.depth / 2), `${room.key}: a back corner`);
+            }
+        }
+        const top = (points: { y: number }[]): number => Math.max(...points.map(point => point.y));
+        assert.ok(top(bare) > 2.1, 'room over the back row for its nameplates');
+
+        // The monitor adds its own top corners, wherever its lines made them.
+        scene.update_board(layout, [{ text: 'RACK · 3 AGENTS', color: '#8ccdaa' }, { text: '  1 WORKING', color: '#ffffff' }]);
+        const board = objects(scene, object => object.name === 'board')[0];
+        const screen = objects(scene, object => object.name === 'board-screen')[0];
+        const framed = scene.frame_points(layout);
+        assert.equal(framed.length, bare.length + 2);
+        const board_top = top(framed);
+        assert.ok(board_top > screen.position.y + screen.scale.y / 2, 'over the screen, at the frame’s top edge');
+        for (const side of [-1, 1]) {
+            const corner = framed.find(point => point.y === board_top && Math.sign(point.x) === side);
+            assert.ok(corner, 'a top corner each side');
+            assert.equal(corner.z, board.position.z);
+            assert.ok(Math.abs(corner.x) > screen.scale.x / 2, 'outside the screen, at the frame');
+        }
+        scene.update_board(layout, []);
+        assert.equal(scene.frame_points(layout).length, bare.length, 'a monitor taken down is not framed');
+
+        // The totals line lies past the front edge: a frame that stopped at the rooms would cut it.
+        scene.update_resources(layout, { sessions: [], stale: false });
+        const front = Math.max(...scene.frame_points(layout).map(point => point.z));
+        assert.ok(front > layout.depth / 2 + 0.7, 'past the front edge, to the far side of the line');
     });
 });
 
