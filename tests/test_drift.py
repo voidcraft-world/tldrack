@@ -117,6 +117,9 @@ CLEAN_LOG = """\
 
 def test_a_clean_log_passes_the_audit():
     assert drift.audit_debug_log(CLEAN_LOG, OURS) == []
+    # The bridge's command relay (SessionStart's form) aimed at the sealed port is ours too.
+    relay = "[DEBUG] Hooks: SessionStart:startup [curl -s -m 2 -X POST 'http://127.0.0.1:7791/hook?session=drift-claude&event=SessionStart' --data-binary @-] finished with status 0 (40ms)\n"
+    assert drift.audit_debug_log(CLEAN_LOG + relay, OURS) == []
 
 
 @pytest.mark.parametrize(
@@ -195,8 +198,12 @@ def test_the_recorder_never_raises(tmp_path):
     drift.record(tmp_path / "missing" / "hooks.jsonl", "Stop", io.StringIO("{}"))
 
 
-def fake_relay(status_port: int, event: str) -> dict:
-    return {"type": "http", "url": f"http://127.0.0.1:{status_port}/hook?event={event}", "timeout": 2}
+def fake_relay(status_port: int, event: str, *, session: str | None = None) -> dict:
+    """Shaped like `main.claude_relay_entry`: the session rides in whichever form the event takes."""
+    url = f"http://127.0.0.1:{status_port}/hook?event={event}&session={session}"
+    if event == "SessionStart":
+        return {"type": "command", "command": f"curl -s -X POST {shlex.quote(url)} --data-binary @- || true", "timeout": 5}
+    return {"type": "http", "url": url, "timeout": 2}
 
 
 def test_the_turn_settings_aim_every_relay_at_the_sealed_port(tmp_path):
@@ -204,7 +211,7 @@ def test_the_turn_settings_aim_every_relay_at_the_sealed_port(tmp_path):
     assert list(body["hooks"]) == ["Stop", "SessionStart"]
     for event, groups in body["hooks"].items():
         relay, recorder = groups[0]["hooks"]
-        assert relay["url"] == f"http://127.0.0.1:7791/hook?event={event}&session=drift-claude"
+        assert relay == fake_relay(7791, event, session="drift-claude")  # the bridge's entry, unchanged
         assert recorder["type"] == "command" and recorder["command"].endswith(f" {event}")
         # Every part quoted: the shell hands `record` the path whole.
         assert shlex.split(recorder["command"])[-3:] == ["record", str(tmp_path / "it's.jsonl"), event]

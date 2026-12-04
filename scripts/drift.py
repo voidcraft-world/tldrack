@@ -23,8 +23,9 @@ on the sealed rack, each enough alone for the case it covers:
 
 1. `--setting-sources ''`: the CLI loads no user, project or local settings file, so neither the live
    relays nor the plugins those settings enable are loaded. `--settings <file>` then supplies the only
-   hooks: the bridge's own http relay (`main.hook_http_entry`) aimed at the SEALED status port with
-   the session named in the URL, and a recorder (`record`) that keeps key names and value types only.
+   hooks: the bridge's own relay, in the form Claude runs for each event (`main.claude_relay_entry`),
+   aimed at the SEALED status port with the session named in it, and a recorder (`record`) that keeps
+   key names and value types only.
    A managed settings file that names hooks would still load, so `preflight` refuses to start then.
 2. No tmux identity: the CLI runs with `TMUX` and `TMUX_PANE` unset (`turn_env`). A live relay that
    somehow fired anyway would send an empty pane header, which the live bridge answers `ignored`
@@ -172,13 +173,7 @@ class KnownDrift:
     fixed_by: str
 
 
-KNOWN_DRIFT = (
-    KnownDrift(
-        id="sessionstart-http-skipped",
-        line="the CLI skips the bridge's http relay for SessionStart: HTTP hooks are not supported for SessionStart",
-        fixed_by="a bridge step: relay Claude's SessionStart by command (main.py build_hooks_settings)",
-    ),
-)
+KNOWN_DRIFT: tuple[KnownDrift, ...] = ()
 
 
 class CodexRefused(RuntimeError):
@@ -399,7 +394,7 @@ def recorder_command(script: Path, out: Path, event: str) -> str:
 
 
 def turn_settings(
-    relay_entry: Callable[[int, str], dict[str, Any]],
+    relay_entry: Callable[..., dict[str, Any]],
     status_port: int,
     session: str,
     events: Iterable[str],
@@ -407,13 +402,13 @@ def turn_settings(
     script: Path = SCRIPT,
 ) -> dict[str, Any]:
     """The only settings the turn loads: per event, the bridge's own relay entry aimed at the sealed
-    status port with `session` named in its URL, then the recorder. Refuses the live port."""
+    status port with `session` named in it (`relay_entry(port, event, session=…)`), then the
+    recorder. Refuses the live port."""
     if status_port == LIVE_STATUS_PORT:
         raise Refused(f"port {status_port} is the live rack's status port")
     hooks: dict[str, Any] = {}
     for event in dict.fromkeys(events):
-        relay = dict(relay_entry(status_port, event))
-        relay["url"] = f"{relay['url']}&{urllib.parse.urlencode({'session': session})}"
+        relay = dict(relay_entry(status_port, event, session=session))
         recorder = {"type": "command", "command": recorder_command(script, record_file, event), "timeout": 10}
         hooks[event] = [{"hooks": [relay, recorder]}]
     return {"hooks": hooks}
@@ -521,7 +516,7 @@ def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> 
         raise Refused(f"unknown CLI kind {kind!r}")
     preflight()
     from tldrack.ensure import clean_env
-    from tldrack.main import hook_http_entry
+    from tldrack.main import claude_relay_entry
     from tldrack.profiles import SHED_ENV
 
     known = known_for(kind)
@@ -533,7 +528,9 @@ def run_turn(kind: str, rack: Any, *, timeout: float = TURN_TIMEOUT_SECONDS) -> 
     turn = Turn(kind, version_number(cli_versions([kind])[kind]), session, session_id, folder, None, work)
     settings = folder / "settings.json"
     events = [*known.events, *known.expected]
-    settings.write_text(json.dumps(turn_settings(hook_http_entry, rack.status_port, session, events, turn.record_file), indent=2))
+    settings.write_text(
+        json.dumps(turn_settings(claude_relay_entry, rack.status_port, session, events, turn.record_file), indent=2)
+    )
     sealed = rack.env()
     env = turn_env(clean_env(dict(os.environ), str(Path.home())), sealed["TMUX_TMPDIR"], SHED_ENV)
     exit_file = folder / "exit"
