@@ -4,7 +4,8 @@
 # docs/TESTING.md — see the note there.
 # Report mode: the step that judges carries `continue-on-error: true`, so the job stays green and the run
 # summary counts the journeys that failed. Joining the gate is deleting that one line (step 5.7). A journey
-# that did not run is not a finding: fewer than every journey file, or fewer than five, is red in every mode.
+# that did not run is not a finding: no report, a hang, or fewer journeys reported than the tree holds is
+# red in every mode (the step `Every journey ran`).
 # The tools: tmux and ttyd by the Linux line install.yml runs (`scripts/first_run.py --install-line linux`,
 # never a copy of it), which brings uv too; node from setup-node, at the gate's version.
 # Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
@@ -27,8 +28,6 @@ jobs:
       DEBIAN_FRONTEND: noninteractive
       # Where the judge reads what the runs wrote. Outside the checkout: nothing here is a source file.
       RESULTS: ${{ runner.temp }}/journeys
-      # The fewest journeys a run may hold: fewer is red in every mode (`judge.py ran`).
-      JOURNEYS_FLOOR: '5'
       # The log's reporter, then the judge's: a run appends its junit file's path.
       REPORTERS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination
     steps:
@@ -80,7 +79,7 @@ jobs:
       - name: markdown-sanitize.test.ts, its browser half
         working-directory: ui
         # It skips its browser tests where it cannot launch one, so a run that skips proves nothing:
-        # here, a skip is a failure (the judge).
+        # here a skip is a failure, counted by the judge.
         run: |
           set +e
           NODE_OPTIONS="$REPORTERS=$RESULTS/sanitize.xml" timeout 120 node --import ./tests/register.mjs --test tests/unit/markdown-sanitize.test.ts
@@ -92,13 +91,13 @@ jobs:
         run: |
           cat > "$RESULTS/judge.py" <<'PY'
           """`judge.py verdict`: the journeys that failed, into the run summary; exit 1 on any.
-          `judge.py ran`: every journey file in the tree reported, at least JOURNEYS_FLOOR of them, and
-          the sanitize test ran its browser half with no skip; exit 1 otherwise."""
+          `judge.py ran`: every journey file in the tree reported, the runs exited as they reported, and
+          the sanitize test reported its cases; exit 1 otherwise. What ran and failed is the verdict's,
+          a sanitize skip included; what did not run is never forgiven."""
           import os, sys, xml.etree.ElementTree as ET
           from pathlib import Path
 
           results = Path(os.environ["RESULTS"])
-          floor = int(os.environ["JOURNEYS_FLOOR"])
           in_tree = sorted(p.name for p in Path("ui/tests/e2e").glob("*.e2e.ts"))
 
           def read(name):
@@ -141,18 +140,17 @@ jobs:
                           lines.append(f"- `{file}` at **{step.get('name')}**: {failure_line(step)}")
               lines += ["", f"## markdown-sanitize.test.ts: {len(sanitize)} tests, {len(broken)} failed, {len(skipped)} skipped"]
               lines += [f"- failed: {c.get('name')}: {failure_line(c)}" for c in broken]
-              bad = bool(failed or broken)
+              # It skips its browser half where it cannot launch one: here that half never ran in CI.
+              lines += [f"- skipped, so its browser half did not run: {name}" for name in skipped]
+              bad = bool(failed or broken or skipped)
           else:
               missing = sorted(set(in_tree) - set(journeys))
-              if len(in_tree) < floor:
-                  lines.append(f"- the tree holds {len(in_tree)} journeys, fewer than {floor}: one was removed")
               if missing:
                   lines.append(f"- {len(missing)} of {len(in_tree)} journeys did not run: {', '.join(missing)} (exit {code})")
               if code != 0 and not failed:
                   lines.append(f"- the journeys exited {code} with no failing step reported: a timeout, or a file that did not load")
               if not sanitize:
                   lines.append(f"- markdown-sanitize.test.ts wrote no report (exit {sanitize_code})")
-              lines += [f"- markdown-sanitize.test.ts skipped `{name}`: its browser half did not run" for name in skipped]
               if sanitize and sanitize_code != 0 and not broken:
                   lines.append(f"- markdown-sanitize.test.ts exited {sanitize_code} with no failing test reported")
               if lines:
