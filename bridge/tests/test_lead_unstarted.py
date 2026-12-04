@@ -41,6 +41,7 @@ def unstarted(tmp_path: Path, steps=("S1", "S2"), *, wait: bool = True):
     for step_id in steps:
         ok(service.handle("spawn", {"step": step_id}, lead))
     sessions = {step_id: worker_appears(service, fake, lead, step_id, run_id) for step_id in steps}
+    fake.closings.update(dict.fromkeys(sessions.values()))  # no reply in any transcript
     fake.git.head = MAIN  # every worktree still at the commit it was cut from
     if wait:
         clock.now += NEVER_STARTED_SECONDS + 1
@@ -124,6 +125,32 @@ def test_abandon_kills_only_the_unstarted_worker_and_keeps_its_tree_and_branch(t
     assert service.typist.pending(sessions["S1"]) == [], "nothing waits for a session that is gone"
 
 
+def test_abandon_refuses_a_worker_whose_transcript_holds_a_reply(tmp_path):
+    service, fake, _clock, lead, _run, sessions = unstarted(tmp_path)
+    fake.closings[sessions["S1"]] = "I read the brief; starting on the verb now."
+    why = refusal(service.handle("abandon", {"step": "S1", "reason": "never started"}, lead))
+    assert "transcript" in why and fake.killed == []
+
+
+def test_a_worker_that_worked_before_a_restart_is_never_killable(tmp_path):
+    """A restart forgets `prompted` and the transcript reading. A worker that ran a turn and committed nothing
+    (a research turn) then looks unstarted on the row alone: the persisted `started` keeps it alive."""
+    service, fake, clock, lead, run_id, sessions = unstarted(tmp_path, steps=("S1",), wait=False)
+    row = row_of(fake, sessions["S1"])
+    row.update(state="busy", prompted=True)
+    service.tick()
+    row["state"] = "free"
+    service.tick()
+    rebuilt, _, _ = build(tmp_path, clock)  # same rack.sqlite, a new service
+    rebuilt.bridge = service.bridge
+    row.pop("prompted")  # the new bridge's StatusStore never saw the turn
+    clock.now += NEVER_STARTED_SECONDS * 10
+    rebuilt.tick()
+    for verb, payload in (("abandon", {"step": "S1", "reason": "looks idle"}), ("spawn", {"step": "S1", "respawn": True})):
+        assert "the watcher saw it run a turn" in refusal(rebuilt.handle(verb, payload, lead))
+    assert fake.killed == [] and rebuilt.runs.step(run_id, "S1")["state"] == "working"
+
+
 def test_abandon_never_kills_another_agent_wearing_the_name(tmp_path):
     """The name came back on an agent that is not this run's worker: the step ends, that agent lives."""
     service, fake, _clock, lead, run_id, sessions = unstarted(tmp_path)
@@ -151,6 +178,12 @@ def test_respawn_refuses_a_worker_that_ran_a_turn(tmp_path):
     row_of(fake, sessions["S1"])["state"] = "busy"
     why = refusal(service.handle("spawn", {"step": "S1", "respawn": True}, lead))
     assert "a turn ran" in why and fake.killed == [] and service.runs.step(run_id, "S1")["state"] == "working"
+
+
+def test_next_offers_respawn_for_a_worker_that_never_started_with_no_brief_typed(tmp_path):
+    service, _fake, _clock, lead, _run, _sessions = unstarted(tmp_path, steps=("S1",))
+    status = ok(service.handle("status", {}, lead))
+    assert [a["verb"] for a in status["next"] if a["step"] == "S1"] == ["spawn --respawn"]
 
 
 def test_a_plain_spawn_on_a_live_worker_points_at_nudge(tmp_path):
@@ -214,11 +247,11 @@ def typed_unsent(tmp_path):
     session = worker_appears(service, fake, lead, "S1", run_id)
     service.tick()
     assert service.typist.pending(session)[0]["hold"] == TYPED_UNSEEN
-    return service, fake, lead, session, keys
+    return service, fake, lead, session, keys, clock
 
 
 def test_nudge_hands_a_waiting_brief_to_the_typist_on_a_sighting(typed_unsent):
-    service, fake, lead, session, keys = typed_unsent
+    service, fake, lead, session, keys, _clock = typed_unsent
     fake.panes[session] = scrolled(service.typist.pending(session)[0]["text"])
     body = ok(service.handle("nudge", {"step": "S1"}, lead))
     assert body["submitted"] is True and [argv[-1] for argv in keys] == ["Enter"]
@@ -226,6 +259,14 @@ def test_nudge_hands_a_waiting_brief_to_the_typist_on_a_sighting(typed_unsent):
 
 
 def test_nudge_leaves_a_waiting_brief_alone_without_a_sighting(typed_unsent):
-    service, _fake, lead, session, keys = typed_unsent
+    service, _fake, lead, session, keys, _clock = typed_unsent
     status, body = service.handle("nudge", {"step": "S1"}, lead)
     assert status == 409 and TYPED_UNSEEN in body["error"] and keys == []
+
+
+def test_next_offers_nudge_for_a_brief_typed_and_not_submitted(typed_unsent):
+    service, _fake, lead, _session, _keys, clock = typed_unsent
+    clock.now += NEVER_STARTED_SECONDS + 1
+    service.tick()
+    status = ok(service.handle("status", {}, lead))
+    assert [a["verb"] for a in status["next"] if a["step"] == "S1"] == ["nudge"], "never a tell behind the brief"

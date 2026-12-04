@@ -416,7 +416,12 @@ def peek(step_id: str) -> None:
 @lead.command()
 @click.argument("step_id")
 def nudge(step_id: str) -> None:
-    """Press Enter once more on a worker's unsent brief: only while its pane shows that brief in the input box."""
+    """Press Enter once more on a worker's unsent brief, only while its pane shows that brief in the input box.
+
+    The typist already retries a typed brief every tick, and enters one it finds in the box after a bridge
+    restart. Nudge is for what it will not press again: a brief it counted as sent that still sits in the box
+    (`lead status` says the worker never started, and QUEUED shows no brief waiting), or now, not at the next
+    tick. Still nothing? `lead spawn <step> --respawn`, or `lead abandon`."""
     show(post("nudge", {"step": step_id}))
 
 

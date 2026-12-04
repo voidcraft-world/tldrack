@@ -213,6 +213,7 @@ class FakeBridge:
         self.panes: dict[str, str] = {}
         self.enters: list[str] = []  # every Enter the service pressed itself (`lead nudge`)
         self.pane_after_enter: dict[str, str] = {}  # what a session's pane shows once an Enter lands
+        self.closings: dict[str, str | None] = {}  # a session's last reply; unset: "closing words of <session>"
         self.worktree = FakeWorktree(root / "trees")
         self.git = FakeGit()
         self.gh = FakeGh()
@@ -274,7 +275,7 @@ class FakeBridge:
             kill=self.kill,
             restamp=self._restamp,
             worktree=lambda: self.worktree,
-            closing=lambda s: f"closing words of {s}",
+            closing=lambda s: self.closings.get(s, f"closing words of {s}"),
             notify=lambda t, b: self.pushes.append((t, b)),
             git=self.git,
             gh=self.gh,

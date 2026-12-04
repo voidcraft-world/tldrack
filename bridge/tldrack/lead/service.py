@@ -1278,11 +1278,14 @@ class LeadService:
     # The last two kill a LIVE session, so the bridge first proves, itself and never on the lead's word,
     # that killing it loses nothing (`_unstarted_refusal`): the worker is this run's own; it never ran a
     # turn (no `prompted` on its row, no turn state, no `started` the watcher persisted, no stage it
-    # reported); it has no open question; it has no pull request, no saved report, and its worktree is
+    # reported, no assistant reply in its transcript); it has no open question; it has no pull request, no saved report, and its worktree is
     # clean with HEAD still the commit it was cut from; and it has been up `NEVER_STARTED_SECONDS`, the
     # watcher's own alarm, so a TUI that is merely slow is not killed. The quick facts are read again
     # under `_typing`, the lock every flush of the typist holds, so no line of it is mid-submit when it
     # dies, and a pane drawing a running turn refuses. Each failing check refuses with its own words.
+    # A bridge restart forgets `prompted` and the transcript reading, so neither may be the proof alone:
+    # the persisted `started` and the worktree facts must hold too, and a worker that worked before a
+    # restart stays unkillable (tests/test_lead_unstarted.py walks that timeline).
     # The kill is the ✕'s (`Bridge.kill`, main.py `kill_session_now`); the worktree and the branch stay,
     # because cleanup is the operator's button.
 
@@ -1344,6 +1347,8 @@ class LeadService:
             return f"it is {row.get('state')} (a turn ran)"
         if observed.get("started"):
             return "the watcher saw it run a turn"
+        if self.bridge.closing(step["worker_session"]):
+            return "its transcript holds a reply (a turn ran)"
         seen_at = observed.get("seen_at")
         if not isinstance(seen_at, (int, float)) or self._clock() - seen_at < NEVER_STARTED_SECONDS:
             return f"it has been up under {int(NEVER_STARTED_SECONDS)} s: give it time, or `lead nudge` it"
@@ -1376,9 +1381,11 @@ class LeadService:
 
     def verb_nudge(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         """`lead nudge <step>`: one more submit of the step's first brief, only on a sighting of it in the
-        worker's input box (§ A WORKER THAT NEVER RAN A TURN). A brief the typist still holds goes through the
-        typist's own flush, which presses on that sighting and settles it; one it already settled (a screen
-        that lied before the hook confirm) is pressed here, because the typist will never press it again."""
+        worker's input box (§ A WORKER THAT NEVER RAN A TURN). No screen logic of its own: a brief the typist
+        still holds goes through the typist's own flush (adopt, then retry), which presses on that sighting and
+        settles it, now instead of at the next tick; one the typist already settled while it still sits in the
+        box (a screen confirm that was wrong) is pressed with the typist's `submit`, because the typist will
+        never press a settled line again."""
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
