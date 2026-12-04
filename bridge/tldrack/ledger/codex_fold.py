@@ -45,7 +45,8 @@ INJECTED_PREFIXES = (
     "<subagent_notification>",
 )
 TEXT_ITEMS = {"UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "Plan"}
-RESPONSE_TOOL_TYPES = {"function_call", "custom_tool_call", "local_shell_call", "web_search_call"}
+#: A tuple, not a set: `in` on a set hashes its operand, and a payload `type` can be a list.
+RESPONSE_TOOL_TYPES = ("function_call", "custom_tool_call", "local_shell_call", "web_search_call")
 GUARDIAN_SOURCES = {"guardian_review"}
 SUMMARY_MAX = 160
 
@@ -137,7 +138,7 @@ def fold_codex(lines: Iterable[bytes]) -> Fold:
             continue
         try:
             entry = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # bad JSON or UTF-8, past the int-parse limit, deep nesting
             continue
         if not isinstance(entry, dict):
             continue
