@@ -1,8 +1,16 @@
-# Code scan: CodeQL over the Python and the TypeScript.
+# Code scan: CodeQL over the Python, the TypeScript and JavaScript (the Vue files' scripts among them), and
+# the workflows themselves.
 # One kind of test, called by ci.yml's `codeql` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# Not built yet: step 1.2 of the test-kinds plan builds it, and names its planted break below.
-# Planted break: none yet. A stub that only passes has nothing to prove red.
+#
+# CodeQL uploads its alerts and leaves its own step green, and `ci-ok` stays the one required check, so the
+# last step is the gate: it reads the SARIF the analysis wrote and fails on any result at level `error`.
+# What is right to leave is excluded by its query in .github/codeql/config.yml, with its reason; an excluded
+# query is not in the SARIF at all. A fork's pull request gets a read-only token and cannot upload: there
+# the analysis runs without the upload, and the SARIF still decides.
+# Not scanned: Kotlin (android/). CodeQL's java-kotlin extractor needs the app built inside the scan, a
+# Gradle build that would hold this job past the gate's ceiling; `android.yml` runs its tests instead.
+# Planted break: a scratch scripts/planted.py whose request handler passes the request's path to a shell.
 name: codeql
 
 on:
@@ -16,7 +24,61 @@ jobs:
   codeql:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write  # the upload; ci.yml's stanza grants it, and only to this kind
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    name: codeql (${{ matrix.language }})
     steps:
-      - name: Not built yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: .github/codeql/config.yml
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/codeql-sarif
+          # A fork's pull request cannot write security events; every other run uploads.
+          upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
+      - name: Fail on a result at level error
+        # A result's level is its own, else its rule's default (SARIF 2.1.0 § 3.27.10); a result suppressed
+        # in the source is CodeQL's own decision and does not count.
+        env:
+          SARIF_DIR: ${{ runner.temp }}/codeql-sarif
         run: |
-          echo "not built yet: step 1.2"
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          def escaped(text, prop=False):
+              # A workflow command's own escapes, so a message can never end the annotation early.
+              text = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+          files = sorted(pathlib.Path(os.environ["SARIF_DIR"]).glob("*.sarif"))
+          if not files:
+              sys.exit("::error::the analysis wrote no SARIF: nothing was judged")
+          errors = 0
+          for path in files:
+              for run in json.loads(path.read_text())["runs"]:
+                  rules = {}
+                  for component in [run["tool"]["driver"], *run["tool"].get("extensions", [])]:
+                      for rule in component.get("rules", []):
+                          rules[rule["id"]] = rule.get("defaultConfiguration", {}).get("level", "warning")
+                  for result in run.get("results", []):
+                      level = result.get("level") or rules.get(result.get("ruleId"), "warning")
+                      if level != "error" or result.get("suppressions"):
+                          continue
+                      errors += 1
+                      location = result["locations"][0]["physicalLocation"]
+                      file = location["artifactLocation"]["uri"]
+                      line = location.get("region", {}).get("startLine", 1)
+                      message = f"{result.get('ruleId')}: {result['message']['text']}"
+                      print(f"::error file={escaped(file, True)},line={line}::{escaped(message)}")
+          print(f"{errors} result(s) at level error in {len(files)} SARIF file(s)")
+          sys.exit(1 if errors else 0)
+          PY
