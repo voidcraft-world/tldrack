@@ -23,6 +23,18 @@ test('rack status precedence preserves dead, cut-off, fresh, service and answer 
     assert.equal(session_status_emoji({ state: 'free', stop_failure: failed }, 201), '🔋');
 });
 
+test('decisions waiting wear the asked-you mark, under dead and cut off and over everything else', () => {
+    const failed = { error: 'rate_limit', limit: null, resets_at: 200, message: null };
+    const done = { p: 0.1, answer: true as const };
+    assert.equal(session_status_emoji({ state: 'free', waiting_decisions: 2 }, 100), '🙋');
+    assert.equal(session_status_emoji({ state: 'busy', waiting_decisions: 1 }, 100), '🙋', 'the answer is owed while it works');
+    assert.equal(session_status_emoji({ state: 'free', fresh: true, work_done: done, waiting_decisions: 1 }, 100), '🙋');
+    assert.equal(session_status_emoji({ state: 'free', dim: true, waiting_decisions: 1 }, 100), '💀');
+    assert.equal(session_status_emoji({ state: 'free', stop_failure: failed, waiting_decisions: 1 }, 100), '🪫');
+    assert.equal(session_status_emoji({ state: 'free', waiting_decisions: 0 }, 100), '○');
+    assert.equal(parse_status_emoji('🙋'), '🙋', 'the relay already carries it');
+});
+
 test('the office relay carries a read answer\'s mark like any other status glyph', () => {
     assert.equal(parse_status_emoji('☑️📖'), '☑️📖');
     assert.equal(parse_status_emoji('✅📖'), '✅📖');

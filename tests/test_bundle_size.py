@@ -102,7 +102,7 @@ def test_pages_reads_every_input_of_the_vite_config_in_order():
     assert pages(config) == {"garden": "garden.html", "shed": "shed.html"}
 
 
-def test_the_racks_config_builds_its_eight_pages():
+def test_the_racks_config_builds_its_nine_pages():
     assert list(pages(bundle_size.CONFIG.read_text())) == [
         "index",
         "review",
@@ -112,6 +112,7 @@ def test_the_racks_config_builds_its_eight_pages():
         "settings",
         "training",
         "plans",
+        "decisions",
     ]
 
 

@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
 /**
- * One build, seven pages (`src/config/pages.ts` owns the names). The bridge serves `dist/` at
+ * One build, one page per name in `src/config/pages.ts`. The bridge serves `dist/` at
  * `/`, and each page opens the others by relative address, so `base` is relative: the build
  * works at any path, behind any proxy.
  *
@@ -32,6 +32,7 @@ export default defineConfig({
                 settings: page('settings.html'),
                 training: page('training.html'),
                 plans: page('plans.html'),
+                decisions: page('decisions.html'),
             },
         },
     },

@@ -98,6 +98,18 @@ export function open_decisions(run: LeadRun): Decision[] {
     return run.decisions.filter((decision) => decision.state === 'open' && !decision.deferred);
 }
 
+/**
+ * How many decisions the run a session leads has waiting on the operator now. ONE count, so the
+ * surfaces agree: a session's DECISIONS card draws exactly while this is above zero, and its 3D bot
+ * hops for exactly as long (`engine/terminal/agent-office-link.ts`). DEFER therefore quiets both.
+ *
+ * Not the snapshot row's `open_decisions`: that one counts the deferred too.
+ */
+export function waiting_decisions(state: LeadState | undefined | null, lead: SessionLead | undefined | null): number {
+    const run = led_run(state, lead);
+    return run ? open_decisions(run).length : 0;
+}
+
 export function deferred_count(run: LeadRun): number {
     return run.decisions.filter((decision) => decision.state === 'open' && decision.deferred).length;
 }

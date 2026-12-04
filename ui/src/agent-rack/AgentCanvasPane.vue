@@ -343,8 +343,14 @@ function nudge(delta: number): void {
     white-space: nowrap;
 }
 /* No `:empty` styling: Teleport keeps its own (empty) anchor text nodes in the target, so the slot
-   is never `:empty` even with no card. The card carries its own edge and fill. */
+   is never `:empty` even with no card. The card carries its own edge and fill.
+
+   THE PANE'S WIDTH SETS A CARD'S TYPE. `--canvas-card-font` is the size a card that must be READ
+   takes here (`LeadDecisionsCard.vue`): 13px in a pane at its floor, a pixel more for every 100px
+   the operator drags it wider, 17px from 760px on. `cqw` is `.canvas__content`'s width, so it is the
+   pane that is measured and never the window around it. */
 .canvas__next {
+    --canvas-card-font: clamp(13px, 9.4px + 1cqw, 17px);
     flex: 0 0 auto;
     min-width: 0;
 }

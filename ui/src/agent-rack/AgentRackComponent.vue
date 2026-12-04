@@ -149,7 +149,7 @@ import {
     shown_key,
     type CardPress,
 } from './next-step-view.ts';
-import { DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
+import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { tab_hash, type SettingsTabId } from '../settings/settings-tabs.ts';
 import { notice_line, notice_words, update_notice } from '../update/update-status.ts';
 import { useUpdateStatus } from '../update/useUpdateStatus.ts';
@@ -1168,6 +1168,11 @@ const plan_pick = computed<boolean>(() => {
 });
 function send_decision(request: DecisionRequest): void {
     send('lead_decision', undefined, JSON.stringify(request));
+}
+/** POP OUT on the card: every waiting decision, whole and at reading size, in one window that a second
+ *  press brings forward. It reads the bridge itself: owned by `decisions/DecisionsPage.vue` — see the note there. */
+function open_decisions_window(): void {
+    window.open(new URL(DECISIONS_PAGE, window.location.href).href, 'tldrack-decisions');
 }
 const devices_open = computed<boolean>(() => payload.value?.devices_open !== false);
 // Presentation only: DEVICES still owns sampling. Remember the optional breakdown on this device.
@@ -2622,6 +2627,7 @@ onUnmounted(() => {
                             :decisions="lead_card.decisions"
                             :frozen="frozen"
                             @decide="send_decision"
+                            @pop_out="open_decisions_window"
                         />
                     </Teleport>
                     <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after

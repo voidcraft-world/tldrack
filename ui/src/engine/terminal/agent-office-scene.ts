@@ -15,9 +15,11 @@
  * one mint.
  *
  * MOTION, all of it in HELD STEPS, never eased (`OFFICE_MOTION`). The lamp of an
- * agent that wants you pulses (the alarm), and that agent hops behind its chair
+ * agent blocked at its prompt pulses (the alarm). Every agent that wants you, that
+ * one and a lead with decisions waiting alike, hops behind its chair
  * with one hand up, waving: a standing robot is easy to miss across a full floor,
- * a hopping one is not. A WORKING agent types: its arms step between two held
+ * a hopping one is not. A lead's lamp keeps its own state's hue and holds steady:
+ * the lamp is the state, the hop is the ask. A WORKING agent types: its arms step between two held
  * angles. A worktree island rides its pool (`office-island.ts`). Nothing else
  * moves; desk placement is owned by `agent-office-logic.ts` — see the note there. The hop, the
  * wave and the water hold still under reduced motion (`should_animate`); the
@@ -54,7 +56,7 @@ import { OFFICE_CHROME, dispose_sprite, nameplate_sprite, text_texture, type Lab
 import { resource_readout, type OfficeResources } from './office-resources.ts';
 import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
 import { island_status } from './island-status.ts';
-import { OFFICE_GEOMETRY, type OfficeBandKey, type OfficeDesk, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
+import { OFFICE_GEOMETRY, waiting_words, type OfficeBandKey, type OfficeDesk, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 import type { BoardLine } from './office-board.ts';
 
 /** The office's motion, in one place. */
@@ -438,7 +440,7 @@ class OfficeRig {
 
         // The nameplate's second line is what the agent is doing — readable from
         // any side, unlike the screen, which faces only its seat.
-        const doing = this.waiting ? 'WANTS YOU' : agent.screen;
+        const doing = this.waiting ? waiting_words(agent) : agent.screen;
         const island = agent.island ? island_status(agent.island) : null;
         const label_key = `${agent.emoji}|${agent.label}|${doing}|${this.state_hex}|${agent.lead}|${agent.focused}|${island?.label ?? ''}`;
         if (this.floating_names && label_key !== this.label_key) {
