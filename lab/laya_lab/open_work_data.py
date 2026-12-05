@@ -10,7 +10,7 @@ these are the operator's own agent sessions):
 - **export** walks each Claude account's `projects/` (realpath-deduplicated: worktree project dirs
   are symlinks onto the main one) and yields the closing message of every MAIN-THREAD turn — the
   text `TranscriptTracker` would hand the judge at that turn's Stop, cut by the same
-  `fold_closing_text`, so training state and served state are the same bytes.
+  `fold_closing`, so training state and served state are the same bytes.
 - **label** is distillation: Claude reads the hand-off ALONE (exactly what Laya sees) against the
   rubric below. It runs through the bridge's own headless recipe and refuses any call that did not
   bill the subscription (`claude_cli.read_answer`), and stops at the plan gate (`plan_block`).
@@ -57,7 +57,7 @@ from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from tldrack import open_work
 from tldrack.ledger import claude_fold
-from tldrack.transcript import fold_closing_text, fold_stop_failure, fold_turn_trace, parse_entries, trace_reading
+from tldrack.transcript import NO_CLOSING, Closing, fold_closing, fold_stop_failure, fold_turn_trace, parse_entries, trace_reading
 
 SURFACE = "agent_open_work"
 SPEC = REVIEW_SURFACES[SURFACE]
@@ -330,33 +330,34 @@ def closings(entries: Iterable[dict]) -> Iterator[tuple[str, str | None]]:
 def turn_records(entries: Iterable[dict]) -> Iterator[tuple[str, str | None, dict[str, Any] | None]]:
     """`(closing text, request, facts)` of every completed turn in one transcript, in order. Pure.
 
-    A turn ends where the next one begins (or at end of file). Its closing text is what
-    `fold_closing_text` holds at that moment — the newest assistant message's text. A turn an API
+    A turn ends where the next one begins (or at end of file). Its closing text is the tail
+    `fold_closing` holds at that moment — the newest assistant message's text, the bytes every key
+    and label here is made from. A turn an API
     error CUT OFF (`fold_stop_failure`: its newest assistant entry is Claude Code's synthetic notice)
     has no hand-off at all, so it yields nothing — the bridge never judges one either. Its request is
     what `open_work.fold_turn_request` holds then, the fold the bridge serves with: None when a hook, a
     task or a child opened the turn. Its facts are `open_work.turn_facts` of the trace the bridge folds
     (`fold_turn_trace`, read by `trace_reading`): what a question-v4 state would be served with."""
-    closing: tuple[str | None, str] = (None, "")
+    closing: tuple[str | None, Closing] = (None, NO_CLOSING)
     cut_off: dict | None = None
     request: str | None = None
     trace: dict | None = None
 
     def facts() -> dict[str, Any] | None:
-        return open_work.turn_facts(trace_reading(trace, closing[1]))
+        return open_work.turn_facts(trace_reading(trace, closing[1].tail))
 
     for entry in entries:
         if _is_turn_boundary(entry):
             if closing[1] and cut_off is None:
-                yield closing[1], request, facts()
-            closing, cut_off = (None, ""), None
+                yield closing[1].tail, request, facts()
+            closing, cut_off = (None, NO_CLOSING), None
         else:
-            closing = fold_closing_text(closing, [entry])
+            closing = fold_closing(closing, [entry])
             cut_off = fold_stop_failure(cut_off, [entry])
         request = open_work.fold_turn_request(request, [entry])
         trace = fold_turn_trace(trace, [entry])
     if closing[1] and cut_off is None:
-        yield closing[1], request, facts()
+        yield closing[1].tail, request, facts()
 
 
 def turn_ends(entries: Iterable[dict]) -> Iterator[str]:

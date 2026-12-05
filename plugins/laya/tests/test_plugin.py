@@ -430,6 +430,69 @@ def test_status_keeps_a_swept_cut_only_for_the_loaded_checkpoint(runtime_dir, tr
     assert runtime.loaded() is None and registered.is_dir()
 
 
+def _checkpoint(tree, name, *, version=None, config=None):
+    """A checkpoint folder with laya's config beside its weights and, with `version`, its question record."""
+    folder = tree.path(f"checkpoints/{name}")
+    folder.mkdir(exist_ok=True)
+    if config is not None:
+        (folder / lab_files.AGENT_CONFIG_FILENAME).write_text(config)
+    if version is not None:
+        record = tree.path(f"checkpoints/{name}{lab_files.TRAINING_RECORD_SUFFIX}/{lab_files.QUESTION_FILENAME}")
+        record.write_text(json.dumps({"question_version": version, "train": 10}) + "\n")
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("version", "config", "found"),
+    [
+        (5, '{"max_len": 512, "head_max_len": 192}', {"version": 5, "max_len": 512}),
+        (6, '{"max_len": 1024}', {"version": 6, "max_len": 1024}),
+        (3, "{}", {"version": 3, "max_len": lab_files.AGENT_MAX_LEN}),  # laya serves a config with no window at its default
+        (None, '{"max_len": 512}', None),  # no record: trained before the lab wrote one
+        (5, None, None),  # no config: what window answers is unknown
+        (5, "not json", None),
+        (5, '{"max_len": "512"}', None),
+        (5, '{"max_len": 0}', None),
+        (True, '{"max_len": 512}', None),
+        ("5", '{"max_len": 512}', None),
+    ],
+)
+def test_a_checkpoint_says_its_question_version_and_window_or_nothing(tree, version, config, found):
+    assert (
+        lab_files.checkpoint_question(_checkpoint(tree, "tldrack-agent-open-work-20261201-0000", version=version, config=config))
+        == found
+    )
+
+
+def test_status_names_the_question_version_of_the_loaded_checkpoint(runtime_dir, tree):
+    """A rollback is one press on the registry: the version the bridge asks at follows the checkpoint laya-serve
+    LOADED, as the swept cut does, never the one the registry moved to since."""
+    name = "tldrack-agent-open-work"
+    wide = _checkpoint(tree, f"{name}-20261201-0000", version=6, config='{"max_len": 1024}')
+    narrow = _checkpoint(tree, f"{name}-20261016-1401", version=2, config='{"max_len": 512}')
+    unrecorded = _checkpoint(tree, f"{name}-20261001-0000", config='{"max_len": 512}')
+    served = {name: str(wide), "english": str(wide)}
+    runtime = LayaRuntime(runtime_dir=runtime_dir, idle_stop_seconds=60, extra_models=lambda: dict(served))
+    want = {"model": name, "checkpoint": wide.name, "version": 6, "max_len": 1024}
+    assert runtime.status()["question_versions"] == {"agent_open_work": want}, "a built-in name serves no surface"
+    try:
+        runtime.ensure_started()
+        wait_for(runtime, "ready")
+        served[name] = str(narrow)  # the registry moved; laya-serve still runs the checkpoint it loaded
+        assert runtime.status()["question_versions"] == {"agent_open_work": want}
+    finally:
+        runtime.stop()
+    assert runtime.status()["question_versions"]["agent_open_work"] == {
+        "model": name,
+        "checkpoint": narrow.name,
+        "version": 2,
+        "max_len": 512,
+    }
+    served[name] = str(unrecorded)
+    assert runtime.status()["question_versions"] == {}
+    assert LayaRuntime(runtime_dir=runtime_dir).status()["question_versions"] == {}
+
+
 def test_the_plugin_raises_its_body_cap_and_lists_every_route():
     plugin = LayaPlugin(context=None, runtime=LayaRuntime(runtime_dir=Path("/nonexistent")))
     assert plugin.max_body_bytes >= 256 * 1024

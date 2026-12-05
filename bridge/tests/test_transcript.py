@@ -466,7 +466,14 @@ def test_the_tracker_folds_agents_incrementally_and_resets_on_a_new_transcript(t
 
 # ── closing text (open_work.py judges it) ─────────────────────────────────────
 
-from tldrack.transcript import CLOSING_TEXT_MAX_CHARS, fold_closing_text  # noqa: E402
+from tldrack.transcript import (  # noqa: E402
+    CLOSING_OPENING_MAX_CHARS,
+    CLOSING_TEXT_MAX_CHARS,
+    NO_CLOSING,
+    closing_of,
+    extend_closing,
+    fold_closing,
+)
 
 
 def _assistant(message_id, *blocks, sidechain=False):
@@ -487,12 +494,14 @@ def test_closing_text_joins_one_messages_blocks_and_a_new_message_replaces_it():
         _assistant("m2", _text("Phases A and B are done.")),
         _assistant("m2", _text("Phase C is not started.")),
     ]
-    assert fold_closing_text((None, ""), entries) == ("m2", "Phases A and B are done.\nPhase C is not started.")
+    message_id, closing = fold_closing((None, NO_CLOSING), entries)
+    assert (message_id, closing.whole()) == ("m2", "Phases A and B are done.\nPhase C is not started.")
 
 
 def test_a_tool_only_last_message_leaves_no_closing_text():
     entries = [_assistant("m1", _text("Let me check.")), _assistant("m2", {"type": "tool_use", "name": "Bash"})]
-    assert fold_closing_text((None, ""), entries) == ("m2", "")
+    assert fold_closing((None, NO_CLOSING), entries) == ("m2", NO_CLOSING)
+    assert not NO_CLOSING
 
 
 def test_subagent_and_user_entries_never_speak_for_the_main_thread():
@@ -501,13 +510,33 @@ def test_subagent_and_user_entries_never_speak_for_the_main_thread():
         _assistant("s1", _text("Subagent: C not started."), sidechain=True),
         {"type": "user", "message": {"content": "thanks"}},
     ]
-    assert fold_closing_text((None, ""), entries) == ("m1", "Main thread done.")
+    assert fold_closing((None, NO_CLOSING), entries) == ("m1", closing_of("Main thread done."))
 
 
-def test_closing_text_keeps_the_tail():
-    entries = [_assistant("m1", _text("x" * CLOSING_TEXT_MAX_CHARS + "THE END"))]
-    _, text = fold_closing_text((None, ""), entries)
-    assert len(text) == CLOSING_TEXT_MAX_CHARS and text.endswith("THE END")
+def test_a_long_closing_keeps_its_own_opening_and_its_end():
+    text = "THE START" + "x" * (CLOSING_TEXT_MAX_CHARS + CLOSING_OPENING_MAX_CHARS) + "THE END"
+    _, closing = fold_closing((None, NO_CLOSING), [_assistant("m1", _text(text))])
+    assert closing.tail == text[-CLOSING_TEXT_MAX_CHARS:]  # the end, byte for byte: laya-lab's key
+    assert closing.opening == text[:CLOSING_OPENING_MAX_CHARS] and closing.opening.startswith("THE START")
+    assert closing.chars == len(text)
+    assert closing.whole() is None  # the middle is gone
+
+
+def test_a_closing_whose_ends_overlap_is_still_whole():
+    for size in (0, 1, CLOSING_OPENING_MAX_CHARS, CLOSING_TEXT_MAX_CHARS, CLOSING_TEXT_MAX_CHARS + 1):
+        text = "".join(chr(97 + i % 26) for i in range(size))
+        assert closing_of(text).whole() == text
+    edge = "".join(chr(97 + i % 26) for i in range(CLOSING_TEXT_MAX_CHARS + CLOSING_OPENING_MAX_CHARS))
+    assert closing_of(edge).whole() == edge
+    assert closing_of(edge + "!").whole() is None
+
+
+def test_extending_a_closing_is_the_closing_of_the_joined_text():
+    parts = ["a" * 700, "b" * 700, "c" * 1500, "d" * 900]
+    closing = NO_CLOSING
+    for part in parts:
+        closing = extend_closing(closing, part)
+    assert closing == closing_of("".join(parts))
 
 
 def test_the_tracker_serves_closing_text_across_incremental_reads(tmp_path):

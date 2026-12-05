@@ -56,6 +56,69 @@ def test_literal_search_and_context_snippet(history):
     assert status == 200 and body["hits"] == []
 
 
+@pytest.mark.parametrize(
+    ("needle", "phrase"),
+    [
+        ("message 7 about RACK history", '"7 about RACK"'),
+        ("essage 7 about RACK histor", '"7 about RACK"'),  # a needle may begin and end inside a word
+        ("Phase C is not started yet; say go.", '"C is not started yet say"'),
+        ("the café is open, so we can go there now", '"open so we can go there"'),  # the longest ASCII run
+        ("a/b_c.ts: 12 passed, 3 failed", '"b c ts 12 passed 3"'),
+        ("one two three", None),  # one whole word between two that may be cut
+        ("rack", None),
+        ("naïve çà et là", None),
+        ("", None),
+    ],
+)
+def test_a_needles_phrase_is_its_whole_ascii_words(needle, phrase):
+    assert reader.fts_phrase(needle) == phrase
+    many = reader.fts_phrase(" ".join(f"w{i}" for i in range(40)))
+    assert many == '"' + " ".join(f"w{i}" for i in range(1, 1 + reader.FTS_PHRASE_MAX_WORDS)) + '"'
+
+
+SEARCHED = [
+    "message 7 about RACK history",
+    "essage 7 about RACK histor",
+    "MESSAGE 12 ABOUT rack HISTORY",
+    "ssage 3 about RACK history",  # "message 30 about" holds "ssage 3" too, but 3 is a whole word here
+    "e 1 about RACK hist",
+    'a_b% /path/[file].ts "quoted" <script>bad()',
+    "zzzz a_b% /path/[file].ts",
+    "message 7 about nothing at all here",
+    "about RACK history and more words than any message has",
+]
+
+
+@pytest.mark.parametrize("needle", SEARCHED)
+def test_the_index_narrows_a_search_and_never_changes_its_hits(history, monkeypatch, needle):
+    """The same hits with the full-text index and without it (a sqlite with no FTS5 has none)."""
+
+    def hits():
+        status, body = read_history(history, "search", {"q": [needle]})
+        assert status == 200
+        return [(hit["file_id"], hit["seq"], hit["snippet"]) for hit in body["hits"]], body["next_offset"]
+
+    assert reader.fts_phrase(needle) is not None
+    indexed = hits()
+    monkeypatch.setattr(reader, "fts_enabled", lambda conn: False)
+    assert hits() == indexed
+
+
+def test_a_search_with_a_phrase_reads_the_index_not_every_message(history):
+    conn = connect(history, readonly=True)
+    try:
+        scanned = []
+        conn.create_function("instr", 2, lambda text, needle: scanned.append(text) or (text.find(needle) + 1))
+        hits = reader.search_messages(conn, {"q": ["message 7 about RACK history"]})["hits"]
+        assert [hit["seq"] for hit in hits] == [70]
+        assert 0 < len(set(scanned)) < 10, "the substring test ran over the phrase's messages alone"
+        scanned.clear()
+        reader.search_messages(conn, {"q": ["rack"]})
+        assert len(set(scanned)) == 81, "a needle with no phrase still scans every message"
+    finally:
+        conn.close()
+
+
 def test_recent_conversations_and_search_pagination(history):
     status, body = read_history(history, "search", {})
     assert status == 200 and [r["file_id"] for r in body["hits"]] == [2, 1]

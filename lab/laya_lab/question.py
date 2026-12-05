@@ -32,13 +32,14 @@ from laya_lab import siblings  # noqa: F401  (puts laya_bridge and tldrack on sy
 from laya_lab import train
 from laya_lab.data import atomic_write_text, read_jsonl
 from laya_lab.registry import resolve_model
+from laya_bridge import lab_files
 from laya_bridge import rows as bridge_rows
 from laya_bridge.paths import CHECKPOINTS_DIRNAME
 from tldrack import open_work
 
 SURFACE = "agent_open_work"
 #: Beside a checkpoint's training record: the question version its states were built at.
-QUESTION_FILE = "question.json"
+QUESTION_FILE = lab_files.QUESTION_FILENAME  # the plugin reads it too: owned by laya_bridge/lab_files.py
 REFUSED = 3
 
 
@@ -140,7 +141,7 @@ def run(base: Path, version: int, *, epochs: int, device: str, dry_run: bool = F
         return REFUSED
     built = rebuild_record(base, version, like)
     s = built.stats
-    told = lambda side: f", {s[side + '_facts']} with facts" if version >= 4 else ""  # noqa: E731
+    told = lambda side: f", {s[side + '_facts']} with facts" if open_work.STATE_SPECS[version].facts else ""  # noqa: E731
     print(
         f"[laya-lab] question v{version} like {built.like}: {s['train']} train ({s['train_requests']} with a request"
         f"{told('train')}) / {s['eval']} held-out ({s['eval_requests']} with a request{told('eval')})"

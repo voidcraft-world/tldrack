@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from tldrack.codex_closing import read_codex_closing
-from tldrack.transcript import CLOSING_TEXT_MAX_CHARS
+from tldrack.codex_closing import NO_TURN, read_codex_turn
+from tldrack.transcript import CLOSING_OPENING_MAX_CHARS, CLOSING_TEXT_MAX_CHARS
 
 SESSION = "dddddddd-0000-4000-8000-000000000004"
 
@@ -30,7 +30,8 @@ def rollout(tmp_path):
 
     def read(*entries, suffix="", source=None, session_id=SESSION):
         path.write_text("".join(json.dumps(row) + "\n" for row in entries) + suffix)
-        return read_codex_closing(str(source or path), str(root), session_id)
+        closing = read_codex_turn(str(source or path), str(root), session_id).closing
+        return closing.whole() if closing else None
 
     return root, path, read
 
@@ -78,8 +79,11 @@ def test_bounds_tail_and_reply_and_skips_partial_or_malformed_records(rollout):
     from tldrack.codex_closing import TAIL_BYTES
 
     _, _, read = rollout
-    final = "x" * (CLOSING_TEXT_MAX_CHARS + 50)
-    assert read({"ignored": "x" * TAIL_BYTES}, reply(final), suffix='{broken}\n{"type":') == final[-CLOSING_TEXT_MAX_CHARS:]
+    final = "THE START" + "x" * (CLOSING_TEXT_MAX_CHARS + CLOSING_OPENING_MAX_CHARS) + "THE END"
+    assert read({"ignored": "x" * TAIL_BYTES}, reply(final), suffix='{broken}\n{"type":') is None  # its middle is gone
+    closing = read_codex_turn(str(rollout[1]), str(rollout[0]), SESSION).closing
+    assert closing.tail == final[-CLOSING_TEXT_MAX_CHARS:] and closing.opening == final[:CLOSING_OPENING_MAX_CHARS]
+    assert closing.chars == len(final)
     assert read(reply("valid"), None, [], {"payload": []}) == "valid"
 
 
@@ -91,16 +95,16 @@ def test_refuses_wrong_conversation_and_paths_outside_sessions(rollout, tmp_path
         parent.mkdir(parents=True, exist_ok=True)
         outside = parent / path.name
         outside.write_text(json.dumps(reply("outside")) + "\n")
-        assert read_codex_closing(str(outside), str(root), SESSION) is None
+        assert read_codex_turn(str(outside), str(root), SESSION) == NO_TURN
     path.unlink()
     path.symlink_to(outside)
-    assert read_codex_closing(str(path), str(root), SESSION) is None
+    assert read_codex_turn(str(path), str(root), SESSION) == NO_TURN
 
 
 def test_missing_or_invalid_paths_are_no_verdict(rollout):
     root, path, _ = rollout
-    assert read_codex_closing(str(path), str(root), SESSION) is None
-    assert read_codex_closing(None, str(root), SESSION) is None
+    assert read_codex_turn(str(path), str(root), SESSION) == NO_TURN
+    assert read_codex_turn(None, str(root), SESSION) == NO_TURN
 
 
 def test_sessions_directory_symlink_cannot_widen_the_profile_root(tmp_path):
@@ -110,4 +114,67 @@ def test_sessions_directory_symlink_cannot_widen_the_profile_root(tmp_path):
     (root / "sessions").symlink_to(outside, target_is_directory=True)
     name = f"rollout-date-{SESSION}.jsonl"
     (outside / name).write_text(json.dumps(reply("outside")) + "\n")
-    assert read_codex_closing(str(root / "sessions" / name), str(root), SESSION) is None
+    assert read_codex_turn(str(root / "sessions" / name), str(root), SESSION) == NO_TURN
+
+
+# ── the request that opened the turn ──────────────────────────────────────────
+
+STARTED = {"type": "event_msg", "payload": {"type": "task_started"}}
+
+
+def user_item(text):
+    return {
+        "type": "event_msg",
+        "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}},
+    }
+
+
+def user_event(text):
+    return {"type": "event_msg", "payload": {"type": "user_message", "message": text}}
+
+
+def user_response(text):
+    return {
+        "type": "response_item",
+        "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+    }
+
+
+@pytest.fixture
+def turn(rollout):
+    root, path, _ = rollout
+
+    def read(*entries):
+        path.write_text("".join(json.dumps(row) + "\n" for row in entries))
+        return read_codex_turn(str(path), str(root), SESSION)
+
+    return read
+
+
+@pytest.mark.parametrize("prompt", [user_item, user_event, user_response])
+def test_every_rollout_generation_gives_the_turn_its_request(turn, prompt):
+    read = turn(STARTED, prompt("  Which of the three is cheapest?\n"), reply("thinking", "commentary"), reply("The second."))
+    assert (read.request, read.closing.whole()) == ("Which of the three is cheapest?", "The second.")
+
+
+def test_a_rollout_holding_two_generations_reads_one_request(turn):
+    read = turn(STARTED, user_response("Explain the fold."), user_item("Explain the fold."), reply("It is pure."))
+    assert read.request == "Explain the fold."
+
+
+@pytest.mark.parametrize("injected", ["# AGENTS.md\nrules", "<environment_context>cwd</environment_context>", "<turn_aborted>"])
+def test_what_codex_injects_is_never_the_request(turn, injected):
+    assert turn(STARTED, user_response(injected), reply("Done.")).request is None
+    assert turn(STARTED, user_event("Ship it?"), user_response(injected), reply("Shipped.")).request == "Ship it?"
+
+
+def test_a_new_turn_forgets_the_last_turns_request(turn):
+    read = turn(STARTED, user_event("Why did it fail?"), reply("A race."), STARTED, reply("Woken: the task finished."))
+    assert (read.request, read.closing.whole()) == (None, "Woken: the task finished.")
+
+
+def test_an_aborted_turn_keeps_its_request_and_has_no_closing(turn):
+    read = turn(
+        STARTED, user_event("Refactor it"), reply("Refactored."), {"type": "event_msg", "payload": {"type": "turn_aborted"}}
+    )
+    assert (read.request, read.closing) == ("Refactor it", None)
