@@ -225,6 +225,7 @@ from tldrack.transcript import (
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
 from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_path
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
+from tldrack.session_images import SessionImages, Source
 from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
 from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
@@ -1090,6 +1091,16 @@ def build_status_handler(
     # One tracker per server: tails each session's Claude transcript incrementally
     # to surface the running model + cumulative token usage on POST /hook.
     transcripts = TranscriptTracker()
+    # Which picture is `[Image #N]` in each session's prompts, and the uploads not sent yet
+    # (session_images.py). In memory: the index is rebuilt from the record on the next read.
+    prompt_images = SessionImages()
+
+    def image_source(session: str) -> Source | None:
+        """The record whose pictures `session` shows: owned by session_images.py (`SessionImages.source`)
+        — see the note there. Never a path from the request."""
+        record = records.get(session) if records is not None else None
+        return prompt_images.source(session, transcripts.paths().get(session), record, profiles)
+
     # pane → session for the `http` hook relay (hook_http_entry).
     pane_sessions = pane_sessions if pane_sessions is not None else PaneSessionCache()
     # Advertised once at build time — routes() is static per plugin. Only added
@@ -1957,6 +1968,7 @@ def build_status_handler(
         verdict_left_row(session, "expired")  # after the store's clear: OpenWorkReactions.landed owns why
         model_store.forget(session)
         transcripts.forget(session)
+        prompt_images.forget(session)
         judged_from.pop(session, None)
         notifier.forget(session)
         forget_attention(session)
@@ -2002,6 +2014,8 @@ def build_status_handler(
             # not start life muted by the cooldown its predecessor earned.
             notifier.forget(session)
             forget_attention(session)
+            # A prompt nobody will send; the sent pictures stay with the ended row (`forget_reported`).
+            prompt_images.clear_drafts(session)
             # The store's clear first: OpenWorkReactions.landed owns why.
             store.void_open_work(session)
             verdict_left_row(session, "expired")
@@ -2289,6 +2303,9 @@ def build_status_handler(
             # The plan mirror (plans.py): every pushed plan, and one plan's page, sandboxed.
             "/plans": "_handle_plans",
             "/plan/page": "_handle_plan_page",
+            # Which picture is `[Image #N]` in a session's prompts (session_images.py).
+            "/session-images": "_handle_session_images",
+            "/session-images/file": "_handle_session_image_file",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2413,6 +2430,7 @@ def build_status_handler(
                 "/topic-labels",
                 "/plans",
                 "/plan/page",
+                "/session-images",
             ):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", self.FRAME_POLICY)
@@ -2440,7 +2458,58 @@ def build_status_handler(
             except OSError:
                 self._send_json(500, {"error": "Could not save image on the bridge host"})
                 return
+            # The pane names its session, so the picture is on that session's canvas before it is sent.
+            session = payload.get("session")
+            if isinstance(session, str) and SESSION_NAME_RE.fullmatch(session):
+                prompt_images.note_draft(session, result["path"])
             self._send_json(201, result)
+
+        def _image_session(self) -> str | None:
+            """The opening of both picture routes: the session they name, or None with the refusal sent.
+
+            These are the operator's own screenshots, so another site's `<img>` is refused here as well
+            as by the browser (`Cross-Origin-Resource-Policy` below). Not `_expensive_route_guard`: that
+            one also refuses the canvas page's own read behind a proxy, where `own_page.py` infers no
+            origin. A same-origin read, a hand-typed address and a native client all pass."""
+            site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if self.headers.get("Origin") is None and site in ("cross-site", "same-site"):
+                self._send_json(403, {"error": "another site's request is not allowed on this route"})
+                return None
+            session = (self._query().get("session") or [""])[0]
+            if not SESSION_NAME_RE.fullmatch(session):
+                self._send_json(400, {"error": "invalid session name"})
+                return None
+            return session
+
+        def _handle_session_images(self) -> None:
+            """GET /session-images?session=<name> → `{session, images, drafts, more}`: the pictures in that
+            session's prompts, each with the `[Image #N]` its CLI gave it. Owned by session_images.py."""
+            session = self._image_session()
+            if session is not None:
+                self._send_json(200, {"session": session, **prompt_images.listing(session, image_source(session))})
+
+        def _handle_session_image_file(self) -> None:
+            """GET /session-images/file?session=<name>&id=<id> → one listed picture's bytes. An id names
+            one picture for good, so a sent one is cached; a draft is not kept by the browser."""
+            session = self._image_session()
+            if session is None:
+                return
+            wanted = (self._query().get("id") or [""])[0]
+            shown = prompt_images.read(session, wanted, image_source(session))
+            if shown is None:
+                self._send_json(404, {"error": "no such image"})
+                return
+            body, kind = shown
+            cache = "no-store" if wanted.startswith("draft-") else "private, max-age=31536000, immutable"
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.end_headers()
+            self.wfile.write(body)
 
         def _query(self) -> dict:
             return parse_qs(urlparse(self.path).query)
@@ -2874,6 +2943,7 @@ def build_status_handler(
             # binding the statusline tier joins on, so it moves too.
             model_store.rename(old, new)
             transcripts.rename(old, new)
+            prompt_images.rename(old, new)
             pane_sessions.invalidate()  # the pane kept its id; its name changed
             # The notify cooldown is deliberately DROPPED rather than carried:
             # the rename is a deliberate act on a session the user is looking
@@ -2964,6 +3034,7 @@ def build_status_handler(
             ended_rows.drop(name)
             store.forget(name)
             transcripts.forget(name)
+            prompt_images.forget(name)
             notifier.forget(name)
             if plan.resume is None:
                 model_store.forget(name)
@@ -4263,6 +4334,7 @@ def build_status_handler(
                 return
             if event == "UserPromptSubmit":
                 note_prompt(session, payload.get("prompt"))
+                prompt_images.clear_drafts(session)  # sent with this prompt, or taken out of it (session_images.py)
                 # The agent's own word that a typed line was sent settles it (pane_typist.py § SUBMITTED).
                 if lead_service is not None:
                     try:
