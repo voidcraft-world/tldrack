@@ -285,3 +285,34 @@ body { height: 100%; display: flex; flex-direction: column; gap: 8px; padding-bo
 .artifact-preview button { align-self: flex-end; }
 .artifact-preview iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 @media (pointer: coarse) { .artifact-row button, .artifact-row a, .artifact-preview button { min-height: 44px; } }
+
+/* The pictures in this session's prompts (images.js): small, each under the number its CLI drew. */
+#vc-images { flex: 0 0 auto; border-bottom: 1px solid var(--mint-dim); padding-bottom: 10px; }
+#vc-images h2 { margin: 0 0 8px; font-size: 0.72rem; }
+.shots { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-height: 172px; overflow-y: auto; }
+.shot {
+    position: relative; flex: 0 0 auto; height: 76px; min-width: 44px; max-width: 168px; padding: 0; overflow: hidden;
+    border: 1px solid var(--mint-dim); border-radius: 3px; background: var(--mint-faint); cursor: zoom-in;
+}
+.shot img { display: block; height: 100%; width: auto; max-width: 168px; object-fit: cover; }
+.shot span {
+    position: absolute; left: 0; bottom: 0; padding: 1px 5px; border-top-right-radius: 3px;
+    font: 600 0.66rem var(--mono); letter-spacing: 0.06em; color: var(--mint); background: #25272be6;
+}
+.shot:hover, .shot:focus-visible { border-color: var(--mint); outline: none; }
+.shot--draft { border-style: dashed; border-color: var(--amber); }
+.shot--draft span { color: var(--amber); }
+.shot-time { font: 0.66rem var(--mono); color: var(--dim); }
+.shot-view {
+    width: calc(100% - 16px); height: calc(100% - 16px); max-width: none; max-height: none; padding: 8px;
+    border: 1px solid var(--mint-dim); background: var(--glass); color: var(--text);
+}
+.shot-view[open] { display: flex; flex-direction: column; gap: 8px; }
+.shot-view::backdrop { background: #25272bcc; }
+.shot-view__bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 0.72rem var(--mono); }
+.shot-view__bar button {
+    font: inherit; color: inherit; background: transparent; border: 1px solid var(--mint-dim); padding: 4px 8px; cursor: pointer;
+}
+.shot-view__bar button:hover, .shot-view__bar button:focus-visible { border-color: var(--mint); outline: none; }
+.shot-view img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+@media (pointer: coarse) { .shot-view__bar button { min-height: 44px; } }

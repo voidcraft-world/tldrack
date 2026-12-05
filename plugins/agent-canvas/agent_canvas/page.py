@@ -131,10 +131,12 @@ def build_page(session: str, nonce: str, artifact_host: str = "127.0.0.1:7682", 
         f'data-mermaid="{html.escape(MERMAID_URL, quote=True)}">\n'
         '<nav id="vc-views" class="vc-views" aria-label="Canvas or skills"></nav>\n'
         '<div id="vc-status" class="vc-status" aria-live="polite"></div>\n'
+        '<section id="vc-images" hidden aria-label="Prompt images"></section>\n'
         '<main id="vc-canvas"></main>\n'
         '<section id="vc-artifacts" hidden aria-label="Generated artifacts"></section>\n'
         '<div id="vc-skills" hidden></div>\n'
-        # ONE script, still: the skills face is defined first and kit.js mounts it.
-        f'<script nonce="{nonce}">{_asset("skills.js")}\n{_asset("artifacts.js")}\n{_asset("kit.js")}</script>\n'
+        # ONE script, still: the skills face, the shelf and the prompt images are defined first and kit.js mounts them.
+        f'<script nonce="{nonce}">{_asset("skills.js")}\n{_asset("artifacts.js")}\n{_asset("images.js")}\n'
+        f"{_asset('kit.js')}</script>\n"
         "</body></html>\n"
     )

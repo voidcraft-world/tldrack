@@ -188,6 +188,24 @@ whose CSP blocks network requests, external assets, forms and nested frames; it 
 parent, open popups or download. A page that exports a picture hands it to the viewer, which saves
 PNG, JPEG and WebP only, after a click. PDFs are download-only. Registration refuses every browser caller.
 
+## Prompt images
+
+An agent CLI draws a pasted picture as the text `[Image #3]` and nothing more. The strip above the
+canvas shows each picture of the session's prompts, small, under the number its CLI gave it; a press
+enlarges one. One time is drawn per prompt, because Codex starts its numbers again in every prompt.
+A picture uploaded through the terminal's + IMAGE, a paste or a drop is drawn at once as a `DRAFT`,
+with no number until its prompt is sent and the CLI gives it one.
+
+The pairing is not this plugin's. The bridge reads it from the conversation's own record and serves
+it at `GET /session-images` and `GET /session-images/file` (`bridge/tldrack/session_images.py` owns
+how, and what is never served). `assets/images.js` draws that listing and decides nothing: it is the
+one place this page reads a bridge route that is not the plugin's own, on its own slow poll. A bridge
+without the route answers 404 and the strip stays out of the page.
+
+Pictures count as content in the canvas hello (`has_content`), so the rack keeps the pane open for a
+session that has pictures and no canvas yet. An id the bridge would not mint is never put in an
+address, and the page's CSP already holds pictures and requests to the bridge's own origin.
+
 ## Why the key is the tmux session ID
 
 `paths.py` owns it: a key that survives a rename and a tmux server restart. The rack addresses
