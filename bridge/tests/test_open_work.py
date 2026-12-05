@@ -14,6 +14,8 @@ import pytest
 
 from tldrack import open_work
 from tldrack.agent_index import IndexEntry
+from tldrack.codex_closing import NO_TURN, fold_codex_turn
+from tldrack.transcript import CLOSING_OPENING_MAX_CHARS, CLOSING_TEXT_MAX_CHARS, NO_CLOSING, closing_of, fold_closing
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
@@ -78,6 +80,8 @@ class FakeLayaPlugin:
         #: `judged_before`'s answer when it cannot say (the real plugin with its ledger off): None, never a guess.
         self.ledger_unsure = False
         self.thresholds, self.ledger, self.react_raises = thresholds, ledger, react_raises
+        #: `/status.question_versions`: what the served checkpoint's training record says (None = an older plugin).
+        self.question_versions = None
         self.decides: list[dict] = []
         self.reacts: list[tuple[str, str]] = []
         self.grades: list[tuple[str, bool]] = []
@@ -90,7 +94,15 @@ class FakeLayaPlugin:
         status = {"state": "ready" if not self.warm else "starting", "models": self.models}
         if self.thresholds is not None:
             status["thresholds"] = self.thresholds
+        if self.question_versions is not None:
+            status["question_versions"] = self.question_versions
         return 200, status
+
+    def serve_version(self, version, max_len=512):
+        """The pinned fine-tune is served, from a checkpoint trained at `version` with a `max_len` window."""
+        if FINE_TUNE_MODEL not in self.models:
+            self.models.append(FINE_TUNE_MODEL)
+        self.question_versions = {LEDGER_SURFACE: {"model": FINE_TUNE_MODEL, "version": version, "max_len": max_len}}
 
     def handle_post(self, subpath, query, body):
         if subpath == "/react":
@@ -157,21 +169,149 @@ def test_a_hand_off_that_fits_is_judged_as_written():
 
 
 def test_a_long_hand_offs_code_is_collapsed_before_anything_is_cut():
-    block = "```text\n" + "pasted line\n" * 200 + "```"
+    collapsed = "Here is the note.\n\n" + open_work.CODE_PLACEHOLDER + "\n\nStep two has not started. Say when to begin."
+    block = "```text\n" + "pasted line\n" * 120 + "```"
     text = f"Here is the note.\n\n{block}\n\nStep two has not started. Say when to begin."
-    state = open_work.decide_state(text)
-    assert state == ("Here is the note.\n\n" + open_work.CODE_PLACEHOLDER + "\n\nStep two has not started. Say when to begin.")
+    assert open_work.STATE_MAX_CHARS < len(text) <= CLOSING_TEXT_MAX_CHARS
+    assert open_work.decide_state(text) == collapsed
+    # Past the tail the tracker kept, the fence's opening line was cut away and nothing collapsed: what
+    # versions 2 to 4 are served. From version 5 the whole message is read while its ends still hold it.
+    longer = text.replace("pasted line\n" * 120, "pasted line\n" * 200)
+    assert len(longer) > CLOSING_TEXT_MAX_CHARS and closing_of(longer).whole() == longer
+    assert open_work.CODE_PLACEHOLDER not in open_work.decide_state(longer)
+    assert open_work.decide_state(longer, version=5) == collapsed
 
 
 def test_a_long_hand_off_keeps_its_opening_and_its_end():
     """The 2026-10-30 miss: Laya keeps a long state's HEAD, so the closing lines (where the
     unstarted work is named) were the part it never read. The end must survive, inside the budget."""
-    text = "Opening line. " + "middle filler " * 300 + "Phase C is not started yet."
+    text = "Opening line. " + "middle filler " * 100 + "Phase C is not started yet."
+    assert open_work.STATE_MAX_CHARS < len(text) <= CLOSING_TEXT_MAX_CHARS
     state = open_work.decide_state(text)
     assert len(state) <= open_work.STATE_MAX_CHARS
     assert state.startswith("Opening line.")
     assert state.endswith("Phase C is not started yet.")
     assert open_work.ELISION in state
+
+
+# ── the closing's true opening: fold to state, as serving runs it ────────────
+
+LONG_ANSWER = (
+    "I'd build Find by Place first. "
+    + "Proposal one, explained at length. " * 40
+    + "Proposal two, explained at length. " * 40
+    + "Proposal three, explained at length. " * 30
+    + "Of the three, this is the one to start with."
+)
+QUESTION = "can you think of three upgrades I did not think of? think medium sized steps, not a unit test"
+
+
+def _claude_closing(text):
+    entries = [{"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": text}]}}]
+    return fold_closing((None, NO_CLOSING), entries)[1]
+
+
+def _codex_closing(text):
+    reply = {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "phase": "final_answer",
+            "content": [{"type": "output_text", "text": text}],
+        },
+    }
+    return fold_codex_turn(NO_TURN, reply).closing
+
+
+@pytest.mark.parametrize("fold", [_claude_closing, _codex_closing])
+def test_a_message_past_the_tail_is_judged_from_its_own_opening_only_from_version_5(fold):
+    """The 2026-12-05 report: the tracker kept the last 2,000 characters, so the "opening" a long hand-off was
+    fitted with began mid-message. Versions 2 to 4 keep those bytes (their checkpoints were trained on them);
+    5 and 6 open with the message's first words. Every version keeps the end."""
+    assert len(LONG_ANSWER) > CLOSING_TEXT_MAX_CHARS + CLOSING_OPENING_MAX_CHARS
+    closing = fold(LONG_ANSWER)
+    assert closing.whole() is None
+    for version in (2, 3, 4):
+        state = open_work.decide_state(closing, QUESTION, version=version)
+        reply = open_work.split_state(state, version).reply
+        assert reply == open_work.fit_hand_off(LONG_ANSWER[-CLOSING_TEXT_MAX_CHARS:], len(reply)), version
+        assert not reply.startswith("I'd build") and state.endswith("the one to start with."), version
+    assert open_work.decide_state(closing) == open_work.decide_state(LONG_ANSWER), "a whole text takes serving's path"
+    for version in (5, 6):
+        spec = open_work.STATE_SPECS[version]
+        state = open_work.decide_state(closing, QUESTION, version=version)
+        parts = open_work.split_state(state, version)
+        assert len(state) <= spec.state_chars, version
+        assert parts.request == QUESTION and parts.facts is None, version
+        assert parts.reply.startswith("I'd build Find by Place first.") and open_work.ELISION in parts.reply, version
+        assert state.endswith("Of the three, this is the one to start with."), version
+        assert open_work.decide_state(closing, None, version=version) == open_work.fit_closing(closing, spec.state_chars)
+
+
+def test_a_closing_the_tracker_still_holds_whole_reads_the_same_at_version_3_and_5():
+    for text in ("All done, tests pass.", "Opening line. " + "middle filler " * 100 + "Phase C is not started yet."):
+        assert open_work.decide_state(text, QUESTION, version=5) == open_work.decide_state(text, QUESTION, version=3)
+        assert open_work.decide_state(text, None, version=5) == open_work.decide_state(text)
+
+
+def test_version_6_is_version_5_at_twice_the_window():
+    five, six = open_work.STATE_SPECS[5], open_work.STATE_SPECS[6]
+    assert (six.max_len, six.state_chars, six.request_chars) == (2 * five.max_len, 2 * five.state_chars, 2 * five.request_chars)
+    request = "Ship the export in three phases. " + "Context pasted below.\n" * 100
+    state = open_work.decide_state(closing_of(LONG_ANSWER), request, version=6)
+    assert len(state) == six.state_chars
+    assert len(open_work.split_state(state, 6).request) == six.request_chars
+    assert set(open_work.STATE_VERSIONS) == set(open_work.STATE_SPECS) == {2, 3, 4, 5, 6}
+    assert all(spec.max_len == 512 for version, spec in open_work.STATE_SPECS.items() if version != 6)
+
+
+def test_fenced_code_in_a_long_closings_ends_is_collapsed():
+    opening = "Here is the patch.\n```diff\n" + "+ line\n" * 100 + "```\nIt applies cleanly. "
+    text = opening + "middle filler " * 300 + "Phase C is not started yet."
+    state = open_work.fit_closing(closing_of(text))
+    assert state.startswith("Here is the patch.\n" + open_work.CODE_PLACEHOLDER + "\nIt applies cleanly.")
+    assert state.endswith("Phase C is not started yet.") and len(state) <= open_work.STATE_MAX_CHARS
+
+
+# ── a stored state read back ─────────────────────────────────────────────────
+
+
+def test_a_state_splits_back_into_what_built_it():
+    hand_off, request = "Renamed the flag. Tests pass.", "Rename the flag."
+    facts_line = "Facts: tests passed, 3 files edited, commit made"
+    cases = [
+        (open_work.decide_state(hand_off, request), 2, (None, None, hand_off)),
+        (open_work.decide_state(hand_off, request, version=3), 3, (request, None, hand_off)),
+        (open_work.decide_state(hand_off, None, version=3), 3, (None, None, hand_off)),
+        (open_work.decide_state(hand_off, request, facts=FACTS, version=4), 4, (request, facts_line, hand_off)),
+        (open_work.decide_state(hand_off, None, facts=FACTS, version=4), 4, (None, facts_line, hand_off)),
+        (open_work.decide_state(hand_off, request, version=5), 5, (request, None, hand_off)),
+        (open_work.decide_state(hand_off, request, version=6), 6, (request, None, hand_off)),
+    ]
+    for state, version, (want_request, want_facts, want_reply) in cases:
+        parts = open_work.split_state(state, version)
+        assert (parts.request, parts.facts, parts.reply) == (want_request, want_facts, want_reply), version
+
+
+def test_a_state_of_a_version_that_reads_no_request_is_never_split():
+    looks_labelled = "Request: none of this was asked.\n\nReply: it is all one closing message."
+    for version in (2, 1, None, "3", 99):
+        assert open_work.split_state(looks_labelled, version).reply == looks_labelled
+    assert open_work.split_state("Reply: only a label.\n\nReply: twice.", 3).request is None
+
+
+@pytest.mark.parametrize("version", open_work.STATE_VERSIONS)
+def test_a_state_is_judged_from_its_closing_whatever_its_request_was(version):
+    """What the ledger's link asks: no request, no facts, only the message and the stored state."""
+    for text in ("All done.", "Opening line. " + "middle filler " * 100 + "the end.", LONG_ANSWER):
+        closing = closing_of(text)
+        for request in (None, QUESTION, "Ship the export. " + "Context pasted below.\n" * 100):
+            state = open_work.decide_state(closing, request, facts=FACTS, version=version)
+            assert open_work.state_judges(state, closing, version)
+            assert open_work.state_judges(f"  {state}\n", closing, version), "a stored state may be padded"
+            assert not open_work.state_judges(state, closing_of(text + " And one more thing."), version)
+    assert not open_work.state_judges("", closing_of("All done."), version)
 
 
 # ── question v3: the request, then the closing ───────────────────────────────
@@ -185,7 +325,7 @@ def test_a_v3_state_reads_the_request_then_the_closing_and_a_turn_nobody_asked_f
     assert open_work.decide_state(hand_off, None, version=3) == open_work.decide_state(hand_off)
     assert open_work.decide_state(hand_off, " \n ", version=3) == open_work.decide_state(hand_off)
     with pytest.raises(ValueError):
-        open_work.decide_state(hand_off, request, version=5)
+        open_work.decide_state(hand_off, request, version=7)
 
 
 def test_a_v3_state_keeps_the_requests_head_and_the_closings_end_inside_the_same_budget():
@@ -214,7 +354,9 @@ def test_a_v4_state_reads_the_request_then_the_facts_then_the_closing():
 
 def test_the_served_version_ignores_the_facts_byte_for_byte():
     """Served behaviour at version 2 must not move by one byte: the bridge now passes request and facts."""
-    for hand_off in ("All done, tests pass.", "Opening line. " + "middle filler " * 300 + "Phase C is not started yet."):
+    long_one = "Opening line. " + "middle filler " * 300 + "Phase C is not started yet."
+    assert open_work.decide_state(long_one) == open_work.fit_hand_off(long_one[-CLOSING_TEXT_MAX_CHARS:])
+    for hand_off in ("All done, tests pass.", long_one):
         served = open_work.decide_state(hand_off)
         assert open_work.decide_state(hand_off, "Ship it.", facts=FACTS) == served
         assert open_work.decide_state(hand_off, "Ship it.", facts=FACTS, version=2) == served
@@ -448,6 +590,7 @@ def test_ask_waits_out_a_cold_start_then_answers():
         "decision_id": None,
         "model_id": None,
         "checkpoint": None,
+        "state_sha": state_sha("Phase C is not started."),
     }
     assert len(laya.decides) == 3
     assert "model" not in laya.decides[-1]
@@ -1106,17 +1249,84 @@ def test_a_stop_at_the_served_version_judges_the_closing_alone_whatever_the_turn
     assert bridge.laya.decides[-1]["state"] == "Fixed and committed."
 
 
-def test_a_stop_at_version_4_judges_the_request_the_facts_and_the_closing(bridge, monkeypatch):
-    """Serving v4 is `QUESTION_VERSION` alone: the bridge already threads the request and the trace."""
-    from tldrack import main as bridge_main
-
-    monkeypatch.setattr(bridge_main, "decide_state", lambda *a, **k: open_work.decide_state(*a, **{**k, "version": 4}))
+def test_a_stop_at_version_4_judges_the_request_the_facts_and_the_closing(bridge):
+    """Serving a version is the served checkpoint's record alone: the bridge already threads the request and the
+    trace, and the tag and the verdict carry the version the state was built at."""
+    bridge.laya.serve_version(4)
     _worked_turn(bridge)
-    bridge.wait_for(False)
-    assert bridge.laya.decides[-1]["state"] == (
+    row = bridge.wait_for(False)
+    decide = bridge.laya.decides[-1]
+    assert decide["state"] == (
         "Request: Fix the flaky test and commit.\n\nFacts: tests passed, no files edited, commit made\n\n"
         "Reply: Fixed and committed."
     )
+    assert decide["ledger"]["question_version"] == 4 and decide["model"] == FINE_TUNE_MODEL
+    assert row["open_work"] is False
+
+
+# ── the served version rides the served checkpoint ───────────────────────────
+
+
+def _versions(version, max_len=512, model=FINE_TUNE_MODEL):
+    return {LEDGER_SURFACE: {"model": model, "version": version, "max_len": max_len}}
+
+
+@pytest.mark.parametrize(
+    ("versions", "model", "served"),
+    [
+        (_versions(5), FINE_TUNE_MODEL, 5),
+        (_versions(6, 1024), FINE_TUNE_MODEL, 6),
+        (_versions(6, 2048), FINE_TUNE_MODEL, 6),
+        (_versions(6, 512), FINE_TUNE_MODEL, QUESTION_VERSION),  # a window that would drop the reply's end
+        (_versions(5), None, QUESTION_VERSION),  # the base model answers: no record is its own
+        (_versions(5, model="some-other-model"), FINE_TUNE_MODEL, QUESTION_VERSION),
+        (_versions(7, 4096), FINE_TUNE_MODEL, QUESTION_VERSION),  # a version from a newer bridge
+        (_versions(True), FINE_TUNE_MODEL, QUESTION_VERSION),
+        (_versions(5, "512"), FINE_TUNE_MODEL, QUESTION_VERSION),
+        (None, FINE_TUNE_MODEL, QUESTION_VERSION),  # a plugin older than the key
+        ({}, FINE_TUNE_MODEL, QUESTION_VERSION),
+        ({LEDGER_SURFACE: "5"}, FINE_TUNE_MODEL, QUESTION_VERSION),
+    ],
+)
+def test_the_served_version_is_the_served_checkpoints_own_or_the_default(versions, model, served):
+    assert open_work.served_version(versions, model) == served
+    info = {"models": ["english"] + ([model] if model else []), "question_versions": versions}
+    assert open_work.status_version(info) == served
+    assert open_work.status_version(None) == QUESTION_VERSION
+
+
+def test_a_turn_reading_is_built_at_the_version_the_status_names_and_a_built_state_is_asked_as_it_is():
+    laya = FakeLayaPlugin(p=lambda _: 0.1)
+    laya.serve_version(5)
+    reading = open_work.TurnReading(closing_of(LONG_ANSWER), QUESTION)
+    verdict = ask_laya(plugin_caller(laya), reading)
+    state = laya.decides[-1]["state"]
+    assert state == reading.state(5) and state.startswith(f"Request: {QUESTION}\n\nReply: I'd build Find by Place first.")
+    assert (verdict["v"], verdict["state_sha"]) == (5, state_sha(state))
+    assert laya.decides[-1]["ledger"]["question_version"] == 5
+
+    verdict = ask_laya(plugin_caller(laya), "All done.")
+    assert (laya.decides[-1]["state"], verdict["v"], laya.decides[-1]["ledger"]["question_version"]) == (
+        "All done.",
+        QUESTION_VERSION,
+        QUESTION_VERSION,
+    )
+
+
+def test_a_turn_reading_at_a_version_no_builder_knows_is_no_state():
+    reading = open_work.TurnReading(closing_of("All done."), QUESTION)
+    assert reading.state_as(3) == reading.state(3) == f"Request: {QUESTION}\n\nReply: All done."
+    for unknown in (1, 7, True, "3", None):
+        assert reading.state_as(unknown) is None
+
+
+def test_a_rollback_to_a_smaller_window_is_asked_the_default_version():
+    laya = FakeLayaPlugin(p=lambda _: 0.1)
+    laya.serve_version(6, max_len=512)
+    reading = open_work.TurnReading(closing_of(LONG_ANSWER), QUESTION)
+    assert ask_laya(plugin_caller(laya), reading)["v"] == QUESTION_VERSION
+    assert laya.decides[-1]["state"] == reading.state(QUESTION_VERSION)
+    assert len(laya.decides[-1]["state"]) <= open_work.STATE_MAX_CHARS
 
 
 def test_a_clean_stop_has_no_warning_and_dismiss_clears_a_warning(bridge):
@@ -1181,6 +1391,91 @@ def test_codex_stop_judges_its_final_reply_not_commentary_or_an_old_claude_reply
     bridge.post("/hook", "Stop", {"session_id": session_id, "transcript_path": str(path)})
     assert bridge.wait_for(True)["open_work"] is True
     assert bridge.laya.decides[-1]["state"] == "Phase C is not started."
+
+
+def _codex_rollout(tmp_path, session_id, *records):
+    path = tmp_path / "codex" / "sessions" / f"rollout-{session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+def _codex_user(text):
+    return {
+        "type": "event_msg",
+        "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}},
+    }
+
+
+def _codex_final(text):
+    return {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "phase": "final_answer",
+            "content": [{"type": "output_text", "text": text}],
+        },
+    }
+
+
+CODEX_STARTED = {"type": "event_msg", "payload": {"type": "task_started"}}
+CODEX_SESSION = "dddddddd-0000-4000-8000-000000000004"
+
+
+def test_a_codex_turn_a_question_opened_carries_the_answer_mark(bridge, tmp_path):
+    """Until 2026-12-05 a Codex turn had no request, so its ✅ could never say it was an answer to read."""
+    bridge.tmux_ok()
+    path = _codex_rollout(
+        tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user("Which of the three is cheapest?"), _codex_final("The second.")
+    )
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)})
+    row = bridge.wait_for(False)
+    assert (row["work_done"], row["answer_to_read"]) == (True, True)
+    assert bridge.laya.decides[-1]["state"] == "The second.", "the served version still judges the closing alone"
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["Rename the flag.", "<rack-wake step=2> is the worker done?", "<lead-message from=lead-1> ready to merge?"],
+)
+def test_a_codex_turn_nobody_asked_a_question_of_carries_no_answer_mark(bridge, tmp_path, prompt):
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user(prompt), _codex_final("Renamed."))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)})
+    row = bridge.wait_for(False)
+    assert (row["work_done"], row["answer_to_read"]) == (True, False)
+
+
+@pytest.mark.parametrize("version", open_work.STATE_VERSIONS)
+def test_a_long_answer_from_stop_to_state_on_both_clis(bridge, tmp_path, version):
+    """The whole path serving runs, for the turn the 2026-12-05 report was about: a question, then an answer
+    past what the tracker's tail holds. From version 5 Laya reads the request and the answer's first words."""
+    bridge.laya.serve_version(version, max_len=open_work.STATE_SPECS[version].max_len)
+    spec = open_work.STATE_SPECS[version]
+
+    ask(bridge, QUESTION)
+    end_turn(bridge, LONG_ANSWER, "long_1")
+    bridge.wait_for(False)
+    claude = bridge.laya.decides[-1]
+
+    bridge.hook("UserPromptSubmit")
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user(QUESTION), _codex_final(LONG_ANSWER))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)})
+    bridge.wait_for(False)
+    codex = bridge.laya.decides[-1]
+
+    for decide in (claude, codex):
+        state = decide["state"]
+        parts = open_work.split_state(state, version)
+        assert decide["ledger"]["question_version"] == version and len(state) <= spec.state_chars
+        assert state.endswith("Of the three, this is the one to start with.")
+        assert (parts.request == QUESTION) is bool(spec.request_chars)
+        assert parts.reply.startswith("I'd build Find by Place first.") is spec.opening
+        assert open_work.state_judges(state, closing_of(LONG_ANSWER), version)
+    # The two CLIs read the same turn the same way. A Codex turn has no facts, so at a version that reads
+    # them its reply keeps the characters the facts line would have taken.
+    same = open_work.split_state(claude["state"], version).reply == open_work.split_state(codex["state"], version).reply
+    assert same is not spec.facts
 
 
 def ask(bridge, prompt):

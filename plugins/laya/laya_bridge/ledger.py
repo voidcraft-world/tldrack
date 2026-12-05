@@ -445,7 +445,7 @@ class Ledger:
             truncated = False
             if surface in KEEP_TEXT:
                 text = state if isinstance(state, str) else rows.canonical_json(state)
-                if utf16_len(text) > STATE_MAX:  # the tail, as fold_closing_text keeps it
+                if utf16_len(text) > STATE_MAX:  # the tail, as the bridge's `transcript.Closing` keeps it
                     text, truncated = files.utf16_tail(text, STATE_MAX), True
             now = self._clock()
             decision_id = f"{now:%Y%m%dT%H%M%S}-{secrets.token_hex(6)}"

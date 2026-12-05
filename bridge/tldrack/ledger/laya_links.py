@@ -13,10 +13,12 @@ The verdict lands AFTER its message: `at − message.ts` ran −2.9 s … +27 s 
 end is `at`'s 1 s truncation). So "the nearest message" would often be the NEXT turn's; the rule is
 the last agent message no later than `at + AFTER_SECONDS`, and it must reproduce the state:
 
-- **state** — `decide_state(text[-CLOSING_TEXT_MAX_CHARS:])` equals the state, whitespace-trimmed.
-  That is exactly how the judge built it: the tracker keeps the closing message's 2,000-char tail
-  (`transcript.fold_closing_text`) and `open_work.decide_state` fits it to Laya's window. The
-  common case.
+- **state** — the state is what its question version builds from this message, whitespace-trimmed
+  (`open_work.state_judges`). That is exactly how the judge built it: the tracker keeps the closing
+  message's opening and its 2,000-char tail (`transcript.Closing`) and `open_work.decide_state` fits
+  them to Laya's window. A version that reads the turn's request puts it ahead of the reply; the
+  reply alone is refitted to the room the state's own prefix left, so the request is never needed.
+  The common case.
 - **tail** — the message ends with the state: verdicts from before `fit_hand_off` judged the raw
   tail, which `decide_state` would now refit. Every such row is question version 1, so a
   version ≥ 2 verdict never takes it (a short state like "Done." ends many messages).
@@ -58,9 +60,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from tldrack.open_work import DECISION_ID, decide_state
+from tldrack.open_work import DECISION_ID, state_judges
 from tldrack.profiles import AGENT_SESSION_ID_RE
-from tldrack.transcript import CLOSING_TEXT_MAX_CHARS
+from tldrack.transcript import closing_of
 
 #: The side ledgers whose verdicts judged an agent's closing message (`side_ledgers.py` names them).
 LINKED_SOURCES = ("laya:agent_open_work",)
@@ -88,12 +90,13 @@ class Match:
     method: str
 
 
-def judged(text: str, state: str, *, tail: bool = True) -> str | None:
-    """`state` or `tail` when this message is the one `state` was built from (module docstring)."""
+def judged(text: str, state: str, *, version: object = None, tail: bool = True) -> str | None:
+    """`state` or `tail` when this message is the one `state` was built from (module docstring).
+    `version` is the verdict's `question_version`; one that names none is read as the closing alone."""
     want = state.strip()
     if not want:
         return None
-    if decide_state(text[-CLOSING_TEXT_MAX_CHARS:]).strip() == want:
+    if state_judges(want, closing_of(text), version):
         return "state"
     if tail and text.strip().endswith(want):
         return "tail"
@@ -128,19 +131,21 @@ def _agent_messages(conn: sqlite3.Connection, file_id: int, low: float, high: fl
     ).fetchall()
 
 
-def match_tagged(conn: sqlite3.Connection, conversation: str, at: float, state: str, *, tail: bool = True) -> Match | None:
+def match_tagged(
+    conn: sqlite3.Connection, conversation: str, at: float, state: str, *, version: object = None, tail: bool = True
+) -> Match | None:
     files = conn.execute(
         "SELECT file_id FROM sessions WHERE session_id = ? AND kind = 'main' ORDER BY ended_at DESC, file_id DESC",
         (conversation,),
     ).fetchall()
     for (file_id,) in files:
         for message in _agent_messages(conn, file_id, at - TAGGED_BEFORE_SECONDS, at + AFTER_SECONDS):
-            if judged(message["text"], state, tail=tail):
+            if judged(message["text"], state, version=version, tail=tail):
                 return Match(file_id, message["seq"], "id")
     return None
 
 
-def match_legacy(conn: sqlite3.Connection, at: float, state: str, *, tail: bool = True) -> Match | None:
+def match_legacy(conn: sqlite3.Connection, at: float, state: str, *, version: object = None, tail: bool = True) -> Match | None:
     files = conn.execute(
         "SELECT file_id, ended_at FROM sessions WHERE kind = 'main' AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?)",
         (at + AFTER_SECONDS, at - BEFORE_SECONDS),
@@ -148,7 +153,7 @@ def match_legacy(conn: sqlite3.Connection, at: float, state: str, *, tail: bool 
     found: dict[str, list[tuple[float, float, int, int]]] = {"state": [], "tail": []}
     for file_id, ended_at in files:
         for message in _agent_messages(conn, file_id, at - BEFORE_SECONDS, at + AFTER_SECONDS):
-            method = judged(message["text"], state, tail=tail)
+            method = judged(message["text"], state, version=version, tail=tail)
             if method:
                 gap = abs((at - message["ts"]) - TYPICAL_GAP_SECONDS)
                 found[method].append((gap, -(ended_at or 0.0), -file_id, message["seq"]))
@@ -225,9 +230,9 @@ def link_laya_decisions(
         match = None
         if at is not None and state.strip():
             match = (
-                match_tagged(conn, conversation, at, state, tail=tail)
+                match_tagged(conn, conversation, at, state, version=version, tail=tail)
                 if conversation
-                else match_legacy(conn, at, state, tail=tail)
+                else match_legacy(conn, at, state, version=version, tail=tail)
             )
         if match is None:
             conn.execute(
