@@ -42,20 +42,14 @@ onBeforeUnmount(() => { resize?.disconnect(); preference?.removeEventListener('c
     <section class="activity-map" :class="{ 'activity-map--compact': compact }" aria-label="Live agent activity map">
         <img ref="diagram" v-if="source" class="activity-map__image" :src="source" :alt="`Activity map: ${map?.label}`" />
         <p v-if="stale" class="activity-map__readout">Waiting for fresh session data</p>
-        <footer class="activity-map__foot">
-            <span title="Last activity from rack snapshots. Counts are changes observed while this view is open, not tool-call totals. Exact tool timing, errors and hooks are unavailable.">{{ compact ? 'ⓘ' : 'Observed activity ⓘ' }}</span>
-        </footer>
     </section>
 </template>
 
 <style scoped>
 .activity-map { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; background: #2d3035; }
-.activity-map__foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 8px; font-size: 0.78rem; }
 .activity-map__image { display: block; width: 100%; min-height: 0; flex: 1 1 auto; object-fit: contain; }
 .activity-map__readout { margin: 0; padding: 0 8px; font-size: 0.78rem; overflow-wrap: anywhere; }
-.activity-map__foot { flex-wrap: wrap; opacity: 0.8; }
 .activity-map--compact { height: 100%; overflow: hidden; }
 .activity-map--compact .activity-map__image { height: 0; flex: 1 1 0; }
 .activity-map--compact .activity-map__readout { padding: 0 6px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.activity-map--compact .activity-map__foot { flex-wrap: nowrap; font-size: 0.68rem; }
 </style>
