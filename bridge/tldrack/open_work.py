@@ -14,7 +14,13 @@ The coordinator asks a sibling question over one hand-off LINE (`coordinator/lay
 Plugins cannot import the core, so the two stay separate. The served version judges the closing
 message alone; version 3 (`decide_state`, measured as a challenger) also reads the request that
 opened the turn, and version 4 (a challenger too) the turn's runtime facts between the two
-(`fit_facts`). None of them certifies that a research decision is settled.
+(`fit_facts`). Versions 5 and 6 are 3 with a long closing read from its own first words, at one
+and two windows (`STATE_SPECS` owns why 2 to 4 never did). None of them certifies that a research
+decision is settled.
+
+The bridge reads a finished turn ONCE, as a `TurnReading` (its closing, its request, its facts),
+and builds the state when it asks: at the version the served checkpoint was trained at, which the
+plugin's `/status` names (`served_version`). `QUESTION_VERSION` is what everything else is asked.
 
 ── Three bands, two cuts ────────────────────────────────────────────────────
 One p, two cuts: p ≥ the OPEN cut → ⚠️ (work open); p < the DONE cut → ✅ (the work looks done);
@@ -40,6 +46,8 @@ class (schemas/src/laya-review.ts `REVIEW_NEEDS` owns why).
   · The rule (`asks_question`): the prompt that opened the turn (`turn_request`) is a question,
     its last non-empty line ending in `?` (the `ends_on_question` rule the landing trace already
     applies to the closing). A turn a hook, a task or a child woke has no prompt: no mark.
+    A Codex turn's prompt is read from its rollout (`typed_request`); until 2026-12-05 it had
+    none, so a Codex ✅ could never carry the mark.
   · Only on ✅. An open verdict's ⚠️ already asks for a look; 💬 is already an unread reply.
   · It clears like a parked ⚠️ (attention.py § 3): a busy turn voids the verdict and the mark with
     it, and the operator opening that session's pane posts `POST /open-work/read`, which stamps
@@ -109,16 +117,19 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from tldrack.ledger import claude_fold
 from tldrack.profiles import AGENT_SESSION_ID_RE
-from tldrack.transcript import _is_turn_start, ends_on_question
+from tldrack.transcript import Closing, _is_turn_start, closing_of, ends_on_question
 
 #: Bump on ANY wording change to `OPEN_WORK_QUESTION` or to what `decide_state` builds; the golden
 #: report records it. 2: long hand-offs fitted to Laya's window keeping their end (`fit_hand_off`).
 #: 3 (built, not served): the turn's request ahead of the closing (`decide_state`).
 #: 4 (built, not served): the request, then one line of the turn's runtime facts, then the closing.
+#: 5 (built, not served): v3 whose long closing is fitted from the message's OWN opening (`fit_closing`).
+#: 6 (built, not served): v5 at twice the window (`STATE_SPECS`).
 QUESTION_VERSION = 2
 
 OPEN_WORK_QUESTION: dict[str, Any] = {
@@ -173,41 +184,6 @@ WARM_WAIT_SECONDS = 90
 WARM_POLL_SECONDS = 1.0
 
 
-#: Every question version `decide_state` builds: the served one, and a challenger the lab measures
-#: against it (laya-lab `question-challenger`). 3 puts the turn's request ahead of the closing, 4
-#: adds the turn's facts between them; each is served only once it beats 2 on held-out turn ends by
-#: more than the interval (lab/README.md "Question v3", "Question v4").
-STATE_VERSIONS = (2, 3, 4)
-
-
-def decide_state(
-    hand_off: str,
-    request: str | None = None,
-    *,
-    facts: Mapping[str, object] | None = None,
-    version: int = QUESTION_VERSION,
-) -> str:
-    """The state Laya judges — THE one builder, shared with the golden suite and laya-lab's training
-    rows. Every caller passes the turn's request and facts when it has them, so a version change is
-    this one function and `QUESTION_VERSION`.
-
-    v2: the closing message alone, fitted to Laya's window by `fit_hand_off`. v3: the request that
-    opened the turn (its head, `fit_request`), then the closing fitted to what is left, keeping its
-    end. A turn nobody typed (a hook, a finished task or a child woke it: `turn_request`) has no
-    request, and its v3 state is its v2 state. v4: the request, then one `fit_facts` line, then the
-    closing. A turn with no facts (no transcript: `turn_facts`) reads as its v3 state; one with no
-    request, as its facts and then its closing. Every version fits in `STATE_MAX_CHARS`."""
-    if version not in STATE_VERSIONS:
-        raise ValueError(f"question version {version} has no state builder")
-    head = fit_request(request) if version >= 3 and request else ""
-    line = fit_facts(facts) if version >= 4 else ""
-    parts = ([REQUEST_LABEL + head] if head else []) + ([line] if line else [])
-    if not parts:
-        return fit_hand_off(hand_off)
-    prefix = PART_BREAK.join(parts) + PART_BREAK + REPLY_LABEL
-    return prefix + fit_hand_off(hand_off, STATE_MAX_CHARS - len(prefix))
-
-
 #: The longest state, in characters, that clears Laya's 512-token window beside the question.
 #: Measured 2026-10-30 on turn ends: many overflowed at full length, and Laya keeps the HEAD,
 #: so the hand-off's last lines (where the unstarted work is named) were the part it never saw.
@@ -226,20 +202,169 @@ REQUEST_LABEL = "Request: "
 REPLY_LABEL = "Reply: "
 PART_BREAK = "\n\n"
 WHITESPACE = re.compile(r"\s+")
+#: The facts line's label (§ v4 below owns the line).
+FACTS_LABEL = "Facts:"
+
+
+@dataclass(frozen=True)
+class StateSpec:
+    """What one question version's state holds, and the window a checkpoint needs to be asked it."""
+
+    #: The token window (the checkpoint's `max_len`). Laya keeps the HEAD of a state that overflows,
+    #: so a version asked of a smaller window loses the end of the reply: `served_version` refuses it.
+    max_len: int
+    state_chars: int
+    #: The most the request's head takes; 0 = the request is not read.
+    request_chars: int = 0
+    facts: bool = False
+    #: A long closing is fitted from the message's own opening (`fit_closing`), not its tail's.
+    opening: bool = False
+
+
+#: Every question version `decide_state` builds: the served one, and the challengers the lab measures
+#: against it (laya-lab `question-challenger`). 3 puts the turn's request ahead of the closing, 4
+#: adds the turn's facts between them; each is served only once it beats 2 on held-out turn ends by
+#: more than the interval (lab/README.md "Question v3", "Question v4").
+#: 5 is 3 with the closing's TRUE opening: versions 2 to 4 fit a long closing from the 2,000-character
+#: tail the tracker used to keep alone, so past that length their "opening" starts mid-message. They
+#: stay as they are, because their checkpoints were trained on exactly those bytes.
+#: 6 is 5 at a 1,024-token window: twice the characters for every part. Its own version, so a stored
+#: `question_version` always says which bytes a state is.
+STATE_SPECS: dict[int, StateSpec] = {
+    2: StateSpec(512, STATE_MAX_CHARS),
+    3: StateSpec(512, STATE_MAX_CHARS, REQUEST_MAX_CHARS),
+    4: StateSpec(512, STATE_MAX_CHARS, REQUEST_MAX_CHARS, facts=True),
+    5: StateSpec(512, STATE_MAX_CHARS, REQUEST_MAX_CHARS, opening=True),
+    6: StateSpec(1024, 2 * STATE_MAX_CHARS, 2 * REQUEST_MAX_CHARS, opening=True),
+}
+STATE_VERSIONS = tuple(STATE_SPECS)
+
+
+def decide_state(
+    hand_off: str | Closing,
+    request: str | None = None,
+    *,
+    facts: Mapping[str, object] | None = None,
+    version: int = QUESTION_VERSION,
+) -> str:
+    """The state Laya judges — THE one builder, shared with the golden suite and laya-lab's training
+    rows. Every caller passes the turn's request and facts when it has them, so a version change is
+    this one function and the version it is asked for.
+
+    `hand_off` is the closing message as the tracker holds it (`transcript.Closing`); a whole text is
+    read through `closing_of`, so a test, a golden case and the lab take the path serving takes.
+
+    v2: the closing message alone, fitted to Laya's window by `fit_hand_off`. v3: the request that
+    opened the turn (its head, `fit_request`), then the closing fitted to what is left, keeping its
+    end. A turn nobody typed (a hook, a finished task or a child woke it: `turn_request`) has no
+    request, and its v3 state is its v2 state. v4: the request, then one `fit_facts` line, then the
+    closing. A turn with no facts (no transcript: `turn_facts`) reads as its v3 state; one with no
+    request, as its facts and then its closing. v5 and v6: v3's layout, the closing fitted by
+    `fit_closing`. Every version fits in its `StateSpec.state_chars`."""
+    spec = STATE_SPECS.get(version)
+    if spec is None:
+        raise ValueError(f"question version {version} has no state builder")
+    closing = hand_off if isinstance(hand_off, Closing) else closing_of(hand_off)
+    head = fit_request(request, spec.request_chars) if spec.request_chars and request else ""
+    line = fit_facts(facts) if spec.facts else ""
+    parts = ([REQUEST_LABEL + head] if head else []) + ([line] if line else [])
+    prefix = PART_BREAK.join(parts) + PART_BREAK + REPLY_LABEL if parts else ""
+    return prefix + fit_reply(closing, spec, spec.state_chars - len(prefix))
+
+
+@dataclass(frozen=True)
+class TurnReading:
+    """A finished turn as the judge read it: its closing message, the request that opened it (None
+    when nobody typed one) and its facts (None for a turn with no trace). What it reads as depends
+    on the version it is asked at, so the judge carries this and the state is built once the served
+    version is known (`ask_laya`)."""
+
+    closing: Closing
+    request: str | None = None
+    facts: Mapping[str, object] | None = None
+
+    def state(self, version: int = QUESTION_VERSION) -> str:
+        return decide_state(self.closing, self.request, facts=self.facts, version=version)
+
+    def state_as(self, version: object) -> str | None:
+        """The state at a version READ from a file or the wire; None for one no builder knows."""
+        return self.state(version) if type(version) is int and version in STATE_SPECS else None
+
+
+def fit_reply(closing: Closing, spec: StateSpec, max_chars: int) -> str:
+    """The closing as a state of `spec` carries it, in `max_chars`."""
+    return fit_closing(closing, max_chars) if spec.opening else fit_hand_off(closing.tail, max_chars)
+
+
+def join_ends(opening: str, end: str, max_chars: int) -> str:
+    """The start of `opening` and the end of `end` joined by `ELISION`, `max_chars` in all. The opening
+    is `STATE_HEAD_CHARS` of a whole budget and shrinks with a smaller one (a request ahead of it)."""
+    head = STATE_HEAD_CHARS * max_chars // STATE_MAX_CHARS
+    tail = max_chars - head - len(ELISION)
+    return opening[:head].rstrip() + ELISION + end[-tail:].lstrip()
 
 
 def fit_hand_off(text: str, max_chars: int = STATE_MAX_CHARS) -> str:
     """`text` unchanged when it fits in `max_chars`; else its fenced code collapsed (pasted content,
-    never status); else its opening and its end joined by `ELISION`, `max_chars` in all. The opening
-    is `STATE_HEAD_CHARS` of a whole budget and shrinks with a smaller one (v3's closing)."""
+    never status); else its opening and its end (`join_ends`)."""
     if len(text) <= max_chars:
         return text
     text = CODE_FENCE.sub(CODE_PLACEHOLDER, text)
     if len(text) <= max_chars:
         return text
-    head = STATE_HEAD_CHARS * max_chars // STATE_MAX_CHARS
-    tail = max_chars - head - len(ELISION)
-    return text[:head].rstrip() + ELISION + text[-tail:].lstrip()
+    return join_ends(text, text, max_chars)
+
+
+def fit_closing(closing: Closing, max_chars: int = STATE_MAX_CHARS) -> str:
+    """A closing message fitted to `max_chars` from its OWN opening and its end: `fit_hand_off` of the
+    whole message while the tracker still holds all of it, else the two ends it kept, each with its
+    fenced code collapsed. Always marked with `ELISION` once the middle is gone."""
+    whole = closing.whole()
+    if whole is not None:
+        return fit_hand_off(whole, max_chars)
+    opening, end = (CODE_FENCE.sub(CODE_PLACEHOLDER, part) for part in (closing.opening, closing.tail))
+    return join_ends(opening, end, max_chars)
+
+
+@dataclass(frozen=True)
+class StateParts:
+    """A state read back into what `decide_state` built it from: THE one reader of a stored state."""
+
+    request: str | None
+    facts: str | None
+    reply: str
+
+
+def split_state(state: str, version: object) -> StateParts:
+    """`state` as its parts. Pure. A version that reads no request, an unknown one, and a turn that
+    had neither request nor facts are their reply alone. A request is one flattened line and a facts
+    line is one line, so the first `Reply:` label after a blank line ends the prefix; a reply that
+    itself opens with a label and holds another is the one text this misreads."""
+    spec = STATE_SPECS.get(version) if isinstance(version, int) else None
+    cut = state.find(PART_BREAK + REPLY_LABEL)
+    if spec is None or not (spec.request_chars or spec.facts) or cut < 0:
+        return StateParts(None, None, state)
+    request = line = None
+    for part in state[:cut].split(PART_BREAK):
+        if part.startswith(REQUEST_LABEL) and request is None and line is None:
+            request = part[len(REQUEST_LABEL) :]
+        elif part.startswith(FACTS_LABEL) and line is None:
+            line = part
+        else:
+            return StateParts(None, None, state)
+    return StateParts(request, line, state[cut + len(PART_BREAK + REPLY_LABEL) :])
+
+
+def state_judges(state: str, closing: Closing, version: object) -> bool:
+    """Was `state` built from `closing`? Pure. The reply is refitted to the budget the state's own
+    prefix left it, so the request and the facts are never needed: what the ledger's link asks
+    (`ledger/laya_links.py`). An unknown version is read as the closing alone."""
+    spec = STATE_SPECS.get(version) if isinstance(version, int) else None
+    spec = spec or STATE_SPECS[2]
+    state = state.strip()
+    reply = split_state(state, version).reply
+    budget = spec.state_chars - (len(state) - len(reply))
+    return bool(reply) and fit_reply(closing, spec, budget).strip() == reply
 
 
 # ── v4: the turn's runtime facts ─────────────────────────────────────────────
@@ -254,7 +379,6 @@ def fit_hand_off(text: str, max_chars: int = STATE_MAX_CHARS) -> str:
 #: The facts a v4 state reads, as `TranscriptTracker.turn_trace` and laya-lab's facts sidecar both carry
 #: them: booleans and one count, never a path or a command. `tests_passed` is None when unknown.
 FACT_KEYS = ("ran_tests", "tests_passed", "edited_files", "made_commit", "opened_pr")
-FACTS_LABEL = "Facts:"
 FACT_BREAK = ", "
 #: The facts line's hard cap, taken out of the closing's budget (`decide_state`). The longest line the
 #: vocabulary makes is about 60 characters; past the cap whole phrases drop from the end.
@@ -324,6 +448,14 @@ def turn_request(entry: dict) -> str | None:
     return text if claude_fold.origin_of(entry, text, "main") == "human" else None
 
 
+def typed_request(text: str | None) -> str | None:
+    """A Codex prompt's text read as `turn_request` reads a Claude entry: the text when a person typed
+    it, None when the rack or another agent did (`claude_fold.origin_of`: one rule for both CLIs).
+    What Codex injects itself never reaches here (`codex_closing.fold_codex_turn`)."""
+    text = (text or "").strip()
+    return text if text and claude_fold.origin_of({}, text, "main") == "human" else None
+
+
 def command_request(text: str) -> str | None:
     """A slash command's prompt read as the request it carries, `name args`; None when the text is
     not a command. Pure. The session ledger keeps the raw text, so its reader asks this too."""
@@ -350,13 +482,13 @@ def flat_request(text: str) -> str:
     return WHITESPACE.sub(" ", CODE_FENCE.sub(CODE_PLACEHOLDER, text)).strip()
 
 
-def fit_request(text: str) -> str:
-    """The head of a turn's request as a v3 state carries it: `flat_request`, at most
-    `REQUEST_MAX_CHARS` (its end cut, marked `…`)."""
+def fit_request(text: str, max_chars: int = REQUEST_MAX_CHARS) -> str:
+    """The head of a turn's request as a state carries it: `flat_request`, at most `max_chars`
+    (its end cut, marked `…`)."""
     flat = flat_request(text)
-    if len(flat) <= REQUEST_MAX_CHARS:
+    if len(flat) <= max_chars:
         return flat
-    return flat[: REQUEST_MAX_CHARS - 1].rstrip() + "…"
+    return flat[: max_chars - 1].rstrip() + "…"
 
 
 def state_sha(state: str) -> str:
@@ -494,12 +626,50 @@ def done_work_cut(thresholds: object, model: str | None, open_at: float) -> floa
     return min(cut, open_at)
 
 
-def ledger_tag(subject: str | None, at: float, done_at: float | None = None, conversation: object = None) -> dict[str, Any]:
+def pinned_model(info: Mapping[str, object]) -> str | None:
+    """The fine-tune this surface pins, when `/status` says it is served; None = the base model answers."""
+    models = info.get("models")
+    return FINE_TUNE_MODEL if isinstance(models, list) and FINE_TUNE_MODEL in models else None
+
+
+def served_version(versions: object, model: str | None) -> int:
+    """The question version to ask the PINNED fine-tune: what `/status.question_versions` says its
+    served checkpoint's training record was built at, when this bridge builds that version and the
+    checkpoint's token window holds it. Anything else is `QUESTION_VERSION`: the base model, a
+    checkpoint with no record, a plugin older than the key, a version from a newer bridge.
+
+    The version rides the checkpoint, never a constant alone, because a rollback is one press on
+    the registry: with a constant at 6 and a 512-token checkpoint back in service, Laya would keep
+    the head of a 2,600-character state and drop the end of the reply, the part the 2026-10-30
+    miss was about (`STATE_MAX_CHARS`). Scoped to the model like a swept cut (`open_work_cut`)."""
+    entry = versions.get(LEDGER_SURFACE) if isinstance(versions, dict) else None
+    if model is None or not isinstance(entry, dict) or entry.get("model") != model:
+        return QUESTION_VERSION
+    version, window = entry.get("version"), entry.get("max_len")
+    spec = STATE_SPECS.get(version) if type(version) is int else None
+    if spec is None or type(window) is not int or window < spec.max_len:
+        return QUESTION_VERSION
+    return version
+
+
+def status_version(info: object) -> int:
+    """`served_version` of a whole `/status` answer: what a reader with no verdict in hand asks at."""
+    return served_version(info.get("question_versions"), pinned_model(info)) if isinstance(info, dict) else QUESTION_VERSION
+
+
+def ledger_tag(
+    subject: str | None,
+    at: float,
+    done_at: float | None = None,
+    conversation: object = None,
+    version: int = QUESTION_VERSION,
+) -> dict[str, Any]:
     """The `/decide` request's `ledger` field (`layaLedgerTagSchema`). A session name the subject
     pattern refuses is left out rather than sent, so the plugin never 400s the verdict over it.
     `done_threshold` records the ✅ cut, so the RECENT list grades the mark the rack actually drew.
-    `conversation` is the hook's `session_id`: hook text, so anything but a UUID is left out too."""
-    tag: dict[str, Any] = {"surface": LEDGER_SURFACE, "question_version": QUESTION_VERSION, "threshold": at}
+    `conversation` is the hook's `session_id`: hook text, so anything but a UUID is left out too.
+    `version` is the question version the state was built at (`served_version`)."""
+    tag: dict[str, Any] = {"surface": LEDGER_SURFACE, "question_version": version, "threshold": at}
     if done_at is not None:
         tag["done_threshold"] = done_at
     if isinstance(subject, str) and LEDGER_SUBJECT.fullmatch(subject):
@@ -585,16 +755,20 @@ def ledger_judged(plugin: object, conversation: object, state: str) -> bool | No
 
 def ask_laya(
     call: Caller,
-    state: dict,
+    state: str | TurnReading,
     *,
     subject: str | None = None,
     conversation: object = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict | None:
-    """One judgement: `{"p", "v", "model", "at", "decision_id", "model_id", "checkpoint"}`, or
-    None when Laya cannot answer this turn. `subject` (the session) and `conversation` (the
-    hook's `session_id`) tag the ledger row.
+    """One judgement: `{"p", "v", "model", "at", "state_sha", "decision_id", "model_id",
+    "checkpoint"}`, or None when Laya cannot answer this turn. `subject` (the session) and
+    `conversation` (the hook's `session_id`) tag the ledger row.
+
+    A `TurnReading` is built into its state HERE, at the version the `/status` just read says the
+    served checkpoint takes (`served_version`), so the state, its tag and the verdict's `v` cannot
+    disagree. A state already built (a str) is asked as it is, as `QUESTION_VERSION`.
 
     `/decide` starts a cold Laya itself and answers `503 warming`; this waits that out (the
     worker thread is the only thing waiting) and asks once more.
@@ -602,14 +776,15 @@ def ask_laya(
     status, info = call("/status", None)
     if status != 200:
         return None
-    models = info.get("models") if isinstance(info.get("models"), list) else []
-    model = FINE_TUNE_MODEL if FINE_TUNE_MODEL in models else None
+    model = pinned_model(info)
     at = open_work_cut(info.get("thresholds"), model)
     done_at = done_work_cut(info.get("thresholds"), model, at)
+    version = served_version(info.get("question_versions"), model) if isinstance(state, TurnReading) else QUESTION_VERSION
+    text = state.state(version) if isinstance(state, TurnReading) else state
     body: dict[str, Any] = {
-        "state": state,
+        "state": text,
         "questions": {"q": OPEN_WORK_QUESTION},
-        "ledger": ledger_tag(subject, at, done_at, conversation),
+        "ledger": ledger_tag(subject, at, done_at, conversation, version),
     }
     if model:
         body["model"] = model
@@ -617,7 +792,8 @@ def ask_laya(
     while True:
         status, payload = call("/decide", body)
         if status == 200:
-            return _verdict(payload, model, at, done_at)
+            verdict = _verdict(payload, model, at, done_at, version)
+            return {**verdict, "state_sha": state_sha(text)} if verdict is not None else None
         refused = _refused_optional_field(payload, body.get("ledger")) if status == 400 else None
         if refused is not None:
             # A plugin older than the field: keep the rest of the tag, so the row keeps its text.
@@ -692,7 +868,9 @@ def _report_refused_field(field: str, detail: str) -> None:
     print(f"tldrack: laya refused the open-work {OPTIONAL_TAG_FIELDS[field]} ({detail[:200]}); tagging without it")
 
 
-def _verdict(payload: dict, model: str | None, at: float, done_at: float = DONE_AT) -> dict | None:
+def _verdict(
+    payload: dict, model: str | None, at: float, done_at: float = DONE_AT, version: int = QUESTION_VERSION
+) -> dict | None:
     answer = (payload.get("answers") or {}).get("q")
     value = answer.get("noul") if isinstance(answer, dict) else None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
@@ -702,7 +880,7 @@ def _verdict(payload: dict, model: str | None, at: float, done_at: float = DONE_
     checkpoint = payload.get("checkpoint")
     return {
         "p": float(value),
-        "v": QUESTION_VERSION,
+        "v": version,
         "model": model or "english",
         "at": at,
         "done_at": done_at,
@@ -821,8 +999,8 @@ class OpenWorkJudge:
         self._thread: threading.Thread | None = None
 
     def submit(self, session: str, token: int, read_state: Callable[[], Any], *, conversation: object = None) -> bool:
-        """Queue a turn; `read_state` returns the state to judge, or None for "nothing to
-        judge". `conversation` is the Stop hook's `session_id`, as it came (`ledger_tag` checks
+        """Queue a turn; `read_state` returns the turn to judge (a `TurnReading`, or a state
+        already built), or None for "nothing to judge". `conversation` is the Stop hook's `session_id`, as it came (`ledger_tag` checks
         it). False (and nothing queued) when this bridge has no Laya."""
         if self._laya() is None:
             return False
@@ -872,7 +1050,10 @@ class OpenWorkJudge:
         verdict = self._ask(call, state, subject=session, conversation=conversation) if state else None
         if verdict is None:
             return 0
-        self._on_verdict(session, token, {**verdict, "state_sha": state_sha(state)})
+        if "state_sha" not in verdict:  # an `ask` of a test's own: hash what the default version reads
+            built = state.state() if isinstance(state, TurnReading) else state
+            verdict = {**verdict, "state_sha": state_sha(built)}
+        self._on_verdict(session, token, verdict)
         return 1
 
 

@@ -75,9 +75,9 @@ start with the live hooks still on. Neither may report a hook run or send a requ
 
 The thread is deleted afterwards through the same sealed server (`forget_codex_turn`); its rollout
 under `~/.codex/sessions` is what the Codex half of `check` reads, with the bridge's own readers
-(`codex_rollout.read_codex_records`, `ledger.codex_fold.fold_codex`, `codex_closing.fold_codex_closing`):
+(`codex_rollout.read_codex_records`, `ledger.codex_fold.fold_codex`, `codex_closing.fold_codex_turn`):
 every record is one they read (`ROLLOUT_READ`) or a known extra (`ROLLOUT_EXTRAS`), and the fold
-finds the thread, its model, its tokens, one prompt and a closing reply.
+finds the thread, its model, its tokens, one prompt, a closing reply and the request that opened the turn.
 
 WHAT IS KEPT. Nothing of the turn but key names and value types (`shape`). The CLI's output and debug
 log stay in the sealed root, which is removed after a clean run; the transcript and the per-session
@@ -212,7 +212,7 @@ ROLLOUT_KEYS: dict[str, str] = {"timestamp": "str", "type": "str", "payload": "d
 #: The records whose payload `type` the readers branch on: such a record is named `<type>/<payload type>`.
 ROLLOUT_SUBTYPED = ("event_msg", "response_item")
 #: Every rollout record the bridge reads: `ledger/codex_fold.py` `fold_codex` and `codex_closing.py`
-#: `fold_codex_closing`. A new reader of a record adds it here, or the next drift run calls it unknown.
+#: `fold_codex_turn`. A new reader of a record adds it here, or the next drift run calls it unknown.
 ROLLOUT_READ = frozenset(
     {
         "session_meta",
@@ -470,7 +470,9 @@ def check_rollout(seen: Seen, known: Known) -> list[str]:
     if folded.get("prompts") != 1:
         problems.append(f"DRIFT ({who}): fold_codex reads {folded.get('prompts')} human prompts in a one-prompt turn")
     if not folded.get("closing"):
-        problems.append(f"DRIFT ({who}): fold_codex_closing reads no closing reply")
+        problems.append(f"DRIFT ({who}): fold_codex_turn reads no closing reply")
+    if not folded.get("request"):
+        problems.append(f"DRIFT ({who}): fold_codex_turn reads no request for the turn")
     return problems
 
 
@@ -1185,7 +1187,7 @@ def observe(rack: Any, turn: Turn, config_dir: Path) -> Seen:
 ROLLOUT_MAX_BYTES = 8 * 1024 * 1024
 
 
-def fold_facts(fold: Any, closing: str | None, thread_id: str) -> dict[str, Any]:
+def fold_facts(fold: Any, turn: Any, thread_id: str) -> dict[str, Any]:
     """What `check_rollout` asks of the bridge's folds of one rollout; nothing of the text. Pure."""
     session = fold.session
     return {
@@ -1193,14 +1195,15 @@ def fold_facts(fold: Any, closing: str | None, thread_id: str) -> dict[str, Any]
         "model": session.get("model"),
         "tokens": int(session.get("input_tokens") or 0) + int(session.get("output_tokens") or 0),
         "prompts": sum(1 for each in fold.turns if each.origin == "human"),
-        "closing": bool(closing and closing.strip()),
+        "closing": bool(turn.closing and turn.closing.tail.strip()),
+        "request": bool(turn.request),
     }
 
 
 def observe_codex(rack: Any, turn: Turn, config_dir: Path) -> Seen:
     """Read a Codex turn back: the sealed row, the recorder, the driver's report, and the rollout
     through the bridge's own readers."""
-    from tldrack.codex_closing import fold_codex_closing
+    from tldrack.codex_closing import NO_TURN, fold_codex_turn
     from tldrack.codex_rollout import read_codex_records
     from tldrack.ledger.codex_fold import fold_codex
 
@@ -1213,10 +1216,10 @@ def observe_codex(rack: Any, turn: Turn, config_dir: Path) -> Seen:
         entries = list(read_codex_records(path, str(config_dir), turn.session_id, ROLLOUT_MAX_BYTES))
         if entries:
             break
-    closing = None
+    read = NO_TURN
     for entry in entries:
-        closing = fold_codex_closing(closing, entry)
-    folded = fold_facts(fold_codex(json.dumps(entry).encode() for entry in entries), closing, turn.session_id)
+        read = fold_codex_turn(read, entry)
+    folded = fold_facts(fold_codex(json.dumps(entry).encode() for entry in entries), read, turn.session_id)
     try:
         stderr = turn.debug_file.read_text(errors="replace")
     except OSError:

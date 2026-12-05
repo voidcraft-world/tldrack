@@ -28,8 +28,9 @@ served question never reads them, a question-v4 challenger does (open_work.py
 `turn_facts`).
 
 And it keeps the main thread's CLOSING TEXT — the text of the newest assistant
-message — which open_work.py judges at each turn end. In memory only: it is
-never stored, logged or put on the wire.
+message — which open_work.py judges at each turn end, as a `Closing`: the message's
+own opening and its end. In memory only: it is never stored, logged or put on the
+wire.
 
 And the STOP FAILURE — whether that newest assistant message is Claude Code's
 own synthetic API-error entry rather than a reply (`fold_stop_failure` owns
@@ -43,8 +44,9 @@ import json
 import os
 import re
 import threading
-from datetime import datetime
 from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
 
 from tldrack.permission_ledger import FEEDBACK_MARKER, REJECT_MARKER, tool_key
 
@@ -68,6 +70,47 @@ MAX_READ_BYTES = 8 * 1024 * 1024
 #: The hand-off is the END of the closing message; a long report's head is the
 #: work, not the verdict. Also bounds what is held per session.
 CLOSING_TEXT_MAX_CHARS = 2_000
+#: The START of the closing message, kept beside its end: where an answer states itself.
+CLOSING_OPENING_MAX_CHARS = 1_000
+
+
+@dataclass(frozen=True)
+class Closing:
+    """A closing message as the bridge holds it: its own opening, its end and its length.
+
+    Until 2026-12-05 only the end was kept, and the "opening" a long hand-off was fitted with
+    (open_work.py `fit_hand_off`) was the start of that end: mid-sentence, for every message past
+    `CLOSING_TEXT_MAX_CHARS`. `tail` is unchanged, byte for byte: laya-lab keys its texts and labels
+    on it. `closing_of` and `extend_closing` are the only makers, so the Claude fold, the Codex
+    reader, the golden suite and the lab's export cannot disagree on where an opening comes from."""
+
+    opening: str  # the first `CLOSING_OPENING_MAX_CHARS` characters
+    tail: str  # the last `CLOSING_TEXT_MAX_CHARS` characters
+    chars: int  # the whole message's length
+
+    def __bool__(self) -> bool:
+        return self.chars > 0
+
+    def whole(self) -> str | None:
+        """The whole message when the two ends still hold all of it, else None (its middle is gone)."""
+        overlap = len(self.opening) + len(self.tail) - self.chars
+        return self.opening + self.tail[overlap:] if overlap >= 0 else None
+
+
+NO_CLOSING = Closing("", "", 0)
+
+
+def closing_of(text: str) -> Closing:
+    """The `Closing` of a whole message. Pure."""
+    return Closing(text[:CLOSING_OPENING_MAX_CHARS], text[-CLOSING_TEXT_MAX_CHARS:], len(text))
+
+
+def extend_closing(prior: Closing, more: str) -> Closing:
+    """`prior` with `more` appended: `closing_of` of the joined text, without holding it. Pure."""
+    opening = prior.opening
+    if len(opening) < CLOSING_OPENING_MAX_CHARS:
+        opening = (opening + more)[:CLOSING_OPENING_MAX_CHARS]
+    return Closing(opening, (prior.tail + more)[-CLOSING_TEXT_MAX_CHARS:], prior.chars + len(more))
 
 
 #: Every OTHER Claude account's config dir, set once at startup from the launch
@@ -575,15 +618,15 @@ def entry_epoch(value: object) -> float | None:
     return stamp.timestamp() if stamp.tzinfo is not None else None
 
 
-def fold_closing_text(prior: tuple[str | None, str], entries: Iterable[dict]) -> tuple[str | None, str]:
-    """`(message id, text)` of the newest MAIN-THREAD assistant message, after these entries. Pure.
+def fold_closing(prior: tuple[str | None, Closing], entries: Iterable[dict]) -> tuple[str | None, Closing]:
+    """`(message id, closing)` of the newest MAIN-THREAD assistant message, after these entries. Pure.
 
     Claude Code writes one entry per content block, all carrying the message's `message.id`, so
     a message's text blocks are joined across entries. A newer message replaces the text even
     when it holds only tool calls: text from before a tool call is mid-turn narration, not the
     hand-off. Sidechain (subagent) entries never speak for the main thread.
     """
-    message_id, text = prior
+    message_id, closing = prior
     for entry in entries:
         if entry.get("type") != "assistant" or entry.get("isSidechain"):
             continue
@@ -602,11 +645,10 @@ def fold_closing_text(prior: tuple[str | None, str], entries: Iterable[dict]) ->
             and block["text"].strip()
         )
         if entry_id is None or entry_id != message_id:
-            message_id, text = entry_id, chunk
+            message_id, closing = entry_id, closing_of(chunk)
         elif chunk:
-            text = f"{text}\n{chunk}" if text else chunk
-        text = text[-CLOSING_TEXT_MAX_CHARS:]
-    return message_id, text
+            closing = extend_closing(closing, f"\n{chunk}" if closing else chunk)
+    return message_id, closing
 
 
 #: How many of a transcript's newest tool calls `fold_tool_events` keeps — the
@@ -757,7 +799,7 @@ class TranscriptTracker:
             entry = self._state.get(session)
             if not entry:
                 return None
-            return trace_reading(entry.get("trace"), entry["closing"][1])
+            return trace_reading(entry.get("trace"), entry["closing"][1].tail)
 
     def turn_opening(self, session: str) -> dict | None:
         """The transcript entry that opened the session's current turn (`fold_turn_opening`), as of
@@ -766,13 +808,17 @@ class TranscriptTracker:
             entry = self._state.get(session)
             return entry.get("opening") if entry else None
 
-    def closing_text(self, session: str) -> str | None:
-        """The newest main-thread assistant message's text (its tail), as of the last hook;
-        None when there is none — a tool-only last message, or an unbound session."""
+    def closing(self, session: str) -> Closing | None:
+        """The newest main-thread assistant message (`Closing`), as of the last hook; None when
+        there is none — a tool-only last message, or an unbound session."""
         with self._lock:
             entry = self._state.get(session)
-            text = entry["closing"][1] if entry else ""
-            return text or None
+            return (entry["closing"][1] or None) if entry else None
+
+    def closing_text(self, session: str) -> str | None:
+        """`closing`'s end alone: what a reader that fits nothing to Laya's window takes."""
+        closing = self.closing(session)
+        return closing.tail if closing else None
 
     def stop_failure(self, session: str) -> dict | None:
         """Why the session's last turn was cut off (`fold_stop_failure`), as of its
@@ -890,7 +936,7 @@ class TranscriptTracker:
         state["workflows"] = fold_background_workflows(state.get("workflows", frozenset()), entries)
         state["trace"] = fold_turn_trace(state.get("trace"), entries)
         state["opening"] = fold_turn_opening(state.get("opening"), entries)
-        state["closing"] = fold_closing_text(state["closing"], entries)
+        state["closing"] = fold_closing(state["closing"], entries)
         state["stop_failure"] = fold_stop_failure(state["stop_failure"], entries)
         state["tools"] = fold_tool_events(state.get("tools", {}), entries)
         state["offset"] += newline + 1
@@ -906,7 +952,7 @@ def _fresh_state(path: str, real_path: str) -> dict:
         "usage": _zero_usage(),
         "agents": frozenset(),
         "workflows": frozenset(),
-        "closing": (None, ""),
+        "closing": (None, NO_CLOSING),
         "stop_failure": None,
         "tools": {},
         "trace": _fresh_trace(),

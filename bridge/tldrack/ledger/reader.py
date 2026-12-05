@@ -1,7 +1,9 @@
 """Bounded, read-only conversation browsing for the rack.
 
 Search is a literal substring, including punctuation in code and paths, like browser Find.
-SQL parameters keep `%`, `_`, quotes and FTS operators literal. Results use (file_id, seq),
+SQL parameters keep `%`, `_`, quotes and FTS operators literal. The substring test is always what
+decides a hit; where the needle holds whole words, the full-text index first narrows the messages
+it runs over (`fts_phrase` owns why that drops nothing). Results use (file_id, seq),
 not message rowids: ingest replaces a file's rows and may reuse rowids for other messages.
 The index's existing text limits still apply; the raw archive is not served by these routes.
 
@@ -24,7 +26,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tldrack.ledger.laya_links import LINKED_SOURCES, RETRY_SECONDS, thread_files
-from tldrack.ledger.store import DB_NAME, connect
+from tldrack.ledger.store import DB_NAME, connect, fts_enabled
 from tldrack.open_work import DECISION_ID, asks_question, command_request
 from tldrack.profiles import AGENT_SESSION_ID_RE
 
@@ -86,6 +88,40 @@ def integer(query: dict, key: str, default: int | None = None) -> int | None:
     return value
 
 
+#: A needle's phrase: at least this many whole words (fewer narrows too little to be worth a second
+#: index read), at most that many (a longer phrase narrows no further).
+FTS_PHRASE_MIN_WORDS = 3
+FTS_PHRASE_MAX_WORDS = 16
+_ASCII_RUN = re.compile(r"[\x00-\x7f]+")
+_ASCII_WORD = re.compile(r"[A-Za-z0-9]+")
+
+
+def fts_phrase(needle: str) -> str | None:
+    """An FTS5 phrase every message that CONTAINS `needle` is certain to match, or None when the
+    needle holds too few whole words: then the scan runs alone, as it did before 2026-12-05.
+
+    Until then every search was `instr` over every message under `READ_SECONDS`, and a cold or
+    contended read of a large ledger ran out of time: the REVIEW page looking up the turn of an
+    unlinked verdict answered `LEDGER_UNAVAILABLE` for text the index holds. The phrase is a
+    prefilter only; `instr` still decides, so punctuation, paths and code stay literal.
+
+    Why it drops no hit. `messages_fts` uses FTS5's default tokenizer, for which an ASCII character
+    is part of a word exactly when it is a letter or a digit. So inside one run of ASCII characters,
+    every word but the first and the last has a separator on each side IN THE NEEDLE, and is
+    therefore a whole word, in the same order with nothing between, in any text holding the needle.
+    The first and last word of a run are left out: the needle may begin or end inside a word, and a
+    non-ASCII neighbour may or may not be a word character. The tokenizer folds case at least as far
+    as `lower()` does. The longest such run is used."""
+    best: list[str] = []
+    for run in _ASCII_RUN.findall(needle):
+        words = _ASCII_WORD.findall(run)[1:-1]
+        if len(words) > len(best):
+            best = words
+    if len(best) < FTS_PHRASE_MIN_WORDS:
+        return None
+    return '"' + " ".join(best[:FTS_PHRASE_MAX_WORDS]) + '"'
+
+
 def search_messages(conn: sqlite3.Connection, query: dict) -> dict:
     terms = query.get("q", [""])
     if len(terms) != 1 or len(terms[0]) > QUERY_MAX:
@@ -96,13 +132,15 @@ def search_messages(conn: sqlite3.Connection, query: dict) -> dict:
     scope = " AND s.file_id = ?" if file_id is not None else ""
     scope_args = [file_id] if file_id is not None else []
     if text:
+        phrase = fts_phrase(text) if fts_enabled(conn) else None
+        narrowed = "m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND " if phrase else ""
         rows = conn.execute(
             f"SELECT {SESSION_COLUMNS}, m.seq, m.ts, m.role, "
             "substr(m.text, max(1, instr(lower(m.text), lower(?)) - ?), ?) AS snippet "
             "FROM messages m JOIN sessions s ON s.file_id = m.file_id "
-            f"WHERE instr(lower(m.text), lower(?)) > 0{scope} "
+            f"WHERE {narrowed}instr(lower(m.text), lower(?)) > 0{scope} "
             "ORDER BY m.ts DESC, m.file_id DESC, m.seq DESC LIMIT ? OFFSET ?",
-            [text, SNIPPET_LEAD, SNIPPET_CHARS, text, *scope_args, SEARCH_PAGE + 1, offset],
+            [text, SNIPPET_LEAD, SNIPPET_CHARS, *([phrase] if phrase else []), text, *scope_args, SEARCH_PAGE + 1, offset],
         ).fetchall()
     else:
         # A blank search is one latest message per conversation, not thirty turns of one agent.

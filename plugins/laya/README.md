@@ -28,7 +28,7 @@ Wire shapes: `schemas/src/decide.ts` (decide, ledger) and `schemas/src/laya-revi
 
 | route | guard | what |
 |---|---|---|
-| `GET /status` | host | `state` (`not_installed` · `installing` · `stopped` · `starting` · `ready` · `failed`), served models, `model_ids`, device, last error, `thresholds` (swept cuts of the LOADED checkpoint), `serving` (`ready`, `base`, `base_only`, `fine_tunes`, `first_fine_tune`: `runtime.py` `_serving`) |
+| `GET /status` | host | `state` (`not_installed` · `installing` · `stopped` · `starting` · `ready` · `failed`), served models, `model_ids`, device, last error, `thresholds` (swept cuts of the LOADED checkpoint), `question_versions` (per surface, the question version and token window of the LOADED checkpoint: `lab_files.py` `question_versions_view`), `serving` (`ready`, `base`, `base_only`, `fine_tunes`, `first_fine_tune`: `runtime.py` `_serving`) |
 | `POST /decide` | host | a decide request (+ optional `ledger` tag, never forwarded) → Laya's answers + `decision_id`, `model_id`, `checkpoint` (a basename); `503 warming` / `not_installed`; `400 bad_request` names the field |
 | `POST /react` | host | `{decision_id, action}` → `{ok, decision_id, action, duplicate}`; `409 unknown_decision`, `503 no_ledger` |
 | `POST /landing` | host + native | where a rack verdict landed, `{decision_id, surface, class, held, running, trace}` → `{ok, decision_id, duplicate}`; `400 bad_request` names the field, `403 forbidden` for a browser or proxied caller, `409 unknown_decision`, `503 no_ledger` |

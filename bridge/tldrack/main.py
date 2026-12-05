@@ -121,9 +121,10 @@ from tldrack.settings import Settings, SettingsError, load_settings, settings_pa
 from tldrack.open_work import (
     GRADE_KEPT,
     GRADE_RECORDED,
+    QUESTION_VERSION,
     OpenWorkJudge,
     OpenWorkReactions,
-    decide_state,
+    TurnReading,
     grade_verdict,
     label_change,
     landing_body,
@@ -131,8 +132,10 @@ from tldrack.open_work import (
     plugin_caller,
     post_landing,
     rack_grader,
+    status_version,
     turn_facts,
     turn_request,
+    typed_request,
     verdict_row_fields,
     watch_operator_labels,
     with_request,
@@ -142,7 +145,7 @@ from tldrack import framing, live_marks, pane_buttons, plugin_sources, ttyd_fron
 from tldrack import next_step as next_step_mod
 from tldrack import doctor as doctor_mod
 from tldrack import update as update_mod
-from tldrack.codex_closing import read_codex_closing
+from tldrack.codex_closing import read_codex_turn
 from tldrack.codex_rollout import codex_uses_auto_review
 from tldrack.notify import (
     EVENT_DOORS,
@@ -1662,12 +1665,14 @@ def build_status_handler(
     # session -> (token, transcript_path, conversation) of the turn the judge is reading, so a
     # verdict that lands can be kept for a restart against the exact turn it judged.
     judged_from: dict[str, tuple[int, object, object]] = {}
+    # session -> the request of the turn the judge last read (`turn_reading`): a Codex turn's is in its
+    # rollout, not the tracker, so the landing takes it from the read that judged the turn.
+    read_requests: dict[str, str | None] = {}
 
     def on_open_work(session: str, token: int, verdict: dict) -> None:
-        # Did a question open this turn? Read off the transcript the judge just tailed, and stamped
-        # before either copy is written (open_work.py § An answer to read).
-        opening = transcripts.turn_opening(session)
-        verdict = with_request(verdict, turn_request(opening) if opening is not None else None)
+        # Did a question open this turn? The request the judge just read, stamped before either
+        # copy is written (open_work.py § An answer to read).
+        verdict = with_request(verdict, read_requests.get(session))
         # The copy is kept BEFORE the row shows the verdict. In the other order a restart between
         # the two forgot a mark the operator had already seen (and a reader that waits on the row
         # could not know the copy was on disk yet).
@@ -1781,9 +1786,10 @@ def build_status_handler(
             return
         kept = verdicts.get(session) if verdicts is not None else None
         if kept is not None:
-            verdict = restorable(
-                kept, entry.agent_session_id, closing_state(session, kept["transcript_path"], kept["agent_session_id"])
-            )
+            reading = turn_reading(session, kept["transcript_path"], kept["agent_session_id"])
+            # Rebuilt at the version the kept verdict was judged at: the served one may have moved since.
+            state = reading.state_as(kept["verdict"]["v"]) if reading is not None else None
+            verdict = restorable(kept, entry.agent_session_id, state)
             if verdict is not None:
                 token = store.begin_open_work(session)
                 if token is not None and store.set_open_work(session, token, verdict):
@@ -1796,13 +1802,16 @@ def build_status_handler(
         if transcript_path is None:
             return
 
-        def unjudged_state() -> str | None:
-            state = closing_state(session, transcript_path, conversation)
-            if state is None or ledger_judged(capability("laya"), conversation, state) is not False:
+        def unjudged_turn() -> TurnReading | None:
+            reading = turn_reading(session, transcript_path, conversation)
+            if (
+                reading is None
+                or ledger_judged(capability("laya"), conversation, reading.state(served_version_now())) is not False
+            ):
                 return None
-            return state
+            return reading
 
-        if judge_turn_end(session, store.begin_open_work(session), transcript_path, conversation, unjudged_state):
+        if judge_turn_end(session, store.begin_open_work(session), transcript_path, conversation, unjudged_turn):
             click.echo(f"  open-work: {session}: judging a turn end the bridge missed")
 
     def judge_turn_end(
@@ -1810,43 +1819,57 @@ def build_status_handler(
         token: int | None,
         transcript_path: object,
         conversation: object,
-        read_state: Callable[[], str | None] | None = None,
+        read_state: Callable[[], TurnReading | None] | None = None,
     ) -> bool:
         """Queue Laya's judgement of the turn `token` (`StatusStore.begin_open_work`) opened: THE submit
         for a `Stop` and for a missed one (`recover_turn_end`). `read_state` runs on the judge's thread,
-        after the settle; by default the closing message. False when the row holds no turn or this
-        bridge has no Laya."""
+        after the settle; by default the turn as it reads then (`turn_reading`). False when the row holds
+        no turn or this bridge has no Laya."""
         if token is None:
             return False
         judged_from[session] = (token, transcript_path, conversation)
         return open_work_judge.submit(
             session,
             token,
-            read_state or (lambda: closing_state(session, transcript_path, conversation)),
+            read_state or (lambda: turn_reading(session, transcript_path, conversation)),
             conversation=conversation,
         )
 
-    def closing_state(session: str, transcript_path: object, agent_session_id: object) -> str | None:
-        """Re-tail, then the closing message as Laya's state — read at judgement time. The turn's request and
-        facts go with it, and `decide_state` reads each only at a question version that asks for it, so serving
-        a challenger's version is `QUESTION_VERSION` alone. A Codex turn has neither: its v4 state is its v3."""
+    def turn_reading(session: str, transcript_path: object, agent_session_id: object) -> TurnReading | None:
+        """Re-tail, then the turn as Laya is asked about it — read at judgement time: its closing message,
+        the request that opened it and its facts. THE one read of a finished turn: the judge, a restore, a
+        missed Stop and the next-step suggester all take it, so a question version that reads more is the
+        version alone (`open_work.served_version`). None when there is nothing to judge. A Codex turn's
+        request comes from its rollout (`codex_closing.read_codex_turn`); it has no facts."""
         request, facts = None, None
         codex_profile = profiles.profile_for_path(transcript_path, kind="codex", first_on_tie=True) if profiles else None
         if codex_profile:
-            closing = read_codex_closing(transcript_path, profiles.describe(codex_profile)["config_dir"], agent_session_id)
+            turn = read_codex_turn(transcript_path, profiles.describe(codex_profile)["config_dir"], agent_session_id)
+            closing, request = turn.closing, typed_request(turn.request)
         elif normalize_transcript_path(transcript_path) is not None:
             transcripts.update(session, transcript_path)
             # A turn an API error cut off has no hand-off: its "closing text" is Claude Code's own notice
             # (transcript.py `fold_stop_failure`), and the row already draws 🪫/🛑 for it.
             if transcripts.stop_failure(session) is not None:
                 return None
-            closing = transcripts.closing_text(session)
+            closing = transcripts.closing(session)
             opening = transcripts.turn_opening(session)
             request = turn_request(opening) if opening is not None else None
             facts = turn_facts(transcripts.turn_trace(session))
         else:
             return None
-        return decide_state(closing, request, facts=facts) if closing else None
+        if not closing:
+            return None
+        read_requests[session] = request
+        return TurnReading(closing, request, facts)
+
+    def served_version_now() -> int:
+        """The question version the served checkpoint takes, by one `/status` read (`open_work.status_version`)."""
+        call = laya_caller()
+        if call is None:
+            return QUESTION_VERSION
+        status, info = call("/status", None)
+        return status_version(info) if status == 200 else QUESTION_VERSION
 
     # Laya's turn-end warning (open_work.py owns why). Reaches the
     # mounted laya plugin in process; a bridge without it never queues a thing.
@@ -1925,9 +1948,11 @@ def build_status_handler(
     def next_step_message(session: str) -> str | None:
         origin = judged_from.get(session)
         if origin is not None:
-            return closing_state(session, origin[1], origin[2])
-        closing = transcripts.closing_text(session)  # a restart lost the Stop that bound the path
-        return decide_state(closing) if closing else None
+            reading = turn_reading(session, origin[1], origin[2])
+        else:  # a restart lost the Stop that bound the path
+            closing = transcripts.closing(session)
+            reading = TurnReading(closing) if closing else None
+        return reading.state(served_version_now()) if reading is not None else None
 
     def next_step_worktrees() -> list[dict]:
         plugin = capability("worktree")
@@ -1970,6 +1995,7 @@ def build_status_handler(
         transcripts.forget(session)
         prompt_images.forget(session)
         judged_from.pop(session, None)
+        read_requests.pop(session, None)
         notifier.forget(session)
         forget_attention(session)
 
@@ -2928,6 +2954,7 @@ def build_status_handler(
             stuck.rename(old, new)
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
+            carry_on_rename(read_requests, old, new)  # and the request it read
             if auto_names is not None:
                 auto_names.manual(old, new)
             icon_store.rename(old, new)
@@ -4631,6 +4658,7 @@ def build_status_handler(
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
+    StatusHandler.read_requests = read_requests
     return StatusHandler
 
 

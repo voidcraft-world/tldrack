@@ -13,6 +13,7 @@ from voidcraft_world_bridge.services import ManagedService, tail
 
 from laya_bridge import install as installer
 
+from laya_bridge.lab_files import question_versions_view
 from laya_bridge.paths import IDLE_STOP_SECONDS, RUNTIME_DIR, laya_local_model_id, read_registry_view, serve_bin, thresholds_view
 
 LOOPBACK = "127.0.0.1"
@@ -93,6 +94,8 @@ class LayaRuntime(ManagedService):
             }
             for surface, cut in thresholds_view(self._registry(), loaded).items()
         }
+        # Additive: the question version and token window of what is served (lab_files.question_versions_view).
+        out["question_versions"] = question_versions_view(loaded if loaded is not None else self._extra_models())
         out["serving"] = self._serving(state, loaded)
         return out
 

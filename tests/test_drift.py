@@ -13,6 +13,7 @@ import shlex
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -395,7 +396,7 @@ CODEX_KNOWN = drift.Known(
     rollout_extras=frozenset({"event_msg/fixture_extra"}),
 )
 LINE = {"timestamp": "str", "type": "str", "payload": "dict"}
-FOLDED = {"thread": True, "model": "model-fixture-2", "tokens": 9, "prompts": 1, "closing": True}
+FOLDED = {"thread": True, "model": "model-fixture-2", "tokens": 9, "prompts": 1, "closing": True, "request": True}
 
 
 def line(record: str, **keys: str) -> dict:
@@ -466,7 +467,8 @@ def test_an_unknown_codex_event_names_codex_table():
         ({"model": None}, "DRIFT (codex 0.9.1): fold_codex reads no model (turn_context)"),
         ({"tokens": 0}, "DRIFT (codex 0.9.1): fold_codex reads no tokens (event_msg/token_count)"),
         ({"prompts": 2}, "DRIFT (codex 0.9.1): fold_codex reads 2 human prompts in a one-prompt turn"),
-        ({"closing": False}, "DRIFT (codex 0.9.1): fold_codex_closing reads no closing reply"),
+        ({"closing": False}, "DRIFT (codex 0.9.1): fold_codex_turn reads no closing reply"),
+        ({"request": False}, "DRIFT (codex 0.9.1): fold_codex_turn reads no request for the turn"),
     ],
 )
 def test_what_the_folds_no_longer_find_is_drift(change, wanted):
@@ -610,8 +612,12 @@ def test_the_folds_facts_keep_no_text():
         session = {"session_id": "t-1", "model": "m", "input_tokens": 4, "output_tokens": 1}
         turns = [type("T", (), {"origin": "human"})(), type("T", (), {"origin": "machine"})()]
 
-    assert drift.fold_facts(Fold(), " ok ", "t-1") == {"thread": True, "model": "m", "tokens": 5, "prompts": 1, "closing": True}
-    assert drift.fold_facts(Fold(), None, "")["thread"] is False
+    # The bridge's `CodexTurn` by shape: this project's tests run without the bridge on the path.
+    turn = SimpleNamespace(closing=SimpleNamespace(tail=" ok "), request="what is the plan?")
+    facts = drift.fold_facts(Fold(), turn, "t-1")
+    assert facts == {"thread": True, "model": "m", "tokens": 5, "prompts": 1, "closing": True, "request": True}
+    for nothing in (SimpleNamespace(closing=None, request=None), SimpleNamespace(closing=SimpleNamespace(tail="  "), request="")):
+        assert drift.fold_facts(Fold(), nothing, "") == {**facts, "thread": False, "closing": False, "request": False}
 
 
 # A stand-in `codex app-server`: JSON-RPC on stdio, a live hook listed until the seal's flags switch

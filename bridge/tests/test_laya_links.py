@@ -16,6 +16,7 @@ from tldrack.ledger.laya_links import RETRY_SECONDS, link_laya_decisions, thread
 from tldrack.ledger.side_ledgers import SideLedger, parse_row
 from tldrack.ledger.store import connect
 from tldrack.open_work import decide_state
+from tldrack.transcript import closing_of
 
 T0 = 1_794_000_000.0
 SOURCE = "laya:agent_open_work"
@@ -141,6 +142,34 @@ def test_legacy_verdict_links_by_state(conn):
     link_laya_decisions(conn, T0 + 100)
     link = links(conn)[decision]
     assert (link["method"], link["file_id"], link["seq"], link["conversation"]) == ("state", 1, 0, A)
+
+
+#: Past what the tracker's tail holds: versions 5 and 6 open with its first words, 2 to 4 with its tail's.
+PAST_THE_TAIL = "I'd build Find by Place first. " + "A proposal, explained at length. " * 110 + "Start with this one."
+REQUEST = "can you think of three upgrades I did not think of?"
+
+
+@pytest.mark.parametrize("version", [2, 3, 4, 5, 6])
+@pytest.mark.parametrize("text", ["Done: the ledger is built.", LONG, PAST_THE_TAIL])
+def test_a_state_of_any_version_links_the_message_it_was_built_from(conn, version, text):
+    """The link needs no request: it refits the reply to the room the state's own prefix left."""
+    add_file(conn, 1, A, T0, T0 + 30)
+    add_message(conn, 1, 0, T0 + 5, "agent", text + " But this is another message.")
+    add_message(conn, 1, 1, T0 + 20, "agent", text)
+    state = decide_state(closing_of(text), REQUEST, facts={"ran_tests": True, "tests_passed": True}, version=version)
+    assert (REQUEST in state) is (version >= 3)
+    decision = add_decision(conn, T0 + 21, state, conversation=A, version=version)
+    link_laya_decisions(conn, T0 + 100)
+    link = links(conn)[decision]
+    assert (link["method"], link["file_id"], link["seq"]) == ("id", 1, 1)
+
+
+def test_a_state_read_at_the_wrong_version_links_nothing(conn):
+    add_file(conn, 1, A, T0, T0 + 30)
+    add_message(conn, 1, 0, T0 + 20, "agent", PAST_THE_TAIL)
+    decision = add_decision(conn, T0 + 21, decide_state(closing_of(PAST_THE_TAIL), REQUEST, version=5), conversation=A, version=2)
+    link_laya_decisions(conn, T0 + 100)
+    assert links(conn)[decision]["method"] == "none"
 
 
 def test_legacy_tail_is_for_pre_fit_verdicts_only(conn):

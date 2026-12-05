@@ -203,7 +203,7 @@ FOLDS = {
     "turn_trace": (transcript.fold_turn_trace, None),
     "turn_opening": (transcript.fold_turn_opening, None),
     "stop_failure": (transcript.fold_stop_failure, None),
-    "closing_text": (transcript.fold_closing_text, (None, "")),
+    "closing": (transcript.fold_closing, (None, transcript.NO_CLOSING)),
     "tool_events": (transcript.fold_tool_events, {}),
 }
 
@@ -268,9 +268,10 @@ def test_a_rollout_yields_objects_or_nothing(codex_home, lines, tail, max_bytes,
     path.write_bytes(b"\n".join(lines) + (b"\n" if tail else b""))
     records = list(codex_rollout.read_codex_records(str(path), str(codex_home), SESSION, max_bytes, reverse=reverse))
     assert all(isinstance(record, dict) for record in records)
-    closing = None
+    turn = codex_closing.NO_TURN
     for record in records:
-        closing = codex_closing.fold_codex_closing(closing, record)
-        assert closing is None or isinstance(closing, str)
-    whole = codex_closing.read_codex_closing(str(path), str(codex_home), SESSION)
-    assert whole is None or isinstance(whole, str)
+        turn = codex_closing.fold_codex_turn(turn, record)
+        assert turn.closing is None or isinstance(turn.closing, transcript.Closing)
+        assert turn.request is None or isinstance(turn.request, str)
+    whole = codex_closing.read_codex_turn(str(path), str(codex_home), SESSION)
+    assert isinstance(whole, codex_closing.CodexTurn)

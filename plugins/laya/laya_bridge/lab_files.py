@@ -32,6 +32,9 @@ writers and reads it back with `ops.ops_state` / `review_data`).
   `run_verdict` reads.
 - `checkpoints/<checkpoint>/laya-lab-report.json` (`TRAIN_REPORT_FILENAME`): laya's train report beside the weights
   (laya-lab `train.fit`), which the TRAINING page reads for a snapshot the registry does not hold.
+- `checkpoints/<checkpoint>.data/question.json` (`QUESTION_FILENAME`): the question version a checkpoint's training
+  states were built at (laya-lab `question.write_record`), read with laya's own `rl_agent_config.json` beside the
+  weights as `/status.question_versions` (`question_versions_view`).
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ from laya_bridge.paths import (
     fine_tune_name,
     served_name,
     shadow_path,
+    surface_of_name,
     stability_path,
     stop_set_path,
 )
@@ -684,6 +688,47 @@ MODEL_CARD_FILENAME = "MODEL_CARD.md"
 #: laya's train report beside a checkpoint's weights (laya-lab `train.fit`).
 TRAIN_REPORT_FILENAME = "laya-lab-report.json"
 RETRAIN_CAP_BYTES = 256 * 1024
+#: A checkpoint's question record, in its training record's folder `<checkpoint>.data` (laya-lab `question.write_record`).
+QUESTION_FILENAME = "question.json"
+TRAINING_RECORD_SUFFIX = ".data"
+#: laya's own config beside a checkpoint's weights. `max_len` is the token window it was trained at and is served at.
+AGENT_CONFIG_FILENAME = "rl_agent_config.json"
+#: The window laya serves a checkpoint at when its config names none (laya's own default).
+AGENT_MAX_LEN = 512
+CHECKPOINT_FACT_CAP_BYTES = 64 * 1024
+_CHECKPOINT_FACTS = files.StampedCache()
+
+
+def checkpoint_question(checkpoint: Path) -> dict | None:
+    """`{"version", "max_len"}` of a checkpoint folder: the question version its states were built at and the token
+    window it is served at. None unless its record names a version and its config is readable: a checkpoint that
+    cannot say is asked the default question, never a guess."""
+    record = checkpoint.with_name(checkpoint.name + TRAINING_RECORD_SUFFIX) / QUESTION_FILENAME
+    code, question = _CHECKPOINT_FACTS.get(record, CHECKPOINT_FACT_CAP_BYTES, _parse_object)
+    version = question.get("question_version") if code == files.OK and question is not None else None
+    code, config = _CHECKPOINT_FACTS.get(checkpoint / AGENT_CONFIG_FILENAME, CHECKPOINT_FACT_CAP_BYTES, _parse_object)
+    if not is_count(version) or code != files.OK or config is None:
+        return None
+    max_len = config.get("max_len", AGENT_MAX_LEN)
+    if not is_count(max_len) or max_len < 1:
+        return None
+    return {"version": version, "max_len": max_len}
+
+
+def question_versions_view(served: Mapping[str, str]) -> dict[str, dict]:
+    """`/status.question_versions`: per surface, what the checkpoint answering it takes. `served` is `{served name:
+    checkpoint dir}`: what laya-serve LOADED while it runs, else what the registry would serve, the rule the swept
+    cuts follow (`paths.thresholds_view`). The bridge builds its state at `version` only when `max_len` holds it
+    (bridge `open_work.served_version` owns why), so a rollback to an older checkpoint moves the version with it."""
+    out: dict[str, dict] = {}
+    for name, folder in served.items():
+        surface = surface_of_name(name) if isinstance(folder, str) else None
+        found = checkpoint_question(Path(folder)) if surface is not None else None
+        if surface is not None and found is not None and surface not in out:
+            out[surface] = {"model": name, "checkpoint": Path(folder).name, **found}
+    return out
+
+
 #: One line of names and numbers a journal block keeps (`why`, the cycle's `owed.reason`), as OPS carries it.
 RETRAIN_WHY_MAX = 200
 RETRAIN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
