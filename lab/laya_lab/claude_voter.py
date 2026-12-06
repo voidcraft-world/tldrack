@@ -200,7 +200,11 @@ def operator_rows(base: Path, name: str, suite: Suite) -> list[tuple[str, bool]]
     found, _skipped = compare._labelled(base, name, suite, "operator", in_sample=True)
     if found is None:
         return []
-    return [(suite.build_state({"hand_off": text}), is_open) for _key, is_open, text in found[1].rows]
+    from laya_lab.golden import stored_states
+
+    labelled = found[1].rows
+    states = stored_states(base, suite, [(key, text) for key, _is_open, text in labelled])
+    return [(state, is_open) for state, (_key, is_open, _text) in zip(states, labelled)]
 
 
 def states_to_ask(base: Path, name: str, suite: Suite) -> list[str]:

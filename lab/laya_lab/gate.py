@@ -58,16 +58,16 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import floor as floor_voter
 from laya_lab import infer
-from laya_lab.compare import Timed, Voter, score_set, untrained_rows, was_trained
+from laya_lab.compare import Timed, Voter, score_set, untrained_raw, voter_states, was_trained
 from laya_lab.data import atomic_write_text
 from laya_lab.golden import SUITES, Suite, counted_public, dataset_version, laya_version, load_suites
 from laya_lab.metrics import at_cut, at_done_cut, done_costs, log_loss, paired_test, pick_cut, pick_done_cut, warning_costs
-from laya_lab.open_work_data import require_sources
+from laya_lab.open_work_data import read_sides, require_sources
 from laya_lab.registry import (
     available_checkpoints,
     fine_tune_name,
@@ -424,6 +424,20 @@ def record_keys(base: Path, path: Path | None) -> frozenset[str] | None:
     return frozenset() if path is None else rows.checkpoint_keys(base, Path(path).name)
 
 
+def asked_at(base: Path, suite: Suite, checkpoint: str | Path | None) -> tuple[int, Callable[[Any], Any] | None]:
+    """`(question version, restate)` of a checkpoint: the version its training record says it was built at (the
+    suite's own for a built-in or a record that says none), and how a raw row is stated at it; None at the suite's own
+    version, whose states every set already holds. So a candidate trained at another version is judged on the bytes it
+    would be served, never on the served model's."""
+    from laya_lab import question
+
+    version = question.read_question(base, Path(checkpoint).name) if checkpoint is not None else None
+    if version is None or suite.build_state_at is None or version == suite.question_version:
+        return suite.question_version, None
+    build = suite.build_state_at
+    return version, lambda raw: build(raw, version)
+
+
 class GateRefused(ValueError):
     """The gate cannot judge this pair at all (exit 3): a missing record, or a candidate that is the served model."""
 
@@ -535,15 +549,36 @@ def gather(
     router = (
         router if router is not None else infer.open_router(base, device, {cand_target: cand_path, served_target: served_path})
     )
+    (cand_version, cand_restate), (served_version, served_restate) = (
+        asked_at(base, suite, path) for path in (cand_path, served_path)
+    )
     voters = [
-        Voter(f"laya:{cand_target}", "laya", cand_target, Timed(router), cand_cut[0], cand_cut[1]),
-        Voter(f"laya:{served_target}", "laya", served_target, Timed(router), served_cut[0], served_cut[1]),
+        Voter(
+            f"laya:{cand_target}",
+            "laya",
+            cand_target,
+            Timed(router),
+            cand_cut[0],
+            cand_cut[1],
+            restate=cand_restate,
+            question_version=cand_version,
+        ),
+        Voter(
+            f"laya:{served_target}",
+            "laya",
+            served_target,
+            Timed(router),
+            served_cut[0],
+            served_cut[1],
+            restate=served_restate,
+            question_version=served_version,
+        ),
     ]
 
     public, private = load_suites(base, name)
     counted, provisional = counted_public(base, suite.surface, public)
     golden_data = [(case["id"], suite.build_state(case["state"]), case["expected"]) for case in counted]
-    contaminated, private_data = [], []
+    contaminated, private_data, private_raws = [], [], []
     for case in private:
         state = suite.build_state(case["state"])
         key = case.get("key") if isinstance(case.get("key"), str) else rows.state_key(case["state"]["hand_off"])
@@ -551,13 +586,16 @@ def gather(
             contaminated.append(case["id"])
         else:
             private_data.append((case["id"], state, case["expected"]))
-    held_data, held_meta = untrained_rows(base, name, suite, labels, either)
+            private_raws.append(case["state"])
+    held_raw, held_meta = untrained_raw(base, name, suite, labels, either)
+    held_data = [(key, state, is_open) for key, _raw, state, is_open in held_raw]
 
-    sets: dict[str, dict[str, Any]] = {"golden": score_set("golden", golden_data, voters, suite)}
+    golden_raws = [case["state"] for case in counted]
+    sets: dict[str, dict[str, Any]] = {"golden": score_set("golden", golden_data, voters, suite, golden_raws)}
     if private_data:
-        sets["private"] = score_set("private", private_data, voters, suite)
+        sets["private"] = score_set("private", private_data, voters, suite, private_raws)
     if held_data:
-        sets["heldout"] = score_set("heldout", held_data, voters, suite)
+        sets["heldout"] = score_set("heldout", held_data, voters, suite, [raw for _k, raw, _s, _o in held_raw])
 
     def block(set_name: str, data: list[tuple[str, Any, bool]], **extra: Any) -> dict[str, Any] | None:
         if not data:
@@ -591,6 +629,8 @@ def gather(
         "suite": name,
         "surface": suite.surface,
         "question_version": suite.question_version,
+        # Each voter's own: a candidate at another version was asked its own state of every row (`asked_at`).
+        "question_versions": {"candidate": cand_version, "served": served_version},
         "costs": costs_of(suite),
         "candidate": {
             "name": cand_target,
@@ -647,18 +687,29 @@ def prospective_rows(
     fold = require_sources(base, suite.surface)  # an unreadable operator log stops the run, never reads as empty
     found_texts = review_data.texts(base, suite.surface)
     golden = review_data.golden_keys(base, suite.name)
-    data = []
-    for key, row in sorted(fold.labels.items()):
-        at = _instant(row.get("at"))
-        if at is None or at <= opens or key.startswith("golden:") or key in golden or key not in found_texts:
-            continue
-        state = suite.build_state({"hand_off": found_texts[key]})
+    arrived = [
+        (key, row)
+        for key, row in sorted(fold.labels.items())
+        if (at := _instant(row.get("at"))) is not None
+        and at > opens
+        and not key.startswith("golden:")
+        and key not in golden
+        and key in found_texts
+    ]
+    sides = read_sides(base)
+    data, raws = [], []
+    for key, row in arrived:
+        raw = sides.raw(key, found_texts[key])
+        state = suite.build_state(raw)
         if not was_trained(key, state, trained):
             data.append((key, state, bool(row["open"])))
+            raws.append(raw)
     if not data:
         return {"since": since, "window": window, "expected": []}
-    candidate = infer.predict_noul(voters[0].router, voters[0].model, [s for _k, s, _e in data], suite.question)
-    champion = infer.predict_noul(voters[1].router, voters[1].model, [s for _k, s, _e in data], suite.question)
+    states = [s for _k, s, _e in data]
+    candidate, champion = (
+        infer.predict_noul(voter.router, voter.model, voter_states(voter, states, raws), suite.question) for voter in voters[:2]
+    )
     return {
         "since": since,
         "window": window,

@@ -561,13 +561,41 @@ def golden_rows(name: str, suite: Suite) -> Rows:
     )
 
 
-def with_facts(base: Path, held: Sequence[tuple[str, dict[str, Any], bool]]) -> list[tuple[str, dict[str, Any], bool]]:
-    """Each held-out raw state with its turn's facts (`open_work_data.read_facts`), so a question-v4 challenger is asked
-    what it would be served; a row whose turn has none reads as v3. The served version never reads them."""
-    from laya_lab.open_work_data import read_facts
+#: Agent-written closings past the tail, each with its verdict in its opening (the file's header owns why). Scored
+#: beside the sets and printed, never written: the results file's sets are fixed (`schemas` `BENCH_SETS`), and a
+#: provisional batch counts toward no verdict and no card.
+LONG_SUITE = "agent-open-work-long"
 
-    facts = read_facts(base)
-    return [(key, {**raw, "facts": facts[key]} if key in facts else raw, is_open) for key, raw, is_open in held]
+
+def long_rows(suite: Suite) -> Rows | None:
+    """The long closings as a set, for the open-work suite; None for any other suite or when the file is absent."""
+    path = paths.PUBLIC_GOLDEN_DIR / f"{LONG_SUITE}.jsonl"
+    if suite.text_field != "hand_off" or not path.is_file():
+        return None
+    cases = load_cases(path, suite.text_field)
+    return Rows(
+        [(case["id"], suite.build_state(case["state"]), case["expected"]) for case in cases], [case["state"] for case in cases]
+    )
+
+
+def long_lines(plan: Plan, suite: Suite, answered: Mapping[str, Any]) -> list[str]:
+    """Each voter that answered, on the long closings: its AUC, and its accuracy at its own cut. Terminal only."""
+    found = long_rows(suite)
+    if found is None or not found:
+        return []
+    expected = [is_open for _id, _state, is_open in found]
+    lines = [f"  long     {len(found)} agent-written closings past the tail, the verdict in each opening (provisional)"]
+    for voter in plan.voters:
+        if voter.name not in answered or voter.open is None:
+            continue
+        try:
+            probabilities = ask(voter, {LONG_SUITE: found})[LONG_SUITE].probabilities
+        except (Unavailable, ValueError):
+            continue
+        cut = voter.threshold if voter.threshold is not None else suite.threshold
+        right = sum((p >= cut) == is_open for p, is_open in zip(probabilities, expected))
+        lines.append(f"           {voter.name}: AUC {auc(probabilities, expected):.3f} · accuracy {right / len(expected):.3f}")
+    return lines
 
 
 def load_sets(
@@ -586,7 +614,6 @@ def load_sets(
         if not held:
             meta = {"skipped": "a retrain in the plan trained on every labelled turn end the served model held out"}
     if held:
-        held = with_facts(base, held)
         sets["heldout"] = Rows(
             [(key, suite.build_state(raw), is_open) for key, raw, is_open in held], [raw for _key, raw, _is_open in held]
         )
@@ -1253,6 +1280,8 @@ def run(
     for line in result_lines(payload):
         print(line)
     for line in verdict_lines(challenger_verdicts(payload, sets, answered, plan)):
+        print(line)
+    for line in long_lines(plan, suite, answered):
         print(line)
     print(f"  results → {target}")
     return 0

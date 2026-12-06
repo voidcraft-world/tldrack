@@ -40,9 +40,11 @@ uv run laya-lab card                        # preview the verifier card; `--publ
                                             # one into docs/ (VERIFIER.md, REPRODUCE.md, MODEL_CARD.md) (card.py)
 ```
 
-Everything laya-lab reads and writes of the operator's is under `<data>/laya/` (`~/.local/share/tldrack/laya`
-unless mapped; the plugin's `laya_bridge/paths.py` owns the order), never in this checkout. What it downloads,
-loads or calls, and under which licence: `NOTICE`.
+Everything laya-lab writes of the operator's is under `<data>/laya/` (`~/.local/share/tldrack/laya` unless mapped;
+the plugin's `laya_bridge/paths.py` owns the order), never in this checkout. Beside that store it READS the machine's
+agent transcripts (`export-open-work`) and the bridge's session ledger, opened read-only for the request and the
+closing of each turn a verdict linked (`open_work_data.ledger_turns`; `TLDRACK_LEDGER_DIR` moves it, as for the
+bridge). What it downloads, loads or calls, and under which licence: `NOTICE`.
 
 ## The open-work review loop (`agent_open_work`)
 
@@ -162,19 +164,20 @@ the base model, and keeps the answer on the verdict (`asked_p`); in `shadow` the
 question, its cut and the modes: owned by `bridge/tldrack/open_work.py` § An answer to read — see the note there.
 
 `intent-bench` scores both voters on two sets: the public suite, and every READ or DONE grade whose prompt the
-store knows. It prints numbers only. On 2026-12-05:
+store knows (the export's, then the session ledger's: `open_work_data.read_sides`, which found the prompt of every
+graded turn, Codex ones included). It prints numbers only. On 2026-12-05:
 
 | set | voter | AUC | at 0.15: missed 📖 | false 📖 |
 |---|---|---|---|---|
 | suite (60) | `?` rule | 0.58 | 18 | 7 |
 | suite (60) | Laya | 0.91 | 1 | 8 |
-| grades (5 READ, 6 DONE) | `?` rule | 0.60 | 4 | 0 |
-| grades (5 READ, 6 DONE) | Laya | 0.90 | 1 | 2 |
+| grades (10 READ, 15 DONE) | `?` rule | 0.65 | 7 | 0 |
+| grades (10 READ, 15 DONE) | Laya | 0.83 | 2 | 6 |
 
-Paired on per-row costs, Laya beats the rule on the suite (p 0.0001) and not yet on the grades (better on 3, worse
-on 2, p 0.22). `live` is earned when it beats the rule on the grades at p < 0.05 and is not worse on the suite
-(`intent.earned`), and lands in the change that records those numbers. 15 more grades have no prompt in the store
-(Codex turns and turns graded from the ledger); reading them from the session ledger is the next step.
+Paired on per-row costs, Laya beats the rule on the suite (p 0.0001) and not on the grades: better on 5, worse on 6,
+p 0.28. Laya finds the answers the rule misses (2 missed against 7) and draws 📖 on 6 DONE turns the rule leaves
+alone. `live` is earned when it beats the rule on the grades at p < 0.05 and is not worse on the suite
+(`intent.earned`), and lands in the change that records those numbers; 4 more graded turns had no typed prompt.
 
 ## The local teacher (`teacher-kappa`)
 
@@ -371,6 +374,46 @@ facts and 68 a request. The texts with facts are 2,854 of 3,609. Of the 116 oper
 none of the 516 training rows is operator-graded, so no training label could depend on them (24 of the 84
 record held-out rows are, 14 with facts).
 `QUESTION_VERSION` stays 2. Re-measure once rows are relabelled with their facts in view.
+
+## Question v5 and v6: the closing's true opening (`question-challenger --version 5`)
+
+Until 2026-12-05 the bridge kept a closing's last 2,000 characters alone, so versions 2 to 4 fit a long closing from
+that tail: past 2,000 characters, the "opening" they read starts mid-message, and a verdict stated in the first line
+(the usual place for one) is gone. The bridge now keeps the message's own opening and length too
+(`transcript.Closing`). Version 5 is v3's layout with the closing fitted from its true opening and its end
+(`open_work.fit_closing`); version 6 is v5 at a 1,024-token window, twice the characters for every part. Each is its
+own version, so a stored `question_version` always says which bytes a state is, and a checkpoint is served a version
+only when its window holds it (`/status.question_versions`).
+
+THE TURN BESIDE ITS CLOSING (`open_work_data.py` owns it). A stored text is a closing's tail, the bytes every key and
+label is made of. What a version reads beside it lives in three files keyed like the texts, each written by
+`export-open-work`: the request, the facts and, for a closing past the tail, its opening and length
+(`data/agent-open-work-closings.jsonl`). A Codex turn has no Claude transcript, and an old turn's may be gone: for
+both, the session ledger holds the turn of every linked verdict, and the lab reads it read-only. `TurnSides.raw` is
+the one builder of a raw turn, and every state the lab builds goes through it: training rows (`training_rows`, at the
+served version), the rebuild a challenger trains on (`question.rebuild`), the bench's and the gate's held-out rows,
+the sweep, scoring, the Claude voter, latency and stability. The served version reads none of what it is handed, so
+none of those moves today.
+
+The rebuild trains at the version's own window (`StateSpec.max_len` into laya's `TrainConfig`), and the gate asks a
+candidate built at another version its own state of every row (`gate.asked_at`), never the served model's bytes.
+
+```bash
+uv run laya-lab export-open-work --limit 0 --root <archive>     # required first: with no opening kept, v5 is v3
+uv run laya-lab question-challenger agent_open_work --version 5 --dry-run   # rows with a request, with a true
+                                                                # opening, and how many overflow 512 tokens
+uv run laya-lab question-challenger agent_open_work --version 6 --dry-run
+uv run laya-lab question-challenger agent_open_work --version 2 # the control
+uv run laya-lab question-challenger agent_open_work --version 5
+uv run laya-lab question-challenger agent_open_work --version 6 --epochs 1   # MPS memory at 1,024 first
+uv run laya-lab bench --labels merged --challenger <v5> --challenger <v6> --challenger <v2>
+```
+
+The rule is v3's, and 6 is served only if it also beats 5 paired. `golden/agent-open-work-long.jsonl` holds 24
+agent-written closings past the tail with the verdict in the opening (the file's header owns why); the bench scores
+every voter on it and prints the line, never into a results file, a verdict or the card, until the operator signs
+batch-3 off. One caveat bounds what v5 can learn: the teacher labelled most rows from the tail alone (its labels are
+keyed by it), so only about one row in six changes, and only operator-graded rows saw the whole message.
 
 ## The panel: many questions, one line (`bench --panel`)
 

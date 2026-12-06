@@ -7,9 +7,10 @@ The question, its cut, its cost rule and the modes: owned by bridge/tldrack/open
 note there. Two sets, two voters.
 - `suite`: lab/golden/agent-turn-intent.jsonl, invented prompts. The wording was chosen on it, so it flatters Laya.
 - `grades`: every turn the operator graded READ (an answer to read) or DONE on LAYA REVIEW (`review_data.grade_of`)
-  whose prompt the store knows: the export's requests (`open_work_data.read_requests`), found by the turn's own key or
-  its judged state's. A turn nobody typed a prompt for asks nothing whatever its grade, and a turn whose prompt the
-  store never heard is unknown: both are counted, neither is scored.
+  whose prompt the store knows (`open_work_data.read_sides`: the export's requests, then the session ledger's, which
+  holds Codex turns and turns whose transcript is gone), found by the turn's own key or its judged state's. A turn
+  nobody typed a prompt for asks nothing whatever its grade, and a turn whose prompt the store never heard is unknown:
+  both are counted, neither is scored.
 - voters: `rule` (`open_work.asks_question`, p 1 or 0) and `laya` (`INTENT_QUESTION` on `INTENT_MODEL`).
 
 Per set: AUC, then at `ASKED_AT` accuracy, missed and false 📖; the cut the cost rule picks over `SWEEP`; and McNemar on
@@ -45,11 +46,13 @@ def graded_requests(base: Path) -> tuple[list[str], list[bool], dict[str, int]]:
     """`(prompts, expected, counts)`: each READ (True) or DONE (False) grade's prompt, and how many grades had none
     (`untyped`) or one the store never heard (`unknown`). Refuses an unreadable operator log (`operator_fold`)."""
     fold = source.operator_fold(base)
-    requests = source.read_requests(base)
+    sides = source.read_sides(base)
+    found = review_data.texts(base, source.SURFACE)
     by_judged: dict[str, str | None] = {}
-    for key, text in review_data.texts(base, source.SURFACE).items():
-        if key in requests:  # the ledger keeps a long turn as its judged state: that key finds its prompt too
-            by_judged.setdefault(source.judged_key(text), requests[key])
+    for key, text in found.items():
+        known, request = sides.request(key, text)
+        if known:  # the rack grades a turn by the state it judged: that key finds the export's prompt too
+            by_judged.setdefault(source.judged_key(text), request)
     prompts: list[str] = []
     expected: list[bool] = []
     counts = {"read": 0, "done": 0, "untyped": 0, "unknown": 0}
@@ -57,10 +60,12 @@ def graded_requests(base: Path) -> tuple[list[str], list[bool], dict[str, int]]:
         grade = review_data.grade_of(label)
         if grade not in (READ, DONE):
             continue
-        if key not in requests and key not in by_judged:
+        known, request = sides.request(key, found[key]) if key in found else (key in sides.requests, sides.requests.get(key))
+        if not known and key in by_judged:
+            known, request = True, by_judged[key]
+        if not known:
             counts["unknown"] += 1
             continue
-        request = requests[key] if key in requests else by_judged[key]
         if request is None:
             counts["untyped"] += 1
             continue

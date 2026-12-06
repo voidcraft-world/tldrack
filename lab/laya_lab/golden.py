@@ -36,14 +36,14 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
 from laya_lab import infer
 from laya_lab.data import atomic_write_text, jsonl_line, open_private
 from laya_lab.infer import laya_version  # noqa: F401  (re-exported: heldout and gate read it from here)
 from laya_lab.metrics import SWEEP, at_cut, brier, ece, fmt_num, fmt_report_kappa, reliability, trust_at_cut
-from laya_lab.open_work_data import operator_fold
+from laya_lab.open_work_data import operator_fold, raw_state, read_sides
 from laya_lab.registry import (
     available_checkpoints,
     fine_tune_name,
@@ -97,10 +97,8 @@ SUITES: dict[str, Suite] = {
         false_warning_cost=open_work.FALSE_WARNING_COST,
         done_threshold=open_work.DONE_AT,
         false_done_cost=open_work.FALSE_DONE_COST,
-        build_state=lambda raw: open_work.decide_state(raw["hand_off"], raw.get("request"), facts=raw.get("facts")),
-        build_state_at=lambda raw, version: open_work.decide_state(
-            raw["hand_off"], raw.get("request"), facts=raw.get("facts"), version=version
-        ),
+        build_state=lambda raw: raw_state(raw),
+        build_state_at=lambda raw, version: raw_state(raw, version),
     ),
     # The prompt that opened a turn: does it ask for an answer to read (open_work.py § An answer to read)? Scored on
     # the base model; a missed answer costs more than a false one (`FALSE_ASKED_COST`), and it has one cut.
@@ -118,8 +116,19 @@ SUITES: dict[str, Suite] = {
     ),
 }
 
+
 #: The suites over a turn's CLOSING: the ones a fine-tune trains for and a sweep, gate or promotion reads. Every
 #: other suite (the intent question's) is scored by `golden` alone.
+def stored_states(base: Path, suite: Suite, keyed: Iterable[tuple[str | None, str]]) -> list[Any]:
+    """Each stored `(key, text)` as the suite's state: a turn suite's from everything the store knows of the turn
+    (`open_work_data.TurnSides.raw`), so a served version that reads the request is asked it; any other suite's from
+    its text field alone."""
+    if suite.text_field != "hand_off":
+        return [suite.build_state({suite.text_field: text}) for _key, text in keyed]
+    sides = read_sides(base)
+    return [suite.build_state(sides.raw(key, text)) for key, text in keyed]
+
+
 TURN_SUITES: tuple[str, ...] = tuple(name for name, suite in SUITES.items() if suite.text_field == "hand_off")
 
 

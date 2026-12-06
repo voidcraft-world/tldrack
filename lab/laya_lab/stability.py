@@ -40,7 +40,7 @@ from typing import Any
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import golden, infer, shadow
 from laya_lab.data import write_jsonl
-from laya_lab.golden import SUITES, Suite
+from laya_lab.golden import SUITES, Suite, stored_states
 from laya_lab.metrics import fmt_num
 from laya_lab.registry import registry_versions
 from laya_bridge import agreement, files, lab_files, paths, review_data, review_log, rows
@@ -92,7 +92,8 @@ def taken_keys(base: Path, suite: Suite) -> frozenset[str]:
     _labels_code, sonnet = review_data.sonnet_labels(base, spec)
     taken = set(fold.labels) | set(sonnet) | set(review_data.golden_keys(base, suite.name))
     texts = review_data.texts(base, suite.surface)
-    taken |= {rows.state_key(suite.build_state({spec.text_field: texts[key]})) for key in taken & texts.keys()}
+    known = sorted(taken & texts.keys())
+    taken |= {rows.state_key(state) for state in stored_states(base, suite, [(key, texts[key]) for key in known])}
     public, _pc, private, _vc = review_data.golden_suites(base, suite.name)
     taken |= {rows.state_key(suite.build_state(case["state"])) for case in (*public, *private)}
     return frozenset(taken | rows.trained_keys(base, suite.fine_tune)[0])
