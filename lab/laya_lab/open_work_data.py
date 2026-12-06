@@ -478,7 +478,7 @@ def transcript_entries(path: Path) -> list[dict]:
 def heard_keys(text: str) -> tuple[str, ...]:
     """The keys a closing is known by in the store: its own (the export's) and its fitted state's (the ledger keeps a
     long hand-off as the state Laya judged: `judged_key`)."""
-    return tuple(dict.fromkeys((text_key(text), text_key(open_work.fit_hand_off(text)))))
+    return tuple(dict.fromkeys((text_key(text), judged_key(text))))
 
 
 def export(

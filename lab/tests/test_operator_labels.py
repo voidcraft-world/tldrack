@@ -14,6 +14,7 @@ from laya_bridge.ledger import Ledger
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import clean_request
 from tldrack import open_work
+from tldrack.transcript import CLOSING_TEXT_MAX_CHARS
 
 from conftest import SUITE, SURFACE, FakeRouter, in_half, synthetic
 
@@ -173,16 +174,17 @@ def test_the_trainers_door_holds_back_a_reserve_row_a_stale_dataset_still_carrie
 
 def long_hand_off(prefix, full_half=None, fitted_half=None):
     """`(full, fitted)`: a synthetic hand-off past Laya's window and the state the rack judges for it, with each
-    key drawn into the half asked (None: either)."""
-    i = 0
-    while True:
-        full = f"{prefix} {i}: " + "the migration is half applied and the backfill has not started. " * 40
+    key drawn into the half asked (None: either). The hand-off fits the tail a closing keeps
+    (`transcript.CLOSING_TEXT_MAX_CHARS`), the longest text an export holds, so both of its ends vary with `i`."""
+    for i in range(1_000):
+        full = f"{prefix} {i}: " + "the migration is half applied and the backfill has not started. " * 25
+        assert len(full) <= CLOSING_TEXT_MAX_CHARS
         fitted = open_work.decide_state(full)
         assert fitted != full and open_work.decide_state(fitted) == fitted
         drawn = (label_budget.drawn(text_key(full)), label_budget.drawn(text_key(fitted)))
         if all(want in (None, got) for want, got in zip((full_half, fitted_half), drawn)):
             return full, fitted
-        i += 1
+    raise AssertionError(f"no hand-off draws {full_half}/{fitted_half}: the fitted state no longer varies with i")
 
 
 def built_rows(lab):
