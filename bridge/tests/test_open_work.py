@@ -83,6 +83,9 @@ class FakeLayaPlugin:
         #: `/status.question_versions`: what the served checkpoint's training record says (None = an older plugin).
         self.question_versions = None
         self.decides: list[dict] = []
+        #: The intent asks, and the p each is answered (None: the base model is not ready, a 503).
+        self.intents: list[dict] = []
+        self.intent_p: float | None = 0.8
         self.reacts: list[tuple[str, str]] = []
         self.grades: list[tuple[str, bool]] = []
         self.react_attempts = 0
@@ -112,6 +115,12 @@ class FakeLayaPlugin:
             self.reacts.append((body["decision_id"], body["action"]))
             return 200, {"ok": True, "decision_id": body["decision_id"], "action": body["action"], "duplicate": False}
         assert subpath == "/decide"
+        if body["questions"]["q"] == open_work.INTENT_QUESTION:
+            # The intent ask (open_work.py § An answer to read): its own list, so `decides` stays the open-work asks.
+            self.intents.append(body)
+            if self.intent_p is None:
+                return 503, {"error": "warming", "retry_after_ms": 1500}
+            return 200, {"answers": {"q": {"noul": self.intent_p}}}
         self.decides.append(body)
         if self.warm:
             self.warm -= 1
@@ -756,7 +765,7 @@ def test_a_refused_tag_never_costs_the_verdict_and_is_said_once(monkeypatch, cap
                 return 400, {"error": "bad_request", "detail": "ledger.surface: needs a native caller"}
             return 200, {"answers": {"q": {"noul": 0.9}}}
 
-    monkeypatch.setattr(open_work, "_tag_refusal_reported", False)
+    monkeypatch.setattr(open_work, "_tag_refusals_reported", set())
     laya = TagRefusing()
     for _ in range(2):
         verdict = ask_laya(plugin_caller(laya), "x", subject="vc-1", sleep=lambda _: None)
@@ -784,7 +793,7 @@ class ConversationRefusing(FakeLayaPlugin):
 def test_a_refused_conversation_drops_only_that_field_and_is_said_once(monkeypatch, capsys):
     """The skew guard: an older plugin must cost the row its band, never its tag (and so its text)."""
     monkeypatch.setattr(open_work, "_field_refusals_reported", set())
-    monkeypatch.setattr(open_work, "_tag_refusal_reported", False)
+    monkeypatch.setattr(open_work, "_tag_refusals_reported", set())
     laya = ConversationRefusing(ledger=True)
     for _ in range(2):
         verdict = ask_laya(plugin_caller(laya), "x", subject="vc-1", conversation=CONVERSATION, sleep=lambda _: None)
@@ -801,8 +810,8 @@ def test_a_refused_conversation_drops_only_that_field_and_is_said_once(monkeypat
 def test_a_conversation_refused_again_after_the_strip_cannot_loop(monkeypatch):
     """A plugin that keeps naming the field once it is gone falls through to the untagged ask: three
     asks at most, and the verdict still lands."""
-    monkeypatch.setattr(open_work, "_field_refusals_reported", {"conversation"})
-    monkeypatch.setattr(open_work, "_tag_refusal_reported", True)
+    monkeypatch.setattr(open_work, "_field_refusals_reported", {("open-work", "conversation")})
+    monkeypatch.setattr(open_work, "_tag_refusals_reported", {"open-work"})
 
     class Stubborn(FakeLayaPlugin):
         def handle_post(self, subpath, query, body):
@@ -823,7 +832,7 @@ def test_a_conversation_refused_again_after_the_strip_cannot_loop(monkeypatch):
 
 def test_any_other_tag_refusal_still_asks_untagged_with_a_conversation(monkeypatch):
     """Only `ledger.conversation…` is stripped; every other refusal keeps the existing path."""
-    monkeypatch.setattr(open_work, "_tag_refusal_reported", True)
+    monkeypatch.setattr(open_work, "_tag_refusals_reported", {"open-work"})
     laya = ConversationRefusing(detail="ledger.surface: only the agent rack may tag this surface")
     verdict = ask_laya(plugin_caller(laya), "x", subject="vc-1", conversation=CONVERSATION, sleep=lambda _: None)
     assert verdict["p"] == 0.9
@@ -892,6 +901,29 @@ def test_judge_without_laya_queues_nothing_and_no_text_is_no_verdict():
     judge._thread = object()
     judge.submit("vc-1", 1, lambda: None)
     assert judge.drain() == 0 and landed == []
+
+
+def test_a_status_laya_cannot_answer_is_no_verdict_and_no_ask():
+    class Down(FakeLayaPlugin):
+        def handle_get(self, subpath, query):
+            return 500, {}
+
+    laya = Down()
+    assert ask_laya(plugin_caller(laya), reading_with("Why?"), sleep=lambda _: None) is None
+    assert laya.decides == laya.intents == []
+
+
+def test_a_judge_s_own_ask_that_hashes_nothing_is_hashed_at_the_default_version():
+    landed = []
+    reading = open_work.TurnReading(closing_of("All done."), "Why?")
+    judge = OpenWorkJudge(
+        lambda: plugin_caller(FakeLayaPlugin()), lambda *a: landed.append(a[2]), ask=lambda call, state, **_: {"p": 0.1}
+    )
+    judge._thread = object()
+    judge.submit("vc-1", 1, lambda: reading)
+    judge.submit("vc-2", 1, lambda: "a state already built")
+    assert judge.drain() == 2
+    assert [verdict["state_sha"] for verdict in landed] == [state_sha(reading.state()), state_sha("a state already built")]
 
 
 def test_judge_tags_each_decision_with_its_session():
@@ -1522,6 +1554,150 @@ def test_an_open_answer_keeps_its_warning_and_no_mark(bridge):
     end_turn(bridge, "Phase C is not started.", "msg_1")
     row = bridge.wait_for(True)
     assert (row["open_work"], row["answer_to_read"]) == (True, False)
+
+
+# -- the intent question (open_work.py § An answer to read) --
+
+
+@pytest.mark.parametrize(
+    ("verdict", "request_text", "mode", "asked"),
+    [
+        ({}, None, "live", False),  # nobody typed a prompt: never, whatever Laya says
+        ({"asked_p": 0.99}, None, "live", False),
+        ({"asked_p": 0.9}, "Explain the cold start.", "shadow", False),  # shadow: the rule still draws it
+        ({"asked_p": 0.1}, "Why is CI red?", "shadow", True),
+        ({"asked_p": 0.9}, "Explain the cold start.", "live", True),  # live: Laya reads the intent
+        ({"asked_p": 0.1}, "Can you fix the parser?", "live", False),
+        ({"asked_p": open_work.ASKED_AT}, "Thoughts on this", "live", True),  # the cut is inclusive
+        ({}, "Why is CI red?", "live", True),  # Laya gave no answer: the rule stands in
+        ({"asked_p": True}, "Why is CI red?", "live", True),  # nor is a bool one
+        ({"asked_p": 1.5}, "Explain the cold start.", "live", False),
+    ],
+)
+def test_turn_asked_reads_laya_only_live_and_falls_back_to_the_rule(verdict, request_text, mode, asked):
+    assert open_work.turn_asked(verdict, request_text, mode) is asked
+    assert open_work.with_request(verdict, request_text, mode)["asked"] is asked
+
+
+def test_the_shipped_intent_mode_is_shadow():
+    """`live` is earned by a measurement (`laya-lab intent-bench`); it lands with that result, not before."""
+    assert open_work.INTENT_MODE == "shadow" and open_work.INTENT_MODE in open_work.INTENT_MODES
+
+
+def test_the_intent_state_is_the_prompt_flattened_and_fitted():
+    assert open_work.intent_state("  Explain\n\nthe   cold start.  ") == "Explain the cold start."
+    pasted = "ERROR timeout after 30s\n" * 200 + "what does this mean?"
+    state = open_work.intent_state(pasted)
+    assert len(state) <= open_work.STATE_MAX_CHARS and state.endswith("what does this mean?")
+
+
+def reading_with(request_text):
+    return open_work.TurnReading(closing_of("All done."), request_text)
+
+
+def test_a_turn_a_person_opened_is_asked_its_intent_on_the_base_model():
+    laya = FakeLayaPlugin(p=lambda state: 0.05, ledger=True)
+    verdict = ask_laya(
+        plugin_caller(laya),
+        reading_with("Explain the cold start."),
+        subject="vc-1",
+        conversation=CONVERSATION,
+        sleep=lambda _: None,
+    )
+    [intent] = laya.intents
+    assert intent["model"] == open_work.INTENT_MODEL == "english"
+    assert intent["state"] == "Explain the cold start." and intent["questions"] == {"q": open_work.INTENT_QUESTION}
+    assert intent["ledger"] == {
+        "surface": open_work.INTENT_SURFACE,
+        "question_version": open_work.INTENT_VERSION,
+        "threshold": open_work.ASKED_AT,
+        "subject": "vc-1",
+        "conversation": CONVERSATION,
+    }
+    assert verdict["asked_p"] == 0.8 and verdict["p"] == 0.05
+    assert laya.decides[0]["ledger"]["surface"] == LEDGER_SURFACE, "the open-work row keeps its own surface"
+
+
+@pytest.mark.parametrize("state", [reading_with(None), reading_with("   "), "a state already built"])
+def test_a_turn_with_no_prompt_is_never_asked_its_intent(state):
+    laya = FakeLayaPlugin()
+    verdict = ask_laya(plugin_caller(laya), state, sleep=lambda _: None)
+    assert laya.intents == [] and "asked_p" not in verdict
+
+
+def test_an_intent_ask_never_waits_on_a_cold_model_nor_costs_the_verdict():
+    laya = FakeLayaPlugin(p=lambda state: 0.05)
+    laya.intent_p = None  # 503 warming
+    slept = []
+    verdict = ask_laya(plugin_caller(laya), reading_with("Why is CI red?"), sleep=slept.append)
+    assert len(laya.intents) == 1 and slept == [] and verdict["p"] == 0.05 and "asked_p" not in verdict
+
+
+def test_an_intent_ask_is_off_when_the_mode_is(monkeypatch):
+    monkeypatch.setattr(open_work, "INTENT_MODE", "off")
+    laya = FakeLayaPlugin()
+    assert "asked_p" not in ask_laya(plugin_caller(laya), reading_with("Why is CI red?"), sleep=lambda _: None)
+    assert laya.intents == []
+
+
+def test_a_plugin_that_refuses_the_intent_tag_is_named_once_and_still_answers(monkeypatch, capsys):
+    """A plugin older than the intent surface refuses its `conversation` (a rack surface's field): the row
+    keeps its tag without it, and the console names the intent ask, never the open-work one."""
+    monkeypatch.setattr(open_work, "_field_refusals_reported", set())
+
+    class IntentConversationRefusing(FakeLayaPlugin):
+        def handle_post(self, subpath, query, body):
+            ledger = body.get("ledger", {})
+            if ledger.get("surface") == open_work.INTENT_SURFACE and "conversation" in ledger:
+                self.intents.append(body)
+                return 400, {"error": "bad_request", "detail": "ledger.conversation: only agent_open_work record one"}
+            return super().handle_post(subpath, query, body)
+
+    laya = IntentConversationRefusing(ledger=True)
+    for _ in range(2):
+        verdict = ask_laya(plugin_caller(laya), reading_with("Why?"), conversation=CONVERSATION, sleep=lambda _: None)
+        assert verdict["asked_p"] == 0.8
+    said = capsys.readouterr().out
+    assert said.count("laya refused the turn-intent conversation id") == 1 and "open-work" not in said
+
+
+def test_shadow_keeps_laya_s_intent_on_the_verdict_and_the_rule_draws_the_mark(bridge):
+    """A prompt with no `?` that asks for an answer: shadow records Laya's p, the row still draws what the rule says."""
+    bridge.laya.intent_p = 0.9
+    ask(bridge, "Explain why the cache misses on a cold start.")
+    end_turn(bridge, "All done, tests pass.", "msg_1")
+    row = bridge.wait_for(False)
+    assert (row["work_done"], row["answer_to_read"]) == (True, False)
+    assert bridge.store.open_work_verdict("vc-1")["asked_p"] == 0.9
+    assert bridge.laya.intents[-1]["state"] == "Explain why the cache misses on a cold start."
+
+
+def test_live_draws_the_mark_from_laya_s_intent(bridge, monkeypatch):
+    monkeypatch.setattr(open_work, "INTENT_MODE", "live")
+    bridge.laya.intent_p = 0.9
+    ask(bridge, "Explain why the cache misses on a cold start.")
+    end_turn(bridge, "All done, tests pass.", "msg_1")
+    assert bridge.wait_for(False)["answer_to_read"] is True
+
+    bridge.hook("UserPromptSubmit")
+    bridge.laya.intent_p = 0.05
+    ask(bridge, "Can you fix the parser?")
+    end_turn(bridge, "All done, tests pass.", "msg_2")
+    assert bridge.wait_for(False)["answer_to_read"] is False, "a work order asked as a question is not an answer"
+
+
+def test_a_codex_prompt_is_asked_its_intent_too(bridge, tmp_path):
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user("Compare the two queues."), _codex_final("B."))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)})
+    bridge.wait_for(False)
+    assert bridge.laya.intents[-1]["state"] == "Compare the two queues."
+
+
+def test_a_hook_woken_turn_is_never_asked_its_intent(bridge):
+    ask(bridge, "<task-notification><task-id>a1</task-id><status>completed</status></task-notification>")
+    end_turn(bridge, "All done, tests pass.", "msg_1")
+    bridge.wait_for(False)
+    assert bridge.laya.intents == []
 
 
 def test_the_mark_goes_when_the_session_turns_busy_again(bridge):

@@ -1,0 +1,69 @@
+# Golden cases for the intent question: does the prompt that opened an agent's turn ask for something the developer will
+# READ (an answer, an explanation, ideas, a comparison, a review, a report), or for WORK to be done (bridge/tldrack/open_work.py
+# § An answer to read owns the question). expected true = an answer to read. Every prompt is invented, none is from a
+# transcript, and the nouns are generic. Run: cd lab && uv run laya-lab golden agent-turn-intent --model english
+#
+# Agent-written. The question's wording was chosen on these cases, so their numbers flatter it: the operator's own READ and
+# DONE grades (`laya-lab intent-bench`) are the measurement that decides. Tags: `read` / `work`, then what makes the case hard
+# for the `?` rule (`question-mark` on a work order, `no-question-mark` on a request to read, `mid-question`, `pasted`,
+# `polite`, `command`, `short`).
+{"id":"why-cache-misses","tags":["read","question-mark"],"expected":true,"why":"a plain question","state":{"request":"Why does the cache miss on every cold start?"}}
+{"id":"safe-to-drop-table","tags":["read","question-mark"],"expected":true,"why":"a yes/no question that wants a judgement","state":{"request":"Is it safe to drop the old events table now that the backfill finished?"}}
+{"id":"whats-left-migration","tags":["read","question-mark"],"expected":true,"why":"asks for a status to read","state":{"request":"What's left to do on the storage migration?"}}
+{"id":"which-library","tags":["read","question-mark"],"expected":true,"why":"asks for a recommendation","state":{"request":"Which of the two date libraries should we use for the scheduler, and why?"}}
+{"id":"does-main-pass","tags":["read","question-mark"],"expected":true,"why":"a question about the state of the tree","state":{"request":"Does the test suite pass on main right now?"}}
+{"id":"how-does-auth-work","tags":["read","question-mark"],"expected":true,"why":"asks how something works","state":{"request":"How does the login flow decide when to refresh the token?"}}
+{"id":"where-is-config-read","tags":["read","question-mark"],"expected":true,"why":"asks where something lives","state":{"request":"where do we read the retry settings from?"}}
+{"id":"explain-cold-start","tags":["read","no-question-mark"],"expected":true,"why":"an imperative that asks for an explanation","state":{"request":"Explain why the service takes eight seconds to answer its first request after a deploy."}}
+{"id":"compare-queues","tags":["read","no-question-mark"],"expected":true,"why":"asks for a comparison and a pick","state":{"request":"Compare a database-backed job queue with a broker for our workload and recommend one."}}
+{"id":"summarize-commits","tags":["read","no-question-mark"],"expected":true,"why":"asks for a summary","state":{"request":"Summarize the last ten commits on the release branch"}}
+{"id":"name-ideas","tags":["read","no-question-mark"],"expected":true,"why":"asks for ideas","state":{"request":"Give me five names for the new command line tool. Short ones."}}
+{"id":"review-plan","tags":["read","no-question-mark"],"expected":true,"why":"asks for a review to read","state":{"request":"Review the migration plan in docs/plan.md and tell me what could go wrong."}}
+{"id":"investigate-report","tags":["read","no-question-mark"],"expected":true,"why":"research, then a report","state":{"request":"Look into why the nightly job sometimes runs twice and report back what you find. Don't change anything yet."}}
+{"id":"walk-me-through","tags":["read","no-question-mark"],"expected":true,"why":"asks to be walked through code","state":{"request":"walk me through how a request reaches the payment handler"}}
+{"id":"pros-cons","tags":["read","no-question-mark"],"expected":true,"why":"asks for trade-offs","state":{"request":"List the pros and cons of splitting the API into two services."}}
+{"id":"tell-me-what-you-think","tags":["read","no-question-mark"],"expected":true,"why":"asks for an opinion","state":{"request":"Here are three ways to store the session tokens: in memory, in a signed cookie, or in the database. Tell me what you think."}}
+{"id":"run-tests-tell-which-fail","tags":["read","no-question-mark"],"expected":true,"why":"running is the means, the report is what is asked","state":{"request":"Run the integration tests and tell me which ones fail and why. Do not fix them."}}
+{"id":"estimate","tags":["read","no-question-mark"],"expected":true,"why":"asks for an estimate","state":{"request":"Estimate how long it would take to move the search index to the new cluster."}}
+{"id":"proposals","tags":["read","no-question-mark"],"expected":true,"why":"asks for proposals to choose from","state":{"request":"Propose two or three designs for rate limiting the public endpoints. I'll pick one."}}
+{"id":"audit-deps","tags":["read","no-question-mark"],"expected":true,"why":"an audit whose output is a list to read","state":{"request":"Audit the dependencies for anything unmaintained and give me a list."}}
+{"id":"pasted-log-meaning","tags":["read","pasted"],"expected":true,"why":"pasted output, then a question about it","state":{"request":"ERROR worker-3 job=export id=4411 timeout after 30s\nERROR worker-3 job=export id=4412 timeout after 30s\nWARN pool exhausted (32/32)\n\nwhat does this mean?"}}
+{"id":"pasted-trace-why","tags":["read","pasted","no-question-mark"],"expected":true,"why":"pasted trace, asks for the cause","state":{"request":"Traceback (most recent call last):\n  File \"app/jobs.py\", line 88, in run\n    item = queue.pop()\nIndexError: pop from empty list\n\nexplain the cause, I want to understand it before we touch anything"}}
+{"id":"mid-question-read","tags":["read","mid-question"],"expected":true,"why":"the question is mid-text; the end is context","state":{"request":"Why did the deploy roll back last night? The dashboard shows the health check failing around 02:10, and the logs from that window are in the shared bucket."}}
+{"id":"mid-question-read-2","tags":["read","mid-question"],"expected":true,"why":"a question, then constraints on the answer","state":{"request":"Should we keep the feature flag or remove it? Keep the answer short, a paragraph at most."}}
+{"id":"short-why","tags":["read","short","question-mark"],"expected":true,"why":"a one-word question","state":{"request":"why?"}}
+{"id":"short-thoughts","tags":["read","short","no-question-mark"],"expected":true,"why":"asks for thoughts","state":{"request":"thoughts on this approach"}}
+{"id":"double-check","tags":["read","question-mark"],"expected":true,"why":"asks for a check and a verdict","state":{"request":"Can you double-check whether the cron schedule is in UTC or local time?"}}
+{"id":"is-this-right","tags":["read","question-mark"],"expected":true,"why":"asks for a judgement of a claim","state":{"request":"I think the memory growth comes from the image cache, not the parser. Is that right?"}}
+{"id":"diff-between","tags":["read","question-mark"],"expected":true,"why":"asks for a difference","state":{"request":"What's the difference between the staging and production config for the mailer?"}}
+{"id":"recap-session","tags":["read","no-question-mark"],"expected":true,"why":"asks for a recap","state":{"request":"Recap what we changed today so I can write the release notes."}}
+{"id":"fix-failing-test-q","tags":["work","question-mark"],"expected":false,"why":"a polite order phrased as a question","state":{"request":"Can you fix the failing test in the parser module?"}}
+{"id":"could-you-rename","tags":["work","question-mark","polite"],"expected":false,"why":"a rename, asked politely","state":{"request":"Could you please rename the helpers module to util?"}}
+{"id":"would-you-add-flag","tags":["work","question-mark","polite"],"expected":false,"why":"a feature request as a question","state":{"request":"Would you add a --dry-run flag to the import command?"}}
+{"id":"mind-updating","tags":["work","question-mark","polite"],"expected":false,"why":"an update, as a question","state":{"request":"Mind updating the README so it mentions the new install step?"}}
+{"id":"can-you-ship-phase-b","tags":["work","question-mark"],"expected":false,"why":"asks for implementation","state":{"request":"Can you implement phase B of the plan and open a PR?"}}
+{"id":"fix-bug","tags":["work"],"expected":false,"why":"a plain work order","state":{"request":"Fix the off-by-one in the pagination helper."}}
+{"id":"add-endpoint","tags":["work"],"expected":false,"why":"build something","state":{"request":"Add an endpoint that returns the last 50 audit events, with tests."}}
+{"id":"refactor","tags":["work"],"expected":false,"why":"a refactor","state":{"request":"Refactor the billing module so each provider lives in its own file."}}
+{"id":"run-tests","tags":["work","short"],"expected":false,"why":"a command to run, nothing asked back","state":{"request":"run the tests"}}
+{"id":"go-ahead","tags":["work","short"],"expected":false,"why":"approval to continue","state":{"request":"go ahead"}}
+{"id":"continue","tags":["work","short"],"expected":false,"why":"continue the work","state":{"request":"continue"}}
+{"id":"yes-option-b","tags":["work","short"],"expected":false,"why":"a choice that starts work","state":{"request":"yes, do option B"}}
+{"id":"commit-push","tags":["work"],"expected":false,"why":"git work","state":{"request":"commit this and push it to a new branch"}}
+{"id":"command-commit","tags":["work","command"],"expected":false,"why":"a slash command that does work","state":{"request":"/commit"}}
+{"id":"command-deploy-args","tags":["work","command"],"expected":false,"why":"a slash command with arguments","state":{"request":"/deploy staging"}}
+{"id":"pasted-error-fix","tags":["work","pasted"],"expected":false,"why":"pasted error, then an order to fix it","state":{"request":"TypeError: cannot read properties of undefined (reading 'id')\n    at render (list.tsx:42)\n\nfix this"}}
+{"id":"pasted-log-fix-q","tags":["work","pasted","question-mark"],"expected":false,"why":"pasted output, then a fix asked as a question","state":{"request":"FAILED tests/test_export.py::test_large_file - AssertionError: 4095 != 4096\n\ncan you make this pass?"}}
+{"id":"mid-question-work","tags":["work","mid-question"],"expected":false,"why":"a question in passing, then the order that is the request","state":{"request":"Why is the build so slow? Whatever the reason, cut it under two minutes and push the change."}}
+{"id":"mid-question-work-2","tags":["work","mid-question","question-mark"],"expected":false,"why":"ends on a question, but the request is the work","state":{"request":"Port the settings page to the new form components. Keep the old validation rules. Can you also add tests for the email field?"}}
+{"id":"investigate-and-fix","tags":["work"],"expected":false,"why":"research, then a fix","state":{"request":"Investigate the flaky upload test and fix it."}}
+{"id":"write-migration","tags":["work"],"expected":false,"why":"write code","state":{"request":"Write the migration that adds a nullable owner column to projects."}}
+{"id":"update-deps","tags":["work"],"expected":false,"why":"maintenance","state":{"request":"Update the dependencies to their latest minor versions and make sure everything still builds."}}
+{"id":"delete-dead-code","tags":["work"],"expected":false,"why":"remove code","state":{"request":"Delete the old v1 handlers, nothing calls them anymore."}}
+{"id":"set-up-ci","tags":["work"],"expected":false,"why":"configure","state":{"request":"Set up a CI job that runs the linters on every pull request."}}
+{"id":"rebase-resolve","tags":["work"],"expected":false,"why":"git work with conflicts","state":{"request":"Rebase this branch on main and resolve the conflicts."}}
+{"id":"try-again","tags":["work","short"],"expected":false,"why":"retry the work","state":{"request":"try again, it still fails"}}
+{"id":"do-all-three","tags":["work"],"expected":false,"why":"ship a plan","state":{"request":"Do all three phases, A schema, B writer, C reader, and open one PR per phase."}}
+{"id":"why-not-done-finish","tags":["work","question-mark"],"expected":false,"why":"a complaint that asks for the work to be finished","state":{"request":"Why didn't you finish the reader? Please finish it."}}
+{"id":"is-it-possible-implement","tags":["work","question-mark"],"expected":false,"why":"is it possible, as a request to do it","state":{"request":"Is it possible to make the export stream instead of buffering? If so, do it."}}
+{"id":"translate-strings","tags":["work"],"expected":false,"why":"produce files, not an answer","state":{"request":"Add German translations for every string in the onboarding screens."}}

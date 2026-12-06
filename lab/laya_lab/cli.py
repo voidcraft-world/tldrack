@@ -6,6 +6,8 @@
     laya-lab models                    # what is registered, and how it scored
     laya-lab golden agent-open-work    # score the served model on its golden cases
     laya-lab settle agent-open-work --apply   # signed-off agent-written cases lose `provisional` (golden.py settle)
+    laya-lab golden agent-turn-intent  # the intent question (📖) on its public suite, base model
+    laya-lab intent-bench              # the intent question against the `?` rule; whether 📖 may go live (intent.py)
     laya-lab export-open-work          # turn ends from this machine's agent transcripts, and their requests (open_work_data.py)
     laya-lab question-challenger agent_open_work --version 3   # the served rows refitted at another question version (question.py)
     laya-lab label-open-work           # Claude labels them on the subscription, then builds the rows
@@ -46,6 +48,7 @@ from typing import Any
 
 from laya_lab.data import DEFAULT_EPOCHS, SURFACES, export_coordinator, tighten
 from laya_lab.golden import SUITES as GOLDEN_SUITES
+from laya_lab.golden import TURN_SUITES
 from laya_lab.heldout import LABEL_SOURCES
 from laya_lab.latency import DEFAULT_DAYS as DEFAULT_LATENCY_DAYS
 from laya_lab import metrics
@@ -110,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     vote = commands.add_parser(
         "claude-vote", help="ask a Claude model p(open) of every state the bench scores (subscription only); bench reads the file"
     )
-    vote.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(GOLDEN_SUITES))
+    vote.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(TURN_SUITES))
     vote.add_argument("--model", default="claude-opus-5-5")
     vote.add_argument("--arm", action="append", default=[], choices=("rubric", "question"), help="repeatable (default: both)")
     vote.add_argument("--batch", type=int, default=25)
@@ -146,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="every available voter on the public golden set and the private held-out "
         "split; aggregates only, into bench/results/<date>.json",
     )
-    bench.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(GOLDEN_SUITES))
+    bench.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(TURN_SUITES))
     bench.add_argument(
         "--voter",
         action="append",
@@ -184,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="the rack's live use (verdicts, ⚠️ raised, live latency, next-step taken) "
         "as counts; --write folds them into today's bench results file",
     )
-    rack.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(GOLDEN_SUITES))
+    rack.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(TURN_SUITES))
     rack.add_argument("--days", type=int, default=7, help="the window, ending now (default 7)")
     rack.add_argument("--write", action="store_true", help="fold into bench/results/<today>.json, which a bench run wrote")
     challenger = commands.add_parser("challenger", help="armed challenger decision; requires current evidence token")
@@ -192,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     challenger.add_argument("--surface", choices=("agent_open_work",), required=True)
     challenger.add_argument("--token", required=True)
     sweep = commands.add_parser("sweep", help="sweep the cut on held-out labelled texts; --apply moves it")
-    sweep.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    sweep.add_argument("suite", choices=sorted(TURN_SUITES))
     sweep.add_argument(
         "--labels",
         choices=LABEL_SOURCES,
@@ -219,12 +222,12 @@ def build_parser() -> argparse.ArgumentParser:
     settle.add_argument("suite", choices=sorted(GOLDEN_SUITES))
     settle.add_argument("--apply", action="store_true", help="rewrite the public suite's changed lines")
     promote = commands.add_parser("promote", help="operator-labelled texts → the PRIVATE golden suite (dry run without --apply)")
-    promote.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    promote.add_argument("suite", choices=sorted(TURN_SUITES))
     promote.add_argument("--flips", action="store_true", help="every operator flip waiting (what the rack counts)")
     promote.add_argument("--key", action="append", default=[], help="one operator-labelled text key; repeatable")
     promote.add_argument("--apply", action="store_true", help="write them, then rebuild the training set")
     compare = commands.add_parser("compare", help="score several voters side by side: Laya in process, any /v1/systemone server")
-    compare.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    compare.add_argument("suite", choices=sorted(TURN_SUITES))
     compare.add_argument(
         "--voter",
         action="append",
@@ -236,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--golden-only", dest="heldout", action="store_false", help="skip the held-out set")
     compare.add_argument("--device", default="mps", help=DEVICE_HELP)
     gate = commands.add_parser("gate", help="the promotion gate train runs: a candidate checkpoint vs the served model, paired")
-    gate.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    gate.add_argument("suite", choices=sorted(TURN_SUITES))
     gate.add_argument("--candidate", default=None, help="a checkpoint folder name (default: the newest one not served)")
     gate.add_argument("--served", default="served", help="the champion: served (default), english, or a checkpoint folder name")
     gate.add_argument("--labels", choices=LABEL_SOURCES, default="merged", help="the held-out rows' labels (default merged)")
@@ -258,9 +261,13 @@ def build_parser() -> argparse.ArgumentParser:
         "verdict", help="print the verdict of the report THIS scheduled run wrote (its run id is in the environment)"
     )
     verdict.add_argument("kind", choices=("golden", "compare", "nightly", "latency", "retrain"))
-    verdict.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    verdict.add_argument("suite", choices=sorted(TURN_SUITES))
     add_nightly_pack(commands)
     add_teacher_kappa(commands)
+    intent = commands.add_parser(
+        "intent-bench", help="the intent question against the ? rule: the public suite and the operator's READ / DONE grades"
+    )
+    intent.add_argument("--device", default="mps", help=DEVICE_HELP)
     return parser
 
 
@@ -275,10 +282,10 @@ def add_nightly_pack(commands: Any) -> None:
         help="the nightly pack: golden on every registered checkpoint, incremental "
         "SCORE, compare with the floor, the challenger shadow pass, readiness",
     )
-    nightly.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    nightly.add_argument("suite", choices=sorted(TURN_SUITES))
     nightly.add_argument("--device", default="mps", help=DEVICE_HELP)
     shadow = commands.add_parser("shadow", help="each @challenger's p on the ledger's live states, beside the served p")
-    shadow.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    shadow.add_argument("suite", choices=sorted(TURN_SUITES))
     shadow.add_argument(
         "--since", default=None, help="an ISO stamp (default: the challenger's registration, at most 14 days back)"
     )
@@ -288,7 +295,7 @@ def add_nightly_pack(commands: Any) -> None:
         help="the ledger's decision times by state length, machine load and cold start, "
         "and the token overflow of the states Laya is asked (a read: no model runs)",
     )
-    latency.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    latency.add_argument("suite", choices=sorted(TURN_SUITES))
     latency.add_argument(
         "--days",
         type=int,
@@ -300,7 +307,7 @@ def add_nightly_pack(commands: Any) -> None:
         help="STABLE κ: score every registered checkpoint on the fixed stop set, "
         "then κ between consecutive checkpoints' verdicts",
     )
-    stable.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    stable.add_argument("suite", choices=sorted(TURN_SUITES))
     stable.add_argument("--device", default="mps", help=DEVICE_HELP)
     reg = commands.add_parser("registry", help="models.json: show it, migrate a v1 file, register a challenger")
     verbs = reg.add_subparsers(dest="registry_verb", required=True)
@@ -432,6 +439,12 @@ def add_teacher_kappa(commands: Any) -> None:
     reads.add_argument(
         "--verdict-json", action="store_true", help="the last report's verdict as one JSON line (a scheduler's probe)"
     )
+
+
+def cmd_intent_bench(args: argparse.Namespace, base: Path) -> int:
+    from laya_lab.intent import run
+
+    return run(base, device=args.device)
 
 
 def cmd_teacher_kappa(args: argparse.Namespace, base: Path | None) -> int:
@@ -708,6 +721,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "rack": cmd_rack,
     "needs-you": cmd_needs_you,
     "teacher-kappa": cmd_teacher_kappa,
+    "intent-bench": cmd_intent_bench,
 }
 
 

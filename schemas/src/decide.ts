@@ -212,8 +212,11 @@ export const DECIDE_SURFACE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 export const decideSurfaceSchema = z.string().regex(DECIDE_SURFACE_NAME);
 export type DecideSurface = z.infer<typeof decideSurfaceSchema>;
 
-/** The rack's own surfaces: a finished agent turn (`agent_open_work`) and the coordinator's routing. */
-export const rackSurfaceSchema = z.enum(['agent_open_work', 'coordinator']);
+/**
+ * The rack's own surfaces: a finished agent turn (`agent_open_work`), the intent of the prompt that opened it
+ * (`agent_turn_intent`: tldrack open_work.py § An answer to read) and the coordinator's routing.
+ */
+export const rackSurfaceSchema = z.enum(['agent_open_work', 'agent_turn_intent', 'coordinator']);
 export type RackSurface = z.infer<typeof rackSurfaceSchema>;
 
 /** What a page shows for a surface. A host's registry extends it with where the surface runs and who answers. */
@@ -225,6 +228,7 @@ export interface DecideSurfaceInfo {
 /** The surfaces this package registers: the rack's. A host spreads it into its own registry and adds its surfaces. */
 export const DECIDE_SURFACES: Readonly<Record<RackSurface, DecideSurfaceInfo>> = {
   agent_open_work: { label: 'OPEN WORK' },
+  agent_turn_intent: { label: 'TURN INTENT' },
   coordinator: { label: 'COORDINATOR' },
 };
 
@@ -295,7 +299,7 @@ export const LAYA_LEDGER_CONVERSATION = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA
 /** A path relative to Laya's data directory (`<data>/laya`): `/`-separated, never absolute, no `.` or `..` segment, no backslash. */
 export const LAYA_DATA_RELATIVE_PATH = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 /** The only surfaces whose decision rows keep their state text; every other surface, and `untagged`, is hash-only. */
-export const LAYA_LEDGER_KEEP_TEXT: readonly RackSurface[] = ['agent_open_work'];
+export const LAYA_LEDGER_KEEP_TEXT: readonly RackSurface[] = ['agent_open_work', 'agent_turn_intent'];
 /**
  * Surfaces only a native caller may tag: the rack's own, so no page can write a verdict into the rack's ledger.
  * What counts as native: owned by plugins/laya/laya_bridge/guard.py — see the note there.

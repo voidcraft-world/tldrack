@@ -76,6 +76,13 @@ def test_the_answer_to_read_stamps_are_kept_and_an_old_verdict_reads_as_asking_n
     assert clean_verdict(verdict(asked="yes")) is None and clean_verdict(verdict(read=1)) is None
 
 
+def test_laya_s_intent_answer_is_kept_and_a_bad_one_refuses_the_verdict():
+    assert clean_verdict(verdict(asked_p=0.8))["asked_p"] == 0.8
+    assert "asked_p" not in clean_verdict(verdict())
+    for bad in (1.5, -0.1, True, "0.8"):
+        assert clean_verdict(verdict(asked_p=bad)) is None
+
+
 def test_mark_read_stamps_the_kept_copy_once_and_persists_it(tmp_path):
     path = tmp_path / "verdicts.json"
     store = SessionVerdictStore(path)

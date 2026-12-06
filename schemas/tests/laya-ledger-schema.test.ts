@@ -265,8 +265,8 @@ describe('ledger tags and reactions (what callers send)', () => {
 
 describe('the ledger surface sets', () => {
     it('keeps text for agent_open_work only, and gates exactly the rack’s own surfaces', () => {
-        assert.deepEqual(LAYA_LEDGER_KEEP_TEXT, ['agent_open_work']);
-        assert.deepEqual(LAYA_LEDGER_RACK_SURFACES, ['agent_open_work', 'coordinator']);
+        assert.deepEqual(LAYA_LEDGER_KEEP_TEXT, ['agent_open_work', 'agent_turn_intent']);
+        assert.deepEqual(LAYA_LEDGER_RACK_SURFACES, ['agent_open_work', 'agent_turn_intent', 'coordinator']);
         assert.deepEqual(LAYA_LEDGER_RACK_SURFACES, rackSurfaceSchema.options);
         for (const surface of LAYA_LEDGER_KEEP_TEXT) assert.ok(LAYA_LEDGER_RACK_SURFACES.includes(surface), surface);
     });

@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[3]
 SCHEMAS = REPO / "schemas"
 SURFACE = "agent_open_work"
 #: The surfaces the built ledger tags: the rack's two, and two a host names for itself (any name of the shape).
-TAGGED = ("coordinator", "paste", SURFACE, "notes_triage")
+TAGGED = ("coordinator", "paste", SURFACE, "agent_turn_intent", "notes_triage")
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
 NOUL = {"type": "noul", "instructions": "Is work open?"}
 CHOICE = {"type": "choice", "instructions": "Which?", "criteria": {"todo": "a task", "note": "prose"}}
@@ -612,7 +612,7 @@ def test_a_rack_verdict_carries_its_conversation_from_the_tag_to_the_recent_list
             "refuse": {"ledger": [{**row, "conversation": "not-a-uuid"} for row in built["ledger"] if row.get("conversation")]},
         }
     )
-    assert out["failures"] == [] and out["refused"] == [True, True]
+    assert out["failures"] == [] and out["refused"] == [True] * sum(surface in ledger.RACK_SURFACES for surface in TAGGED)
 
 
 def test_the_conversation_shape_matches_its_typescript_owner():
