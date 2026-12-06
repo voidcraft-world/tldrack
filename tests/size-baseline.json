@@ -1,12 +1,12 @@
 {
   "decisions": 83197,
   "diagram": 328136,
-  "evals": 202230,
+  "evals": 96091,
   "index": 192143,
   "office": 270701,
   "plans": 89858,
   "review": 120674,
   "settings": 93703,
-  "total": 2627609,
-  "training": 217218
+  "total": 2524477,
+  "training": 111133
 }
