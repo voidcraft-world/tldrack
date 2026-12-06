@@ -9,6 +9,15 @@
  * Pure (no DOM): `rack-view.ts` builds the rows into the payload and runs under bare
  * `node --test`. This machine's row also carries the resource lease (`device_lease`): who holds
  * the GPU's GB budget, the subscription login and the CPU, beside the hosts' JOBS.
+ *
+ * ── A DISK IS DRAWN ONLY WHILE IT IS LOW ────────────────────────────────────
+ * CPU and memory are worth a glance at any value; a disk is worth one only when it is filling. So a
+ * device with `DISK_SHOWN_FREE_PCT` or more of its disk left draws nothing about it, and the section
+ * is what it was before disks were read. Under that line the device grows a third meter (`disk_meter`),
+ * amber, then red once `DISK_BAD_FREE_PCT` or less is left; the row losing that meter again is the all-clear.
+ * A CLOSED section says the same in its head (`disk_flag`), from `GET /plugin/devices/disk`, because
+ * closing the section is exactly how a full disk used to go unseen. What is read, and how often:
+ * `plugins/devices/devices_plugin/disk.py`.
  */
 import { host_label } from './local-host.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
@@ -44,6 +53,16 @@ export interface DeviceSample {
     jobs: HostJobs | null;
     /** This machine only, null until its first read: who holds each slot of the resource lease (`schemas/src/resource-lease.ts`). */
     lease: LeaseStatus | null;
+    /** How full its disk is; null until its first check, and where the plugin predates it. */
+    disk: DeviceDisk | null;
+}
+
+/** One device's home volume, in bytes. Which volume, and what "free" is: `plugins/devices/devices_plugin/disk.py`. */
+export interface DeviceDisk {
+    total: number;
+    free: number;
+    /** Seconds since that reading. A disk is checked far less often than a sample is taken. */
+    age_s: number | null;
 }
 
 export type JobState = 'running' | 'held' | 'idle';
@@ -84,8 +103,20 @@ export interface DevicesState {
     devices: DeviceSample[];
 }
 
+/** `GET /plugin/devices/disk`: every device's disk and nothing else, read while the section is closed. */
+export interface DisksState {
+    devices: { name: string; disk: DeviceDisk | null }[];
+}
+
 /** A meter turns amber here: a box this busy or this full is the one to stop sending work to. */
 export const DEVICE_WARN_PCT = 85;
+
+/** A disk with less than this much of itself left is drawn, in amber. At or above it, nothing is. */
+export const DISK_SHOWN_FREE_PCT = 25;
+/** A disk with this much left or less turns red: it is about to stop taking writes. */
+export const DISK_BAD_FREE_PCT = 10;
+/** A reading older than this says how old it is: a host that stopped answering keeps its last one. */
+export const DISK_AGED_S = 90;
 
 /** A sample older than this many intervals is not "now" any more (a host asleep before ssh notices). */
 export const DEVICE_STALE_INTERVALS = 3;
@@ -93,6 +124,10 @@ export const DEVICE_STALE_INTERVALS = 3;
 const DEVICE_STATES: readonly DeviceState[] = ['connecting', 'up', 'down'];
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
+/** Decimal units, for disks only: a drive is sold and listed in them ("1 TB", Finder's 994.66 GB), memory is not. */
+const DISK_TB = 1000 ** 4;
+const DISK_GB = 1000 ** 3;
+const DISK_MB = 1000 ** 2;
 
 /** Rows the section draws; the rest are counted (`DeviceMemory.more`). */
 export const MEMORY_ROWS = 5;
@@ -164,6 +199,29 @@ function parse_jobs(raw: unknown): HostJobs | null {
     };
 }
 
+/** A reading with a size and no more free than that; anything else (not checked yet, a failed first check) is null. */
+function parse_disk(raw: unknown): DeviceDisk | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const doc = raw as Record<string, unknown>;
+    const total = num_or_null(doc.total);
+    const free = num_or_null(doc.free);
+    if (total === null || free === null || total <= 0 || free > total) return null;
+    return { total, free, age_s: num_or_null(doc.age_s) };
+}
+
+/** `/disk`'s body, or null when it is not a disks document (the plugin is not mounted, or predates the route). */
+export function parse_disks(body: unknown): DisksState | null {
+    if (!body || typeof body !== 'object') return null;
+    const doc = body as Record<string, unknown>;
+    if (!Array.isArray(doc.devices)) return null;
+    return {
+        devices: doc.devices.flatMap((raw: unknown) => {
+            const row = (raw ?? {}) as Record<string, unknown>;
+            return typeof row.name === 'string' && row.name !== '' ? [{ name: row.name, disk: parse_disk(row.disk) }] : [];
+        }),
+    };
+}
+
 function parse_device(raw: unknown): DeviceSample | null {
     if (!raw || typeof raw !== 'object') return null;
     const row = raw as Record<string, unknown>;
@@ -189,6 +247,7 @@ function parse_device(raw: unknown): DeviceSample | null {
         session_memory: parse_session_memory(row.session_memory),
         jobs: parse_jobs(row.jobs),
         lease: parse_lease(row.lease),
+        disk: parse_disk(row.disk),
     };
 }
 
@@ -215,12 +274,14 @@ export function parse_devices(body: unknown): DevicesState | null {
 export type DeviceTone = 'ok' | 'wait' | 'bad';
 
 export interface DeviceMeter {
-    label: 'CPU' | 'RAM';
-    /** `2.2/10` or `21.4/32 GB`; `—` stands for a value not sampled yet. */
+    label: 'CPU' | 'RAM' | 'DISK';
+    /** `2.2/10`, `21.4/32 GB` or `884/995 GB`; `—` stands for a value not sampled yet. */
     text: string;
     pct: number | null;
     warn: boolean;
-    /** The readout that shares this meter's row: GPU beside CPU, SWAP beside RAM. Absent where the device reports none. */
+    /** Past amber: red. Only a disk has this step (`DISK_BAD_FREE_PCT`). */
+    bad?: true;
+    /** The readout that shares this meter's row: GPU beside CPU, SWAP beside RAM, what is LEFT beside DISK. Absent where the device reports none. */
     side?: DeviceSide;
 }
 
@@ -229,12 +290,24 @@ export interface DeviceMeter {
  * beside the memory it spills from. Text only (the row's one bar belongs to its meter); amber is its alarm.
  */
 export interface DeviceSide {
-    label: 'GPU' | 'SWAP';
-    /** `38%`, or `24.1 GB`, or `24.1 GB · 429 MB/s` while swap is moving. */
+    label: 'GPU' | 'SWAP' | 'LEFT';
+    /** `38%`, or `24.1 GB`, or `24.1 GB · 429 MB/s` while swap is moving; `111 GB` of disk left. */
     text: string;
     warn: boolean;
+    /** Red with its meter (`DeviceMeter.bad`). */
+    bad?: true;
     /** Its clause of the row's sentence. */
     title: string;
+}
+
+/** A closed section's one alarm, drawn in its head: which disk is fullest, and how many more are low. */
+export interface DiskFlag {
+    /** `DISK 97% · COMPUTE-0 +1`: the number first, so a narrow rack clips the name and never the number. */
+    text: string;
+    /** Every low disk, fullest first, as a sentence. */
+    title: string;
+    /** One of them is under `DISK_BAD_FREE_PCT`. */
+    bad: boolean;
 }
 
 export interface DeviceRow {
@@ -494,14 +567,90 @@ function ram_meter(device: DeviceSample): DeviceMeter | null {
     };
 }
 
+/** `640 MB`, `7.1 GB`, `111 GB`, `1.2 TB`: an amount of disk, a decimal kept only where it is a tenth of the number. */
+function disk_amount(bytes: number): string {
+    if (bytes >= DISK_TB) return `${(bytes / DISK_TB).toFixed(1)} TB`;
+    if (bytes >= 10 * DISK_GB) return `${Math.round(bytes / DISK_GB)} GB`;
+    if (bytes >= DISK_GB) return `${(bytes / DISK_GB).toFixed(1)} GB`;
+    return `${Math.round(bytes / DISK_MB)} MB`;
+}
+
+/** `884/995 GB`, or `1.8/2 TB` from a terabyte up, so the column is no wider than memory's. */
+function disk_text(disk: DeviceDisk): string {
+    const used = disk.total - disk.free;
+    if (disk.total < DISK_TB) return `${Math.round(used / DISK_GB)}/${Math.round(disk.total / DISK_GB)} GB`;
+    const total = (disk.total / DISK_TB).toFixed(1);
+    return `${(used / DISK_TB).toFixed(1)}/${total.endsWith('.0') ? total.slice(0, -2) : total} TB`;
+}
+
+/** What is left, as a share of the disk. Unrounded: the line a disk is drawn under is held against this. */
+function disk_free_pct(disk: DeviceDisk): number {
+    return (disk.free * 100) / disk.total;
+}
+
+/**
+ * How full, rounded DOWN where every other percentage here rounds to nearest: a disk reads `100%` only when
+ * nothing is left. Red is decided on this same number (`disk_bad`), so a row never reads `90%` in amber.
+ * The sliver added before the floor is for binary fractions: a disk exactly nine tenths full is 90, not 89.
+ */
+function disk_used_pct(disk: DeviceDisk): number {
+    return Math.min(100, Math.max(0, Math.floor(((disk.total - disk.free) * 100) / disk.total + 1e-9)));
+}
+
+function disk_bad(disk: DeviceDisk): boolean {
+    return disk_used_pct(disk) >= 100 - DISK_BAD_FREE_PCT;
+}
+
+/** `disk 884/995 GB used (89%), 111 GB left`, and how old the reading is once that is worth saying. */
+function disk_sentence(disk: DeviceDisk): string {
+    const aged = disk.age_s !== null && disk.age_s >= DISK_AGED_S ? `, checked ${span_text(disk.age_s)} ago` : '';
+    return `disk ${disk_text(disk)} used (${disk_used_pct(disk)}%), ${disk_amount(disk.free)} left${aged}`;
+}
+
+/** The third meter, or null while the disk has room (module header). */
+function disk_meter(disk: DeviceDisk): DeviceMeter | null {
+    if (disk_free_pct(disk) >= DISK_SHOWN_FREE_PCT) return null;
+    const bad = disk_bad(disk) ? ({ bad: true } as const) : {};
+    const left = disk_amount(disk.free);
+    return {
+        label: 'DISK',
+        text: disk_text(disk),
+        pct: disk_used_pct(disk),
+        warn: true,
+        ...bad,
+        side: { label: 'LEFT', text: left, warn: true, ...bad, title: `${left} left` },
+    };
+}
+
+/** The closed section's alarm, or null while every disk read so far has room (module header). */
+export function disk_flag(state: DisksState): DiskFlag | null {
+    const low = state.devices
+        .flatMap((device) => (device.disk && disk_free_pct(device.disk) < DISK_SHOWN_FREE_PCT ? [{ label: host_label(device.name), disk: device.disk }] : []))
+        .sort((a, b) => disk_free_pct(a.disk) - disk_free_pct(b.disk));
+    if (!low.length) return null;
+    const [fullest, ...more] = low;
+    return {
+        text: `DISK ${disk_used_pct(fullest.disk)}% · ${fullest.label}${more.length ? ` +${more.length}` : ''}`,
+        title: low.map((device) => `${device.label}: ${disk_sentence(device.disk)}`).join(' · '),
+        bad: disk_bad(fullest.disk),
+    };
+}
+
+/** What the rack can see of a `/disk` answer: its flag. Every answer with room on every disk is one answer. */
+export function disks_signature(state: DisksState | null): string {
+    return state ? JSON.stringify(disk_flag(state)) : '';
+}
+
 function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], status: string | null): string {
     const parts = [label];
     if (device.os) parts.push(device.os);
     for (const meter of meters) {
+        if (meter.label === 'DISK') continue; // said below, drawn or not
         const pct = meter.pct === null ? '' : ` (${meter.pct}%)`;
         parts.push(meter.label === 'CPU' ? `${meter.text} cores busy${pct}` : `${meter.text} memory used${pct}`);
         if (meter.side) parts.push(meter.side.title);
     }
+    if (device.disk) parts.push(disk_sentence(device.disk));
     if (status) parts.push(status.toLowerCase());
     if (device.error) parts.push(device.error);
     return parts.join(' · ');
@@ -513,13 +662,16 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
     const stale_after = state.sample_s * DEVICE_STALE_INTERVALS;
     return state.devices.map((device) => {
         const label = host_label(device.name);
-        const meters = device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
+        const sampled = device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
+        // A low disk outlives its device going down: a host that filled up and stopped answering still says why.
+        const disk = device.disk ? disk_meter(device.disk) : null;
+        const meters = disk ? [...sampled, disk] : sampled;
         let tone: DeviceTone = 'ok';
         let status: string | null = null;
         if (device.state === 'down') {
             tone = 'bad';
             status = 'OFFLINE';
-        } else if (meters.length === 0) {
+        } else if (sampled.length === 0) {
             tone = 'wait';
             status = 'CONNECTING';
         } else if (device.state === 'connecting') {

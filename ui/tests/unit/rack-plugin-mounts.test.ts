@@ -9,12 +9,14 @@ import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mounted_plugin_fetch, plugin_of_url } from '../../src/agent-rack/plugin-poller.ts';
 import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
-import { DEVICES_POLL_MS } from '../../src/agent-rack/devices-client.ts';
+import { DEVICES_DISK_POLL_MS, DEVICES_POLL_MS } from '../../src/agent-rack/devices-client.ts';
+import type { RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
 const NOW_MS = 1_788_700_000_000;
 /** Not loopback, so `local_fetch` hands every request straight to `fetch` with no access gate. */
 const BRIDGE = 'http://rack.test:7682';
 const DEVICES = '/plugin/devices/state';
+const DISKS = '/plugin/devices/disk';
 
 describe('plugin_of_url', () => {
     test('names the plugin a route belongs to, and none for a bridge route', () => {
@@ -106,7 +108,7 @@ function install_bridge(mounted: string[]): { at: number; path: string }[] {
             const plugins = Object.fromEntries(mounted.map((name) => [name, { routes: [`/plugin/${name}/state`] }]));
             return json({ sessions: [], ...(mounted.length ? { plugins } : {}) });
         }
-        if (url.pathname === DEVICES && mounted.includes('devices')) return json({ devices: [] });
+        if ((url.pathname === DEVICES || url.pathname === DISKS) && mounted.includes('devices')) return json({ devices: [] });
         if (url.pathname === '/plugin/worktree/state' && mounted.includes('worktree')) return json({ worktrees: [] });
         return new Response('{}', { status: 404 });
     }) as typeof fetch;
@@ -125,14 +127,17 @@ async function run_for(ms: number): Promise<void> {
     }
 }
 
-async function with_rack(mounted: string[], body: (log: { at: number; path: string }[]) => Promise<void>): Promise<void> {
+async function with_rack(
+    mounted: string[],
+    body: (log: { at: number; path: string }[], transport: RackTransport) => Promise<void>,
+): Promise<void> {
     const restore_page = install_page();
     mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: NOW_MS });
     const log = install_bridge(mounted);
     const transport = create_http_transport({ ttyd_origin: 'http://rack.test:7681', bridge_origin: BRIDGE });
     try {
         await flush();
-        await body(log);
+        await body(log, transport);
     } finally {
         transport.dispose();
         mock.timers.reset();
@@ -165,6 +170,39 @@ describe('the rack transport asks only a plugin the bridge mounts', () => {
             const polls = log.filter((sent) => sent.path === DEVICES);
             assert.ok(polls.length >= 30_000 / DEVICES_POLL_MS, `${polls.length} devices polls in 30 s`);
             assert.ok(polls[0].at - start < DEVICES_POLL_MS, 'the first poll does not wait an interval for the snapshot');
+            assert.deepEqual(log.filter((sent) => sent.path === DISKS), [], 'open, the rows carry each disk: the disks route is not read');
+        });
+    });
+
+    test('a CLOSED section reads the disks alone, once a minute, and opening it swaps the two reads back', async () => {
+        await with_rack(['devices'], async (log, transport) => {
+            await run_for(5000);
+            transport.send('devices');
+            await flush();
+            const closed_at = log.length;
+            const closed_time = Date.now();
+            await run_for(180_000);
+            const while_closed = log.slice(closed_at);
+            assert.deepEqual(while_closed.filter((sent) => sent.path === DEVICES), [], 'closed starts no sampler');
+            const disks = log.filter((sent) => sent.path === DISKS);
+            assert.equal(disks[0].at, closed_time, 'the first read is at the close, not a minute later');
+            assert.equal(disks.length, 1 + 180_000 / DEVICES_DISK_POLL_MS);
+
+            transport.send('devices');
+            await flush();
+            const opened_at = log.length;
+            await run_for(120_000);
+            const while_open = log.slice(opened_at);
+            assert.ok(while_open.filter((sent) => sent.path === DEVICES).length >= 120_000 / DEVICES_POLL_MS);
+            assert.deepEqual(while_open.filter((sent) => sent.path === DISKS), []);
+        });
+    });
+
+    test('with devices unlisted, a closed section asks for no disk either', async () => {
+        await with_rack(['worktree'], async (log, transport) => {
+            transport.send('devices');
+            await run_for(120_000);
+            assert.deepEqual(log.filter((sent) => sent.path === DISKS), []);
         });
     });
 

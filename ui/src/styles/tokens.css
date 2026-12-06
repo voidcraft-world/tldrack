@@ -19,6 +19,8 @@
     /* Links, and "this is live". */
     --color-accent-green: #93ffd4;
     --fui-warn: #f8c146;
+    /* Past a warning: down, failed, about to stop working. */
+    --fui-bad: #ff7b72;
 
     /* Panel glass: near-black, drawn at an alpha over whatever is behind it. */
     --fui-glass-rgb: 11, 11, 17;

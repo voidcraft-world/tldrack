@@ -600,6 +600,11 @@
     --fui-meter-color: var(--fui-warn);
 }
 
+/* Past amber. After `--warn`, so a bar that carries both is red. */
+.fui-meter--bad {
+    --fui-meter-color: var(--fui-bad);
+}
+
 /* ── Reduced motion: the single kill switch ─────────────────────────────────
    `.fui-motion-off` is written to <html> by `apply_fui_motion_flags()`
    (config/fui-motion-flags.ts) whenever `should_animate()` is false. That is the

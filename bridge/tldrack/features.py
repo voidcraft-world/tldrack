@@ -165,7 +165,7 @@ PLUGIN_NOTES: dict[str, tuple[str, str, str]] = {
     ),
     "devices": (
         "The rack's DEVICES section: CPU and memory of this machine and each compute host.",
-        "A sampler every 2 s while the section is open.",
+        "A sampler every 2 s while the section is open; closed, one disk check an hour per host.",
         "No DEVICES section.",
     ),
 }

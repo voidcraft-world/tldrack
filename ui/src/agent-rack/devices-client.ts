@@ -6,9 +6,21 @@
  * the plugin samples only while it is being read: a closed section is what lets this machine's sampler
  * and the compute hosts' ssh streams wind down (`plugins/devices/devices_plugin/sampler.py`).
  *
+ * While the section is CLOSED, a second and far slower read takes its place: `GET /plugin/devices/disk`, every
+ * device's disk and nothing else, which starts no sampler. It is what lets a closed section still say a disk is
+ * low (`device-readout.ts` `disk_flag`). Open, the first read's rows carry the same readout, so only one of the
+ * two is ever wanted.
+ *
  * Free of the DOM, like `dev-services-client.ts`: every rack payload owner loads it.
  */
-import { devices_signature, parse_devices, type DevicesState } from '../engine/terminal/device-readout.ts';
+import {
+    devices_signature,
+    disks_signature,
+    parse_devices,
+    parse_disks,
+    type DevicesState,
+    type DisksState,
+} from '../engine/terminal/device-readout.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
@@ -22,7 +34,7 @@ export function fetch_devices(base_url: BaseUrl, fetch_impl?: FetchImpl): Promis
 export interface DevicesPollerDeps extends PollerIoDeps {
     base_url: BaseUrl;
     on_change: () => void;
-    /** Section open AND the rack on screen; read every tick. */
+    /** Section open AND the rack on screen (closed, for the disks' poller); read every tick. */
     wanted: () => boolean;
     poll_interval_ms?: number;
 }
@@ -35,6 +47,30 @@ export function create_devices_poller(deps: DevicesPollerDeps): DevicesPoller {
         fetch: (do_fetch) => fetch_devices(deps.base_url, do_fetch),
         signature: devices_signature,
         poll_interval_ms: deps.poll_interval_ms ?? DEVICES_POLL_MS,
+    });
+}
+
+// ── the disks, while the section is closed ──────────────────────────────────
+
+/**
+ * How soon the page sees a reading, not how often a disk is checked: the plugin renews a closed section's
+ * readings on its own, slower clock (`plugins/devices/devices_plugin/disk.py`), and this GET only reads them.
+ */
+export const DEVICES_DISK_POLL_MS = 60_000;
+
+export function fetch_devices_disk(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<DisksState | null> {
+    return fetch_plugin_state(base_url, '/plugin/devices/disk', parse_disks, fetch_impl);
+}
+
+export type DevicesDiskPoller = PluginPoller<DisksState>;
+
+/** `deps.wanted` is section CLOSED and the rack on screen: the mirror of `create_devices_poller`'s. */
+export function create_devices_disk_poller(deps: DevicesPollerDeps): DevicesDiskPoller {
+    return create_plugin_poller({
+        ...deps,
+        fetch: (do_fetch) => fetch_devices_disk(deps.base_url, do_fetch),
+        signature: disks_signature,
+        poll_interval_ms: deps.poll_interval_ms ?? DEVICES_DISK_POLL_MS,
     });
 }
 
