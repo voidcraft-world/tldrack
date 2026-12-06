@@ -1,9 +1,9 @@
 {
-  "source": "e4e9c974a4641df0b84575a413aa7e9872bc7857c6cb1ff077b3fd2c739ee98a",
+  "source": "787951a1f3e33bfc3c10ebd7b37be5acb30959935f3c65309599468fb3eea7bf",
   "figures": {
-    "labels-buy.dark.png": "88305c68b7ce29663de2a420fec4f1396f4ea0ff740202deb7cad92c97dca3e2",
-    "labels-buy.light.png": "01c95e185d585e764269be71058a95ed2e90ab0cc1d77ef08632b018b7895c88",
-    "roc.dark.png": "7ead9d2ac7488c871dba8faefc38f6cd8fc48f51a721013fa326283a335dfc97",
-    "roc.light.png": "36c19c07d29e4d9880ac6d7c96fac600ff0bb1f75e55ab01bbd80e08c05d5716"
+    "labels-buy.dark.png": "64d0467fa48ef21d1dc83238f6dcb9942a95223295547e02a56f5e39ed75a804",
+    "labels-buy.light.png": "57183659e42ead4e399647ed255b3e2cc435cd064dcc1137b661b859f77aee50",
+    "roc.dark.png": "6d776448eb2c34b70a7c2773d7f43ee0e2da861d433a3058ff69e28718b6d110",
+    "roc.light.png": "6a57ed0a781d50220a6e7a4dcdc794a1b07852cf3f8622b19e3a225aa49d2ef3"
   }
 }
