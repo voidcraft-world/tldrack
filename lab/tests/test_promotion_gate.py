@@ -424,6 +424,39 @@ def test_gate_judges_the_newest_unserved_checkpoint_and_writes_no_text(lab, publ
     assert "gate agent-open-work" in out and "warning_cost" in out and "report →" in out
 
 
+def test_a_candidate_at_another_question_version_is_judged_on_its_own_state_of_every_row(lab, public_golden):
+    from laya_lab import question
+
+    held_open, held_done = build_lab(lab)
+    question.write_record(lab.base / "checkpoints" / f"{CANDIDATE}.data", 5)
+    lab.write_jsonl(
+        "data/agent-open-work-requests.jsonl",
+        [{"key": rows.state_key(text), "request": "Finish the work."} for text in (*held_open, *held_done)],
+    )
+    private = paths.private_golden_path(lab.base, SUITE)
+    flip = lab_files.private_golden_case(
+        rows.state_key("Phase D is still open."), "Phase D is still open.", True, False, "sonnet", "2026-10-27T00:00:00Z"
+    )
+    flip["state"]["request"] = "Finish phase D."
+    lab.write_jsonl(private.relative_to(lab.base).as_posix(), [flip], header=lab_files.PRIVATE_GOLDEN_HEADER)
+    asked: dict[str, list[str]] = {CANDIDATE: [], "english": []}
+
+    def heard(model, answer):
+        return lambda state: asked[model].append(state) or answer(state)
+
+    router = ModelRouter({CANDIDATE: heard(CANDIDATE, sharp), "english": heard("english", blunt)})
+    assert gate.run(SUITE, lab.base, router=router, device="cpu") == 0
+    [path] = list((lab.base / paths.EVALS_DIRNAME).glob("gate-*.json"))
+    report = json.loads(path.read_text())
+    assert report["evidence"]["question_versions"] == {"candidate": 5, "served": open_work.QUESTION_VERSION}
+    prefix = open_work.REQUEST_LABEL + "Finish the work."
+    assert sum(state.startswith(prefix) for state in asked[CANDIDATE]) >= 2 * len(held_open)
+    assert not any(state.startswith(open_work.REQUEST_LABEL) for state in asked["english"]), "the served v2 reads none"
+    assert len(report["evidence"]["heldout"]["ids"]) == 24
+    assert open_work.REQUEST_LABEL + "Finish phase D." in "\n".join(asked[CANDIDATE]), "a private case is asked at v5 too"
+    assert "private" in report["evidence"]
+
+
 def test_gate_refuses_a_candidate_without_a_training_record(lab, public_golden, capsys):
     build_lab(lab)
     lab.checkpoint(f"{FINE_TUNE}-20261102-0900", train_texts=None)  # newer, unrecorded

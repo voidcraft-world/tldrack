@@ -202,6 +202,8 @@ class Fit:
     reserved: int
     epochs: int
     device: str
+    #: The token window to train at; None is the base checkpoint's own (a question version's: `StateSpec.max_len`).
+    max_len: int | None = None
 
 
 def prepare(
@@ -213,6 +215,7 @@ def prepare(
     device: str,
     now: datetime | None = None,
     split: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
+    max_len: int | None = None,
 ) -> Fit:
     """Split the dataset, hold the reserve back at the door, and write the training record. No torch.
 
@@ -256,7 +259,7 @@ def prepare(
         question.write_record(work, open_work.QUESTION_VERSION, retrain=True, train=len(train_rows), eval=len(held_out))
     make_private_dirs(out)
     print(f"[laya-lab] {surface}: {len(train_rows)} train / {len(held_out)} held-out · {epochs} epochs → {out}")
-    return Fit(surface, out, work, len(train_rows), len(held_out), reserved, epochs, device)
+    return Fit(surface, out, work, len(train_rows), len(held_out), reserved, epochs, device, max_len)
 
 
 def fit(base: Path, plan: Fit, on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
@@ -265,7 +268,10 @@ def fit(base: Path, plan: Fit, on_progress: Callable[[dict[str, Any]], None] | N
     from laya.train import TrainConfig, finetune  # torch: only once the run is going ahead
 
     infer.hold_device(plan.device, gb=TRAIN_GB, models=[plan.out.name])
-    config = TrainConfig(epochs=plan.epochs, eval_data=str(plan.work / "eval.jsonl"), log_every=PROGRESS_EVERY)
+    # laya writes the window it trained at into the checkpoint's config, which the bridge reads to know what it holds.
+    config = TrainConfig(
+        epochs=plan.epochs, eval_data=str(plan.work / "eval.jsonl"), log_every=PROGRESS_EVERY, max_len=plan.max_len
+    )
     with follow_fit(on_progress):
         summary = finetune(
             str(plan.work / "train.jsonl"), str(base_checkpoint()), str(plan.out), config=config, device=plan.device

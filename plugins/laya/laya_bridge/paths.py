@@ -120,8 +120,9 @@ PUBLIC_GOLDEN_DIR = LAB_DIR / "golden"
 #: (laya-lab `teacher_local.py`); requests: the request that opened each text's turn, keyed like the
 #: texts (laya-lab `open_work_data.py` `export`); votes: a Claude model's p per state, asked once on the
 #: subscription (laya-lab `claude_voter.py`); facts: each text's turn's runtime facts, keyed like the
-#: requests (laya-lab `open_work_data.py` `export`).
-DATA_PARTS = ("labels", "unlabelled", "operator", "laya-p", "teacher", "requests", "votes", "facts")
+#: requests (laya-lab `open_work_data.py` `export`); closings: a long closing's own opening and length, keyed the same
+#: way (laya-lab `open_work_data.py` § the turn beside its closing).
+DATA_PARTS = ("labels", "unlabelled", "operator", "laya-p", "teacher", "requests", "votes", "facts", "closings")
 #: `data/operator-notes.md`: what the operator cares about, in their own words, read into the teacher's rubric only
 #: (laya-lab `open_work_data.py` § operator notes owns what it changes and what it never does).
 OPERATOR_NOTES_FILENAME = "operator-notes.md"

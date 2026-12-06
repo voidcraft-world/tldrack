@@ -36,7 +36,7 @@ from typing import Any
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import infer
 from laya_lab.data import write_jsonl
-from laya_lab.golden import SUITES
+from laya_lab.golden import SUITES, stored_states
 from laya_lab.registry import resolve_model, served_threshold
 from laya_lab.open_work_data import require_texts
 from laya_bridge import lab_files, paths, review_data, rows
@@ -183,9 +183,7 @@ def run(base: Path, *, model: str = "served", device: str = "mps", router: Any =
     scored: dict[str, float] = {key: row["p"] for key, row in kept.items() if key in wanted}
     if todo:
         router = router if router is not None else infer.open_router(base, device, {target: path})
-        probabilities = infer.predict_noul(
-            router, target, [suite.build_state({"hand_off": text}) for text in todo.values()], suite.question
-        )
+        probabilities = infer.predict_noul(router, target, stored_states(base, suite, todo.items()), suite.question)
         scored.update({key: round(p, 4) for key, p in zip(todo, probabilities)})
     cut, source = served_threshold(base, SURFACE, target, code=suite.threshold)
     at = rows.utc_stamp()

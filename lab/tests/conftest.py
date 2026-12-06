@@ -25,6 +25,7 @@ from laya_bridge import env_names, label_budget, lab_files, paths, review_log, r
 from laya_bridge.ledger import Ledger
 from laya_bridge.wire import clean_request
 from tldrack import open_work
+from tldrack.ledger import store as ledger_store
 
 SURFACE = "agent_open_work"
 SUITE = "agent-open-work"
@@ -40,6 +41,8 @@ def isolated_store(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Tem
     monkeypatch.setenv(paths.CONFIG_ENV, str(tmp_path_factory.mktemp("config")))
     # Nor the rack's attention store, which the gated retrain counts days in (tldrack/rack_metrics.py).
     monkeypatch.setenv("TLDRACK_METRICS_PATH", str(tmp_path_factory.mktemp("metrics") / "rack-metrics.sqlite"))
+    # Nor the session ledger, which the lab reads for each turn's request and opening (open_work_data.ledger_turns).
+    monkeypatch.setenv(ledger_store.LEDGER_DIR_ENV, str(tmp_path_factory.mktemp("ledger")))
     monkeypatch.delenv(lease.MODULE_ENV, raising=False)
     # A scheduler's names, both spellings (laya_bridge/env_names.py): a test never inherits the run it was started by.
     for name in (lease.LEASE_SCHEDULED_ENV, lab_files.EVAL_RUN_ENV):

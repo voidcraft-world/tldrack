@@ -53,6 +53,8 @@ def test_a_rebuilt_record_keeps_every_row_its_label_and_its_side_and_reads_each_
         "eval_requests": 1,
         "train_facts": 0,
         "eval_facts": 0,
+        "train_openings": 0,
+        "eval_openings": 0,
     }
     assert [row["key"] for row in built.train_rows] == [rows.state_key(text) for text in train]
     assert [row["expected"] for row in built.train_rows] == [{"q": "open" in text} for text in train]
