@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from laya_lab import bench, compare, metrics
+from laya_lab import bench, compare, golden, metrics
 from laya_bridge import paths, rows
 
 from conftest import CHECKPOINT, SUITE, FakeRouter, synthetic
@@ -105,6 +105,16 @@ def test_a_labelled_store_adds_the_held_out_set(lab, public_golden, tmp_path):
     assert [block["set"] for block in payload["sets"]] == ["golden", "heldout"]
     assert payload["sets"][1]["n"] == {"open": 6, "done": 6}
     assert ".h12-" in payload["protocol"]["id"]
+
+
+def test_the_long_closings_are_printed_and_never_written(lab, public_golden, tmp_path, capsys):
+    long_file = public_golden.with_name(f"{bench.LONG_SUITE}.jsonl")
+    shipped = (golden.GOLDEN_DIR / f"{bench.LONG_SUITE}.jsonl").read_text(encoding="utf-8")
+    long_file.write_text(shipped, encoding="utf-8")
+    assert bench.run(SUITE, lab.base, plan=bench.Plan([fake("word", by_word)]), out_dir=tmp_path / "out") == 0
+    assert [block["set"] for block in written(tmp_path / "out")["sets"]] == ["golden"]
+    out = capsys.readouterr().out
+    assert "  long     24 agent-written closings" in out and "word: AUC" in out
 
 
 def test_a_provisional_public_case_is_not_scored_whatever_the_store_says(lab, public_golden):

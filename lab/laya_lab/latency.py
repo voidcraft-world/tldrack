@@ -49,7 +49,7 @@ from typing import Any
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge and tldrack on sys.path)
 from laya_lab import heldout, infer
 from laya_lab.data import atomic_write_text
-from laya_lab.golden import SUITES, Suite
+from laya_lab.golden import SUITES, Suite, stored_states
 from laya_lab.registry import resolve_model, served_threshold
 from laya_bridge import agreement, lab_files, ledger, review_data, rows
 from laya_bridge.files import is_count, is_number
@@ -233,10 +233,11 @@ def builtin_folder(name: str) -> Path:
     return max(found, key=lambda folder: folder.stat().st_mtime)
 
 
-def open_meter(base: Path, suite: Suite) -> tuple[Meter, dict[str, Any]]:
+def open_meter(base: Path, suite: Suite, *, window: int | None = None) -> tuple[Meter, dict[str, Any]]:
     """`(meter, {model, checkpoint, digest, window, room})` for the SERVED model of `suite`: the checkpoint's own
-    tokenizer and window (`rl_agent_config.json`), and the suite's question as laya lays its head out. `room` is the
-    state tokens that question leaves inside `window`. Loads a tokenizer only, never weights."""
+    tokenizer and window (`rl_agent_config.json`; `window` asks another, as a challenger trained at one would), and
+    the suite's question as laya lays its head out. `room` is the state tokens that question leaves inside `window`.
+    Loads a tokenizer only, never weights."""
     target, path = resolve_model(base, suite.surface, "served")
     folder = Path(path) if path is not None else builtin_folder(target)
     if not (folder / TOKENIZER_DIRNAME).is_dir():
@@ -246,7 +247,7 @@ def open_meter(base: Path, suite: Suite) -> tuple[Meter, dict[str, Any]]:
     from laya.common import build_sequence, state_room
 
     tokenizer = _load_tokenizer(str(folder / TOKENIZER_DIRNAME), config)
-    window, head = int(config.get("max_len", 512)), int(config.get("head_max_len", 192))
+    window, head = window or int(config.get("max_len", 512)), int(config.get("head_max_len", 192))
     question = Agent._to_internal(dict(suite.question))
 
     def meter(state: Any) -> tuple[int, int]:
@@ -301,13 +302,13 @@ def truncation(
     """The truncation half of the report (the module note owns what it measures). `state`: `ran`, `skipped` (no
     reviewable text yet) or `failed` (the tokenizer could not be opened; `why` says so). Keys and numbers only."""
     suite = SUITES[name]
-    spec = REVIEW_SURFACES[suite.surface]
     texts = review_data.texts(base, suite.surface)
     if not texts:
         return {"state": "skipped", "why": "no reviewable text yet"}
     try:
         meter, tokenizer = opener(base, suite)
-        measured = {key: meter(suite.build_state({spec.text_field: text})) for key, text in texts.items()}
+        states = stored_states(base, suite, texts.items())
+        measured = {key: meter(state) for key, state in zip(texts, states)}
     except Exception as error:  # noqa: BLE001 (transformers and laya raise their own; the latency half still stands)
         return {"state": "failed", "why": infer.why_line(error), "error": type(error).__name__}
     tokens = sorted(total for total, _dropped in measured.values())

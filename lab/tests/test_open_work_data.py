@@ -24,6 +24,7 @@ from laya_lab.open_work_data import (
 )
 from laya_bridge import review_data
 from tldrack import open_work
+from tldrack.transcript import closing_of
 
 
 def say(message_id, text, **extra):
@@ -306,7 +307,7 @@ WORKED = [
 
 
 def test_each_turn_carries_the_facts_the_bridge_would_serve_it_with():
-    assert list(turn_records(WORKED)) == [
+    assert [(turn.text, turn.request, turn.facts) for turn in turn_records(WORKED)] == [
         (
             "Fixed the flaky test, ran it green, and committed the fix.",
             "fix the test and commit",
@@ -318,7 +319,8 @@ def test_each_turn_carries_the_facts_the_bridge_would_serve_it_with():
             {"ran_tests": False, "tests_passed": None, "edited_files": 0, "made_commit": False, "opened_pr": False},
         ),
     ], "a task notification opens a turn of its own with a fresh trace, as on the bridge (`_is_turn_start`)"
-    assert [(text, request) for text, request, _facts in turn_records(WORKED)] == list(closings(WORKED))
+    assert [(turn.text, turn.request) for turn in turn_records(WORKED)] == list(closings(WORKED))
+    assert all(turn.closing == closing_of(turn.text) for turn in turn_records(WORKED)), "a short closing is its tail"
 
 
 def test_merge_facts_keeps_what_was_found_and_never_overwrites_it():

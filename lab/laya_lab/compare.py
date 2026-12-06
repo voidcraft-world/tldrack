@@ -35,7 +35,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import claude_voter
@@ -101,6 +101,19 @@ class Voter:
     digest: str | None = None
     probabilities: dict[str, list[float]] = field(default_factory=dict)
     latency: dict[str, list[float]] = field(default_factory=dict)
+    #: A voter built at another question version than the suite's: how it states a raw row (`voter_states`).
+    restate: Callable[[Any], Any] | None = None
+    question_version: int | None = None
+
+
+def voter_states(voter: Voter, states: Sequence[Any], raws: Sequence[Any] | None) -> list[Any]:
+    """The states `voter` is asked: the set's own (built at the suite's version), or each raw row restated at the
+    voter's version. A voter that needs raw rows refuses a set that carries none, rather than be asked the wrong bytes."""
+    if voter.restate is None:
+        return list(states)
+    if raws is None or len(raws) != len(states):
+        raise ValueError(f"{voter.name} is asked question v{voter.question_version}: the set carries no raw rows")
+    return [voter.restate(raw) for raw in raws]
 
 
 def parse_spec(spec: str) -> tuple[str, str]:
@@ -212,7 +225,7 @@ def heldout_raw(
     base: Path, name: str, suite: Suite, labels: str
 ) -> tuple[list[tuple[str, dict[str, Any], bool]], dict[str, Any]]:
     """`(key, raw state, expected)` rows the served fine-tune never trained on, and how they were chosen. A raw state
-    is the text and the request that opened its turn (`open_work_data.read_requests`), so a voter can build the state
+    is everything the store knows of the text's turn (`open_work_data.TurnSides.raw`), so a voter can build the state
     of any question version from it. No rows (and the reason) when the labels or the training record cannot say what
     is held out."""
     found, skipped = _labelled(base, name, suite, labels, in_sample=False)
@@ -222,10 +235,10 @@ def heldout_raw(
     meta: dict[str, Any] = {"labels": resolved, "excluded": clean.excluded}
     if clean.reason is not None and served_model(base, suite.surface) != "english":
         return [], {**meta, "skipped": clean.reason}
-    from laya_lab.open_work_data import read_requests
+    from laya_lab.open_work_data import read_sides
 
-    requests = read_requests(base)
-    return [(key, {"hand_off": text, "request": requests.get(key)}, is_open) for key, is_open, text in clean.rows], meta
+    sides = read_sides(base)
+    return [(key, sides.raw(key, text), is_open) for key, is_open, text in clean.rows], meta
 
 
 def heldout_rows(base: Path, name: str, suite: Suite, labels: str) -> tuple[list[tuple[str, Any, bool]], dict[str, Any]]:
@@ -241,24 +254,37 @@ def was_trained(key: str, state: Any, trained: frozenset[str]) -> bool:
     return key in trained or rows.state_key(state) in trained
 
 
-def untrained_rows(
+def untrained_raw(
     base: Path, name: str, suite: Suite, labels: str, trained: frozenset[str]
-) -> tuple[list[tuple[str, Any, bool]], dict[str, Any]]:
-    """`(key, state, expected)` labelled turn ends no key in `trained` covers (the promotion gate passes the
-    candidate's and the served model's records: rows NEITHER trained on), and how they were chosen. Golden
-    and textless rows are out by the shared rule (`review_data.clean_label_rows`)."""
+) -> tuple[list[tuple[str, dict[str, Any], Any, bool]], dict[str, Any]]:
+    """`(key, raw state, state, expected)` labelled turn ends no key in `trained` covers (the promotion gate passes
+    the candidate's and the served model's records: rows NEITHER trained on), and how they were chosen. The state is
+    the suite's own version's; the raw state (`open_work_data.TurnSides.raw`) restates it at a voter's. Golden and
+    textless rows are out by the shared rule (`review_data.clean_label_rows`)."""
     found, skipped = _labelled(base, name, suite, labels, in_sample=True)
     if found is None:
         return [], {"skipped": skipped}
     resolved, clean = found
+    from laya_lab.open_work_data import read_sides
+
+    sides = read_sides(base)
     kept, dropped = [], 0
     for key, is_open, text in clean.rows:
-        state = suite.build_state({"hand_off": text})
+        raw = sides.raw(key, text)
+        state = suite.build_state(raw)
         if was_trained(key, state, trained):
             dropped += 1
         else:
-            kept.append((key, state, is_open))
+            kept.append((key, raw, state, is_open))
     return kept, {"labels": resolved, "excluded": {**clean.excluded, "trained": dropped}}
+
+
+def untrained_rows(
+    base: Path, name: str, suite: Suite, labels: str, trained: frozenset[str]
+) -> tuple[list[tuple[str, Any, bool]], dict[str, Any]]:
+    """`untrained_raw` as `(key, state, expected)`."""
+    kept, meta = untrained_raw(base, name, suite, labels, trained)
+    return [(key, state, is_open) for key, _raw, state, is_open in kept], meta
 
 
 def voter_scores(
@@ -312,14 +338,23 @@ def stack_of(
     }
 
 
-def score_set(set_name: str, data: list[tuple[str, Any, bool]], voters: list[Voter], suite: Suite) -> dict[str, Any]:
+def score_set(
+    set_name: str,
+    data: list[tuple[str, Any, bool]],
+    voters: list[Voter],
+    suite: Suite,
+    raws: Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    """Every voter on one set. `raws`, one per row, lets a voter at another question version be asked its own state
+    (`voter_states`)."""
     states = [state for _id, state, _e in data]
     expected = [e for _id, _state, e in data]
     stack_block: dict[str, Any] | None = None
     for voter in voters:
-        infer.predict_noul(voter.router, voter.model, states[:1], suite.question)  # warm: a cold start is not latency
+        asked = voter_states(voter, states, raws)
+        infer.predict_noul(voter.router, voter.model, asked[:1], suite.question)  # warm: a cold start is not latency
         voter.router.ms.clear()
-        voter.probabilities[set_name] = infer.predict_noul(voter.router, voter.model, states, suite.question)
+        voter.probabilities[set_name] = infer.predict_noul(voter.router, voter.model, asked, suite.question)
         voter.latency[set_name] = list(voter.router.ms)
     probabilities = {voter.name: voter.probabilities[set_name] for voter in voters}
     cuts = {voter.name: voter.live_cut for voter in voters}

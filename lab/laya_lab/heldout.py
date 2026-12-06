@@ -44,7 +44,7 @@ from typing import Any
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import infer
 from laya_lab.data import atomic_write_text
-from laya_lab.golden import SUITES, dataset_version, laya_version
+from laya_lab.golden import SUITES, dataset_version, laya_version, stored_states
 from laya_lab.metrics import (
     SWEEP_DONE,
     SWEEP_FINE,
@@ -187,7 +187,7 @@ def run_sweep(
     router = router if router is not None else infer.open_router(base, device, {target: path})
     expected = [is_open for _key, is_open, _text in clean.rows]
     probabilities = infer.predict_noul(
-        router, target, [suite.build_state({"hand_off": text}) for _k, _o, text in clean.rows], suite.question
+        router, target, stored_states(base, suite, [(key, text) for key, _o, text in clean.rows]), suite.question
     )
     live, source = served_threshold(base, surface, target, code=suite.threshold)
     head = at_cut(probabilities, expected, live)

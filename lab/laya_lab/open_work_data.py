@@ -39,6 +39,7 @@ import json
 import math
 import os
 import random
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -46,7 +47,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from collections.abc import Iterable, Iterator, Mapping
 
 from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
@@ -57,7 +58,19 @@ from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from tldrack import open_work
 from tldrack.ledger import claude_fold
-from tldrack.transcript import NO_CLOSING, Closing, fold_closing, fold_stop_failure, fold_turn_trace, parse_entries, trace_reading
+from tldrack.ledger.fold import TRUNCATED as LEDGER_TRUNCATED
+from tldrack.transcript import (
+    CLOSING_OPENING_MAX_CHARS,
+    CLOSING_TEXT_MAX_CHARS,
+    NO_CLOSING,
+    Closing,
+    closing_of,
+    fold_closing,
+    fold_stop_failure,
+    fold_turn_trace,
+    parse_entries,
+    trace_reading,
+)
 
 SURFACE = "agent_open_work"
 SPEC = REVIEW_SURFACES[SURFACE]
@@ -324,11 +337,24 @@ def _is_turn_boundary(entry: dict) -> bool:
 
 def closings(entries: Iterable[dict]) -> Iterator[tuple[str, str | None]]:
     """`(closing text, request)` of every completed turn in one transcript (`turn_records` without the facts). Pure."""
-    return ((text, request) for text, request, _facts in turn_records(entries))
+    return ((turn.text, turn.request) for turn in turn_records(entries))
 
 
-def turn_records(entries: Iterable[dict]) -> Iterator[tuple[str, str | None, dict[str, Any] | None]]:
-    """`(closing text, request, facts)` of every completed turn in one transcript, in order. Pure.
+class TurnRecord(NamedTuple):
+    """One completed turn as the export reads it. `text` is its closing's tail: the bytes every key and label is made of."""
+
+    closing: Closing
+    request: str | None
+    facts: dict[str, Any] | None
+
+    @property
+    def text(self) -> str:
+        return self.closing.tail
+
+
+def turn_records(entries: Iterable[dict]) -> Iterator[TurnRecord]:
+    """The closing (`TurnRecord.text`, its tail), request and facts of every completed turn in one transcript, in order.
+    Pure.
 
     A turn ends where the next one begins (or at end of file). Its closing text is the tail
     `fold_closing` holds at that moment — the newest assistant message's text, the bytes every key
@@ -349,7 +375,7 @@ def turn_records(entries: Iterable[dict]) -> Iterator[tuple[str, str | None, dic
     for entry in entries:
         if _is_turn_boundary(entry):
             if closing[1] and cut_off is None:
-                yield closing[1].tail, request, facts()
+                yield TurnRecord(closing[1], request, facts())
             closing, cut_off = (None, NO_CLOSING), None
         else:
             closing = fold_closing(closing, [entry])
@@ -357,7 +383,7 @@ def turn_records(entries: Iterable[dict]) -> Iterator[tuple[str, str | None, dic
         request = open_work.fold_turn_request(request, [entry])
         trace = fold_turn_trace(trace, [entry])
     if closing[1] and cut_off is None:
-        yield closing[1].tail, request, facts()
+        yield TurnRecord(closing[1], request, facts())
 
 
 def turn_ends(entries: Iterable[dict]) -> Iterator[str]:
@@ -475,10 +501,10 @@ def transcript_entries(path: Path) -> list[dict]:
     return parse_entries(lines)
 
 
-def heard_keys(text: str) -> tuple[str, ...]:
-    """The keys a closing is known by in the store: its own (the export's) and its fitted state's (the ledger keeps a
-    long hand-off as the state Laya judged: `judged_key`)."""
-    return tuple(dict.fromkeys((text_key(text), judged_key(text))))
+def heard_keys(text: str, raw: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+    """The keys a closing is known by in the store: its own (the export's) and its judged state's (the ledger keeps a
+    hand-off as the state Laya judged: `judged_key`, built from `raw` when the turn's raw state is known)."""
+    return tuple(dict.fromkeys((text_key(text), judged_key(text, raw))))
 
 
 def export(
@@ -490,6 +516,7 @@ def export(
     requests_out: Path | None = None,
     also_keys: Iterable[str] = (),
     facts_out: Path | None = None,
+    closings_out: Path | None = None,
 ) -> tuple[int, int, int]:
     """Merge up to `limit` NEW distinct turn ends, sampled across transcripts, into `out`, never past
     the size the bridge's reader takes (`review_data.UNLABELLED_CAP_BYTES`): past it, the deck and
@@ -498,11 +525,13 @@ def export(
     With `requests_out`, every turn walked also tells its request (`closings`), and `merge_requests` writes it for each
     row of the export and each of `also_keys` (the ledger's kept texts) whose turn was found. A row's key stays its
     closing's, so every label and every answer still joins; a request is never a field of the export itself. With
-    `facts_out`, each turn's facts are written the same way (`merge_facts`): booleans and a count, never a path."""
+    `facts_out`, each turn's facts are written the same way (`merge_facts`): booleans and a count, never a path. With
+    `closings_out`, a long closing's own opening and length (`stored_opening`)."""
     rng = random.Random(seed)
     fresh: dict[str, dict[str, Any]] = {}
     heard: dict[str, str | None] = {}
     heard_facts: dict[str, dict[str, Any]] = {}
+    heard_openings: dict[str, dict[str, Any]] = {}
     seen = 0
     unread = 0
     for path in transcript_paths(roots):
@@ -511,13 +540,17 @@ def export(
         except OSError:
             unread += 1
             continue
-        for text, request, facts in walked:
-            for key in heard_keys(text):
+        for turn in walked:
+            opening = stored_opening(turn.closing)
+            raw = {"hand_off": turn.text, "request": turn.request, **(opening or {})}
+            for key in heard_keys(turn.text, {**raw, "facts": turn.facts} if turn.facts is not None else raw):
                 if heard.get(key) is None:
-                    heard[key] = request
-                if facts is not None:
-                    heard_facts.setdefault(key, facts)
-        found = [text for text, _request, _facts in walked if len(text.strip()) >= MIN_CHARS]
+                    heard[key] = turn.request
+                if turn.facts is not None:
+                    heard_facts.setdefault(key, turn.facts)
+                if opening is not None:
+                    heard_openings.setdefault(key, opening)
+        found = [turn.text for turn in walked if len(turn.text.strip()) >= MIN_CHARS]
         seen += len(found)
         rng.shuffle(found)
         for text in found[:MAX_PER_TRANSCRIPT]:
@@ -551,6 +584,11 @@ def export(
         told = merge_facts(read_facts_file(facts_out), heard_facts, wanted)
         write_jsonl(facts_out, ({"key": key, "facts": row} for key, row in told.items()))
         print(f"[laya-lab] open-work: facts known for {len(told)} of {len(wanted)} texts")
+    if closings_out is not None:
+        wanted = {row["key"] for row in read_jsonl(out)} | set(also_keys)
+        openings = merge_facts(read_closings_file(closings_out), heard_openings, wanted)
+        write_jsonl(closings_out, ({"key": key, **row} for key, row in openings.items()))
+        print(f"[laya-lab] open-work: {len(openings)} texts are the tail of a longer closing whose opening is kept")
     return added, total, seen
 
 
@@ -640,6 +678,207 @@ def read_facts(base: Path) -> dict[str, dict[str, Any]]:
     return read_facts_file(data_path(base, "facts"))
 
 
+# ── the turn beside its closing ─────────────────────────────────────────────
+# A text in the store is a closing's TAIL (`TurnRecord.text`): every key and label is made of it. What a question
+# version reads beside it lives in three files keyed like the texts, each written by `export`: the request that opened
+# its turn, its facts, and, for a closing past `CLOSING_TEXT_MAX_CHARS`, its own opening and length (from 2026-12-05,
+# when the bridge began keeping them: transcript.py `Closing`). A Codex turn has no Claude transcript, and an old turn's
+# may be gone; the session ledger holds the turn of every linked verdict, and the lab reads it read-only
+# (`ledger_turns`). `TurnSides.raw` is THE one builder of a raw state, so a voter or a training row of any version is
+# asked what that version would be served, and the served version's state never changes by being handed more.
+
+CLOSINGS_CAP_BYTES = 32 * 1024 * 1024
+
+
+def stored_opening(closing: Closing) -> dict[str, Any] | None:
+    """What the store keeps of a closing beside its tail: its opening and length; None when the tail holds it whole."""
+    return None if closing.chars <= len(closing.tail) else {"opening": closing.opening, "chars": closing.chars}
+
+
+def read_opening(row: object) -> dict[str, Any] | None:
+    """A closings row's `{opening, chars}`, None unless it describes a closing longer than the tail the store keeps."""
+    if not isinstance(row, dict):
+        return None
+    opening, chars = row.get("opening"), row.get("chars")
+    if not isinstance(opening, str) or type(chars) is not int or not opening:
+        return None
+    if len(opening) > CLOSING_OPENING_MAX_CHARS or chars <= CLOSING_TEXT_MAX_CHARS:
+        return None
+    return {"opening": opening, "chars": chars}
+
+
+def read_closings_file(path: Path) -> dict[str, dict[str, Any]]:
+    """`{key: {opening, chars}}` of one closings file; a row `read_opening` refuses is dropped."""
+    try:
+        found, _bad = files.read_jsonl_capped(path, CLOSINGS_CAP_BYTES)
+    except files.SourceError as error:
+        raise SystemExit(f"[laya-lab] refusing: {path} is {error} ({UNREADABLE.get(str(error), 'unreadable')})") from None
+    out: dict[str, dict[str, Any]] = {}
+    for row in found:
+        key, opening = row.get("key"), read_opening(row)
+        if isinstance(key, str) and lab_files.KEY.fullmatch(key) and opening is not None:
+            out[key] = opening
+    return out
+
+
+def read_closings(base: Path) -> dict[str, dict[str, Any]]:
+    """The store's closings (`data/agent-open-work-closings.jsonl`, written by `export`)."""
+    return read_closings_file(data_path(base, "closings"))
+
+
+def raw_closing(raw: Mapping[str, Any]) -> Closing:
+    """The `Closing` a raw state's text is the tail of: with its kept opening and length when the raw state carries them
+    and its text is a whole tail, else the text as a whole message (`closing_of`). Pure."""
+    text = raw["hand_off"]
+    found = read_opening(raw)
+    if found is not None and len(text) == CLOSING_TEXT_MAX_CHARS and found["chars"] > len(text):
+        return Closing(found["opening"], text, found["chars"])
+    return closing_of(text)
+
+
+def raw_state(raw: Mapping[str, Any], version: int | None = None) -> str:
+    """THE state of a raw turn (`TurnSides.raw`, or a golden case's state) at a question version, the served one by
+    default: its closing with any kept opening (`raw_closing`), its request and its facts. Each version reads what it
+    reads of them, so the served version's state never changes by being handed more."""
+    version = open_work.QUESTION_VERSION if version is None else version
+    return open_work.decide_state(raw_closing(raw), raw.get("request"), facts=raw.get("facts"), version=version)
+
+
+class LedgerTurns(NamedTuple):
+    """What the session ledger knows of each linked verdict's turn (`ledger_turns`)."""
+
+    requests: dict[str, str | None]
+    openings: dict[str, dict[str, Any]]
+    read: bool
+
+
+#: The ledger's names for a turn a person opened (tldrack `ledger/fold.py` `HUMAN_ORIGINS`): typed, or a slash command.
+LEDGER_TYPED = ("human", "command")
+_OPENER = "(SELECT o.text FROM messages o WHERE o.file_id = m.file_id AND o.turn_idx = m.turn_idx ORDER BY o.seq LIMIT 1)"
+#: Every linked verdict's closing: keyed by the state it judged, which is how the rack grades it.
+LEDGER_TURNS_SQL = (
+    f"SELECT l.state_key, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
+    "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' "
+    "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx "
+    "WHERE l.method != 'none' AND l.state_key IS NOT NULL"
+)
+#: Every agent message, linked or not: the texts the export took before the rack judged anything (most of a training
+#: record) are found by their tail's own key. Measured 2026-12-05: a quarter of the long rows linked none, half this.
+LEDGER_MESSAGES_SQL = (
+    f"SELECT m.text, t.origin, {_OPENER} AS opener FROM messages m "
+    "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx WHERE m.role = 'agent'"
+)
+
+
+def ledger_turns(root: Path | None = None) -> LedgerTurns:
+    """Each turn the session ledger holds, opened READ-ONLY (`store.connect(readonly=True)`: it creates, migrates and
+    writes nothing): the request that opened it (None when a hook, a task or a child did) and, for a closing past the
+    tail, its own opening and length. A linked verdict's turn first, keyed by its state key (the ledger's text in
+    `texts`) and the closing's own keys (`heard_keys`); then every agent message by its tail's key alone, which never
+    displaces a linked one. A closing the index cut (`fold.TRUNCATED`) gives nothing, its end being gone; a turn the
+    ledger cannot name an origin for gives no request. No ledger, or one that will not read, is `read=False` and
+    nothing: the export's files still stand."""
+    from tldrack.ledger import store
+
+    root = store.ledger_dir() if root is None else root
+    requests: dict[str, str | None] = {}
+    openings: dict[str, dict[str, Any]] = {}
+    if not (root / store.DB_NAME).is_file():
+        return LedgerTurns(requests, openings, False)
+    try:
+        conn = store.connect(root, readonly=True)
+        try:
+            linked = conn.execute(LEDGER_TURNS_SQL).fetchall()
+            every = conn.execute(LEDGER_MESSAGES_SQL).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return LedgerTurns({}, {}, False)
+    taken: set[str] = set()
+    for row in linked:
+        found = _ledger_turn(row)
+        if found is not None:
+            closing, origin, request = found
+            keys = dict.fromkeys((row["state_key"], *heard_keys(closing.tail)))
+            _keep(keys, origin, request, stored_opening(closing), requests, openings)
+            taken.update(keys)
+    for row in every:
+        found = _ledger_turn(row)
+        if found is not None and text_key(found[0].tail) not in taken:
+            closing, origin, request = found
+            _keep((text_key(closing.tail),), origin, request, stored_opening(closing), requests, openings)
+    return LedgerTurns(requests, openings, True)
+
+
+def _ledger_turn(row: sqlite3.Row) -> tuple[Closing, str | None, str | None] | None:
+    """`(closing, origin, request)` of one ledger row, None for a closing the index cut or one with no text."""
+    text = row["text"]
+    if not isinstance(text, str) or not text.strip() or text.endswith(LEDGER_TRUNCATED):
+        return None
+    opener, origin = row["opener"], row["origin"]
+    request = stored_request(opener) if origin in LEDGER_TYPED and isinstance(opener, str) else None
+    return closing_of(text), origin, request
+
+
+def _keep(
+    keys: Iterable[str],
+    origin: str | None,
+    request: str | None,
+    opening: dict[str, Any] | None,
+    requests: dict[str, str | None],
+    openings: dict[str, dict[str, Any]],
+) -> None:
+    """File one ledger turn under `keys`: a typed request wins over None, as in `merge_requests`."""
+    for key in keys:
+        if origin is not None and requests.get(key) is None:
+            requests[key] = request
+        if opening is not None:
+            openings.setdefault(key, opening)
+
+
+@dataclass(frozen=True)
+class TurnSides:
+    """What the store knows beside each text: its turn's request, facts and closing opening (§ the turn beside its
+    closing). A key absent is unknown; a request of None is a turn nobody typed."""
+
+    requests: Mapping[str, str | None] = field(default_factory=dict)
+    facts: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    openings: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+
+    @staticmethod
+    def _find(table: Mapping[str, Any], key: str | None, text: str) -> tuple[bool, Any]:
+        for each in (*((key,) if key is not None else ()), *heard_keys(text)):
+            if each in table:
+                return True, table[each]
+        return False, None
+
+    def request(self, key: str | None, text: str) -> tuple[bool, str | None]:
+        """`(known, request)` of a text's turn, by its key, then its own keys (`heard_keys`)."""
+        return self._find(self.requests, key, text)
+
+    def raw(self, key: str | None, text: str) -> dict[str, Any]:
+        """THE raw state of a stored text: `{hand_off, request}`, and its facts and closing opening when known. Pure."""
+        raw: dict[str, Any] = {"hand_off": text, "request": self.request(key, text)[1]}
+        found, facts = self._find(self.facts, key, text)
+        if found:
+            raw["facts"] = facts
+        found, opening = self._find(self.openings, key, text)
+        if found:
+            raw.update(opening)
+        return raw
+
+
+def read_sides(base: Path, *, ledger: Path | None = None) -> TurnSides:
+    """The export's three files, with the session ledger's turns (`ledger_turns`, at `ledger` or the bridge's own
+    ledger directory) where the export knows none. A typed request wins over None, as in `merge_requests`."""
+    turns = ledger_turns(ledger)
+    requests: dict[str, str | None] = dict(turns.requests)
+    for key, request in read_requests(base).items():
+        if request is not None or key not in requests:
+            requests[key] = request
+    return TurnSides(requests, read_facts(base), {**turns.openings, **read_closings(base)})
+
+
 def export_turn_ends(base: Path, roots: Iterable[Path], *, limit: int) -> tuple[int, int, int]:
     """`export` into the store, its requests and facts beside it: what `export-open-work` and the retrain's export
     step run."""
@@ -651,6 +890,7 @@ def export_turn_ends(base: Path, roots: Iterable[Path], *, limit: int) -> tuple[
         requests_out=data_path(base, "requests"),
         also_keys=ledger_keys,
         facts_out=data_path(base, "facts"),
+        closings_out=data_path(base, "closings"),
     )
 
 
@@ -1070,8 +1310,9 @@ def effective_labels(model_rows: Iterable[Mapping[str, Any]], operator: Operator
     return labels
 
 
-def judged_key(text: str) -> str:
-    """The key of the state Laya judges for `text`: what a training row and a swept row really are.
+def judged_key(text: str, raw: Mapping[str, Any] | None = None) -> str:
+    """The key of the state Laya judges for `text`, at the served version, from its turn's `raw` state when known
+    (`raw_state`; else the text alone): what a training row and a swept row really are.
 
     ONE TEXT, TWO KEYS. A hand-off past Laya's window is judged as its fitted state (`open_work.fit_hand_off`). The
     export keys it by the FULL text, which is the key Sonnet labels and the deck grades. The ledger keeps the fitted
@@ -1079,45 +1320,52 @@ def judged_key(text: str) -> str:
     both can carry a label, and both train and sweep as the same bytes. A hold-out that knew only the labelled key
     trained a reserve text through its other key, and an operator's grade trained beside Sonnet's label on one state.
     So a held-out key holds out its judged state (`held_out`), and a judged state is one row (`training_rows`)."""
-    return text_key(open_work.decide_state(text))
+    return text_key(raw_state(raw if raw is not None else {"hand_off": text}))
 
 
-def held_out(keys: Iterable[str], found: Mapping[str, str]) -> frozenset[str]:
-    """`keys`, and the judged-state key of each one that has text: what no training row may be (`judged_key`). Pure."""
+def held_out(keys: Iterable[str], found: Mapping[str, str], sides: TurnSides | None = None) -> frozenset[str]:
+    """`keys`, and the judged-state key of each one that has text (`judged_key`, of its turn as `sides` knows it):
+    what no training row may be. Pure."""
     keys = frozenset(keys)
-    return keys | {judged_key(found[key]) for key in keys if key in found}
+    sides = sides or TurnSides()
+    return keys | {judged_key(found[key], sides.raw(key, found[key])) for key in keys if key in found}
 
 
 def reserve_held(base: Path, operator: OperatorFold, surface: str = SURFACE) -> tuple[label_budget.Budget, frozenset[str]]:
     """(the label budget now, `held_out` of its reserve): the ONE set `build` leaves out and the trainer's door
     (`train.withhold_reserve`) checks again, so the two never disagree about a fresh build."""
     budget = label_budget.read(base, surface, operator)
-    return budget, held_out(budget.reserve, texts(base, surface))
+    return budget, held_out(budget.reserve, texts(base, surface), read_sides(base))
 
 
 def golden_held(base: Path) -> frozenset[str]:
     """Every golden case's keys (`review_data.golden_keys`) and its judged state's, read from the case's own text:
     a public case is not in the export."""
     public, _public_code, private, _private_code = review_data.golden_suites(base, SUITE)
-    return review_data.golden_keys(base, SUITE) | {judged_key(case["state"]["hand_off"]) for case in (*public, *private)}
+    cases = (*public, *private)
+    return review_data.golden_keys(base, SUITE) | {judged_key(case["state"]["hand_off"], case["state"]) for case in cases}
 
 
 def training_rows(
-    unlabelled: list[dict[str, Any]], labels: list[dict[str, Any]], exclude: frozenset[str] = frozenset()
+    unlabelled: list[dict[str, Any]],
+    labels: list[dict[str, Any]],
+    exclude: frozenset[str] = frozenset(),
+    sides: TurnSides | None = None,
 ) -> list[dict[str, Any]]:
-    """laya-train rows over the SERVED state and question. Pure.
+    """laya-train rows over the SERVED state and question, each built from its turn as `sides` knows it. Pure.
 
     Never a text `exclude` names, by its label key, its text's key or its judged state's. One row per judged state:
     an operator label (`by: operator`) on it beats a model's, and of two labels of one rank the later wins.
     `judged_key` owns why."""
     by_key = {row["key"]: row["hand_off"] for row in unlabelled}
+    sides = sides or TurnSides()
     out: dict[str, dict[str, Any]] = {}
     operator_states: set[str] = set()
     for label_row in labels:
         text = by_key.get(label_row["key"])
         if text is None:
             continue
-        state = open_work.decide_state(text)
+        state = raw_state(sides.raw(label_row["key"], text))
         judged = text_key(state)
         if not exclude.isdisjoint((label_row["key"], text_key(text), judged)):
             continue
@@ -1277,11 +1525,12 @@ def build_set(base: Path) -> Built:
     model_rows = [*extra.labels, *local_rows, *sonnet_rows]
     labels = effective_labels(model_rows, operator)
     found = texts(base, SURFACE)
+    sides = read_sides(base)
     golden = golden_held(base)
     budget, held = reserve_held(base, operator)
     unlabelled = [{"key": key, "hand_off": text} for key, text in {**extra.texts, **found}.items()]
     wanted = [{"key": key, **label} for key, label in labels.items()]
-    unique = training_rows(unlabelled, wanted, golden | held)
+    unique = training_rows(unlabelled, wanted, golden | held, sides)
     leaked = {
         row["key"]
         for row in unique
@@ -1294,7 +1543,9 @@ def build_set(base: Path) -> Built:
     train = [row for row in out_rows if state_bucket(row["state"]) >= EVAL_PERCENT]
     modelled = {row.get("key") for row in sonnet_rows}
     is_golden = {
-        key for key in labels if key in found and not golden.isdisjoint((key, text_key(found[key]), judged_key(found[key])))
+        key
+        for key in labels
+        if key in found and not golden.isdisjoint((key, text_key(found[key]), judged_key(found[key], sides.raw(key, found[key]))))
     }
     curated = {row["key"] for row in extra.labels}
     stats = {
