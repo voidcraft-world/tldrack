@@ -1,11 +1,13 @@
 """One sampler per device: started by a read, stopped by the absence of one.
 
 ── WHY IT COSTS NOTHING WHEN NOBODY LOOKS ────────────────────────────────────
-Every GET `touch()`es every sampler. A sampler that has not been touched for
-`IDLE_STOP_SECONDS` stops: this machine's thread exits, a remote host's ssh stream
-is killed (and its loop dies on its next write). The rack only polls while the
-DEVICES section is open and on screen (`ui/src/agent-rack/devices-client.ts`),
-so a closed section or a hidden rack sends nothing and every sampler winds down.
+Every GET of the state route `touch()`es every sampler. A sampler that has not been
+touched for `IDLE_STOP_SECONDS` stops: this machine's thread exits, a remote host's
+ssh stream is killed (and its loop dies on its next write). The rack reads that route
+only while the DEVICES section is open and on screen
+(`ui/src/agent-rack/devices-client.ts`), so a closed section or a hidden rack touches
+none and every sampler winds down. What a closed section does read, each disk, is not
+a sampler's: owned by disk.py — see the note there.
 
 ── WHY A GET NEVER WAITS ─────────────────────────────────────────────────────
 A request thread reads the last sample under a lock and returns. Connecting to a

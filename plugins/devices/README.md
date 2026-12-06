@@ -3,7 +3,9 @@
 A tldrack plugin that feeds the rack's **DEVICES** section: CPU and memory for this machine and for
 every compute host you list, as `2.2/10 · 22%` cores busy and `21.4/32 GB · 67%` memory used. Where a
 device reports them, the GPU's utilisation sits on the CPU row and swap on the memory row, so a device
-stays two rows tall. Optionally, which tmux session holds the memory here, who holds your resource lease, and what each
+stays two rows tall. A device whose disk is running out grows a third row, `DISK 884/995 GB · 89%`, and
+only then: with a quarter or more of the disk left, nothing about it is drawn. A closed section says the
+same in its head. Optionally, which tmux session holds the memory here, who holds your resource lease, and what each
 host is running.
 
 **Off by default.** On, it opens one long-lived ssh stream to each compute host while the section is
@@ -117,6 +119,7 @@ instance) and a process whose command line contains one of these strings is neve
    "cpu_busy": 2.2, "mem_used": 22977224704, "mem_total": 34359738368,
    "swap_used": 2147483648, "swap_total": 4294967296, "swap_rate": 0,
    "gpu_pct": 38.0, "gpu_mem_used": 9663676416, "gpu_mem_total": null, "age_s": 0.8, "error": null,
+   "disk": {"total": 2000398934016, "free": 1203257483264, "age_s": 12.4, "error": null},
    "session_memory": {"sessions": [{"session": "fix-login", "rss": 1073741824, "procs": 9}], "more": 0,
                       "orphans": {"rss": 0, "procs": 0}}}]}
 ```
@@ -133,17 +136,32 @@ This machine comes first, then each host in `hosts.json` order.
 | `gpu_pct` | the busiest GPU's utilisation, 0–100; `null` on a device that reports no GPU (this machine on Linux, a Linux host without `nvidia-smi`) |
 | `gpu_mem_used` / `gpu_mem_total` | bytes, summed over every GPU. Apple silicon shares one memory with the CPU, so its total is `null` |
 | `age_s` | seconds since that sample |
+| `disk` | `{total, free, age_s, error}`, bytes, of the volume that holds the home directory; `null` until the first check ends. `free` is what an unprivileged process can still write, and `age_s` ages this reading on its own: a disk is checked far less often than a sample is taken. A failed check keeps the last reading and puts why in `error`; a first check that fails has `error` and `null` for the rest |
 | `session_memory` | this machine only, `null` until the first read: `{sessions: [{session, rss, procs, cpu_pct}], age_s, more, orphans: {rss, procs}}`, bytes, largest first. CPU is the OS process average (100% = one core); absent means unavailable. `age_s` ages the session sample independently of machine samples. Summed RSS is a ranking: it will not add up to the memory meter |
 | `lease` | this machine only, and only with the `lease` setting; `null` until the first read |
 | `jobs` | each host, only with the `jobs` setting; `null` until the first sample: `{window_s, rows, error, age_s}` |
 
-The page makes every percentage and string (`ui/src/engine/terminal/device-readout.ts`). Any method but
-GET is 405.
+`GET http://127.0.0.1:<status-port>/plugin/devices/disk` is every device's `disk` and nothing else, in the
+same order:
+
+```jsonc
+// values invented
+{"version": 1, "devices": [
+  {"name": "local", "local": true, "disk": {"total": 2000398934016, "free": 1203257483264, "age_s": 3.1, "error": null}},
+  {"name": "compute-0", "local": false, "disk": null}]}
+```
+
+It starts no sampler. The rack reads it while DEVICES is closed, so a closed section still says a disk is
+low.
+
+The page makes every percentage and string, and decides when a disk is low enough to draw
+(`ui/src/engine/terminal/device-readout.ts`). Any method but GET is 405.
 
 ## What it costs
 
-Nothing while nobody is looking. Every GET touches each device's sampler, and a sampler with no GET for
-45 s stops. The rack polls only while DEVICES is open and on screen.
+Nothing while nobody is looking. Every GET of `/state` touches each device's sampler, and a sampler with
+no such GET for 45 s stops. The rack reads `/state` only while DEVICES is open and on screen. Closed, it
+reads `/disk` once a minute instead, which touches no sampler (the second table below).
 
 | Device | How | Per 2 s sample |
 |---|---|---|
@@ -155,6 +173,16 @@ Nothing while nobody is looking. Every GET touches each device's sampler, and a 
 `session_memory` (and `lease`) run on this machine's sampling thread every 10 s, and only while the
 section is open: one `ps` and one `tmux` each time. The `jobs` command, when set, is a second stream per
 host, started and stopped with the first.
+
+The disk is the one readout that outlives a closed section, on a clock of its own:
+
+| Device | How | When |
+|---|---|---|
+| this machine | one `statvfs` call, in the GET | at most every 10 s while either route is read |
+| a host | one `ssh <alias> df -Pk "$HOME"`, on its own thread | every minute while DEVICES is open; every hour while it is closed and a rack page is open; never with no page open |
+
+A check that fails is tried again after 5 minutes at the most, and gives up on its own after 30 s. Why a
+disk is not a line on the sample stream: `disk.py`.
 
 A GET never waits on ssh. A host that is asleep reads as `connecting`, then `down` with ssh's error, and
 the stream retries after 5 s, then 15 s, then 60 s. A stream with no first sample after 45 s is killed

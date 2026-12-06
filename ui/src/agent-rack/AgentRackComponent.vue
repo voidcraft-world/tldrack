@@ -1124,6 +1124,8 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 // without the plugin: no section. Open/closed belongs to the payload's owner,
 // because closing is what stops the sampling (`devices-client.ts`).
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
+// A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_disk` — see the note there.
+const devices_disk = computed(() => payload.value?.devices_disk ?? null);
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
 const missions = computed(() => payload.value?.missions ?? null);
@@ -2721,6 +2723,11 @@ onUnmounted(() => {
                 @click="send('devices')"
             >
                 <span>DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span>
+                <span
+                    v-if="devices_disk"
+                    :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_disk.bad }]"
+                    :title="devices_disk.title"
+                >{{ devices_disk.text }}</span>
                 <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
             </button>
             <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
@@ -2741,12 +2748,12 @@ onUnmounted(() => {
                     <template v-for="meter in device.meters" :key="meter.label">
                         <span class="device__kind">{{ meter.label }}</span>
                         <span class="device__value">{{ meter.text }}</span>
-                        <span :class="['device__pct', { 'device__pct--warn': meter.warn }]">{{ meter.pct === null ? '—' : `${meter.pct}%` }}</span>
-                        <span :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn }]" aria-hidden="true">
+                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{ meter.pct === null ? '—' : `${meter.pct}%` }}</span>
+                        <span :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]" aria-hidden="true">
                             <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
                         </span>
                         <!-- Always a cell, empty without a readout: the grid places a meter's cells by count. -->
-                        <span :class="['device__side', { 'device__side--warn': meter.side?.warn }]">
+                        <span :class="['device__side', { 'device__side--warn': meter.side?.warn, 'device__side--bad': meter.side?.bad }]">
                             <template v-if="meter.side"><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template>
                         </span>
                     </template>
@@ -3209,6 +3216,15 @@ onUnmounted(() => {
 }
 /* After the shared rule: an opaque head, so the rows scroll under it (`.rack__devices`). */
 .rack__devices-head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
+/* A closed section's alarm sits against the arrow and is the one part of the head that gives way: the label and
+   the arrow keep their width, and a narrow rack clips the flag's tail (the device's name, never the number). */
+.rack__devices-head > span { flex: 0 0 auto; }
+.rack__devices-head > .rack__devices-flag {
+    flex: 0 1 auto; min-width: 0; margin-left: auto; margin-right: 10px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--fui-warn, #f8c146);
+}
+.rack__devices-head > .rack__devices-flag--bad { color: var(--fui-bad, #ff7b72); }
 .rack__devices-list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 6px; }
 /* name | CPU/RAM | value | % | meter | GPU/SWAP — one row per meter, the name spanning them. The last cell is
    the row's second readout (`device-readout.ts` `DeviceSide`): it takes its text's width, the bar gives way. */
@@ -3257,6 +3273,9 @@ onUnmounted(() => {
 .device__meter { height: 3px; }
 .device__side { text-align: right; white-space: nowrap; font-size: 11.5px; opacity: 0.8; }
 .device__side--warn { color: #f8c146; opacity: 1; }
+/* A disk's second step, after the amber every meter has: after the `--warn` rules, so it wins where both are set. */
+.device__pct--bad,
+.device__side--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
 .device--wait .device__side { opacity: 0.5; }
 /* Who holds that memory: a ranking under the meters, on the row's whole width. */
 .device__memory { grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 0 0 0 13px; display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; opacity: 0.8; }

@@ -50,7 +50,7 @@ import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
 import { exited_readout, is_service_session, service_for_session, service_readout, type DevServiceRow } from './service-sessions.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
-import { device_rows, type DeviceRow, type DevicesState } from './device-readout.ts';
+import { device_rows, disk_flag, type DeviceRow, type DevicesState, type DiskFlag, type DisksState } from './device-readout.ts';
 import type { RepoSlot } from './repo-payload.ts';
 
 /**
@@ -476,6 +476,11 @@ export interface RackPayload {
     /** Is the DEVICES section open? Sent with `devices`; the host owns it (`'devices'` action). */
     devices_open?: boolean;
     /**
+     * A CLOSED section's alarm: a disk is low (`device-readout.ts` `disk_flag`). Never set while the
+     * section is open, where the low device's own row says it, and absent while every disk has room.
+     */
+    devices_disk?: DiskFlag;
+    /**
      * The ↺ list — recent closes, one press to reopen, and the sessions a reboot took down,
      * one press (or RESTORE ALL) to restore. Absent while the bridge offers neither, and absent
      * grows no button. The host owns it (`agent-rack/closed-client.ts`; the `'closed'`,
@@ -755,6 +760,8 @@ export interface RackViewInput {
      * section was once on this page, and opening it asks. See `RackPayload.devices`.
      */
     devices_mounted?: boolean;
+    /** `GET /plugin/devices/disk`, read while the section is closed; omit where it did not answer — see `RackPayload.devices_disk`. */
+    devices_disk?: DisksState;
     /** Omit while there is nothing to reopen — see `RackPayload.closed`. */
     closed?: ClosedView;
     /** Omit while the search box is empty — see `RackPayload.chat_search`. */
@@ -987,6 +994,10 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
         // Unread, not absent: owned by `RackPayload.devices` — see the note there.
         payload.devices = [];
         payload.devices_open = input.devices_open ?? true;
+    }
+    if (payload.devices !== undefined && payload.devices_open === false && input.devices_disk !== undefined) {
+        const flag = disk_flag(input.devices_disk);
+        if (flag) payload.devices_disk = flag;
     }
     if (input.closed !== undefined) payload.closed = input.closed;
     if (input.chat_search !== undefined) payload.chat_search = input.chat_search;

@@ -3,21 +3,42 @@ import assert from 'node:assert/strict';
 
 import {
     DEVICE_WARN_PCT,
+    DISK_AGED_S,
+    DISK_BAD_FREE_PCT,
+    DISK_SHOWN_FREE_PCT,
     SWAP_SHOWN_RATE,
     SWAP_WARN_RATE,
     device_rows,
     devices_signature,
+    disk_flag,
+    disks_signature,
     parse_devices,
+    parse_disks,
     span_text,
+    type DeviceDisk,
     type DeviceSample,
     type DevicesState,
+    type DisksState,
     type HostJob,
 } from '../../src/engine/terminal/device-readout.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
-import { create_devices_poller, read_devices_open, write_devices_open } from '../../src/agent-rack/devices-client.ts';
+import {
+    DEVICES_DISK_POLL_MS,
+    create_devices_disk_poller,
+    create_devices_poller,
+    read_devices_open,
+    write_devices_open,
+} from '../../src/agent-rack/devices-client.ts';
 import { host_label, LOCAL_HOST } from '../../src/engine/terminal/local-host.ts';
 
 const GIB = 1024 ** 3;
+/** A disk's unit is decimal: `device-readout.ts` says why. */
+const DISK_GB = 1000 ** 3;
+
+/** A disk `used_gb` full of `total_gb`, read `age_s` seconds ago. */
+function disk(used_gb: number, total_gb: number, age_s: number | null = 1): DeviceDisk {
+    return { total: total_gb * DISK_GB, free: (total_gb - used_gb) * DISK_GB, age_s };
+}
 
 function device(overrides: Partial<DeviceSample> = {}): DeviceSample {
     return {
@@ -40,6 +61,7 @@ function device(overrides: Partial<DeviceSample> = {}): DeviceSample {
         session_memory: null,
         jobs: null,
         lease: null,
+        disk: null,
         ...overrides,
     };
 }
@@ -405,6 +427,215 @@ describe('create_devices_poller', () => {
         await h.poller.tick();
         assert.equal(h.changes(), 2);
         assert.equal(devices_signature(h.poller.state()), devices_signature(state(device({ cpu_busy: 3.0 }))));
+    });
+});
+
+describe('a disk is drawn only while it is low', () => {
+    const meters = (sample: DeviceSample) => device_rows(state(sample))[0].meters;
+
+    test(`with ${DISK_SHOWN_FREE_PCT}% or more left nothing is drawn: the row is what it was without a disk`, () => {
+        assert.deepEqual(meters(device({ disk: disk(100, 500) })), meters(device()));
+        assert.deepEqual(meters(device({ disk: disk(375, 500) })), meters(device()), 'exactly a quarter left is room');
+    });
+
+    test('under that, a third meter in amber, with what is left beside it', () => {
+        assert.deepEqual(meters(device({ disk: disk(400, 500) }))[2], {
+            label: 'DISK',
+            text: '400/500 GB',
+            pct: 80,
+            warn: true,
+            side: { label: 'LEFT', text: '100 GB', warn: true, title: '100 GB left' },
+        });
+        assert.equal(meters(device({ disk: disk(375.5, 500) }))[2].pct, 75, 'the line is drawn on the unrounded share');
+    });
+
+    test(`red at ${100 - DISK_BAD_FREE_PCT}% full, and on the side readout with it`, () => {
+        const amber = meters(device({ disk: disk(449.9, 500) }))[2];
+        assert.deepEqual([amber.pct, amber.bad, amber.side?.bad], [89, undefined, undefined]);
+        const red = meters(device({ disk: disk(450, 500) }))[2];
+        assert.deepEqual([red.pct, red.warn, red.bad, red.side?.bad], [90, true, true, true]);
+    });
+
+    test('how full rounds down: 100% is a disk with nothing left', () => {
+        assert.equal(meters(device({ disk: disk(499.9, 500) }))[2].pct, 99);
+        const full = meters(device({ disk: disk(500, 500) }))[2];
+        assert.deepEqual([full.pct, full.side?.text], [100, '0 MB']);
+    });
+
+    test('what is left keeps a decimal only where it is a tenth of the number', () => {
+        const left = (used: number, total: number) => meters(device({ disk: disk(used, total) }))[2].side?.text;
+        assert.equal(left(230.9, 238), '7.1 GB');
+        assert.equal(left(237.36, 238), '640 MB');
+        assert.equal(left(6800, 8000), '1.2 TB');
+    });
+
+    test('from a terabyte the numbers are in TB, so the column is no wider than memory', () => {
+        const big = meters(device({ disk: disk(1800, 2000) }))[2];
+        assert.deepEqual([big.text, big.side?.text], ['1.8/2 TB', '200 GB']);
+        assert.equal(meters(device({ disk: disk(3500, 4500) }))[2].text, '3.5/4.5 TB');
+    });
+
+    test('the sentence says the disk, drawn or not, and how old the reading is once that matters', () => {
+        const title = (sample: DeviceSample) => device_rows(state(sample))[0].title;
+        assert.match(title(device({ disk: disk(100, 500) })), /memory used \(67%\) · disk 100\/500 GB used \(20%\), 400 GB left$/);
+        assert.match(title(device({ disk: disk(400, 500, DISK_AGED_S - 1) })), /disk 400\/500 GB used \(80%\), 100 GB left$/);
+        assert.match(title(device({ disk: disk(400, 500, 840) })), /100 GB left, checked 14m ago$/);
+        assert.doesNotMatch(title(device()), /disk/);
+    });
+
+    test('a low disk outlives its device going down: the host that filled up still says so', () => {
+        const [row] = device_rows(state(device({ name: 'box-2', local: false, state: 'down', error: 'ssh: connect timed out', disk: disk(495, 500, 7200) })));
+        assert.deepEqual([row.status, row.tone], ['OFFLINE', 'bad']);
+        assert.deepEqual(row.meters.map((meter) => [meter.label, meter.pct, meter.bad]), [['DISK', 99, true]]);
+        assert.match(row.title, /BOX-2 · Darwin arm64 · disk 495\/500 GB used \(99%\), 5\.0 GB left, checked 2h ago · offline · ssh: connect timed out$/);
+        const [roomy] = device_rows(state(device({ state: 'down', disk: disk(100, 500) })));
+        assert.deepEqual(roomy.meters, []);
+    });
+
+    test('a disk read before the first sample does not hide CONNECTING', () => {
+        const [row] = device_rows(state(device({ state: 'connecting', cores: null, cpu_busy: null, mem_total: null, mem_used: null, disk: disk(400, 500) })));
+        assert.deepEqual([row.status, row.tone, row.meters.map((meter) => meter.label)], ['CONNECTING', 'wait', ['DISK']]);
+    });
+
+    test('a reading that ages past a minute does not repaint the rack every poll', () => {
+        const at = (age_s: number) => devices_signature(state(device({ disk: disk(400, 500, age_s) })));
+        assert.equal(at(3), at(60));
+        assert.notEqual(at(60), at(600));
+    });
+
+    test('a row is read from `disk`, and anything short of a size and a free amount is no reading', () => {
+        const parsed = (raw: unknown) => parse_devices({ devices: [{ name: 'local', state: 'up', disk: raw }] })?.devices[0].disk;
+        assert.deepEqual(parsed({ total: 500, free: 100, age_s: 3, error: null }), { total: 500, free: 100, age_s: 3 });
+        assert.deepEqual(parsed({ total: 500, free: 100 }), { total: 500, free: 100, age_s: null });
+        for (const raw of [undefined, null, 'full', { total: null, free: null, age_s: null, error: 'asleep' }, { total: 0, free: 0 }, { total: 100, free: 200 }]) {
+            assert.equal(parsed(raw), null);
+        }
+    });
+});
+
+describe('a closed section still says a disk is low', () => {
+    const disks = (...devices: DisksState['devices']): DisksState => ({ devices });
+    const BASE = { rows: [], focused: null, reachable: true, max_sessions: 8 };
+
+    test('parse_disks: a disks document, its named rows, each with a reading or none', () => {
+        assert.equal(parse_disks(null), null);
+        assert.equal(parse_disks({ ok: false, error: 'unknown route /disk' }), null);
+        assert.deepEqual(
+            parse_disks({
+                version: 1,
+                devices: [
+                    { name: 'local', local: true, disk: { total: 500, free: 100, age_s: 2, error: null } },
+                    { name: 'box-2', local: false, disk: null },
+                    { name: '', disk: { total: 500, free: 100 } },
+                    'junk',
+                ],
+            }),
+            disks({ name: 'local', disk: { total: 500, free: 100, age_s: 2 } }, { name: 'box-2', disk: null }),
+        );
+    });
+
+    test('no flag while every disk read so far has room', () => {
+        assert.equal(disk_flag(disks()), null);
+        assert.equal(disk_flag(disks({ name: 'local', disk: disk(100, 500) }, { name: 'box-2', disk: null })), null);
+    });
+
+    test('one low disk: its share and its device', () => {
+        assert.deepEqual(disk_flag(disks({ name: 'local', disk: disk(400, 500) }, { name: 'box-2', disk: disk(10, 500) })), {
+            text: 'DISK 80% · LOCAL',
+            title: 'LOCAL: disk 400/500 GB used (80%), 100 GB left',
+            bad: false,
+        });
+    });
+
+    test('several: the fullest is named, the rest are counted, and red is the fullest one’s', () => {
+        const flag = disk_flag(
+            disks({ name: 'local', disk: disk(400, 500) }, { name: 'box-2', disk: disk(231, 238, 840) }, { name: 'box-3', disk: disk(420, 500) }),
+        );
+        assert.deepEqual(flag, {
+            text: 'DISK 97% · BOX-2 +2',
+            title:
+                'BOX-2: disk 231/238 GB used (97%), 7.0 GB left, checked 14m ago'
+                + ' · BOX-3: disk 420/500 GB used (84%), 80 GB left'
+                + ' · LOCAL: disk 400/500 GB used (80%), 100 GB left',
+            bad: true,
+        });
+    });
+
+    test('the payload carries the flag only while the section is closed', () => {
+        const low = disks({ name: 'local', disk: disk(400, 500) });
+        const closed = build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_disk: low });
+        assert.equal(closed.devices_disk?.text, 'DISK 80% · LOCAL');
+        const open = build_rack_payload({ ...BASE, devices: state(device({ disk: disk(400, 500) })), devices_open: true, devices_disk: low });
+        assert.equal('devices_disk' in open, false, 'open, the row says it');
+        assert.equal(open.devices?.[0].meters[2].label, 'DISK');
+    });
+
+    test('no flag with room on every disk, and none on a rack with no DEVICES section', () => {
+        const roomy = disks({ name: 'local', disk: disk(100, 500) });
+        assert.equal('devices_disk' in build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_disk: roomy }), false);
+        const low = disks({ name: 'local', disk: disk(400, 500) });
+        assert.equal('devices_disk' in build_rack_payload({ ...BASE, devices_disk: low }), false);
+    });
+
+    test('every answer with room everywhere is one answer; a low disk is a change', () => {
+        assert.equal(disks_signature(null), '');
+        assert.equal(disks_signature(disks({ name: 'local', disk: disk(100, 500) })), disks_signature(disks({ name: 'local', disk: disk(200, 500) })));
+        assert.notEqual(disks_signature(disks({ name: 'local', disk: disk(100, 500) })), disks_signature(disks({ name: 'local', disk: disk(400, 500) })));
+    });
+});
+
+describe('create_devices_disk_poller', () => {
+    function harness(bodies: unknown[], wanted = () => true) {
+        const calls: string[] = [];
+        const intervals: number[] = [];
+        let changes = 0;
+        const poller = create_devices_disk_poller({
+            base_url: (path) => `http://bridge${path}`,
+            on_change: () => {
+                changes += 1;
+            },
+            wanted,
+            fetch_impl: async (url) => {
+                calls.push(String(url));
+                const body = bodies.shift();
+                if (body === 404) return new Response('{}', { status: 404 });
+                return new Response(JSON.stringify(body), { status: 200 });
+            },
+            set_interval: (_tick, ms) => {
+                intervals.push(ms ?? 0);
+                return 0 as unknown as ReturnType<typeof setInterval>;
+            },
+            clear_interval: () => {},
+        });
+        return { poller, calls, intervals, changes: () => changes };
+    }
+    const answer = (used_gb: number) => ({ version: 1, devices: [{ name: 'local', local: true, disk: disk(used_gb, 500) }] });
+
+    test('an open or hidden section asks nothing', async () => {
+        const h = harness([answer(400)], () => false);
+        await h.poller.tick();
+        assert.equal(h.calls.length, 0);
+    });
+
+    test('reads the disks route once a minute; a plugin without it is "no reading"', async () => {
+        const h = harness([404]);
+        h.poller.start();
+        await h.poller.tick();
+        assert.equal(h.calls[0], 'http://bridge/plugin/devices/disk');
+        assert.deepEqual(h.intervals, [DEVICES_DISK_POLL_MS]);
+        assert.equal(DEVICES_DISK_POLL_MS, 60_000);
+        assert.equal(h.poller.state(), null);
+    });
+
+    test('notifies when the flag changes, not when a roomy disk moves', async () => {
+        const h = harness([answer(100), answer(200), answer(400), answer(400.2)]);
+        await h.poller.tick();
+        await h.poller.tick();
+        assert.equal(h.changes(), 1);
+        await h.poller.tick();
+        assert.equal(h.changes(), 2);
+        await h.poller.tick();
+        assert.equal(h.changes(), 2, '400 and 400.2 of 500 GB draw the same flag');
     });
 });
 
