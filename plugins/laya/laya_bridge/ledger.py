@@ -52,8 +52,8 @@ UNTAGGED = "untagged"
 #: How many surfaces one ledger holds; a tag that would add another is refused (`Ledger.admits`).
 MAX_SURFACES = 32
 ACTIONS = ("shown", "accepted", "converted", "dismissed", "expired")
-KEEP_TEXT = ("agent_open_work",)
-RACK_SURFACES = ("agent_open_work", "coordinator")
+KEEP_TEXT = ("agent_open_work", "agent_turn_intent")
+RACK_SURFACES = ("agent_open_work", "agent_turn_intent", "coordinator")
 ROTATE_BYTES = 16 * 1024 * 1024
 READ_MAX_BYTES = 32 * 1024 * 1024
 KEEP_SEGMENTS = READ_MAX_BYTES // ROTATE_BYTES

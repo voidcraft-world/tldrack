@@ -48,6 +48,13 @@ class (schemas/src/laya-review.ts `REVIEW_NEEDS` owns why).
     applies to the closing). A turn a hook, a task or a child woke has no prompt: no mark.
     A Codex turn's prompt is read from its rollout (`typed_request`); until 2026-12-05 it had
     none, so a Codex ✅ could never carry the mark.
+  · The rule reads punctuation, not intent. "Explain why the cache misses." asks for an answer and
+    has no `?`; "Can you fix the parser?" asks for work and has one. On the operator's own grades
+    (2026-12-05) it caught 1 of 5 READ turns. So Laya is asked the prompt's intent too
+    (`INTENT_QUESTION`, its own ledger surface `INTENT_SURFACE`), on the BASE model (`INTENT_MODEL`
+    owns why). The answer rides the verdict as `asked_p`. `INTENT_MODE` says what it decides: in `shadow` nothing
+    (the rule still draws the mark), in `live` the mark (`turn_asked`), with the rule as the
+    fallback when Laya gave no answer. `laya-lab intent-bench` owns the measurement that moves it.
   · Only on ✅. An open verdict's ⚠️ already asks for a look; 💬 is already an unread reply.
   · It clears like a parked ⚠️ (attention.py § 3): a busy turn voids the verdict and the mark with
     it, and the operator opening that session's pane posts `POST /open-work/read`, which stamps
@@ -118,7 +125,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from tldrack.ledger import claude_fold
 from tldrack.profiles import AGENT_SESSION_ID_RE
@@ -517,10 +524,95 @@ def asks_question(request: str | None) -> bool:
     return ends_on_question(request)
 
 
-def with_request(verdict: dict, request: str | None) -> dict:
-    """The verdict stamped with whether its turn asked a question (`asked`), before it lands on the
-    row and in the kept copy. A new dict; the judge's own copy is left alone."""
-    return {**verdict, "asked": asks_question(request)}
+def with_request(verdict: dict, request: str | None, mode: str | None = None) -> dict:
+    """The verdict stamped with whether its turn asked for an answer (`asked`, `turn_asked`), before it
+    lands on the row and in the kept copy. A new dict; the judge's own copy is left alone."""
+    return {**verdict, "asked": turn_asked(verdict, request, mode)}
+
+
+# ── An answer to read: the intent question (module docstring § An answer to read) ──
+
+#: The ledger surface an intent decision is tagged with (`DECIDE_SURFACES`, schemas/src/decide.ts).
+INTENT_SURFACE = "agent_turn_intent"
+#: Bump on ANY wording change to `INTENT_QUESTION` or to what `intent_state` builds; a report records it.
+INTENT_VERSION = 1
+
+INTENT_QUESTION: dict[str, Any] = {
+    "type": "noul",
+    # Chosen 2026-12-05 of nine wordings on the public suite (lab/golden/agent-turn-intent.jsonl), base model:
+    # this one AUC 0.91, "does it ask for work to be done" (inverted) 0.90, "a question to answer" 0.52. On the
+    # operator's own graded turns the work wording fell to 0.50 and this one held at 0.90 (5 READ, 6 DONE), so
+    # it is the one asked. Positive and short, as `OPEN_WORK_QUESTION`'s note says the base model needs.
+    "instructions": "Does this message ask for information, an explanation or an opinion?",
+}
+
+#: Asked of the base checkpoint, never the open-work fine-tune. The two read this question alike (AUC 0.91
+#: and 0.93 on the suite, 0.90 and 0.87 on the operator's grades), but the fine-tune is retrained for its own
+#: question, and nothing gates what a retrain does to one it never trained on. The base model is always
+#: loaded beside it (plugins/laya/laya_bridge/runtime.py `LAYA_MODELS`), so the ask loads nothing.
+INTENT_MODEL = "english"
+
+#: `asked_p` ≥ this → the turn asked for an answer to read (in `live`). The cost rule's pick on the public
+#: suite, 2026-12-05 (`laya-lab intent-bench` prints it): a false 📖 costs `FALSE_ASKED_COST` of a missed one.
+#: Low because the base model's p for this question sits low: AUC is what says it reads intent, not p ≥ 0.5.
+ASKED_AT = 0.15
+
+#: How much worse a false 📖 (an order read as a question) is than a missed one. A missed 📖 is the failure
+#: that started this (an answer the operator had to read, drawn as a plain ✅); a false one costs a glance.
+FALSE_ASKED_COST = 0.5
+
+#: What the intent answer decides. `off`: it is not asked. `shadow`: asked and kept as `asked_p`, while the
+#: `?` rule still draws 📖. `live`: `asked_p` draws 📖, the rule only where Laya gave no answer. `live` is
+#: set in the change that adds the measurement that earns it (`laya-lab intent-bench`): the question beats
+#: the rule, paired, on the operator's READ and DONE grades and on the public suite.
+INTENT_MODES = ("off", "shadow", "live")
+INTENT_MODE = "shadow"
+
+
+def intent_state(request: str) -> str:
+    """The state the intent question reads: the prompt flattened (`flat_request`), its head and end
+    fitted to Laya's window (`fit_hand_off`), because a pasted log ahead of the ask is the long part."""
+    return fit_hand_off(flat_request(request))
+
+
+def turn_asked(verdict: Mapping[str, object], request: str | None, mode: str | None = None) -> bool:
+    """Did the turn's own prompt ask for an answer to read? Pure. Nobody typed one (`request` None):
+    never. In `live` mode (`INTENT_MODE`, read at call time) Laya's `asked_p` decides when it
+    answered; otherwise the `?` rule."""
+    if request is None:
+        return False
+    p = verdict.get("asked_p")
+    if (INTENT_MODE if mode is None else mode) == "live" and _is_unit(p):
+        return float(p) >= ASKED_AT
+    return asks_question(request)
+
+
+def _is_unit(value: object) -> TypeGuard[int | float]:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 1
+
+
+def ask_intent(
+    call: Caller,
+    request: str | None,
+    *,
+    subject: str | None = None,
+    conversation: object = None,
+    mode: str | None = None,
+) -> float | None:
+    """`asked_p`, Laya's p that the prompt asks for an answer to read; None when it is not asked (mode
+    `off`, `INTENT_MODE` read at call time; nobody typed a prompt) or Laya cannot answer at once. One
+    `/decide`, tagged on its own surface; never a wait on a cold model, because the open-work verdict
+    lands only after it."""
+    if (INTENT_MODE if mode is None else mode) == "off" or request is None or not request.strip():
+        return None
+    body: dict[str, Any] = {
+        "state": intent_state(request),
+        "questions": {"q": INTENT_QUESTION},
+        "model": INTENT_MODEL,
+        "ledger": ledger_tag(subject, ASKED_AT, None, conversation, INTENT_VERSION, surface=INTENT_SURFACE),
+    }
+    status, payload = _decide(call, body)
+    return _noul(payload) if status == 200 else None
 
 
 def verdict_row_fields(verdict: dict | None) -> dict[str, object]:
@@ -663,13 +755,16 @@ def ledger_tag(
     done_at: float | None = None,
     conversation: object = None,
     version: int = QUESTION_VERSION,
+    *,
+    surface: str = LEDGER_SURFACE,
 ) -> dict[str, Any]:
     """The `/decide` request's `ledger` field (`layaLedgerTagSchema`). A session name the subject
     pattern refuses is left out rather than sent, so the plugin never 400s the verdict over it.
     `done_threshold` records the ✅ cut, so the RECENT list grades the mark the rack actually drew.
     `conversation` is the hook's `session_id`: hook text, so anything but a UUID is left out too.
-    `version` is the question version the state was built at (`served_version`)."""
-    tag: dict[str, Any] = {"surface": LEDGER_SURFACE, "question_version": version, "threshold": at}
+    `version` is the question version the state was built at (`served_version`); `surface` the
+    question's own (`INTENT_SURFACE` for the intent ask)."""
+    tag: dict[str, Any] = {"surface": surface, "question_version": version, "threshold": at}
     if done_at is not None:
         tag["done_threshold"] = done_at
     if isinstance(subject, str) and LEDGER_SUBJECT.fullmatch(subject):
@@ -763,12 +858,14 @@ def ask_laya(
     clock: Callable[[], float] = time.monotonic,
 ) -> dict | None:
     """One judgement: `{"p", "v", "model", "at", "state_sha", "decision_id", "model_id",
-    "checkpoint"}`, or None when Laya cannot answer this turn. `subject` (the session) and
-    `conversation` (the hook's `session_id`) tag the ledger row.
+    "checkpoint"}` and `asked_p` when the intent question was answered, or None when Laya cannot
+    answer this turn. `subject` (the session) and `conversation` (the hook's `session_id`) tag the
+    ledger rows.
 
     A `TurnReading` is built into its state HERE, at the version the `/status` just read says the
     served checkpoint takes (`served_version`), so the state, its tag and the verdict's `v` cannot
-    disagree. A state already built (a str) is asked as it is, as `QUESTION_VERSION`.
+    disagree. A state already built (a str) is asked as it is, as `QUESTION_VERSION`. Only a
+    `TurnReading` carries the prompt, so only it is asked the intent question (`ask_intent`).
 
     `/decide` starts a cold Laya itself and answers `503 warming`; this waits that out (the
     worker thread is the only thing waiting) and asks once more.
@@ -788,27 +885,55 @@ def ask_laya(
     }
     if model:
         body["model"] = model
-    deadline = clock() + WARM_WAIT_SECONDS
+    status, payload = _decide(call, body, wait_until=clock() + WARM_WAIT_SECONDS, sleep=sleep, clock=clock)
+    verdict = _verdict(payload, model, at, done_at, version) if status == 200 else None
+    if verdict is None:
+        return None
+    verdict["state_sha"] = state_sha(text)
+    if isinstance(state, TurnReading):
+        asked_p = ask_intent(call, state.request, subject=subject, conversation=conversation)
+        if asked_p is not None:
+            verdict["asked_p"] = asked_p
+    return verdict
+
+
+def _decide(
+    call: Caller,
+    body: dict[str, Any],
+    *,
+    wait_until: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[int, dict]:
+    """`/decide` once it is answered: `(status, payload)`. A tag field an older plugin refuses by name
+    is dropped and the ask repeated, a refused tag likewise; `503 warming` is waited out until
+    `wait_until`, and not at all when it is None."""
     while True:
         status, payload = call("/decide", body)
         if status == 200:
-            verdict = _verdict(payload, model, at, done_at, version)
-            return {**verdict, "state_sha": state_sha(text)} if verdict is not None else None
+            return status, payload
         refused = _refused_optional_field(payload, body.get("ledger")) if status == 400 else None
         if refused is not None:
             # A plugin older than the field: keep the rest of the tag, so the row keeps its text.
-            _report_refused_field(refused, payload["detail"])
+            _report_refused_field(refused, payload["detail"], body["ledger"].get("surface"))
             ledger = {key: value for key, value in body["ledger"].items() if key != refused}
             body = {**body, "ledger": ledger}
             continue
         if status == 400 and "ledger" in body and _refused_tag(payload):
-            # The tag is telemetry; the ⚠️ is the product. Ask again untagged.
-            _report_refused_tag(payload["detail"])
+            # The tag is telemetry; the answer is the product. Ask again untagged.
+            _report_refused_tag(payload["detail"], body["ledger"].get("surface"))
             body = {key: value for key, value in body.items() if key != "ledger"}
             continue
-        if status != 503 or payload.get("error") != "warming" or clock() >= deadline:
-            return None
+        if wait_until is None or status != 503 or payload.get("error") != "warming" or clock() >= wait_until:
+            return status, payload
         sleep(WARM_POLL_SECONDS)
+
+
+def _noul(payload: dict) -> float | None:
+    """The `q` answer's noul p of a `/decide` payload, or None when it is not a probability."""
+    answer = (payload.get("answers") or {}).get("q")
+    value = answer.get("noul") if isinstance(answer, dict) else None
+    return float(value) if _is_unit(value) else None
 
 
 def _refused_tag(payload: dict) -> bool:
@@ -845,41 +970,44 @@ def _refused_optional_field(payload: dict, ledger: object) -> str | None:
 
 #: What this process already said the plugin refuses: the tag, or one optional field of it. Once per
 #: process: a refusal repeats on every turn end, and the operator does not read the console that often.
-_tag_refusal_reported = False
-_field_refusals_reported: set[str] = set()
+#: Per surface: a plugin older than the intent surface refuses its tag and still takes the open-work one.
+_tag_refusals_reported: set[str] = set()
+_field_refusals_reported: set[tuple[str, str]] = set()
+#: How a console line names each surface's ask.
+SURFACE_NOUNS = {LEDGER_SURFACE: "open-work", INTENT_SURFACE: "turn-intent"}
 
 
-def _report_refused_tag(detail: str) -> None:
-    """One console line the first time the tag is refused. Without it a cross-lane mismatch
+def _report_refused_tag(detail: str, surface: object = LEDGER_SURFACE) -> None:
+    """One console line the first time a surface's tag is refused. Without it a cross-lane mismatch
     (a field name, the native-caller check) turns every row hash-only and nothing says so."""
-    global _tag_refusal_reported
-    if _tag_refusal_reported:
+    noun = SURFACE_NOUNS.get(surface, "laya") if isinstance(surface, str) else "laya"
+    if noun in _tag_refusals_reported:
         return
-    _tag_refusal_reported = True
-    print(f"tldrack: laya refused the open-work ledger tag ({detail[:200]}); asking untagged")
+    _tag_refusals_reported.add(noun)
+    print(f"tldrack: laya refused the {noun} ledger tag ({detail[:200]}); asking untagged")
 
 
-def _report_refused_field(field: str, detail: str) -> None:
+def _report_refused_field(field: str, detail: str, surface: object = LEDGER_SURFACE) -> None:
     """`_report_refused_tag`'s line for one optional field: the rows stay tagged, but without it
     until the plugin is restarted onto a version that records it."""
-    if field in _field_refusals_reported:
+    noun = SURFACE_NOUNS.get(surface, "laya") if isinstance(surface, str) else "laya"
+    if (noun, field) in _field_refusals_reported:
         return
-    _field_refusals_reported.add(field)
-    print(f"tldrack: laya refused the open-work {OPTIONAL_TAG_FIELDS[field]} ({detail[:200]}); tagging without it")
+    _field_refusals_reported.add((noun, field))
+    print(f"tldrack: laya refused the {noun} {OPTIONAL_TAG_FIELDS[field]} ({detail[:200]}); tagging without it")
 
 
 def _verdict(
     payload: dict, model: str | None, at: float, done_at: float = DONE_AT, version: int = QUESTION_VERSION
 ) -> dict | None:
-    answer = (payload.get("answers") or {}).get("q")
-    value = answer.get("noul") if isinstance(answer, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+    value = _noul(payload)
+    if value is None:
         return None
     decision_id = payload.get("decision_id")
     model_id = payload.get("model_id")
     checkpoint = payload.get("checkpoint")
     return {
-        "p": float(value),
+        "p": value,
         "v": version,
         "model": model or "english",
         "at": at,

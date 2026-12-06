@@ -15,6 +15,9 @@ uv run laya-lab models                      # registered fine-tunes, their held-
 uv run laya-lab golden agent-open-work      # score the SERVED model on the golden cases
 uv run laya-lab golden agent-open-work --all-checkpoints   # the base + every fine-tune on disk, one table
 uv run laya-lab settle agent-open-work      # a signed-off batch loses `provisional` (dry run without --apply)
+uv run laya-lab golden agent-turn-intent    # the intent question on its public suite (base model)
+uv run laya-lab intent-bench                # the intent question against the `?` rule, on the suite and the
+                                            # operator's READ / DONE grades: whether 📖 may go live (intent.py)
 uv run laya-lab unregister coordinator      # back to the base checkpoint (and the code's cut)
 uv run laya-lab compare agent-open-work --voter laya:served --voter other=http://127.0.0.1:8010
                                             # voters side by side: any loopback /v1/systemone server beside Laya,
@@ -114,6 +117,12 @@ text invented and every noun generic. The first 34 are hand-written; the questio
 their numbers flatter the base model, and a held-out set of turn ends from the operator's own sessions is what a
 fine-tune is judged on. The other 166 are agent-written in four categories (failing tests, waiting on the operator,
 done with a caveat, done clean) and tagged `batch-2` and `provisional`.
+`agent-turn-intent` (the rack's 📖, same owner): 60 invented prompts, 30 asking for an answer to read and 30 for
+work, most of them chosen to trip the `?` rule (a polite order asked as a question, an explanation asked without
+one, a pasted log). Agent-written, and the wording was chosen on them; there is no review deck for this question,
+so the operator's own grades are what decide (§ The prompt's intent). Its cases carry `state.request`, not
+`state.hand_off` (`Suite.text_field`), and only `golden` and `settle` take it: every other command is a turn's
+(`golden.TURN_SUITES`).
 
 **The batch sign-off.** A provisional case counts (in the headline, compare and the gate) only once signed off. The
 operator signs off a batch on a sample of 40, spread over its strata by a published rule, in the REVIEW deck's golden
@@ -144,6 +153,28 @@ and it stops at the size the bridge reads, `review_data.UNLABELLED_CAP_BYTES`) �
 confidence, a worse held-out loss), which the gate refuses; two do not. Measured wall-clock, one loop on an Apple-silicon
 laptop under other load: export seconds, labelling a few hundred turn ends a few minutes, a 2-epoch fit of about a
 thousand rows about an hour on MPS, the gate 73 s, `bench` with seven voters 2 min.
+
+## The prompt's intent (`intent-bench`)
+
+📖 marks a ✅ whose turn asked for an answer to read. The rack decided that by punctuation (the prompt's last line
+ends in `?`), which caught 1 of the operator's 5 READ grades. So the bridge also asks Laya the prompt's intent, on
+the base model, and keeps the answer on the verdict (`asked_p`); in `shadow` the rule still draws the mark. The
+question, its cut and the modes: owned by `bridge/tldrack/open_work.py` § An answer to read — see the note there.
+
+`intent-bench` scores both voters on two sets: the public suite, and every READ or DONE grade whose prompt the
+store knows. It prints numbers only. On 2026-12-05:
+
+| set | voter | AUC | at 0.15: missed 📖 | false 📖 |
+|---|---|---|---|---|
+| suite (60) | `?` rule | 0.58 | 18 | 7 |
+| suite (60) | Laya | 0.91 | 1 | 8 |
+| grades (5 READ, 6 DONE) | `?` rule | 0.60 | 4 | 0 |
+| grades (5 READ, 6 DONE) | Laya | 0.90 | 1 | 2 |
+
+Paired on per-row costs, Laya beats the rule on the suite (p 0.0001) and not yet on the grades (better on 3, worse
+on 2, p 0.22). `live` is earned when it beats the rule on the grades at p < 0.05 and is not worse on the suite
+(`intent.earned`), and lands in the change that records those numbers. 15 more grades have no prompt in the store
+(Codex turns and turns graded from the ledger); reading them from the session ledger is the next step.
 
 ## The local teacher (`teacher-kappa`)
 

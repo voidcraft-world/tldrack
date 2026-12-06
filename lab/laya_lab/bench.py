@@ -553,7 +553,7 @@ def plan_voters(
 
 def golden_rows(name: str, suite: Suite) -> Rows:
     """The public cases the bench scores (the module note owns which, and why the operator's store is not read)."""
-    public = load_cases(paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl")
+    public = load_cases(paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl", suite.text_field)
     counted, _provisional = lab_files.counted_cases(public, frozenset())
     return Rows(
         [(case["id"], suite.build_state(case["state"]), case["expected"]) for case in counted],

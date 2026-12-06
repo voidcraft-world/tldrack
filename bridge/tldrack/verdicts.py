@@ -78,10 +78,12 @@ def clean_verdict(verdict: object) -> dict | None:
     checkpoint, sha = verdict.get("checkpoint"), verdict.get("state_sha")
     model, version = verdict.get("model"), verdict.get("v")
     asked, read = verdict.get("asked", False), verdict.get("read", False)
+    asked_p = verdict.get("asked_p")
     label = verdict.get("operator")
     operator = clean_operator_label(label) if label is not None else None
     if not (
         (label is None or operator is not None)
+        and _optional(asked_p, _unit(asked_p))
         and isinstance(asked, bool)
         and isinstance(read, bool)
         and _unit(p)
@@ -118,6 +120,8 @@ def clean_verdict(verdict: object) -> dict | None:
         "asked": asked,
         "read": read,
     }
+    if asked_p is not None:
+        cleaned["asked_p"] = float(asked_p)  # Laya's intent answer (open_work.py § An answer to read)
     if operator is not None:
         cleaned["operator"] = operator
     return cleaned

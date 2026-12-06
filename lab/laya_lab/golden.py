@@ -76,6 +76,11 @@ class Suite:
     build_state: Callable[[dict[str, Any]], Any]
     #: The state at another question version, for a challenger measured against the served one (`question.py`).
     build_state_at: Callable[[dict[str, Any], int], Any] | None = None
+    #: The field of a case's `state` that holds its text: what a case is keyed and deduplicated by.
+    text_field: str = "hand_off"
+
+    def text(self, case: dict[str, Any]) -> str:
+        return case["state"][self.text_field]
 
     @property
     def fine_tune(self) -> str:
@@ -97,12 +102,30 @@ SUITES: dict[str, Suite] = {
             raw["hand_off"], raw.get("request"), facts=raw.get("facts"), version=version
         ),
     ),
+    # The prompt that opened a turn: does it ask for an answer to read (open_work.py § An answer to read)? Scored on
+    # the base model; a missed answer costs more than a false one (`FALSE_ASKED_COST`), and it has one cut.
+    "agent-turn-intent": Suite(
+        name="agent-turn-intent",
+        surface=open_work.INTENT_SURFACE,
+        question=open_work.INTENT_QUESTION,
+        question_version=open_work.INTENT_VERSION,
+        threshold=open_work.ASKED_AT,
+        false_warning_cost=open_work.FALSE_ASKED_COST,
+        done_threshold=open_work.ASKED_AT,
+        false_done_cost=open_work.FALSE_ASKED_COST,
+        build_state=lambda raw: open_work.intent_state(raw["request"]),
+        text_field="request",
+    ),
 }
 
+#: The suites over a turn's CLOSING: the ones a fine-tune trains for and a sweep, gate or promotion reads. Every
+#: other suite (the intent question's) is scored by `golden` alone.
+TURN_SUITES: tuple[str, ...] = tuple(name for name, suite in SUITES.items() if suite.text_field == "hand_off")
 
-def load_cases(path: Path) -> list[dict[str, Any]]:
+
+def load_cases(path: Path, text_field: str = "hand_off") -> list[dict[str, Any]]:
     """A PUBLIC suite's rows, strictly: a malformed row in a checked-in suite stops the run.
-    `#` lines are comments. Each row: id, state, expected (bool), tags, why."""
+    `#` lines are comments. Each row: id, state (its text under `text_field`), expected (bool), tags, why."""
     cases, seen = [], set()
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
@@ -114,8 +137,12 @@ def load_cases(path: Path) -> list[dict[str, Any]]:
             raise ValueError(f"{where}: missing or duplicate id")
         if not isinstance(row.get("expected"), bool):
             raise ValueError(f"{where}: expected must be true or false")
-        if not isinstance(row.get("state"), dict) or not row["state"].get("hand_off"):
-            raise ValueError(f"{where}: state.hand_off is required")
+        if (
+            not isinstance(row.get("state"), dict)
+            or not isinstance(row["state"].get(text_field), str)
+            or not row["state"][text_field]
+        ):
+            raise ValueError(f"{where}: state.{text_field} is required")
         # Optional: the turn's runtime facts, as a v4 state reads them. A case with none reads as v3.
         if "facts" in row["state"] and open_work.read_facts(row["state"]["facts"]) is None:
             raise ValueError(f"{where}: state.facts must be {{{', '.join(open_work.FACT_KEYS)}}} (open_work.read_facts)")
@@ -128,7 +155,8 @@ def load_suites(base: Path, name: str) -> tuple[list[dict[str, Any]], list[dict[
     """`(public, private)`. The private suite may be absent; it is read by the reader the plugin
     uses (`lab_files.read_golden_suite`), so the deck and this score the same cases. Ids and texts
     are unique across BOTH suites."""
-    public = load_cases(paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl")
+    suite = SUITES[name]
+    public = load_cases(paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl", suite.text_field)
     private, code = lab_files.read_golden_suite(paths.private_golden_path(base, name))
     if code not in (files.OK, files.MISSING):
         raise SystemExit(f"[laya-lab] {paths.private_golden_path(base, name)} is {code}; refusing to read it")
@@ -137,7 +165,7 @@ def load_suites(base: Path, name: str) -> tuple[list[dict[str, Any]], list[dict[
     for case in (*public, *private):
         if case["id"] in ids:
             raise ValueError(f"{name}: case id {case['id']} appears twice across the public and private suites")
-        key = rows.state_key(case["state"]["hand_off"])
+        key = rows.state_key(suite.text(case))
         if key in texts:
             raise ValueError(f"{name}: case {case['id']} repeats the text of {texts[key]}")
         ids.add(case["id"])
@@ -276,12 +304,16 @@ def score(
 
 
 def private_block(
-    cases: list[dict[str, Any]], probabilities: list[float], threshold: float, trained: frozenset[str]
+    cases: list[dict[str, Any]],
+    probabilities: list[float],
+    threshold: float,
+    trained: frozenset[str],
+    text_field: str = "hand_off",
 ) -> dict[str, Any]:
     """The private suite's numbers without the cases `trained` covers (listed as `contaminated`).
     Ids and keys only: a private case's text never enters a report."""
     contaminated = [
-        case["id"] for case in cases if rows.state_key(case["state"]["hand_off"]) in trained or case.get("key") in trained
+        case["id"] for case in cases if rows.state_key(case["state"][text_field]) in trained or case.get("key") in trained
     ]
     clean = [(case, p) for case, p in zip(cases, probabilities) if case["id"] not in contaminated]
     expected = [case["expected"] for case, _p in clean]
@@ -355,7 +387,7 @@ def settle(name: str, base: Path, *, apply: bool = False) -> int:
     Only the changed lines are rewritten; comments and every other line keep their bytes. 0 · 3 nothing to settle."""
     suite = SUITES[name]
     path = paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl"
-    public = load_cases(path)
+    public = load_cases(path, suite.text_field)
     counted, held = counted_public(base, suite.surface, public)
     settling = {case["id"] for case in counted if lab_files.is_provisional(case)}
     print(f"[laya-lab] {name}: {len(settling)} signed-off cases to settle · {len(held)} stay provisional")
@@ -436,7 +468,7 @@ def evaluate(
             dataset_version=dataset["id"],
             dataset={"golden": dataset["golden"], "operator": dataset["operator"]},
             probabilities={case["id"]: round(p, 4) for case, p in zip((*public, *private), probabilities)},
-            private=private_block(private, private_p, cut, trained if path is not None else frozenset()),
+            private=private_block(private, private_p, cut, trained if path is not None else frozenset(), suite.text_field),
             **lab_files.eval_run_field(),
         )
         out = base / EVALS_DIRNAME / lab_files.golden_report_name(name, target, lab_files.report_stamp())

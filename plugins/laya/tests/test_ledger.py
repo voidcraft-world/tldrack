@@ -125,7 +125,7 @@ def test_a_refused_conversation_never_echoes_its_value():
     assert str(caught.value).startswith("ledger.conversation:") and "<script>" not in str(caught.value)
 
 
-@pytest.mark.parametrize("surface", ["agent_open_work", "coordinator"])
+@pytest.mark.parametrize("surface", ["agent_open_work", "agent_turn_intent", "coordinator"])
 def test_a_rack_surface_needs_a_native_caller(surface):
     with pytest.raises(LedgerTagError, match="ledger.surface"):
         clean_tag({"surface": surface}, rack_ok=False)
@@ -296,6 +296,23 @@ def test_every_other_surface_is_hash_only(tree, book, surface):
     [row] = read_rows(tree.base / "ledger" / f"{surface or 'untagged'}.jsonl")
     assert row["state"] is None and row["state_truncated"] is False
     assert row["state_hash"] == ledger.rows.state_digest("secret text") and "secret" not in json.dumps(row)
+
+
+def test_an_intent_decision_keeps_its_prompt_and_its_conversation(tree, book):
+    """tldrack's intent ask (open_work.py § An answer to read): the prompt is the state, kept like a closing, so the
+    lab can score a reworded question on the turns already asked."""
+    tag = {"surface": "agent_turn_intent", "subject": "vc-8", "conversation": CONVERSATION, "question_version": 1}
+    book.record_decision(
+        ledger.clean_tag(tag, rack_ok=True),
+        cleaned("Explain the cold start."),
+        {"answers": {"q": {"noul": 0.8}}},
+        "english",
+        None,
+        None,
+        1,
+    )
+    [row] = read_rows(tree.base / "ledger" / "agent_turn_intent.jsonl")
+    assert (row["state"], row["conversation"], row["question_version"]) == ("Explain the cold start.", CONVERSATION, 1)
 
 
 def test_kept_text_is_cut_to_its_tail(tree, book):
@@ -657,7 +674,9 @@ def test_judged_is_false_on_a_ledger_that_has_recorded_nothing_yet(tmp_path):
 
 
 def test_a_ledger_holds_the_surfaces_it_has_files_for_and_the_racks_own_always(tree):
-    assert ledger.surfaces(None) == ledger.surfaces(tree.base) == ("agent_open_work", "coordinator", "untagged")
+    assert (
+        ledger.surfaces(None) == ledger.surfaces(tree.base) == ("agent_open_work", "agent_turn_intent", "coordinator", "untagged")
+    )
     folder = tree.path("ledger/x").parent
     for name in (
         "notes_triage.jsonl",
@@ -668,7 +687,14 @@ def test_a_ledger_holds_the_surfaces_it_has_files_for_and_the_racks_own_always(t
         "has-dash.jsonl",
     ):
         (folder / name).write_text("")
-    assert ledger.surfaces(tree.base) == ("agent_open_work", "coordinator", "notes_triage", "paste", "untagged")
+    assert ledger.surfaces(tree.base) == (
+        "agent_open_work",
+        "agent_turn_intent",
+        "coordinator",
+        "notes_triage",
+        "paste",
+        "untagged",
+    )
 
 
 def test_a_host_surface_is_recorded_and_found_again_and_the_cap_refuses_one_more(tree, fake_runtime):
