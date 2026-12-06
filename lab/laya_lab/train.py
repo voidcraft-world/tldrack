@@ -35,6 +35,7 @@ from laya_lab.gate import GateRefused, judge, loss_rule, suite_for_surface
 from laya_lab.registry import CHALLENGER, CHECKPOINTS_DIRNAME, DATA_DIRNAME, fine_tune_name, read_registry, register
 from laya_bridge import files, lab_files, rows as bridge_rows
 from laya_bridge.review_surfaces import REVIEW_SURFACES
+from tldrack import open_work
 
 
 BASE_REPO = "convaiinnovations/laya"
@@ -43,6 +44,12 @@ BASE_SKIP = ["multilingual/*", "typed-decisions/*", "*.md", ".gitattributes"]
 #: The gpu lease a fine-tune claims: weights, gradients and AdamW's two moments are 4 × the 1.6 GB checkpoint, plus
 #: activations. An estimate, not a measurement.
 TRAIN_GB = 8.0
+#: The window every served fine-tune trained at (question v2's). A fit at a longer window checkpoints its gradients:
+#: the backward pass recomputes each layer's activations instead of keeping them, so the gradients are the same and the
+#: memory a fraction. laya turns that on for CUDA only, and on MPS the 1,024-token window (question v6) at laya's
+#: micro-batch of 8 kept 47.5 GiB of activations and ran out. A fit at this window or under it trains exactly as before,
+#: so its checkpoint stays comparable with every one already measured.
+CHECKPOINTED_PAST = open_work.STATE_SPECS[2].max_len
 
 
 def base_revision() -> str:
@@ -254,7 +261,6 @@ def prepare(
     if split is None and surface == "agent_open_work":
         # Its states were built at the served question version (`open_work_data.build`); `question.run` writes its own.
         from laya_lab import question
-        from tldrack import open_work
 
         question.write_record(work, open_work.QUESTION_VERSION, retrain=True, train=len(train_rows), eval=len(held_out))
     make_private_dirs(out)
@@ -264,18 +270,33 @@ def prepare(
 
 def fit(base: Path, plan: Fit, on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     """Train and calibrate `plan` under the gpu lease; laya's train report, also written beside the weights.
-    `on_progress` is told how far the fit is as it goes (`follow_fit`)."""
+    `on_progress` is told how far the fit is as it goes (`follow_fit`).
+
+    A fit that raises (out of memory, interrupted) takes itself back (`discard`) before the error goes on: `prepare`
+    already wrote its training record, which would otherwise mark every row as trained on by a checkpoint that does not
+    exist. The gated retrain's own take-back (`retrain.py`) then finds nothing left to remove."""
     from laya.train import TrainConfig, finetune  # torch: only once the run is going ahead
 
     infer.hold_device(plan.device, gb=TRAIN_GB, models=[plan.out.name])
+    long_window = plan.max_len is not None and plan.max_len > CHECKPOINTED_PAST
     # laya writes the window it trained at into the checkpoint's config, which the bridge reads to know what it holds.
+    # None leaves checkpointing to laya's own default; the why of True: CHECKPOINTED_PAST.
     config = TrainConfig(
-        epochs=plan.epochs, eval_data=str(plan.work / "eval.jsonl"), log_every=PROGRESS_EVERY, max_len=plan.max_len
+        epochs=plan.epochs,
+        eval_data=str(plan.work / "eval.jsonl"),
+        log_every=PROGRESS_EVERY,
+        max_len=plan.max_len,
+        gradient_checkpointing=True if long_window else None,
     )
-    with follow_fit(on_progress):
-        summary = finetune(
-            str(plan.work / "train.jsonl"), str(base_checkpoint()), str(plan.out), config=config, device=plan.device
-        )
+    try:
+        with follow_fit(on_progress):
+            summary = finetune(
+                str(plan.work / "train.jsonl"), str(base_checkpoint()), str(plan.out), config=config, device=plan.device
+            )
+    except BaseException:
+        if discard(base, plan.surface, plan.out.name):
+            print(f"[laya-lab] took back {plan.out.name}: the fit never finished", file=sys.stderr)
+        raise
     report = summary.get("train_report") or {}
     atomic_write_text(plan.out / REPORT_FILE, json.dumps(report, indent=2, default=str) + "\n")
     tighten(base)  # the checkpoint folder laya wrote under the umask

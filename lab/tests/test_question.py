@@ -7,6 +7,9 @@ Every text here is invented for the test. No model loads.
 from __future__ import annotations
 
 import json
+import sys
+import types
+from datetime import datetime
 
 import pytest
 
@@ -272,3 +275,75 @@ def test_a_row_a_retrain_trained_on_leaves_the_held_out_set(lab, public_golden, 
     capsys.readouterr()
     assert bench.run(SUITE, lab.base, router=router, out_dir=tmp_path / "bare", challengers=[bare.name]) == bench.REFUSED
     assert "its training record cannot be read" in capsys.readouterr().out
+
+
+class FakeTrainer:
+    """`laya.train` without torch: keeps each config it is handed, and fails a fit when told to."""
+
+    def __init__(self) -> None:
+        self.configs: list[dict] = []
+        self.error: BaseException | None = None
+        self.module = types.ModuleType("laya.train")
+        self.module.TrainConfig = lambda **kwargs: kwargs
+        self.module.finetune = self.finetune
+
+    def finetune(self, _train, _base, out, *, config, device):
+        self.configs.append(config)
+        if self.error is not None:
+            raise self.error
+        return {"train_report": {"after": {"accuracy": 0.5}}}
+
+
+@pytest.fixture
+def trainer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> FakeTrainer:
+    from laya_lab import infer, train
+
+    fake = FakeTrainer()
+    monkeypatch.setitem(sys.modules, "laya.train", fake.module)
+    monkeypatch.setattr(infer, "hold_device", lambda *args, **kwargs: None)
+    monkeypatch.setattr(train, "base_checkpoint", lambda: tmp_path / "base")
+    return fake
+
+
+def planned(lab, minute: int, max_len: int | None):
+    from laya_lab import train
+
+    rows_in = [
+        {"key": f"k{i}", "state": text, "questions": {"q": open_work.OPEN_WORK_QUESTION}, "expected": {"q": "open" in text}}
+        for i, text in enumerate(synthetic("fit-open", 40) + synthetic("fit-done", 40))
+    ]
+    dataset = lab.write_jsonl("data/fit.jsonl", rows_in)
+    return train.prepare(
+        SUITE_SPEC.surface,
+        lab.base,
+        dataset,
+        epochs=1,
+        device="cpu",
+        now=datetime(2026, 12, 6, 15, minute),
+        max_len=max_len,
+    )
+
+
+def test_a_fit_past_the_served_window_checkpoints_its_gradients_and_one_at_it_trains_as_before(lab, trainer):
+    """v6's 1,024 tokens ran MPS out of memory with every activation kept; a 512 fit must stay the fit it always was."""
+    from laya_lab import train
+
+    for minute, version in enumerate((2, 5, 6)):
+        train.fit(lab.base, planned(lab, minute, open_work.STATE_SPECS[version].max_len))
+    train.fit(lab.base, planned(lab, 9, None))
+    assert [config["max_len"] for config in trainer.configs] == [512, 512, 1024, None]
+    assert [config["gradient_checkpointing"] for config in trainer.configs] == [None, None, True, None]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("MPS backend out of memory"), KeyboardInterrupt()])
+def test_a_fit_that_never_finishes_takes_back_its_folder_and_its_training_record(lab, trainer, error, capsys):
+    """A crashed fit would leave train.jsonl marking every row as trained on by a checkpoint that does not exist."""
+    from laya_lab import train
+
+    plan = planned(lab, 0, open_work.STATE_SPECS[6].max_len)
+    assert (plan.work / "train.jsonl").is_file() and plan.out.is_dir()
+    trainer.error = error
+    with pytest.raises(type(error)):
+        train.fit(lab.base, plan)
+    assert not plan.out.exists() and not plan.work.exists()
+    assert f"took back {plan.out.name}" in capsys.readouterr().err

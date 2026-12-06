@@ -125,7 +125,7 @@
   "lab/laya_lab/stability.py": 10,
   "lab/laya_lab/stack.py": 4,
   "lab/laya_lab/teacher_local.py": 26,
-  "lab/laya_lab/train.py": 51,
+  "lab/laya_lab/train.py": 33,
   "plugins/agent-canvas/agent_canvas/artifacts.py": 6,
   "plugins/agent-canvas/agent_canvas/delivery.py": 8,
   "plugins/agent-canvas/agent_canvas/desk.py": 13,
