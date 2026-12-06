@@ -73,9 +73,11 @@ STATE_HASH = re.compile(r"[0-9a-f]{64}")
 PARAMS_RELATIVE_PATH = re.compile(r"(?!.*(?:^|/)\.\.?(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 #: The tag fields a decision row copies as they came (`ledgerTagFields`, schemas/src/decide.ts, in its
 #: order); `surface` is the row's own. One list, so a new field cannot be accepted and then not copied.
-COPIED_TAG_FIELDS = ("subject", "conversation", "question_version", "threshold", "done_threshold")
+COPIED_TAG_FIELDS = ("subject", "conversation", "question_version", "threshold", "done_threshold", "parts", "closing_chars")
 TAG_FIELDS = ("surface", *COPIED_TAG_FIELDS)
 FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: A state's parts, in the order a state holds them (tldrack open_work.py `state_spans`); `reply` is always there.
+STATE_PARTS = ("request", "facts", "reply")
 
 
 class LedgerTagError(ValueError):
@@ -117,8 +119,9 @@ class LogOnce:
 # ── the request side ──────────────────────────────────────────────────────────
 
 
-def clean_tag(raw: Any, *, rack_ok: bool) -> dict | None:
-    """The `ledger` field of a `/decide` body (`layaLedgerTagSchema`), or None when absent."""
+def clean_tag(raw: Any, *, rack_ok: bool, state: object = None) -> dict | None:
+    """The `ledger` field of a `/decide` body (`layaLedgerTagSchema`), or None when absent. `state` is the body's
+    own: `parts` must lie in it."""
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -160,7 +163,42 @@ def clean_tag(raw: Any, *, rack_ok: bool) -> dict | None:
         if not is_p(done):
             raise LedgerTagError("ledger.done_threshold: must be a number in [0, 1]")
         tag["done_threshold"] = float(done)
+    if "parts" in raw:  # where the request, the facts and the reply sit in the state: what a review card shows apart
+        tag["parts"] = clean_parts(raw["parts"], state)
+    if "closing_chars" in raw:  # the closing message's own length, which a fitted state may be a part of
+        chars = raw["closing_chars"]
+        if not is_number(chars) or not 0 <= chars <= MAX_SAFE_INTEGER or chars != int(chars):
+            raise LedgerTagError("ledger.closing_chars: must be a whole number from 0 to 2^53 - 1")
+        tag["closing_chars"] = int(chars)
     return tag
+
+
+def clean_parts(raw: Any, state: object) -> dict[str, list[int]]:
+    """`parts` of a tag: `{part: [start, end]}` character offsets into `state`, a part per `STATE_PARTS` name in that
+    order, `reply` always, none empty, none overlapping, and `reply` ending the state. Python offsets: a reader slices
+    the stored state with them (`review_data.read_of`) and never sends one to a browser."""
+    if not isinstance(state, str):
+        raise LedgerTagError("ledger.parts: only a text state has parts")
+    if not isinstance(raw, dict) or "reply" not in raw:
+        raise LedgerTagError("ledger.parts: an object of request, facts and reply spans, reply always")
+    names = [name for name in STATE_PARTS if name in raw]
+    if len(names) != len(raw):
+        raise LedgerTagError("ledger.parts: only request, facts and reply")
+    parts: dict[str, list[int]] = {}
+    floor = 0
+    for name in names:
+        span = raw[name]
+        if (
+            not isinstance(span, list)
+            or len(span) != 2
+            or not all(type(at) is int for at in span)
+            or not floor <= span[0] < span[1] <= len(state)
+        ):
+            raise LedgerTagError(f"ledger.parts.{name}: [start, end] inside the state, after the part before it")
+        parts[name], floor = [span[0], span[1]], span[1]
+    if parts["reply"][1] != len(state):
+        raise LedgerTagError("ledger.parts.reply: must end the state")
+    return parts
 
 
 def clean_react(body: Any) -> tuple[str, str]:

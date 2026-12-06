@@ -807,6 +807,56 @@ def test_a_refused_conversation_drops_only_that_field_and_is_said_once(monkeypat
     assert "asking untagged" not in said
 
 
+def test_a_plugin_from_before_parts_costs_the_row_only_its_parts(monkeypatch, capsys):
+    """`parts` and `closing_chars` are optional tag fields: a plugin that knows neither refuses each by name,
+    and the row is still tagged, its text kept."""
+    monkeypatch.setattr(open_work, "_field_refusals_reported", set())
+    monkeypatch.setattr(open_work, "_tag_refusals_reported", set())
+
+    class Older(FakeLayaPlugin):
+        def handle_post(self, subpath, query, body):
+            for field in ("parts", "closing_chars"):
+                if field in body.get("ledger", {}):
+                    self.decides.append(body)
+                    return 400, {"error": "bad_request", "detail": f"ledger.{field}: not a ledger field"}
+            return super().handle_post(subpath, query, body)
+
+    laya = Older(ledger=True)
+    reading = open_work.TurnReading(closing_of("All three phases are done and pushed."), "Finish it?")
+    verdict = ask_laya(plugin_caller(laya), reading, subject="vc-1", sleep=lambda _: None)
+    assert verdict["p"] == 0.9 and verdict["decision_id"] is not None
+    assert [sorted(set(body["ledger"]) & {"parts", "closing_chars"}) for body in laya.decides] == [
+        ["closing_chars", "parts"],
+        ["closing_chars"],
+        [],
+    ]
+    said = capsys.readouterr().out
+    assert said.count("laya refused the open-work state parts") == 1
+    assert said.count("laya refused the open-work closing length") == 1
+    assert "asking untagged" not in said
+
+
+def test_a_state_built_elsewhere_is_tagged_without_parts():
+    """Only a turn the judge read whole knows its closing's length; a state passed in as text is asked as it is."""
+    laya = FakeLayaPlugin()
+    ask_laya(plugin_caller(laya), "done", subject="vc-1", sleep=lambda _: None)
+    assert not {"parts", "closing_chars"} & set(laya.decides[0]["ledger"])
+
+
+@pytest.mark.parametrize("version", open_work.STATE_VERSIONS)
+@pytest.mark.parametrize("request_text", [None, "Which of the three should go first?"])
+@pytest.mark.parametrize("facts", [None, {"ran_tests": True, "tests_passed": True, "edited_files": 2}])
+def test_state_spans_are_split_state_as_offsets(version, request_text, facts):
+    closing = closing_of("Done: the three files are merged.\n\n" + "More detail. " * 200 + "\nNothing is left.")
+    state = open_work.decide_state(closing, request_text, facts=facts, version=version)
+    parts = open_work.split_state(state, version)
+    spans = open_work.state_spans(state, version)
+    assert list(spans) == [name for name in ("request", "facts", "reply") if name == "reply" or getattr(parts, name)]
+    for name, (start, end) in spans.items():
+        assert 0 <= start < end <= len(state) and state[start:end] == getattr(parts, name)
+    assert spans["reply"][1] == len(state)
+
+
 def test_a_conversation_refused_again_after_the_strip_cannot_loop(monkeypatch):
     """A plugin that keeps naming the field once it is gone falls through to the untagged ask: three
     asks at most, and the verdict still lands."""
@@ -1504,6 +1554,12 @@ def test_a_long_answer_from_stop_to_state_on_both_clis(bridge, tmp_path, version
         assert (parts.request == QUESTION) is bool(spec.request_chars)
         assert parts.reply.startswith("I'd build Find by Place first.") is spec.opening
         assert open_work.state_judges(state, closing_of(LONG_ANSWER), version)
+        # The row's parts slice the state the way `split_state` reads it, and say how long the answer was.
+        spans = decide["ledger"]["parts"]
+        assert state[slice(*spans["reply"])] == parts.reply
+        assert (state[slice(*spans["request"])] if "request" in spans else None) == parts.request
+        assert (state[slice(*spans["facts"])] if "facts" in spans else None) == parts.facts
+        assert decide["ledger"]["closing_chars"] == len(LONG_ANSWER)
     # The two CLIs read the same turn the same way. A Codex turn has no facts, so at a version that reads
     # them its reply keeps the characters the facts line would have taken.
     same = open_work.split_state(claude["state"], version).reply == open_work.split_state(codex["state"], version).reply

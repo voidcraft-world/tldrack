@@ -495,7 +495,7 @@ object LayaThreads {
         return if (all.size <= lines) text.trimEnd() else "…\n" + all.takeLast(lines).joinToString("\n")
     }
 
-    /** A turn's preview: the agent's own closing message when linked (its end, cut at a line), else what Laya read. */
+    /** A turn's preview: the agent's own closing message when linked (its end, cut at a line), else the reply Laya read. */
     fun preview_text(row: RecentRow, turn: HistoryTurn?): String =
-        turn?.takeIf { it.linked }?.closing_tail?.ifEmpty { null } ?: row.text
+        turn?.takeIf { it.linked }?.closing_tail?.ifEmpty { null } ?: row.reply
 }

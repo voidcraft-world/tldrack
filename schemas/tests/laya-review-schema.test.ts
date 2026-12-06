@@ -194,6 +194,26 @@ describe('review responses (default strip)', () => {
     });
 });
 
+describe('what Laya read, part by part', () => {
+    const READ = { request: 'Which of the three first?', facts: null, reply: 'I’d build Find by Place first.', closing_chars: 3812 };
+
+    it('rides a card, a RECENT row and a retest card; null when the verdict did not split it; absent from an older bridge', () => {
+        const retest = { item_id: 'agent_open_work:retest:0123456789abcdef', key: '0123456789abcdef', surface: 'agent_open_work', of: 'a_0123456789abcdef', text: 'Phase two is not started.', text_chars: 25, truncated: false, at: null, needs: [] };
+        assert.deepEqual(reviewRetestCardSchema.parse({ ...retest, read: READ }).read, READ);
+        assert.deepEqual(reviewCardSchema.parse({ ...CARD, read: READ }).read, READ);
+        assert.deepEqual(reviewRecentRowSchema.parse({ ...RECENT_ROW, read: READ }).read, READ);
+        assert.equal(reviewCardSchema.parse({ ...CARD, read: null }).read, null);
+        assert.equal(reviewCardSchema.parse(CARD).read, undefined);
+        assert.equal(reviewRecentRowSchema.parse({ ...RECENT_ROW, read: { ...READ, request: null, closing_chars: null } }).read?.request, null);
+    });
+
+    it('refuses an empty reply and parts past their caps', () => {
+        assert.equal(reviewCardSchema.safeParse({ ...CARD, read: { ...READ, reply: '' } }).success, false);
+        assert.equal(reviewCardSchema.safeParse({ ...CARD, read: { ...READ, request: 'x'.repeat(2_001) } }).success, false);
+        assert.equal(reviewCardSchema.safeParse({ ...CARD, read: { ...READ, closing_chars: -1 } }).success, false);
+    });
+});
+
 describe('the RECENT list', () => {
     it('reads a row with its conversation, with a null one, and from a bridge that sends none', () => {
         assert.deepEqual(reviewRecentRowSchema.parse(RECENT_ROW), RECENT_ROW);

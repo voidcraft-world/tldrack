@@ -583,6 +583,37 @@ class Item:
     #: `band_of` on the card's LIVE verdict (a ledger p), at the cuts `edge` reads; None without one. What the band
     #: deal filters on (the module doc: THE BAND DEAL).
     band: str | None = None
+    #: What Laya read, part by part (`read_of`); None for a text no live decision split.
+    read: dict | None = None
+
+
+#: The most of each part a card's `read` carries, in UTF-16 units (`reviewReadSchema`): past them the read is left out
+#: whole, never cut, because a cut reply would be looked up as a message it is not. A rack state is far under all three.
+READ_PART_MAX = {"request": 2_000, "facts": 400, "reply": CARD_TEXT_MAX}
+
+
+def read_of(decision: Mapping[str, Any], text: str) -> dict | None:
+    """`{request, facts, reply, closing_chars}`: the card's `text` as Laya read it, part by part, from the decision's own
+    `parts` (tldrack open_work.py `state_spans`). The request and facts are None where the state holds none, and
+    `closing_chars` is the closing message's own length, None on a row from before it was tagged.
+
+    None, and the card is read as one text as before, unless the decision split exactly this text: a row with no parts
+    (one from before them, or a plugin that refused them), a state the ledger cut (`state_truncated`), a text another
+    source holds instead, or parts the row's file cannot vouch for (`ledger.clean_parts`, read again: a row is a file
+    on disk, not the request that wrote it)."""
+    state = decision.get("state")
+    if not isinstance(state, str) or state != text or decision.get("state_truncated") or "parts" not in decision:
+        return None
+    try:
+        spans = ledger.clean_parts(decision["parts"], state)
+    except ledger.LedgerTagError:
+        return None
+    read: dict[str, Any] = {name: state[slice(*spans[name])] if name in spans else None for name in ledger.STATE_PARTS}
+    if any(part is not None and utf16_len(part) > READ_PART_MAX[name] for name, part in read.items()):
+        return None
+    chars = decision.get("closing_chars")
+    read["closing_chars"] = chars if files.is_count(chars) else None
+    return read
 
 
 @dataclass(frozen=True)
@@ -840,6 +871,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             challenger=rivals.get(key) if stratum == "challenger" else None,
             needs_hint=hint_for(entry),
             band=band_for(key, laya),
+            read=read_of(entry["decision"], all_texts[key]) if entry else None,
         )
 
     facts = lab_files.golden_facts(report[1]) if report is not None else None
@@ -937,6 +969,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             challenger=rivals.get(key) if stratum == "challenger" else None,
             needs_hint=hint_for(entry),
             band=band_for(key, found),
+            read=read_of(entry["decision"], all_texts[key]),
         )
 
     reactions = [
@@ -948,7 +981,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     for key, entry in newest.items():
         meta = _recent_meta(entry["decision"], spec) if key in all_texts and key not in agent_keys else None
         if meta is not None:
-            recent.append((key, {**meta, "text": all_texts[key]}))
+            recent.append((key, {**meta, "text": all_texts[key], "read": read_of(entry["decision"], all_texts[key])}))
     recent.sort(key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
 
     verdicts: dict[str, Verdict] = {}
@@ -1367,6 +1400,7 @@ def card(snap: Snapshot, key: str) -> dict | None:
         "edge": {"cut": item.edge[0], "delta": round(item.edge[1], 4)} if item.edge is not None else None,
         "wave": _wave_block(snap, key),
         "challenger": dict(item.challenger) if item.challenger else None,
+        "read": dict(item.read) if item.read else None,
     }
 
 
@@ -1499,8 +1533,8 @@ def retest_due(snap: Snapshot, now: datetime | None = None) -> list[str]:
 
 def retest_card(snap: Snapshot, key: str) -> dict | None:
     """The `reviewRetestCardSchema` card for a labelled `key`, or None. BLIND: the text, the answer id it re-tests
-    (`of`, which says nothing of what was answered), when the turn ended (for the conversation round it) and the
-    OPEN halves the surface takes. Never the reference, Sonnet's or Laya's verdict, the stratum, or the first answer."""
+    (`of`, which says nothing of what was answered), when the turn ended (for the conversation round it), the
+    OPEN halves the surface takes, and the text's own parts (`read_of`). Never the reference, Sonnet's or Laya's verdict, the stratum, or the first answer."""
     item, label = snap.items.items.get(key), snap.fold.labels.get(key)
     if item is None or label is None:
         return None
@@ -1515,6 +1549,8 @@ def retest_card(snap: Snapshot, key: str) -> dict | None:
         "truncated": text_chars > CARD_TEXT_MAX,
         "at": item.decision["at"] if item.decision else None,
         "needs": list(snap.spec.needs),
+        # What was read, never what was answered: the parts are the text's own, so the retest stays blind.
+        "read": dict(item.read) if item.read else None,
     }
 
 
@@ -1686,6 +1722,7 @@ def recent_rows(
                 "checkpoint": meta["checkpoint"],
                 "text": text,
                 "text_chars": utf16_len(meta["text"]),
+                "read": dict(meta["read"]) if meta["read"] else None,
                 "stratum": found["stratum"] if found else None,
                 "reference_open": found["reference"]["open"] if found else None,
                 "great_example": current.examples.get(key, {}).get("great_example", False),

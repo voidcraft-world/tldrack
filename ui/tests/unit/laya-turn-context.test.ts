@@ -444,6 +444,16 @@ describe('the reader’s layout', () => {
         assert.equal(laya_read_note(' same\n', 'same'), null);
         assert.equal(laya_read_note('x', null), null);
     });
+
+    it('says a long reply was read in part from the verdict’s own length when the message is not found', () => {
+        assert.equal(laya_read_note('a … b', null, 3_812), 'What Laya read · 5 of 3,812 characters');
+        assert.equal(laya_read_note('all of it', null, 9), null, 'the whole reply was read');
+        assert.equal(laya_read_note('x', null, null), null, 'an older verdict knows no length');
+        // The bridge counts code points: an emoji is one character on both sides.
+        assert.equal(laya_read_note('done 🎉', null, 6), null);
+        // A found message still wins over the recorded length.
+        assert.equal(laya_read_note('same', 'same', 3_812), null);
+    });
 });
 
 describe('loading the join', () => {

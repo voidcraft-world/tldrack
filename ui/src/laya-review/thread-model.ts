@@ -554,9 +554,10 @@ export function card_source(key: string, turn: HistoryTurn | null | undefined, j
 
 // ── a turn row ───────────────────────────────────────────────────────────────
 
-/** A row's preview: the agent's own closing message when linked (its end, cut at a line), else what Laya read. */
-export function preview_text(row: Pick<ReviewRecentRow, 'text'>, turn: HistoryTurn | null | undefined): string {
-    return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : row.text;
+/** A row's preview: the agent's own closing message when linked (its end, cut at a line), else the reply Laya read
+ *  (its whole text from an older bridge, or a verdict that did not split it). */
+export function preview_text(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: HistoryTurn | null | undefined): string {
+    return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : row.read?.reply ?? row.text;
 }
 
 // ── EXPLAIN ──────────────────────────────────────────────────────────────────

@@ -104,6 +104,53 @@ def test_clean_tag_refuses_naming_the_field(raw, field):
     assert str(caught.value).startswith(field)
 
 
+#: A v5 state as the rack builds it: the request, then the reply (tldrack open_work.py `decide_state`).
+PARTED = "Request: Which one first?\n\nReply: Find by Place, then the rest."
+PARTED_SPANS = {"request": [9, 25], "reply": [34, len(PARTED)]}
+
+
+def test_clean_tag_keeps_parts_and_the_closing_length():
+    raw = {"surface": "agent_open_work", "parts": PARTED_SPANS, "closing_chars": 3812}
+    tag = clean_tag(raw, rack_ok=True, state=PARTED)
+    assert tag == {"surface": "agent_open_work", "parts": PARTED_SPANS, "closing_chars": 3812}
+    assert PARTED[slice(*tag["parts"]["request"])] == "Which one first?"
+    assert PARTED[slice(*tag["parts"]["reply"])] == "Find by Place, then the rest."
+    alone = clean_tag({"surface": "agent_open_work", "parts": {"reply": [0, 7]}}, rack_ok=True, state="All set")
+    assert alone == {"surface": "agent_open_work", "parts": {"reply": [0, 7]}}
+
+
+@pytest.mark.parametrize(
+    "parts, state, field",
+    [
+        (PARTED_SPANS, None, "ledger.parts"),  # no text state to lie in
+        (PARTED_SPANS, {"headline": "an object"}, "ledger.parts"),
+        ([[0, 5]], PARTED, "ledger.parts"),
+        ({"request": [9, 25]}, PARTED, "ledger.parts"),  # reply always
+        ({"reply": [34, len(PARTED)], "prompt": [0, 5]}, PARTED, "ledger.parts"),
+        ({"reply": [34, len(PARTED) + 1]}, PARTED, "ledger.parts.reply"),  # past the state
+        ({"reply": [34, 40]}, PARTED, "ledger.parts.reply"),  # not the state's end
+        ({"reply": [5, 5]}, "Done.", "ledger.parts.reply"),  # empty
+        ({"reply": [-1, 5]}, "Done.", "ledger.parts.reply"),
+        ({"reply": [0.0, 5]}, "Done.", "ledger.parts.reply"),
+        ({"reply": [True, 5]}, "Done.", "ledger.parts.reply"),
+        ({"reply": [0, 2, 5]}, "Done.", "ledger.parts.reply"),
+        ({"request": [9, 40], "reply": [34, len(PARTED)]}, PARTED, "ledger.parts.reply"),  # overlaps the request
+        ({"request": [9, 25], "facts": [0, 5], "reply": [34, len(PARTED)]}, PARTED, "ledger.parts.facts"),  # order
+    ],
+)
+def test_clean_tag_refuses_parts_that_do_not_tile_the_state(parts, state, field):
+    with pytest.raises(LedgerTagError) as caught:
+        clean_tag({"surface": "agent_open_work", "parts": parts}, rack_ok=True, state=state)
+    assert str(caught.value).startswith(field)
+
+
+@pytest.mark.parametrize("chars", [-1, 1.5, True, "12", 2**53, None])
+def test_clean_tag_refuses_a_closing_length_that_is_not_a_count(chars):
+    with pytest.raises(LedgerTagError) as caught:
+        clean_tag({"surface": "agent_open_work", "closing_chars": chars}, rack_ok=True)
+    assert str(caught.value).startswith("ledger.closing_chars")
+
+
 def test_an_unknown_field_name_is_not_echoed():
     with pytest.raises(LedgerTagError) as caught:
         clean_tag({"surface": "paste", "<script>": 1}, rack_ok=True)
@@ -274,9 +321,12 @@ def test_a_row_copies_every_field_clean_tag_keeps(tree, book):
         "question_version": 2,
         "threshold": 0.7,
         "done_threshold": 0.4,
+        "parts": {"reply": [0, len("phase C is next")]},
+        "closing_chars": 2412,
     }
     assert set(raw) == set(ledger.TAG_FIELDS)
-    book.record_decision(clean_tag(raw, rack_ok=True), cleaned(), {"answers": {"q": {"noul": 0.9}}}, "english", None, None, 1)
+    tag = clean_tag(raw, rack_ok=True, state="phase C is next")
+    book.record_decision(tag, cleaned(), {"answers": {"q": {"noul": 0.9}}}, "english", None, None, 1)
     [row] = read_rows(tree.base / "ledger" / "agent_open_work.jsonl")
     assert {field: row[field] for field in raw} == raw
 

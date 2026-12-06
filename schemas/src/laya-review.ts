@@ -118,6 +118,20 @@ export const reviewLayaSchema = z.object({
   question_version: n,
   source: layaSourceSchema,
 });
+/**
+ * The card's text as Laya read it, part by part: the request and the facts line its state held (null where it held
+ * none) and the reply, which is what a page looks the message up by. `closing_chars` is the closing message's own
+ * length (null on an older verdict), so a page can say a long reply was read in part without finding the message.
+ * Null when the verdict did not split this text, and absent from an older bridge: read `text` as one, as before.
+ * Owned by plugins/laya/laya_bridge/review_data.py `read_of` — see the note there.
+ */
+export const reviewReadSchema = z.object({
+  request: z.string().max(2_000).nullable(),
+  facts: z.string().max(400).nullable(),
+  reply: z.string().min(1).max(4_000),
+  closing_chars: n.nullable(),
+});
+export type ReviewRead = z.infer<typeof reviewReadSchema>;
 export const reviewCardSchema = z.object({
   great_example: z.boolean().optional(), // absent from older bridges
   item_id: z.string().max(200), // `${surface}:${key}`
@@ -166,6 +180,7 @@ export const reviewCardSchema = z.object({
   // A `challenger` card: what the @challenger answered where the served model answered the other way. AGREE on a
   // live card sides with the served model, FLIP with the challenger. Null on every other card; absent from an older bridge.
   challenger: z.object(challengerBlock).nullable().optional(),
+  read: reviewReadSchema.nullable().optional(),
 });
 /** κ's 95% interval and how many pairs ±0.15 needs (how it is drawn: owned by plugins/laya/laya_bridge/agreement.py —
  *  see the note there). Null below `kappa_min_pairs` or while κ is undefined; absent from a bridge older than it. */
@@ -294,6 +309,7 @@ export const reviewRetestCardSchema = z.object({
   truncated: z.boolean(),
   at: iso.nullable(), // when the turn ended, for the conversation round it; null without a live verdict
   needs: z.array(reviewNeedsSchema).max(REVIEW_NEEDS.length), // the halves this surface takes; [] = OPEN or DONE only
+  read: reviewReadSchema.nullable().optional(), // what was read, never what was answered
 });
 export const reviewQueueSchema = z.object({
   ...envelope,
@@ -402,6 +418,7 @@ export const reviewRecentRowSchema = z.object({
   checkpoint: basename.nullable(),
   text: z.string().max(4_000), // the tail, as a card keeps it
   text_chars: n,
+  read: reviewReadSchema.nullable().optional(),
   stratum: z.string().max(32).nullable(),
   reference_open: z.boolean().nullable(),
   operator: answerRefSchema.nullable(), // the live answer on this text, if any

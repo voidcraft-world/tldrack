@@ -57,7 +57,19 @@ def public_golden(tmp_path, monkeypatch):
     return cases
 
 
-def record(tree, text, p, threshold=0.7, clock=None, model="english", done_threshold=None, subject=None, conversation=None):
+def record(
+    tree,
+    text,
+    p,
+    threshold=0.7,
+    clock=None,
+    model="english",
+    done_threshold=None,
+    subject=None,
+    conversation=None,
+    parts=None,
+    closing_chars=None,
+):
     book = Ledger(lambda: tree.base, clock=clock or (lambda: NOW))
     payload = {"answers": {"q": {"noul": p}}}
     tag = {"surface": SURFACE, "threshold": threshold, "question_version": 1}
@@ -67,6 +79,10 @@ def record(tree, text, p, threshold=0.7, clock=None, model="english", done_thres
         tag["subject"] = subject
     if conversation is not None:  # written as given: record_decision trusts a tag clean_tag already passed
         tag["conversation"] = conversation
+    if parts is not None:  # likewise: what a hand-edited row on disk may hold
+        tag["parts"] = parts
+    if closing_chars is not None:
+        tag["closing_chars"] = closing_chars
     return book.record_decision(
         tag, clean_request({"state": text, "questions": {"q": NOUL}}, frozenset({"english"})), payload, model, None, None, 5
     )
@@ -869,6 +885,61 @@ def test_recent_rows_carry_the_conversation_the_verdict_judged_or_null(tree):
         ("before the field", None),
     ]
     assert all(row["subject"] == "vc-8" for row in found)
+
+
+#: A v5 state: the request Laya read, then the reply (tldrack open_work.py `decide_state`).
+PARTED = "Request: Which of the three first?\n\nReply: I'd build Find by Place first. … Of the three, start there."
+PARTED_SPANS = {"request": [9, 34], "reply": [43, len(PARTED)]}
+
+
+def test_a_card_and_its_recent_row_carry_what_laya_read_part_by_part(tree):
+    """The reply is what a page looks the message up by, and `closing_chars` says the reply was read in part."""
+    record(tree, PARTED, 0.2, clock=at(1), done_threshold=0.4, parts=PARTED_SPANS, closing_chars=3812)
+    read = {
+        "request": "Which of the three first?",
+        "facts": None,
+        "reply": "I'd build Find by Place first. … Of the three, start there.",
+        "closing_chars": 3812,
+    }
+    found = snap(tree)
+    [row], _summary = review_data.recent_rows(found, 100)
+    assert row["text"] == PARTED and row["read"] == read
+    assert review_data.card(found, row["key"])["read"] == read
+
+
+def test_a_row_from_before_parts_reads_as_one_text(tree):
+    record(tree, "Phase C is not started.", 0.9, clock=at(1), done_threshold=0.4)
+    record(tree, PARTED, 0.2, clock=at(2), done_threshold=0.4, parts=PARTED_SPANS)  # parts, no length
+    found = snap(tree)
+    rows_by_text = {row["text"]: row for row in review_data.recent_rows(found, 100)[0]}
+    assert rows_by_text["Phase C is not started."]["read"] is None
+    assert review_data.card(found, rows_by_text["Phase C is not started."]["key"])["read"] is None
+    assert rows_by_text[PARTED]["read"]["closing_chars"] is None
+
+
+def test_a_reply_past_the_card_cap_reads_as_one_text_never_cut(tree):
+    """A cut reply would be looked up as a message it is not: past its cap the split is left out whole."""
+    long = "word " * 1_000  # 5,000 characters: kept (under `STATE_MAX`), past a card's reply cap
+    record(tree, long, 0.2, clock=at(1), done_threshold=0.4, parts={"reply": [0, len(long)]}, closing_chars=9_000)
+    [row], _summary = review_data.recent_rows(snap(tree), 100)
+    assert row["read"] is None
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        {"reply": [43, len(PARTED) - 1]},  # not the state's end
+        {"request": [9, 50], "reply": [43, len(PARTED)]},  # overlapping
+        {"reply": [43, len(PARTED)], "prompt": [0, 5]},
+        [[43, len(PARTED)]],
+        "reply",
+    ],
+)
+def test_parts_on_disk_that_do_not_tile_the_state_read_as_one_text(tree, parts):
+    """A row is a file: its parts are checked again where they are read, and a bad one costs only the split."""
+    record(tree, PARTED, 0.2, clock=at(1), done_threshold=0.4, parts=parts, closing_chars=3812)
+    [row], _summary = review_data.recent_rows(snap(tree), 100)
+    assert row["read"] is None and row["text"] == PARTED
 
 
 @pytest.mark.parametrize("conversation", ["not-a-uuid", CONVERSATION + "\n", 7, ["x"], {"id": CONVERSATION}, ""])
@@ -1800,7 +1871,8 @@ def test_a_retest_card_is_blind(tree):
     assert len(review_data.retest_cards(snap(tree), 9, NOW)) == 1, "at least one while any is due"
     assert review_data.retest_cards(snap(tree), 0, NOW) == [], "a stats-only read deals nothing"
     [card] = cards[:1]
-    assert set(card) == {"item_id", "key", "surface", "of", "text", "text_chars", "truncated", "at", "needs"}
+    # `read` is the text's own parts (what Laya read), never what anyone answered.
+    assert set(card) == {"item_id", "key", "surface", "of", "text", "text_chars", "truncated", "at", "needs", "read"}
     assert card["of"] == labels[0]["answer_id"] and card["needs"] == ["you", "running", "read"] and card["at"] is None
     told = json.dumps(card)
     assert "sonnet" not in told and "why " not in told and "stratum" not in told, "the key set is the proof; this is the belt"

@@ -232,10 +232,13 @@ def built(tree, fake_runtime):
             "threshold": 0.7,
             "done_threshold": 0.4,
             **({"conversation": CONVERSATION} if surface in ledger.RACK_SURFACES else {}),
+            # A state's parts and its closing's length: the reply is all of this one.
+            "parts": {"reply": [0, len(f"text for {surface}")]},
+            "closing_chars": 2412,
         }
         ids.append(
             book.record_decision(
-                ledger.clean_tag(tag, rack_ok=True),
+                ledger.clean_tag(tag, rack_ok=True, state=f"text for {surface}"),
                 clean_request({"state": f"text for {surface}", "questions": questions}, known),
                 answers,
                 "tldrack-agent-open-work",

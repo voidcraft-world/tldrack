@@ -310,6 +310,11 @@ export const LAYA_LEDGER_UNTAGGED = 'untagged';
 export const layaLedgerSurfaceSchema = decideSurfaceSchema;
 export const layaReactionActionSchema = z.enum(['shown', 'accepted', 'converted', 'dismissed', 'expired']);
 
+/** One part of a state: its [start, end) offsets, start before end. */
+const layaStateSpanSchema = z
+  .tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
+  .refine(([start, end]) => start < end, 'a part is never empty');
+
 /**
  * The tag fields a decision row copies as they came (`ledger.py` `record_decision`): one list for both schemas.
  * Adding one: owned by bridge/tldrack/open_work.py `OPTIONAL_TAG_FIELDS` — see the note there.
@@ -320,6 +325,12 @@ const ledgerTagFields = {
   question_version: z.number().int().nonnegative().optional(),
   threshold: probability.optional(),
   done_threshold: probability.optional(), // the agent rack's ✅ cut: tldrack open_work.py DONE_AT
+  // Where the request, facts and reply sit in the state, as [start, end) Python offsets: owned by
+  // plugins/laya/laya_bridge/ledger.py `clean_parts` — see the note there. Absent from an older row.
+  parts: z
+    .strictObject({ request: layaStateSpanSchema.optional(), facts: layaStateSpanSchema.optional(), reply: layaStateSpanSchema })
+    .optional(),
+  closing_chars: z.number().int().nonnegative().optional(), // the closing message's own length; absent from an older row
 };
 
 /** A `/decide` request's `ledger` field. The plugin reads it; laya-serve never sees it. */

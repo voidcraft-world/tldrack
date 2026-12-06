@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import world.voidcraft.tldrack.APP_JSON
 
 /**
  * `LayaThreads`, the port of ui/src/laya-review/thread-model.ts: these are ui/tests/unit/laya-thread-model.test.ts's
@@ -244,6 +245,21 @@ class LayaThreadsTest {
         assertEquals("The agent’s own closing.", LayaThreads.preview_text(r, turn()))
         assertEquals("fitted … state", LayaThreads.preview_text(r, turn(status = "pending", closing_tail = null)))
         assertEquals("fitted … state", LayaThreads.preview_text(r, null))
+        // A verdict that read the turn in parts previews its reply, never its `Request:` label.
+        val parted = row(text = "Request: Which first?\n\nReply: Find by Place.").copy(read = ReviewRead("Find by Place."))
+        assertEquals("Find by Place.", LayaThreads.preview_text(parted, null))
+        assertEquals("The agent’s own closing.", LayaThreads.preview_text(parted, turn()))
+    }
+
+    @Test
+    fun `a row decodes what Laya read, and reads whole from an older bridge`() {
+        val wire = """{"key":"0000000000000001","decision_id":"20261107T120000-000000000001","at":"2026-11-07T12:00:00Z",""" +
+            """"p":0.2,"mark":"done","band":"done","text":"Request: Which first?\n\nReply: Find by Place.",""" +
+            """"read":{"request":"Which first?","facts":null,"reply":"Find by Place.","closing_chars":3812}}"""
+        assertEquals("Find by Place.", APP_JSON.decodeFromString(RecentRow.serializer(), wire).reply)
+        val older = APP_JSON.decodeFromString(RecentRow.serializer(), wire.substringBefore(""","read"""") + "}")
+        assertNull(older.read)
+        assertEquals("Request: Which first?\n\nReply: Find by Place.", older.reply)
     }
 
     @Test

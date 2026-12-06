@@ -427,7 +427,7 @@ class LayaPlugin:
             body = {**body, "model": served_name(body["model"])}  # a caller that pins a legacy name (paths.py)
         try:
             cleaned = clean_request(body, known)
-            tag = clean_tag(body.get("ledger"), rack_ok=rack_ok)
+            tag = clean_tag(body.get("ledger"), rack_ok=rack_ok, state=cleaned["state"])
         except (WireError, LedgerTagError) as error:
             return 400, {"error": "bad_request", "detail": str(error)}
         if tag is not None and not self._ledger.admits(tag["surface"]):

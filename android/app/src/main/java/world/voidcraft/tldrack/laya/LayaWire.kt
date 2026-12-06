@@ -61,7 +61,18 @@ data class RecentRow(
     val operator: AnswerRef? = null,
     /** The agent conversation (its session id) the verdict was recorded in; absent on an old verdict. */
     val conversation: String? = null,
-)
+    /** `text` as Laya read it, part by part; null when the verdict did not split it, absent from an older bridge. */
+    val read: ReviewRead? = null,
+) {
+    /** The reply Laya read: what the message is looked up by and previewed as. A state that holds a request opens
+     *  with it, so the whole `text` would find the operator's prompt, not the closing. */
+    val reply: String get() = read?.reply ?: text
+}
+
+/** The parts of a verdict's text (`reviewReadSchema`: owned by plugins/laya/laya_bridge/review_data.py `read_of` — see
+ *  the note there). Only the reply is read here; the rest rides `ignoreUnknownKeys`. */
+@Serializable
+data class ReviewRead(val reply: String)
 
 /** The part of a page's `summary` this app reads: `next` is the cursor of the page after it (`?after=`), null at the end. */
 @Serializable
