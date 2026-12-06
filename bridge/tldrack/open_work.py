@@ -362,6 +362,24 @@ def split_state(state: str, version: object) -> StateParts:
     return StateParts(request, line, state[cut + len(PART_BREAK + REPLY_LABEL) :])
 
 
+def state_spans(state: str, version: object) -> dict[str, list[int]]:
+    """Where `split_state` finds each part of `state`, as `[start, end)` character offsets, request,
+    facts, reply in that order and only the parts it holds: the decision row's `parts`. The laya
+    plugin keeps no copy of `split_state`, so its review cards slice the stored state by these to show
+    the request Laya read apart from the reply, and to look the reply up in the conversation."""
+    parts = split_state(state, version)
+    spans: dict[str, list[int]] = {}
+    start = 0
+    if parts.request is not None:
+        start = len(REQUEST_LABEL)
+        spans["request"] = [start, start + len(parts.request)]
+        start += len(parts.request) + len(PART_BREAK)
+    if parts.facts is not None:
+        spans["facts"] = [start, start + len(parts.facts)]
+    spans["reply"] = [len(state) - len(parts.reply), len(state)]
+    return spans
+
+
 def state_judges(state: str, closing: Closing, version: object) -> bool:
     """Was `state` built from `closing`? Pure. The reply is refitted to the budget the state's own
     prefix left it, so the request and the facts are never needed: what the ledger's link asks
@@ -757,13 +775,20 @@ def ledger_tag(
     version: int = QUESTION_VERSION,
     *,
     surface: str = LEDGER_SURFACE,
+    reading: TurnReading | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     """The `/decide` request's `ledger` field (`layaLedgerTagSchema`). A session name the subject
     pattern refuses is left out rather than sent, so the plugin never 400s the verdict over it.
     `done_threshold` records the ✅ cut, so the RECENT list grades the mark the rack actually drew.
     `conversation` is the hook's `session_id`: hook text, so anything but a UUID is left out too.
     `version` is the question version the state was built at (`served_version`); `surface` the
-    question's own (`INTENT_SURFACE` for the intent ask)."""
+    question's own (`INTENT_SURFACE` for the intent ask).
+
+    A turn read whole (`reading`, with the `state` built from it) also tags what the card needs to
+    show it as Laya read it: `parts` (`state_spans`) and `closing_chars`, the closing message's own
+    length, so a card can say a long reply was read in part even when the session index cannot find
+    the message."""
     tag: dict[str, Any] = {"surface": surface, "question_version": version, "threshold": at}
     if done_at is not None:
         tag["done_threshold"] = done_at
@@ -771,6 +796,9 @@ def ledger_tag(
         tag["subject"] = subject
     if isinstance(conversation, str) and AGENT_SESSION_ID_RE.fullmatch(conversation):
         tag["conversation"] = conversation
+    if reading is not None and state is not None:
+        tag["parts"] = state_spans(state, version)
+        tag["closing_chars"] = reading.closing.chars
     return tag
 
 
@@ -881,7 +909,15 @@ def ask_laya(
     body: dict[str, Any] = {
         "state": text,
         "questions": {"q": OPEN_WORK_QUESTION},
-        "ledger": ledger_tag(subject, at, done_at, conversation, version),
+        "ledger": ledger_tag(
+            subject,
+            at,
+            done_at,
+            conversation,
+            version,
+            reading=state if isinstance(state, TurnReading) else None,
+            state=text,
+        ),
     }
     if model:
         body["model"] = model
@@ -952,7 +988,11 @@ def _refused_tag(payload: dict) -> bool:
 #: plugins/laya/tests/test_contract.py; and an entry HERE, so a skewed pair costs the row that
 #: field and never its tag. A fact about a verdict that only the bridge learns after `/decide` (where
 #: it LANDED) is no tag field at all: it is the landing record (`landing_body`).
-OPTIONAL_TAG_FIELDS: dict[str, str] = {"conversation": "conversation id"}
+OPTIONAL_TAG_FIELDS: dict[str, str] = {
+    "conversation": "conversation id",
+    "parts": "state parts",
+    "closing_chars": "closing length",
+}
 
 
 def _refused_optional_field(payload: dict, ledger: object) -> str | None:

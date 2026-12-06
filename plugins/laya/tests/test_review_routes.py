@@ -755,7 +755,8 @@ def unmoved(stats):
 def test_the_queue_deals_blind_retests_before_its_cards_and_only_in_the_mix(plugin, graded):
     status, body = get(plugin, "/review/queue", surface=SURFACE, limit="20")
     assert status == 200 and [card["key"] for card in body["retests"]] == [graded[0]["key"], graded[1]["key"]]
-    assert set(body["retests"][0]) == {"item_id", "key", "surface", "of", "text", "text_chars", "truncated", "at", "needs"}
+    retest_keys = {"item_id", "key", "surface", "of", "text", "text_chars", "truncated", "at", "needs", "read"}
+    assert set(body["retests"][0]) == retest_keys  # `read`: the text's own parts, never an answer
     [stats] = body["surfaces"]
     assert stats["retest"]["due"] == 3 and (stats["retest"]["percent"], stats["retest"]["after_days"]) == (10, 7)
     assert get(plugin, "/review/queue", surface=SURFACE, limit="0")[1]["retests"] == []

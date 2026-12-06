@@ -185,6 +185,7 @@
                                                 v-if="opened_id === row.decision_id"
                                                 part="turn"
                                                 :text="row.text"
+                                                :read="row.read ?? null"
                                                 :at="row.at"
                                                 :open="true"
                                                 :turn="turn_for(row)"

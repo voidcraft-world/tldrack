@@ -241,6 +241,16 @@ describe('ledger tags and reactions (what callers send)', () => {
         assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, surface: 'Notes Router' })).includes('surface'));
     });
 
+    it('takes a state’s parts and its closing’s length, and refuses an empty or a half span', () => {
+        const tag = { surface: 'agent_open_work', question_version: 5, parts: { request: [9, 25], reply: [34, 63] }, closing_chars: 3812 };
+        assert.deepEqual(layaLedgerTagSchema.parse(tag), tag);
+        assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, parts: { request: [9, 25] } })).some((path) => path.startsWith('parts')));
+        assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, parts: { reply: [5, 5] } })).some((path) => path.startsWith('parts')));
+        assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, parts: { reply: [5] } })).some((path) => path.startsWith('parts')));
+        assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, parts: { reply: [0, 5], prompt: [0, 1] } })).some((path) => path.startsWith('parts')));
+        assert.ok(issue_paths(layaLedgerTagSchema.safeParse({ ...tag, closing_chars: 1.5 })).includes('closing_chars'));
+    });
+
     it('tags a host’s own surface: the host’s registry names it, never this package', () => {
         const tag = { surface: HOST_SURFACE, subject: 'note:42', question_version: 1 };
         assert.deepEqual(layaLedgerTagSchema.parse(tag), tag);

@@ -622,7 +622,7 @@ private fun LazyListScope.turn_items(row: RecentRow, rule: Color?, ui: ContextUi
         }
     }
     // The agent's own message when the index holds it; else what Laya read of it (its fitted state).
-    val closing = (context as? TurnContext.Found)?.let { found -> found.messages.lastOrNull { it.seq == found.closing_seq }?.text } ?: row.text
+    val closing = (context as? TurnContext.Found)?.let { found -> found.messages.lastOrNull { it.seq == found.closing_seq }?.text } ?: row.reply
     part("closing", last = error == null) { Message("CLOSING MESSAGE", closing, CLOSING_TINT) }
     if (error != null) part("error", last = true) { Text(error, color = RackColors.warn, fontSize = 14.sp) }
 }

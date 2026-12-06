@@ -257,6 +257,10 @@ describe('a turn row', () => {
         assert.equal(preview_text(r, turn()), 'The agent’s own closing.');
         assert.equal(preview_text(r, turn({ status: 'pending', closing_tail: null })), 'fitted … state');
         assert.equal(preview_text(r, null), 'fitted … state');
+        // A verdict that read the turn in parts previews its reply, never its `Request:` label.
+        const parted = row({ text: 'Request: Which first?\n\nReply: Find by Place.', read: { request: 'Which first?', facts: null, reply: 'Find by Place.', closing_chars: 14 } });
+        assert.equal(preview_text(parted, null), 'Find by Place.');
+        assert.equal(preview_text(parted, turn()), 'The agent’s own closing.');
     });
 
     it('asks the join for every verdict and every distinct conversation', () => {

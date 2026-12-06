@@ -42,7 +42,9 @@
  * One judged turn, read top to bottom: `⋯ N earlier messages` (loaded on demand), YOU ASKED (the operator's prompt
  * behind the turn, with what woke it when that was not the operator), `⋯ k messages in this turn` (the agent's
  * progress, folded), then the CLOSING message Laya scored — the ledger's full text, not the row's fitted tail — and,
- * when they differ, `▸ What Laya read`. Revealed, the earlier messages keep time order around YOU ASKED (an agent's
+ * when they differ, `▸ What Laya read`. A verdict that read the turn in parts (`read`: the request, the facts and the
+ * reply) is looked up by its reply alone, and when the message cannot be found it still draws the request and the reply
+ * Laya read, each under its own head, and says how much of a longer reply that was. Revealed, the earlier messages keep time order around YOU ASKED (an agent's
  * earlier answer to it draws after it, then what woke this turn). The thread's title and first message live in its head
  * (`LayaThreadHeader.vue`), so they never repeat here. No inner scroller of its own: the page scrolls, and the grade
  * controls stay pinned beside it (the deck caps its card's closing: `LayaReviewDeck.vue`).
@@ -56,6 +58,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { HistoryTurn } from '@tldrack/schemas/agent-history.ts';
+import type { ReviewRead } from '@tldrack/schemas/laya-review.ts';
 
 import FuiDisclosure from './FuiDisclosure.vue';
 import AgentMessage from './AgentMessage.vue';
@@ -78,14 +81,15 @@ import {
 } from './turn-context.ts';
 
 /**
- * `text`: what Laya read (the row's or card's own text). `turn`: the join's answer for this verdict — undefined while
+ * `text`: what Laya read (the row's or card's own text). `read`: the same, part by part (`reviewReadSchema`), or
+ * null from a verdict that did not split it. `turn`: the join's answer for this verdict — undefined while
  * unasked, null when the join is out. `joining`: the join is in flight, so wait for it rather than race it.
  * `written`: a golden case's own request ('' when it has none), null for a real turn. A written case has no
  * conversation, so nothing is looked up: the reader draws its request and the closing, and says why that is all.
  */
 const props = withDefaults(
-    defineProps<{ text: string; at: string | null; open: boolean; turn?: HistoryTurn | null; joining?: boolean; now?: number; part?: 'whole' | 'turn'; written?: string | null }>(),
-    { turn: undefined, joining: false, now: undefined, part: 'whole', written: null },
+    defineProps<{ text: string; read?: ReviewRead | null; at: string | null; open: boolean; turn?: HistoryTurn | null; joining?: boolean; now?: number; part?: 'whole' | 'turn'; written?: string | null }>(),
+    { read: null, turn: undefined, joining: false, now: undefined, part: 'whole', written: null },
 );
 const emit = defineEmits<{ found: [found: FoundHead] }>();
 const context = ref<TurnContext | null>(null);
@@ -104,8 +108,11 @@ const layout = computed(() => {
     const turn = linked.value;
     return reader_layout(current.messages, current.closing_seq, turn ? { request_seq: turn.request?.seq ?? null, ask: turn.ask ?? undefined } : {});
 });
-const closing_text = computed(() => layout.value?.closing?.text ?? linked_tail.value ?? props.text);
-const read_note = computed(() => laya_read_note(props.text, layout.value?.closing?.text ?? null));
+/** The reply Laya read: what the message is looked up by and measured against. A state that holds a request opens
+ *  with it, so its whole text would find the operator's prompt, not the closing. */
+const reply = computed(() => props.read?.reply ?? props.text);
+const closing_text = computed(() => layout.value?.closing?.text ?? linked_tail.value ?? reply.value);
+const read_note = computed(() => laya_read_note(reply.value, layout.value?.closing?.text ?? null, props.read?.closing_chars ?? null));
 /** Messages before the turn that are loaded, on either side of the ask. */
 const earlier_loaded = computed(() => (layout.value ? layout.value.earlier.length + layout.value.after_ask.length : 0));
 /** Messages before the turn that are not loaded yet. */
@@ -129,6 +136,8 @@ const LOAD_TITLE = 'Load the previous 30 messages';
 /** "Graded" on this page means the operator's grade, so the message Laya scored never says it. */
 const CLOSING_TITLE = 'The message Laya scored';
 const READ_HEAD = 'CLOSING · AS LAYA READ IT';
+const REQUEST_READ_HEAD = 'REQUEST · AS LAYA READ IT';
+const REQUEST_READ_TITLE = 'The request this turn answered, as much of it as Laya read';
 const WRITTEN_TITLE = 'The request this test case was written with. Laya scores the closing alone';
 const closing_head = computed(() => (props.part === 'turn' ? 'CLOSING' : 'AGENT · CLOSING'));
 
@@ -141,9 +150,12 @@ const blocks = computed<Block[]>(() => {
     }
     if (!current) return [];
     if (!current.ok || !at) {
-        // Not found: the closing still reads — the agent's own tail when linked, else what Laya read.
+        // Not found: the closing still reads — the agent's own tail when linked, else what Laya read, with the request
+        // it read ahead of it.
         const tail = linked_tail.value;
-        return [{ kind: 'msg', key: 'closing', head: tail ? closing_head.value : READ_HEAD, title: CLOSING_TITLE, age: null, variant: 'closing', text: tail ?? props.text }];
+        const asked = props.read?.request;
+        const request: Block[] = !tail && asked ? [{ kind: 'msg', key: 'ask', head: REQUEST_READ_HEAD, title: REQUEST_READ_TITLE, age: null, variant: 'ask', text: asked }] : [];
+        return [...request, { kind: 'msg', key: 'closing', head: tail ? closing_head.value : READ_HEAD, title: CLOSING_TITLE, age: null, variant: 'closing', text: tail ?? reply.value }];
     }
     const turn = linked.value;
     // The turn's opener heads by its turn's origin, not its role: owned by turn-context.ts `role_head` — see the note there.
@@ -215,7 +227,7 @@ async function load(): Promise<void> {
     const token = ++generation;
     loading.value = true;
     error.value = '';
-    const found = source === 'linked' && props.turn ? await load_linked_context(props.turn) : await load_turn_context(props.text, props.at);
+    const found = source === 'linked' && props.turn ? await load_linked_context(props.turn) : await load_turn_context(reply.value, props.at);
     if (token !== generation) return;
     context.value = found;
     loading.value = false;

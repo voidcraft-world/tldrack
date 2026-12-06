@@ -636,7 +636,7 @@ class LayaViewModel(app: Application, private val saved: SavedStateHandle) : And
                 if (file_id != null && closing_seq != null) {
                     LayaRules.load_context_at(client, file_id, closing_seq)
                 } else {
-                    LayaRules.load_turn_context(row.text, row.at, client)
+                    LayaRules.load_turn_context(row.reply, row.at, client)
                 }
             }
             if (found != null) return@launch put_context(id) { ContextUi(context = found) }

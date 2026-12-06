@@ -468,10 +468,16 @@ export function wake_note(woke_by: string | null | undefined, request_text?: str
     };
 }
 
-/** `▸ What Laya read · 1,300 of 2,412 characters`: only when Laya's input (the fitted state) differs from the message it
- *  was fitted from, which is when a misread is worth checking. Null otherwise. */
-export function laya_read_note(read: string, message: string | null): string | null {
-    if (message === null || read.trim() === message.trim()) return null;
+/** `▸ What Laya read · 1,300 of 2,412 characters`: only when the reply Laya read (`read`: the card's `read.reply`, or its
+ *  whole text from an older bridge) differs from the message it was fitted from, which is when a misread is worth
+ *  checking. With no message found, the verdict's own `closing_chars` still says a long reply was read in part: that
+ *  count is the bridge's, in code points, so the reply is counted the same way. Null otherwise. */
+export function laya_read_note(read: string, message: string | null, closing_chars: number | null = null): string | null {
     const n = (x: number) => x.toLocaleString('en-US');
+    if (message === null) {
+        const points = Array.from(read).length;
+        return closing_chars !== null && closing_chars > points ? `What Laya read · ${n(points)} of ${n(closing_chars)} characters` : null;
+    }
+    if (read.trim() === message.trim()) return null;
     return `What Laya read · ${n(read.length)} of ${n(message.length)} characters`;
 }

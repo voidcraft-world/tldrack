@@ -154,9 +154,9 @@
                         <span class="fui-tag fui-tag--warn" :title="RETEST_NOTE">RETEST · BLIND</span>
                         <span v-if="retest.truncated" class="fui-tag" :title="tail_title(retest)">TAIL</span>
                     </div>
-                    <div v-if="!show_conversation" ref="text_el" class="lr-text" tabindex="0"><AgentMessage :text="retest.text" mode="full" /></div>
+                    <div v-if="!show_conversation" ref="text_el" class="lr-text" tabindex="0"><LayaReadText :text="retest.text" :read="retest.read ?? null" /></div>
                     <FuiDisclosure v-model="show_conversation">Conversation · your ask, the turn, its closing</FuiDisclosure>
-                    <LayaConversation :key="retest.item_id" :text="retest.text" :at="retest.at" :open="show_conversation" :turn="null" />
+                    <LayaConversation :key="retest.item_id" :text="retest.text" :read="retest.read ?? null" :at="retest.at" :open="show_conversation" :turn="null" />
                 </article>
 
                 <div class="lr-side">
@@ -230,14 +230,15 @@
                         <span v-for="t in card_tags" :key="t.text" class="fui-tag" :class="{ 'fui-tag--warn': t.warn }" :title="t.title">{{ t.text }}</span>
                     </div>
 
-                    <!-- Rendered by AgentMessage (sanitized markdown: owned by agent-markdown.ts — see the note there), never v-html here. -->
+                    <!-- Rendered by AgentMessage through LayaReadText (sanitized markdown: owned by agent-markdown.ts — see the note there), never v-html here. -->
                     <!-- A golden card has no conversation to fold: its reader is always open, on the case's own request and closing. -->
-                    <div v-if="!show_conversation && !card.golden" ref="text_el" class="lr-text" tabindex="0"><AgentMessage :text="card.text" mode="full" /></div>
+                    <div v-if="!show_conversation && !card.golden" ref="text_el" class="lr-text" tabindex="0"><LayaReadText :text="card.text" :read="card.read ?? null" /></div>
 
                     <FuiDisclosure v-if="!card.golden" v-model="show_conversation">Conversation · your ask, the turn, its closing</FuiDisclosure>
                     <LayaConversation
                         :key="card.item_id"
                         :text="card.text"
+                        :read="card.read ?? null"
                         :at="card.decision?.at ?? null"
                         :open="show_conversation || card.golden !== null"
                         :written="card.golden ? (card.golden.request ?? '') : null"
@@ -433,7 +434,7 @@ import PanelDownState from './PanelDownState.vue';
 import FuiDisclosure from './FuiDisclosure.vue';
 import { fail_text, load_review_queue, post_review_answer, post_review_retest, post_review_undo } from '../decide/laya-review-client.ts';
 import { local_access_state, unlock_local_access } from '../engine/terminal/local-network-gate.ts';
-import AgentMessage from './AgentMessage.vue';
+import LayaReadText from './LayaReadText.vue';
 import LayaDownState from './LayaDownState.vue';
 import LayaExampleButton from './LayaExampleButton.vue';
 import LayaConversation from './LayaConversation.vue';
