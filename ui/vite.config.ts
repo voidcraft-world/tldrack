@@ -2,6 +2,8 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
+import { bench_results } from './src/evals/results-plugin.ts';
+
 /**
  * One build, one page per name in `src/config/pages.ts`. The bridge serves `dist/` at
  * `/`, and each page opens the others by relative address, so `base` is relative: the build
@@ -14,11 +16,11 @@ const page = (name: string): string => fileURLToPath(new URL(name, import.meta.u
 
 export default defineConfig({
     base: './',
-    plugins: [vue()],
+    plugins: [vue(), bench_results()],
     // `@tldrack/schemas` is a link to `../schemas` in a checkout, which has no node_modules of
     // its own here: its `zod` is this package's, and there is exactly one copy in the bundle.
     resolve: { dedupe: ['zod'] },
-    // The evals page bundles the results files, which live beside this package (`../bench`).
+    // The evals page bundles a results file, which lives beside this package (`../bench`).
     server: { fs: { allow: ['..'] } },
     build: {
         target: 'es2023',

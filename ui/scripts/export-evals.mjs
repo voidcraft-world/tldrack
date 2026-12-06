@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { build } from 'vite';
 
+import { bench_results } from '../src/evals/results-plugin.ts';
 import {
     EXPORT_PAGE, FIGURES, FIGURES_MANIFEST, SOURCE_META, THEMES, evals_source_hash, sha256_file,
 } from './evals-export-source.mjs';
@@ -35,7 +36,7 @@ async function build_page() {
         root: UI,
         base: './',
         logLevel: 'warn',
-        plugins: [vue()],
+        plugins: [vue(), bench_results()],
         resolve: { dedupe: ['zod'] },
         build: { write: false, target: 'es2023', modulePreload: false, cssCodeSplit: false, rollupOptions: { input: `${UI}evals.html` } },
     });

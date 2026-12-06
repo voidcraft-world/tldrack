@@ -415,6 +415,18 @@ every voter on it and prints the line, never into a results file, a verdict or t
 batch-3 off. One caveat bounds what v5 can learn: the teacher labelled most rows from the tail alone (its labels are
 keyed by it), so only about one row in six changes, and only operator-graded rows saw the whole message.
 
+**Measured 2026-12-06: a no for both, by the rule** (`bench/results/2026-12-06.json`, `laya-fine-tune-q5`,
+`laya-fine-tune-q6`). v5 against the served model: held-out ΔAUC −0.010 [−0.043, +0.022], accuracy 0.734 → 0.734;
+golden ΔAUC +0.012 [−0.026, +0.050], accuracy 0.770 → 0.740. v6: held-out −0.020 [−0.051, +0.009], accuracy
+0.734 → 0.700; golden −0.004 [−0.044, +0.036], accuracy 0.770 → 0.660. v6 is below v5 on every set, so the 1,024-token
+window buys nothing here. The refit control (`laya-fine-tune-q2`) is −0.019 [−0.046, +0.007] held out and −0.041
+[−0.068, −0.018] on golden. AUC, v5 against the control: 0.794 against 0.786 held out, 0.869 against 0.816 on golden.
+Each challenger is scored at the code's cut, never swept: on golden v5 warns falsely 4 times where the served model
+does 16, and misses 48 where it misses 30. The true opening reached 81 of the 516 training rows and 19 of the 84 record
+held-out rows. On the long set (provisional, so a line and not a verdict), v5 reads what the tail cannot: AUC 0.944 and
+v6 0.875, against 0.417 for the served model and 0.368 for the control. `QUESTION_VERSION` stays 2. Re-measure once
+batch-3 is signed off and the rows past the tail are relabelled from the whole message.
+
 ## The panel: many questions, one line (`bench --panel`)
 
 The served verdict is one question over one window of the closing message. The panel asks whether the same model

@@ -1,0 +1,51 @@
+/**
+ * `virtual:bench-results`: the one results file a page shows, picked when the page is BUILT, with
+ * its name. Which file: owned by results-pick.ts — see the note there.
+ *
+ * Why at build time: the EVALS and TRAINING pages each draw one file, and a glob of the folder
+ * bundled them all, every run kept since the first. Each bench run grew both pages by its whole file
+ * (the 2026-12-06 run: 17.6 KB gzip each) for nothing either page draws. Picked here, a page carries
+ * the file it shows and no other. The static export (`scripts/export-evals.mjs`) builds through the
+ * same plugin, so it holds the same file.
+ *
+ * Node only: `vite.config.ts` and the export load it, the pages import only the module it makes.
+ */
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Plugin } from 'vite';
+
+import { base_name, pick_results_file } from './results-pick.ts';
+
+export const RESULTS_MODULE = 'virtual:bench-results';
+const RESOLVED = `\0${RESULTS_MODULE}`;
+/** `bench/results/`, beside this package. */
+export const RESULTS_DIR = fileURLToPath(new URL('../../../bench/results/', import.meta.url));
+
+/** The module's code: the picked file's name and its JSON, or two nulls when the folder holds none. */
+export function results_module_code(dir: string): string {
+    let names: string[];
+    try {
+        names = readdirSync(dir).filter((name) => name.endsWith('.json'));
+    } catch {
+        names = [];
+    }
+    const picked = pick_results_file(names);
+    if (picked === null) return 'export const file = null;\nexport const raw = null;\n';
+    return `export const file = ${JSON.stringify(base_name(picked))};\nexport { default as raw } from ${JSON.stringify(join(dir, picked))};\n`;
+}
+
+export function bench_results(dir: string = RESULTS_DIR): Plugin {
+    return {
+        name: 'tldrack-bench-results',
+        resolveId(id) {
+            return id === RESULTS_MODULE ? RESOLVED : null;
+        },
+        load(id) {
+            if (id !== RESOLVED) return null;
+            // The dev server re-picks when a run lands in the folder.
+            this.addWatchFile(dir);
+            return results_module_code(dir);
+        },
+    };
+}
