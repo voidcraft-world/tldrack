@@ -27,7 +27,12 @@ import { latest } from './device-history.ts';
 
 export type BoxMaker = (width: number, height: number, depth: number, hex: number) => BoxGeometry;
 
-const SCREEN = { width: 1024, height: 680, fill: '#0d1113', line: '#8ccdaa', grid: '#1f2a2e' } as const;
+/** The lid's canvas: `paint_lid` lays out in `width` × `height`; the texture holds `density` times that, so a
+ *  lid the camera draws large stays sharp without the layout changing. */
+const SCREEN = { width: 1024, height: 680, density: 1.5, fill: '#0d1113', line: '#8ccdaa', grid: '#1f2a2e' } as const;
+
+/** A laptop's trim, office units: the screen's bezel each side, the lid's thickness, the status lamp. */
+const TRIM = { bezel: 0.12, lid: 0.1, lamp: { width: 0.3, height: 0.06, depth: 0.1, inset: 0.4 } } as const;
 
 const LEVEL_COLOR: Record<OfficeLevel, string> = { ok: SCREEN.line, warn: BOARD_COLORS.warn, bad: BOARD_COLORS.bad };
 const LAMP_COLOR = { ok: 0x5fd38d, warn: 0xf8c146, bad: 0xff7b72, off: 0x3a4246 } as const;
@@ -109,10 +114,11 @@ export function paint_lid(ctx: CanvasRenderingContext2D, machine: OfficeMachine,
 
 function lid_texture(machine: OfficeMachine, stale: boolean): CanvasTexture {
     const canvas = document.createElement('canvas');
-    canvas.width = SCREEN.width;
-    canvas.height = SCREEN.height;
+    canvas.width = Math.round(SCREEN.width * SCREEN.density);
+    canvas.height = Math.round(SCREEN.height * SCREEN.density);
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for a device lid');
+    ctx.scale(SCREEN.density, SCREEN.density);
     paint_lid(ctx, machine, stale);
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
@@ -148,11 +154,11 @@ class Laptop {
         lid.position.y = LAPTOP.lid / 2;
         const screen = new Mesh(parts.screen, this.screen_material);
         screen.name = 'device-screen';
-        screen.position.set(0, LAPTOP.lid / 2, 0.036);
+        screen.position.set(0, LAPTOP.lid / 2, TRIM.lid / 2 + 0.006);
         hinge.add(lid, screen);
         const lamp = new Mesh(parts.lamp, this.lamp_material);
         lamp.name = 'device-lamp';
-        lamp.position.set(LAPTOP.width / 2 - 0.2, LAPTOP.base + 0.02, LAPTOP.depth / 2 - 0.12);
+        lamp.position.set(LAPTOP.width / 2 - TRIM.lamp.inset, LAPTOP.base + TRIM.lamp.height / 2, LAPTOP.depth / 2 - TRIM.lamp.inset);
         this.group.add(base, hinge, lamp);
         this.group.name = 'device';
     }
@@ -188,9 +194,9 @@ export class OfficeDeviceBench {
         const solid = new MeshBasicMaterial({ vertexColors: true });
         this.parts = {
             base: box(LAPTOP.width, LAPTOP.base, LAPTOP.depth, hex.body),
-            lid: box(LAPTOP.width, LAPTOP.lid, 0.06, hex.body),
-            lamp: box(0.16, 0.04, 0.06, 0xffffff),
-            screen: new PlaneGeometry(LAPTOP.width - 0.14, LAPTOP.lid - 0.14),
+            lid: box(LAPTOP.width, LAPTOP.lid, TRIM.lid, hex.body),
+            lamp: box(TRIM.lamp.width, TRIM.lamp.height, TRIM.lamp.depth, 0xffffff),
+            screen: new PlaneGeometry(LAPTOP.width - 2 * TRIM.bezel, LAPTOP.lid - 2 * TRIM.bezel),
             solid,
         };
         this.table_geometry = box(1, 1, 1, hex.bench);
@@ -228,7 +234,7 @@ export class OfficeDeviceBench {
         // One step per row: a back row stands higher, so the bench climbs under it.
         const size = bench_size(machines.length);
         const rows = Math.ceil(machines.length / LAPTOP.per_row);
-        const top = LAPTOP.bench_height + (rows - 1) * 0.9;
+        const top = LAPTOP.bench_height + (rows - 1) * LAPTOP.row_rise;
         this.table.scale.set(size.width + 0.4, top, size.depth + 0.4);
         this.table.position.set(size.width / 2, top / 2, -size.depth / 2);
         this.group.position.set(x, 0, z);

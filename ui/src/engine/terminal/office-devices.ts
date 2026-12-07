@@ -141,8 +141,24 @@ export function sparkline(values: readonly (number | null)[], max: number, width
 
 // ── the bench ───────────────────────────────────────────────────────────────
 
-/** One laptop's size and the bench's spacing, office units. Big enough to read from the overlook camera. */
-export const LAPTOP = { width: 2.4, depth: 1.7, base: 0.1, lid: 1.6, tilt: 0.3, gap: 0.5, bench_height: 0.8, per_row: 4 } as const;
+/**
+ * One laptop's size and the bench's spacing, office units. The lid is as tall as the wall monitor at its
+ * smallest (`BOARD.min_height`), because six graphs share it: at half this size, with three machines on the
+ * bench, the overlook camera showed lines but no readable label or value. Three to a row keeps a full bench
+ * about as wide as the monitor. `row_rise` is how much higher each row back stands, so its lids clear the row
+ * in front.
+ */
+export const LAPTOP = {
+    width: 4.8,
+    depth: 3.2,
+    base: 0.16,
+    lid: 3.2,
+    tilt: 0.25,
+    gap: 0.8,
+    bench_height: 0.8,
+    per_row: 3,
+    row_rise: 1.6,
+} as const;
 
 /** Where each laptop stands on the bench, laptop centres relative to its left end; rows step back and up. */
 export function laptop_slots(count: number): { x: number; y: number; z: number }[] {
@@ -151,7 +167,7 @@ export function laptop_slots(count: number): { x: number; y: number; z: number }
         const col = i % LAPTOP.per_row;
         return {
             x: LAPTOP.width / 2 + col * (LAPTOP.width + LAPTOP.gap),
-            y: LAPTOP.bench_height + row * 0.9,
+            y: LAPTOP.bench_height + row * LAPTOP.row_rise,
             z: 0 - row * (LAPTOP.depth + LAPTOP.gap),
         };
     });
