@@ -5,7 +5,8 @@
 # `ci-ok` is the single check to require on `main`: the matrices change shape as
 # projects arrive, and an empty matrix is skipped, never failed.
 # Below them, one stanza per kind of test, each a reusable file of its own; `ci-ok` needs every job.
-# The layout, and which kinds only report: owned by docs/TESTING.md — see the note there.
+# The layout, which kinds only report, and why every job here carries `timeout-minutes`: owned by
+# docs/TESTING.md — see the note there.
 # Actions are pinned to commit SHAs (dependabot keeps the `# vN` comments true).
 # Planted break: a kind's name taken out of `ci-ok`'s `needs` fails tests/test_workflows.py in `purity`.
 name: ci
@@ -26,6 +27,7 @@ concurrency:
 jobs:
   purity:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -42,6 +44,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -61,6 +64,7 @@ jobs:
 
   projects:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       python: ${{ steps.list.outputs.python }}
       node: ${{ steps.list.outputs.node }}
@@ -79,6 +83,7 @@ jobs:
       matrix:
         project: ${{ fromJSON(needs.projects.outputs.python) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     name: python (${{ matrix.project }})
     defaults:
       run:
@@ -109,6 +114,7 @@ jobs:
       matrix:
         project: ${{ fromJSON(needs.projects.outputs.node) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     name: node (${{ matrix.project }})
     defaults:
       run:
@@ -165,6 +171,7 @@ jobs:
     needs: [purity, lint, projects, python, node, android, install, zizmor, osv, codeql, coverage, size, release-install, journeys]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Every job passed or had nothing to test
         # Through env, never inlined: the outputs hold directory names from the PR's tree.
