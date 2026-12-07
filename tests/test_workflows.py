@@ -298,6 +298,24 @@ def apt_findings(name: str, text: str) -> list[str]:
     return found
 
 
+def timeout_findings(name: str, text: str) -> list[str]:
+    """Every job in one workflow file that runs on a runner and could outlive the gate's ceiling
+    (docs/TESTING.md § The layout owns the rule). A stanza that calls a kind file runs nothing itself, and
+    GitHub refuses a limit there: the called file's own jobs carry it."""
+    found = []
+    jobs = outline(text).get("jobs")
+    for job, node in (jobs.children if jobs else {}).items():
+        if "uses" in node.children:
+            continue
+        minutes = node.children.get("timeout-minutes")
+        where = f"{name}:{node.line}: job `{job}`"
+        if minutes is None:
+            found.append(f"{where} has no timeout-minutes: a hang would hold it to GitHub's 6 hours")
+        elif not minutes.value.isdigit() or not 1 <= int(minutes.value) <= CEILING_MINUTES:
+            found.append(f"{where} may run {minutes.value} minutes, past the gate's ceiling of {CEILING_MINUTES}")
+    return found
+
+
 def kind_files() -> dict[str, Path]:
     """Every workflow another can call: the ones that declare `workflow_call`."""
     return {path.stem: path for path in all_workflows() if "workflow_call" in triggers(outline(path.read_text()))}
@@ -423,12 +441,25 @@ def test_every_kind_file_has_the_kind_shape():
         )
         header = text.split("\nname:", 1)[0]
         assert re.search(r"^# Planted break: ", header, re.MULTILINE), f"{path.name}'s header names no planted break"
-        for job, node in tree["jobs"].children.items():
-            minutes = node.children.get("timeout-minutes")
-            assert minutes is not None, f"{path.name}: job `{job}` has no timeout-minutes (the ceiling is per job)"
-            assert minutes.value.isdigit() and int(minutes.value) <= CEILING_MINUTES, (
-                f"{path.name}: job `{job}` may run {minutes.value} minutes, past the gate's ceiling of {CEILING_MINUTES}"
-            )
+
+
+def test_every_job_on_a_runner_ends_within_the_gates_ceiling():
+    found = [finding for path in all_workflows() for finding in timeout_findings(path.name, path.read_text())]
+    assert not found, "\n".join(found)
+
+
+def test_the_timeout_rule_reads_every_job_that_runs_today():
+    """A rule that matches nothing proves nothing: the gate's own jobs and the release's are read, and a
+    stanza that calls a kind file is not."""
+    read = {
+        (path.name, job)
+        for path in all_workflows()
+        for job, node in outline(path.read_text())["jobs"].children.items()
+        if "uses" not in node.children
+    }
+    gate = {(GATE, job) for job in ("purity", "lint", "projects", "python", "node", "ci-ok")}
+    assert gate | {(RELEASE, "release")} <= read, sorted(read)
+    assert not {(GATE, kind) for kind in KINDS} & read, "a kind's stanza in the gate runs nothing itself"
 
 
 def test_no_job_gains_a_permission_but_codeql():
@@ -659,6 +690,36 @@ def test_an_apt_step_in_a_job_with_no_limit_stays_under_the_gates_ceiling():
     assert apt_findings("invented.yml", unbounded.format(step=GOOD_APT)) == []
     found = apt_findings("invented.yml", unbounded.format(step=GOOD_APT.replace("minutes: 5", "minutes: 12")))
     assert len(found) == 1 and "not under the gate's ceiling of 10" in found[0], found
+
+
+TIMEOUT = """\
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+{limit}    steps:
+      - run: true
+  kind:
+    uses: ./.github/workflows/smoke.yml
+"""
+
+
+def test_the_timeout_rule_passes_a_limit_within_the_ceiling_and_a_kind_stanza_with_none():
+    assert timeout_findings("invented.yml", TIMEOUT.format(limit="    timeout-minutes: 10\n")) == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [
+        ("", "job `smoke` has no timeout-minutes: a hang would hold it to GitHub's 6 hours"),
+        ("    timeout-minutes: 11\n", "may run 11 minutes, past the gate's ceiling of 10"),
+        ("    timeout-minutes: 0\n", "may run 0 minutes"),
+        ("    timeout-minutes: ${{ inputs.minutes }}\n", "may run ${{ inputs.minutes }} minutes"),
+    ],
+    ids=["none", "past-the-ceiling", "zero", "an-expression"],
+)
+def test_each_break_of_the_timeout_rule_fails_with_its_message(limit, message):
+    found = timeout_findings("invented.yml", TIMEOUT.format(limit=limit))
+    assert len(found) == 1 and message in found[0], found
 
 
 # --- the reader itself ---------------------------------------------------------------------------

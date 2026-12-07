@@ -63,8 +63,8 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    `workflow_call` (the gate calls it) and `workflow_dispatch` (anyone can run it alone), and
    `permissions: contents: read` at the top. It declares no `concurrency`: a called workflow's
    `github.workflow` is its caller's, so the same group in the called file cancels its own caller. It
-   receives no `secrets: inherit`; a secret a kind needs is passed by name. Each of its jobs carries
-   `timeout-minutes` of 10 or less, the gate's ceiling. Its header names its planted break.
+   receives no `secrets: inherit`; a secret a kind needs is passed by name. Its jobs carry their limits
+   (the rule on limits, below). Its header names its planted break.
 3. **One stanza per kind in `ci.yml`**: `<kind>: uses: ./.github/workflows/<kind>.yml`, with no `needs`, so
    every kind runs side by side. On the pull request it shows as `<kind> / <job>`. Only the `codeql` stanza
    adds a permission, `security-events: write`, which CodeQL needs to upload its results; every other job
@@ -114,7 +114,12 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    fails the step that met it, by name, instead of a job cancelled at its ceiling. Nothing runs Playwright's
    `--with-deps`, which is apt outside the guard. Why a wall clock and not apt's own timeouts, how a retry
    takes another mirror, and what that leaves unfixed: owned by `scripts/ci_apt.py` — see the note there.
-10. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
+10. **Every job that runs on a runner ends within the gate's ceiling**: it carries `timeout-minutes` of 10
+   or less, in every workflow, `release.yml` included. Without one, GitHub's own limit is 6 hours: on
+   2026-12-05 the lab's `python` job hung on `main` and held that run, and its red `ci-ok`, for all 6. A
+   stanza that calls a kind file runs nothing itself, and GitHub refuses a limit there; the kind's jobs
+   carry their own.
+11. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
    `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
    changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
 
@@ -168,7 +173,7 @@ both read the same gate.
 ## Budgets
 
 - **The gate's wall-clock.** Today: a median of 2 min 46 s and a worst of 4 min 52 s, over the 18
-  successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per kind job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
+  successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
   long as its slowest kind plus `ci-ok`. A kind whose job would break the ceiling becomes weekly: a report
   still holds `ci-ok` until it ends, so making it a report saves no time.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that

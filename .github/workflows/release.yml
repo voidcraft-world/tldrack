@@ -30,6 +30,7 @@ jobs:
   release:
     needs: install-local
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write  # create the release and attach its files; nothing else
     env:
