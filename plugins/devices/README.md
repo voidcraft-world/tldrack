@@ -4,9 +4,13 @@ A tldrack plugin that feeds the rack's **DEVICES** section: CPU and memory for t
 every compute host you list, as `2.2/10 · 22%` cores busy and `21.4/32 GB · 67%` memory used. Where a
 device reports them, the GPU's utilisation sits on the CPU row and swap on the memory row, so a device
 stays two rows tall. A device whose disk is running out grows a third row, `DISK 884/995 GB · 89%`, and
-only then: with a quarter or more of the disk left, nothing about it is drawn. A closed section says the
-same in its head. Optionally, which tmux session holds the memory here, who holds your resource lease, and what each
-host is running.
+only then: with a quarter or more of the disk left, nothing about it is drawn. A laptop's battery and its CPU's
+temperature work the same way: a `BATT` row appears while the battery is low or draining (on its charger
+too: the charger that cannot keep up with the load), and a `TEMP` row while the CPU runs hot. A closed
+section says the worst of these in its head. Every check also leaves a point of a day's history, which the
+agent office draws as each machine's graphs of CPU, memory, swap, battery, disk and temperature.
+Optionally, which tmux session holds the memory here, who holds your resource lease, and what each host is
+running.
 
 **Off by default.** On, it opens one long-lived ssh stream to each compute host while the section is
 on screen, so nothing happens until you turn it on (§ Settings).
@@ -120,6 +124,8 @@ instance) and a process whose command line contains one of these strings is neve
    "swap_used": 2147483648, "swap_total": 4294967296, "swap_rate": 0,
    "gpu_pct": 38.0, "gpu_mem_used": 9663676416, "gpu_mem_total": null, "age_s": 0.8, "error": null,
    "disk": {"total": 2000398934016, "free": 1203257483264, "age_s": 12.4, "error": null},
+   "power": {"pct": 41.0, "status": "discharging", "ac": true, "watts": -9.5, "pct_per_h": -18.2, "age_s": 12.4},
+   "thermal": {"cpu_c": 88.0, "battery_c": 36.5, "age_s": 12.4},
    "session_memory": {"sessions": [{"session": "fix-login", "rss": 1073741824, "procs": 9}], "more": 0,
                       "orphans": {"rss": 0, "procs": 0}}}]}
 ```
@@ -137,6 +143,8 @@ This machine comes first, then each host in `hosts.json` order.
 | `gpu_mem_used` / `gpu_mem_total` | bytes, summed over every GPU. Apple silicon shares one memory with the CPU, so its total is `null` |
 | `age_s` | seconds since that sample |
 | `disk` | `{total, free, age_s, error}`, bytes, of the volume that holds the home directory; `null` until the first check ends. `free` is what an unprivileged process can still write, and `age_s` ages this reading on its own: a disk is checked far less often than a sample is taken. A failed check keeps the last reading and puts why in `error`; a first check that fails has `error` and `null` for the rest |
+| `power` | the battery, `null` on a device without one and until the first check: `pct` charge 0–100; `status` `charging`, `discharging`, `full`, `not_charging` or `unknown`; `ac` whether a charger is connected (`null`: the device does not say), so `discharging` with `ac` true is a charger losing to the load; `watts` the battery's own flow, positive into it, `null` where the driver reports none; `pct_per_h` the charge's slope over the last hour of points with one charger state, `null` until ten minutes of them. Owner: `power.py`, `history.py` |
+| `thermal` | `{cpu_c, battery_c, age_s}`, °C: the hottest CPU package or die sensor, and the battery pack's; either `null` where the device has none. On macOS the CPU is the SoC's dies, read without root (`mac_power.py`); an Intel Mac reports only its battery |
 | `session_memory` | this machine only, `null` until the first read: `{sessions: [{session, rss, procs, cpu_pct}], age_s, more, orphans: {rss, procs}}`, bytes, largest first. CPU is the OS process average (100% = one core); absent means unavailable. `age_s` ages the session sample independently of machine samples. Summed RSS is a ranking: it will not add up to the memory meter |
 | `lease` | this machine only, and only with the `lease` setting; `null` until the first read |
 | `jobs` | each host, only with the `jobs` setting; `null` until the first sample: `{window_s, rows, error, age_s}` |
@@ -151,17 +159,52 @@ same order:
   {"name": "compute-0", "local": false, "disk": null}]}
 ```
 
-It starts no sampler. The rack reads it while DEVICES is closed, so a closed section still says a disk is
-low.
+It starts no sampler, and is `/vitals`'s disk alone: kept for a page one release behind.
 
-The page makes every percentage and string, and decides when a disk is low enough to draw
+`GET http://127.0.0.1:<status-port>/plugin/devices/vitals` is every device's slow readings, in the same
+order, and starts no sampler either. The rack reads it while DEVICES is closed, so a closed section still says
+a disk is low, a battery is draining or a laptop is hot:
+
+```jsonc
+// values invented
+{"version": 1, "devices": [
+  {"name": "compute-0", "local": false, "age_s": 41.0, "error": null,
+   "disk": {"total": 2000398934016, "free": 1288490188800, "age_s": 41.0, "error": null},
+   "power": {"pct": 41.0, "status": "charging", "ac": true, "watts": 18.6, "pct_per_h": 12.0, "age_s": 41.0},
+   "thermal": {"cpu_c": 74.0, "battery_c": 36.5, "age_s": 41.0},
+   "load": {"cores": 8, "cpu_pct": 37.5, "mem_used": 6164856832, "mem_total": 16118259712,
+            "swap_used": 4289622016, "swap_total": 8589930496, "age_s": 41.0}}]}
+```
+
+`load` is the check's own coarse reading: `cpu_pct` is CPU busy since the previous history point, a
+percentage of the whole machine (`vitals.py` says why). `age_s` and `error` at the top are the newest check's.
+
+`GET http://127.0.0.1:<status-port>/plugin/devices/history[?hours=1..24][&points=12..288]` is the day those
+checks left, bucketed for a graph: `hours` (default 24) cut into `points` (default 144) equal slices, oldest
+first, each the mean of the points in it and `null` where it holds none. It starts no check and no sampler.
+
+```jsonc
+// values invented, two points shown of 144
+{"version": 1, "span_s": 86400, "step_s": 600, "end": 1800000000.0, "devices": [
+  {"name": "compute-0", "local": false,
+   "series": {"cpu": [null, 37.5], "ram": [null, 38.2], "swap": [null, 4289622016],
+              "battery": [null, 25.0], "disk": [null, 34.3], "temp": [null, 81.0]},
+   "power": {…}, "thermal": {…}}]}
+```
+
+`cpu`, `ram`, `battery` and `disk` (used) are percentages, `swap` is bytes, `temp` the CPU's °C. `end` is the
+bridge's clock, epoch seconds. The points are kept in the bridge's state directory
+(`devices-history.json`), so a restart keeps the day.
+
+The page makes every string, and decides when a disk, a battery or a temperature is worth drawing
 (`ui/src/engine/terminal/device-readout.ts`). Any method but GET is 405.
 
 ## What it costs
 
 Nothing while nobody is looking. Every GET of `/state` touches each device's sampler, and a sampler with
 no such GET for 45 s stops. The rack reads `/state` only while DEVICES is open and on screen. Closed, it
-reads `/disk` once a minute instead, which touches no sampler (the second table below).
+reads `/vitals` once a minute instead, which touches no sampler (the second table below), and `/history`
+once a minute while the rack is on screen, which checks nothing.
 
 | Device | How | Per 2 s sample |
 |---|---|---|
@@ -174,15 +217,18 @@ reads `/disk` once a minute instead, which touches no sampler (the second table 
 section is open: one `ps` and one `tmux` each time. The `jobs` command, when set, is a second stream per
 host, started and stopped with the first.
 
-The disk is the one readout that outlives a closed section, on a clock of its own:
+The slow readings (disk, battery, temperature, and the coarse CPU and memory a history point needs) are the
+ones that outlive a closed section, on a clock of their own:
 
 | Device | How | When |
 |---|---|---|
-| this machine | one `statvfs` call, in the GET | at most every 10 s while either route is read |
-| a host | one `ssh <alias> df -Pk "$HOME"`, on its own thread | every minute while DEVICES is open; every hour while it is closed and a rack page is open; never with no page open |
+| this machine, macOS | one `statvfs`, the Mach counters, the battery's registry entry and the SoC's die sensors, in the GET: no subprocess, about 10 ms (the die sensors are most of it) | every 10 s while DEVICES is open; every 5 minutes while it is closed and a rack page is open |
+| this machine, Linux | one `statvfs`, `/proc`, and a few `/sys/class/power_supply`, `thermal` and `hwmon` files, in the GET | the same |
+| a host | one `ssh <alias> sh -c '<script>'`, on its own thread: `/proc` and `/sys` with shell builtins and one `df` on Linux, a handful of small tools on macOS | every minute while DEVICES is open; every 5 minutes while it is closed and a rack page is open; never with no page open |
 
-A check that fails is tried again after 5 minutes at the most, and gives up on its own after 30 s. Why a
-disk is not a line on the sample stream: `disk.py`.
+A check that fails is tried again after 5 minutes at the most, and gives up on its own after 30 s. Why these
+are not lines on the sample stream: `vitals.py`. Keeping the day of history costs nothing more: a point is
+what a check already read, written to disk at most every 10 minutes.
 
 A GET never waits on ssh. A host that is asleep reads as `connecting`, then `down` with ssh's error, and
 the stream retries after 5 s, then 15 s, then 60 s. A stream with no first sample after 45 s is killed

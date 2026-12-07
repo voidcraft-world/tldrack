@@ -50,7 +50,13 @@ import {
     parse_create_request,
 } from './worktree-client.ts';
 import { create_dev_services_poller } from './dev-services-client.ts';
-import { create_devices_disk_poller, create_devices_poller, read_devices_open, write_devices_open } from './devices-client.ts';
+import {
+    create_devices_history_poller,
+    create_devices_poller,
+    create_devices_vitals_poller,
+    read_devices_open,
+    write_devices_open,
+} from './devices-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { create_missions_poller, parse_mission_request, post_mission } from './missions-client.ts';
@@ -192,12 +198,19 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         on_change: () => emit(),
         wanted: () => devices_open && !document.hidden,
     });
-    /** The disks alone, while the section is closed: owned by `devices-client.ts` — see the note there. */
-    const devices_disk = create_devices_disk_poller({
+    /** The slow readings alone, while the section is closed: owned by `devices-client.ts` — see the note there. */
+    const devices_vitals = create_devices_vitals_poller({
         base_url: url,
         fetch_impl: plugin_fetch,
         on_change: () => emit(),
         wanted: () => !devices_open && !document.hidden,
+    });
+    /** The day's graphs, for the office, open or closed: owned by `devices-client.ts` — see the note there. */
+    const devices_history = create_devices_history_poller({
+        base_url: url,
+        fetch_impl: plugin_fetch,
+        on_change: () => emit(),
+        wanted: () => !document.hidden,
     });
     const missions = create_missions_poller({
         base_url: url,
@@ -295,7 +308,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices: devices.state() ?? undefined,
             devices_open,
             devices_mounted: ingestor.last_snapshot()?.plugins?.includes('devices'),
-            devices_disk: devices_disk.state() ?? undefined,
+            devices_vitals: devices_vitals.state() ?? undefined,
+            devices_history: devices_history.state() ?? undefined,
             closed: closed_list.view(),
             chat_search: chat_search.view(),
             lead: lead.state() ?? undefined,
@@ -358,7 +372,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             if (plugins_changed) {
                 void dev_services.tick();
                 void devices.tick();
-                void devices_disk.tick();
+                void devices_vitals.tick();
+                void devices_history.tick();
             }
             // Owned by `worktree_timer_wanted` — see the note there.
             const next_live_key = live.join('\n');
@@ -562,7 +577,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 write_devices_open(devices_open);
                 emit();
                 // Whichever read the new state wants, now, not a poll interval later.
-                void (devices_open ? devices : devices_disk).tick();
+                void (devices_open ? devices : devices_vitals).tick();
                 return;
             }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
@@ -673,7 +688,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             worktrees.stop();
             dev_services.stop();
             devices.stop();
-            devices_disk.stop();
+            devices_vitals.stop();
+            devices_history.stop();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -697,7 +713,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     worktrees.start();
     dev_services.start();
     devices.start();
-    devices_disk.start();
+    devices_vitals.start();
+    devices_history.start();
     missions.start();
     lead.start();
     plans.start();

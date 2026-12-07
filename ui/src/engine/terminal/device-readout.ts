@@ -15,9 +15,18 @@
  * device with `DISK_SHOWN_FREE_PCT` or more of its disk left draws nothing about it, and the section
  * is what it was before disks were read. Under that line the device grows a third meter (`disk_meter`),
  * amber, then red once `DISK_BAD_FREE_PCT` or less is left; the row losing that meter again is the all-clear.
- * A CLOSED section says the same in its head (`disk_flag`), from `GET /plugin/devices/disk`, because
+ * A CLOSED section says the same in its head (`vitals_flag`), from `GET /plugin/devices/vitals`, because
  * closing the section is exactly how a full disk used to go unseen. What is read, and how often:
- * `plugins/devices/devices_plugin/disk.py`.
+ * `plugins/devices/devices_plugin/vitals.py`.
+ *
+ * ── SO ARE A BATTERY AND A TEMPERATURE ──────────────────────────────────────
+ * The same rule, for a laptop in the rack. A `BATT` meter is drawn while the battery is worth a look
+ * (`battery_meter`): running on itself, draining on its charger (a charger that cannot keep up with the
+ * load: the case this exists for), or under `BATT_SHOWN_PCT` either way. It turns red under
+ * `BATT_BAD_PCT` while not charging, and under `BATT_SHOWN_PCT` while draining on its charger. A `TEMP`
+ * meter is drawn while the CPU runs at `TEMP_SHOWN_C` or more, or the pack at `BATT_TEMP_SHOWN_C`, red past
+ * the `_BAD_` line. Charged and cool, a laptop draws what a desktop does. The closed head names the worst of
+ * every disk, battery and temperature (`vitals_flag`).
  */
 import { host_label } from './local-host.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
@@ -55,6 +64,33 @@ export interface DeviceSample {
     lease: LeaseStatus | null;
     /** How full its disk is; null until its first check, and where the plugin predates it. */
     disk: DeviceDisk | null;
+    /** Its battery; null on a device without one, until the first check, and where the plugin predates it. */
+    power: DevicePower | null;
+    /** Its CPU's and its battery's temperature; null where it reports neither. */
+    thermal: DeviceThermal | null;
+}
+
+export type PowerStatus = 'charging' | 'discharging' | 'full' | 'not_charging' | 'unknown';
+
+/** One battery. What each field means: `plugins/devices/devices_plugin/power.py`. */
+export interface DevicePower {
+    /** Charge, 0–100. */
+    pct: number;
+    status: PowerStatus;
+    /** A charger is connected; null where the device does not say. */
+    ac: boolean | null;
+    /** The battery's own flow, positive into it; null where the driver reports none. */
+    watts: number | null;
+    /** The charge's slope over the last hour of one charger state; null until there is enough of it. */
+    pct_per_h: number | null;
+    age_s: number | null;
+}
+
+/** °C, each null where the device has no such sensor. */
+export interface DeviceThermal {
+    cpu_c: number | null;
+    battery_c: number | null;
+    age_s: number | null;
 }
 
 /** One device's home volume, in bytes. Which volume, and what "free" is: `plugins/devices/devices_plugin/disk.py`. */
@@ -103,9 +139,9 @@ export interface DevicesState {
     devices: DeviceSample[];
 }
 
-/** `GET /plugin/devices/disk`: every device's disk and nothing else, read while the section is closed. */
-export interface DisksState {
-    devices: { name: string; disk: DeviceDisk | null }[];
+/** `GET /plugin/devices/vitals`: every device's slow readings, read while the section is closed. */
+export interface VitalsState {
+    devices: { name: string; disk: DeviceDisk | null; power?: DevicePower | null; thermal?: DeviceThermal | null }[];
 }
 
 /** A meter turns amber here: a box this busy or this full is the one to stop sending work to. */
@@ -117,6 +153,17 @@ export const DISK_SHOWN_FREE_PCT = 25;
 export const DISK_BAD_FREE_PCT = 10;
 /** A reading older than this says how old it is: a host that stopped answering keeps its last one. */
 export const DISK_AGED_S = 90;
+
+/** A battery under this charge is drawn, charging or not; draining on its charger, it is red under it. */
+export const BATT_SHOWN_PCT = 30;
+/** A battery at or under this charge, and not charging, is red: it is about to take the machine down. */
+export const BATT_BAD_PCT = 15;
+/** A CPU this hot is drawn, in amber; at `TEMP_BAD_C` it is red, at the edge of throttling. */
+export const TEMP_SHOWN_C = 85;
+export const TEMP_BAD_C = 95;
+/** A battery pack this hot is drawn; at `BATT_TEMP_BAD_C` it is red: heat is what wears a pack out. */
+export const BATT_TEMP_SHOWN_C = 45;
+export const BATT_TEMP_BAD_C = 50;
 
 /** A sample older than this many intervals is not "now" any more (a host asleep before ssh notices). */
 export const DEVICE_STALE_INTERVALS = 3;
@@ -209,15 +256,56 @@ function parse_disk(raw: unknown): DeviceDisk | null {
     return { total, free, age_s: num_or_null(doc.age_s) };
 }
 
-/** `/disk`'s body, or null when it is not a disks document (the plugin is not mounted, or predates the route). */
-export function parse_disks(body: unknown): DisksState | null {
+const POWER_STATUSES: readonly PowerStatus[] = ['charging', 'discharging', 'full', 'not_charging', 'unknown'];
+
+/** A finite number, sign kept (a battery's flow and slope go both ways); anything else is null. */
+function signed_or_null(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** A battery with a charge in range; anything else (none, not read yet) is null. */
+export function parse_power(raw: unknown): DevicePower | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const doc = raw as Record<string, unknown>;
+    const pct = num_or_null(doc.pct);
+    if (pct === null || pct > 100) return null;
+    return {
+        pct,
+        status: POWER_STATUSES.find((status) => status === doc.status) ?? 'unknown',
+        ac: typeof doc.ac === 'boolean' ? doc.ac : null,
+        watts: signed_or_null(doc.watts),
+        pct_per_h: signed_or_null(doc.pct_per_h),
+        age_s: num_or_null(doc.age_s),
+    };
+}
+
+/** Temperatures in a sane range (`power.py` drops a broken sensor too); none at all is null. */
+export function parse_thermal(raw: unknown): DeviceThermal | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const doc = raw as Record<string, unknown>;
+    const celsius = (value: unknown): number | null => {
+        const c = num_or_null(value);
+        return c !== null && c < 150 ? c : null;
+    };
+    const cpu_c = celsius(doc.cpu_c);
+    const battery_c = celsius(doc.battery_c);
+    return cpu_c === null && battery_c === null ? null : { cpu_c, battery_c, age_s: num_or_null(doc.age_s) };
+}
+
+/**
+ * `/vitals`'s body (or `/disk`'s, which is its disks alone), or null when it is not one (the plugin is not
+ * mounted, or predates the route).
+ */
+export function parse_vitals(body: unknown): VitalsState | null {
     if (!body || typeof body !== 'object') return null;
     const doc = body as Record<string, unknown>;
     if (!Array.isArray(doc.devices)) return null;
     return {
         devices: doc.devices.flatMap((raw: unknown) => {
             const row = (raw ?? {}) as Record<string, unknown>;
-            return typeof row.name === 'string' && row.name !== '' ? [{ name: row.name, disk: parse_disk(row.disk) }] : [];
+            return typeof row.name === 'string' && row.name !== ''
+                ? [{ name: row.name, disk: parse_disk(row.disk), power: parse_power(row.power), thermal: parse_thermal(row.thermal) }]
+                : [];
         }),
     };
 }
@@ -248,6 +336,8 @@ function parse_device(raw: unknown): DeviceSample | null {
         jobs: parse_jobs(row.jobs),
         lease: parse_lease(row.lease),
         disk: parse_disk(row.disk),
+        power: parse_power(row.power),
+        thermal: parse_thermal(row.thermal),
     };
 }
 
@@ -274,12 +364,15 @@ export function parse_devices(body: unknown): DevicesState | null {
 export type DeviceTone = 'ok' | 'wait' | 'bad';
 
 export interface DeviceMeter {
-    label: 'CPU' | 'RAM' | 'DISK';
-    /** `2.2/10`, `21.4/32 GB` or `884/995 GB`; `—` stands for a value not sampled yet. */
+    label: 'CPU' | 'RAM' | 'DISK' | 'BATT' | 'TEMP';
+    /** `2.2/10`, `21.4/32 GB`, `884/995 GB`, `draining on AC` or `CPU`; `—` stands for a value not sampled yet. */
     text: string;
+    /** How full the bar is, 0–100. */
     pct: number | null;
+    /** What the percentage column says instead of `<pct>%`: a temperature (`88°C`). */
+    pct_text?: string;
     warn: boolean;
-    /** Past amber: red. Only a disk has this step (`DISK_BAD_FREE_PCT`). */
+    /** Past amber: red. A disk, a battery and a temperature have this step (module header). */
     bad?: true;
     /** The readout that shares this meter's row: GPU beside CPU, SWAP beside RAM, what is LEFT beside DISK. Absent where the device reports none. */
     side?: DeviceSide;
@@ -290,8 +383,8 @@ export interface DeviceMeter {
  * beside the memory it spills from. Text only (the row's one bar belongs to its meter); amber is its alarm.
  */
 export interface DeviceSide {
-    label: 'GPU' | 'SWAP' | 'LEFT';
-    /** `38%`, or `24.1 GB`, or `24.1 GB · 429 MB/s` while swap is moving; `111 GB` of disk left. */
+    label: 'GPU' | 'SWAP' | 'LEFT' | 'FULL';
+    /** `38%`, or `24.1 GB`, or `24.1 GB · 429 MB/s` while swap is moving; `111 GB` of disk left; `1h 40m` of battery left, or to full. */
     text: string;
     warn: boolean;
     /** Red with its meter (`DeviceMeter.bad`). */
@@ -300,13 +393,13 @@ export interface DeviceSide {
     title: string;
 }
 
-/** A closed section's one alarm, drawn in its head: which disk is fullest, and how many more are low. */
-export interface DiskFlag {
-    /** `DISK 97% · COMPUTE-0 +1`: the number first, so a narrow rack clips the name and never the number. */
+/** A closed section's one alarm, drawn in its head: the worst disk, battery or temperature, and how many more there are. */
+export interface DeviceFlag {
+    /** `BATT 12% ↓ · COMPUTE-0 +2`: the number first, so a narrow rack clips the name and never the number. */
     text: string;
-    /** Every low disk, fullest first, as a sentence. */
+    /** Every alarm, worst first, as a sentence. */
     title: string;
-    /** One of them is under `DISK_BAD_FREE_PCT`. */
+    /** The worst of them is past its red line. */
     bad: boolean;
 }
 
@@ -622,35 +715,186 @@ function disk_meter(disk: DeviceDisk): DeviceMeter | null {
     };
 }
 
-/** The closed section's alarm, or null while every disk read so far has room (module header). */
-export function disk_flag(state: DisksState): DiskFlag | null {
-    const low = state.devices
-        .flatMap((device) => (device.disk && disk_free_pct(device.disk) < DISK_SHOWN_FREE_PCT ? [{ label: host_label(device.name), disk: device.disk }] : []))
-        .sort((a, b) => disk_free_pct(a.disk) - disk_free_pct(b.disk));
-    if (!low.length) return null;
-    const [fullest, ...more] = low;
+// ── a battery and a temperature, drawn only while worth a look (module header) ────
+
+/** Draining while its charger is connected: the charger is losing to the load. */
+function draining_on_ac(power: DevicePower): boolean {
+    return power.status === 'discharging' && power.ac === true;
+}
+
+/** Whether a battery is worth a meter, and whether it is red: null while it is charged or charging past the line. */
+export function battery_alarm(power: DevicePower): { bad: boolean } | null {
+    const discharging = power.status === 'discharging';
+    if (!discharging && power.pct >= BATT_SHOWN_PCT) return null;
+    const charging = power.status === 'charging' || power.status === 'full';
+    const bad = (!charging && power.pct <= BATT_BAD_PCT) || (draining_on_ac(power) && power.pct < BATT_SHOWN_PCT);
+    return { bad };
+}
+
+/** The battery's direction, in the meter's words. */
+function battery_words(power: DevicePower): string {
+    if (draining_on_ac(power)) return 'draining on AC';
+    if (power.status === 'discharging') return 'on battery';
+    if (power.status === 'charging') return 'charging';
+    if (power.status === 'full') return 'full';
+    return power.ac ? 'on AC, holding' : 'holding';
+}
+
+/** `1h 40m`, `25m`: a time to empty or to full, near enough to read at a glance. */
+function hours_text(hours: number): string {
+    const minutes = Math.max(1, Math.round(hours * 60));
+    return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`;
+}
+
+/** How long until empty (draining) or full (charging), from the hour's slope; null without one. */
+function battery_eta(power: DevicePower): DeviceSide | null {
+    const rate = power.pct_per_h;
+    if (rate === null || rate === 0) return null;
+    if (rate < 0 && power.status === 'discharging') {
+        const left = hours_text(power.pct / -rate);
+        return { label: 'LEFT', text: left, warn: true, title: `about ${left} left at ${Math.abs(rate).toFixed(0)}% an hour` };
+    }
+    if (rate > 0 && power.status === 'charging') {
+        const full = hours_text((100 - power.pct) / rate);
+        return { label: 'FULL', text: full, warn: false, title: `full in about ${full} at ${rate.toFixed(0)}% an hour` };
+    }
+    return null;
+}
+
+/** `battery 41%, draining on AC at 9.5 W, about 2h left at 18% an hour`. */
+export function battery_sentence(power: DevicePower): string {
+    const flow = power.watts === null || power.watts === 0 ? '' : ` at ${Math.abs(power.watts).toFixed(1)} W`;
+    const eta = battery_eta(power);
+    return `battery ${Math.round(power.pct)}%, ${battery_words(power)}${flow}${eta ? `, ${eta.title}` : ''}`;
+}
+
+/** The BATT meter, or null while the battery has nothing to say (module header). */
+function battery_meter(power: DevicePower): DeviceMeter | null {
+    const alarm = battery_alarm(power);
+    if (!alarm) return null;
+    const bad = alarm.bad ? ({ bad: true } as const) : {};
+    const eta = battery_eta(power);
     return {
-        text: `DISK ${disk_used_pct(fullest.disk)}% · ${fullest.label}${more.length ? ` +${more.length}` : ''}`,
-        title: low.map((device) => `${device.label}: ${disk_sentence(device.disk)}`).join(' · '),
-        bad: disk_bad(fullest.disk),
+        label: 'BATT',
+        text: battery_words(power),
+        pct: Math.round(power.pct),
+        warn: true,
+        ...bad,
+        ...(eta ? { side: { ...eta, ...(eta.warn ? bad : {}) } } : {}),
     };
 }
 
-/** What the rack can see of a `/disk` answer: its flag. Every answer with room on every disk is one answer. */
-export function disks_signature(state: DisksState | null): string {
-    return state ? JSON.stringify(disk_flag(state)) : '';
+/** Which sensor is hot, and how hot: the CPU first, the pack where only it is. Null while both are cool. */
+export function temp_alarm(thermal: DeviceThermal): { which: 'CPU' | 'BATT'; c: number; bad: boolean } | null {
+    if (thermal.cpu_c !== null && thermal.cpu_c >= TEMP_SHOWN_C) return { which: 'CPU', c: thermal.cpu_c, bad: thermal.cpu_c >= TEMP_BAD_C };
+    if (thermal.battery_c !== null && thermal.battery_c >= BATT_TEMP_SHOWN_C) {
+        return { which: 'BATT', c: thermal.battery_c, bad: thermal.battery_c >= BATT_TEMP_BAD_C };
+    }
+    return null;
+}
+
+/** `CPU 88°C, battery 36°C`. */
+export function thermal_sentence(thermal: DeviceThermal): string {
+    const parts = [
+        ...(thermal.cpu_c === null ? [] : [`CPU ${Math.round(thermal.cpu_c)}°C`]),
+        ...(thermal.battery_c === null ? [] : [`battery ${Math.round(thermal.battery_c)}°C`]),
+    ];
+    return parts.join(', ');
+}
+
+/** The TEMP meter, or null while the machine runs cool (module header). The bar is the reading out of 100 °C. */
+function temp_meter(thermal: DeviceThermal): DeviceMeter | null {
+    const alarm = temp_alarm(thermal);
+    if (!alarm) return null;
+    return {
+        label: 'TEMP',
+        text: alarm.which,
+        pct: Math.min(100, Math.round(alarm.c)),
+        pct_text: `${Math.round(alarm.c)}°C`,
+        warn: true,
+        ...(alarm.bad ? { bad: true as const } : {}),
+    };
+}
+
+// ── the closed section's head ──────────────────────────────────────────────
+
+interface Alarm {
+    /** Red first, then a battery (it takes the machine down soonest), a temperature, a disk. */
+    rank: number;
+    /** Within a rank: lower is worse. */
+    worse: number;
+    text: string;
+    sentence: string;
+}
+
+const KIND_RANK = { BATT: 0, TEMP: 1, DISK: 2 } as const;
+
+function device_alarms(device: VitalsState['devices'][number]): Alarm[] {
+    const label = host_label(device.name);
+    const alarms: Alarm[] = [];
+    if (device.power) {
+        const alarm = battery_alarm(device.power);
+        const arrow = device.power.status === 'discharging' ? ' ↓' : device.power.status === 'charging' ? ' ↑' : '';
+        if (alarm) {
+            alarms.push({
+                rank: (alarm.bad ? 0 : 3) + KIND_RANK.BATT,
+                worse: device.power.pct,
+                text: `BATT ${Math.round(device.power.pct)}%${arrow} · ${label}`,
+                sentence: `${label}: ${battery_sentence(device.power)}`,
+            });
+        }
+    }
+    if (device.thermal) {
+        const alarm = temp_alarm(device.thermal);
+        if (alarm) {
+            alarms.push({
+                rank: (alarm.bad ? 0 : 3) + KIND_RANK.TEMP,
+                worse: -alarm.c,
+                text: `${alarm.which === 'CPU' ? 'TEMP' : 'BATT'} ${Math.round(alarm.c)}°C · ${label}`,
+                sentence: `${label}: ${thermal_sentence(device.thermal)}`,
+            });
+        }
+    }
+    if (device.disk && disk_free_pct(device.disk) < DISK_SHOWN_FREE_PCT) {
+        alarms.push({
+            rank: (disk_bad(device.disk) ? 0 : 3) + KIND_RANK.DISK,
+            worse: disk_free_pct(device.disk),
+            text: `DISK ${disk_used_pct(device.disk)}% · ${label}`,
+            sentence: `${label}: ${disk_sentence(device.disk)}`,
+        });
+    }
+    return alarms;
+}
+
+/** The closed section's alarm, or null while every device read so far is fine (module header). */
+export function vitals_flag(state: VitalsState): DeviceFlag | null {
+    const alarms = state.devices.flatMap(device_alarms).sort((a, b) => a.rank - b.rank || a.worse - b.worse);
+    if (!alarms.length) return null;
+    const [worst, ...more] = alarms;
+    return {
+        text: `${worst.text}${more.length ? ` +${more.length}` : ''}`,
+        title: alarms.map((alarm) => alarm.sentence).join(' · '),
+        bad: worst.rank < 3,
+    };
+}
+
+/** What the rack can see of a `/vitals` answer: its flag. Every answer with nothing to say is one answer. */
+export function vitals_signature(state: VitalsState | null): string {
+    return state ? JSON.stringify(vitals_flag(state)) : '';
 }
 
 function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], status: string | null): string {
     const parts = [label];
     if (device.os) parts.push(device.os);
     for (const meter of meters) {
-        if (meter.label === 'DISK') continue; // said below, drawn or not
+        if (meter.label === 'DISK' || meter.label === 'BATT' || meter.label === 'TEMP') continue; // said below, drawn or not
         const pct = meter.pct === null ? '' : ` (${meter.pct}%)`;
         parts.push(meter.label === 'CPU' ? `${meter.text} cores busy${pct}` : `${meter.text} memory used${pct}`);
         if (meter.side) parts.push(meter.side.title);
     }
     if (device.disk) parts.push(disk_sentence(device.disk));
+    if (device.power) parts.push(battery_sentence(device.power));
+    if (device.thermal) parts.push(thermal_sentence(device.thermal));
     if (status) parts.push(status.toLowerCase());
     if (device.error) parts.push(device.error);
     return parts.join(' · ');
@@ -663,9 +907,14 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
     return state.devices.map((device) => {
         const label = host_label(device.name);
         const sampled = device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
-        // A low disk outlives its device going down: a host that filled up and stopped answering still says why.
-        const disk = device.disk ? disk_meter(device.disk) : null;
-        const meters = disk ? [...sampled, disk] : sampled;
+        // A low disk, a flat battery and a hot CPU outlive their device going down: a host that filled up,
+        // drained or cooked and stopped answering still says why.
+        const slow = [
+            device.disk ? disk_meter(device.disk) : null,
+            device.power ? battery_meter(device.power) : null,
+            device.thermal ? temp_meter(device.thermal) : null,
+        ].filter((m): m is DeviceMeter => m !== null);
+        const meters = [...sampled, ...slow];
         let tone: DeviceTone = 'ok';
         let status: string | null = null;
         if (device.state === 'down') {

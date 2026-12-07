@@ -398,6 +398,41 @@ test('a frame of the office holds each room’s corners, the totals line and the
     });
 });
 
+test('the device bench stands right of the wall monitor, a step in front, and the frame holds its lids', () => {
+    const previous = globalThis.document;
+    // A 2D context that answers every call and paints nothing: a lid draws lines and dots, not only text.
+    const ctx = new Proxy({}, { get: (_target, key) => (key === 'measureText' ? (text: string) => ({ width: text.length * 24 }) : () => {}), set: () => true });
+    globalThis.document = { documentElement: { style: { setProperty() {} }, classList: { toggle() {} } },
+        createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) } as unknown as Document;
+    const scene = new AgentOfficeScene();
+    try {
+        const layout = build_office(rows, 'agent-a');
+        scene.update(layout);
+        const lines = [{ text: 'RACK · 2 AGENTS', color: '#8ccdaa' }];
+        const machine = { label: 'BOX-2', tone: 'ok' as const, status: null, cpu: 20, ram: 40, lease: null, battery: 30, flow: 'charging' as const,
+            temp: 70, disk: 50, alarm: null, graphs: { span_h: 24, series: { cpu: [10, 20], ram: [40], swap: [], battery: [30], disk: [50], temp: [70] } } };
+        scene.update_board(layout, lines);
+        const bare = scene.frame_points(layout);
+        const bench = objects(scene, object => object.name === 'devices')[0];
+        assert.equal(bench.visible, false, 'no machines, no bench');
+
+        scene.update_board(layout, lines, [machine, { ...machine, label: 'BOX-3' }]);
+        const board = objects(scene, object => object.name === 'board')[0];
+        const frame_half = Math.max(...bare.filter(point => point.z === board.position.z).map(point => point.x));
+        assert.equal(bench.visible, true);
+        assert.ok(bench.position.x > frame_half, 'clear of the monitor, to its right');
+        assert.ok(bench.position.z > board.position.z, 'a step in front of it');
+        assert.equal(objects(scene, object => object.name === 'device').length, 2);
+        assert.equal(scene.frame_points(layout).length, bare.length + 4, 'two top corners a lid');
+
+        scene.update_board(build_office([]), lines, [machine]);
+        assert.equal(bench.visible, false, 'an empty office has no bench either');
+    } finally {
+        scene.dispose();
+        globalThis.document = previous;
+    }
+});
+
 test('the wall monitor stands behind the back row, redraws only when its lines change, and comes down with none', () => {
     with_scene((scene) => {
         const layout = build_office(rows);

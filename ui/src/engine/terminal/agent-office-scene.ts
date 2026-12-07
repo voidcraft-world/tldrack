@@ -57,7 +57,8 @@ import { resource_readout, type OfficeResources } from './office-resources.ts';
 import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
 import { island_status } from './island-status.ts';
 import { OFFICE_GEOMETRY, waiting_words, type OfficeBandKey, type OfficeDesk, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
-import type { BoardLine } from './office-board.ts';
+import type { BoardLine, OfficeMachine } from './office-board.ts';
+import { OfficeDeviceBench } from './office-device-bench.ts';
 
 /** The office's motion, in one place. */
 export const OFFICE_MOTION = {
@@ -719,6 +720,9 @@ function board_height(layout: OfficeLayout): number {
     return Math.min(BOARD.max_height, Math.max(BOARD.min_height, layout.depth * 0.45));
 }
 
+/** Clear ground between the wall monitor's right edge and the device bench, office units. */
+const BENCH_GAP = 1.2;
+
 /** A nameplate's top over the floor, near enough: what a frame of the office leaves above its back row. */
 const NAMEPLATE_TOP = 3;
 
@@ -779,6 +783,11 @@ class OfficeBoard {
             leg.position.set((i === 0 ? -1 : 1) * width * 0.32, BOARD.clearance / 2, 0);
         });
         this.group.position.set(0, 0, -layout.depth / 2 - BOARD.gap);
+    }
+
+    /** The monitor's right edge and its plane, in the office's frame: where the device bench starts. */
+    right_edge(): { x: number; z: number } {
+        return { x: this.frame.scale.x / 2, z: this.group.position.z };
     }
 
     /** The monitor's top corners as it stands, in the office's frame. None while it is down. */
@@ -842,6 +851,7 @@ export class AgentOfficeScene {
     private focused: string | null = null;
     private readonly readouts = new Map<string, FloorReadout>();
     private readonly board = new OfficeBoard();
+    private readonly bench = new OfficeDeviceBench(shaded_box, { body: PALETTE.monitor, bench: PALETTE.desk });
     private last_tick_ms: number | null = null;
     private readonly floating_names: boolean;
 
@@ -850,12 +860,19 @@ export class AgentOfficeScene {
         this.ground = new Mesh(new PlaneGeometry(1, 1), floor_sheet(PALETTE.ground, FLOOR_STACK.ground));
         this.ground.name = 'ground';
         this.ground.rotation.x = -Math.PI / 2;
-        this.group.add(this.ground, this.rooms_group, this.board.group);
+        this.group.add(this.ground, this.rooms_group, this.board.group, this.bench.group);
     }
 
-    /** The wall monitor's lines (`office-board.ts` `board_lines`); none takes it down. */
-    update_board(layout: OfficeLayout, lines: readonly BoardLine[]): void {
-        this.board.update(layout.rooms.length ? lines : [], layout);
+    /**
+     * The wall monitor's lines (`office-board.ts` `board_lines`), and the device bench beside it, one laptop per
+     * machine (`office-device-bench.ts`); none takes either down. The bench stands to the monitor's right, a
+     * step in front of it, so it moves with the monitor's width.
+     */
+    update_board(layout: OfficeLayout, lines: readonly BoardLine[], machines: readonly OfficeMachine[] = [], stale = false): void {
+        const shown = layout.rooms.length > 0;
+        this.board.update(shown ? lines : [], layout);
+        const edge = this.board.right_edge();
+        this.bench.update(shown ? machines : [], stale, edge.x + BENCH_GAP, edge.z + BENCH_GAP);
     }
 
     /** Apply a layout. Floors rebuild only when a room or desk MOVED; desks update in place. */
@@ -904,7 +921,7 @@ export class AgentOfficeScene {
     /**
      * The points a camera must hold to show the whole office, in the group's own frame: every
      * room's corners, the nameplates over each room's back edge, the totals line along the
-     * front and the wall monitor's top, each as it is drawn now. The rooms' own corners and not
+     * front, the wall monitor's top and the device bench's lids, each as it is drawn now. The rooms' own corners and not
      * the layout's box: a short front row leaves the box a corner with nothing in it, and a frame
      * held off by that corner is a frame held off the office. None for an empty office. How a
      * view is framed round them: owned by agent-office/office-camera.ts — see the note there.
@@ -921,7 +938,7 @@ export class AgentOfficeScene {
         if (total) {
             for (const side of [-1, 1]) points.push({ x: (side * total.scale.x) / 2, y: 0, z: total.position.z + total.scale.y / 2 });
         }
-        return [...points, ...this.board.top_corners()];
+        return [...points, ...this.board.top_corners(), ...this.bench.top_corners()];
     }
 
     /** Re-plan only on camera/layout changes; sprites still follow perspective on every frame. */
@@ -1006,6 +1023,7 @@ export class AgentOfficeScene {
         for (const readout of this.readouts.values()) readout.dispose();
         this.readouts.clear();
         this.board.dispose();
+        this.bench.dispose();
         for (const room of this.rooms) room.dispose();
         for (const rig of this.rigs.values()) rig.dispose();
         this.rigs.clear();

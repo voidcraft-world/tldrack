@@ -11,12 +11,16 @@ from voidcraft_world_bridge.local_llm.hosts import RemoteHost
 import bridge_plugin
 from devices_plugin import mac
 from devices_plugin import plugin as plugin_module
-from devices_plugin.disk import IDLE_SECONDS, OPEN_SECONDS, DiskChecker, DiskReading
+from devices_plugin.disk import DiskReading
+from devices_plugin.history import History
 from devices_plugin.plugin import DevicesPlugin
 from devices_plugin.probe import Reading
+from devices_plugin.power import Power, Thermal
 from devices_plugin.settings import DevicesSettings
+from devices_plugin.vitals import IDLE_SECONDS, LOCAL_SECONDS, OPEN_SECONDS, Vitals, VitalsChecker
 
 ON = DevicesSettings(enabled=True)
+ROUTES = ["/plugin/devices/state", "/plugin/devices/vitals", "/plugin/devices/disk", "/plugin/devices/history"]
 OFF_LINE = "  devices: off (set plugins.devices.enabled in settings.json)"
 
 
@@ -57,26 +61,38 @@ class FakeSampler:
         return {"name": self.name, "local": False}
 
 
-DF_ROW = "/dev/sda2 2000 1500 500 75% /\n"
+HOST_OUT = "os=Linux x86_64\ncores=4\nps.BAT0.type=Battery\nps.BAT0.capacity=18\nps.BAT0.status=Discharging\ntz.x86_pkg_temp=93000\ndf=/dev/sda2 2000 1500 500 75% /\n"
 
 
 class Disks:
-    """The disk checker's machine: a clock the test moves, and every `ssh … df` it would have run.
+    """The vitals checker's machine: a clock the test moves, and every `ssh …` one-shot it would have run.
     A host's check runs in the call, so a reading is there on the same GET."""
 
     def __init__(self):
         self.now = 0.0
         self.ran: list[list[str]] = []
-        self.checker = DiskChecker(
-            read_local=lambda: DiskReading(total=1000, free=400),
+        self.local_reads = 0
+        wall = lambda: 1_800_000_000 + self.now  # noqa: E731 — one clock, two readers
+        self.checker = VitalsChecker(
+            history=History(clock=wall),
+            read_local=self.read_local,
             run=self.run,
             clock=lambda: self.now,
+            wall=wall,
             spawn=lambda _name, work: work(),
+        )
+
+    def read_local(self):
+        self.local_reads += 1
+        return Vitals(
+            disk=DiskReading(total=1000, free=400),
+            power=Power(pct=100.0, status="full", ac=True, watts=0.0),
+            thermal=Thermal(cpu_c=55.0, battery_c=30.0),
         )
 
     def run(self, argv):
         self.ran.append(argv)
-        return DF_ROW
+        return HOST_OUT
 
 
 @pytest.fixture
@@ -100,7 +116,7 @@ def world(disks):
         read=lambda: Reading(cores=1),
         read_sessions=dict,
         make_remote=make,
-        disk=disks.checker,
+        vitals=disks.checker,
     )
     yield plugin, hosts, made
     plugin.close()
@@ -137,7 +153,7 @@ def test_a_removed_or_repointed_host_is_stopped(world):
 
 def test_routes_and_refusals(world):
     plugin, _, _ = world
-    assert plugin.routes() == ["/plugin/devices/state", "/plugin/devices/disk"]
+    assert plugin.routes() == ROUTES
     assert plugin.handle_request("POST", "/state", {}, {}, {})[0] == 405
     assert plugin.handle_post("/state", {}, {})[0] == 405
     assert plugin.handle_post("/disk", {}, {})[0] == 405
@@ -152,15 +168,60 @@ def test_close_stops_every_sampler(world):
     assert made[0].closed
 
 
-# ── the disk readout: on every row, and on a route that starts no sampler ──────────────────────
+# ── the slow readouts: on every row, and on routes that start no sampler ────────────────────────
 
 LOCAL_DISK = {"total": 1000, "free": 400, "age_s": 0.0, "error": None}
 HOST_DISK = {"total": 2000 * 1024, "free": 500 * 1024, "age_s": 0.0, "error": None}
+LOCAL_POWER = {"pct": 100.0, "status": "full", "ac": True, "watts": 0.0, "pct_per_h": None, "age_s": 0.0}
+HOST_POWER = {"pct": 18.0, "status": "discharging", "ac": None, "watts": None, "pct_per_h": None, "age_s": 0.0}
+HOST_THERMAL = {"cpu_c": 93.0, "battery_c": None, "age_s": 0.0}
 
 
-def test_every_row_of_state_carries_its_disk(world):
+def test_every_row_of_state_carries_its_disk_battery_and_temperature(world):
     plugin, _, _ = world
-    assert [d["disk"] for d in plugin.state()["devices"]] == [LOCAL_DISK, HOST_DISK]
+    devices = plugin.state()["devices"]
+    assert [d["disk"] for d in devices] == [LOCAL_DISK, HOST_DISK]
+    assert [d["power"] for d in devices] == [LOCAL_POWER, HOST_POWER]
+    assert devices[1]["thermal"] == HOST_THERMAL
+
+
+def test_the_vitals_route_reads_every_device_and_starts_no_sampler(world):
+    plugin, _, made = world
+    status, body = plugin.handle_request("GET", "/vitals", {}, None, {})
+    assert status == 200 and [d["name"] for d in body["devices"]] == ["local", "compute-0"]
+    host = body["devices"][1]
+    assert (host["local"], host["disk"], host["power"], host["thermal"], host["error"]) == (
+        False,
+        HOST_DISK,
+        HOST_POWER,
+        HOST_THERMAL,
+        None,
+    )
+    assert host["load"]["cores"] == 4
+    assert made == [] and plugin._local.running is False
+
+
+def test_the_history_route_reads_the_day_and_checks_nothing(world, disks):
+    plugin, _, made = world
+    plugin.vitals_state()
+    ran = len(disks.ran)
+    status, body = plugin.handle_request("GET", "/history", {"points": ["12"], "hours": ["1"]}, None, {})
+    assert status == 200 and len(disks.ran) == ran and made == []
+    assert (body["span_s"], body["step_s"], body["end"]) == (3600.0, 300.0, 1_800_000_000.0)
+    host = body["devices"][1]
+    assert host["series"]["battery"][-1] == 18.0 and host["series"]["temp"][-1] == 93.0 and host["series"]["disk"][-1] == 75.0
+    assert host["power"] == HOST_POWER
+
+
+@pytest.mark.parametrize(
+    "query, span, buckets",
+    [({}, 86400.0, 144), ({"hours": ["0"], "points": ["9999"]}, 3600.0, 288), ({"hours": ["x"], "points": ["-"]}, 86400.0, 144)],
+    ids=["the default", "clamped", "not numbers"],
+)
+def test_the_history_query_is_held_to_its_bounds(world, query, span, buckets):
+    plugin, _, _ = world
+    body = plugin.history_state(query)
+    assert body["span_s"] == span and len(body["devices"][0]["series"]["cpu"]) == buckets
 
 
 def test_the_disk_route_reads_every_disk_and_starts_no_sampler(world):
@@ -179,11 +240,12 @@ def test_the_disk_route_reads_every_disk_and_starts_no_sampler(world):
     assert made == [] and plugin._local.running is False
 
 
-def test_a_closed_section_asks_a_host_hourly_and_an_open_one_each_minute(world, disks):
+def test_a_closed_section_asks_a_host_every_five_minutes_and_an_open_one_each_minute(world, disks):
     plugin, _, _ = world
-    plugin.disk_state()
+    plugin.vitals_state()
     disks.now += IDLE_SECONDS - 1
     plugin.disk_state()
+    plugin.vitals_state()
     assert len(disks.ran) == 1
     plugin.state()  # the section opened: a reading this old is not one to watch a cleanup by
     assert len(disks.ran) == 2
@@ -195,11 +257,12 @@ def test_a_closed_section_asks_a_host_hourly_and_an_open_one_each_minute(world, 
     assert len(disks.ran) == 3
 
 
-def test_this_machines_disk_is_never_stale_while_anybody_asks(world, disks):
+def test_this_machine_is_read_every_few_seconds_while_the_section_is_open(world, disks):
     plugin, _, _ = world
-    plugin.disk_state()
-    disks.now += 30
-    assert plugin.disk_state()["devices"][0]["disk"]["age_s"] == 0.0
+    plugin.vitals_state()
+    disks.now += LOCAL_SECONDS
+    assert plugin.vitals_state()["devices"][0]["disk"]["age_s"] == LOCAL_SECONDS and disks.local_reads == 1
+    assert plugin.state()["devices"][0]["disk"]["age_s"] == 0.0 and disks.local_reads == 2
 
 
 def test_a_removed_hosts_disk_goes_with_it(world, disks):
@@ -207,7 +270,7 @@ def test_a_removed_hosts_disk_goes_with_it(world, disks):
     plugin.disk_state()
     hosts.clear()
     assert [d["name"] for d in plugin.disk_state()["devices"]] == ["local"]
-    assert disks.checker.snapshot("compute-0") is None
+    assert disks.checker.disk("compute-0") is None
 
 
 def test_no_disk_is_checked_after_close(world, disks):
@@ -236,7 +299,7 @@ def nothing_may_run(monkeypatch):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("an off plugin touched the machine")
 
-    for name in ("LocalSampler", "RemoteSampler", "DiskChecker", "load_hosts", "load_lease", "read_local"):
+    for name in ("LocalSampler", "RemoteSampler", "VitalsChecker", "History", "load_hosts", "load_lease", "read_local"):
         monkeypatch.setattr(plugin_module, name, forbidden)
     monkeypatch.setattr(threading, "Thread", forbidden)
 
@@ -254,7 +317,7 @@ def test_off_by_default_builds_nothing_and_answers_like_an_absent_plugin(setting
     assert host.lines == [OFF_LINE]
     assert plugin.routes() == []
     for method in ("GET", "POST"):
-        for route in ("/state", "/disk"):
+        for route in ("/state", "/vitals", "/disk", "/history"):
             status, body = plugin.handle_request(method, route, {}, None, {})
             assert (status, body["error"], body["enabled"]) == (404, "off", False)
     assert plugin.handle_get("/state", {})[0] == 404
@@ -262,6 +325,8 @@ def test_off_by_default_builds_nothing_and_answers_like_an_absent_plugin(setting
     assert plugin.handle_post("/state", {}, {})[0] == 404
     assert plugin.state() == {"version": 1, "sample_s": 2.0, "devices": []}
     assert plugin.disk_state() == {"version": 1, "devices": []}
+    assert plugin.vitals_state() == {"version": 1, "devices": []}
+    assert plugin.history_state({})["devices"] == []
     plugin.close()
 
 
@@ -275,7 +340,7 @@ def test_enabled_mounts_the_route_and_logs_nothing(monkeypatch):
     monkeypatch.setattr(plugin_module, "load_hosts", list)
     host = Host({"enabled": True})
     plugin = bridge_plugin.create_plugin(host)
-    assert plugin.enabled is True and plugin.routes() == ["/plugin/devices/state", "/plugin/devices/disk"]
+    assert plugin.enabled is True and plugin.routes() == ROUTES
     assert host.lines == []
     plugin.close()
 

@@ -1124,8 +1124,8 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 // without the plugin: no section. Open/closed belongs to the payload's owner,
 // because closing is what stops the sampling (`devices-client.ts`).
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
-// A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_disk` — see the note there.
-const devices_disk = computed(() => payload.value?.devices_disk ?? null);
+// A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_flag` — see the note there.
+const devices_flag = computed(() => payload.value?.devices_flag ?? null);
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
 const missions = computed(() => payload.value?.missions ?? null);
@@ -2724,10 +2724,10 @@ onUnmounted(() => {
             >
                 <span>DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span>
                 <span
-                    v-if="devices_disk"
-                    :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_disk.bad }]"
-                    :title="devices_disk.title"
-                >{{ devices_disk.text }}</span>
+                    v-if="devices_flag"
+                    :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_flag.bad }]"
+                    :title="devices_flag.title"
+                >{{ devices_flag.text }}</span>
                 <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
             </button>
             <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
@@ -2748,7 +2748,7 @@ onUnmounted(() => {
                     <template v-for="meter in device.meters" :key="meter.label">
                         <span class="device__kind">{{ meter.label }}</span>
                         <span class="device__value">{{ meter.text }}</span>
-                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{ meter.pct === null ? '—' : `${meter.pct}%` }}</span>
+                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{ meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`) }}</span>
                         <span :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]" aria-hidden="true">
                             <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
                         </span>
