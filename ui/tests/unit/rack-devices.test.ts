@@ -10,21 +10,21 @@ import {
     SWAP_WARN_RATE,
     device_rows,
     devices_signature,
-    disk_flag,
-    disks_signature,
+    vitals_flag,
+    vitals_signature,
     parse_devices,
-    parse_disks,
+    parse_vitals,
     span_text,
     type DeviceDisk,
     type DeviceSample,
     type DevicesState,
-    type DisksState,
+    type VitalsState,
     type HostJob,
 } from '../../src/engine/terminal/device-readout.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 import {
-    DEVICES_DISK_POLL_MS,
-    create_devices_disk_poller,
+    DEVICES_VITALS_POLL_MS,
+    create_devices_vitals_poller,
     create_devices_poller,
     read_devices_open,
     write_devices_open,
@@ -62,6 +62,8 @@ function device(overrides: Partial<DeviceSample> = {}): DeviceSample {
         jobs: null,
         lease: null,
         disk: null,
+        power: null,
+        thermal: null,
         ...overrides,
     };
 }
@@ -514,14 +516,14 @@ describe('a disk is drawn only while it is low', () => {
 });
 
 describe('a closed section still says a disk is low', () => {
-    const disks = (...devices: DisksState['devices']): DisksState => ({ devices });
+    const disks = (...devices: VitalsState['devices']): VitalsState => ({ devices });
     const BASE = { rows: [], focused: null, reachable: true, max_sessions: 8 };
 
-    test('parse_disks: a disks document, its named rows, each with a reading or none', () => {
-        assert.equal(parse_disks(null), null);
-        assert.equal(parse_disks({ ok: false, error: 'unknown route /disk' }), null);
+    test('parse_vitals: a vitals (or disks) document, its named rows, each with a reading or none', () => {
+        assert.equal(parse_vitals(null), null);
+        assert.equal(parse_vitals({ ok: false, error: 'unknown route /disk' }), null);
         assert.deepEqual(
-            parse_disks({
+            parse_vitals({
                 version: 1,
                 devices: [
                     { name: 'local', local: true, disk: { total: 500, free: 100, age_s: 2, error: null } },
@@ -530,17 +532,21 @@ describe('a closed section still says a disk is low', () => {
                     'junk',
                 ],
             }),
-            disks({ name: 'local', disk: { total: 500, free: 100, age_s: 2 } }, { name: 'box-2', disk: null }),
+            disks(
+                { name: 'local', disk: { total: 500, free: 100, age_s: 2 }, power: null, thermal: null },
+                { name: 'box-2', disk: null, power: null, thermal: null },
+            ),
+            'a `/disk` body reads as vitals with no battery and no temperature',
         );
     });
 
     test('no flag while every disk read so far has room', () => {
-        assert.equal(disk_flag(disks()), null);
-        assert.equal(disk_flag(disks({ name: 'local', disk: disk(100, 500) }, { name: 'box-2', disk: null })), null);
+        assert.equal(vitals_flag(disks()), null);
+        assert.equal(vitals_flag(disks({ name: 'local', disk: disk(100, 500) }, { name: 'box-2', disk: null })), null);
     });
 
     test('one low disk: its share and its device', () => {
-        assert.deepEqual(disk_flag(disks({ name: 'local', disk: disk(400, 500) }, { name: 'box-2', disk: disk(10, 500) })), {
+        assert.deepEqual(vitals_flag(disks({ name: 'local', disk: disk(400, 500) }, { name: 'box-2', disk: disk(10, 500) })), {
             text: 'DISK 80% · LOCAL',
             title: 'LOCAL: disk 400/500 GB used (80%), 100 GB left',
             bad: false,
@@ -548,7 +554,7 @@ describe('a closed section still says a disk is low', () => {
     });
 
     test('several: the fullest is named, the rest are counted, and red is the fullest one’s', () => {
-        const flag = disk_flag(
+        const flag = vitals_flag(
             disks({ name: 'local', disk: disk(400, 500) }, { name: 'box-2', disk: disk(231, 238, 840) }, { name: 'box-3', disk: disk(420, 500) }),
         );
         assert.deepEqual(flag, {
@@ -563,33 +569,33 @@ describe('a closed section still says a disk is low', () => {
 
     test('the payload carries the flag only while the section is closed', () => {
         const low = disks({ name: 'local', disk: disk(400, 500) });
-        const closed = build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_disk: low });
-        assert.equal(closed.devices_disk?.text, 'DISK 80% · LOCAL');
-        const open = build_rack_payload({ ...BASE, devices: state(device({ disk: disk(400, 500) })), devices_open: true, devices_disk: low });
-        assert.equal('devices_disk' in open, false, 'open, the row says it');
+        const closed = build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_vitals: low });
+        assert.equal(closed.devices_flag?.text, 'DISK 80% · LOCAL');
+        const open = build_rack_payload({ ...BASE, devices: state(device({ disk: disk(400, 500) })), devices_open: true, devices_vitals: low });
+        assert.equal('devices_flag' in open, false, 'open, the row says it');
         assert.equal(open.devices?.[0].meters[2].label, 'DISK');
     });
 
     test('no flag with room on every disk, and none on a rack with no DEVICES section', () => {
         const roomy = disks({ name: 'local', disk: disk(100, 500) });
-        assert.equal('devices_disk' in build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_disk: roomy }), false);
+        assert.equal('devices_flag' in build_rack_payload({ ...BASE, devices_mounted: true, devices_open: false, devices_vitals: roomy }), false);
         const low = disks({ name: 'local', disk: disk(400, 500) });
-        assert.equal('devices_disk' in build_rack_payload({ ...BASE, devices_disk: low }), false);
+        assert.equal('devices_flag' in build_rack_payload({ ...BASE, devices_vitals: low }), false);
     });
 
     test('every answer with room everywhere is one answer; a low disk is a change', () => {
-        assert.equal(disks_signature(null), '');
-        assert.equal(disks_signature(disks({ name: 'local', disk: disk(100, 500) })), disks_signature(disks({ name: 'local', disk: disk(200, 500) })));
-        assert.notEqual(disks_signature(disks({ name: 'local', disk: disk(100, 500) })), disks_signature(disks({ name: 'local', disk: disk(400, 500) })));
+        assert.equal(vitals_signature(null), '');
+        assert.equal(vitals_signature(disks({ name: 'local', disk: disk(100, 500) })), vitals_signature(disks({ name: 'local', disk: disk(200, 500) })));
+        assert.notEqual(vitals_signature(disks({ name: 'local', disk: disk(100, 500) })), vitals_signature(disks({ name: 'local', disk: disk(400, 500) })));
     });
 });
 
-describe('create_devices_disk_poller', () => {
+describe('create_devices_vitals_poller', () => {
     function harness(bodies: unknown[], wanted = () => true) {
         const calls: string[] = [];
         const intervals: number[] = [];
         let changes = 0;
-        const poller = create_devices_disk_poller({
+        const poller = create_devices_vitals_poller({
             base_url: (path) => `http://bridge${path}`,
             on_change: () => {
                 changes += 1;
@@ -621,9 +627,9 @@ describe('create_devices_disk_poller', () => {
         const h = harness([404]);
         h.poller.start();
         await h.poller.tick();
-        assert.equal(h.calls[0], 'http://bridge/plugin/devices/disk');
-        assert.deepEqual(h.intervals, [DEVICES_DISK_POLL_MS]);
-        assert.equal(DEVICES_DISK_POLL_MS, 60_000);
+        assert.equal(h.calls[0], 'http://bridge/plugin/devices/vitals');
+        assert.deepEqual(h.intervals, [DEVICES_VITALS_POLL_MS]);
+        assert.equal(DEVICES_VITALS_POLL_MS, 60_000);
         assert.equal(h.poller.state(), null);
     });
 

@@ -6,21 +6,25 @@
  * the plugin samples only while it is being read: a closed section is what lets this machine's sampler
  * and the compute hosts' ssh streams wind down (`plugins/devices/devices_plugin/sampler.py`).
  *
- * While the section is CLOSED, a second and far slower read takes its place: `GET /plugin/devices/disk`, every
- * device's disk and nothing else, which starts no sampler. It is what lets a closed section still say a disk is
- * low (`device-readout.ts` `disk_flag`). Open, the first read's rows carry the same readout, so only one of the
- * two is ever wanted.
+ * While the section is CLOSED, a second and far slower read takes its place: `GET /plugin/devices/vitals`, every
+ * device's disk, battery and temperature, which starts no sampler. It is what lets a closed section still say a
+ * disk is low, a battery is draining or a laptop is hot (`device-readout.ts` `vitals_flag`). Open, the first
+ * read's rows carry the same readouts, so only one of the two is ever wanted.
+ *
+ * A third read, `GET /plugin/devices/history`, runs once a minute while the rack is on screen, open or closed:
+ * the day of points the office draws as graphs (`device-history.ts`). It starts no check and no sampler.
  *
  * Free of the DOM, like `dev-services-client.ts`: every rack payload owner loads it.
  */
 import {
     devices_signature,
-    disks_signature,
     parse_devices,
-    parse_disks,
+    parse_vitals,
+    vitals_signature,
     type DevicesState,
-    type DisksState,
+    type VitalsState,
 } from '../engine/terminal/device-readout.ts';
+import { history_signature, parse_devices_history, type DevicesHistory } from '../engine/terminal/device-history.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
@@ -50,27 +54,48 @@ export function create_devices_poller(deps: DevicesPollerDeps): DevicesPoller {
     });
 }
 
-// ── the disks, while the section is closed ──────────────────────────────────
+// ── the slow readings, while the section is closed ──────────────────────────
 
 /**
- * How soon the page sees a reading, not how often a disk is checked: the plugin renews a closed section's
- * readings on its own, slower clock (`plugins/devices/devices_plugin/disk.py`), and this GET only reads them.
+ * How soon the page sees a reading, not how often a device is checked: the plugin renews a closed section's
+ * readings on its own, slower clock (`plugins/devices/devices_plugin/vitals.py`), and this GET only reads them.
  */
-export const DEVICES_DISK_POLL_MS = 60_000;
+export const DEVICES_VITALS_POLL_MS = 60_000;
 
-export function fetch_devices_disk(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<DisksState | null> {
-    return fetch_plugin_state(base_url, '/plugin/devices/disk', parse_disks, fetch_impl);
+export function fetch_devices_vitals(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<VitalsState | null> {
+    return fetch_plugin_state(base_url, '/plugin/devices/vitals', parse_vitals, fetch_impl);
 }
 
-export type DevicesDiskPoller = PluginPoller<DisksState>;
+export type DevicesVitalsPoller = PluginPoller<VitalsState>;
 
 /** `deps.wanted` is section CLOSED and the rack on screen: the mirror of `create_devices_poller`'s. */
-export function create_devices_disk_poller(deps: DevicesPollerDeps): DevicesDiskPoller {
+export function create_devices_vitals_poller(deps: DevicesPollerDeps): DevicesVitalsPoller {
     return create_plugin_poller({
         ...deps,
-        fetch: (do_fetch) => fetch_devices_disk(deps.base_url, do_fetch),
-        signature: disks_signature,
-        poll_interval_ms: deps.poll_interval_ms ?? DEVICES_DISK_POLL_MS,
+        fetch: (do_fetch) => fetch_devices_vitals(deps.base_url, do_fetch),
+        signature: vitals_signature,
+        poll_interval_ms: deps.poll_interval_ms ?? DEVICES_VITALS_POLL_MS,
+    });
+}
+
+// ── the day's graphs ────────────────────────────────────────────────────────
+
+/** A minute: the closed section's check runs every five, the open one's every minute, so a faster read sees nothing new. */
+export const DEVICES_HISTORY_POLL_MS = 60_000;
+
+export function fetch_devices_history(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<DevicesHistory | null> {
+    return fetch_plugin_state(base_url, '/plugin/devices/history', parse_devices_history, fetch_impl);
+}
+
+export type DevicesHistoryPoller = PluginPoller<DevicesHistory>;
+
+/** `deps.wanted` is the rack on screen, the section open or not: the office draws these either way. */
+export function create_devices_history_poller(deps: DevicesPollerDeps): DevicesHistoryPoller {
+    return create_plugin_poller({
+        ...deps,
+        fetch: (do_fetch) => fetch_devices_history(deps.base_url, do_fetch),
+        signature: history_signature,
+        poll_interval_ms: deps.poll_interval_ms ?? DEVICES_HISTORY_POLL_MS,
     });
 }
 

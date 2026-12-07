@@ -1,19 +1,30 @@
 /**
  * What the office's WALL MONITOR says: the rack in a dozen lines, for a glance from across
  * the floor. How many agents work, wait and idle; each account's usage, or that it is out;
- * each machine's CPU and memory.
+ * each machine's CPU and memory, and its battery and temperature where it has them.
  *
  * NOTHING HERE IS NEW DATA. The counts are the layout's own bands
  * (`agent-office-logic.ts`); the accounts are the LAUNCH chips' (`ProfileInfo`); the machines
- * are the DEVICES rows (`device-readout.ts`). The rack relays a projection of the last two
- * (`agent-office-link.ts`), because the office polls nothing.
+ * are the DEVICES rows (`device-readout.ts`) joined with the day's history (`device-history.ts`),
+ * which also carries each machine's graphs to the device bench (`office-devices.ts`). The rack
+ * relays a projection of all of it (`agent-office-link.ts`), because the office polls nothing.
  *
  * Pure: no three, no DOM, no clock. The scene draws the lines it is handed
  * (`agent-office-scene.ts` `OfficeBoard`). Tested by `tests/unit/office-board.test.ts`.
  */
 import { display_state_color_css } from '../../config/terminal-status-flags.ts';
 import { office_band_counts, type OfficeLayout } from './agent-office-logic.ts';
-import type { DeviceRow, DeviceTone } from './device-readout.ts';
+import {
+    battery_alarm,
+    temp_alarm,
+    type DeviceRow,
+    type DeviceTone,
+    type DevicePower,
+    type DeviceThermal,
+} from './device-readout.ts';
+import { HISTORY_FIELDS, latest, parse_series, type DeviceHistory, type DevicesHistory } from './device-history.ts';
+import { graph_level, office_graphs, OFFICE_GRAPH_POINTS, type OfficeGraphs, type OfficeGraphSeries, type OfficeLevel } from './office-devices.ts';
+import { host_label } from './local-host.ts';
 import { standing_reason, type ProfileInfo } from './terminal-status-logic.ts';
 
 /** One line of the monitor: monospace text in one colour. */
@@ -42,7 +53,22 @@ export interface OfficeMachine {
     ram: number | null;
     /** The resource lease's one line (who holds the GPU), where the machine reports one. */
     lease: string | null;
+    /** Battery charge, 0–100, and which way it moves; null on a machine without one. */
+    battery: number | null;
+    flow: OfficeFlow | null;
+    /** The CPU's °C, null where it reports none. */
+    temp: number | null;
+    /** Disk used, 0–100, from the day's latest reading. */
+    disk: number | null;
+    /** The worst of its disk, battery and temperature alarms (`device-readout.ts`); null while all are fine. */
+    alarm: Exclude<OfficeLevel, 'ok'> | null;
+    /** The day of its vitals, for its laptop on the bench; null before the first history read. */
+    graphs: OfficeGraphs | null;
 }
+
+/** Which way a battery moves: `ac_draining` is draining with the charger connected (the charger is losing). */
+export type OfficeFlow = 'charging' | 'draining' | 'ac_draining' | 'full' | 'holding';
+const FLOWS: readonly OfficeFlow[] = ['charging', 'draining', 'ac_draining', 'full', 'holding'];
 
 export interface OfficeBoardData {
     accounts: OfficeAccount[];
@@ -72,15 +98,79 @@ export function office_accounts(profiles: readonly ProfileInfo[]): OfficeAccount
         }));
 }
 
-export function office_machines(rows: readonly DeviceRow[]): OfficeMachine[] {
-    return rows.slice(0, MAX_ROWS).map((row) => ({
-        label: row.label,
-        tone: row.tone,
-        status: row.status,
-        cpu: pct(row.meters.find((meter) => meter.label === 'CPU')?.pct),
-        ram: pct(row.meters.find((meter) => meter.label === 'RAM')?.pct),
-        lease: row.lease ? row.lease.summary.slice(0, LEASE_MAX) : null,
-    }));
+function flow_of(power: DevicePower): OfficeFlow {
+    if (power.status === 'discharging') return power.ac ? 'ac_draining' : 'draining';
+    if (power.status === 'charging') return 'charging';
+    if (power.status === 'full') return 'full';
+    return 'holding';
+}
+
+function worst(...levels: (OfficeLevel | null)[]): Exclude<OfficeLevel, 'ok'> | null {
+    if (levels.includes('bad')) return 'bad';
+    return levels.includes('warn') ? 'warn' : null;
+}
+
+/** A row's own slow meters say its alarm while the section is open: amber, or red past the line. */
+function row_alarm(row: DeviceRow | undefined): OfficeLevel | null {
+    const slow = row?.meters.filter((meter) => meter.label === 'DISK' || meter.label === 'BATT' || meter.label === 'TEMP') ?? [];
+    return worst(...slow.map((meter): OfficeLevel => (meter.bad ? 'bad' : 'warn')));
+}
+
+function power_alarm(power: DevicePower | null, thermal: DeviceThermal | null): OfficeLevel | null {
+    const battery = power ? battery_alarm(power) : null;
+    const heat = thermal ? temp_alarm(thermal) : null;
+    return worst(battery ? (battery.bad ? 'bad' : 'warn') : null, heat ? (heat.bad ? 'bad' : 'warn') : null);
+}
+
+/** What the day's history adds to a machine: its battery, temperature, disk, alarm and graphs. */
+function history_part(history: DeviceHistory | undefined, span_s: number): Pick<OfficeMachine, 'battery' | 'flow' | 'temp' | 'disk' | 'alarm' | 'graphs'> {
+    const power = history?.power ?? null;
+    const thermal = history?.thermal ?? null;
+    const disk = history ? latest(history.series.disk) : null;
+    return {
+        battery: power ? pct(power.pct) : null,
+        flow: power ? flow_of(power) : null,
+        temp: thermal?.cpu_c === null || thermal?.cpu_c === undefined ? null : Math.round(thermal.cpu_c),
+        disk: pct(disk),
+        alarm: worst(power_alarm(power, thermal), graph_level('disk', disk)),
+        graphs: history ? office_graphs(history.series, span_s) : null,
+    };
+}
+
+/**
+ * The machines: the DEVICES rows while the section has drawn some, each joined by name with its history;
+ * else the history's own devices, so a section closed since the page loaded still stocks the bench.
+ */
+export function office_machines(rows: readonly DeviceRow[], history?: DevicesHistory): OfficeMachine[] {
+    const span_s = history?.span_s ?? 0;
+    const by_label = new Map((history?.devices ?? []).map((device) => [host_label(device.name), device]));
+    if (!rows.length) {
+        return (history?.devices ?? []).slice(0, MAX_ROWS).map((device) => {
+            const part = history_part(device, span_s);
+            return {
+                label: host_label(device.name),
+                tone: part.alarm === 'bad' ? 'bad' : 'ok',
+                status: null,
+                cpu: pct(latest(device.series.cpu)),
+                ram: pct(latest(device.series.ram)),
+                lease: null,
+                ...part,
+            };
+        });
+    }
+    return rows.slice(0, MAX_ROWS).map((row) => {
+        const part = history_part(by_label.get(row.label), span_s);
+        return {
+            label: row.label,
+            tone: row.tone,
+            status: row.status,
+            cpu: pct(row.meters.find((meter) => meter.label === 'CPU')?.pct),
+            ram: pct(row.meters.find((meter) => meter.label === 'RAM')?.pct),
+            lease: row.lease ? row.lease.summary.slice(0, LEASE_MAX) : null,
+            ...part,
+            alarm: worst(part.alarm, row_alarm(row)),
+        };
+    });
 }
 
 function text(value: unknown, max: number): string | null {
@@ -90,6 +180,19 @@ function text(value: unknown, max: number): string | null {
 function rows(value: unknown): Record<string, unknown>[] {
     if (!Array.isArray(value)) return [];
     return value.slice(0, MAX_ROWS).filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null);
+}
+
+/** Relayed graphs, re-validated: every series a list no longer than a lid draws. */
+function parse_graphs(raw: unknown): OfficeGraphs | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const data = raw as Record<string, unknown>;
+    const span_h = typeof data.span_h === 'number' && Number.isFinite(data.span_h) ? Math.max(0, Math.round(data.span_h)) : 0;
+    const source = (typeof data.series === 'object' && data.series !== null ? data.series : {}) as Record<string, unknown>;
+    const series = Object.fromEntries(HISTORY_FIELDS.map((field) => {
+        const values = parse_series(source[field]);
+        return [field, values.length <= OFFICE_GRAPH_POINTS ? values : []];
+    })) as OfficeGraphSeries;
+    return { span_h, series };
 }
 
 /** A relayed board, re-validated: same origin is not the same as well-formed. A row with no
@@ -110,6 +213,12 @@ export function parse_office_board(raw: unknown): OfficeBoardData | undefined {
             cpu: pct(row.cpu),
             ram: pct(row.ram),
             lease: text(row.lease, LEASE_MAX),
+            battery: pct(row.battery),
+            flow: FLOWS.find((flow) => flow === row.flow) ?? null,
+            temp: typeof row.temp === 'number' && Number.isFinite(row.temp) && row.temp >= 0 && row.temp < 150 ? Math.round(row.temp) : null,
+            disk: pct(row.disk),
+            alarm: row.alarm === 'bad' || row.alarm === 'warn' ? row.alarm : null,
+            graphs: parse_graphs(row.graphs),
         }] : [];
     });
     return accounts.length || machines.length ? { accounts, machines } : undefined;
@@ -128,6 +237,15 @@ function level_color(...levels: (number | null)[]): string {
 
 function cell(label: string, value: number | null): string {
     return value === null ? ' '.repeat(label.length + 5) : `${label} ${String(value).padStart(3)}%`;
+}
+
+const FLOW_MARK: Record<OfficeFlow, string> = { charging: '↑', draining: '↓', ac_draining: '↓', full: ' ', holding: ' ' };
+
+/** `  BAT  25%↑  81°C`: said only where the machine has them, so a desktop's line is what it was. */
+function vitals_cells(machine: OfficeMachine): string {
+    const battery = machine.battery === null ? '' : `  BAT ${String(machine.battery).padStart(3)}%${machine.flow ? FLOW_MARK[machine.flow] : ' '}`;
+    const temp = machine.temp === null ? '' : `  ${String(machine.temp).padStart(3)}°C`;
+    return battery + temp;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -170,8 +288,10 @@ export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undef
             const quiet = machine.tone === 'bad' ? BOARD_COLORS.bad : BOARD_COLORS.dim;
             lines.push(machine.status && machine.cpu === null && machine.ram === null
                 ? { text: `${name}  ${machine.status}`, color: aged(quiet) }
-                : { text: `${name}  ${cell('CPU', machine.cpu)}  ${cell('RAM', machine.ram)}${machine.status ? `  ${machine.status}` : ''}`.trimEnd(),
-                    color: aged(machine.status ? quiet : level_color(machine.cpu, machine.ram)) });
+                : { text: `${name}  ${cell('CPU', machine.cpu)}  ${cell('RAM', machine.ram)}${vitals_cells(machine)}${machine.status ? `  ${machine.status}` : ''}`.trimEnd(),
+                    color: aged(machine.status ? quiet
+                        : machine.alarm === 'bad' ? BOARD_COLORS.bad
+                            : machine.alarm === 'warn' ? BOARD_COLORS.warn : level_color(machine.cpu, machine.ram)) });
             if (machine.lease) lines.push({ text: `${' '.repeat(wide)}  ${machine.lease}`, color: BOARD_COLORS.dim });
         }
     }

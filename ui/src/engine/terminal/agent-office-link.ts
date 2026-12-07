@@ -37,6 +37,7 @@
 import { parse_status_emoji, session_status_emoji } from './session-status-emoji.ts';
 import { parse_office_resources, type OfficeResources } from './office-resources.ts';
 import { office_accounts, office_machines, parse_office_board, type OfficeBoardData } from './office-board.ts';
+import type { DevicesHistory } from './device-history.ts';
 import type { DeviceRow } from './device-readout.ts';
 import { z } from 'zod';
 import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
@@ -326,6 +327,8 @@ export interface OfficeSource {
     worktrees?: readonly WorktreeRow[];
     profiles?: readonly ProfileInfo[];
     devices?: readonly DeviceRow[];
+    /** The day of each device's vitals (`RackPayload.devices_history`): the bench's graphs. */
+    devices_history?: DevicesHistory;
     repo?: RepoSlot;
     /** The runs and their decisions (`RackPayload.lead`): what `waiting_decisions` is counted from. */
     lead?: LeadState;
@@ -340,7 +343,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
     }
     const board = parse_office_board({
         accounts: office_accounts(payload.profiles ?? []),
-        machines: office_machines(payload.devices ?? []),
+        machines: office_machines(payload.devices ?? [], payload.devices_history),
     });
     return {
         sessions: payload.sessions.map(entry => office_session(entry, undefined, waiting_decisions(payload.lead, entry.lead))),

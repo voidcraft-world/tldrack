@@ -498,13 +498,13 @@ function update_resources(): void {
     office.update_resources(layout.value, resources ? { ...resources, stale: resources.stale || stale.value || !rack.value?.reachable || !!rack.value?.frozen } : undefined);
 }
 watch(() => [rack.value?.resources, stale.value], update_resources);
-/** The wall monitor. Its counts are the layout's; its accounts and machines are the rack's,
- *  greyed once the rack stops answering (`office-board.ts` `board_lines`). */
+/** The wall monitor and the device bench beside it. Its counts are the layout's; its accounts and
+ *  machines are the rack's, greyed once the rack stops answering (`office-board.ts` `board_lines`). */
 function update_board(): void {
     if (!office || !layout.value) return;
     stage_dirty = true;
-    office.update_board(layout.value, board_lines(layout.value, rack.value?.board,
-        stale.value || !rack.value?.reachable || !!rack.value?.frozen));
+    const aged = stale.value || !rack.value?.reachable || !!rack.value?.frozen;
+    office.update_board(layout.value, board_lines(layout.value, rack.value?.board, aged), rack.value?.board?.machines ?? [], aged);
 }
 watch(() => [rack.value?.board, stale.value, rack.value?.reachable, rack.value?.frozen], update_board);
 
