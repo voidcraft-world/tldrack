@@ -78,13 +78,15 @@ describe('the graphs', () => {
         assert.deepEqual(sparkline([], 100, 20, 10), []);
     });
 
-    test('the bench: four laptops a row, each row a step back and up', () => {
-        const slots = laptop_slots(5);
+    test('the bench: per_row laptops a row, each row a step back and up', () => {
+        const n = LAPTOP.per_row;
+        const slots = laptop_slots(n + 1);
         assert.deepEqual(slots[0], { x: LAPTOP.width / 2, y: LAPTOP.bench_height, z: 0 });
-        assert.equal(slots[4].x, slots[0].x);
-        assert.ok(slots[4].z < 0 && slots[4].y > slots[0].y);
+        assert.equal(slots[n].x, slots[0].x, 'the next row starts at the left again');
+        assert.equal(slots[n].y, slots[0].y + LAPTOP.row_rise);
+        assert.equal(slots[n].z, -(LAPTOP.depth + LAPTOP.gap));
         assert.deepEqual(bench_size(1), { width: LAPTOP.width, depth: LAPTOP.depth });
-        assert.equal(bench_size(6).width, 4 * LAPTOP.width + 3 * LAPTOP.gap);
+        assert.deepEqual(bench_size(2 * n), { width: n * LAPTOP.width + (n - 1) * LAPTOP.gap, depth: 2 * LAPTOP.depth + LAPTOP.gap });
     });
 });
 
