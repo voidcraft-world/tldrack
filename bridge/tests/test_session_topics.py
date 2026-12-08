@@ -19,6 +19,9 @@ from tldrack.session_topics import (
     valid_slug,
 )
 
+#: What the CLI's `init` event names once it has resolved the `TOPIC_MODEL` alias.
+RESOLVED_MODEL = "claude-haiku-5-5"
+
 
 @pytest.mark.parametrize(
     "value,want",
@@ -69,7 +72,7 @@ def stream(answer=None, *, source="none", overage=False, utilization=0.5, error=
     return "\n".join(
         json.dumps(event)
         for event in (
-            {"type": "system", "subtype": "init", "apiKeySource": source, "model": TOPIC_MODEL},
+            {"type": "system", "subtype": "init", "apiKeySource": source, "model": RESOLVED_MODEL},
             {
                 "type": "rate_limit_event",
                 "rate_limit_info": {
@@ -129,7 +132,8 @@ def test_ask_names_the_topic_on_the_auto_account():
     profiles = FakeProfiles()
     run = runner(stream({"candidates": ["docs-voice"], "vague": False}))
     result = ask(profiles, "fix the docs voice", ["rack-names"], run=run)
-    assert result == TopicResult(label="docs-voice", profile="claude-b")
+    # The alias goes to the CLI; the result carries the id the CLI resolved it to.
+    assert result == TopicResult(label="docs-voice", profile="claude-b", model=RESOLVED_MODEL)
     profile, kwargs = profiles.calls[0]
     assert profile == "claude-b" and kwargs["model"] == TOPIC_MODEL and kwargs["json_schema"]
     assert kwargs["stream"] is True  # the stream carries the billing proof

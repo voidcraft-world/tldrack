@@ -1904,7 +1904,8 @@ def build_status_handler(
         if result.label and auto_names is not None and auto_names.settle_topic(session, epoch, result.label):
             click.echo(f"  name: {session} → {result.label}")
             if topic_labels is not None and result.request:
-                topic_labels.named(session, result.label, result.request, model=TOPIC_MODEL, profile=result.profile)
+                model = result.model or TOPIC_MODEL
+                topic_labels.named(session, result.label, result.request, model=model, profile=result.profile)
             notify_snapshot()
         elif result.error:
             click.echo(f"  name: {session}: {result.error}", err=True)

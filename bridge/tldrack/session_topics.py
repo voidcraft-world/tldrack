@@ -52,7 +52,8 @@ from voidcraft_world_bridge.local_llm.agents import AgentRefused
 from tldrack.claude_cli import PlanLedger, Run, run_agent
 from tldrack.session_names import ANSI_RE
 
-TOPIC_MODEL = "claude-haiku-4-5-20251001"
+#: An alias, never a pinned id: owned by claude_cli.py (`MODEL_ALIASES`) — see the note there.
+TOPIC_MODEL = "haiku"
 TOPIC_BUDGET_USD = 0.01
 TOPIC_TIMEOUT_SECONDS = 30
 TOPIC_MAX_OUTPUT_TOKENS = 200
@@ -128,6 +129,8 @@ class TopicResult:
     vague: bool = False
     error: str | None = None
     profile: str | None = None
+    #: The model id the CLI resolved `TOPIC_MODEL` to, so the name-label log says which model named it.
+    model: str | None = None
     #: The REQUEST the model saw (`topic_request`), set by `TopicNamer`: the name-label log keeps it
     #: beside the label, so a verdict on the name has its input (topic_labels.py).
     request: str | None = None
@@ -273,7 +276,8 @@ def ask_topic(
     label = pick_unique(candidates, taken)
     if label is None:
         return TopicResult(error="the topic call named no usable label", profile=profile)
-    return TopicResult(label=label, profile=profile)
+    resolved = answer.get("model")
+    return TopicResult(label=label, profile=profile, model=resolved if isinstance(resolved, str) else None)
 
 
 class TopicNamer:

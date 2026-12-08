@@ -50,8 +50,9 @@ from coordinator.signals import (
 )
 
 #: Cheap and fast enough to run on every deep audit; the task is classification,
-#: not reasoning about code.
-RANK_MODEL = "claude-haiku-4-5-20251001"
+#: not reasoning about code. An alias, never a pinned id: owned by
+#: bridge/tldrack/claude_cli.py (`MODEL_ALIASES`) — see the note there.
+RANK_MODEL = "haiku"
 
 #: Hard ceiling on the background thread. The route already returned
 #: `status: "scanning"`, so the only cost of a timeout is an unranked list.
