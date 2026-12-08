@@ -1124,8 +1124,21 @@ export function display_state(tracker: SessionTracker): TerminalDisplayState {
  */
 export const UNKNOWN_MODEL_LABEL = 'model unknown';
 
-/** Model families, longest-word-first so `find(includes)` can't mis-match. */
 const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'] as const;
+type ModelFamily = (typeof MODEL_FAMILIES)[number];
+
+// Family word + the run of `-<1–2 digits>` groups that immediately follow it,
+// each bounded by `-`, `[`, or end. That bound keeps an 8-digit yyyymmdd
+// snapshot (`-20251001`) and a `[1m]` context suffix out of the version:
+// `claude-opus-4-8` → opus 4.8, `claude-opus-4-8[1m]` → opus 4.8.
+const MODEL_ID_RE = new RegExp(`(${MODEL_FAMILIES.join('|')})((?:-\\d{1,2}(?=-|\\[|$))*)`);
+
+/** The family and version digits in a Claude model id; null when it names no family. */
+function parse_model_id(model: string): { family: ModelFamily; version: number[] } | null {
+    const match = model.toLowerCase().match(MODEL_ID_RE);
+    if (!match) return null;
+    return { family: match[1] as ModelFamily, version: (match[2].match(/\d+/g) ?? []).map(Number) };
+}
 
 /**
  * Friendly model name from a Claude model id: `claude-opus-4-8` → "Opus 4.8",
@@ -1136,30 +1149,62 @@ const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'] as const;
  */
 export function format_model_name(model: string | null | undefined): string | null {
     if (!model) return null;
-    // Family word + the run of `-<1–2 digits>` groups that immediately follow it,
-    // each bounded by `-`, `[`, or end. That bound keeps an 8-digit yyyymmdd
-    // snapshot (`-20251001`) and a `[1m]` context suffix out of the version:
-    // `claude-opus-4-8` → "Opus 4.8", `claude-opus-4-8[1m]` → "Opus 4.8".
-    const match = model.toLowerCase().match(/(opus|sonnet|haiku|fable|mythos)((?:-\d{1,2}(?=-|\[|$))*)/);
-    if (!match) return model; // unknown shape — better to show the raw id than nothing
-    const title = match[1][0].toUpperCase() + match[1].slice(1);
-    const version = (match[2].match(/\d+/g) ?? []).join('.');
-    return version ? `${title} ${version}` : title;
+    const parsed = parse_model_id(model);
+    if (!parsed) return model; // unknown shape — better to show the raw id than nothing
+    const title = parsed.family[0].toUpperCase() + parsed.family.slice(1);
+    return parsed.version.length ? `${title} ${parsed.version.join('.')}` : title;
 }
 
-/** Per-1M-token base rates (USD) by family; cache write/read are multiples of input. */
-const MODEL_PRICING: Record<(typeof MODEL_FAMILIES)[number], { input: number; output: number }> = {
-    opus: { input: 5, output: 25 },
-    sonnet: { input: 3, output: 15 },
-    haiku: { input: 1, output: 5 },
-    fable: { input: 10, output: 50 },
-    mythos: { input: 10, output: 50 },
+/** One generation's list rates: USD per 1M tokens, and a cache read as a multiple of input. */
+interface ModelRate {
+    /** The first version these rates apply to, `[major, minor]`. */
+    since: [number, number];
+    input: number;
+    output: number;
+    cache_read: number;
+}
+
+/*
+ * List prices by family and version, newest first (platform.claude.com/docs/en/about-claude/pricing,
+ * read 2026-12-05). A price belongs to a version, not a family: Haiku 5.5 is a tenth of Haiku 4.5,
+ * so one row per family mispriced whichever generation it was not written for. A model id resolves
+ * to the first row at or below its version; an id with no version (a bare alias) takes the newest.
+ * Haiku 5.5 bills 5× these rates on a prompt over 100k tokens; cumulative usage cannot tell, so the
+ * base rate is used.
+ */
+const FABLE_RATES: ModelRate[] = [
+    { since: [5, 2], input: 8, output: 40, cache_read: 0.025 },
+    { since: [5, 1], input: 10, output: 50, cache_read: 0.025 },
+    { since: [0, 0], input: 10, output: 50, cache_read: 0.1 },
+];
+const MODEL_PRICING: Record<ModelFamily, ModelRate[]> = {
+    opus: [
+        { since: [5, 5], input: 4, output: 20, cache_read: 0.05 },
+        { since: [4, 5], input: 5, output: 25, cache_read: 0.1 },
+        { since: [0, 0], input: 15, output: 75, cache_read: 0.1 },
+    ],
+    sonnet: [
+        { since: [5, 5], input: 2, output: 10, cache_read: 0.05 },
+        { since: [5, 0], input: 2, output: 10, cache_read: 0.1 },
+        { since: [0, 0], input: 3, output: 15, cache_read: 0.1 },
+    ],
+    haiku: [
+        { since: [5, 5], input: 0.1, output: 0.5, cache_read: 0.1 },
+        { since: [0, 0], input: 1, output: 5, cache_read: 0.1 },
+    ],
+    fable: FABLE_RATES,
+    mythos: FABLE_RATES,
 };
-// Cache economics: reads ≈ 0.1× input, writes ≈ 1.25×
-// (5-minute TTL). Claude Code uses the 1-hour TTL (≈ 2×), but the wire only
-// carries a single cumulative cache-creation total, so this stays an estimate.
-const CACHE_READ_MULT = 0.1;
+// A cache write is 1.25× input on the 5-minute TTL. Claude Code uses the 1-hour TTL (2×), but the
+// wire only carries a single cumulative cache-creation total, so this stays an estimate.
 const CACHE_WRITE_MULT = 1.25;
+
+function rate_for(family: ModelFamily, version: number[]): ModelRate {
+    const rows = MODEL_PRICING[family];
+    if (!version.length) return rows[0];
+    const [major, minor = 0] = version;
+    return rows.find((row) => major > row.since[0] || (major === row.since[0] && minor >= row.since[1])) ?? rows[0];
+}
 
 /**
  * Approximate USD cost of a session from its cumulative token usage. Best-effort:
@@ -1171,15 +1216,14 @@ export function estimate_session_cost(
     usage: SessionUsage | null | undefined,
 ): number | null {
     if (!model || !usage) return null;
-    const id = model.toLowerCase();
-    const family = MODEL_FAMILIES.find((f) => id.includes(f));
-    if (!family) return null;
-    const rate = MODEL_PRICING[family];
+    const parsed = parse_model_id(model);
+    if (!parsed) return null;
+    const rate = rate_for(parsed.family, parsed.version);
     const dollars =
         usage.input_tokens * rate.input +
         usage.output_tokens * rate.output +
         usage.cache_creation_input_tokens * rate.input * CACHE_WRITE_MULT +
-        usage.cache_read_input_tokens * rate.input * CACHE_READ_MULT;
+        usage.cache_read_input_tokens * rate.input * rate.cache_read;
     return dollars / 1_000_000;
 }
 

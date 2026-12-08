@@ -351,10 +351,10 @@ test('format_model_name strips [1m]/date suffixes and handles unknowns', () => {
 });
 
 test('estimate_session_cost prices per family and folds cache tiers', () => {
-    // 1M output tokens on Opus @ $25/1M → $25.00 exactly.
+    // 1M output tokens on Opus 4.8 @ $25/1M → $25.00 exactly.
     assert.equal(estimate_session_cost('claude-opus-4-8', usage({ output_tokens: 1_000_000 })), 25);
-    // 1M input on Sonnet @ $3/1M → $3.00.
-    assert.equal(estimate_session_cost('claude-sonnet-5', usage({ input_tokens: 1_000_000 })), 3);
+    // 1M input on Sonnet 5 @ $2/1M → $2.00.
+    assert.equal(estimate_session_cost('claude-sonnet-5', usage({ input_tokens: 1_000_000 })), 2);
     // Cache reads on Opus are 0.1× input: 1M @ $5×0.1 → $0.50.
     assert.equal(estimate_session_cost('claude-opus-4-8', usage({ cache_read_input_tokens: 1_000_000 })), 0.5);
     // Cache writes on Opus are 1.25× input: 1M @ $5×1.25 → $6.25.
@@ -362,6 +362,29 @@ test('estimate_session_cost prices per family and folds cache tiers', () => {
     assert.equal(estimate_session_cost(null, usage()), null);
     assert.equal(estimate_session_cost('claude-opus-4-8', null), null);
     assert.equal(estimate_session_cost('gpt-4o', usage({ output_tokens: 100 })), null);
+});
+
+test('estimate_session_cost prices a model by its version, not only its family', () => {
+    const out = (model: string) => estimate_session_cost(model, usage({ output_tokens: 1_000_000 }));
+    const cache_read = (model: string) => estimate_session_cost(model, usage({ cache_read_input_tokens: 1_000_000 }));
+    // Haiku 5.5 is a tenth of Haiku 4.5; a dated snapshot suffix is not a version.
+    assert.equal(out('claude-haiku-4-5-20251001'), 5);
+    assert.equal(out('claude-haiku-5-5'), 0.5);
+    assert.equal(out('claude-sonnet-4-6'), 15);
+    assert.equal(out('claude-sonnet-5-5'), 10);
+    assert.equal(out('claude-opus-4-1-20250805'), 75);
+    assert.equal(out('claude-opus-5'), 25);
+    assert.equal(out('claude-opus-5-5[1m]'), 20);
+    assert.equal(out('claude-fable-5-1'), 50);
+    assert.equal(out('claude-fable-5-2'), 40);
+    assert.equal(out('claude-mythos-5-2'), 40);
+    // A bare alias, and a version newer than any row, take the newest rates.
+    assert.equal(out('haiku'), 0.5);
+    assert.equal(out('claude-opus-6'), 20);
+    // The cache-read multiple moved with the generation too: 0.1× → 0.05× → 0.025× of input.
+    assert.equal(cache_read('claude-opus-5'), 0.5);
+    assert.equal(cache_read('claude-opus-5-5'), 0.2);
+    assert.equal(cache_read('claude-fable-5-2'), 0.2);
 });
 
 test('format_usd is compact with a sub-cent floor', () => {
