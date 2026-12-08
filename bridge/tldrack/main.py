@@ -78,6 +78,7 @@ from tldrack.ledger.scheduler import INTERVAL_SECONDS as LEDGER_INTERVAL_SECONDS
 from tldrack.ledger.store import ledger_dir
 from tldrack.icons import ICON_TOKEN_RE, SessionIconStore, resolve_icons_path
 from tldrack.stars import SessionStarStore, resolve_stars_path
+from tldrack.pauses import SessionPauseStore, resolve_pauses_path
 from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
 from tldrack.work_trees import evidence as work_tree_evidence
@@ -109,6 +110,7 @@ from tldrack.attention import (
     in_process_children,
     is_held,
     landing_class,
+    prompt_origin,
     resolve_attention_path,
     running_descendants,
 )
@@ -1039,6 +1041,7 @@ def build_status_handler(
     permissions: PermissionLedger | None = None,
     pane_sessions: PaneSessionCache | None = None,
     stars: SessionStarStore | None = None,
+    pauses: SessionPauseStore | None = None,
     missions: MissionStore | None = None,
     costs: SessionCostStore | None = None,
     decisions: DecisionLedger | None = None,
@@ -1390,6 +1393,14 @@ def build_status_handler(
             starred = stars.get_all()
             for row in sessions:
                 row["starred"] = row["session"] in starred
+        # Additive per-row `paused` on every row, and `paused_until` on a timed one (pauses.py).
+        if pauses is not None:
+            paused = pauses.active()
+            for row in sessions:
+                pause = paused.get(row["session"])
+                row["paused"] = pause is not None
+                if pause is not None and "until" in pause:
+                    row["paused_until"] = pause["until"]
         # Who is alive, and which new children join their parent's mission (missions.py).
         if missions is not None:
             missions.observe_rows(sessions)
@@ -1533,6 +1544,8 @@ def build_status_handler(
         carried. The star leaves the live store here whether or not the close can be listed: it
         belongs to the conversation that just ended, never to the next one under this name."""
         starred_at = stars.take(session) if stars is not None else None
+        if pauses is not None:  # a reopen is wanting it now: it comes back unpaused (pauses.py)
+            pauses.forget(session)
         if closed is None:
             return
         label = auto_names.get_all().get(session) if auto_names is not None else None
@@ -2050,6 +2063,8 @@ def build_status_handler(
                 auto_names.forget(session)
             if stars is not None:  # a no-op when `file_close` took it into the closed entry
                 stars.forget(session)
+            if pauses is not None:
+                pauses.forget(session)
             if missions is not None:
                 missions.forget(session)
             if next_steps is not None:  # held for the press that killed it (next_step.py `forget`)
@@ -2066,6 +2081,8 @@ def build_status_handler(
                 auto_names.forget(session)
             if stars is not None:
                 stars.forget(session)
+            if pauses is not None:
+                pauses.forget(session)
             if work_trees is not None:
                 work_trees.forget(session)
             # Already gone (or no tmux server at all) — the caller's goal
@@ -2130,6 +2147,8 @@ def build_status_handler(
             next_steps.forget(name)
         if stars is not None:  # unlike the icon: a star is the earlier conversation's (stars.py)
             stars.forget(name)
+        if pauses is not None:  # and so is a pause (pauses.py)
+            pauses.forget(name)
         if missions is not None:
             missions.forget(name)
         if records is not None:
@@ -2351,6 +2370,7 @@ def build_status_handler(
             "/focus": "_handle_focus",
             "/session-icon": "_handle_session_icon",
             "/session-star": "_handle_session_star",
+            "/session-pause": "_handle_session_pause",
             "/topic-labels": "_handle_post_topic_labels",
             "/missions": "_handle_post_missions",
             "/errors/fix": "_handle_error_fix",
@@ -2960,6 +2980,8 @@ def build_status_handler(
             icon_store.rename(old, new)
             if stars is not None:
                 stars.rename(old, new)
+            if pauses is not None:
+                pauses.rename(old, new)
             if missions is not None:
                 missions.rename(old, new)
             if costs is not None:
@@ -3482,6 +3504,38 @@ def build_status_handler(
                 click.echo(f"  star: {session}: {'on' if starred else 'off'}")
                 notify_snapshot()
             self._send_json(200, {"ok": True, "session": session, "starred": starred})
+
+        def _handle_session_pause(self) -> None:
+            """POST /session-pause {"session": <name>, "paused": <bool>, "until"?: <epoch seconds> | null}
+            — the operator sets a session aside, or resumes it (pauses.py owns what a pause is, how one
+            ends and what a rename, a close and a reopen do to it). Origin-guarded like /session-star:
+            it writes to disk. Idempotent. 200 {ok, session, paused, until} · 400 bad body or `until` ·
+            404 no such session (only on a pause: a resume is how a stale one is cleared) · 503 no store."""
+            body = self._session_body()
+            if body is None:
+                return
+            if pauses is None:
+                self._send_json(503, {"error": "this bridge keeps no pauses"})
+                return
+            payload, session = body
+            paused = payload.get("paused")
+            if not isinstance(paused, bool):
+                self._send_json(400, {"error": "paused must be true or false"})
+                return
+            until = payload.get("until")
+            if paused:
+                refusal = pauses.check_until(until)
+                if refusal is not None:
+                    self._send_json(400, {"error": refusal})
+                    return
+                if session not in list_tmux_sessions():
+                    self._send_json(404, {"error": f"no session named '{session}'"})
+                    return
+            ends = float(until) if paused and until is not None else None
+            if pauses.set(session, paused, ends):
+                click.echo(f"  pause: {session}: {'on' if paused else 'off'}")
+                notify_snapshot()
+            self._send_json(200, {"ok": True, "session": session, "paused": paused, "until": ends})
 
         def _topic_since(self, raw: object) -> tuple[bool, float | None]:
             """`since` as a tmux `session_created` (whole epoch seconds), or None when absent."""
@@ -4375,6 +4429,9 @@ def build_status_handler(
                 # A human prompt closes the open-work loop; a self-woken turn keeps it (attention.py § 2).
                 if loops is not None:
                     loops.note_prompt(session, payload.get("prompt"))
+                # And resumes a paused session (pauses.py § HOW A PAUSE ENDS). The hook's own snapshot repaints it.
+                if pauses is not None and prompt_origin(payload.get("prompt")) == "human":
+                    pauses.resume_on_prompt(session)
             elif event == "SessionStart" and fresh_for_event(event, payload) is True:
                 if loops is not None:
                     loops.forget(session)  # a new conversation (startup, /clear) has no loop yet
@@ -4705,6 +4762,7 @@ def start_status_server(
         closed=ClosedSessionStore(resolve_closed_path()),
         auto_names=SessionNameStore(resolve_names_path()),
         stars=SessionStarStore(resolve_stars_path()),
+        pauses=SessionPauseStore(resolve_pauses_path()),
         missions=seeded_missions(MissionStore(resolve_missions_path()), settings),
         costs=SessionCostStore(resolve_costs_path()),
         rack_metrics=RackMetrics(resolve_metrics_path()),

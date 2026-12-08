@@ -16,6 +16,7 @@ import io
 import json
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -790,6 +791,7 @@ def test_install_hooks_route_refuses_a_foreign_origin(spawner):
 from tldrack.closed_sessions import ClosedSessionStore  # noqa: E402
 from tldrack.session_records import SessionRecordStore  # noqa: E402
 from tldrack.stars import SessionStarStore  # noqa: E402
+from tldrack.pauses import SessionPauseStore  # noqa: E402
 
 SID = "6f1c2a3b-0000-4000-8000-1234567890ab"
 
@@ -812,6 +814,7 @@ def restorer(tmp_path):
     closed = ClosedSessionStore(tmp_path / "closed.json")
     names = SessionNameStore(tmp_path / "names.json")
     stars = SessionStarStore(tmp_path / "stars.json")
+    pauses = SessionPauseStore(tmp_path / "pauses.json")
     store = StatusStore()
     model_store = SessionModelStore(tmp_path / "models.json")
     cls = build_status_handler(
@@ -827,6 +830,7 @@ def restorer(tmp_path):
         closed=closed,
         auto_names=names,
         stars=stars,
+        pauses=pauses,
         settings=DEV_SETTINGS,
     )
     h = object.__new__(cls)
@@ -839,7 +843,7 @@ def restorer(tmp_path):
     h.recorded = rec
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.path = "/"
-    h.records, h.closed, h.names, h.stars, h.tmp = records, closed, names, stars, tmp_path
+    h.records, h.closed, h.names, h.stars, h.pauses, h.tmp = records, closed, names, stars, pauses, tmp_path
     h.store, h.model_store = store, model_store
     return h
 
@@ -1445,6 +1449,106 @@ def test_a_spawn_under_a_reused_name_opens_without_the_old_star(restorer, monkey
     restorer._handle_spawn()
     assert restorer.recorded.status == 201, restorer.recorded.body
     assert restorer.stars.get_all() == {}
+
+
+# ── pauses: POST /session-pause, and what a prompt, a close and a reopen do to one (pauses.py) ──
+
+
+def _pause(h, session, paused=True, **extra):
+    h.path = "/session-pause"
+    _with_body(h, {"session": session, "paused": paused, **extra})
+    h._handle_session_pause()
+    return h.recorded
+
+
+def test_a_pause_rides_the_row_and_every_row_says_whether_it_has_one(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    assert _star_row(restorer, "vc-2")["paused"] is False
+    assert _pause(restorer, "vc-2").body == {"ok": True, "session": "vc-2", "paused": True, "until": None}
+    row = _star_row(restorer, "vc-2")
+    assert row["paused"] is True and "paused_until" not in row
+    assert _pause(restorer, "vc-2", False).status == 200
+    assert _star_row(restorer, "vc-2")["paused"] is False
+
+
+def test_a_timed_pause_carries_its_end_and_reads_over_once_it_passes(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    until = time.time() + 3 * 86400
+    assert _pause(restorer, "vc-2", until=until).body["until"] == until
+    assert _star_row(restorer, "vc-2")["paused_until"] == until
+    monkeypatch.setattr(restorer.pauses, "_clock", lambda: until + 1)
+    row = _star_row(restorer, "vc-2")
+    assert row["paused"] is False and "paused_until" not in row
+
+
+def test_a_pause_needs_a_session_a_boolean_a_sane_end_and_a_known_origin(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    assert _pause(restorer, "vc-9").status == 404
+    assert _pause(restorer, "vc-2", "yes").status == 400
+    assert _pause(restorer, "bad name").status == 400
+    assert _pause(restorer, "vc-2", until=time.time() - 5).status == 400
+    assert _pause(restorer, "vc-2", until=time.time() + 400 * 86400).status == 400
+    assert _pause(restorer, "vc-2", until="friday").status == 400
+    restorer.headers = {"Origin": "https://evil.example"}
+    assert _pause(restorer, "vc-2").status == 403
+    assert restorer.pauses.active() == {}
+
+
+def test_a_stale_pause_can_always_be_resumed(restorer, monkeypatch):
+    _record_tmux(monkeypatch)
+    restorer.pauses.set("vc-9", True)
+    assert _pause(restorer, "vc-9", False).status == 200
+    assert restorer.pauses.active() == {}
+
+
+def test_a_human_prompt_resumes_a_paused_session_and_a_machine_line_does_not(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _pause(restorer, "vc-2")
+    woken = "<task-notification>\n<summary>Background command completed</summary>\n</task-notification>"
+    _hook(restorer, "UserPromptSubmit", {"prompt": woken})
+    assert list(restorer.pauses.active()) == ["vc-2"]
+    _hook(restorer, "UserPromptSubmit", {"prompt": "pick the kernel work back up"})
+    assert restorer.pauses.active() == {}
+
+
+def test_a_bridge_without_pauses_answers_503_and_its_rows_carry_no_field(spawner, monkeypatch):
+    monkeypatch.setattr(
+        main_module, "list_tmux_sessions", lambda: {"vc-2": {"title": None, "attached": False, "cwd": str(spawner.tmp)}}
+    )
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    assert _pause(spawner, "vc-2").status == 503
+    assert all("paused" not in row for row in spawner.snapshot_payload()["sessions"])
+
+
+def test_a_rename_moves_the_pause(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _pause(restorer, "vc-2")
+    _tmux_ok(monkeypatch)
+    restorer.path = "/rename-session"
+    _with_body(restorer, {"session": "vc-2", "name": "nav-fix"})
+    restorer._handle_rename_session()
+    assert restorer.recorded.status == 200, restorer.recorded.body
+    assert list(restorer.pauses.active()) == ["nav-fix"]
+
+
+def test_a_close_drops_the_pause_and_a_reopen_comes_back_unpaused(restorer, monkeypatch):
+    _record_live(restorer, monkeypatch, "vc-2", str(restorer.tmp))
+    _pause(restorer, "vc-2")
+    _killed(restorer, monkeypatch)
+    assert restorer.pauses.active() == {}
+    _record_tmux(monkeypatch)
+    (row,) = _closed_rows(restorer)
+    assert _reopen(restorer, row["id"]).status == 200
+    assert restorer.pauses.active() == {}
+
+
+def test_a_spawn_under_a_reused_name_opens_without_the_old_pause(restorer, monkeypatch):
+    restorer.pauses.set("vc-2", True)
+    _record_tmux(monkeypatch)
+    _with_body(restorer, {"name": "vc-2", "profile": "claude-a"})
+    restorer._handle_spawn()
+    assert restorer.recorded.status == 201, restorer.recorded.body
+    assert restorer.pauses.active() == {}
 
 
 def test_a_bridge_without_the_closed_list_answers_503(spawner, monkeypatch):

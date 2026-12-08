@@ -253,6 +253,8 @@ def primed_snapshot(tmp_path_factory) -> dict:
             },
         )
         post("/presence", {"client_id": "fixture-tab", "kind": "rack", "rack_open": True})
+        # vc-4 is set aside for three days: `paused_until` (pauses.py).
+        post("/session-pause", {"session": "vc-4", "paused": True, "until": time.time() + 3 * 86400})
         post("/next-step/settings", {"mode": "shadow"})
         # A pass with vc-9 live, then vc-9 gone while the others stay: a close made outside the bridge,
         # listed because its conversation can be resumed.

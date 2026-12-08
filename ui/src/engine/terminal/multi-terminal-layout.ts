@@ -54,6 +54,7 @@ export interface WorkDoneMark {
 }
 import { SERVICES_COHORT_LABEL, is_service_session, type ServiceReadout } from './service-sessions.ts';
 import { COMPLETE_COHORT_LABEL, is_complete_session } from './complete-sessions.ts';
+import { is_set_aside } from './paused-sessions.ts';
 
 /**
  * The local ttyd server's port. One owner, for the same reason
@@ -153,6 +154,10 @@ export interface RackSession {
     /** The operator's star: a session to come back to. Present (true or false) only when the bridge
      *  keeps stars, so its absence means "draw no control". Owner: `agent-rack/star-client.ts`. */
     starred?: boolean;
+    /** The operator's pause, present only when the bridge keeps pauses; `paused_until` only on a timed
+     *  one. Owner of the band they put a family in: `paused-sessions.ts`. */
+    paused?: boolean;
+    paused_until?: number;
     /** The pane has ENDED (the bridge's `exited`): a finished plugin job kept on
      *  screen for its log, safe to close. Its readout rides `service`. */
     exited?: { code: number | null };
@@ -268,6 +273,9 @@ export interface RackRow {
     fresh?: true;
     /** Carried from {@link RackSession.starred}. */
     starred?: boolean;
+    /** Carried from {@link RackSession.paused} and {@link RackSession.paused_until}. */
+    paused?: boolean;
+    paused_until?: number;
     /** Carried from {@link RackSession.exited}, on a live row only. */
     exited?: { code: number | null };
     /** Carried from {@link RackSession.island}. */
@@ -563,11 +571,15 @@ export function build_rack_rows(input: RackInput): RackRow[] {
     // A family's rank is its most urgent member's, so it reads COMPLETE_RANK
     // exactly when every member is complete (a missing parent starts past it).
     const finished = shown.filter((root) => root.rank === COMPLETE_RANK);
-    const cohorts = group_into_cohorts(shown.filter((root) => root.rank !== COMPLETE_RANK).map((root) => ({
-        ...root.entry,
-        live: root.rank < DEAD_RANK,
-        state: (Object.entries(URGENCY_RANK).find(([, rank]) => rank === root.rank)?.[0] ?? 'unknown') as RackState,
-    })));
+    const cohorts = group_into_cohorts(shown.filter((root) => root.rank !== COMPLETE_RANK).map((root) => {
+        // A set-aside family groups by its head's own state, never as a dead one (PAUSED_RANK).
+        const rank = root.rank === PAUSED_RANK ? session_rank(root.entry) : root.rank;
+        return {
+            ...root.entry,
+            live: rank < DEAD_RANK,
+            state: (Object.entries(URGENCY_RANK).find(([, value]) => value === rank)?.[0] ?? 'unknown') as RackState,
+        };
+    }));
     const show_headers = cohorts.length > 1;
     if (finished.length > 0) {
         cohorts.push({ label: COMPLETE_COHORT_LABEL, sessions: finished.map((root) => root.entry), complete: true });
@@ -622,6 +634,8 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.fresh ? { fresh: true as const } : {}),
                     ...(entry.lead ? { lead: entry.lead } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
+                    ...(entry.paused !== undefined ? { paused: entry.paused } : {}),
+                    ...(entry.paused && entry.paused_until !== undefined ? { paused_until: entry.paused_until } : {}),
                     ...(entry.live && entry.exited ? { exited: entry.exited } : {}),
                     ...(entry.island ? { island: entry.island } : {}),
                     ...band,
@@ -738,7 +752,15 @@ const DEAD_RANK = Math.max(...Object.values(URGENCY_RANK)) + 1;
  * operator has already seen it — `complete-sessions.ts` rule 2). Rows INSIDE the
  * band still order by {@link session_rank}.
  */
-const COMPLETE_RANK = DEAD_RANK + 1;
+const COMPLETE_RANK = DEAD_RANK + 2;
+
+/**
+ * A paused, quiet session (`paused-sessions.ts`), for the row budget only: past a
+ * dead one, for the reason COMPLETE is, and just short of COMPLETE so a family
+ * holding both is never read as finished. A family ranked here is drawn by its
+ * own state (`build_rack_rows`); the band it lands in is `attention-rows.ts`'s.
+ */
+const PAUSED_RANK = DEAD_RANK + 1;
 
 function session_rank(entry: RackSession): number {
     if (!entry.live) return DEAD_RANK;
@@ -750,6 +772,7 @@ function session_rank(entry: RackSession): number {
 /** What a family is ranked by when the row budget is spent and it is ordered
  *  ({@link COMPLETE_RANK}); everything else is {@link session_rank}. */
 function family_rank(entry: RackSession): number {
+    if (is_set_aside(entry)) return PAUSED_RANK;
     return is_complete_session(entry) ? COMPLETE_RANK : session_rank(entry);
 }
 
