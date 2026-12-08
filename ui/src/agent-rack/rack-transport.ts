@@ -109,6 +109,9 @@ export type RackAction =
     /** Star `session`, or clear its star. `value` is the state asked for, `'on'` or `'off'`, never a
      *  toggle (`star-client.ts::star_value`); the payload owner posts it (`POST /session-star`). */
     | 'star'
+    /** Pause `session`, or resume it. `value` is `'off'` or a ⏸ menu choice's key, never a toggle
+     *  (`pause-client.ts::pause_value`); the payload owner posts it (`POST /session-pause`). */
+    | 'pause'
     /** The search box's text, on every keystroke (`''` when cleared). Session-less; the payload
      *  owner asks which sessions SAID it and carries the answer back as `chat_search`
      *  (`chat-search.ts`). */

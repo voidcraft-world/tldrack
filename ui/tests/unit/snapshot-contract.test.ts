@@ -59,6 +59,8 @@ const SAMPLE: Record<string, unknown> = {
     answer_to_read: false,
     answer_read: true,
     starred: true,
+    paused: true,
+    paused_until: 1_764_400_000,
     open_work_p: 0.8,
     stop_failure: { error: 'rate_limit', limit: 'five_hour', resets_at: 1_764_310_000, message: 'Limit reached' },
     fresh: true,

@@ -121,3 +121,63 @@ test('folds hide directory notes but retain counts, overflow and newly asking fa
     assert.deepEqual(held.filter((row) => row.kind === 'session').map((row) => row.session), ['lead', 'worker']);
     assert.ok(held.some((row) => row.cohort === 'Needs you'));
 });
+
+test('a paused, quiet family trails Completed in its own band, folded until opened', () => {
+    const rows = attention_rows(rows_for([
+        { session: 'kernel', live: true, state: 'free', paused: true },
+        { session: 'working', live: true, state: 'busy' },
+        { session: 'finished', live: true, state: 'free', work_done: { p: 0.1 } },
+    ]), asks);
+    assert.deepEqual(rows.filter((row) => row.kind === 'cohort').map((row) => row.text), ['In progress · 1', 'Completed · 1', 'Paused · 1']);
+    assert.equal(rows.at(-1)?.session, 'kernel');
+    assert.ok(!rows.find((row) => row.session === 'kernel')?.complete);
+    const folded = fold_sidebar_rows(rows, true);
+    assert.ok(folded.some((row) => row.cohort === 'Paused'), 'the header and its count stay');
+    assert.ok(!folded.some((row) => row.session === 'kernel'));
+    assert.ok(fold_sidebar_rows(rows, true, new Map(), true).some((row) => row.session === 'kernel'));
+});
+
+test('a pause never hides an ask, work in flight, or a session that is gone', () => {
+    const rows = attention_rows(rows_for([
+        { session: 'asking', live: true, state: 'attention', paused: true },
+        { session: 'running', live: true, state: 'busy', paused: true },
+        { session: 'background', live: true, state: 'background', paused: true },
+        { session: 'warned', live: true, state: 'done', paused: true, open_work: { p: 0.9 } },
+        { session: 'gone', live: false, state: 'free', paused: true },
+    ]), asks);
+    assert.ok(!rows.some((row) => row.cohort === 'Paused'));
+    assert.equal(rows[0].cohort, 'Needs you');
+});
+
+test('a paused head sets its family aside, a busy worker keeps it in progress, and a paused worker stays home', () => {
+    const quiet = attention_rows(rows_for([
+        { session: 'lead', live: true, state: 'free', paused: true, lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', lineage: { id: id(2), parent_id: id(1) } },
+    ]), asks);
+    assert.equal(quiet[0].cohort, 'Paused');
+    assert.deepEqual(quiet.filter((row) => row.kind === 'session').map((row) => row.session), ['lead', 'worker']);
+    const working = attention_rows(rows_for([
+        { session: 'lead', live: true, state: 'free', paused: true, lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'busy', lineage: { id: id(2), parent_id: id(1) } },
+    ]), asks);
+    assert.equal(working[0].cohort, 'In progress');
+    const worker_only = attention_rows(rows_for([
+        { session: 'lead', live: true, state: 'free', lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', paused: true, lineage: { id: id(2), parent_id: id(1) } },
+    ]), asks);
+    assert.ok(!worker_only.some((row) => row.cohort === 'Paused'));
+});
+
+test('a paused family is among the first behind +N MORE, and keeps its own state', () => {
+    const rows = build_rack_rows({ sessions: [
+        { session: 'kernel', live: true, state: 'free', paused: true, paused_until: 1_900_000_000 },
+        { session: 'gone', live: false, state: 'free' },
+        { session: 'working', live: true, state: 'busy' },
+    ], focused: null, max_sessions: 2 });
+    assert.deepEqual(rows.filter((row) => row.kind === 'session').map((row) => row.session).sort(), ['gone', 'working']);
+    const shown = build_rack_rows({ sessions: [{ session: 'kernel', live: true, state: 'free', paused: true, paused_until: 1_900_000_000 }],
+        focused: null, max_sessions: 5 });
+    const kernel = shown.find((row) => row.session === 'kernel');
+    assert.equal(kernel?.dim, false);
+    assert.equal(kernel?.paused_until, 1_900_000_000);
+});

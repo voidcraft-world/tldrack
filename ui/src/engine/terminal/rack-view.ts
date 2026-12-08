@@ -664,6 +664,8 @@ export function to_rack_session(
         ...(row.stop_failure ? { stop_failure: row.stop_failure } : {}),
         ...(row.fresh === true ? { fresh: true as const } : {}),
         ...(row.starred !== undefined ? { starred: row.starred } : {}),
+        ...(row.paused !== undefined ? { paused: row.paused } : {}),
+        ...(row.paused === true && row.paused_until !== undefined ? { paused_until: row.paused_until } : {}),
         ...(row.activity ? { activity: rack_activity(row.activity) } : {}),
     };
 }

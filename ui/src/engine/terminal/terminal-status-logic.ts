@@ -150,6 +150,12 @@ export interface SessionStatus {
      *  bridge that keeps stars and absent on an older one, which is how the rack knows whether to
      *  draw the control. Owned by `bridge/tldrack/stars.py` — see the note there. */
     starred?: boolean;
+    /** The operator set this session aside (`POST /session-pause`). On EVERY row of a bridge that keeps
+     *  pauses and absent on an older one, which is how the rack knows whether to draw the control.
+     *  Owned by `bridge/tldrack/pauses.py` — see the note there. */
+    paused?: boolean;
+    /** When that pause ends by itself, epoch seconds. Absent on a pause that holds until resumed. */
+    paused_until?: number;
     /** How many of this session's live descendants (lineage) are still working, in the
      *  background or at a prompt: its ⚠️ draws as ⏳. Owner: `tldrack/attention.py`
      *  § 1. Absent at 0 and on older bridges. */
@@ -310,6 +316,9 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     if (raw.answer_to_read !== undefined) row.answer_to_read = typeof raw.answer_to_read === 'boolean' ? raw.answer_to_read : null;
     if (raw.answer_read !== undefined) row.answer_read = typeof raw.answer_read === 'boolean' ? raw.answer_read : null;
     if (raw.starred !== undefined && typeof raw.starred !== 'boolean') delete row.starred;
+    if (raw.paused !== undefined && typeof raw.paused !== 'boolean') delete row.paused;
+    if (raw.paused_until !== undefined && !(typeof raw.paused_until === 'number' && Number.isFinite(raw.paused_until)
+        && raw.paused_until > 0)) delete row.paused_until;
     if (raw.open_work_p !== undefined) {
         const p = raw.open_work_p;
         row.open_work_p = typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1 ? p : null;

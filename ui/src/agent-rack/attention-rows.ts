@@ -1,8 +1,10 @@
 import type { RackRow } from '../engine/terminal/multi-terminal-layout.ts';
 import { shows_service_mark } from '../engine/terminal/service-sessions.ts';
+import { PAUSED_COHORT_LABEL, is_paused_family } from '../engine/terminal/paused-sessions.ts';
 
 /** Attention bands keep whole families and their notes together. A worker's ask lifts its
- * parent too, so folding cannot bury an ask or detach a worker from its context. */
+ * parent too, so folding cannot bury an ask or detach a worker from its context. An ask outranks
+ * a pause: PAUSED takes only a quiet family (`paused-sessions.ts` owns the rule). */
 export function attention_rows(rows: readonly RackRow[], asks: (row: RackRow) => boolean,
     directories?: ReadonlyMap<string, string>): RackRow[] {
     const families: RackRow[][] = [];
@@ -18,10 +20,11 @@ export function attention_rows(rows: readonly RackRow[], asks: (row: RackRow) =>
         { label: 'In progress', groups: [] as RackRow[][] },
         { label: 'Services', groups: [] as RackRow[][] },
         { label: 'Completed', groups: [] as RackRow[][] },
+        { label: PAUSED_COHORT_LABEL, groups: [] as RackRow[][] },
     ];
     for (const family of families) {
         const members = family.filter((row) => row.kind === 'session');
-        const index = members.some(asks) ? 0 : members.every((row) => row.complete) ? 3
+        const index = members.some(asks) ? 0 : is_paused_family(members) ? 4 : members.every((row) => row.complete) ? 3
             : members.every((row) => shows_service_mark(row.session, row.state)) ? 2 : 1;
         bands[index].groups.push(family);
     }
@@ -57,13 +60,15 @@ export function is_directory_heading(row: RackRow): boolean {
 }
 
 /** Apply band folds to freshly grouped rows, before holding rename order. Search and stars
- * bypass these folds. Keep headers/counts and trailing overflow, including when every row folds. */
+ * bypass these folds. Keep headers/counts and trailing overflow, including when every row folds.
+ * PAUSED is folded unless `paused_open`: a set-aside session is out of the way until asked for. */
 export function fold_sidebar_rows(rows: readonly RackRow[], services_open: boolean,
-    directory_choices: ReadonlyMap<string, boolean> = new Map()): RackRow[] {
+    directory_choices: ReadonlyMap<string, boolean> = new Map(), paused_open = false): RackRow[] {
     let hidden = false;
     return rows.filter((row) => {
         if (row.kind === 'cohort') {
             hidden = row.cohort === 'Services' ? !services_open
+                : row.cohort === PAUSED_COHORT_LABEL ? !paused_open
                 : is_directory_heading(row) && directory_choices.get(row.cohort!) === true;
             return true;
         }

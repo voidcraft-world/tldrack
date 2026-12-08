@@ -59,6 +59,7 @@ import {
 } from './devices-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
+import { parse_pause_value, set_pause } from './pause-client.ts';
 import { create_missions_poller, parse_mission_request, post_mission } from './missions-client.ts';
 import { create_closed_list } from './closed-client.ts';
 import { watch_page_return } from './page-return.ts';
@@ -656,6 +657,13 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             const starred = action === 'star' ? parse_star_value(value) : null;
             if (starred !== null && session) {
                 void set_star(url, session, starred).then((ok) => {
+                    if (ok && !disposed) void ingestor.tick();
+                });
+                return;
+            }
+            const pause = action === 'pause' ? parse_pause_value(value) : null;
+            if (pause !== null && session) {
+                void set_pause(url, session, pause).then((ok) => {
                     if (ok && !disposed) void ingestor.tick();
                 });
                 return;

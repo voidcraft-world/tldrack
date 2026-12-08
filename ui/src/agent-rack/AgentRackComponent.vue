@@ -111,7 +111,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions] }>();
 
 const payload = ref<RackPayload | null>(null);
-import { mdiCheck, mdiClose, mdiCog, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
+import { mdiCheck, mdiClose, mdiCog, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPauseCircle, mdiPauseCircleOutline, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
 import TaskGroupBar from './TaskGroupBar.vue';
@@ -131,6 +131,8 @@ import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
+import { PAUSE_CHOICES, pause_button_title, pause_known, pause_value } from './pause-client.ts';
+import { PAUSED_COHORT_LABEL, paused_title } from '../engine/terminal/paused-sessions.ts';
 import type { RackSearchHit } from './chat-search.ts';
 import { create_rack_metric_recorder } from './rack-metrics.ts';
 import NextStepCard from './NextStepCard.vue';
@@ -196,9 +198,15 @@ function band_label(row: RackRow): string {
     return session_stats.value === 'on' ? row.text : row.cohort ?? row.text;
 }
 watch(services_open, (value) => save_sidebar_choice(SERVICES_OPEN_KEY, value ? '1' : '0'));
+/** The PAUSED band's fold (what the band is: `paused-sessions.ts`). Closed by default: a set-aside
+ *  session is out of the way until the operator opens the band, and the choice is per device. */
+const PAUSED_OPEN_KEY = 'tldrack:rack-paused-open';
+const paused_open = ref(read_sidebar_choice(PAUSED_OPEN_KEY) === '1');
+watch(paused_open, (value) => save_sidebar_choice(PAUSED_OPEN_KEY, value ? '1' : '0'));
 // Search and stars reveal folded bands, just as they reveal folded families.
 const filter_active = computed(() => !!session_search.value.trim() || starred_only.value);
 const services_expanded = computed(() => services_open.value || filter_active.value);
+const paused_expanded = computed(() => paused_open.value || filter_active.value);
 function directory_expanded(row: RackRow): boolean {
     return filter_active.value || directory_folds.value.get(row.cohort ?? '') !== true;
 }
@@ -341,6 +349,7 @@ function on_storage(event: StorageEvent): void {
     if (event.key === SERVICES_OPEN_KEY || event.key === null) services_open.value = read_sidebar_choice(SERVICES_OPEN_KEY) !== '0';
     if (event.key === DIRECTORY_FOLDS_KEY || event.key === null) directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
     if (event.key === COMPLETE_OPEN_KEY) complete_open.value = read_complete_open();
+    if (event.key === PAUSED_OPEN_KEY || event.key === null) paused_open.value = read_sidebar_choice(PAUSED_OPEN_KEY) === '1';
     if (event.key === MEMORY_OPEN_KEY) memory_open.value = event.newValue === '1';
     if (event.key === JOBS_OPEN_KEY) jobs_open.value = event.newValue === '1';
     if (event.key === JOBS_EXPANDED_KEY) expanded_jobs.value = read_expanded_jobs(event.newValue);
@@ -1540,6 +1549,27 @@ function toggle_star(row: RackRow): void {
     if (row.session) send('star', row.session, star_value(row.starred !== true));
 }
 
+// ── pauses ──────────────────────────────────────────────────────────────
+//
+// The operator sets a session aside; the PAUSED band holds it. What a pause is: owned by
+// `pause-client.ts` — see the note there. A paused row's ⏸ resumes it in one press; an unpaused
+// row's opens the menu of how long, whose first choice holds until resumed.
+const pause_panel_prefix = useId();
+
+/** The row draws ⏸: a paused row always (so it can be resumed), else a live agent row. */
+function shows_pause(row: RackRow): boolean {
+    return pause_known(row) && (row.paused || can_rename(row));
+}
+
+function resume_session(row: RackRow): void {
+    if (row.session) send('pause', row.session, pause_value(null));
+}
+
+function pause_session(row: RackRow, choice: string, event: Event): void {
+    if (row.session) send('pause', row.session, pause_value(choice));
+    ((event.currentTarget as HTMLElement | null)?.closest('[popover]') as HTMLElement | null)?.hidePopover?.();
+}
+
 // ── family folds ──────────────────────────────────────────────────────────
 //
 // A family drawn as one row. What a fold is, and its four rules: owned by `family-fold.ts` — see the note there.
@@ -1587,7 +1617,7 @@ const shown_rows = computed<RackRow[]>(() => {
     const base = starred_only.value ? starred_rack_rows(attention) : attention;
     const visible = session_search.value.trim() ? search_rack_rows(base, session_search.value, chat_matches.value)
         : starred_only.value ? base
-        : fold_sidebar_rows(fold_rows(attention, folded.value, asks_now), services_open.value, directory_folds.value)
+        : fold_sidebar_rows(fold_rows(attention, folded.value, asks_now), services_open.value, directory_folds.value, paused_open.value)
             .filter((row) => complete_open.value || !row.complete || row.kind === 'cohort');
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
@@ -2452,6 +2482,10 @@ onUnmounted(() => {
                             <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
                             </span>
+                            <span v-if="row.paused" class="row__pause-mark" role="img"
+                                :title="paused_title(row.paused_until)" :aria-label="paused_title(row.paused_until)">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
+                            </span>
                             <!-- Beside the NAME, not out by the actions: the point is
                                  to read "this agent is not in your checkout" with the
                                  name it belongs to. Owner: `IslandMark.vue`. -->
@@ -2487,6 +2521,36 @@ onUnmounted(() => {
                                 :aria-label="star_title(row.starred === true)"
                                 @click.stop="toggle_star(row)"
                             ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="row.starred ? mdiStar : mdiStarOutline" /></svg></button>
+                            <!-- ⏸: a paused row resumes in one press; any other opens how long. -->
+                            <button
+                                v-if="shows_pause(row) && row.paused"
+                                type="button"
+                                class="row__star row__pause row__pause--on rack__icon"
+                                :disabled="frozen"
+                                aria-pressed="true"
+                                :title="pause_button_title(true)"
+                                :aria-label="pause_button_title(true)"
+                                @click.stop="resume_session(row)"
+                            ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg></button>
+                            <template v-else-if="shows_pause(row)">
+                                <button
+                                    type="button"
+                                    class="row__star row__pause rack__icon"
+                                    :disabled="frozen"
+                                    aria-pressed="false"
+                                    :popovertarget="pause_panel_prefix + row.session"
+                                    :title="pause_button_title(false)"
+                                    :aria-label="pause_button_title(false)"
+                                    @click.stop
+                                ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircleOutline" /></svg></button>
+                                <div :id="pause_panel_prefix + row.session" popover="auto" role="menu"
+                                    :aria-label="`Pause ${row.auto_name || row.session}`" class="pause-menu" @click.stop @contextmenu.stop>
+                                    <strong>PAUSE</strong>
+                                    <button v-for="choice in PAUSE_CHOICES" :key="choice.key" type="button" role="menuitem"
+                                        class="pause-menu__choice" :disabled="frozen"
+                                        @click.stop="pause_session(row, choice.key, $event)">{{ choice.label }}</button>
+                                </div>
+                            </template>
                             <!-- PR / CLEAN. Deliberately NOT a `RackActionId`: that union
                                  is the per-row action set, where `kill` must stay last
                                  (pinned by a test). Only this surface needs it.
@@ -2696,6 +2760,16 @@ onUnmounted(() => {
                     @click.stop="toggle_directory(row)">
                     <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
                     <span class="row__directory-name">{{ row.text }}</span><span v-if="session_stats === 'on'" class="row__directory-count">{{ row.cohort_count }}</span>
+                </button>
+                <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
+                <button v-else-if="row.kind === 'cohort' && row.cohort === PAUSED_COHORT_LABEL" type="button"
+                    class="row__fold" :aria-expanded="paused_expanded"
+                    :disabled="filter_active"
+                    :title="paused_expanded
+                        ? 'Fold the paused sessions: set aside until you come back to them'
+                        : 'Show the paused sessions: set aside until you come back to them'"
+                    @click.stop="paused_open = !paused_open">
+                    <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
                 </button>
                 <button v-else-if="row.kind === 'cohort' && row.cohort === 'Services'" type="button"
                     class="row__fold" :aria-expanded="services_expanded"
@@ -3683,9 +3757,32 @@ span.mark__open-work { cursor: default; }
     border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent); border-radius: 5px;
     background: var(--rack-raised); box-shadow: 0 2px 8px #0005; opacity: 0; pointer-events: none; }
 .row:hover .row__actions, .row:focus-within .row__actions, .row__actions:has(.row__btn--armed, :popover-open) { opacity: 1; pointer-events: auto; }
-.row__lead-mark, .row__star-mark { display: inline-flex; flex: 0 0 auto; }
+.row__lead-mark, .row__star-mark, .row__pause-mark { display: inline-flex; flex: 0 0 auto; }
 .row__star-mark { color: var(--rack-star); }
-.row__lead-mark svg, .row__star-mark svg { width: 12px; height: 12px; fill: currentColor; }
+.row__lead-mark svg, .row__star-mark svg, .row__pause-mark svg { width: 12px; height: 12px; fill: currentColor; }
+/* The operator's pause: their own mark like the star, so it takes the star's hue, quieter. */
+.rack { --rack-pause: color-mix(in srgb, var(--rack-star) 70%, var(--rack-muted)); }
+.row__pause-mark { color: var(--rack-pause); }
+.row__pause--on, .row__pause:hover:not(:disabled), .row__pause:focus-visible { color: var(--rack-pause); }
+.pause-menu {
+    box-sizing: border-box; min-width: 11rem; padding: 8px;
+    background: var(--rack-raised); color: var(--rack-text); border: 1px solid var(--rack-muted);
+    border-radius: 6px; box-shadow: 0 4px 18px #0006;
+}
+/* Only while open: a `display` on the closed popover would beat the browser's own `display: none`
+   and leave every row's menu drawn over the rack. */
+.pause-menu:popover-open { display: flex; flex-direction: column; gap: 2px; }
+.pause-menu strong { font-size: 0.7rem; letter-spacing: 0.12em; color: var(--rack-muted); padding: 2px 6px 4px; }
+.pause-menu__choice {
+    text-align: left; padding: 6px; cursor: pointer; color: inherit; background: transparent;
+    border: 1px solid transparent; border-radius: 3px; font: inherit;
+}
+.pause-menu__choice:hover:not(:disabled), .pause-menu__choice:focus-visible { border-color: currentColor; outline: none; }
+@media (pointer: coarse) { .pause-menu__choice { padding: 10px 6px; } }
+@supports (position-area: bottom) {
+    .pause-menu { inset: auto; margin: 4px 0; position-area: bottom span-left;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+}
 @media (hover: none) {
     .row__actions { position: static; transform: none; flex: 0 0 100%; justify-content: flex-end;
         opacity: 1; pointer-events: auto; background: transparent; border: 0; box-shadow: none; padding: 2px 0; }
