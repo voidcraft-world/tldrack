@@ -76,7 +76,8 @@ test('the install’s cost is said before it is pressed, and a failure shows the
     assert.match(laya_card_view(status({ state: 'installing' })).line, /about 800 MB/);
     const failed = laya_card_view(status({ state: 'failed', error: 'uv sync exited 1: no space left on device' }));
     assert.equal(failed.error, 'uv sync exited 1: no space left on device');
-    assert.equal(failed.tone, 'warn');
+    assert.equal(failed.tone, 'fail', 'red is failed; amber is a part that waits');
+    assert.equal(laya_card_view(status({ state: 'not_installed', installed: false })).tone, 'warn');
     assert.equal(laya_card_view(status({ state: 'stopped' })).error, null);
 });
 

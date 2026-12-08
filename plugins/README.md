@@ -16,9 +16,33 @@ under `plugins`.
 | [`laya/`](laya/) | Laya, the local model that decides when a finished turn needs the operator | on |
 | [`phone-link/`](phone-link/) | A token-gated listener the Android review app reaches over `adb reverse` | on |
 
-A plugin on that list can be switched off by name on the rack's Settings page, and is then not mounted
-at the next start. The switch only subtracts from the list: owned by `bridge/tldrack/features.py` — see
-the note there.
+**Every plugin the bridge knows has a switch on the rack's Settings page, PLUGINS tab.** A row per
+plugin: whether it loaded (`✓`), is idle (`!`), is off (`·`) or failed (`✗`, with the error's class),
+and its switch. A plugin is mounted when the bridge starts, so a switch waits for the next start, and
+the tab's RESTART BRIDGE (pressed twice) makes it. Sessions keep running: they live in tmux, not in
+the bridge.
+
+- A plugin with default **on** mounts on a fresh clone with no config file, and can be switched off.
+- A plugin with default **off** (coordinator, devices) is not mounted until its switch is on: no
+  plugin list to edit. Both also keep a yes of their own, `plugins.<name>.enabled`, because they
+  reach other machines or spend a model call. The switch mounts the plugin and says nothing more:
+  once it is on, the row has ENABLE (pressed twice, with what it costs on screen), which says that
+  yes. So it is the switch, ENABLE and one restart, and no file. `settings.json` is yours and no page
+  writes it: the page's yes is kept in `features.json`, and it counts only while your file says
+  nothing about `enabled` for that plugin. If the file says anything, it wins, and the row then
+  names the key to set there. The bridge's output says which plugins a page switched on or told to
+  run.
+- With a `plugins.json` of your own, what it names is what mounts, and every plugin of this
+  directory that it leaves out still has a row, off, with the same switch: a plugin is turned on for
+  the first time from the page. Your file is not rewritten. A plugin kept in any other directory
+  joins the way it always did, by one more directory in the list: this directory is the only one
+  the bridge walks.
+- An exact list has no such rows: `TLDRACK_PLUGINS`, or a `plugins.json` with `"exact": true` beside
+  its `"plugins"`. What it names is what has a switch, and nothing can be added from the page.
+
+A switch names a plugin by its directory name and nothing else: no path, no package, and nothing is
+installed. The rules, and where the answer is stored (`features.json`): owned by
+`bridge/tldrack/features.py` and `bridge/tldrack/plugin_sources.py` — see the notes there.
 
 ## The contract
 
@@ -65,7 +89,7 @@ none of them.
 |---|---|---|
 | `port`, `default_session`, `start_dir` | the terminal server's port, its default session, the bridge's start directory | no terminals; the working directory |
 | `profiles` | the launch-profile registry. A plugin that starts an agent spawns through `spawn_argv`; one that asks a model headless builds the call with `headless_call` | bare `claude` |
-| `plugin_settings(name)` | the `plugins.<name>` object of the operator's `settings.json`, a mapping; `{}` when unset | every setting at its default |
+| `plugin_settings(name)` | the `plugins.<name>` object of the operator's `settings.json`, a mapping; `{}` when unset. For coordinator and devices it may carry `enabled: true` from the Settings page instead, while the file says nothing about `enabled`: owned by `bridge/tldrack/features.py` — see the note there | every setting at its default |
 | `allowed_origins` | the browser origins the operator configured for the bridge: a hosted page, or a page on another local port. The bridge's own pages are not in it | the bridge's own pages only |
 | `turn_addressees()` | who each Laya verdict's turn was for, the operator or another agent (a LEAD's worker answering its lead), read from the session ledger: an object with `stamp` and `of(decision_id, subject)`, or None while the ledger cannot say. The rule: owned by `bridge/tldrack/ledger/addressee.py` — see the note there | every turn counts as the operator's |
 

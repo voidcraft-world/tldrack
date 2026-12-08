@@ -1,9 +1,13 @@
 <template>
     <section class="fui-panel st-card" aria-labelledby="st-laya-title">
         <div class="st-card__head">
-            <h2 id="st-laya-title" class="fui-techtext st-card__title">LAYA</h2>
-            <span v-if="view" class="fui-tag" :class="{ 'fui-tag--ok': view.tone === 'ok', 'fui-tag--warn': view.tone === 'warn' }">{{ view.tag }}</span>
+            <h2 id="st-laya-title" class="fui-techtext st-card__title" :title="ABOUT">LAYA</h2>
+            <button v-if="view" type="button" class="ly-tag" :aria-expanded="open" :aria-controls="open ? 'st-laya-line' : undefined" :title="view.line" @click="open = !open">
+                <span class="fui-tag" :class="TAG_CLASS[view.tone]">{{ view.tag }}</span>
+            </button>
+            <span v-else-if="card?.kind === 'off'" class="sd-chip" :title="OFF_TIP">OFF</span>
             <span class="lr-grow"></span>
+            <a v-if="card?.kind === 'off'" class="board-btn sd-btn--row" href="#plugins" :title="OFF_TIP">PLUGINS →</a>
             <template v-if="view">
                 <button
                     v-if="view.start"
@@ -19,28 +23,22 @@
                     v-if="view.install"
                     type="button"
                     class="board-btn"
-                    :class="{ 'is-on': arm.armed.value === INSTALL }"
+                    :class="{ 'sd-btn--armed': arm.armed.value === INSTALL }"
                     :disabled="busy !== null"
-                    :title="`Downloads ${LAYA_DOWNLOAD}: the runtime, then the base model. Press twice to start it.`"
+                    :title="`${INSTALL_COSTS} Press twice to start it.`"
                     @click="arm.press(INSTALL, () => void run('install'))"
                 >
                     <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ install_label }}
                 </button>
             </template>
         </div>
-        <p class="st-card__about">
-            The local review model, a plugin of the bridge. It reads a finished turn and marks the row ✅ done or ⚠️ needs you. Nothing it reads leaves this machine.
-        </p>
-
         <p v-if="!card" class="lr-loading">Asking the plugin…</p>
-        <p v-else-if="card.kind === 'off'" class="fui-callout">
-            The laya plugin is off on this bridge. Switch it on under <a href="#features">FEATURES</a>; it mounts at the bridge’s next start.
-        </p>
         <p v-else-if="card.kind === 'failed' && card.failure.kind !== 'unreachable'" class="fui-callout fui-callout--warn" role="alert">
             {{ card.failure.error }}
         </p>
         <template v-else-if="view">
-            <p class="st-card__line" role="status">{{ view.line }}</p>
+            <StatusNotes :notes="armed_line" />
+            <p v-if="open" id="st-laya-line" class="st-card__line" role="status">{{ view.line }}</p>
             <pre v-if="view.error" class="st-fix st-fix--log">{{ view.error }}</pre>
         </template>
         <p v-if="note" class="lr-status" :class="{ 'lr-status--bad': !note.ok }" role="status">{{ note.text }}</p>
@@ -57,11 +55,24 @@
  * In every other state, and whenever the browser tab is hidden, no timer is set: the next read is
  * the page's own (`page-bridge.ts` `use_reload`), which also picks the poll back up on return.
  *
- * INSTALL is armed: the first press says what it costs, the second starts the download.
+ * INSTALL is armed: the first press says what it costs, on the button and as a status line
+ * (`armed-notes.ts` owns why), and the second starts the download.
+ *
+ * THE STATE IS A TAG, AND ITS SENTENCE IS ONE PRESS AWAY. The card draws no sentence by default:
+ * the tag says the state in a word and a hue (green ready, amber still to install, red failed),
+ * its title is the sentence, and a press on the tag opens that sentence under the head, since a
+ * finger has no hover. The plugin's own error text is never folded away.
+ *
+ * WHAT LAYA IS, and what to do while its plugin is off, are titles: on the card's name, and on the
+ * OFF chip and its door to the PLUGINS tab (`PluginsTab.vue` owns the switch).
  */
+import './settings-dense.css';
+
 import { computed, onBeforeUnmount, ref } from 'vue';
 
 import { useArmedAction } from '../composables/useArmedAction.ts';
+import StatusNotes from './StatusNotes.vue';
+import { ARMED_READ_MS, armed_note } from './armed-notes.ts';
 import {
     LAYA_DOWNLOAD,
     LAYA_POLL_MS,
@@ -72,22 +83,32 @@ import {
     laya_should_poll,
     type LayaCard,
     type LayaLifecycle,
+    type LayaTone,
 } from './laya-install-client.ts';
 import { use_reload } from './page-bridge.ts';
 
 const INSTALL = 'install';
-const ARM_MS = 4_000;
+/** What INSTALL costs: the armed line, and the button's title. */
+const INSTALL_COSTS = `Downloads ${LAYA_DOWNLOAD}: the runtime, then the base model.`;
+/** One hue per meaning: green ready, amber still to install, red failed. A state that ends by itself has none. */
+const TAG_CLASS: Readonly<Record<LayaTone, string>> = { ok: 'fui-tag--ok', warn: 'fui-tag--warn', fail: 'sd-tag--bad', busy: '', idle: '' };
+const ABOUT = 'The local review model, a plugin of the bridge. It reads a finished turn and marks the row ✅ done or ⚠️ needs you. Nothing it reads leaves this machine.';
+const OFF_TIP = 'The laya plugin is off on this bridge. Switch it on under PLUGINS; it mounts at the bridge’s next start.';
 
 const card = ref<LayaCard | null>(null);
 const busy = ref<LayaLifecycle | null>(null);
 const note = ref<{ ok: boolean; text: string } | null>(null);
-const arm = useArmedAction(ARM_MS);
+const arm = useArmedAction(ARMED_READ_MS);
+/** The state's sentence is open under the head (the header owns the contract). */
+const open = ref(false);
 
 const view = computed(() => (card.value?.kind === 'status' ? laya_card_view(card.value.status) : null));
 const install_label = computed(() => {
     if (busy.value === 'install') return 'INSTALLING…';
     return arm.armed.value === INSTALL ? `INSTALL? ${LAYA_DOWNLOAD.toUpperCase()}` : 'INSTALL';
 });
+
+const armed_line = computed(() => (arm.armed.value === INSTALL ? [armed_note(install_label.value, INSTALL_COSTS)] : []));
 
 let timer: number | null = null;
 let generation = 0;
@@ -134,3 +155,20 @@ async function run(action: LayaLifecycle): Promise<void> {
 
 onBeforeUnmount(stop_poll);
 </script>
+
+<style scoped>
+/* The state tag as a press target: the button is bare, and the tag inside it keeps the kit's look. */
+.ly-tag {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.ly-tag:focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: 2px;
+}
+</style>

@@ -9,15 +9,37 @@ checkout beside it, so it mounts none, as before.
 
 The env var and the file are read by the core's `discover_plugin_dirs`; this module only adds
 the third source and names which one answered (`tldrack doctor`, the startup echo).
+
+EXTRAS: EVERY PLUGIN THE BRIDGE FOUND HAS A ROW. A plugin under the checkout's own `plugins/` that
+the source did not name is not mounted, and is still offered: `checkout_extras` finds them, and
+each gets a switch that starts off (`features.py` owns the switch and where the answer is stored).
+On a fresh clone those are coordinator and devices. Beside a `plugins.json` of the operator's they
+are every checkout plugin that file leaves out, so a plugin is switched on for the first time from
+the Settings page and the file is not edited by hand. The directory is always one this module found
+by walking the checkout's `plugins/`; nothing a page sends names it, and no other directory is
+walked: a plugin kept anywhere else mounts only by being named in the list.
+
+AN EXACT LIST TAKES NO EXTRAS (`exact_list`). Three lists are what they say and nothing more, and a
+page can then only subtract from them:
+
+- `TLDRACK_PLUGINS` is set: the variable pins one launch;
+- `plugins.json` says so itself, with `"exact": true` beside its `"plugins"`;
+- `plugins.json` cannot be read as a plugin list (not JSON, not an object, no list of plugins, or
+  an `exact` that is not true or false): what the operator meant is unknown, so nothing is added.
+
+The second is what keeps a sealed dev rack sealed: `scripts/dev_rack.py` writes a `plugins.json`
+that leaves out the one plugin that binds a port of its own and marks the list exact, so no press
+on its Settings page can mount it. The key is this bridge's own; the core reads `"plugins"` alone.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from voidcraft_world_bridge.plugins import ENTRY_MODULE, discover_plugin_dirs
+from voidcraft_world_bridge.plugins import ENTRY_MODULE, PLUGIN_NAME_RE, discover_plugin_dirs
 
 # This bridge's own names, so the core's plugin variable never reaches it.
 PLUGINS_ENV = "TLDRACK_PLUGINS"
@@ -40,6 +62,56 @@ def default_plugin_dirs(root: Path | None = None) -> list[Path]:
     """Each default-on plugin whose entry module is in the checkout, in `DEFAULT_PLUGINS` order."""
     root = checkout_plugins_dir() if root is None else root
     return [root / name for name in DEFAULT_PLUGINS if (root / name / ENTRY_MODULE).is_file()]
+
+
+def resolved(path: Path) -> Path:
+    """`path` with its links followed, or as given when the disk will not say."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
+
+
+#: The key of `plugins.json` that marks its list exact (module docstring § An exact list).
+EXACT_KEY = "exact"
+
+
+def exact_list(env: Mapping[str, str], config_path: Path) -> bool:
+    """Whether the plugin list takes no extras (module docstring § An exact list takes no extras).
+    No variable and no file is the checkout's defaults, which do; so does a `plugins.json` that
+    reads as a plugin list and does not say `"exact": true`."""
+    if env.get(PLUGINS_ENV):
+        return True
+    try:
+        data = json.loads(config_path.read_text())
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
+        return True
+    return data.get(EXACT_KEY, False) is not False
+
+
+def checkout_extras(dirs: list[Path], env: Mapping[str, str], config_path: Path, root: Path | None = None) -> list[Path]:
+    """The checkout's own plugin directories the source did not name, sorted by name, and none at
+    all when the list is exact (module docstring § Extras). `dirs` is what the source named. A
+    directory counts as named when it is one of them or shares a name with one, since a switch is
+    keyed by directory name and two directories of one name would be one switch."""
+    if exact_list(env, config_path):
+        return []
+    root = checkout_plugins_dir() if root is None else root
+    try:
+        candidates = sorted(path for path in root.iterdir() if (path / ENTRY_MODULE).is_file())
+    except OSError:  # no checkout beside this package (an installed wheel), or one that cannot be read
+        return []
+    named = {resolved(path) for path in dirs}
+    names = {path.name for path in dirs}
+    return [
+        path
+        for path in candidates
+        if PLUGIN_NAME_RE.fullmatch(path.name) and path.name not in names and resolved(path) not in named
+    ]
 
 
 @dataclass(frozen=True)

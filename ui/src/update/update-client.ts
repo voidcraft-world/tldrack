@@ -1,7 +1,8 @@
 /**
  * The page's side of the bridge's self-update: `GET /update` (where the checkout stands against
- * its remote, and what a run is doing) and `POST /update` (`check`, `apply`). What a run does,
- * and when a pull is refused: owned by the bridge's update module — this file only reads its view.
+ * its remote, and what a run is doing) and `POST /update` (`check`, `apply`, `restart`). What a run
+ * does, when a pull is refused, and why a pressed restart is an action of this route: owned by the
+ * bridge's update module — this file only reads its view.
  *
  * BOTH THE RACK AND THE SETTINGS PAGE READ THIS, through one poller (`update-poller.ts`).
  *
@@ -25,10 +26,14 @@ import { z } from 'zod';
 
 import { bridge_read, bridge_write, type BridgeResult } from '../settings/bridge-call.ts';
 
-export const UPDATE_ACTIONS = ['check', 'apply'] as const;
+/** `restart` is the last step of `apply` alone, pressed: the settings page's PLUGINS tab sends it. */
+export const UPDATE_ACTIONS = ['check', 'apply', 'restart'] as const;
 export type UpdateAction = (typeof UPDATE_ACTIONS)[number];
 
 export type Freshness = 'current' | 'stale' | 'unknown';
+
+/** Which kind of run wrote the view's `error` and `waiting`: an update, or a restart somebody pressed. */
+export type RunKind = 'update' | 'restart';
 
 /** The most incoming commits the card lists; the bridge sends no more either. */
 export const MAX_INCOMING = 8;
@@ -55,6 +60,12 @@ const freshness = z
     .max(40)
     .nullish()
     .transform((word): Freshness => (word === 'current' || word === 'stale' ? word : 'unknown'));
+/** A word this page does not know, and a bridge that predates the key, both read as null: nobody's verdict is called an update's. */
+const run_kind = z
+    .string()
+    .max(40)
+    .nullish()
+    .transform((word): RunKind | null => (word === 'update' || word === 'restart' ? word : null));
 const flag = (fallback: boolean) =>
     z
         .boolean()
@@ -104,10 +115,12 @@ export const update_schema = z.object({
         .max(40)
         .nullish()
         .transform((word) => word || 'idle'),
-    /** An update is held, and for what. */
+    /** The last run is held, and for what. */
     waiting: sentence,
     /** The last run's failure. */
     error: sentence,
+    /** Whose `waiting` and `error` those are. Null before any run, and from a bridge that predates the key (then they are an update's). */
+    last_run: run_kind,
     /** The last check could not reach the remote. */
     check_error: sentence,
     /** Unix seconds; null when the remote was never asked. */
@@ -117,7 +130,7 @@ export const update_schema = z.object({
         .transform((value) => value ?? null),
     /** The `auto_update` switch. */
     auto: flag(false),
-    /** The `update_check` switch: the timed check. */
+    /** Whether anything asks the remote on a timer: the `update_check` switch OR `auto_update` (the bridge's `timed`). The stored switch itself is a row of GET /features. */
     checks: flag(true),
     /** Changes when the bridge restarts. */
     boot_id: name,
@@ -158,7 +171,7 @@ export async function read_update(): Promise<UpdateReply> {
     return update_reply(await bridge_read('/update', update_schema, WHAT));
 }
 
-/** Ask for a check or a run. The bridge answers at once (202) with the view; the work runs behind it. */
+/** Ask for a check, a run or a restart. The bridge answers at once (202) with the view; the work runs behind it. */
 export async function post_update(action: UpdateAction): Promise<UpdateReply> {
     return update_reply(await bridge_write('/update', { action }, update_schema, WHAT));
 }

@@ -7,9 +7,19 @@
  * A RUN THIS PAGE STARTED is followed until the page has seen it end, because the bridge answers
  * a press at once (202) and the work happens behind that answer. "Ended" is an idle view AFTER
  * some sign the run happened: a busy phase was seen, or the view moved (`run_mark`), or an UPDATE
- * has nothing left to do or says why it stopped, or `RUN_SETTLE_MS` passed with none of those (a
- * press that had nothing to do). A FAILED READ IS NEVER THE SIGN: a whole run, restart included,
- * can fit between two reads, so the restart is known by its `boot_id`, not by its silence.
+ * has nothing left to do or says why it stopped, or a pressed RESTART says why it did not happen,
+ * or `RUN_SETTLE_MS` passed with none of those (a press that had nothing to do). A FAILED READ IS
+ * NEVER THE SIGN: a whole run, restart included, can fit between two reads, so the restart is known
+ * by its `boot_id`, not by its silence.
+ *
+ * A PRESSED RESTART IS A RUN LIKE ANY OTHER (`restart`, from the settings page's PLUGINS tab; what
+ * the bridge does for it is owned by `bridge/tldrack/update.py`). It is followed the same way,
+ * through the same silence, and it ends the same way: a new `boot_id`, or the view's own `error`
+ * or `waiting`.
+ *
+ * `error` AND `waiting` BELONG TO ONE KIND OF RUN (`last_run`: an update, or a pressed restart).
+ * Every word here that names them asks which (`verdict_labels`), so a restart a busy plugin held
+ * is never called an update that is waiting.
  *
  * NO ANSWER DURING A RUN IS THE RESTART, NOT AN ERROR. An update ends by restarting the bridge,
  * and for that stretch every read fails. So while a run is in flight an unanswered read keeps the
@@ -67,6 +77,8 @@ export interface UpdateState {
     lost: boolean;
     /** Why the last press did nothing, in the bridge's words. Stands until the next press. */
     press_error: string | null;
+    /** The status that refusal came with, or null: no refusal, or no answer at all. */
+    press_status: number | null;
     /** Why the last read brought no view. Cleared by the next view. */
     read_error: string | null;
 }
@@ -82,6 +94,7 @@ export function initial_update_state(tracks_page: boolean): UpdateState {
         no_view_since: null,
         lost: false,
         press_error: null,
+        press_status: null,
         read_error: null,
     };
 }
@@ -105,6 +118,7 @@ export function after_press(state: UpdateState, action: UpdateAction, now_ms: nu
         finished: null,
         lost: false,
         press_error: null,
+        press_status: null,
     };
 }
 
@@ -127,7 +141,10 @@ function after_view(state: UpdateState, view: UpdateView, now_ms: number, from: 
         return { ...next, run: { ...run, seen_busy, mark: busy ? run.mark : run_mark(view), boot_id: run.boot_id ?? view.boot_id } };
     }
     const moved = run_mark(view) !== run.mark;
-    const spent = run.action === 'apply' && (!view.available || view.error !== null || view.waiting !== null);
+    const stopped = view.error !== null || view.waiting !== null;
+    // An UPDATE with nothing left to do, or any run that says why it stopped. A restart that worked
+    // says neither: it is known by its `boot_id`, which moves the mark.
+    const spent = (run.action === 'apply' && (!view.available || stopped)) || (run.action === 'restart' && stopped);
     if (busy || !(seen_busy || moved || spent || now_ms - run.started_ms >= RUN_SETTLE_MS)) return { ...next, run: { ...run, seen_busy } };
     const restarted = run.boot_id !== null && view.boot_id !== null && view.boot_id !== run.boot_id;
     return { ...next, run: null, finished: { action: run.action, restarted } };
@@ -152,7 +169,13 @@ export function after_reply(state: UpdateState, reply: UpdateReply, now_ms: numb
     }
     // The bridge said no to a press, or never heard it: nothing was started.
     if (from === 'press') {
-        return { ...state, run: null, press_error: reply.error, no_view_since: reply.kind === 'silent' ? (state.no_view_since ?? now_ms) : state.no_view_since };
+        return {
+            ...state,
+            run: null,
+            press_error: reply.error,
+            press_status: reply.kind === 'refused' ? reply.status : null,
+            no_view_since: reply.kind === 'silent' ? (state.no_view_since ?? now_ms) : state.no_view_since,
+        };
     }
     const flying = in_flight(state);
     // A refusal came from a bridge that is up; only a run in flight counts it against the wait.
@@ -199,6 +222,11 @@ export function only_checking(state: UpdateState): boolean {
     return shown_phase(state) === 'checking' && state.run?.action !== 'apply';
 }
 
+/** The run in flight is a restart this page pressed: it pulls nothing and builds nothing, so it is not called an update. */
+export function restart_pressed(state: UpdateState): boolean {
+    return in_flight(state) && state.run?.action === 'restart';
+}
+
 /** A phase in words. One this page does not know is shown as the bridge spelled it. */
 export function phase_words(phase: string, view: UpdateView | null): string {
     switch (phase) {
@@ -211,7 +239,7 @@ export function phase_words(phase: string, view: UpdateView | null): string {
         case 'syncing':
             return 'installing bridge dependencies';
         case 'verifying':
-            return 'checking that the new code starts';
+            return 'checking that the code on disk starts';
         case 'restarting':
             return 'restarting the bridge';
         case 'starting':
@@ -279,6 +307,14 @@ export function without_code_marks(sentence: string): string {
         .join('');
 }
 
+/**
+ * The short words for the view's `error` and `waiting`, by the kind of run that wrote them (the
+ * header owns why). A bridge that predates `last_run` only ever wrote an update's.
+ */
+export function verdict_labels(view: UpdateView): { failed: string; waiting: string } {
+    return view.last_run === 'restart' ? { failed: 'RESTART FAILED', waiting: 'RESTART WAITING' } : { failed: 'UPDATE FAILED', waiting: 'UPDATE WAITING' };
+}
+
 export type UpdateLevel = 'none' | 'ready' | 'held' | 'busy';
 
 /**
@@ -303,7 +339,7 @@ export function update_notice(state: UpdateState): UpdateNotice | null {
     if (!view || !view.supported) return null;
     if (in_flight(state)) {
         if (only_checking(state)) return { level: 'busy', label: 'CHECKING FOR UPDATES', detail: null, action: 'settings' };
-        return { level: 'busy', label: 'UPDATING', detail: phase_words(shown_phase(state), view), action: 'settings' };
+        return { level: 'busy', label: restart_pressed(state) ? 'RESTARTING' : 'UPDATING', detail: phase_words(shown_phase(state), view), action: 'settings' };
     }
     if (page_is_newer(state)) return { level: 'ready', label: 'NEW PAGE BUILD', detail: null, action: 'reload' };
     const held = (label: string, detail: string): UpdateNotice => ({
@@ -312,8 +348,9 @@ export function update_notice(state: UpdateState): UpdateNotice | null {
         detail: clip(without_code_marks(detail), NOTICE_DETAIL_CHARS),
         action: 'settings',
     });
-    if (view.error) return held('UPDATE FAILED', view.error);
-    if (view.waiting) return held('UPDATE WAITING', view.waiting);
+    const labels = verdict_labels(view);
+    if (view.error) return held(labels.failed, view.error);
+    if (view.waiting) return held(labels.waiting, view.waiting);
     if (view.available) {
         const detail = view.behind > 0 && !view.blocked ? commits(view.behind) : plan_steps(view).join(' · ') || null;
         return { level: 'ready', label: 'UPDATE READY', detail, action: 'settings' };
@@ -368,12 +405,14 @@ export function update_headline(state: UpdateState, now_ms: number): UpdateHeadl
     if (!view || !view.supported) return null;
     if (in_flight(state)) {
         if (only_checking(state)) return { tag: 'CHECKING', tone: 'plain', line: 'Checking the remote…' };
-        return { tag: 'UPDATING', tone: 'plain', line: `Updating: ${phase_words(shown_phase(state), view)}…` };
+        const words = phase_words(shown_phase(state), view);
+        if (restart_pressed(state)) return { tag: 'RESTARTING', tone: 'plain', line: `Restarting: ${words}…` };
+        return { tag: 'UPDATING', tone: 'plain', line: `Updating: ${words}…` };
     }
     const where = `${view.branch ?? 'no branch'} @ ${view.head ?? 'unknown'}`;
     const checked = checked_words(view.checked_at, now_ms);
     const behind = `${commits(view.behind)} behind ${view.upstream ?? 'its remote'}`;
-    if (view.error) return { tag: 'FAILED', tone: 'warn', line: `The last update failed · ${where} · ${checked}` };
+    if (view.error) return { tag: 'FAILED', tone: 'warn', line: `The last ${view.last_run === 'restart' ? 'restart' : 'update'} failed · ${where} · ${checked}` };
     if (view.behind > 0 && view.blocked) return { tag: 'HELD', tone: 'warn', line: `Held: ${view.blocked} · ${behind} · ${checked}` };
     if (view.behind > 0) return { tag: view.available ? 'UPDATE READY' : 'BEHIND', tone: 'plain', line: `${behind} · ${where} · ${checked}` };
     if (view.available) return { tag: 'UPDATE READY', tone: 'plain', line: `${where} has every commit, but ${stale_words(view)} · ${checked}` };
@@ -389,6 +428,9 @@ export function finished_words(state: UpdateState): string | null {
         if (view.check_error) return null;
         return view.behind > 0 ? `Checked: ${commits(view.behind)} to pull.` : 'Checked: nothing new.';
     }
+    // A pressed restart moved no commit: it either happened or the view said why not. One that
+    // happened stays true whatever a later run of the new process wrote into the view.
+    if (state.finished.action === 'restart') return state.finished.restarted ? 'The bridge restarted.' : null;
     // A failure, or a restart that is waiting for something, is the view's to say.
     if (view.error || view.waiting) return null;
     const at = view.head ? ` Now at ${view.branch ?? 'no branch'} @ ${view.head}.` : '';

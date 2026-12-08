@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PLUGIN_NAME = "devices"
-ENABLE_HINT = f"set plugins.{PLUGIN_NAME}.enabled in settings.json"
+ENABLE_HINT = f"set plugins.{PLUGIN_NAME}.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab"
 
 #: The placeholders a `jobs` command may carry: the host's hosts.json name, and the sample window.
 HOST_PLACEHOLDER = "{host}"

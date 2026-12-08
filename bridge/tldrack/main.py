@@ -4703,6 +4703,7 @@ def build_status_handler(
     # Set after the class body: inside it, `plugins = plugins` would look the
     # right-hand name up in the class namespace and never reach this closure.
     StatusHandler.plugins = plugins if plugins is not None else {}
+    switches.mounted(StatusHandler.plugins)
     # A label given on LAYA REVIEW repaints the row it overrules (open_work.py § The operator's label).
     watch_operator_labels(capability("laya"), on_operator_labels)
     StatusHandler.arbiter = arbiter

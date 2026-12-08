@@ -4,15 +4,19 @@ import assert from 'node:assert/strict';
 import { DIAGRAM_PAGE, EVALS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { DEFAULT_TAB, SETTINGS_TABS, page_links, tab_for_key, tab_from_hash, tab_hash } from '../../src/settings/settings-tabs.ts';
 
-test('the page has its four tabs, in order, and opens on the first', () => {
-    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['setup', 'features', 'appearance', 'directories']);
+test('the page has its five tabs, in order, and opens on the first', () => {
+    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['setup', 'features', 'plugins', 'appearance', 'directories']);
     assert.equal(DEFAULT_TAB, 'setup');
+    // Every tab says what it is for: the strip shows a word, and the title carries the sentence.
+    assert.ok(SETTINGS_TABS.every((tab) => tab.label === tab.id.toUpperCase() && tab.title.length > 10));
 });
 
 test('the hash names a tab: with or without its #, in any case', () => {
     assert.equal(tab_from_hash('#features'), 'features');
     assert.equal(tab_from_hash('features'), 'features');
     assert.equal(tab_from_hash('#APPEARANCE'), 'appearance');
+    // The door FEATURES, the Laya card and the doctor's row all use.
+    assert.equal(tab_from_hash('#plugins'), 'plugins');
     for (const tab of SETTINGS_TABS) assert.equal(tab_from_hash(tab_hash(tab.id)), tab.id);
 });
 
@@ -22,9 +26,12 @@ test('an empty or unknown hash is the first tab, never an error', () => {
 
 test('the arrow keys walk the strip and wrap; Home and End jump; any other key is not the strip’s', () => {
     assert.equal(tab_for_key('setup', 'ArrowRight'), 'features');
+    assert.equal(tab_for_key('features', 'ArrowRight'), 'plugins');
+    assert.equal(tab_for_key('plugins', 'ArrowRight'), 'appearance');
     assert.equal(tab_for_key('directories', 'ArrowRight'), 'setup');
     assert.equal(tab_for_key('setup', 'ArrowLeft'), 'directories');
-    assert.equal(tab_for_key('appearance', 'ArrowLeft'), 'features');
+    assert.equal(tab_for_key('appearance', 'ArrowLeft'), 'plugins');
+    assert.equal(tab_for_key('plugins', 'ArrowLeft'), 'features');
     assert.equal(tab_for_key('appearance', 'Home'), 'setup');
     assert.equal(tab_for_key('features', 'End'), 'directories');
     for (const key of ['Enter', ' ', 'Tab', 'ArrowDown', 'a']) assert.equal(tab_for_key('setup', key), null, key);

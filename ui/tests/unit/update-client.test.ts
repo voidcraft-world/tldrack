@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
-import { MAX_INCOMING, parse_update, post_update, read_update, update_reply } from '../../src/update/update-client.ts';
+import { MAX_INCOMING, UPDATE_ACTIONS, parse_update, post_update, read_update, update_reply } from '../../src/update/update-client.ts';
 
 /** A view as `GET /update` sends it, three commits behind and ready to pull. */
 function wire(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -27,6 +27,7 @@ function wire(over: Record<string, unknown> = {}): Record<string, unknown> {
         phase: 'idle',
         waiting: null,
         error: null,
+        last_run: 'update',
         check_error: null,
         checked_at: 1790000000.5,
         auto: false,
@@ -59,6 +60,7 @@ test('every key but `supported` may be absent or null, and reads as the quiet an
         phase: 'idle',
         waiting: null,
         error: null,
+        last_run: null,
         check_error: null,
         checked_at: null,
         auto: false,
@@ -99,6 +101,13 @@ test('the two open fields stay open: an unknown phase is kept, an unknown freshn
     assert.equal(view?.code, 'unknown');
     assert.deepEqual(view?.page, { id: 'x', source: 'unknown' });
     assert.equal(parse_update(wire({ phase: '' }))?.phase, 'idle');
+});
+
+test('`last_run` says whose verdict the view carries: a word this page does not know is nobody’s', () => {
+    assert.equal(parse_update(wire({ last_run: 'restart' }))?.last_run, 'restart');
+    assert.equal(parse_update(wire({ last_run: 'update' }))?.last_run, 'update');
+    assert.equal(parse_update(wire({ last_run: 'rollback' }))?.last_run, null);
+    assert.equal(parse_update(wire({ last_run: 7 })), null, 'a wrong type is no view');
 });
 
 test('incoming commits: a row this page cannot read is dropped, and the list never outgrows the card', () => {
@@ -153,10 +162,14 @@ test('GET /update answers the view; POST /update sends {"action": …} and its 2
     const applied = await with_fetch(stub, () => post_update('apply'));
     assert.equal(applied.kind === 'view' && applied.view.phase, 'pulling');
     await with_fetch(stub, () => post_update('check'));
+    // A restart is the action word and nothing beside it: no path, no name, no reason.
+    await with_fetch(stub, () => post_update('restart'));
+    assert.deepEqual(UPDATE_ACTIONS, ['check', 'apply', 'restart']);
     assert.deepEqual(calls, [
         { url: `${ORIGIN}/update`, method: 'GET', body: null },
         { url: `${ORIGIN}/update`, method: 'POST', body: { action: 'apply' } },
         { url: `${ORIGIN}/update`, method: 'POST', body: { action: 'check' } },
+        { url: `${ORIGIN}/update`, method: 'POST', body: { action: 'restart' } },
     ]);
 });
 

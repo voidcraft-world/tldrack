@@ -67,7 +67,7 @@ from coordinator.store import CoordinatorStore, is_finding_key, resolve_store_pa
 
 PLUGIN_NAME = "coordinator"
 #: How to turn the plugin on, in the load log line and in every answer while it is off.
-ENABLE_HINT = f"set plugins.{PLUGIN_NAME}.enabled in settings.json"
+ENABLE_HINT = f"set plugins.{PLUGIN_NAME}.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab"
 #: Every route's answer while the plugin is off (module header).
 OFF_ANSWER = {"error": "off", "enabled": False, "plugin": PLUGIN_NAME, "hint": ENABLE_HINT}
 

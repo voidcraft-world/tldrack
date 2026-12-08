@@ -1,0 +1,576 @@
+/*
+ * The dense pieces SETUP, FEATURES and PLUGINS share: a value as a chip, a result as one line, a command
+ * with its COPY, a switch as one row, a check as one row. `settings.css` owns the page (tabs,
+ * cards, the switch, the choice); this file owns what goes INSIDE a card once its sentences have
+ * moved to titles.
+ *
+ * GLOBAL, imported by every component that uses a class of it: the three tabs and three cards
+ * (`SetupTab.vue`, `FeaturesTab.vue`, `PluginsTab.vue`, `UpdateCard.vue`, `OptionalParts.vue`,
+ * `LayaCard.vue`) and the parts that own a piece (`CopyCommand.vue`, `SettingRow.vue`,
+ * `StatusNotes.vue`), so a part drawn alone on a later card is still styled. Every rule starts `.nv-board.lr`, and no colour is a literal: both are owned
+ * by laya-review/laya-review.css — see the note there. A button is ranked and tinted through the
+ * `--lr-btn-*` tokens for the same reason.
+ *
+ * ONE HUE PER MEANING, on every piece here: green is ok, amber is waiting or armed, red failed.
+ * No transition anywhere: settings.css owns why.
+ */
+
+/* ── Buttons: rank and state, through the kit's tokens ─────────────────────── */
+/* The one press a card is for, and the fix of a warning: a solid accent fill with the board's own
+   colour as ink. Never the kit's tint (`is-on`): that is a pressed toggle, and a selected tab wears it. */
+.nv-board.lr .sd-btn--primary {
+    --lr-btn: var(--fui-accent);
+    --lr-btn-ink: var(--lr-bg);
+}
+.nv-board.lr .sd-btn--primary:hover:not(:disabled) {
+    --lr-btn: color-mix(in srgb, var(--fui-accent) 84%, var(--lr-ink));
+}
+.nv-board.lr .sd-btn--big {
+    --lr-btn-h: 40px;
+    --lr-btn-pad: 7px 18px;
+    --lr-btn-fs: 0.9rem;
+}
+/* A press that sits on a row. */
+.nv-board.lr .sd-btn--row {
+    --lr-btn-h: 28px;
+    --lr-btn-pad: 3px 11px;
+    --lr-btn-fs: 0.78rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.nv-board.lr .sd-btn--quiet {
+    --lr-btn-ink: var(--lr-ink-2);
+}
+/* The first of two presses: amber until the second, or until the arm lapses. */
+.nv-board.lr .sd-btn--armed {
+    --fui-accent: var(--lr-amber);
+    --lr-btn: var(--lr-tint-amber);
+    --lr-btn-ink: var(--lr-amber);
+}
+/* How many switches a preset would move, on its button. */
+.nv-board.lr .sd-btn__count {
+    margin-left: 8px;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--lr-tint);
+    font-family: var(--fui-mono);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+.nv-board.lr .sd-btn__count--done {
+    background: none;
+    color: var(--lr-good);
+}
+
+/* A row of presses with no card round it: the label, then the buttons at the size of the thing they change. */
+.nv-board.lr .sd-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-width: 0;
+    padding: 0 2px;
+}
+.nv-board.lr .sd-bar .st-card__title {
+    margin-right: 4px;
+}
+.nv-board.lr .sd-bar .sd-notes {
+    flex: 1 1 260px;
+}
+
+/* ── A value: a short mono word in a hairline box ──────────────────────────── */
+.nv-board.lr .sd-chip {
+    display: inline-block;
+    flex: none;
+    max-width: 100%;
+    padding: 1px 7px;
+    overflow: hidden;
+    border: 1px solid var(--lr-well-line);
+    border-radius: 3px;
+    background: var(--lr-well);
+    color: var(--lr-ink);
+    font-family: var(--fui-mono);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+/* A readout with no box is the kit's dim count (`.fui-count`). On a settings card it keeps to one
+   line, and is cut with an ellipsis before it pushes a control off the row. */
+.nv-board.lr .st-card .fui-count {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nv-board.lr .sd-chip--ok {
+    border-color: color-mix(in srgb, var(--lr-good) 50%, transparent);
+    color: var(--lr-good);
+}
+.nv-board.lr .sd-chip--warn {
+    border-color: color-mix(in srgb, var(--lr-amber) 55%, transparent);
+    background: var(--lr-tint-amber);
+    color: var(--lr-amber);
+}
+.nv-board.lr .sd-chip--bad {
+    border-color: color-mix(in srgb, var(--lr-bad) 55%, transparent);
+    color: var(--lr-bad);
+}
+/* The kit's tag has ok and warn; a failed verdict is red. */
+.nv-board.lr .fui-tag.sd-tag--bad {
+    border-color: color-mix(in srgb, var(--lr-bad) 60%, transparent);
+    background: color-mix(in srgb, var(--lr-bad) 10%, transparent);
+    color: var(--lr-bad);
+}
+
+/* ── A result: mark, short word, the sentence on one line ──────────────────── */
+.nv-board.lr .sd-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.nv-board.lr .sd-note {
+    display: grid;
+    grid-template-columns: 1.3rem max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0 8px;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+.nv-board.lr .sd-note__mark {
+    font-family: var(--fui-mono);
+    font-weight: 700;
+    text-align: center;
+}
+.nv-board.lr .sd-note__label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+}
+.nv-board.lr .sd-note__text {
+    overflow: hidden;
+    color: var(--lr-ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nv-board.lr .sd-note--ok .sd-note__mark,
+.nv-board.lr .sd-note--ok .sd-note__label {
+    color: var(--lr-good);
+}
+.nv-board.lr .sd-note--warn .sd-note__mark,
+.nv-board.lr .sd-note--warn .sd-note__label {
+    color: var(--lr-amber);
+}
+.nv-board.lr .sd-note--bad .sd-note__mark,
+.nv-board.lr .sd-note--bad .sd-note__label {
+    color: var(--lr-bad);
+}
+/* A failure, or a note its card cannot work past, is read whole: status-notes.ts owns which. */
+.nv-board.lr .sd-note--whole .sd-note__text {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+/* A state with one thing to do about it: a chip, then its command or its reason. */
+.nv-board.lr .sd-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    margin: 0;
+    color: var(--lr-ink-2);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+/* ── A command, and its COPY ───────────────────────────────────────────────── */
+.nv-board.lr .sd-cmd {
+    display: inline-flex;
+    align-items: stretch;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--lr-well-line);
+    border-radius: 3px;
+    background: var(--lr-well);
+}
+.nv-board.lr .sd-cmd .sd-cmd__text {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 3px 9px;
+    overflow: hidden;
+    color: var(--lr-ink);
+    font-size: 0.84rem;
+    line-height: 1.6;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: all;
+}
+.nv-board.lr .sd-cmd .board-btn {
+    --lr-btn-h: 28px;
+    --lr-btn-pad: 2px 10px;
+    --lr-btn-fs: 0.72rem;
+    flex: none;
+    border-width: 0 0 0 1px;
+    border-radius: 0 2px 2px 0;
+}
+/* The COPY alone, beside a line the row already draws: no well, and a whole border. */
+.nv-board.lr .sd-cmd--bare {
+    border: 0;
+    background: none;
+}
+.nv-board.lr .sd-cmd--bare .board-btn {
+    border-width: 1px;
+    border-radius: 2px;
+}
+.nv-board.lr .sd-cmd--copied .board-btn {
+    --lr-btn-ink: var(--lr-good);
+}
+.nv-board.lr .sd-cmd--failed .board-btn {
+    --lr-btn-ink: var(--lr-bad);
+}
+
+/* ── A label over a block: bold, in an ink that reads, on a rule ───────────── */
+.nv-board.lr .sd-label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--lr-rule);
+    color: var(--lr-ink);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+/* Blocks side by side while the card is wide enough, stacked when it is not. */
+.nv-board.lr .sd-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    align-items: start;
+    gap: 12px 28px;
+    min-width: 0;
+}
+.nv-board.lr .sd-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+/* What UPDATE will do, in order, as one line of steps. */
+.nv-board.lr .sd-plan {
+    margin: 0;
+    color: var(--lr-ink);
+    font-family: var(--fui-mono);
+    font-size: 0.84rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+/* A commit on one line; its whole subject is the title. */
+.nv-board.lr .sd-commits .st-commit span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── A switch as one row: name, readout, control ───────────────────────────── */
+/* Two cards of a few rows each share a line while there is room for both. */
+.nv-board.lr .sd-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+    gap: 12px;
+    min-width: 0;
+}
+/* The rows of one card. Spare width becomes another column of rows; `dense` lets the rows after an
+   open detail fill the line beside it. */
+.nv-board.lr .sd-cells {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    grid-auto-flow: row dense;
+    gap: 0 26px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.nv-board.lr .sd-cells--one {
+    grid-template-columns: minmax(0, 1fr);
+}
+/* A long list (every plugin): narrower columns. */
+.nv-board.lr .sd-cells--tight {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+}
+/* A list whose rows may carry a line to copy (`#under` of `SettingRow.vue`): such a row takes the
+   card's whole line, and the line wraps before it is cut. It is the one thing the row is there to
+   show, and a finger has no title to read it from. */
+.nv-board.lr .sd-cells--line .sd-cell:has(> .sd-cell__under) {
+    grid-column: 1 / -1;
+}
+.nv-board.lr .sd-cells--line .sd-cell__under .sd-cmd .sd-cmd__text {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+/* On a dense row the track says on or off, and the word beside it would say it a second time.
+   The checkbox keeps its accessible name and its state. */
+.nv-board.lr .sd-cells .st-switch__word {
+    display: none;
+}
+.nv-board.lr .sd-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+    min-width: 0;
+    min-height: 38px;
+    border-top: 1px solid var(--lr-well-line);
+}
+.nv-board.lr .sd-cell__name {
+    flex: 1 1 5rem;
+    min-width: 0;
+    padding: 6px 0;
+    overflow: hidden;
+    border: 0;
+    background: none;
+    color: var(--lr-ink);
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.nv-board.lr .sd-cell__name:hover,
+.nv-board.lr .sd-cell__name[aria-expanded='true'] {
+    color: var(--fui-accent);
+}
+.nv-board.lr .sd-cell__name:focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: -2px;
+}
+.nv-board.lr .sd-cell__ctl {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    margin-left: auto;
+}
+/* Under a row: the command it still needs, or why its last press did not take. */
+.nv-board.lr .sd-cell__under {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    min-width: 0;
+    padding-bottom: 6px;
+}
+.nv-board.lr .sd-cell__problem {
+    color: var(--lr-bad);
+    font-size: 0.86rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+/* A row's sentences, opened by a press on its name: the whole line of the card. */
+.nv-board.lr .sd-detail {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    margin: 0 0 6px;
+    padding: 7px 12px 8px;
+    border-left: 2px solid var(--fui-accent);
+    background: var(--lr-tint);
+    color: var(--lr-ink);
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+.nv-board.lr .sd-detail p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.nv-board.lr .sd-detail strong {
+    margin-right: 6px;
+    color: var(--lr-ink-2);
+    font-weight: 700;
+}
+
+/* ── SETUP: the doctor's checks, a section a column ────────────────────────── */
+/* Columns, not a grid: a short section sits under a long one, so no column ends in a gap. */
+.nv-board.lr .sd-sections {
+    columns: 400px 3;
+    column-gap: 28px;
+    min-width: 0;
+}
+.nv-board.lr .sd-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin-bottom: 12px;
+    break-inside: avoid;
+}
+.nv-board.lr .sd-section:last-child {
+    margin-bottom: 0;
+}
+/* Mark · name · value · press: the names of a section share one column, so the values line up. */
+.nv-board.lr .sd-checks {
+    display: grid;
+    grid-template-columns: 1.3rem fit-content(46%) minmax(0, 1fr) auto;
+    column-gap: 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.nv-board.lr .sd-check {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: center;
+    min-width: 0;
+    min-height: 28px;
+    border-top: 1px solid var(--lr-well-line);
+    font-size: 0.92rem;
+    line-height: 1.45;
+}
+.nv-board.lr .sd-check:first-child {
+    border-top: 0;
+}
+.nv-board.lr .sd-check--fail {
+    background: color-mix(in srgb, var(--lr-bad) 8%, transparent);
+}
+.nv-board.lr .sd-check--warn {
+    background: var(--lr-tint-amber);
+}
+/* A check that is not ok says why in its value, so the value is read whole (the rule a failed note
+   follows: status-notes.ts owns why). The row lines up on first lines, the value running on under its own. */
+.nv-board.lr .sd-check--fail,
+.nv-board.lr .sd-check--warn {
+    align-items: baseline;
+    padding-block: 3px;
+}
+.nv-board.lr .sd-check__name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nv-board.lr .sd-check--off .sd-check__name {
+    color: var(--lr-ink-2);
+}
+.nv-board.lr .sd-check__value {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--lr-ink-2);
+    font-family: var(--fui-mono);
+    font-size: 0.84rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nv-board.lr .sd-check--fail .sd-check__value,
+.nv-board.lr .sd-check--warn .sd-check__value {
+    overflow: visible;
+    color: var(--lr-ink);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.nv-board.lr .sd-check__door {
+    grid-column: 4;
+    margin: 2px 4px 2px 0;
+}
+/* The fix, under the name: the words before the command, the command with its COPY, the words
+   after it, the tool's page. setup-fixes.ts owns what a row draws of a fix. */
+.nv-board.lr .sd-check__fix {
+    display: flex;
+    grid-column: 2 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    padding: 0 4px 5px 0;
+}
+/* A row with no value to show (a part that is off): its fix takes the value's place, and no second
+   line. `--beside` leaves the last column to the row's button. */
+.nv-board.lr .sd-check__fix--inline {
+    grid-row: 1;
+    grid-column: 3 / -1;
+    padding: 2px 4px 2px 0;
+}
+.nv-board.lr .sd-check__fix--beside {
+    grid-column: 3;
+}
+.nv-board.lr .sd-check__how {
+    color: var(--lr-ink);
+    font-size: 0.86rem;
+    overflow-wrap: anywhere;
+}
+.nv-board.lr .sd-check--off .sd-check__how {
+    color: var(--lr-ink-2);
+    font-family: var(--fui-mono);
+    font-size: 0.82rem;
+}
+/* A command with a value still to fill in: text to read and adapt, in a dashed box and with no COPY. */
+.nv-board.lr .sd-check__template {
+    padding: 1px 7px;
+    border: 1px dashed var(--lr-rule);
+    border-radius: 3px;
+    color: var(--lr-ink);
+    font-family: var(--fui-mono);
+    font-size: 0.84rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+/* ── A finger, and a phone ─────────────────────────────────────────────────── */
+@media (pointer: coarse) {
+    .nv-board.lr .sd-btn--row,
+    .nv-board.lr .sd-btn--big,
+    .nv-board.lr .sd-cmd .board-btn {
+        --lr-btn-h: 44px;
+    }
+    .nv-board.lr .sd-cell {
+        min-height: 44px;
+    }
+    .nv-board.lr .sd-cell__name {
+        padding: 11px 0;
+    }
+}
+/* No pointer to hover with means no title to read: what a pointer sees cut short, a finger sees whole. */
+@media (hover: none) {
+    .nv-board.lr .sd-check__value,
+    .nv-board.lr .sd-note__text,
+    .nv-board.lr .st-card .fui-count,
+    .nv-board.lr .sd-commits .st-commit span {
+        overflow: visible;
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+    .nv-board.lr .sd-check {
+        align-items: baseline;
+    }
+}
+@container (max-width: 559px) {
+    /* The word keeps its line; the sentence takes the next one. */
+    .nv-board.lr .sd-note {
+        grid-template-columns: 1.3rem minmax(0, 1fr);
+    }
+    .nv-board.lr .sd-note__text {
+        grid-column: 2;
+        white-space: normal;
+    }
+    .nv-board.lr .sd-checks {
+        grid-template-columns: 1.3rem fit-content(50%) minmax(0, 1fr) auto;
+    }
+}

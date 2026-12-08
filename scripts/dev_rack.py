@@ -274,8 +274,9 @@ def write_config(root: Path, plugins_dir: Path = PLUGINS_DIR) -> dict[str, Path]
     if missing:
         raise RackError(f"a sealed plugin is not in this checkout: {', '.join(missing)}")
     bodies = {
-        # Shapes: bridge/tldrack/plugin_sources.py, profiles.py and features.py own them.
-        "plugins.json": {"version": 1, "plugins": [str(d.resolve()) for d in dirs]},
+        # Shapes: bridge/tldrack/plugin_sources.py, profiles.py and features.py own them. `exact`
+        # is the seal against the Settings page: no press there mounts a plugin this list left out.
+        "plugins.json": {"version": 1, "exact": True, "plugins": [str(d.resolve()) for d in dirs]},
         "profiles.json": {"version": 1, "default": SHELL_PROFILE["id"], "profiles": [SHELL_PROFILE]},
         "features.json": {"version": 1, "off": list(SEALED_FEATURES_OFF)},
     }

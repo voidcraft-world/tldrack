@@ -21,7 +21,7 @@ from devices_plugin.vitals import IDLE_SECONDS, LOCAL_SECONDS, OPEN_SECONDS, Vit
 
 ON = DevicesSettings(enabled=True)
 ROUTES = ["/plugin/devices/state", "/plugin/devices/vitals", "/plugin/devices/disk", "/plugin/devices/history"]
-OFF_LINE = "  devices: off (set plugins.devices.enabled in settings.json)"
+OFF_LINE = "  devices: off (set plugins.devices.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab)"
 
 
 def wait_for(predicate, timeout=3.0):

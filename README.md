@@ -74,8 +74,9 @@ If `tldrack` is not found, run `uv tool update-shell` and open a new terminal. I
 `tldrack doctor`. For occupied ports, use `export TLDRACK_PORT=7781 TLDRACK_STATUS_PORT=7791`.
 
 Settings is also at `http://127.0.0.1:7682/settings.html`. **SETUP** installs missing hooks and Laya;
-**FEATURES → LITE** reduces resource use. **Directories** stores project paths and the default across
-devices. Worktree and LEAD launches use the bridge’s startup repository; their buttons explain limits.
+**FEATURES → LITE** reduces resource use. **PLUGINS** shows each plugin's load state and switch.
+**Directories** stores project paths and the default across devices. Worktree and LEAD launches use the
+bridge’s startup repository; their buttons explain limits.
 
 **SETUP → UPDATE** pulls `main`, rebuilds the page and restarts the bridge; agent sessions keep running.
 Optional **Auto-update** checks every five minutes. **Update check** only adds a notification dot.

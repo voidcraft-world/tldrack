@@ -6,7 +6,9 @@ plugin may need ride on a host-side subclass instead of a core release. Plugins 
 plugins/README.md § What the context carries — see the note there.
 
 - `plugin_settings(name)`: the `plugins.<name>` object of settings.json, `{}` when unset, a fresh
-  copy per call (settings.py `Settings.plugin_settings`).
+  copy per call (settings.py `Settings.plugin_settings`). One key may come from the Settings page
+  instead: `enabled: true`, for a gated plugin the operator said yes to there, and only while
+  settings.json says nothing about `enabled` for it. Owned by features.py — see the note there.
 - `allowed_origins`: the origins settings.json lists, in the browser's spelling, and nothing the
   operator did not write: a plugin that widened its policy with this set must not learn to trust a
   page the operator never named. The bridge's own pages are not in it; a plugin derives those from
@@ -24,6 +26,7 @@ from typing import Any
 
 from voidcraft_world_bridge.plugins import PluginContext
 
+from tldrack import features
 from tldrack.settings import Settings
 
 
@@ -32,9 +35,15 @@ class RackPluginContext(PluginContext):
     allowed_origins: frozenset[str] = frozenset()
     operator_settings: Settings = field(default_factory=Settings, repr=False)
     turn_addressees: Callable[[], Any] | None = field(default=None, repr=False)
+    #: The gated plugins switched on from the Settings page, read once when the context is built:
+    #: a yes saved after this start waits for the next one, as the plugin's own setting does.
+    page_enabled: frozenset[str] = field(default_factory=features.page_enabled, repr=False)
 
     def plugin_settings(self, name: str) -> dict[str, Any]:
-        return self.operator_settings.plugin_settings(name)
+        settings = self.operator_settings.plugin_settings(name)
+        if name in self.page_enabled and "enabled" not in settings:
+            settings["enabled"] = True
+        return settings
 
 
 def unclaimed_settings(settings: Settings, mounted: object) -> list[str]:

@@ -454,8 +454,8 @@ def run_up(
     if missing:
         names = ", ".join(missing)
         return fail(
-            f"the bridge is up but does not mount {names}. Add the plugin dir to "
-            f"plugins.json in the config directory, then restart it: {restart}"
+            f"the bridge is up but does not mount {names}. Switch it on on the Settings page's PLUGINS tab, "
+            f"or add the plugin dir to plugins.json in the config directory, then restart it: {restart}"
         )
 
     for route in wait_for:

@@ -35,7 +35,7 @@ const laya = row({ key: 'plugin:laya', group: 'plugins', title: 'laya', applies:
 
 test('a feature list is read row by row, with the bridge’s own error beside it', () => {
     const view = parse_features({ features: [row(), laya], error: null });
-    assert.deepEqual(view, { features: [row(), laya], error: null, unreadable: 0 });
+    assert.deepEqual(view, { features: [row(), laya], error: null, unreadable: 0, builtins: [] });
     assert.equal(parse_features({ features: [], error: 'features.json could not be read' })?.error, 'features.json could not be read');
     // `error` may be absent on a bridge that has nothing to say.
     assert.equal(parse_features({ features: [] })?.error, null);
@@ -102,6 +102,66 @@ test('a row from a bridge that predates `default` ran by default: it reads as on
     assert.equal(parse_features({ features: [{ ...older, default: false }] })?.features[0]?.default, false);
     // A `default` that is not a boolean is a row this page cannot read, like any other field.
     assert.equal(parse_features({ features: [{ ...older, default: 'off' }] })?.unreadable, 1);
+});
+
+// ── what became of a plugin (the PLUGINS tab's readouts) ─────────────────────
+
+test('a plugin row carries its load state, and a word this page does not know reads as null', () => {
+    const sent = (over: Record<string, unknown>) => parse_features({ features: [{ ...laya, ...over }] })?.features[0];
+    assert.deepEqual(
+        [sent({ state: 'loaded', error: null, mounted_as: 'laya' })?.state, sent({ state: 'loaded', mounted_as: 'laya' })?.mounted_as],
+        ['loaded', 'laya'],
+    );
+    assert.deepEqual([sent({ state: 'failed', error: 'ImportError' })?.state, sent({ state: 'failed', error: 'ImportError' })?.error], ['failed', 'ImportError']);
+    assert.equal(sent({ state: 'skipped', error: 'local-llm' })?.error, 'local-llm');
+    assert.equal(sent({ state: 'off' })?.state, 'off');
+    assert.equal(sent({ state: 'idle', mounted_as: 'laya' })?.state, 'idle');
+    // A state from a newer bridge, a null, a wrong type: unknown, and the row and its switch are still drawn.
+    for (const state of ['quarantined', null, 7, {}, '']) {
+        const read = sent({ state, error: 7, mounted_as: ['laya'] });
+        assert.deepEqual([read?.key, read?.state, read?.error, read?.mounted_as], ['plugin:laya', null, null, null], JSON.stringify(state));
+    }
+    assert.equal(parse_features({ features: [{ ...laya, state: 7 }] })?.unreadable, 0, 'a readout never costs a row');
+    // A long word is cut, never refused.
+    assert.equal(sent({ state: 'failed', error: 'E'.repeat(500) })?.error?.length, 120);
+});
+
+test('`needs_setting` is yes, no or not said: anything but a boolean is not said, and costs no row', () => {
+    const sent = (over: Record<string, unknown>) => parse_features({ features: [{ ...laya, ...over }] })?.features[0];
+    assert.equal(sent({ needs_setting: true })?.needs_setting, true);
+    assert.equal(sent({ needs_setting: false })?.needs_setting, false);
+    for (const value of [null, 'yes', 1, {}]) assert.equal(sent({ needs_setting: value })?.needs_setting, null, JSON.stringify(value));
+    assert.equal(sent({})?.needs_setting, undefined, 'a bridge that predates it sends none');
+    assert.equal(parse_features({ features: [{ ...laya, needs_setting: 'yes' }] })?.unreadable, 0);
+});
+
+test('`enable_key` is sent back as given: a short string whole, anything else is no key, and it costs no row', () => {
+    const sent = (over: Record<string, unknown>) => parse_features({ features: [{ ...laya, ...over }] })?.features[0];
+    assert.equal(sent({ enable_key: 'enabled:laya' })?.enable_key, 'enabled:laya');
+    for (const value of [null, '', 7, true, {}, 'k'.repeat(121)]) assert.equal(sent({ enable_key: value })?.enable_key, null, JSON.stringify(value));
+    assert.equal(sent({})?.enable_key, undefined, 'a bridge that predates it sends none');
+    assert.equal(parse_features({ features: [{ ...laya, enable_key: 7 }] })?.unreadable, 0);
+});
+
+test('`setting_said` is one of the bridge’s four words: any other value is not said, and costs no row', () => {
+    const sent = (over: Record<string, unknown>) => parse_features({ features: [{ ...laya, ...over }] })?.features[0];
+    for (const word of ['yes', 'no', 'silent', 'unreadable']) assert.equal(sent({ setting_said: word })?.setting_said, word);
+    for (const value of [null, '', true, false, 'maybe', 7, {}]) assert.equal(sent({ setting_said: value })?.setting_said, null, JSON.stringify(value));
+    assert.equal(sent({})?.setting_said, undefined, 'a bridge that predates it sends none');
+    assert.equal(parse_features({ features: [{ ...laya, setting_said: 'maybe' }] })?.unreadable, 0);
+});
+
+test('a bridge that predates the load state sends none of it, and the row says nothing about it', () => {
+    const read = parse_features({ features: [laya], error: null });
+    assert.deepEqual(read?.features[0], laya);
+    assert.equal(read?.features[0]?.state, undefined);
+    assert.deepEqual(read?.builtins, []);
+});
+
+test('the built-in plugins are a list of short names; anything else is no names', () => {
+    assert.deepEqual(parse_features({ features: [], builtins: ['local-llm', 'local-llm', 'second'] })?.builtins, ['local-llm', 'second']);
+    for (const builtins of [null, 'local-llm', { name: 'local-llm' }, 7]) assert.deepEqual(parse_features({ features: [], builtins })?.builtins, [], JSON.stringify(builtins));
+    assert.deepEqual(parse_features({ features: [], builtins: ['ok', 7, '', null, 'x'.repeat(500)] })?.builtins, ['ok']);
 });
 
 // ── the wire ─────────────────────────────────────────────────────────────────
