@@ -11,23 +11,81 @@ A part that reaches off this machine or acts on it with no click is the other wa
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart). A build that predates `"on"` reads the file as if that key were absent.
+The third kind that starts off is an EXTRA: a plugin of the checkout's own `plugins/` that the
+plugin list does not name. On a fresh clone those are coordinator and devices; beside a
+`plugins.json` of the operator's, every checkout plugin that file leaves out. It has a switch, off,
+and switching it on lists its key under `"on"`, so a plugin is turned on for the first time with no
+file edited by hand. An exact list has no extras (`plugin_sources.py` owns that rule, and why a
+sealed dev rack has none).
 
 WHY NOT settings.json. That file is the operator's own hand, read once at startup, and it holds
 the security posture (`allowed_origins`): no page may write it. This one is written by a page, so
 it can only ever switch a part of this bridge OFF or back on. It names no path, no origin and no
-code to load, which is why a plugin is switched by name and never added by one: what may mount
-is still decided by `plugin_sources.py` alone, and this file subtracts from it.
+code to load: a request carries a key out of the closed set this bridge built, and a key that is
+not in the set is refused. So a plugin is switched by name and never added by a path. What may
+mount is decided by `plugin_sources.py` alone. This file SUBTRACTS from the list the source named.
+It ADDS only a plugin of the checkout's own `plugins/`, by its directory name, and never to an
+exact list: the directory is the one `plugin_sources.py` found there, never one the file or a
+request spelled. Nothing is installed either way. `plugins.json` is never written from here, and
+neither is `settings.json`: the operator's list stays byte for byte what they wrote (a page that
+created one would also freeze the checkout's defaults, since an existing file wins outright), and
+what a page added is here, where one switch takes it away again.
 
 TWO KINDS. A `now` switch is read by a loop on its next tick (the callables handed to
 `freshness.py`, `agents_cli.py` and `ledger/scheduler.py`). A `restart` switch is read once, when
-the bridge starts (a plugin is mounted or it is not); the view marks it `pending` until then,
-and a restart stays the operator's call.
+the bridge starts (a plugin is mounted or it is not); the view marks it `pending` until then.
+A restart is still the operator's call: nothing here makes one. The Settings page offers it as a
+button pressed twice, and the restart itself is `update.py`'s (`POST /update`, action `restart`).
+
+WHAT BECAME OF A PLUGIN. A plugin row also says how its directory fared at this start (`state`:
+loaded, idle, off, failed, skipped; `error`; `mounted_as`), and the view lists the plugins this
+bridge mounts itself (`builtins`), which have no directory and no switch. Owned by
+`plugin_states.py` — see the note there. All of it is null on a bridge that was not told what it
+mounted.
+
+A GATED PLUGIN HAS A SECOND YES (`needs_setting`, `enable_key`). Coordinator and devices each also
+keep a setting of their own, `plugins.<name>.enabled`, and mount idle without it: one reaches other
+machines and one spends a model call, so being mounted is not being told to run. The operator says
+that yes in either of two places:
+
+- by hand, `plugins.<name>.enabled: true` in `settings.json`, as before; or
+- on the page: the row's `enable_key` (`enabled:<name>`), written true by the same `POST /features`
+  and stored under `"on"`. At the next start the plugin is handed `enabled: true` in its settings
+  object (`plugin_context.py` reads `page_enabled`). `settings.json` is still never written.
+
+WHY A KEY OF ITS OWN, AND NOT THE MOUNT SWITCH. A plugin named in the operator's list has its mount
+switch on by default, and a preset (DEFAULTS) writes every switch to its default: neither is the
+operator saying "run it". The enable key is in no list of switches, so no preset sends it; the page
+sends it with the press on that plugin's own row. Switching the plugin off takes the yes back, here
+and not on the page (`save`), so a preset that switches it off does too.
+
+THE HAND WINS. The page's yes counts only while `settings.json` says nothing about `enabled` for
+that plugin. A file that says `false` (or anything that is not `true`) keeps the plugin idle
+whatever is stored here, and the row then offers no `enable_key`, only the line to edit. A write is
+held to the same rule as the row: a yes for a plugin the file has spoken about is refused, whoever
+sends it, so no yes is stored that no row offered. And a yes stored while the file was silent is
+dropped by the next write once the file speaks, either way: left there, it would run the plugin the
+day the operator deleted their own line. The key is offered for the closed set `SETTING_GATED`
+alone: a plugin from the operator's own list that mounts idle keeps its own setting, and the row
+shows the line to add. The row says which of the four the file is (`setting_said`: yes, no, silent,
+unreadable), so the page words the ask from the file and never tells the operator to add a line
+that is already there.
+
+WHAT A PAGE ADDED IS SAID IN THE LOG, LIKE WHAT IT TOOK AWAY. A write that changes what is on (an
+extra mounted, a gated plugin told to run, a default-off loop started) echoes the whole list
+(`on_keys`), and a start names the plugins it mounts or runs on a page's word (`mountable`). An
+operator reading the bridge's output sees every plugin that is there because a page said so.
+
+`needs_setting` says it BEFORE the restart that would find out: true while neither the file ON DISK
+NOW nor the stored yes turns the plugin on, false once one does, null for a plugin that keeps no
+such setting. It is asked of the two in `SETTING_GATED` and of any plugin that mounted idle.
 
 THE FILE IS TOLERANT, THE REQUEST IS STRICT. A file this bridge cannot read switches nothing off
 and says so in the view and in `doctor`: a bad byte on disk must never take a part away silently,
 and must never stop the bridge. A stored key this build does not know (a plugin since removed, a
-switch from a newer build) is kept on disk and shown nowhere. A POST naming an unknown key, or a
-value that is not true or false, is a 400.
+switch from a newer build) is kept on disk and shown nowhere, and so is any other top-level key
+of the file: a write changes the keys it was asked to change and replaces the file atomically. A POST naming an unknown key, a
+value that is not true or false, or anything beside `set`, is a 400 and writes nothing.
 
 Edited by hand while the bridge runs, the file is read again at the next start, not before.
 """
@@ -37,21 +95,32 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
+import click
 from voidcraft_world_bridge.plugins import PLUGIN_NAME_RE
 from voidcraft_world_bridge.shape import typed
 
 from tldrack import paths
+from tldrack.plugin_sources import PLUGINS_FILE, checkout_extras
+from tldrack.plugin_states import IDLE, MountPlan, PluginState, builtin_names, mount_states
+from tldrack.settings import SETTINGS_FILE, SettingsError, load_settings
 
 FEATURES_FILE = "features.json"
 VERSION = 1
 NOW, RESTART = "now", "restart"
 BRIDGE, PLUGINS = "bridge", "plugins"
 PLUGIN_PREFIX = "plugin:"
+#: A gated plugin's second yes (module docstring § A gated plugin has a second yes).
+ENABLE_PREFIX = "enabled:"
+#: What `settings.json` says of `plugins.<name>.enabled`, as a row's `setting_said` (module
+#: docstring § The hand wins). Only `SILENT` leaves the page's yes standing.
+SAID_YES, SAID_NO, SILENT, UNREADABLE = "yes", "no", "silent", "unreadable"
+#: The top-level keys of the file this module owns; any other is kept as found.
+OWN_KEYS = frozenset({"version", "off", "on"})
 #: Stored keys are capped so a hand-made file cannot make every read walk a large list.
 MAX_OFF = 64
 MAX_KEY = 80
@@ -127,7 +196,8 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
     ),
 )
 
-#: The parts that are off until switched on. A plugin never is: its key is not one of these.
+#: The bridge's own parts that are off until switched on. A plugin the source named never is; a
+#: checkout extra is (module docstring), and is told apart by `FeatureSwitches.starts_off`.
 DEFAULT_OFF = frozenset(feature.key for feature in BRIDGE_FEATURES if not feature.default)
 
 #: The checkout's plugins, in the page's words. `plugins/README.md` owns what each one is; a plugin
@@ -174,19 +244,76 @@ UNKNOWN_PLUGIN = (
     "Whatever it starts when it mounts.",
     "Its routes and its part of the page.",
 )
+#: The checkout's plugins that also keep `plugins.<name>.enabled` in `settings.json` (module
+#: docstring § A gated plugin has a second yes). Each mounts under its directory's name. A test
+#: holds both to their own source.
+SETTING_GATED = frozenset({"coordinator", "devices"})
 
 
 def plugin_key(name: str) -> str:
     return f"{PLUGIN_PREFIX}{name}"
 
 
-def plugin_feature(name: str) -> Feature:
+def plugin_feature(name: str, default: bool = True) -> Feature:
+    """A plugin directory's switch. `default` is False for a checkout extra."""
     does, cost, without = PLUGIN_NOTES.get(name, UNKNOWN_PLUGIN)
-    return Feature(plugin_key(name), PLUGINS, name, does, cost, without, applies=RESTART)
+    return Feature(plugin_key(name), PLUGINS, name, does, cost, without, applies=RESTART, default=default)
+
+
+def enable_key(name: str) -> str:
+    return f"{ENABLE_PREFIX}{name}"
+
+
+def plugin_names(names: Iterable[str]) -> tuple[str, ...]:
+    """`names` without repeats, and without any that no plugin could be named."""
+    return tuple(dict.fromkeys(name for name in names if PLUGIN_NAME_RE.fullmatch(name)))
+
+
+def state_fields(state: PluginState | None) -> dict[str, str | None]:
+    """A plugin row's three load fields; all null when this bridge was not told what it mounted."""
+    if state is None:
+        return {"state": None, "error": None, "mounted_as": None}
+    return {"state": state.state, "error": state.error, "mounted_as": state.mounted_as}
 
 
 def features_path() -> Path:
     return paths.config_file(FEATURES_FILE)
+
+
+def setting_said(name: str, settings_file: Path) -> str:
+    """What `settings_file`, as it is on disk now, says of `plugins.<name>.enabled`: `SAID_YES`
+    when it is a JSON true, `SILENT` when the file says nothing about it (no file, no object for
+    the plugin, no such key), and `SAID_NO` for any other value. A file that cannot be read is
+    `UNREADABLE`: it turns nothing on, and is no silence either."""
+    try:
+        settings = load_settings(settings_file).plugin_settings(name)
+    except SettingsError:
+        return UNREADABLE
+    if "enabled" not in settings:
+        return SILENT
+    return SAID_YES if settings["enabled"] is True else SAID_NO
+
+
+def stored_body(path: Path) -> dict | None:
+    """`features.json` as parsed JSON, or None when there is no file. Raises `OSError` or `ValueError`."""
+    try:
+        body = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    return body if isinstance(body, dict) else {}
+
+
+def page_enabled(path: Path | None = None) -> frozenset[str]:
+    """The gated plugins the operator said yes to on the Settings page, by name, as the file on
+    disk says now (module docstring § A gated plugin has a second yes). `plugin_context.py` asks
+    once, when it builds the context a start hands its plugins. A file that cannot be read says
+    yes to nothing."""
+    try:
+        body = stored_body(features_path() if path is None else path)
+        on = parse_stored(body)[1] if body is not None else frozenset()
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(name for name in SETTING_GATED if enable_key(name) in on)
 
 
 def parse_stored(body: object) -> tuple[frozenset[str], frozenset[str]]:
@@ -210,39 +337,90 @@ class FeatureSwitches:
 
     def __init__(self, path: Path | None = None, plugins: Iterable[str] = ()) -> None:
         self.path = path or features_path()
+        #: The config directory's other files this module READS, never writes: every file of the
+        #: config role sits in one directory (`paths.config_file`), so each is beside the switches.
+        self.settings_file = self.path.with_name(SETTINGS_FILE)
+        self.plugins_file = self.path.with_name(PLUGINS_FILE)
+        #: Where a line about what a page added goes (module docstring § What a page added): the
+        #: bridge's own output, beside the lines that say what was switched off.
+        self.log: Callable[[str], None] = click.echo
         self._lock = RLock()
         self._plugins: tuple[str, ...] = ()
+        #: The checkout extras, by directory name, and their keys: the plugin switches that start off.
+        self._extras: tuple[str, ...] = ()
+        self._extra_keys: frozenset[str] = frozenset()
+        #: What this start handed to the plugin loader (`mountable` records it), and what the loader
+        #: made of it (`mounted`). None on a bridge that mounted nothing through here.
+        self.mount_plan: MountPlan | None = None
+        self._states: dict[str, PluginState] | None = None
+        self._builtins: tuple[str, ...] = ()
         self.error: str | None = None
         self._off: frozenset[str] = frozenset()
         self._on: frozenset[str] = frozenset()
+        #: The file's top-level keys that are not this module's, written back as found.
+        self._rest: dict = {}
         try:
-            self._off, self._on = parse_stored(json.loads(self.path.read_text()))
-        except FileNotFoundError:
-            pass
+            body = stored_body(self.path)
+            if body is not None:
+                self._off, self._on = parse_stored(body)
+                self._rest = {key: value for key, value in body.items() if key not in OWN_KEYS}
         except (OSError, ValueError) as exc:
             self.error = f"{self.path.name} could not be read, so nothing is switched off: {exc}"
         #: What this process started with: a `restart` switch runs as this says, whatever is saved since.
-        self._boot_off = self._off
+        self._boot_off, self._boot_on = self._off, self._on
         self.offer_plugins(plugins)
 
-    def offer_plugins(self, names: Iterable[str]) -> None:
+    def offer_plugins(self, names: Iterable[str], extras: Iterable[str] = ()) -> None:
         """The plugin directories the source named (`plugin_sources.py`), by directory name: each
-        one gets a switch. A name no plugin could have is not offered, and so is never skipped."""
+        one gets a switch. A name no plugin could have is not offered, and so is never skipped.
+        `extras` are the checkout's plugins the source did not name: each gets a switch that starts
+        off. A name the source also named is the source's, never an extra."""
         with self._lock:
-            self._plugins = tuple(dict.fromkeys(name for name in names if PLUGIN_NAME_RE.fullmatch(name)))
+            self._plugins = plugin_names(names)
+            self._extras = tuple(name for name in plugin_names(extras) if name not in self._plugins)
+            self._extra_keys = frozenset(plugin_key(name) for name in self._extras)
 
     def known(self) -> list[Feature]:
         with self._lock:
-            return [*BRIDGE_FEATURES, *(plugin_feature(name) for name in self._plugins)]
+            return [
+                *BRIDGE_FEATURES,
+                *(plugin_feature(name) for name in self._plugins),
+                *(plugin_feature(name, default=False) for name in self._extras),
+            ]
+
+    def enable_keys(self) -> frozenset[str]:
+        """The enable keys a write may name: one per offered plugin of the closed gated set."""
+        with self._lock:
+            return frozenset(enable_key(name) for name in (*self._plugins, *self._extras) if name in SETTING_GATED)
+
+    def starts_off(self, key: str) -> bool:
+        """Whether `key` is off until switched on, and so stored under `"on"` (module docstring)."""
+        with self._lock:
+            return key in DEFAULT_OFF or key in self._extra_keys
 
     def on(self, key: str) -> bool:
         with self._lock:
-            return key in self._on if key in DEFAULT_OFF else key not in self._off
+            return key in self._on if self.starts_off(key) else key not in self._off
 
     def started_on(self, key: str) -> bool:
         """Whether `key` was on when this bridge started: what a `restart` switch runs as."""
         with self._lock:
-            return key not in self._boot_off
+            return key in self._boot_on if self.starts_off(key) else key not in self._boot_off
+
+    def mounted(self, registry: Mapping[str, object]) -> None:
+        """The plugin registry this start built, so a plugin row can say how its directory fared
+        (`plugin_states.py`). Called once, by the handler that serves the registry. A join that
+        cannot be made leaves the rows saying nothing: this is a readout, and must never be the
+        reason a bridge does not start."""
+        with self._lock:
+            plan = self.mount_plan
+            self._states, self._builtins = None, ()
+            if plan is None:
+                return
+            try:
+                self._states, self._builtins = mount_states(plan, registry), tuple(builtin_names(plan, registry))
+            except Exception:  # noqa: BLE001 — see the docstring: a readout never stops the bridge
+                self._states, self._builtins = None, ()
 
     def off_keys(self) -> list[str]:
         """The known switches the operator turned off, for `doctor` and the startup echo. A part that
@@ -250,9 +428,41 @@ class FeatureSwitches:
         with self._lock:
             return [feature.key for feature in self.known() if feature.default and feature.key in self._off]
 
+    def on_keys(self) -> list[str]:
+        """What a page ADDED, for `doctor` and the echo: the known switches that start off and are
+        on, then each offered gated plugin's stored yes. The other half of `off_keys`."""
+        with self._lock:
+            switched = [feature.key for feature in self.known() if not feature.default and feature.key in self._on]
+            return [*switched, *sorted(self.enable_keys() & self._on)]
+
+    def _plugin_fields(self, name: str, said: dict[str, str]) -> dict[str, str | bool | None]:
+        """A plugin row's load fields, its `needs_setting`, its `enable_key` and its `setting_said`
+        (module docstring). `said` is one view's memory of the settings file, so a view reads it
+        once however many rows ask."""
+        state = (self._states or {}).get(name)
+        fields: dict[str, str | bool | None] = {
+            **state_fields(state),
+            "needs_setting": None,
+            "enable_key": None,
+            "setting_said": None,
+        }
+        # The setting is filed under the name the plugin mounts as; a gated one mounts as its directory.
+        setting = state.mounted_as if state is not None and state.state == IDLE else (name if name in SETTING_GATED else None)
+        if setting is None:
+            return fields
+        if setting not in said:
+            said[setting] = setting_said(setting, self.settings_file)
+        # The page's yes is offered, and counts, only while the file is silent: the hand wins.
+        key = enable_key(setting) if setting in SETTING_GATED and said[setting] == SILENT else None
+        fields["setting_said"] = said[setting]
+        fields["enable_key"] = key
+        fields["needs_setting"] = not (said[setting] == SAID_YES or (key is not None and key in self._on))
+        return fields
+
     def view(self) -> dict:
         with self._lock:
             rows = []
+            said: dict[str, str] = {}
             for feature in self.known():
                 on = self.on(feature.key)
                 rows.append(
@@ -265,39 +475,83 @@ class FeatureSwitches:
                         "without": feature.without,
                         "on": on,
                         "applies": feature.applies,
-                        "pending": feature.applies == RESTART and on != (feature.key not in self._boot_off),
+                        "pending": feature.applies == RESTART and on != self.started_on(feature.key),
                         "lite": feature.lite,
                         "default": feature.default,
+                        # A plugin's title is its directory name, which is what the states are keyed by.
+                        **(self._plugin_fields(feature.title, said) if feature.group == PLUGINS else {}),
                     }
                 )
-            return {"features": rows, "error": self.error}
+            return {"features": rows, "error": self.error, "builtins": list(self._builtins)}
 
     def save(self, body: object) -> dict:
         """`{"set": {key: bool}}` → the new view. `ValueError` for a body this bridge does not take,
         `OSError` when the disk refused: Settings may say Saved only after the write landed."""
-        changes = typed(body, dict, {}).get("set")
-        if not isinstance(changes, dict) or not changes:
-            raise ValueError('Send {"set": {"<feature key>": true or false}}')
+        data: dict = typed(body, dict, {})
+        changes = data.get("set")
+        # `set` and nothing beside it: a body that carries more is asking for something this
+        # route does not do, and is refused whole instead of being half obeyed.
+        if not isinstance(changes, dict) or not changes or set(data) != {"set"}:
+            raise ValueError('Send {"set": {"<feature key>": true or false}} and nothing else')
         with self._lock:
             known = {feature.key for feature in self.known()}
+            enables = self.enable_keys()
+            before = self.on_keys()
             off, on = set(self._off), set(self._on)
+            # The settings file as it is on disk now, read once per gated plugin this write touches.
+            spoken = {
+                name: setting_said(name, self.settings_file) != SILENT
+                for name in SETTING_GATED
+                if enable_key(name) in on or enable_key(name) in changes
+            }
             for key, value in changes.items():
-                if key not in known:
+                if key not in known and key not in enables:
                     raise ValueError(f"Unknown feature: {key!r}")
                 if not isinstance(value, bool):
                     raise ValueError(f"{key} must be true or false")
-                # Each list holds only what differs from that part's default.
-                listed, differs = (on, value) if key in DEFAULT_OFF else (off, not value)
+                if key in enables:
+                    name = key.removeprefix(ENABLE_PREFIX)
+                    # The row offers this key only while the file is silent, and the write is held
+                    # to what the row offers (module docstring § The hand wins). A no is always
+                    # taken: it only removes.
+                    if value and spoken[name]:
+                        raise ValueError(f"settings.json already says plugins.{name}.enabled, and that file wins: edit it there")
+                    # A yes is listed, a no is not: there is no default to differ from.
+                    off.discard(key)
+                    (on.add if value else on.discard)(key)
+                    continue
+                # Each list holds only what differs from that part's default. The other list drops
+                # the key: an answer left there from when the part's default was the other way round
+                # (a plugin that was an extra and is now named by the source, or the reverse) would
+                # come back the day the default flips again.
+                listed, other, differs = (on, off, value) if self.starts_off(key) else (off, on, not value)
+                other.discard(key)
                 if differs:
                     listed.add(key)
                 else:
                     listed.discard(key)
+            # Switching a gated plugin off takes its yes back, whatever else the write said: a yes
+            # left behind would run the plugin the day it is mounted some other way.
+            for key, value in changes.items():
+                if value is False and key.startswith(PLUGIN_PREFIX):
+                    on.discard(enable_key(key.removeprefix(PLUGIN_PREFIX)))
+            # A yes stored while the file was silent goes once the file has spoken (module docstring
+            # § The hand wins).
+            for name, has_spoken in spoken.items():
+                if has_spoken:
+                    on.discard(enable_key(name))
+            # The cap `parse_stored` reads by: a list saved past it would be a file this bridge refuses.
             if len(off) > MAX_OFF:
                 raise ValueError(f"At most {MAX_OFF} switches can be off")
+            if len(on) > MAX_OFF:
+                raise ValueError(f"At most {MAX_OFF} switches that start off can be on")
             self._write(off, on)
             self._off, self._on = frozenset(off), frozenset(on)
             # A save replaces the file, so whatever made it unreadable is gone.
             self.error = None
+            after = self.on_keys()
+            if after != before:
+                self.log(f"  features: on → {', '.join(after) or 'nothing'}  (said on the Settings page)")
             return self.view()
 
     def _write(self, off: set[str], on: set[str]) -> None:
@@ -306,7 +560,7 @@ class FeatureSwitches:
         try:
             fd, name = tempfile.mkstemp(dir=self.path.parent, prefix="features-", suffix=".tmp")
             with os.fdopen(fd, "w") as handle:
-                json.dump({"version": VERSION, "off": sorted(off), **({"on": sorted(on)} if on else {})}, handle)
+                json.dump({**self._rest, "version": VERSION, "off": sorted(off), **({"on": sorted(on)} if on else {})}, handle)
                 handle.write("\n")
             os.replace(name, self.path)
         finally:
@@ -314,9 +568,37 @@ class FeatureSwitches:
                 Path(name).unlink(missing_ok=True)
 
 
-def mountable(dirs: list[Path], switches: FeatureSwitches) -> tuple[list[Path], list[str]]:
-    """`(the plugin dirs to mount, the names switched off)`. Offers every dir its switch first."""
-    switches.offer_plugins(path.name for path in dirs)
+def mountable(
+    dirs: list[Path],
+    switches: FeatureSwitches,
+    *,
+    env: Mapping[str, str] | None = None,
+    checkout: Path | None = None,
+) -> tuple[list[Path], list[str]]:
+    """`(the plugin dirs to mount, the names switched off)`. Offers every dir its switch first.
+
+    `dirs` is what the source named. The dirs to mount are those of them that are on, in the
+    source's order, then the checkout extras the operator switched on (module docstring). The
+    names switched off are the source's alone: an extra that is still off was never switched.
+    Records the plan on `switches`, for the rows' load state. `env` and `checkout` are for tests:
+    the process's own environment, and the checkout this package runs from. Whether the list is
+    exact is asked of the `plugins.json` beside the switches file."""
+    extras = checkout_extras(dirs, os.environ if env is None else env, switches.plugins_file, checkout)
+    switches.offer_plugins((path.name for path in dirs), (path.name for path in extras))
     offered = {feature.key for feature in switches.known()}
     skipped = [path for path in dirs if plugin_key(path.name) in offered and not switches.on(plugin_key(path.name))]
-    return [path for path in dirs if path not in skipped], [path.name for path in skipped]
+    # An extra is on only by a key this call just offered: `on` of anything else reads the other list.
+    added = [path for path in extras if plugin_key(path.name) in offered and switches.on(plugin_key(path.name))]
+    mounting = [*(path for path in dirs if path not in skipped), *added]
+    switches.mount_plan = MountPlan(tuple(dirs), tuple(extras), tuple(mounting))
+    # What mounts or runs on a page's word is said, like what a page switched off (module docstring
+    # § What a page added). The caller echoes the names switched off.
+    if added:
+        switches.log(f"  plugins on:        {', '.join(path.name for path in added)}  (switched on on the Settings page)")
+    names = {path.name for path in mounting}
+    told = sorted(
+        name for name in page_enabled(switches.path) if name in names and setting_said(name, switches.settings_file) == SILENT
+    )
+    if told:
+        switches.log(f"  plugins enabled:   {', '.join(told)}  (told to run on the Settings page; settings.json says nothing)")
+    return mounting, [path.name for path in skipped]

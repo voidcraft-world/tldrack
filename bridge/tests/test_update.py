@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tldrack import main, update
+from tldrack import main, paths, update
 from tldrack.features import AUTO_UPDATE, UPDATE_CHECK, FeatureSwitches
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
@@ -330,7 +330,7 @@ def test_code_that_does_not_start_is_never_restarted_into(rack, switches):
 def test_a_busy_plugin_holds_the_restart(rack, switches):
     updater = rack.updater(switches)
     rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
-    rack.stale, rack.busy = True, ["creating worktree feat-x", "updating: checking that the new code starts"]
+    rack.stale, rack.busy = True, ["creating worktree feat-x", "updating: checking that the code on disk starts"]
     updater.apply()
     view = updater.view()
     assert rack.restarts == 0 and view["phase"] == "idle" and view["error"] is None
@@ -408,12 +408,12 @@ def test_a_second_request_joins_the_run_in_flight(rack, switches):
     assert updater.busy_reasons() == ["updating: building the page"]
 
 
-def test_a_request_takes_two_words_and_nothing_else(rack, switches):
+def test_a_request_takes_three_words_and_nothing_else(rack, switches):
     updater = rack.updater(switches)
-    for action in ("pull", None, ["apply"], "origin/evil"):
+    for action in ("pull", None, ["apply"], "origin/evil", "restart now", ["restart"], {"restart": True}, "RESTART"):
         status, body = updater.request(action)
         assert status == 400 and "action" in body["error"]
-    assert rack.calls == []
+    assert rack.calls == [] and rack.restarts == 0
 
 
 def test_an_install_with_no_checkout_cannot_update_and_says_so(switches):
@@ -531,6 +531,247 @@ def test_restart_in_place_re_executes_this_command_line_and_only_when_asked(monk
     assert calls == [(sys.executable, [sys.executable, *sys.orig_argv[1:]])]
 
 
+# --- a restart the operator pressed --------------------------------------------
+
+
+def test_a_pressed_restart_restarts_code_that_has_not_changed(rack, switches):
+    updater = rack.updater(switches)
+    assert rack.stale is False
+    updater.restart()
+    view = updater.view()
+    assert rack.restarts == 1 and view["phase"] == "restarting" and view["error"] is None and view["waiting"] is None
+    # It is step 3 alone: nothing is asked of the remote, pulled or built.
+    assert not rack.ran("git", "fetch") and not rack.ran("git", "merge") and not rack.ran("npm") and not rack.ran("uv")
+
+
+def test_a_pressed_restart_needs_no_checkout(switches):
+    restarts = []
+    updater = Updater(None, switches=switches)
+    assert updater.supported() is not None and updater.request("apply")[0] == 409
+    updater.bind(
+        stale=lambda: False, preflight=lambda: (False, None, None), busy=list, restart=lambda: restarts.append(1) or True
+    )
+    updater.restart()
+    view = updater.view()
+    assert restarts == [1] and view["phase"] == "restarting" and view["supported"] is False and json.dumps(view)
+
+
+def test_a_pressed_restart_never_goes_into_code_that_does_not_start(rack, switches):
+    updater = rack.updater(switches)
+    rack.stale, rack.preflight = True, ("failed", "import tldrack.main: SyntaxError")
+    updater.restart()
+    view = updater.view()
+    assert rack.restarts == 0 and view["phase"] == "idle" and view["waiting"] is None
+    assert view["error"] == "the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError"
+    # Changed code that does start is restarted into.
+    rack.preflight = ("ok", None)
+    updater.restart()
+    assert rack.restarts == 1 and updater.view()["error"] is None
+
+
+def test_a_busy_plugin_holds_a_pressed_restart_and_the_timer_does_not_retry_it(rack, switches):
+    switches.save({"set": {AUTO_UPDATE: True}})
+    updater = rack.updater(switches)
+    rack.busy = ["creating worktree feat-x", "updating: checking that the code on disk starts"]
+    updater.restart()
+    view = updater.view()
+    assert rack.restarts == 0 and view["phase"] == "idle" and view["error"] is None
+    assert view["waiting"] == "the bridge was not restarted, because a plugin is busy: creating worktree feat-x"
+    # The timer's fast retry is keyed on `RESTART_WAITS`: a pressed restart must not look like one.
+    assert not view["waiting"].startswith(update.RESTART_WAITS)
+    assert not update.RESTART_HELD.startswith(update.RESTART_WAITS) and not update.RESTART_NOT_IN_PLACE.startswith(
+        update.RESTART_WAITS
+    )
+    # And the timer's memory is as it was: a press is not something the timer began.
+    assert updater._settled_at is None and updater.auto_due() is False
+    assert not rack.ran("git", "fetch") and not rack.ran("git", "merge")
+    rack.busy = []
+    updater.restart()
+    assert rack.restarts == 1 and updater.view()["waiting"] is None
+
+
+def test_a_pressed_restarts_hold_is_dropped_once_nothing_is_busy(rack, switches):
+    # Nothing retries a pressed restart, so its hold must not outlive the reason for it.
+    updater = rack.updater(switches)
+    rack.busy = ["creating worktree feat-x"]
+    updater.restart()
+    assert updater.view()["waiting"].startswith(update.RESTART_HELD) and updater.view()["last_run"] == "restart"
+    rack.busy = []
+    view = updater.view()
+    assert view["waiting"] is None and view["error"] is None and view["last_run"] == "restart" and rack.restarts == 0
+    # An UPDATE's hold is the timer's to retry, and stands until it does.
+    rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
+    rack.stale, rack.busy = True, ["creating worktree feat-y"]
+    updater.apply()
+    rack.busy = []
+    view = updater.view()
+    assert view["waiting"].startswith(update.RESTART_WAITS) and view["last_run"] == "update"
+
+    def explode() -> list[str]:
+        raise RuntimeError("probe died")
+
+    # A busy list that cannot be read keeps the sentence, and the view is still served.
+    held = rack.updater(switches)
+    rack.stale, rack.busy = False, ["creating worktree feat-z"]
+    held.restart()
+    held.bind(stale=lambda: False, preflight=lambda: (False, None, None), busy=explode, restart=rack.restart)
+    assert held.view()["waiting"].startswith(update.RESTART_HELD)
+
+
+def test_the_view_says_which_kind_of_run_its_verdict_is_about(rack, switches):
+    updater = rack.updater(switches)
+    assert updater.view()["last_run"] is None, "no run yet: the pair is nobody's"
+    rack.land("ui/src/app.ts", "export const page = 2;\n", "A new page")
+    rack.build_exit = 2
+    updater.apply()
+    view = updater.view()
+    assert view["error"] is not None and view["last_run"] == "update"
+    rack.stale, rack.preflight = True, ("failed", "import tldrack.main: SyntaxError")
+    updater.restart()
+    view = updater.view()
+    assert view["error"].startswith("the code on disk does not start") and view["last_run"] == "restart"
+
+
+def test_a_restart_never_goes_into_a_settings_file_the_next_start_would_refuse(rack, switches):
+    # The PLUGINS tab tells the operator to edit settings.json and then restart: a slip there must
+    # leave the running bridge up, not a bridge that stops at its first line with nobody watching.
+    settings_file = paths.config_file("settings.json")
+    write(settings_file, '{"plugins": {"devices": {"enabled": true}')  # one brace short
+    updater = rack.updater(switches)
+    updater.restart()
+    view = updater.view()
+    assert rack.restarts == 0 and view["phase"] == "idle" and view["waiting"] is None
+    assert view["error"].startswith("the next start would stop at the settings file, so the bridge was not restarted:")
+    # An update's own restart is held to the same rule.
+    rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
+    rack.stale = True
+    updater.apply()
+    assert rack.restarts == 0 and "settings file" in updater.view()["error"]
+    write(settings_file, '{"plugins": {"devices": {"enabled": true}}}')
+    updater.restart()
+    assert rack.restarts == 1 and updater.view()["error"] is None
+    # No file at all is every default, and restarts.
+    settings_file.unlink()
+    assert update.settings_problem() is None
+
+
+def test_a_bridge_that_cannot_restart_itself_says_what_to_run(rack, switches):
+    # Status-only mode: the restart seam answers no (main.py `trigger_restart`).
+    updater = rack.updater(switches)
+    rack.can_restart = False
+    updater.restart()
+    view = updater.view()
+    assert rack.restarts == 1 and view["phase"] == "idle" and view["error"] is None
+    assert view["waiting"] == update.RESTART_NOT_IN_PLACE and "`tldrack kill`, then `tldrack up`" in view["waiting"]
+    # A bridge with no code watch bound has nothing to check the tree with, so it does not try.
+    unbound = rack.updater(switches, bound=False)
+    unbound.restart()
+    assert unbound.view()["waiting"] == update.RESTART_NOT_IN_PLACE and rack.restarts == 1
+
+
+def test_a_pressed_restart_leaves_the_timers_verdict_about_an_update_alone(rack, switches):
+    switches.save({"set": {AUTO_UPDATE: True}})
+    updater = rack.updater(switches)
+    rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
+    rack.stale, rack.preflight = True, ("failed", "import tldrack.main: SyntaxError")
+    updater.apply()
+    settled = updater._settled_at
+    assert settled is not None and updater.auto_due() is False
+    updater.restart()  # fails the same check; the update's verdict stands as it was
+    assert updater._settled_at == settled and updater.auto_due() is False and rack.restarts == 0
+
+
+def test_a_restart_that_crashes_is_a_sentence_not_a_dead_thread(rack, switches):
+    updater = rack.updater(switches)
+
+    def explode() -> list[str]:
+        raise RuntimeError("probe died")
+
+    updater.bind(stale=lambda: False, preflight=lambda: (False, None, None), busy=explode, restart=rack.restart)
+    updater.restart()
+    view = updater.view()
+    assert (
+        view["phase"] == "idle"
+        and view["error"] == "the restart could not finish: RuntimeError: probe died"
+        and rack.restarts == 0
+    )
+
+
+def test_a_second_press_does_not_start_a_second_restart(rack, switches, monkeypatch):
+    started: list[tuple[str, object]] = []
+
+    class Held:
+        def __init__(self, target, daemon, name):
+            started.append((name, target))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(update.threading, "Thread", Held)
+    updater = rack.updater(switches)
+    status, view = updater.request("restart")
+    assert status == 202 and view["phase"] == "verifying" and [name for name, _target in started] == ["update-restart"]
+    assert updater.busy_reasons() == ["updating: checking that the code on disk starts"]
+    for action in ("restart", "apply", "check"):  # each joins the run in flight
+        status, view = updater.request(action)
+        assert status == 202 and view["phase"] == "verifying"
+    assert len(started) == 1
+    updater.restart()  # and so does the direct door
+    assert rack.restarts == 0
+    started[0][1]()  # the one thread's work
+    assert rack.restarts == 1 and updater.view()["phase"] == "restarting"
+    assert updater.request("restart")[0] == 202 and len(started) == 1, "on its way out: nothing new starts"
+
+
+def test_a_restart_pressed_during_a_check_is_made_when_the_check_ends(rack, switches):
+    # The page that pressed may hold a view minutes old: the timer's check can be going.
+    updater = rack.updater(switches)
+    assert updater._begin(update.CHECKING)
+    status, view = updater.request("restart")
+    assert status == 202 and view["phase"] == "checking" and rack.restarts == 0
+    updater._check_run()  # the check's own thread reaches its end
+    view = updater.view()
+    assert rack.ran("git", "fetch") and rack.restarts == 1
+    assert view["phase"] == "restarting" and view["last_run"] == "restart" and view["checked_at"] is not None
+
+
+def test_a_restart_pressed_during_an_update_is_made_once(rack, switches):
+    # The update restarts by itself: the press it overtook must not make a second one.
+    updater = rack.updater(switches)
+    rack.land("bridge/tldrack/code.py", "VALUE = 2\n", "New code")
+    rack.stale = True
+    assert updater._begin(update.CHECKING)
+    assert updater.request("restart")[0] == 202
+    updater._apply_run()
+    assert rack.restarts == 1 and updater.view()["phase"] == "restarting" and updater.view()["last_run"] == "update"
+
+    # An update that ends with no restart of its own (the code did not change) is followed by the pressed one.
+    second = rack.root.parent / "second"
+    second.mkdir()
+    other = Rack(second)
+    updater = other.updater(switches)
+    assert updater._begin(update.CHECKING)
+    assert updater.request("restart")[0] == 202
+    updater._apply_run()
+    view = updater.view()
+    assert other.restarts == 1 and view["phase"] == "restarting" and view["last_run"] == "restart"
+
+
+def test_a_kept_press_that_is_held_says_so_and_is_not_kept_twice(rack, switches):
+    updater = rack.updater(switches)
+    rack.busy = ["creating worktree feat-x"]
+    assert updater._begin(update.CHECKING)
+    for _press in range(3):
+        assert updater.request("restart")[0] == 202
+    updater._check_run()
+    view = updater.view()
+    assert rack.restarts == 0 and view["phase"] == "idle" and view["waiting"].startswith(update.RESTART_HELD)
+    # Nothing is left over: the next check ends in no restart.
+    rack.busy = []
+    updater.check()
+    assert rack.restarts == 0 and updater.view()["phase"] == "idle"
+
+
 # --- the routes ---------------------------------------------------------------
 
 
@@ -574,6 +815,21 @@ def test_an_update_needs_an_allowed_origin(rack, switches, tmp_path):
     handler.headers = {"Origin": "https://hostile.example"}
     _with_body(handler, {"action": "apply"})._handle_post_update()
     assert handler.recorded.status == 403 and rack.calls == []
+
+
+def test_the_restart_action_is_behind_the_same_gate_and_takes_the_word_alone(rack, switches, tmp_path):
+    updater = rack.updater(switches)
+    handler = handler_for(tmp_path, updater)
+    handler.headers = {"Origin": "https://hostile.example"}
+    _with_body(handler, {"action": "restart"})._handle_post_update()
+    assert handler.recorded.status == 403 and updater.view()["phase"] == "idle" and rack.restarts == 0
+    handler.headers = {"Origin": DEV_PAGE}
+    for body in ({"action": "restart --force"}, {"action": ["restart"]}, {"restart": True}):
+        _with_body(handler, body)._handle_post_update()
+        assert handler.recorded.status == 400 and rack.restarts == 0
+    assert updater._begin(update.BUILDING)  # a run in flight: the route answers and starts no thread
+    _with_body(handler, {"action": "restart"})._handle_post_update()
+    assert handler.recorded.status == 202 and handler.recorded.body["phase"] == "building" and rack.restarts == 0
 
 
 def test_a_handler_with_no_updater_answers_503(tmp_path):

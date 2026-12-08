@@ -238,9 +238,17 @@ numbers), `sampler.py` (the lifecycle), `mac.py` (this machine) and `sessions.py
 
 ## Enable it
 
-1. Add this directory's absolute path to the bridge's `plugins.json`.
-2. Set `plugins.devices.enabled` to `true` (§ Settings), and list your hosts in `hosts.json`.
-3. Restart the bridge.
+1. On the rack's Settings page, PLUGINS tab, switch **devices** on. Nothing to edit: the bridge finds
+   this directory in its own checkout. (Only an exact list, `TLDRACK_PLUGINS` or a `plugins.json`
+   marked `"exact": true`, has no such row: there, add this directory's absolute path to the list.)
+2. Press ENABLE on its row, twice: that says `plugins.devices.enabled`. The switch alone only mounts
+   the plugin, because running it reaches other machines.
+3. List your hosts in `hosts.json`. With none, the section shows this machine alone.
+4. Restart the bridge: RESTART BRIDGE on the same tab, pressed twice.
+
+By hand instead: set `plugins.devices.enabled` to `true` (§ Settings). `settings.json` wins over the
+page, so `false` there keeps the plugin idle, and the row then names the key to set in the file in
+place of ENABLE.
 
 Dependencies: the standard library plus the public core, `voidcraft-world-bridge>=0.1.4,<0.2`, for
 `hosts.json`'s reader, the ssh options and its JSON reader.

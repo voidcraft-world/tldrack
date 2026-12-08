@@ -137,6 +137,9 @@ class Facts:
     #: The feature switches that are off (features.py), and why its file could not be read, if so.
     features_off: tuple[str, ...] = ()
     features_error: str | None = None
+    #: What a page added (features.py `on_keys`): a plugin mounted, a gated plugin told to run, a
+    #: default-off loop started.
+    features_on: tuple[str, ...] = ()
     #: The main checkouts the worktree plugin serves (its `GET /repos`), or None when no plugin answers.
     worktree_repos: tuple[str, ...] | None = None
     #: The system the install hints are written for (`sys.platform`): constant for the process, so a
@@ -282,6 +285,8 @@ def optional_checks(facts: Facts) -> list[Check]:
         for name, on in sorted(parts.items())
     ]
     checks.append(features_check(facts.features_off, facts.features_error))
+    if facts.features_on:
+        checks.append(features_on_check(facts.features_on))
     checks.append(plugins_check(facts))
     checks.append(
         plugin_settings_check(facts.plugin_settings, facts.snapshot.get("plugins") if facts.snapshot is not None else None)
@@ -299,6 +304,13 @@ def features_check(off: tuple[str, ...], error: str | None) -> Check:
     if not off:
         return Check("switched off", OK, "nothing: every part runs")
     return Check("switched off", OFF, f"{', '.join(off)}  (change: the rack's Settings page)")
+
+
+def features_on_check(on: tuple[str, ...]) -> Check:
+    """What a page switched ON that a bridge with no stored switches would not run (features.py
+    § What a page added). A choice like the off list, and listed for the same reason: a plugin that
+    is mounted, or told to run, because a page said so is named where the operator reads."""
+    return Check("switched on", OK, f"{', '.join(on)}: said on the rack's Settings page")
 
 
 def plugins_check(facts: Facts) -> Check:

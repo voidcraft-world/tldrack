@@ -314,7 +314,11 @@ the mode.
 
 Settings: `settings.html` reads `GET /doctor` (the checks `tldrack doctor` prints, as JSON) and
 `GET /features`, and writes guarded `POST /features` → `features.json`. A switch can only turn a part of
-this bridge off or back on, never name a path or load code: `bridge/tldrack/features.py`. What one browser
+this bridge off or back on, never name a path or load code: `bridge/tldrack/features.py`. Its PLUGINS tab
+is the same read and the same write for the plugin switches (every plugin of the checkout's `plugins/` has
+one, named in the operator's list or not), with how each plugin fared at this start
+(`bridge/tldrack/plugin_states.py`) and RESTART BRIDGE, which is `POST /update` below; a SETUP check
+whose fix ends in a restart has the same press on its own row. What one browser
 draws (the 3D office, motion) stays in that browser: `ui/src/config/rack-prefs.ts`.
 
 Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/profile_launch_settings.py` — see the note there.
@@ -322,7 +326,8 @@ Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/p
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
 remote, the page against the checkout, the running code against the disk). Guarded
 `POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
-bridge in place. The request names an action and nothing else: `bridge/tldrack/update.py`.
+bridge in place, or (`restart`, the PLUGINS tab's button) only restarts it in place. The request names
+an action and nothing else: `bridge/tldrack/update.py`.
 
 What is guarded, and where. Hooks only report; deciding stays with you or a deterministic rule.
 

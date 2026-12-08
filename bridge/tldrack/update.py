@@ -13,13 +13,34 @@ that order. Nothing here runs on a timer until the operator switches it on: `upd
 the remote every five minutes (the dot), and `auto_update` asks and then does the same run with
 no click.
 
+── Every restart the bridge makes of itself is made here ──────────────────
+`POST /update {"action": "restart"}` is step 3 alone, pressed: the Settings page's PLUGINS tab
+offers it when a saved plugin switch waits for the next start (`features.py`). It pulls nothing
+and builds nothing, so it needs no checkout and no git. It is the same restart an update ends
+with, under the same three rules below (checked first, a busy plugin holds it, in place), which
+is why it is an action of this route and not a route of its own. Two differences, both because a
+person pressed it: it restarts whether or not the code on disk changed, and a restart that is
+held is never retried by the timer (`RESTART_HELD`): the operator presses again.
+
+A PRESS IS NEVER DROPPED. One run goes at a time, and the page that pressed may be looking at a
+view minutes old, so a press can land while the timer's check or an update is going. It is kept
+(`_restart_asked`) and made the moment that run ends without a restart of its own. A press during
+a pressed restart is that restart, not a second one.
+
+WHOSE VERDICT IT IS (`last_run`). `error` and `waiting` are one pair of fields for both kinds of
+run, so the view says which kind wrote them: `update` or `restart`. Without it a restart that a
+busy plugin held reads as "update waiting" on every surface that draws the pair. A pressed
+restart's hold is also only true while the plugin is busy, and nothing retries it, so the view
+drops that sentence once nothing is busy (`_held_passed`): the dot must not stay amber for a
+reason that has passed.
+
 ── What it will not do ────────────────────────────────────────────────────
 It only ever FAST-FORWARDS the remote's default branch, and only when the checkout is on that
 branch, has no uncommitted change to a tracked file, and has no commit the remote lacks. Anything
 else is `blocked` with the reason in words: a checkout is where the operator and their agents
 work, and an updater that switches a branch or merges over an edit destroys that work. It names
 no remote, branch, path or command from a request: `origin` and its default branch are read from
-the checkout, and the request carries one of two fixed words.
+the checkout, and the request carries one of three fixed words.
 
 ── Why the restart is in place ────────────────────────────────────────────
 A bridge may run under a supervisor app, in tmux (`tldrack up`), or in the operator's own
@@ -32,7 +53,12 @@ exited. tmux sessions and their agents are not children of the bridge and keep r
 A restart into code that does not import is a bridge that does not come back, with nobody at a
 terminal. `freshness.py`'s preflight imports the tree in a child process first; a failure leaves
 the old process running and says why. A plugin with a job in flight (`busy_reasons()`) holds the
-restart: `waiting` says which, and the next tick tries again.
+restart: `waiting` says which, and the next tick tries again (an update's restart; a pressed one
+waits for the next press). A tree that is the tree already running needs no check: it started.
+The same goes for the one file a start refuses to run without: a `settings.json` that cannot be
+read stops the next start with a message in a terminal nobody is watching (`settings.py`), and
+the Settings page tells the operator to edit that file and then restart. So it is read first
+(`settings_problem`), and a file that does not parse leaves the old process running.
 
 ── The page's stamp ───────────────────────────────────────────────────────
 A build made here writes `tldrack-build.json` into the build: the git tree ids of `ui/` and
@@ -64,6 +90,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tldrack.features import AUTO_UPDATE, UPDATE_CHECK, FeatureSwitches
+from tldrack.settings import SettingsError, load_settings
 
 #: The timed check. The first one waits for the bridge to finish starting.
 CHECK_SECONDS = 300.0
@@ -96,13 +123,22 @@ WORKING = {
     PULLING: "pulling new commits",
     BUILDING: "building the page",
     SYNCING: "installing bridge dependencies",
-    VERIFYING: "checking that the new code starts",
+    VERIFYING: "checking that the code on disk starts",
 }
-ACTIONS = ("check", "apply")
+ACTIONS = ("check", "apply", "restart")
+#: The view's `last_run`: which kind of run wrote `error` and `waiting` (module docstring § Whose verdict).
+UPDATE_RUN, RESTART_RUN = "update", "restart"
 CURRENT, STALE, UNKNOWN = "current", "stale", "unknown"
 
 RESTART_BY_HAND = "the new code is on disk; restart the bridge to run it: `tldrack kill`, then `tldrack up`"
 RESTART_WAITS = "the restart waits for:"
+#: A PRESSED restart that a busy plugin held. It must not start with `RESTART_WAITS`: the timer
+#: retries on that prefix every `RETRY_SECONDS`, and a restart somebody pressed is not the timer's
+#: to press again (nor a reason for it to fetch).
+RESTART_HELD = "the bridge was not restarted, because a plugin is busy:"
+#: A pressed restart on a bridge that cannot restart itself (status-only mode, where the ttyd is
+#: somebody else's, or a bridge with no code watch to check the tree first).
+RESTART_NOT_IN_PLACE = "this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`"
 #: How this module's own entry in the busy list starts.
 OWN_BUSY = "updating:"
 #: When the remote was last asked, handed across a restart in place (exec keeps the environment).
@@ -155,6 +191,16 @@ def run_command(argv: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     except OSError as exc:
         return 127, str(exc)
     return proc.returncode, proc.stdout or ""
+
+
+def settings_problem() -> str | None:
+    """Why the next start would stop at `settings.json`, or None (module docstring § Why a restart
+    is checked first). A missing file is every default, and is fine."""
+    try:
+        load_settings()
+    except SettingsError as exc:
+        return str(exc)
+    return None
 
 
 def checkout_root() -> Path | None:
@@ -376,6 +422,7 @@ class Updater:
         log: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.time,
         project_venv: Callable[[Path], bool] = runs_project_venv,
+        config_problem: Callable[[], str | None] = settings_problem,
     ) -> None:
         self.root = root
         self._switches = switches
@@ -385,6 +432,7 @@ class Updater:
         self._log = log or (lambda _message: None)
         self._clock = clock
         self._project_venv = project_venv
+        self._config_problem = config_problem
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._phase = IDLE
@@ -394,6 +442,12 @@ class Updater:
         self._check_error: str | None = None
         self._error: str | None = None
         self._waiting: str | None = None
+        #: Which kind of run wrote those two: `UPDATE_RUN`, `RESTART_RUN`, or None before the first.
+        self._last_run: str | None = None
+        #: A restart pressed while another run was going: made when that run ends (`_end_run`).
+        self._restart_asked = False
+        #: The run in flight is a pressed restart.
+        self._pressed = False
         #: The checkout and the remote as they were when a run ended with nothing more the timer can
         #: do (module docstring § Auto).
         self._settled_at: tuple[str | None, str | None] | None = None
@@ -427,9 +481,10 @@ class Updater:
 
     def view(self) -> dict:
         reason = self.supported()
+        self._held_passed()
         with self._lock:
             state, looked = self._git, self._looked
-            phase, error, waiting = self._phase, self._error, self._waiting
+            phase, error, waiting, last_run = self._phase, self._error, self._waiting, self._last_run
             checked_at, check_error = self._checked_at, self._check_error
         if reason is None and not looked and phase == IDLE:
             # The first reader before the first check: what the checkout says now, with no fetch.
@@ -456,6 +511,7 @@ class Updater:
             "phase": phase,
             "waiting": waiting,
             "error": error,
+            "last_run": last_run,
             "check_error": check_error,
             "checked_at": checked_at,
             "auto": self._switches.on(AUTO_UPDATE),
@@ -465,9 +521,15 @@ class Updater:
 
     def request(self, action: object) -> tuple[int, dict]:
         """`POST /update`: start a check or a run on its own thread and answer at once. A run
-        already in flight is the answer to a second press, not an error."""
+        already in flight is the answer to a second press, not an error; a restart pressed during
+        one is kept for its end (module docstring § A press is never dropped)."""
         if action not in ACTIONS:
-            return 400, {"error": 'Send {"action": "check"} or {"action": "apply"}'}
+            return 400, {"error": 'Send {"action": "check"}, {"action": "apply"} or {"action": "restart"}'}
+        if action == "restart":
+            # Before `supported()`: a restart reads no checkout, so a bridge with none can still make one.
+            if self._begin_restart():
+                threading.Thread(target=self._restart_run, daemon=True, name="update-restart").start()
+            return 202, self.view()
         reason = self.supported()
         if reason is not None:
             return 409, {"error": reason}
@@ -490,9 +552,50 @@ class Updater:
             self._phase = phase
             return True
 
+    def _begin_restart(self) -> bool:
+        """A pressed restart: True when the caller is to run it now. While another run is going the
+        press is kept instead, and that run's end makes it (`_end_run`)."""
+        with self._lock:
+            if self._phase == IDLE:
+                self._phase, self._pressed = VERIFYING, True
+                return True
+            if not self._pressed:
+                self._restart_asked = True
+            return False
+
+    def _end_run(self) -> None:
+        """A run ended and this process goes on. The phase goes idle, unless a restart was pressed
+        while the run was going: then that restart is the next run, on this thread."""
+        with self._lock:
+            asked = self._restart_asked and not self._pressed
+            self._restart_asked, self._pressed = False, asked
+            self._phase = VERIFYING if asked else IDLE
+        if asked:
+            self._restart_run()
+
     def _set_phase(self, phase: str) -> None:
         with self._lock:
             self._phase = phase
+
+    def _others_busy(self) -> list[str]:
+        """The plugins with a job in flight, without this module's own entry."""
+        return [reason for reason in self._busy() if not reason.startswith(OWN_BUSY)]
+
+    def _held_passed(self) -> None:
+        """Drop a pressed restart's hold once nothing is busy (module docstring § Whose verdict).
+        Asked only while such a hold stands. A busy list that cannot be read keeps the sentence."""
+        with self._lock:
+            held = self._waiting if self._phase == IDLE and (self._waiting or "").startswith(RESTART_HELD) else None
+        if held is None:
+            return
+        try:
+            if self._others_busy():
+                return
+        except Exception:  # noqa: BLE001 — a plugin's `busy_reasons` is not this module's code, and a view must still be served
+            return
+        with self._lock:
+            if self._waiting == held:
+                self._waiting = None
 
     def _look(self) -> GitState:
         assert self.root is not None
@@ -535,7 +638,7 @@ class Updater:
             with self._lock:
                 self._check_error = f"the check could not run: {type(exc).__name__}: {exc}"
         finally:
-            self._set_phase(IDLE)
+            self._end_run()
 
     # -- apply ------------------------------------------------------------------
     def apply(self) -> None:
@@ -544,29 +647,37 @@ class Updater:
             self._apply_run()
 
     def _apply_run(self) -> None:
+        self._run_steps(self._apply_steps, what=UPDATE_RUN, settles=True)
+
+    def _run_steps(self, steps: Callable[[], tuple[str | None, bool]], *, what: str, settles: bool) -> None:
+        """One run, an update or a pressed restart, from its first step to the verdict on the card.
+        `settles` is the timer's memory (module docstring § Auto), which only an update writes: a
+        pressed restart is not something the timer began, and must not change what it does next."""
         error = None
         waiting: str | None = None
         restarting = False
         with self._lock:
             # The last run's verdict is about the last run: a card must not show it beside this one.
             self._error = self._waiting = None
+            self._last_run = what
         try:
-            waiting, restarting = self._apply_steps()
+            waiting, restarting = steps()
         except UpdateFailed as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001 — the same: a crash is a sentence on the card
-            error = f"the update could not finish: {type(exc).__name__}: {exc}"
+            error = f"the {what} could not finish: {type(exc).__name__}: {exc}"
         with self._lock:
             state = self._git
             self._error, self._waiting = error, waiting
-            # Nothing more the timer can do here until something moves: a failure, or a restart
-            # only the operator can make. A restart held by a busy plugin is tried again.
-            settled = error is not None or waiting == RESTART_BY_HAND
-            self._settled_at = (state.head, state.target) if settled else None
-            if not restarting:
-                self._phase = IDLE
+            if settles:
+                # Nothing more the timer can do here until something moves: a failure, or a restart
+                # only the operator can make. A restart held by a busy plugin is tried again.
+                settled = error is not None or waiting == RESTART_BY_HAND
+                self._settled_at = (state.head, state.target) if settled else None
         if error:
-            self._log(f"  update: FAILED — {error}")
+            self._log(f"  {what}: FAILED — {error}")
+        if not restarting:
+            self._end_run()
 
     def _apply_steps(self) -> tuple[str | None, bool]:
         """The run → `(what it is waiting for, whether the bridge is about to restart)`. While it
@@ -605,19 +716,33 @@ class Updater:
                 if code != 0:
                     raise UpdateFailed(f"`uv sync` failed, so the bridge was not restarted: {tail(output)}")
 
+        return self._verify_and_restart(pressed=False, pulled=pulled)
+
+    def _verify_and_restart(self, *, pressed: bool, pulled: bool = False) -> tuple[str | None, bool]:
+        """The last step of every run, and the whole of a pressed restart → the same pair as
+        `_apply_steps`. The three rules are the module docstring's: the tree is checked first, a
+        busy plugin holds the restart, and the restart is in place. `pressed` is a restart the
+        operator asked for by name: it restarts a tree that has not changed too (a tree that is the
+        one running has already started, so there is nothing to check), and it speaks in its own
+        sentences, which the timer does not act on."""
+        by_hand = RESTART_NOT_IN_PLACE if pressed else RESTART_BY_HAND
         self._set_phase(VERIFYING)
         if self._preflight is None:
-            return (RESTART_BY_HAND if pulled else None), False
+            return (by_hand if pressed or pulled else None), False
         stale, status, problem = self._preflight()
-        if not stale:
+        if not stale and not pressed:
             return None, False
-        if status != "ok":
-            raise UpdateFailed(f"the new code does not start, so the bridge was not restarted: {problem or status}")
-        busy = [reason for reason in self._busy() if not reason.startswith(OWN_BUSY)]  # not this run itself
+        if stale and status != "ok":
+            what = "code on disk" if pressed else "new code"
+            raise UpdateFailed(f"the {what} does not start, so the bridge was not restarted: {problem or status}")
+        unreadable = self._config_problem()
+        if unreadable is not None:
+            raise UpdateFailed(f"the next start would stop at the settings file, so the bridge was not restarted: {unreadable}")
+        busy = self._others_busy()  # not this run itself
         if busy:
-            return f"{RESTART_WAITS} {'; '.join(busy[:3])}", False
+            return f"{RESTART_HELD if pressed else RESTART_WAITS} {'; '.join(busy[:3])}", False
         self._set_phase(RESTARTING)
-        self._log("  update: restarting to run the new code")
+        self._log("  update: restarting, as pressed" if pressed else "  update: restarting to run the new code")
         with self._lock:
             checked_at = self._checked_at
         if checked_at is not None:
@@ -625,7 +750,17 @@ class Updater:
         if self._restart():
             return None, True
         os.environ.pop(CHECKED_ENV, None)
-        return RESTART_BY_HAND, False
+        return by_hand, False
+
+    # -- restart, pressed -------------------------------------------------------
+    def restart(self) -> None:
+        """Restart the bridge in place because the operator pressed it (module docstring). While a
+        run is in flight it is kept, and made when that run ends."""
+        if self._begin_restart():
+            self._restart_run()
+
+    def _restart_run(self) -> None:
+        self._run_steps(lambda: self._verify_and_restart(pressed=True), what=RESTART_RUN, settles=False)
 
     def _lock_moved(self, before: GitState, after: GitState) -> bool:
         """Whether a pull changed the bridge's dependencies."""

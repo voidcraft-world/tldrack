@@ -19,6 +19,7 @@ import {
     notice_words,
     only_checking,
     page_is_newer,
+    restart_pressed,
     phase_words,
     plan_steps,
     poll_delay_ms,
@@ -27,6 +28,7 @@ import {
     update_headline,
     update_level,
     update_notice,
+    verdict_labels,
     without_code_marks,
     type UpdateState,
 } from '../../src/update/update-status.ts';
@@ -140,7 +142,7 @@ test('every phase has words, and one this page does not know is shown as spelled
         'pulling 3 commits',
         'building the page',
         'installing bridge dependencies',
-        'checking that the new code starts',
+        'checking that the code on disk starts',
         'restarting the bridge',
     ]);
     assert.equal(phase_words('pulling', view()), 'pulling');
@@ -276,13 +278,14 @@ test('a refused press starts nothing, and its sentence stands until the next pre
     let state = after_press(seen(behind()), 'apply', T0);
     state = after_reply(state, { kind: 'refused', status: 409, error: 'busy: creating worktree feat-x' }, T0 + 50, 'press');
     assert.equal(in_flight(state), false);
-    assert.equal(state.press_error, 'busy: creating worktree feat-x');
+    assert.deepEqual([state.press_error, state.press_status], ['busy: creating worktree feat-x', 409]);
     state = after_reply(state, got(behind()), T0 + 100);
     assert.equal(state.press_error, 'busy: creating worktree feat-x', 'a read does not clear what a press was told');
-    assert.equal(after_press(state, 'apply', T0 + 5_000).press_error, null);
-    // A press the bridge never heard started nothing either.
+    const again = after_press(state, 'apply', T0 + 5_000);
+    assert.deepEqual([again.press_error, again.press_status], [null, null]);
+    // A press the bridge never heard started nothing either, and has no status to show.
     const unheard = after_reply(after_press(seen(behind()), 'apply', T0), SILENT, T0 + 50, 'press');
-    assert.deepEqual([in_flight(unheard), unheard.press_error], [false, 'the bridge is not reachable']);
+    assert.deepEqual([in_flight(unheard), unheard.press_error, unheard.press_status], [false, 'the bridge is not reachable', null]);
 });
 
 test('a run that pulled but could not restart yet ends too, and the view says what it waits for', () => {
@@ -322,6 +325,85 @@ test('no answer during a run is the restart: the state is kept and drawn as rest
     assert.equal(in_flight(landed), false);
     assert.deepEqual(landed.finished, { action: 'apply', restarted: true });
     assert.equal(landed.no_view_since, null);
+});
+
+// ── a restart the operator pressed (the settings page's PLUGINS tab) ─────────
+
+test('a pressed restart is followed through the bridge’s silence to a new boot, and says so in one line', () => {
+    let state = after_press(seen(view()), 'restart', T0);
+    assert.deepEqual([in_flight(state), restart_pressed(state), shown_phase(state)], [true, true, 'starting']);
+    state = after_reply(state, got(view({ phase: 'verifying' })), T0 + 50, 'press');
+    assert.equal(shown_phase(state), 'verifying');
+    // It pulls nothing and builds nothing, so neither the ⚙ nor the card calls it an update.
+    assert.equal(notice_line(update_notice(state)!), 'RESTARTING · checking that the code on disk starts');
+    assert.deepEqual(update_headline(state, T0), { tag: 'RESTARTING', tone: 'plain', line: 'Restarting: checking that the code on disk starts…' });
+    assert.equal(only_checking(state), false);
+    state = after_reply(state, SILENT, T0 + 2_000);
+    assert.deepEqual([in_flight(state), shown_phase(state), state.read_error], [true, 'restarting', null]);
+    assert.equal(poll_delay_ms(state, false), FAST_POLL_MS);
+    const landed = after_reply(state, got(view({ boot_id: 'boot-2' })), T0 + 9_000);
+    assert.equal(in_flight(landed), false);
+    assert.equal(restart_pressed(landed), false);
+    assert.deepEqual(landed.finished, { action: 'restart', restarted: true });
+    assert.equal(finished_words(landed), 'The bridge restarted.');
+    assert.equal(update_level(landed), 'none');
+});
+
+test('a whole pressed restart can fit between two reads: the new boot alone ends it', () => {
+    const pressed = after_press(seen(view()), 'restart', T0);
+    const fast = after_reply(pressed, got(view({ boot_id: 'boot-2' })), T0 + 2_000);
+    assert.deepEqual(fast.finished, { action: 'restart', restarted: true });
+});
+
+test('a pressed restart that was held or refused ends at once, and the view’s own sentence is the answer', () => {
+    const held = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+    const broken = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
+    for (const over of [{ waiting: held }, { error: broken }, { waiting: 'this bridge cannot restart itself; run `tldrack kill`, then `tldrack up`' }]) {
+        // The press's own answer was already idle: the run was over before the bridge finished answering.
+        let state = after_press(seen(view()), 'restart', T0);
+        state = after_reply(state, got(view(over)), T0 + 50, 'press');
+        assert.equal(in_flight(state), true, 'the press’s own answer never ends a run');
+        state = after_reply(state, got(view(over)), T0 + 2_000);
+        assert.equal(in_flight(state), false, JSON.stringify(over));
+        assert.deepEqual(state.finished, { action: 'restart', restarted: false });
+        assert.equal(finished_words(state), null, 'the view’s sentence is the one answer');
+    }
+    // A bridge that said nothing and did not restart: no line is invented for it.
+    let quiet = after_press(seen(view()), 'restart', T0);
+    quiet = after_reply(quiet, got(view()), T0 + 50, 'press');
+    assert.equal(in_flight(after_reply(quiet, got(view()), T0 + 2_000)), true, 'nothing said yet: still waiting for a sign');
+    quiet = after_reply(quiet, got(view()), T0 + RUN_SETTLE_MS);
+    assert.deepEqual([in_flight(quiet), finished_words(quiet)], [false, null]);
+});
+
+test('a bridge that predates the restart action refuses the press, and nothing is followed', () => {
+    const refused = after_reply(after_press(seen(view()), 'restart', T0), { kind: 'refused', status: 400, error: 'Send {"action": "check"} or {"action": "apply"}' }, T0 + 50, 'press');
+    assert.deepEqual([in_flight(refused), refused.finished], [false, null]);
+    assert.equal(refused.press_error, 'Send {"action": "check"} or {"action": "apply"}');
+    assert.equal(refused.press_status, 400, 'the status is what tells a page this bridge has no such action');
+});
+
+test('a pressed restart’s verdict is never called an update’s, on the ⚙ or on the card', () => {
+    const held = 'the bridge was not restarted, because a plugin is busy: creating worktree feat-x';
+    const broken = 'the code on disk does not start, so the bridge was not restarted: import tldrack.main: SyntaxError';
+    assert.equal(notice_line(update_notice(seen(view({ waiting: held, last_run: 'restart' })))!), `RESTART WAITING · ${held}`);
+    assert.equal(update_notice(seen(view({ error: broken, last_run: 'restart' })))?.label, 'RESTART FAILED');
+    assert.match(update_headline(seen(view({ error: broken, last_run: 'restart' })), T0)!.line, /^The last restart failed · /);
+    // An update's own, and a bridge that predates the key, read as before.
+    assert.equal(update_notice(seen(view({ waiting: 'the restart waits for: x', last_run: 'update' })))?.label, 'UPDATE WAITING');
+    assert.equal(update_notice(seen(view({ error: 'the page build failed' })))?.label, 'UPDATE FAILED');
+    assert.match(update_headline(seen(view({ error: 'the page build failed' })), T0)!.line, /^The last update failed · /);
+    assert.deepEqual(verdict_labels(view({ last_run: 'restart' })), { failed: 'RESTART FAILED', waiting: 'RESTART WAITING' });
+    assert.deepEqual(verdict_labels(view()), { failed: 'UPDATE FAILED', waiting: 'UPDATE WAITING' });
+});
+
+test('a restart that happened stays said, whatever a later run of the new process wrote', () => {
+    let state = after_press(seen(view()), 'restart', T0);
+    state = after_reply(state, got(view({ boot_id: 'boot-2' })), T0 + 4_000);
+    assert.equal(finished_words(state), 'The bridge restarted.');
+    // An hour on, auto-update fails a build in the new process: the restart still happened.
+    state = after_reply(state, got(view({ boot_id: 'boot-2', error: 'the page build failed', last_run: 'update' })), T0 + 3_600_000);
+    assert.equal(finished_words(state), 'The bridge restarted.');
 });
 
 test('a run somebody else started (auto-update) is waited out the same way', () => {

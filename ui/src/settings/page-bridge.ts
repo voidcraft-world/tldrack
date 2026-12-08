@@ -7,9 +7,12 @@
  * RETRY bumps `asks`, and every mounted tab reloads on it.
  *
  * NO TIMER LIVES HERE. A tab reads when it mounts, when the browser tab comes back to the front,
- * and on RETRY (`use_reload`). The page has two polls, and each belongs to a card on SETUP: the
- * Laya card's, only while an install or a start is under way (owned by `LayaCard.vue` — see the
- * note there), and the update card's (owned by `update/update-poller.ts` — see the note there).
+ * and on RETRY (`use_reload`). The page has two polls. One is SETUP's Laya card's, only while an
+ * install or a start is under way (owned by `LayaCard.vue` — see the note there). The other is the
+ * update view's (owned by `update/update-poller.ts` — see the note there): SETUP's update card
+ * reads it, and so does PLUGINS, whose RESTART BRIDGE is followed through the same view. Only the
+ * open tab is mounted, so the poll runs under whichever of the two is open, and under neither on
+ * the other tabs.
  */
 import { inject, onBeforeUnmount, onMounted, provide, ref, watch, type InjectionKey, type Ref } from 'vue';
 

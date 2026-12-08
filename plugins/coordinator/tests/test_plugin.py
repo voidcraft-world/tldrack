@@ -97,7 +97,9 @@ def nothing_may_run(monkeypatch):
 def test_off_by_default_builds_nothing_and_answers_like_an_absent_plugin(host, nothing_may_run):
     coordinator = CoordinatorPlugin(host)
     assert coordinator.enabled is False
-    assert host.lines == ["  coordinator: off (set plugins.coordinator.enabled in settings.json)"]
+    assert host.lines == [
+        "  coordinator: off (set plugins.coordinator.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab)"
+    ]
     # No routes on /snapshot, and every request is the 404 a bridge without the
     # plugin answers — what every client already reads as "no coordinator here".
     assert coordinator.routes() == []
@@ -129,7 +131,9 @@ def test_only_a_json_true_turns_it_on(settings, warns, nothing_may_run):
     coordinator = CoordinatorPlugin(host)
     assert coordinator.enabled is False and coordinator.routes() == []
     assert any("must be true or false" in line for line in host.lines) is warns
-    assert host.lines[-1].endswith("off (set plugins.coordinator.enabled in settings.json)")
+    assert host.lines[-1].endswith(
+        "off (set plugins.coordinator.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab)"
+    )
 
 
 def test_a_seam_that_raises_reads_as_off(nothing_may_run):

@@ -128,6 +128,8 @@ def test_write_config_names_no_listening_plugin_and_one_shell_profile(root):
     files = dev_rack.write_config(root)
     plugins = json.loads(files["plugins.json"].read_text())
     named = {Path(path).name for path in plugins["plugins"]}
+    # The list is exact: the bridge then offers the Settings page no plugin it left out.
+    assert plugins["exact"] is True
     listening = dev_rack.listening_plugins()
     assert "phone-link" in listening  # binds 7683: the scan must see it, or it proves nothing
     assert named

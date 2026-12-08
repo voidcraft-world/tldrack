@@ -66,13 +66,14 @@ export function laya_should_poll(state: LayaState): boolean {
 /** What the base model weighs, in the words the install button and the README use. */
 export const LAYA_DOWNLOAD = 'about 800 MB';
 
-export type LayaTone = 'ok' | 'warn' | 'busy' | 'idle';
+/** `warn` is a part still to install (amber: it waits for the operator); `fail` is an install or a start that failed (red). */
+export type LayaTone = 'ok' | 'warn' | 'fail' | 'busy' | 'idle';
 
 export interface LayaCardView {
     /** The state as a short tag. */
     tag: string;
     tone: LayaTone;
-    /** One sentence: what this state means and what to press. */
+    /** One sentence: what this state means and what to press. The card keeps it in the tag's title and one press on the tag away, never on screen by default. */
     line: string;
     /** The plugin's own error text, shown verbatim in a well. */
     error: string | null;
@@ -125,7 +126,7 @@ export function laya_card_view(status: LayaInstallStatus): LayaCardView {
         case 'failed':
             return {
                 tag: 'FAILED',
-                tone: 'warn',
+                tone: 'fail',
                 line: 'The last install or start failed. START tries the model again; INSTALL repeats the install.',
                 error,
                 install: true,

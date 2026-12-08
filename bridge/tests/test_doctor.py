@@ -204,6 +204,16 @@ def test_what_is_switched_off_is_listed_not_warned_about():
     assert doctor.verdict(doctor.run_checks(facts(features_off=("code_watch",)))) == (0, "ready"), "off is a choice"
 
 
+def test_what_a_page_switched_on_is_listed_too():
+    def checks(**over):
+        return {c.name: c for c in doctor.optional_checks(facts(**over))}
+
+    assert "switched on" not in checks(), "nothing added: no line"
+    on = checks(features_on=("plugin:devices", "enabled:devices"))["switched on"]
+    assert on.level == OK and on.detail.startswith("plugin:devices, enabled:devices") and "Settings page" in on.detail
+    assert doctor.verdict(doctor.run_checks(facts(features_on=("plugin:devices",)))) == (0, "ready"), "on is a choice"
+
+
 def test_the_page_reads_the_same_checks_as_json():
     sections = doctor.run_checks(facts(profiles=[("claude", "claude", True, False)], tools={**ALL_TOOLS, "ttyd": None}))
     body = doctor.wire(sections)
