@@ -35,7 +35,7 @@ def test_a_v10_file_gains_the_ceiling_columns_and_keeps_its_leads(tmp_path):
     conn.close()
     db = rack_db.RackDb(path)
     with db.read() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION == 11
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION
         row = dict(conn.execute("SELECT merge, ceiling, ceiling_set_at FROM lead_sessions").fetchone())
     assert row == {"merge": "auto", "ceiling": None, "ceiling_set_at": None}, "never set: the default applies"
 

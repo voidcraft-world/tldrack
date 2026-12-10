@@ -226,7 +226,13 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
             return f"{step}'s brief is typed, not submitted ({d['hold']}): `{CLI} nudge {step}`"
         return f"{step}'s worker never started (idle since it appeared): `{CLI} spawn {step} --respawn`, or abandon it"
     if kind == "undelivered":
-        return f"{step} never got your tell T-{d.get('queued')} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
+        said = f"{step} never got your tell T-{d.get('queued')}"
+        if d.get("reason") not in (
+            None,
+            "stale",
+        ):  # the attempt it was bound to ended (service.py § A TELL WHILE ITS WORKER SPAWNS)
+            return f"{said}: {d['reason']}"
+        return f"{said} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
@@ -368,7 +374,8 @@ def status_text(
     if queued:
         lines += ["", f"QUEUED FOR A WORKER (typed in order when its pane is safe; `{CLI} drop T-…` takes one back)"]
         lines += [
-            f"  T-{item['id']} {item['step_id']} {item['kind']} waiting {_age(item['age'])}: "
+            f"  T-{item['id']} {item['step_id']} {item['kind']}{' (kept until delivered)' if item.get('keep') else ''} "
+            f"waiting {_age(item['age'])}: "
             f"{item.get('hold') or 'not tried yet'} · {item['text'][:100]}"
             for item in queued
         ]

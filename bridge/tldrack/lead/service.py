@@ -32,6 +32,29 @@ and the file is on disk before the line exists. A text that cannot be kept, or a
 cannot name, refuses the tell with its receipt; it never falls back to typing a cut copy. The tell's
 answer and its receipt carry `note` {path, sha256} (`brief.note_of`), so both say how it went.
 The files stay with the run's other records and go only with them (CLAUDE.md: cleanup is pressed, never scheduled).
+
+── A TELL WHILE ITS WORKER SPAWNS ────────────────────────────────────────────
+A lead spawns a worker and has its first review note ready seconds later. The worker did not exist yet,
+so the tell was refused (`no live worker`) and the note lived only in the lead's turn, to be sent again
+by hand once the worker showed up, which overnight nobody does (LEAD plan "Keep a LEAD run moving
+overnight", step 2.5). So a tell to a step that is `spawning` is queued, BOUND to that spawn attempt:
+behind the attempt's brief (`after`, pane_typist.py § BOUND AND KEPT), unpinned like it, and pinned with
+it only once the watcher has proven the worker, a live row whose parent is the run's lead (`_bind_lines`).
+
+- The attempt is the brief this spawn queued: the newest brief of the worker's session, queued since the
+  step's last `spawned` event (`_spawn_brief`). A spawn and a tell never interleave (`_spawns`), so a tell
+  never lands between a spawn's start and its brief, where it would bind to the last attempt's.
+- The pin reads its proof in the transaction that pins (`_bind_lines`): a new spawn clears the step's
+  `worker_lineage` first, so its brief and tells can never be pinned to the worker it replaced.
+- Every way an attempt ends records why its tells never arrived, on their receipts: a new spawn of the step
+  drops the earlier ones (`REPLACED`), a failed spawn drops the attempt's brief and tells (`SPAWN_FAILED`),
+  and `lead end` drops whatever still waits for the run's workers (`RUN_ENDED`). A brief dropped for any
+  other reason takes the tells bound to it (pane_typist.py `ORPHANED`). The lead hears each but its own
+  spawn and end as `undelivered`, at its next wake.
+- `lead tell --keep-until-delivered` keeps a tell past the 20-minute stale limit and the day-long age
+  limit: a review note for a worker busy all night still reaches it at its first safe moment. It is still
+  dropped, superseded or taken back like any tell, and never reaches another agent wearing the name; and a
+  kept tell whose step closes is dropped then (`STEP_ENDED`), because no clock will.
 """
 
 from __future__ import annotations
@@ -99,7 +122,17 @@ from tldrack.lead.runs import (
     next_actions,
 )
 from tldrack.lead.subscription import SubscriptionGate
-from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, Tells, TellRefused, receipt_text, refused_body, tell_id
+from tldrack.lead.tells import (
+    DELIVERED,
+    QUEUED,
+    REFUSED,
+    TELL_KIND,
+    Tells,
+    TellRefused,
+    receipt_text,
+    refused_body,
+    tell_id,
+)
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
@@ -117,6 +150,11 @@ from tldrack.pane_typist import (
 )
 
 BODY_MAX = 600 * 1024
+#: Why a waiting line never reached its worker, when the worker's spawn attempt ended (§ A TELL WHILE ITS WORKER SPAWNS).
+REPLACED = "its worker was replaced by a new spawn"
+SPAWN_FAILED = "its worker's spawn failed"
+RUN_ENDED = "the run ended"
+STEP_ENDED = "its step is"
 #: The longest tell, in characters: the route's body cap, at the six bytes JSON may spend on one (§ A LONG TELL).
 TELL_MAX = 100_000
 #: How much of a refused tell its receipt's row keeps: its start, then its length (`refused_copy`).
@@ -311,6 +349,9 @@ class LeadService:
         self._lock = threading.Lock()
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
+        # Held by a spawn from its claim to its brief, and by a tell: neither lands inside the other (§ A TELL WHILE
+        # ITS WORKER SPAWNS). Taken before `_typing`, never after it.
+        self._spawns = threading.Lock()
         self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -885,7 +926,8 @@ class LeadService:
 
     def _queued(self, steps: list[dict]) -> list[dict]:
         """Every line waiting for one of these steps' workers, oldest first: `{id, step_id, kind, age, hold,
-        text}`. What `lead status` lists, so a lead sees a held tell and can take it back (`lead drop`)."""
+        text}`, and `keep` / `after` on a kept or bound tell (pane_typist.py § BOUND AND KEPT). What `lead status`
+        lists, so a lead sees a held tell and can take it back (`lead drop`)."""
         by_session = {s["worker_session"]: s["step_id"] for s in steps if s.get("worker_session") and s["state"] not in FINAL}
         now = self._clock()
         return [
@@ -896,6 +938,8 @@ class LeadService:
                 "age": now - item["queued_at"],
                 "hold": item["hold"],
                 "text": item["text"],
+                **({"keep": True} if item["keep"] else {}),
+                **({"after": item["after"]} if item["after"] is not None else {}),
             }
             for item in self.typist.pending()
             if item["session"] in by_session
@@ -1108,6 +1152,10 @@ class LeadService:
         return 201, {"ok": True, "run": run["id"], "added": added}
 
     def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        with self._spawns:  # a tell waits for the brief it would follow (§ A TELL WHILE ITS WORKER SPAWNS)
+            return self._spawn(payload, caller)
+
+    def _spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
@@ -1189,6 +1237,12 @@ class LeadService:
             profile=profile,
             follow_up=follow_up,
         )
+        # Tells still waiting for this session were meant for the worker this spawn replaces: they never arrive, and
+        # their receipts say so. Typed ones too: a spawn starts only with no live worker there (§ A TELL WHILE ITS
+        # WORKER SPAWNS).
+        replaced = self.typist.drop_pending(session, REPLACED, kind=TELL_KIND, typed_too=True)
+        if replaced:
+            self.tells.reopen()
         if step["kind"] == "change" and branch not in workers:
             # `start_sha` is the commit this branch is cut from, so the PR's published-base check holds
             # it to the run’s base at spawn, which may advance after group creation.
@@ -1222,8 +1276,8 @@ class LeadService:
         # plugin's own first-prompt typing has no queue behind it, so a brief that met a shell's update
         # question or a trust prompt was gone, and nothing said so (2026-11-27). Here it waits, held for a
         # reason `lead status` prints, and is typed once the pane is the agent's empty input.
-        # Unpinned: /create mints the worker's lineage in its job; `_pin_lines` pins it once seen.
-        self.typist.queue(session, None, "brief", prompt)
+        # Unpinned: /create mints the worker's lineage in its job; `_bind_lines` pins it once seen.
+        self.typist.queue(session, None, FIRST_BRIEF_KIND, prompt)
         return 202, {
             "ok": True,
             "step": step["step_id"],
@@ -1233,6 +1287,7 @@ class LeadService:
             "route": why,
             "follow_up": follow_up,
             **({"respawn": True} if respawn else {}),
+            **({"replaced": replaced} if replaced else {}),
         }
 
     def _ensure_group(self, run: Mapping, base: str) -> dict:
@@ -1277,9 +1332,14 @@ class LeadService:
 
     def verb_tell(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead tell`: one message to a step's worker, answered with its receipt (lead/tells.py owns why).
-        Every refusal past the caller's own check is written down too, and answers with its T-id."""
+        Every refusal past the caller's own check is written down too, and answers with its T-id. A step still
+        spawning gets it behind its brief (§ A TELL WHILE ITS WORKER SPAWNS)."""
         live = self._live()
         _, run = self._lead(caller, live)
+        with self._spawns:
+            return self._tell(run, payload, self._live())
+
+    def _tell(self, run: Mapping[str, Any], payload: Mapping[str, Any], live: Mapping[str, dict]) -> tuple[int, dict]:
         step_id = str(payload.get("step") or "")
         text = payload.get("text")
         raw: str = text if isinstance(text, str) else ""  # as written (§ A LONG TELL IS A FILE)
@@ -1300,7 +1360,10 @@ class LeadService:
             if len(raw) > TELL_MAX:
                 raise LeadError(f"a tell is at most {TELL_MAX} characters, and this is {len(raw)}: send a summary", 413)
             worker = self._worker_row(step, live)
-            if worker is None:
+            lineage, after = self._identity(worker), None
+            if step["state"] == "spawning":  # its worker is not proven yet: the tell waits behind its brief
+                lineage, after = None, self._spawn_brief(run, step)
+            elif worker is None or not step.get("worker_lineage"):  # a name nobody proved is no worker of ours
                 raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
             line = self._tell_line(run, step["step_id"], raw, source)
         except LeadError as err:
@@ -1315,12 +1378,14 @@ class LeadService:
                     run,
                     step,
                     line,
-                    self._identity(worker),
+                    lineage,
                     question=qid,
                     resolution=raw,
                     source=source,
                     supersede=bool(payload.get("supersede")),
                     raw=refused_copy(raw),
+                    after=after,
+                    keep=payload.get("keep") is True,
                 )
             except TellRefused as err:
                 return err.status, refused_body(err)
@@ -1335,6 +1400,22 @@ class LeadService:
                     self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
             self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
         return self._told(receipt, superseded, ahead)
+
+    def _spawn_brief(self, run: Mapping, step: Mapping) -> int:
+        """The T-id of the brief a spawning step's attempt queued, which a tell to it follows (§ A TELL WHILE ITS
+        WORKER SPAWNS); a LeadError when that attempt has none a tell could follow."""
+        sid = step["step_id"]
+        spawned = [e["at"] for e in self.runs.history(run["id"], 400) if e["kind"] == "spawned" and e["step_id"] == sid]
+        line = self.typist.last_line(step["worker_session"], FIRST_BRIEF_KIND)
+        if line is None or (spawned and line["queued_at"] < spawned[-1]):
+            raise LeadError(f"{sid} is spawning and its brief is not queued: `lead status`, then `spawn {sid}` again", 409)
+        if line["dropped"] is not None:
+            raise LeadError(
+                f"{sid}'s brief T-{line['id']} was dropped ({line['dropped']}), so no tell can follow it: "
+                f"`spawn {sid} --respawn` or abandon it",
+                409,
+            )
+        return int(line["id"])
 
     def _tell_line(self, run: Mapping, step_id: str, text: str, source: str | None) -> str:
         """The line a tell is queued as: the tell itself when it is typed intact, else the line naming the file it
@@ -1375,6 +1456,7 @@ class LeadService:
             "outcome": outcome,
             **({"reason": receipt["reason"]} if receipt.get("reason") else {}),
             **({"note": receipt["note"]} if receipt.get("note") else {}),
+            **({"keep": True} if receipt.get("keep") else {}),
             **({"superseded": superseded} if superseded else {}),
         }
         if outcome == QUEUED:
@@ -2044,6 +2126,12 @@ class LeadService:
     def verb_end(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         ended = self.runs.end(run["id"], payload.get("report"))
+        # Nothing still waiting for this run's workers will be wanted: each says so on its receipt (§ A TELL WHILE
+        # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
+        with self._typing:
+            for session in {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}:
+                self.typist.drop_pending(session, RUN_ENDED)
+        self.tells.reopen()
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
         self.keys.revoke(run["lead_identity"], ENDED)
         return 200, {"ok": True, "run": ended["id"], "state": ended["state"]}
@@ -2393,7 +2481,7 @@ class LeadService:
             groups, trees = _PerRepo(self._groups), _PerRepo(self._trees)
             for run in runs:
                 changed |= self._observe_run(run, live, groups(run.get("repo")), trees(run.get("repo")))
-        self._pin_lines(runs)
+        self._bind_lines(runs)
         with self._typing:
             for run in runs:
                 changed |= self._wake(run, live)
@@ -2441,25 +2529,73 @@ class LeadService:
             changed = True
         return changed
 
-    def _pin_lines(self, runs: list[dict]) -> None:
-        """Pin each unpinned queued line (a Codex worker's brief) to its worker, once `observe` has recorded
-        `worker_lineage`, which it takes only off a live row whose parent is the run's lead. A line whose
-        session is no open step's worker any more is dropped: nobody it was meant for can appear."""
-        unpinned = {item["session"] for item in self.typist.pending() if not item["lineage"]}
-        if not unpinned:
+    def _bind_lines(self, runs: list[dict]) -> None:
+        """Pin each unpinned queued line (a worker's brief, and the tells bound behind it) to its worker, once
+        `observe` has recorded `worker_lineage`, which it takes only off a live row whose parent is the run's lead
+        (§ A TELL WHILE ITS WORKER SPAWNS). A line whose worker cannot appear any more is dropped, with why: an
+        unpinned one whose session is no open step's worker, or whose spawn failed; a kept one whose step has
+        ended, since no age limit will end it. The lead hears of each tell that went."""
+        waiting = self.typist.pending()
+        unpinned = {item["session"] for item in waiting if not item["lineage"]}
+        kept = {item["session"] for item in waiting if item["keep"]}
+        if not unpinned and not kept:
             return
         steps = {
             s["worker_session"]: s
             for run in runs
             for s in self.runs.steps(run["id"])
-            if s.get("worker_session") in unpinned and s["state"] not in FINAL
+            if s.get("worker_session") in unpinned | kept
         }
-        for session in unpinned:
+        for session in sorted(unpinned | kept):
             step = steps.get(session)
-            if step is None:
-                self.typist.drop_pending(session, "no open worker step", unpinned_only=True)
-            elif step.get("worker_lineage"):
-                self.typist.pin(session, step["worker_lineage"])
+            if step is None or step["state"] in FINAL:
+                why = "no open worker step" if step is None else f"{STEP_ENDED} {step['state']}"
+                if session in unpinned:
+                    self._drop_for(step, session, why, unpinned_only=True)
+                if session in kept:
+                    self._drop_for(step, session, why, typed_too=True, kept_only=True)
+            elif session not in unpinned:
+                continue
+            elif step["state"] == "failed":
+                failed = [
+                    e for e in self.runs.history(step["run_id"], 400) if e["kind"] == "failed" and e["step_id"] == step["step_id"]
+                ]
+                error = (failed[-1]["detail"] or {}).get("error") if failed else None
+                self._drop_for(step, session, f"{SPAWN_FAILED}: {error}" if error else SPAWN_FAILED, unpinned_only=True)
+            else:
+                with self.typist.transaction() as conn:
+                    # The proof is read where it is used: a spawn that cleared it since cannot have its brief pinned to
+                    # the worker it replaced. Read on its own connection, under this write lock, so it is the last word.
+                    now = self.runs.step(step["run_id"], step["step_id"])
+                    if now["worker_session"] == session and now["state"] not in (*FINAL, "failed") and now.get("worker_lineage"):
+                        self.typist.pin(session, now["worker_lineage"], conn=conn)
+
+    def _drop_for(
+        self,
+        step: Mapping | None,
+        session: str,
+        why: str,
+        *,
+        unpinned_only: bool = False,
+        typed_too: bool = False,
+        kept_only: bool = False,
+    ) -> None:
+        """`_bind_lines`' drop: the waiting lines of `session`, its tells first so the lead hears which ones went."""
+        with self._typing:
+            waiting = self.typist.pending(session)
+            if kept_only:  # only a tell is ever kept
+                told = [i["id"] for i in waiting if i["keep"] and self.typist.drop(i["id"], why, typed_too=typed_too)]
+            else:
+                told = self.typist.drop_waiting(session, why, kind=TELL_KIND, unpinned_only=unpinned_only, typed_too=typed_too)
+                self.typist.drop_waiting(session, why, unpinned_only=unpinned_only, typed_too=typed_too)
+        if step is not None:
+            by_id = {item["id"]: item for item in waiting}
+            now = self._clock()
+            for item_id in told:
+                item = by_id.get(item_id) or {}
+                detail = {"queued": item_id, "why": item.get("hold"), "age": now - item.get("queued_at", now), "reason": why}
+                self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
+        self.tells.reopen()
 
     def _cli_of(self, row: Mapping) -> str | None:
         return self.bridge.kind_of(row.get("profile")) if isinstance(row.get("profile"), str) else None
@@ -2472,10 +2608,12 @@ class LeadService:
         """`_flush`, by a caller already holding `_typing`."""
         typed = self.typist.flush(live, self._cli_of)
         for item in self.typist.take_dropped():
-            # A tell held past its age was dropped, never typed late (pane_typist.py § QUEUED): its lead hears.
+            # A tell held past its age was dropped, never typed late (pane_typist.py § QUEUED), or went with the brief it
+            # followed (§ BOUND AND KEPT): its lead hears.
             step = self.runs.worker_step(item["session"])
-            if step is not None and item.get("kind") == "tell":
-                detail = {"queued": item["id"], "why": item.get("hold"), "age": item.get("age"), "reason": STALE}
+            if step is not None and item.get("kind") == TELL_KIND:
+                reason = item.get("reason") or STALE  # stale, or the brief it followed went (pane_typist.py `ORPHANED`)
+                detail = {"queued": item["id"], "why": item.get("hold"), "age": item.get("age"), "reason": reason}
                 self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
         # A tell dropped by this flush (stale, the name reused) leaves the question it answered open again.
         self.tells.reopen()

@@ -879,3 +879,174 @@ def test_a_worker_on_a_background_test_wakes_its_lead_once_across_a_service_rest
     tick(rebuilt, "free", seconds=IDLE_SETTLE_SECONDS)
     tick(rebuilt, "free", seconds=600.0)
     assert len(stops(rebuilt)) == 1
+
+
+# ── a tell while its worker spawns (lead/service.py § A TELL WHILE ITS WORKER SPAWNS) ─────────────────────
+
+
+def restarted(service):
+    """A new bridge on the same rack.sqlite: a fresh typist (nothing in memory) and a fresh service."""
+    fake = service.fake
+    typist = PaneTypist(
+        service.typist.db,
+        capture=lambda s: fake.panes.get(s),
+        clock=service._clock,
+        send=lambda s, cli, text: fake.typed.append((s, text)),
+    )
+    again = type(service)(
+        runs=service.runs,
+        inbox=service.inbox,
+        typist=typist,
+        gate=service.gate,
+        bridge=service.bridge,
+        run_root=service.run_root,
+        routing_table=dict,
+        clock=service._clock,
+        keys=service.keys,
+    )
+    again.fake = fake
+    return again
+
+
+def told_to(fake, session):
+    return [text for s, text in fake.typed if s == session]
+
+
+def receipt_of(service, lead, tell):
+    return ok(service.handle("receipt", {"tell": tell}, lead))["receipt"]
+
+
+def undelivered(service, run_id):
+    return [e["detail"] for e in service.runs.history(run_id, 400) if e["kind"] == "undelivered"]
+
+
+def test_a_kept_note_sent_while_spawning_reaches_its_worker_after_its_brief_across_a_restart_and_a_day_busy(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = service.runs.step(run_id, "S1")["worker_session"]
+    ordinary = ok(service.handle("tell", {"step": "S1", "text": "use 410"}, lead))
+    kept = ok(service.handle("tell", {"step": "S1", "text": "review note: keep the 410", "keep": True}, lead))
+    assert ordinary["outcome"] == kept["outcome"] == "queued" and kept["ahead"] == 2, "both wait behind the brief"
+    assert fake.typed == []
+    service = restarted(service)  # before the worker is proven: the binding is in the rows
+    identity = worker_appears(service, fake, lead, "S1", run_id) and service.runs.step(run_id, "S1")["worker_lineage"]
+    parent = service.runs.run(run_id)["lead_identity"]
+    [brief] = told_to(fake, session)
+    assert "tldrack lead brief" in brief, "the brief goes first"
+    fake.row(session, identity, parent=parent, state="busy")
+    clock.now += 21 * 60
+    service.tick()
+    assert receipt_of(service, lead, ordinary["id"])["dropped"] == "stale", "an ordinary tell still goes stale"
+    assert [d["reason"] for d in undelivered(service, run_id)] == ["stale"]
+    clock.now += 60 * 60 * 24  # and past the day-long age limit too
+    service.tick()
+    assert len(told_to(fake, session)) == 1 and receipt_of(service, lead, kept["id"])["now"] == "queued"
+    waiting = receipt_of(service, lead, kept["id"])
+    assert waiting["keep"] is True and waiting["hold"], "a kept tell says it is kept, and why it still waits"
+    said = ok(service.handle("receipt", {"tell": kept["id"]}, lead))["text"]
+    assert f"kept until delivered, waiting: {waiting['hold']}" in said
+    [queued] = [ln for ln in ok(service.handle("status", {}, lead))["text"].splitlines() if kept["id"] + " " in ln]
+    assert "(kept until delivered)" in queued and waiting["hold"] in queued
+    fake.row(session, identity, parent=parent, state="free")
+    for _ in range(3):
+        service.tick()
+    first, second, *more = told_to(fake, session)
+    assert first == brief and second.endswith("review note: keep the 410") and more == [], "the brief, then the note, once"
+    assert receipt_of(service, lead, kept["id"])["now"] == "delivered"
+    assert {s for s, _ in fake.typed} == {session, lead}, "the worker its lead proved, and the lead's own wakes"
+
+
+def test_a_stranger_wearing_the_name_gets_nothing_and_a_failed_spawn_refuses_its_tells(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = service.runs.step(run_id, "S1")["worker_session"]
+    body = ok(service.handle("tell", {"step": "S1", "text": "review note", "keep": True}, lead))
+    fake.row(session, WORKER)  # the name, on an agent the run's lead never started
+    service.tick()
+    assert fake.typed == [] and service.runs.step(run_id, "S1")["state"] == "spawning"
+    clock.now += SPAWN_GRACE_SECONDS + 1
+    service.tick()
+    assert service.runs.step(run_id, "S1")["state"] == "failed"
+    assert told_to(fake, session) == [] and service.typist.pending(session) == []
+    now = receipt_of(service, lead, body["id"])
+    assert now["now"] == "dropped" and now["dropped"].startswith("its worker's spawn failed")
+    assert [d["queued"] for d in undelivered(service, run_id)] == [int(body["id"][2:])]
+    [wake] = told_to(fake, service.runs.run(run_id)["lead_session"])
+    assert f"S1 never got your tell {body['id']}: its worker's spawn failed" in wake, "its lead hears which tell went"
+    status, refused = service.handle("tell", {"step": "S1", "text": "again"}, lead)
+    assert status == 409 and refused["outcome"] == "refused" and "no live worker" in refused["reason"]
+
+
+def test_a_new_spawn_refuses_the_tells_its_last_worker_never_got_and_binds_the_next_ones(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    first = service.runs.step(run_id, "S1")["worker_lineage"]
+    parent = service.runs.run(run_id)["lead_identity"]
+    fake.row(session, first, parent=parent, state="busy")
+    old = ok(service.handle("tell", {"step": "S1", "text": "for the old worker", "keep": True}, lead))
+    fake.drop(session)
+    service.tick()
+    spawned = ok(service.handle("spawn", {"step": "S1", "follow_up": True}, lead))
+    assert spawned["replaced"] == 1
+    assert receipt_of(service, lead, old["id"])["dropped"] == "its worker was replaced by a new spawn"
+    new = ok(service.handle("tell", {"step": "S1", "text": "for the new worker"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    service.tick()
+    texts = told_to(fake, session)
+    assert not any("for the old worker" in t for t in texts)
+    assert texts[-1].endswith("for the new worker") and sum("for the new worker" in t for t in texts) == 1
+    assert receipt_of(service, lead, new["id"])["now"] == "delivered"
+
+
+def test_a_tell_sent_mid_spawn_waits_for_the_brief_it_follows(tmp_path):
+    import threading
+
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    answers: list = []
+    teller = threading.Thread(target=lambda: answers.append(service.handle("tell", {"step": "S1", "text": "note"}, lead)))
+    create = fake.worktree.handle_post
+
+    def slow_create(path, query, body):
+        if path == "/create":
+            teller.start()
+            teller.join(0.3)
+            assert teller.is_alive(), "the tell waits for the spawn's brief"
+        return create(path, query, body)
+
+    fake.worktree.handle_post = slow_create
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    teller.join(5)
+    status, body = answers[0]
+    assert status == 202 and body["outcome"] == "queued"
+    brief, note = service.typist.pending()
+    assert (brief["kind"], note["kind"]) == ("brief", "tell") and note["after"] == brief["id"]
+
+
+def test_ending_the_run_refuses_what_still_waits_for_its_workers(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    body = ok(service.handle("tell", {"step": "S1", "text": "note", "keep": True}, lead))
+    ok(service.handle("abandon", {"step": "S1", "reason": "plan changed"}, lead))
+    ok(service.handle("end", {"report": "done"}, lead))
+    assert service.typist.pending() == []
+    assert service.typist.line(int(body["id"][2:]))["dropped"] == "the run ended"
+
+
+def test_a_kept_tell_whose_step_closes_is_dropped_when_no_clock_would(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    lineage = service.runs.step(run_id, "S1")["worker_lineage"]
+    fake.row(session, lineage, parent=service.runs.run(run_id)["lead_identity"], state="busy")
+    body = ok(service.handle("tell", {"step": "S1", "text": "note", "keep": True}, lead))
+    service.runs.update_step(run_id, "S1", state="abandoned")
+    service.tick()
+    assert service.typist.pending() == []
+    assert receipt_of(service, lead, body["id"])["dropped"] == "its step is abandoned"

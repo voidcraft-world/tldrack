@@ -248,6 +248,14 @@ ALTER TABLE lead_sessions ADD COLUMN ceiling INTEGER;
 ALTER TABLE lead_sessions ADD COLUMN ceiling_set_at REAL;
 """
 
+#: A queued line bound behind another (`after`, the `typed_queue` id it follows: a worker's brief, for a tell sent while
+#: its worker spawns) and one its lead asked to keep until delivered (`keep`, past the stale and age limits): owned by
+#: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it did.
+_SCHEMA_V12 = """
+ALTER TABLE typed_queue ADD COLUMN after INTEGER;
+ALTER TABLE typed_queue ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -260,6 +268,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V9,
     _SCHEMA_V10,
     _SCHEMA_V11,
+    _SCHEMA_V12,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
