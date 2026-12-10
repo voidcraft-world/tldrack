@@ -353,7 +353,6 @@ class LeadService:
         self._gh_end = threading.local()  # `.at`: the end of the `lead merge` this thread runs, else None (`_gh`)
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
-        self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
@@ -2944,7 +2943,12 @@ class LeadService:
 
     def hook_tool_keyed(self, payload: Mapping[str, Any]) -> dict | None:
         """PreToolUse from a hook with no pane (a lead outside tmux): the lead's guards, by its key's conversation.
-        Grants nothing and writes nothing; any other conversation is left alone."""
+        Grants nothing. It writes one thing, in memory: the run's harness is mid-turn (`_harness_acted`), which
+        holds its stall clock for `WAIT_GRACE_SECONDS` (§ THE BACKGROUND WAIT, 8). The relayed hook carries
+        nothing only the lead's own harness has (no key, and `X-VC-Pane` is empty outside tmux), so a local
+        process that knows the lead's conversation id can keep its run from paging while it keeps posting: the
+        same-user floor lead keys already stand on (lead/keys.py § WHAT IT IS NOT). Any other conversation is
+        left alone."""
         lead = self._keyed_lead(payload)
         if lead is None:
             return None
