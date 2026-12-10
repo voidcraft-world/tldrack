@@ -26,6 +26,7 @@ import {
     type LeadModels,
     type LeadRun,
     type LeadState,
+    type LeadStalled,
     type SessionLead,
 } from '@tldrack/schemas/lead.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
@@ -33,7 +34,7 @@ import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './p
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
-export type { Decision, LeadModels, LeadRun, LeadState, SessionLead };
+export type { Decision, LeadModels, LeadRun, LeadStalled, LeadState, SessionLead };
 
 export const LEAD_POLL_MS = 4000;
 /** The bridge answers 201 once tmux holds the lead's session; the agent boots after. */
@@ -108,6 +109,42 @@ export function open_decisions(run: LeadRun): Decision[] {
 export function waiting_decisions(state: LeadState | undefined | null, lead: SessionLead | undefined | null): number {
     const run = led_run(state, lead);
     return run ? open_decisions(run).length : 0;
+}
+
+/** What the operator's page for a stall did, in the words the row's tooltip uses (`lead/stall.py` `paged`). */
+const STALL_PAGES: Readonly<Record<LeadStalled['paged'], string>> = {
+    due: 'your phone is about to be paged',
+    sent: 'your phone was paged',
+    retrying: 'paging your phone failed, retrying',
+    off: 'phone pushes are off',
+    held: "today's push budget is spent, paging when it rolls over",
+    failed: 'paging your phone failed for good',
+};
+
+/**
+ * The LEAD STALLED tag's tooltip: how many events the lead has not heard, for how long, why its wake has not
+ * landed and what the page did. `now_s` is epoch seconds. The rule that opens a stall: owned by
+ * `bridge/tldrack/lead/stall.py` — see the note there.
+ */
+export function stalled_title(stalled: LeadStalled, now_s: number): string {
+    const minutes = Math.max(0, Math.floor((now_s - stalled.since) / 60));
+    const events = `${stalled.events} event${stalled.events === 1 ? '' : 's'}`;
+    const page = STALL_PAGES[stalled.paged] + (stalled.page_error ? ` (${stalled.page_error})` : '');
+    return `This lead has not heard ${events} for ${minutes}m: ${stalled.reason}. ${page[0].toUpperCase()}${page.slice(1)}.`;
+}
+
+/**
+ * LEAD STALLED for each run NO live session leads, keyed by the session that last led it. A live lead's row
+ * carries its own (`SessionLead.stalled`); a run whose lead is gone pages the operator too (`lead/stall.py`
+ * `NO_LEAD`), so the rack draws it where that run still shows: its lead's ended row, and its row under ↺ (closed,
+ * or after a reboot).
+ */
+export function leadless_stalls(state: LeadState | undefined | null): Map<string, LeadStalled> {
+    const out = new Map<string, LeadStalled>();
+    for (const run of state?.runs ?? []) {
+        if (!run.lead_live && run.stalled && run.lead_session) out.set(run.lead_session, run.stalled);
+    }
+    return out;
 }
 
 export function deferred_count(run: LeadRun): number {

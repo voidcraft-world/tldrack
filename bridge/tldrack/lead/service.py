@@ -10,10 +10,28 @@ Who may call what (`Caller`: the session the CLI's pane names, resolved by main.
 - a LEAD verb must carry the current key of the run's lead identity, wherever the lead's conversation runs; a
   pane name alone is no lead's authority (lead/keys.py owns why, and how a key is issued, rotated and revoked);
 - a WORKER verb must come from the live session recorded as that step's worker (name and lineage);
-- the operator's verbs (`launch`, `models`, `merge-mode`) refuse any call that carries a lead key, and the
+- the operator's verbs (`launch`, `models`, `merge-mode`, `ceiling`, `rekey`) refuse any call that carries a lead key, and the
   operator's answers are inbox.py's, behind decision_secret.py.
 An agent shell runs as the same user (decision_secret.py owns that caveat). The guard that matters is that
 every verb is re-checked against the stored state.
+
+── A LONG TELL IS A FILE ─────────────────────────────────────────────────────
+A tell is typed as ONE line (pane_typist.py `one_line`): its line breaks become spaces, and past
+`LINE_MAX` it is cut with `…`. A review note is paragraphs, a list, a code block, often thousands of
+characters, so typed it arrived flattened and without its end, and nothing said so (LEAD plan "Keep a
+LEAD run moving overnight", step 2.4). So a tell is measured as the worker would read it, the WHOLE
+marked line, marker and `from=` included (brief.py `tell_line`): one that reaches the pane exactly as
+written (`pane_typist.typed_intact`) is typed; any other, by one character too, goes as a file.
+
+That file holds the lead's text byte for byte as UTF-8, nothing added, under the run's own private
+folder, `<run_root>/<run>/tells/<sha256[:16]>.md` (`plan_ask.keep_exact`: a folder only this account
+enters, a file only it reads, replaced atomically and read back). The typed line is `brief.NOTE_TELL`:
+the size, the path single-quoted and held to the prompt allow-list (`plan_ask.path_for_prompt`), the
+digest, and the text's first words. The line is what is queued, so a restart types it like any other,
+and the file is on disk before the line exists. A text that cannot be kept, or a folder a prompt
+cannot name, refuses the tell with its receipt; it never falls back to typing a cut copy. The tell's
+answer and its receipt carry `note` {path, sha256} (`brief.note_of`), so both say how it went.
+The files stay with the run's other records and go only with them (CLAUDE.md: cleanup is pressed, never scheduled).
 """
 
 from __future__ import annotations
@@ -25,7 +43,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,7 +53,7 @@ from tldrack.attention import running_descendants
 from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
-from tldrack.lead import brief
+from tldrack.lead import brief, plan_link
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
@@ -54,15 +72,25 @@ from tldrack.lead.close import (
     verify_merge,
 )
 from tldrack.lead.merge import (
+    GH_NO_TIME,
     HABIT_SAMPLE,
+    MERGE_BUDGET,
+    MERGE_DEADLINE,
     METHODS,
     PR_FIELDS,
     MergeFacts,
+    Retries,
     decide_merge,
     gets_checks,
+    gh_fits,
+    merge_fits,
     habit,
     pr_facts,
     repo_of,
+    retry_reason,
+    retry_wait,
+    retryable,
+    transient,
 )
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
@@ -70,6 +98,8 @@ from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
     FINAL,
+    NO_MORE_STEPS,
+    MAX_PARALLEL,
     QUESTION_SHOWN,
     SPAWNABLE,
     LeadError,
@@ -79,7 +109,15 @@ from tldrack.lead.runs import (
     deps_met,
     merged_overlay,
     next_actions,
+    outside_steps,
+    plan_step_in,
+    plan_waves_of,
+    SCOPE_SOURCE,
+    scope_label,
+    scope_options,
+    scope_refusal,
 )
+from tldrack.lead import stall
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, Tells, TellRefused, receipt_text, refused_body, tell_id
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
@@ -95,9 +133,22 @@ from tldrack.pane_typist import (
     plain,
     still_drafted,
     submit,
+    typed_intact,
 )
 
 BODY_MAX = 600 * 1024
+#: The longest tell, in characters: the route's body cap, at the six bytes JSON may spend on one (§ A LONG TELL).
+TELL_MAX = 100_000
+#: How much of a refused tell its receipt's row keeps: its start, then its length (`refused_copy`).
+REFUSED_COPY_CHARS = 500
+
+
+def refused_copy(text: str) -> str:
+    """What a refused tell's queue row keeps of its text: a refused tell was never sent, so the row is a record of
+    what was refused, never a second copy of a note up to the body cap. Its start, and its length when cut."""
+    return text if len(text) <= REFUSED_COPY_CHARS else f"{text[:REFUSED_COPY_CHARS]}… ({len(text)} characters)"
+
+
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
 #: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
 HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
@@ -125,6 +176,7 @@ LEAD_VERBS = (
     "close",
     "merge",
     "merge-mode",
+    "ceiling",
     "peek",
     "abandon",
     "nudge",
@@ -136,6 +188,7 @@ LEAD_VERBS = (
     "progress",
     "ready",
     "report",
+    "scope",
 )
 MAX_PLAN_BYTES = 256 * 1024
 EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit"})
@@ -154,10 +207,8 @@ GIT_TIMEOUT = 30
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
 WAITING_SHOWN_SECONDS = 60.0
-#: The typist's queue kind of a lead's wake line, and how long its events may go unheard while the lead is between
-#: turns before that is said (§ THE WAKE).
+#: The typist's queue kind of a lead's wake line (§ THE WAKE).
 WAKE_KIND = "wake"
-WAKE_ALERT_SECONDS = 15 * 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 #: The background wait (§ THE BACKGROUND WAIT): the longest one request blocks (the CLI asks again at once, so a
 #: dead client holds a thread no longer than this), how often a blocked request reads the store again whatever it
@@ -250,6 +301,12 @@ class Bridge:
     capture: Callable[[str], str | None] = capture_pane
     press_enter: Callable[[str], bool] | None = None
     sleep: Callable[[float], None] = time.sleep
+    # The operator's page for an overdue wake (lead/stall.py): notify.py `NotifyDaemon.send_event`'s `(sent, reason)`.
+    # A bridge built without it (a test) has no channel: every try reads as `unconfigured`.
+    page: Callable[[str, str], tuple[bool, str]] = lambda title, body: (False, "unconfigured")
+    # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
+    # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
+    plan_for_path: Callable[[object], dict | None] = lambda path: None
 
 
 class LeadService:
@@ -266,6 +323,8 @@ class LeadService:
         clock: Callable[[], float] = time.time,
         models: LeadModels | None = None,
         keys: LeadKeys,
+        stall_seconds: float = stall.DEFAULT_STALL_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
         self.keys = keys
@@ -284,9 +343,14 @@ class LeadService:
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
+        self._history_errors: dict[tuple[str, str], str] = {}  # what gh said when that read last failed
         # (run, step) → when `_settle_merges` last asked GitHub about that closed step's PR, and what it saw merged.
         self._settled: dict[tuple[str, str], tuple[float, bool]] = {}
         self._lock = threading.Lock()
+        # (run, step) of each `lead merge` running now: a second one of the same step waits its turn (verb_merge).
+        self._merging: set[tuple[str, str]] = set()
+        self._merging_lock = threading.Lock()
+        self._gh_end = threading.local()  # `.at`: the end of the `lead merge` this thread runs, else None (`_gh`)
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
         self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
@@ -296,6 +360,17 @@ class LeadService:
         # run → (the newest event a wait answered with, when, and the waiter it went to): § THE BACKGROUND WAIT, 5
         self._handed: dict[str, tuple[int, float, str]] = {}
         self._turn_seen: dict[str, float] = {}  # run → when its lead was last seen mid-turn (§ THE BACKGROUND WAIT, 7)
+        self._harness_seen: dict[str, float] = {}  # run → when its lead last acted by key (§ THE BACKGROUND WAIT, 8)
+        # An overdue wake's episodes, beside the run folders so a restart keeps them (lead/stall.py), and each open
+        # episode's row view, which `/snapshot` reads on every build without touching the store.
+        self.stall_seconds = stall_seconds
+        self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
+        self._stalled: dict[str, dict] = {}
+        # When the watcher last ticked, on the wall clock and on `monotonic`: their two deltas tell the machine's
+        # sleep from a slow tick (lead/stall.py `slept`). None until this bridge's first tick, which is no sleep:
+        # a restart keeps the persisted clocks.
+        self._monotonic = monotonic
+        self._last_tick: tuple[float, float] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -528,13 +603,18 @@ class LeadService:
             if now - at < (max_age if listed is not None else min(max_age, HISTORY_RETRY_SECONDS)):
                 return listed
         argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
-        code, out = self.bridge.gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        code, out = self._gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        if code and out == GH_NO_TIME:  # not asked, so no answer: status, NEXT and the watcher keep what they had
+            self._history_errors[(slug, base)] = out
+            return None
         try:
             value = json.loads(out) if code == 0 else None
         except ValueError:
             value = None
         listed = value if isinstance(value, list) else None
         self._history[(slug, base)] = (now, listed)
+        if listed is None:
+            self._history_errors[(slug, base)] = (out if code else "an answer gh pr list does not give")[:200]
         return listed
 
     def _trees(self, repo: str | None = None) -> dict[str, dict]:
@@ -744,7 +824,9 @@ class LeadService:
                 plan_path = plan_ask.path_for_prompt(plan_path, plan_ask.PATH_MAX, "that plan's path", absolute=True)
             except PlanError as err:
                 raise LeadError(f"{err}. Start the lead without a plan and name it yourself") from err
-        first = brief.launch_prompt(run["id"] if run else None, plan_path)
+        # A resumed run's boundary rides in the new lead's first line; an unrecorded one is asked for below.
+        scope = brief.scope_words(run.get("scope"), self._scope_question(run)) if run is not None else None
+        first = brief.launch_prompt(run["id"] if run else None, plan_path, scope)
         # The lead's key, bound to the conversation this launch names, is on disk before Claude starts, so its
         # first command finds it (lead/keys.py). A RESUME re-issues the run's identity: whatever conversation held
         # the run's key before (a lead resumed in another host) loses it here.
@@ -758,12 +840,23 @@ class LeadService:
             self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
         self.runs.note_lead(lineage["id"], name, profile)
+        failed: str | None = None
         if run is not None:
             self.runs.set_run(run["id"], lead_session=name, profile=profile)
             self.runs.event(run["id"], "resumed", None, {"session": name})
             self.bridge.label_lead(name, run["title"])
+            if run.get("scope") is None:
+                # The key reaches the lead through status; a failed ask is said, and status asks again.
+                failed = self._ask_scope_after(self.runs.run(run["id"]))[1]
         self._refresh_roles(self._live())
-        return 201, {"ok": True, "session": name, "profile": profile, "run": run["id"] if run else None, **pair}
+        return 201, {
+            "ok": True,
+            "session": name,
+            "profile": profile,
+            "run": run["id"] if run else None,
+            **pair,
+            **({"scope_ask_failed": failed} if failed else {}),
+        }
 
     def _pick_claude(self) -> str | None:
         claude = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) == "claude"]
@@ -783,6 +876,7 @@ class LeadService:
             text = brief.status_text(
                 None,
                 merge=self.runs.merge_mode(identity),
+                ceiling=self.runs.ceiling(identity),
                 steps=[],
                 step_lines=[],
                 questions=[],
@@ -795,12 +889,17 @@ class LeadService:
             return 200, {"ok": True, "run": None, "text": text, "orphans": [o["id"] for o in orphans]}
         # A merge verified now is proof the CLI's reconcile, right after this, ticks the plan on.
         self._settle_merges(run, self._workers(run))
+        if run.get("scope") is None:  # a run with no recorded scope learns it from the operator, once
+            self._ask_scope(run)
+            run = self.runs.run(run["id"])
         view = self._view(run, live)
+        wake = self._wake_of(run, live)  # before the read below marks the events shown
         events = self.runs.take_undelivered(run["id"])
         wait = self.wait_view(run["id"])
         text = brief.status_text(
             run,
             merge=view["merge"],
+            ceiling=self.runs.ceiling(run["lead_identity"]),
             steps=view["steps"],
             step_lines=view["lines"],
             questions=view["questions"],
@@ -814,6 +913,10 @@ class LeadService:
             queued=[item for item in view["queued"] if item["age"] >= WAITING_SHOWN_SECONDS],
             question_shown=QUESTION_SHOWN,
             wait=wait,
+            scope_asked=self._scope_question(run),
+            outside=view["outside"],
+            wake=wake,
+            stalled=self._stalled_view(run["id"]),
         )
         return 200, {
             "ok": True,
@@ -829,6 +932,8 @@ class LeadService:
             "base": run["base"],
             "merge": view["merge"],
             "wait": wait,
+            "scope": run.get("scope"),
+            "wake": wake,
         }
 
     def _view(self, run: Mapping, live: Mapping[str, dict]) -> dict:
@@ -840,6 +945,7 @@ class LeadService:
         worker_rows = {s["step_id"]: self._worker_row(s, live) for s in steps}
         waiting = self._waiting()
         brief_holds = self._brief_holds()
+        outside = outside_steps(run, steps)
         lines = [
             brief.step_line(
                 s,
@@ -849,6 +955,7 @@ class LeadService:
                 waiting=waiting.get(s.get("worker_session") or ""),
                 brief_hold=brief_holds.get(s.get("worker_session") or ""),
                 label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
+                outside_plan=outside.get(s["step_id"]),
             )
             for s in steps
         ]
@@ -869,6 +976,7 @@ class LeadService:
             "parked": parked,
             "queued": self._queued(steps),
             "merge": merge,
+            "outside": outside,
         }
 
     def _queued(self, steps: list[dict]) -> list[dict]:
@@ -964,6 +1072,11 @@ class LeadService:
     #    turn; a not-yet-typed pane line whose events the wait took is dropped. Only a lead that has not acted
     #    by then gets the pane wake too: the fallback for a harness that never re-invoked it. The other way
     #    round, the wait passes over an event a pane line typed within the same grace, until that line settles.
+    # 8. THE STALL CLOCK. An event the wait serves is not overdue (lead/stall.py `deliverable`, `_wait_serves`):
+    #    while a wait is armed, or has handed it over within the grace, as in 7; and for a lead with no rack row,
+    #    whose turn no pane shows, while its harness keeps acting by key (a verb, or a tool call or prompt its
+    #    pane-less hooks relay) within the grace, since that lead is mid-turn and re-arms when the turn ends. A
+    #    harness that never comes back stops all three, so its run stalls and pages once the grace is over.
 
     def verb_wait(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead wait`: block until this lead's run has news, then answer with one event (§ THE BACKGROUND WAIT).
@@ -1113,7 +1226,27 @@ class LeadService:
         identity = self.keys.identity_for(caller.key) if caller.key is not None else self._granted(caller, self._live())
         run = self.runs.run_for_lead(identity) if identity is not None else None
         if run is not None:
+            self._harness_acted(run["id"])
             self._run_acted(run["id"])
+
+    def _harness_acted(self, run_id: str) -> None:
+        """The run's lead did something by key: its harness is working a turn (§ THE BACKGROUND WAIT, 8)."""
+        with self._lock:
+            self._harness_seen[run_id] = self._clock()
+
+    def _wait_serves(self, run: Mapping, lead: Mapping | None, unheard: list[dict]) -> bool:
+        """§ THE BACKGROUND WAIT, 8: the background wait holds the run's oldest unheard event, so its wake is not
+        overdue yet (lead/stall.py `deliverable`). `lead`: the run's live rack row, None when it has none."""
+        if not unheard:
+            return False
+        run_id = run["id"]
+        if self._wait_holds(run_id, lead)(min(unheard, key=lambda e: (e["at"], e["id"]))):
+            return True
+        if lead is not None:  # its row says whether it is mid-turn
+            return False
+        with self._lock:
+            seen = self._harness_seen.get(run_id)
+        return seen is not None and self._clock() - seen < WAIT_GRACE_SECONDS
 
     def _run_acted(self, run_id: str) -> bool:
         """The events handed to this run's lead are heard (runs.py `lead_awake`). True when any were woken."""
@@ -1253,12 +1386,14 @@ class LeadService:
             plan_path=plan_path if isinstance(plan_path, str) else None,
             plan_text=text,
             run_dir=lambda run_id: self.run_root / run_id,
-            parallel_max=payload.get("parallel", 3),
+            parallel_max=payload.get("parallel"),  # None: the operator's ceiling (runs.py § THE WORKER CEILING)
             # The pair this lead was LAUNCHED with, read off its own stamps.
             lead_model=row.get("launch_model"),
             worker_model=row.get("subagent_model"),
             base=base,
             repo=repo,
+            through_wave=payload.get("through_wave"),
+            whole_plan=payload.get("whole_plan") is True,
         )
         self._refresh_roles(live)
         # The title is what the lead is about, so it names the rack row (lead/names.py owns why a label).
@@ -1269,11 +1404,23 @@ class LeadService:
             "plan": run["plan_path"],
             "base": run["base"],
             "repo": run.get("repo"),
+            "scope": run["scope"],
+            "text": f"Started {run['id']}. {brief.scope_line(run['scope'])}",
+            "parallel": run["parallel_max"],
+            **({"clamped_from": run["clamped_from"]} if run.get("clamped_from") else {}),
             **({"label": label} if label else {}),
         }
 
     def verb_step(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
+        if run.get("scope") is None:
+            key, _ = self._ask_scope(run)
+            where = f"the operator is asked in {key}" if key else "the operator is asked"
+            raise LeadError(
+                f"{run['id']} registers no new step: its boundary is not recorded (it started before the bridge kept "
+                f"one), and {where}. Spawn the steps it holds meanwhile.",
+                409,
+            )
         items = payload.get("steps") if isinstance(payload.get("steps"), list) else [payload]
         added = []
         for item in items:
@@ -1288,9 +1435,19 @@ class LeadService:
                 lane=item.get("lane", "claude"),
                 after=item.get("after") or (),
                 plan_step=item.get("plan_step"),
+                outside_plan=item.get("outside_plan"),
             )
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
+
+    def _cap_refusal(self, run: Mapping, steps: list[dict], live: Mapping[str, dict], step: Mapping, respawn: bool) -> str | None:
+        """Why the run's cap (at or under the operator's ceiling: runs.py § THE WORKER CEILING) holds this spawn,
+        or None. A respawn's own worker is about to go: it does not count against the cap it frees."""
+        others = [s for s in steps if not (respawn and s["step_id"] == step["step_id"])]
+        worker_live = sum(1 for s in others if self._worker_row(s, live) is not None or s["state"] == "spawning")
+        if worker_live >= run["parallel_max"]:
+            return f"{worker_live} workers are live (cap {run['parallel_max']}); close one first"
+        return None
 
     def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
@@ -1309,6 +1466,16 @@ class LeadService:
             raise LeadError(f"{step['step_id']} already has work: use `spawn {step['step_id']} --follow-up`", 409)
         if mode == "fresh" and follow_up:
             follow_up = False
+        why = scope_refusal(run, step)
+        if why is not None:
+            # The boundary refuses first, and the cap is said with it: a lead that asks the operator to move the
+            # boundary must not learn of a full cap only on its next try (runs.py § THE WORKER CEILING).
+            full = self._cap_refusal(run, self.runs.steps(run["id"]), live, step, respawn)
+            raise LeadError(
+                f"{step['step_id']} is not spawned: {why}. `{brief.CLI} abandon {step['step_id']}`, or "
+                f'`{brief.CLI} scope --ask "why"` to ask the operator to move the boundary' + (f". Also: {full}" if full else ""),
+                403,
+            )
         if respawn:
             # Only a worker the bridge proves never ran a turn is replaced (§ A WORKER THAT NEVER RAN A TURN).
             # Checked now, killed only once every other refusal below has passed, so none leaves it dead.
@@ -1328,11 +1495,9 @@ class LeadService:
             merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
             if not deps_met(step, {s["step_id"]: s for s in steps}, merged):
                 raise LeadError(f"{step['step_id']} waits for {', '.join(step['after'])}", 409)
-        # A respawn's own worker is about to go: it does not count against the cap it frees.
-        others = [s for s in steps if not (respawn and s["step_id"] == step["step_id"])]
-        worker_live = sum(1 for s in others if self._worker_row(s, live) is not None or s["state"] == "spawning")
-        if worker_live >= run["parallel_max"]:
-            raise LeadError(f"{worker_live} workers are live (cap {run['parallel_max']}); close one first", 429)
+        full = self._cap_refusal(run, steps, live, step, respawn)
+        if full is not None:
+            raise LeadError(full, 429)
         kind = "ladder_step" if step["kind"] == "change" else "report"
         profile, why = routing.resolve(self._routing(), kind, step["lane"], self.bridge.summaries(), self.bridge.ranked())
         if profile is None:
@@ -1364,7 +1529,7 @@ class LeadService:
             run = self._ensure_group(run, base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
         if respawn:
-            self._kill_unstarted(run, step, live, "respawn")
+            self._kill_unstarted(run, step, live, "respawn", spawning=True)
         self.runs.note_spawn(
             run["id"],
             step["step_id"],
@@ -1466,20 +1631,31 @@ class LeadService:
         live = self._live()
         _, run = self._lead(caller, live)
         step_id = str(payload.get("step") or "")
-        raw = " ".join(str(payload.get("text") or "").split())
+        text = payload.get("text")
+        raw: str = text if isinstance(text, str) else ""  # as written (§ A LONG TELL IS A FILE)
+        # JSON can carry half a surrogate pair, which neither a file nor the database can write: refused, and the
+        # refusal's own row keeps a copy that can be written.
+        unwritable = raw != raw.encode("utf-8", "replace").decode("utf-8")
+        if unwritable:
+            raw = raw.encode("utf-8", "replace").decode("utf-8")
         source = payload.get("from") if isinstance(payload.get("from"), str) else None
         qid = payload.get("question") if isinstance(payload.get("question"), str) and payload.get("question") else None
         step: dict | None = None
         try:
             step = self.runs.step(run["id"], step_id)
-            if not raw:
+            if not raw.strip():
                 raise LeadError("tell needs text")
+            if unwritable:
+                raise LeadError("a tell must be text: this one holds a character UTF-8 cannot write")
+            if len(raw) > TELL_MAX:
+                raise LeadError(f"a tell is at most {TELL_MAX} characters, and this is {len(raw)}: send a summary", 413)
             worker = self._worker_row(step, live)
             if worker is None:
                 raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+            line = self._tell_line(run, step["step_id"], raw, source)
         except LeadError as err:
             refused = self.tells.refuse(
-                run["id"], step_id, (step or {}).get("worker_session"), raw, err, question=qid, source=source
+                run["id"], step_id, (step or {}).get("worker_session"), refused_copy(raw), err, question=qid, source=source
             )
             return refused.status, refused_body(refused)
         # Past here the tell is queued or refused by `accept` alone: nothing after it may write a second receipt.
@@ -1488,13 +1664,13 @@ class LeadService:
                 queued_id, superseded = self.tells.accept(
                     run,
                     step,
-                    brief.tell_line(run, step["step_id"], raw, source),
+                    line,
                     self._identity(worker),
                     question=qid,
                     resolution=raw,
                     source=source,
                     supersede=bool(payload.get("supersede")),
-                    raw=raw,
+                    raw=refused_copy(raw),
                 )
             except TellRefused as err:
                 return err.status, refused_body(err)
@@ -1510,6 +1686,32 @@ class LeadService:
             self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
         return self._told(receipt, superseded, ahead)
 
+    def _tell_line(self, run: Mapping, step_id: str, text: str, source: str | None) -> str:
+        """The line a tell is queued as: the tell itself when it is typed intact, else the line naming the file it
+        is kept in (module note § A LONG TELL IS A FILE). A LeadError when it can be neither."""
+        typed = brief.tell_line(run, step_id, text, source)
+        if typed is not None:
+            return typed
+        data = text.encode("utf-8")  # `verb_tell` refused a text UTF-8 cannot write
+        try:
+            kept = plan_ask.keep_exact(self.run_root / run["id"] / "tells", data, "this long tell")
+            path = plan_ask.path_for_prompt(
+                str(kept), plan_ask.PATH_MAX, "the folder the rack keeps a long tell in", absolute=True
+            )
+        except PlanError as err:
+            raise LeadError(f"{err}; it was not sent, nor a cut copy of it", 503) from err
+        note = {
+            "path": path,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "chars": len(text),
+            "lines": len(text.splitlines()) or 1,
+            "gist": plan_ask.gist(text),
+        }
+        line = brief.note_line(run, step_id, note, source)
+        if not typed_intact(line) or brief.note_of(line) is None:
+            raise LeadError("the line naming this long tell's file would not type intact; it was not sent", 503)
+        return line
+
     @staticmethod
     def _told(receipt: Mapping[str, Any], superseded: int, ahead: int) -> tuple[int, dict]:
         """A tell's answer: its receipt's `id`, `outcome` and `reason`, and the fields a lead read before
@@ -1522,6 +1724,7 @@ class LeadService:
             "delivered": outcome == DELIVERED,
             "outcome": outcome,
             **({"reason": receipt["reason"]} if receipt.get("reason") else {}),
+            **({"note": receipt["note"]} if receipt.get("note") else {}),
             **({"superseded": superseded} if superseded else {}),
         }
         if outcome == QUEUED:
@@ -1810,42 +2013,171 @@ class LeadService:
     # ── merging (lead/merge.py; the setting: lead/runs.py § THE MERGE SETTING) ────────
 
     def verb_merge(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        """`lead merge <step>`: the bridge merges the step's PR after checking it itself (lead/merge.py). Then the
-        steps that waited on it are spawnable at once (`merged_overlay`), and `lead close` closes the step."""
-        live = self._live()
-        _, run = self._lead(caller, live)
-        step = self.runs.step(run["id"], str(payload.get("step")))
-        if step["state"] in ("pending", "spawning", "failed", "abandoned"):
-            raise LeadError(f"{step['step_id']} is {step['state']}: it has no pull request to merge", 409)
-        facts = self.merge_facts(run, step, live)
-        code, why = decide_merge(facts)
-        if code is not None:
-            return 409, {"ok": False, "code": code, "error": why}
-        claim = facts.claim_head or ""
+        """`lead merge <step>`: the bridge merges the step's PR after checking it itself (lead/merge.py), riding out
+        GitHub's passing failures (§ RETRYING A TRANSIENT FAILURE). Then the steps that waited on it are spawnable
+        at once (`merged_overlay`), and `lead close` closes the step."""
+        _, run = self._lead(caller, self._live())
+        step_id = self.runs.step(run["id"], str(payload.get("step")))["step_id"]
+        key = (run["id"], step_id)
+        with self._merging_lock:
+            if key in self._merging:
+                why = f"{step_id}'s merge is already running: its answer comes to the call that started it"
+                return 409, {"ok": False, "code": "merging", "error": why}
+            self._merging.add(key)
+        try:
+            return self._merge(run, step_id, caller)
+        finally:
+            self._gh_end.at = None
+            with self._merging_lock:
+                self._merging.discard(key)
+
+    def _gh(self, argv: list[str]) -> tuple[int, str]:
+        """`bridge.gh`, held to the end of a `lead merge` running on this thread: a call that could end past it is
+        not made (lead/merge.py § THE WHOLE COMMAND HAS ONE END). Every other thread calls gh as it always did."""
+        end = getattr(self._gh_end, "at", None)
+        if end is not None and not gh_fits(self._clock(), end):
+            return 1, GH_NO_TIME
+        return self.bridge.gh(argv)
+
+    def _merge(self, run: Mapping, step_id: str, caller: Caller) -> tuple[int, dict]:
+        """`verb_merge`'s tries, each from a fresh read (lead/merge.py § RETRYING A TRANSIENT FAILURE)."""
+        retries = Retries(started=self._clock())
+        deadline = retries.started + MERGE_DEADLINE
+        end = self._gh_end.at = retries.started + MERGE_BUDGET  # every gh call of this thread ends by it (`_gh`)
+        sent: tuple[MergeFacts, str, str] | None = None  # (facts, method, head) of a `gh pr merge` that failed
+        method: str | None = None
+        code, why = None, ""  # the last try's refusal, which an exhausted answer keeps
+
+        def refuse(status: int, refusal: str, error: str, *, again: str = "", **more: object) -> tuple[int, dict]:
+            # Once a merge was sent, no refusal is said before GitHub is asked whether it landed (§ RETRYING).
+            # `again`: when to run it again, for a refusal that ends with nothing merged as far as this command knows.
+            if sent is not None:
+                landed = self._landed(run, sent, step_id, retries, final=True)
+                if landed is not None:
+                    return landed
+                if again:  # GitHub said OPEN, and a read can lag a merge: this command cannot say nothing merged
+                    number = (repo_of(sent[0].pr_url or "") or ("", "?"))[1]
+                    error = (
+                        f"{error}. GitHub still showed PR {number} open after a merge that failed, so it may yet land: "
+                        f"the next `tldrack lead merge {step_id}` asks GitHub first whether it did, and never merges twice"
+                    )
+            elif again:
+                error = f"{error}. Nothing merged: run `tldrack lead merge {step_id}` again {again}"
+            return status, retries.refusal(refusal, error, self._clock(), **more)
+
+        def out_of_time(doing: str) -> tuple[int, dict]:
+            # A gh call skipped for want of time (`GH_NO_TIME`) is this command's limit, not GitHub's answer.
+            return refuse(503, "out_of_time", f"no time left {doing} before this command's end", again="now")
+
+        while True:
+            if retries.tries:
+                wait = retry_wait(retries.tries, deadline - self._clock())
+                if wait is None:
+                    break
+                self.bridge.log(f"lead merge {step_id}: try {retries.tries + 1} in {wait:g}s ({why[:120]})")
+                self.bridge.sleep(wait)
+            retries.tries += 1
+            if retries.tries > 1:
+                try:  # the key may have been rotated, the run ended, while this waited
+                    _, again = self._lead(caller, self._live())
+                except LeadError as err:  # a revoked key answers `no_key`, so the CLI rebinds and asks again
+                    code = getattr(err, "code", None) or "not_the_lead"
+                    return refuse(err.status, code, f"{err}: nothing more is merged for this lead")
+                if again["id"] != run["id"]:
+                    return refuse(409, "not_the_lead", f"this lead now leads {again['id']}, not {run['id']}")
+                run = again
+            if sent is not None:
+                # The last `gh pr merge` failed in a way that may have landed: ask GitHub first, setting or not.
+                landed = self._landed(run, sent, step_id, retries)
+                if landed is not None:
+                    return landed
+            step = self.runs.step(run["id"], step_id)
+            if step["state"] in ("pending", "spawning", "failed", "abandoned"):
+                return refuse(409, "no_pr", f"{step_id} is {step['state']}: it has no pull request to merge")
+            facts = self.merge_facts(run, step, self._live())
+            code, why = decide_merge(facts)
+            if code is not None and GH_NO_TIME in why:
+                return out_of_time("to read the PR")
+            if code is not None:
+                if retryable(code, why):
+                    retries.retried(retry_reason(code, why, "reading the PR"))
+                    continue
+                return refuse(409, code, why)
+            slug, number = repo_of(facts.pr_url or "") or ("", "")
+            if method is None:
+                method, why, again_later = self._merge_method(run, slug)
+                if method is None and GH_NO_TIME in why:
+                    return out_of_time("to work out how it merges")
+                if method is None:
+                    if again_later:
+                        code = "gh_error"
+                        retries.retried(retry_reason(code, why, "working out the method"))
+                        continue
+                    return refuse(409, "no_method", why)
+            claim = facts.claim_head or ""
+            if not merge_fits(self._clock(), end):
+                return out_of_time(f"to merge PR {number} and record it")
+            # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
+            exit_code, out = self._gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
+            if exit_code == 0:
+                return self._record_merge(run, step_id, facts, method, retries)
+            if not transient(out):
+                return refuse(502, "github_refused", f"GitHub refused the merge of PR {number}: {out}")
+            sent, code, why = (facts, method, claim), "github_unavailable", f"GitHub failed while merging PR {number}: {out}"
+            retries.retried(retry_reason(code, why, "merging"))
+        # Spent: the last try's own refusal (`unknown`, `gh_error`), or `github_unavailable` for a failed merge.
+        status = 503 if code == "github_unavailable" else 409
+        return refuse(status, code or "gh_error", why, again="in a few minutes", exhausted=True)
+
+    def _landed(
+        self, run: Mapping, sent: tuple[MergeFacts, str, str], step_id: str, retries: Retries, *, final: bool = False
+    ) -> tuple[int, dict] | None:
+        """Did the `gh pr merge` that failed land after all (lead/merge.py § RETRYING A TRANSIENT FAILURE)? Its
+        recorded merge when GitHub says merged at the commit sent, a refusal when merged at another head, None
+        when it is still open and the tries go on. A read gh cannot give is None too, unless it is `final` or
+        not GitHub's passing trouble: then the merge may have landed, and that is the answer."""
+        facts, method, head = sent
         slug, number = repo_of(facts.pr_url or "") or ("", "")
-        method, why = self._merge_method(run, slug)
-        if method is None:
-            return 409, {"ok": False, "code": "no_method", "error": why}
-        # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
-        exit_code, out = self.bridge.gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
-        if exit_code:
-            return 502, {"ok": False, "code": "github_refused", "error": f"GitHub refused the merge of PR {number}: {out}"}
-        exit_code, out = self.bridge.gh(["gh", "pr", "view", number, "--repo", slug, "--json", "state,mergeCommit"])
+        code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", PR_FIELDS])
+        pr = pr_facts(out) if code == 0 else None
+        if pr is None:
+            if not final and transient(out):
+                return None
+            error = (
+                f"GitHub failed while merging PR {number}, and gh cannot say whether it merged ({out[:200]}): "
+                f"`tldrack lead status` shows it once GitHub answers; `tldrack lead merge {step_id}` again never merges twice"
+            )
+            return 502, retries.refusal("merge_unconfirmed", error, self._clock())
+        if pr["state"] != "MERGED":
+            return None
+        if pr["head_sha"] != head:
+            error = f"PR {number} merged at {pr['head_sha'][:12]}, not the tested commit {head[:12]} this merge sent"
+            return 409, retries.refusal("merged", error, self._clock())
+        return self._record_merge(run, step_id, facts, method, retries)
+
+    def _record_merge(self, run: Mapping, step_id: str, facts: MergeFacts, method: str, retries: Retries) -> tuple[int, dict]:
+        """GitHub merged the step's PR at its tested commit: read the merge commit, store the merge on the step,
+        and say which steps can spawn now."""
+        slug, number = repo_of(facts.pr_url or "") or ("", "")
+        # One read for the merge commit. GitHub took this merge, so a read that fails records it all the same, with
+        # no commit; only a state GitHub names that is not MERGED (a merge queue) leaves it unrecorded.
+        exit_code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", "state,mergeCommit"])
         after = _json_object(out) if exit_code == 0 else {}
-        if str(after.get("state") or "").upper() != "MERGED":
-            return 502, {
-                "ok": False,
-                "code": "not_merged",
-                "error": f"gh merged PR {number} without an error, but GitHub does not say MERGED (a merge queue?): "
-                "`lead status` shows it once it lands",
-            }
+        state = str(after.get("state") or "").upper()
+        if state and state != "MERGED":
+            error = (
+                f"gh merged PR {number} without an error, but GitHub says {state}, not MERGED (a merge queue?): "
+                "`lead status` shows it once it lands"
+            )
+            return 502, retries.refusal("not_merged", error, self._clock())
+        step = self.runs.step(run["id"], step_id)
         commit = (after.get("mergeCommit") or {}).get("oid") if isinstance(after.get("mergeCommit"), dict) else None
         record = {
             "pr": int(number),
             "url": facts.pr_url,
             "branch": facts.branch,
             "base": facts.base,
-            "head": claim,
+            "head": facts.claim_head or "",
             "commit": commit if isinstance(commit, str) else None,
             "method": method.removeprefix("--"),
             "at": self._clock(),
@@ -1854,7 +2186,7 @@ class LeadService:
         # The watcher must not announce this merge a second time: its last-seen facts already say merged.
         observed = {**(step.get("observed") or {}), "pr_state": "merged"}
         detail = {"pr": facts.pr_url, "by": "lead merge", "method": record["method"]}
-        self.runs.update_step(run["id"], step["step_id"], merged=record, observed=observed, event=("merged", detail))
+        self.runs.update_step(run["id"], step_id, merged=record, observed=observed, event=("merged", detail))
         steps = self.runs.steps(run["id"])
         workers = self._workers(run)
         merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
@@ -1862,24 +2194,26 @@ class LeadService:
         spawnable = [
             s["step_id"]
             for s in steps
-            if step["step_id"] in s["after"] and s["state"] in ("pending", "failed") and deps_met(s, by_id, merged)
+            if step_id in s["after"] and s["state"] in ("pending", "failed") and deps_met(s, by_id, merged)
         ]
         return 200, {
             "ok": True,
-            "step": step["step_id"],
+            "step": step_id,
             "pr": int(number),
             "method": record["method"],
             "commit": record["commit"],
             "spawnable": spawnable,
-            "next": f"`tldrack lead close {step['step_id']}`"
+            "next": f"`tldrack lead close {step_id}`"
             + (f", then spawn {', '.join(spawnable)}" if spawnable else "")
             + (" (already closed)" if step["state"] == "closed" else ""),
+            **retries.fields(self._clock()),
         }
 
     def merge_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> MergeFacts:
         """What `decide_merge` reads: the bridge's store and the task group's record, then GitHub's own view of
         the PR. GitHub is asked only when the setting and the record already allow a merge."""
-        worker = self._workers(run).get(step.get("branch") or "") or {}
+        groups = self._groups(run.get("repo"))
+        worker = self._workers(run, groups).get(step.get("branch") or "") or {}
         row = self._worker_row(step, live)
         head = str(worker.get("head") or "")
         facts = MergeFacts(
@@ -1892,10 +2226,13 @@ class LeadService:
             worker_state=row.get("state") if row is not None else None,
             already_merged=worker.get("pr_state") == "merged",
         )
+        if run.get("group_id") and run["group_id"] not in groups:  # lead/merge.py § RETRYING: a hiccup, not no PR
+            facts.worker_error = "it did not list this run's task group"
+            return facts
         where = repo_of(facts.pr_url or "")
         if facts.mode != AUTO_MERGE or facts.kind != "change" or facts.already_merged or where is None:
             return facts
-        code, out = self.bridge.gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
+        code, out = self._gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
         if code:
             facts.gh_error = out[:300]
             return facts
@@ -1908,19 +2245,26 @@ class LeadService:
             # No check at all: has it none, or have they not started? (merge.py § CHECKS THAT NEVER STARTED)
             facts.repo_checks = gets_checks(self._merged_history(where[0], facts.base, max_age=0))
             if facts.repo_checks is None:
-                facts.gh_error = f"gh pr list of {where[0]}'s merged pull requests failed"
+                said = self._history_errors.get((where[0], facts.base), "no answer")
+                facts.gh_error = f"gh pr list of {where[0]}'s merged pull requests failed: {said}"
         return facts
 
-    def _merge_method(self, run: Mapping, slug: str) -> tuple[str | None, str]:
-        """(the `gh pr merge` flag, "") for the repository's habit (lead/merge.py § THE METHOD IS THE REPOSITORY'S
-        HABIT), or (None, why)."""
+    def _merge_method(self, run: Mapping, slug: str) -> tuple[str | None, str, bool]:
+        """(the `gh pr merge` flag, "", False) for the repository's habit (lead/merge.py § THE METHOD IS THE
+        REPOSITORY'S HABIT), or (None, why, whether a later try may read it): never a method from a failed read."""
         fields = ",".join(key for _flag, key in METHODS)
-        code, out = self.bridge.gh(["gh", "repo", "view", slug, "--json", fields])
+        code, out = self._gh(["gh", "repo", "view", slug, "--json", fields])
         allowed = _json_object(out) if code == 0 else None
         if not allowed:
-            return None, f"gh could not read how {slug} merges: {out[:200]}"
-        # The read `merge_facts` may just have made serves here too: one `gh pr list` per merge, not two.
-        listed = self._merged_history(slug, run["base"], max_age=HISTORY_RETRY_SECONDS) or []
+            return None, f"gh could not read how {slug} merges: {out[:200]}", transient(out)
+        # The read `merge_facts` may just have made serves here too: one `gh pr list` per merge, not two. A failed
+        # one is read again at once: only an answer says the habit.
+        cached = self._history.get((slug, run["base"]))
+        fresh = HISTORY_RETRY_SECONDS if cached is not None and cached[1] is not None else 0
+        listed = self._merged_history(slug, run["base"], max_age=fresh)
+        if listed is None:
+            said = self._history_errors.get((slug, run["base"]), "no answer")
+            return None, f"gh could not list {slug}'s merged pull requests, which say its habit: {said}", transient(said)
         oids = [
             item["mergeCommit"]["oid"]
             for item in listed
@@ -1933,27 +2277,37 @@ class LeadService:
             root = self._repo_root(run)
             code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
             if code:  # the merge commits are on origin's base: fetch it once and ask again
-                self._origin_base(run)
+                try:
+                    self._origin_base(run)
+                except LeadError as err:
+                    return None, f"{err}, which holds the merge commits that say {slug}'s habit", True
                 code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
-            parents = [len(line.split()) - 1 for line in out.splitlines() if line.strip()] if code == 0 else []
+            if code:
+                return None, f"git could not read the merge commits of {slug}'s last merged pull requests", True
+            parents = [len(line.split()) - 1 for line in out.splitlines() if line.strip()]
         method = habit(allowed, parents)
         if method is None:
-            return None, f"{slug} allows no merge method gh can use"
-        return method, ""
+            return None, f"{slug} allows no merge method gh can use", False
+        return method, "", False
 
-    def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
-        (lead/runs.py § THE MERGE SETTING). Refused from a rack pane: a lead does not decide whether it may
-        merge. A label, like every caller check here (see the module docstring)."""
-        if caller.session is not None:
-            raise LeadError("the merge setting is the operator's: the toggle on the lead's pane", 403)
+    def _operator_lead(self, payload: Mapping[str, Any], caller: Caller, what: str) -> tuple[str, str]:
+        """(session, identity) of the live LEAD an operator setting on its pane names. Refused from a rack pane:
+        a lead does not set its own limits. A label, like every caller check here (see the module docstring);
+        the decision secret in front of the route is the friction (main.py `OPERATOR_LEAD_VERBS`)."""
+        if caller.session is not None or caller.pane is not None:
+            raise LeadError(f"{what} is the operator's: the control on the lead's pane", 403)
         session = payload.get("lead")
         if not isinstance(session, str) or not NAME_RE.fullmatch(session):
             raise LeadError("name the lead's session: lead")
-        live = self._live()
-        identity = self._identity(live.get(session))
+        identity = self._identity(self._live().get(session))
         if identity is None or identity not in self.runs.lead_identities():
             raise LeadError(f"'{session}' is not a live LEAD", 404)
+        return session, identity
+
+    def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
+        (lead/runs.py § THE MERGE SETTING)."""
+        session, identity = self._operator_lead(payload, caller, "the merge setting")
         mode = self.runs.set_merge_mode(identity, session, payload.get("merge"))
         run = self.runs.run_for_lead(identity)
         if run is not None:
@@ -1961,10 +2315,22 @@ class LeadService:
         self.bridge.log(f"  lead merge setting: {session}: {mode}")
         return 200, {"ok": True, **self.merge_view(session)}
 
+    def verb_ceiling(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/ceiling {lead: <session>, parallel: 1–8}` — the operator's MAX WORKERS stepper on a lead's
+        pane (lead/runs.py § THE WORKER CEILING). Lowering it under the open run's cap lowers the cap, and the
+        lead is woken by the `cap` event; raising it reaches the lead in its next prompt hook."""
+        session, identity = self._operator_lead(payload, caller, "the worker ceiling")
+        result = self.runs.set_ceiling(identity, session, payload.get("parallel"))
+        lowered = f" (run cap {result['lowered_from']} → {result['ceiling']})" if result["lowered_from"] else ""
+        self.bridge.log(f"  lead worker ceiling: {session}: {result['ceiling']}{lowered}")
+        return 200, {"ok": True, "lowered_from": result["lowered_from"], **self.merge_view(session)}
+
     def merge_view(self, session: str) -> dict:
-        """`GET /lead/state?session=` — what the pane's toggle draws: whether `session` is a live LEAD (launched as
-        one, or leading a run), its merge setting, and the two states' words (brief.py `MERGE_STATES`)."""
-        identity = self._identity(self._live().get(session))
+        """`GET /lead/state?session=` — what the pane's controls draw: whether `session` is a live LEAD (launched as
+        one, or leading a run), its merge setting and the two states' words (brief.py `MERGE_STATES`), and its
+        worker ceiling beside the run's own cap and live workers (runs.py § THE WORKER CEILING). Additive only."""
+        live = self._live()
+        identity = self._identity(live.get(session))
         if identity is None or identity not in self.runs.lead_identities():
             return {"session": session, "lead": False}
         run = self.runs.run_for_lead(identity)
@@ -1977,6 +2343,10 @@ class LeadService:
             # Draw REKEY: this lead's pane was refused for want of a key in the last hour, and no grant waits
             # (lead/keys.py § WHEN IT CHANGES). Additive, and only when true: an older page ignores it.
             **({"rekey": True} if self._wants_rekey(identity) else {}),
+            "ceiling": self.runs.ceiling(identity),
+            "ceiling_max": MAX_PARALLEL,
+            "run_cap": run["parallel_max"] if run else None,
+            "worker_live": self._worker_live(run, live) if run else 0,
         }
 
     def _wants_rekey(self, identity: str) -> bool:
@@ -2103,9 +2473,11 @@ class LeadService:
         if why:
             raise LeadError(f"{step['step_id']}'s worker ({step['worker_session']}) is live and {why}: no {verb} of it", 409)
 
-    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str) -> str:
+    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str, *, spawning: bool = False) -> str:
         """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
-        check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay."""
+        check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay.
+        `spawning`: a respawn, which re-reads the operator's boundary just before the kill, so a scope narrowed
+        since `verb_spawn` checked it leaves the worker alive rather than killed with no successor."""
         session = step["worker_session"]
         self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
         with self._typing:  # no flush is mid-submit while this holds
@@ -2116,6 +2488,10 @@ class LeadService:
             if why is None and WORKING_MARKER in plain(self.bridge.capture(session) or "").lower():
                 why = "its pane draws a running turn"
             self._refuse_unless_unstarted(step, why, verb)
+            if spawning:
+                past = scope_refusal(self.runs.run(run["id"]), self.runs.step(run["id"], step["step_id"]))
+                if past is not None:
+                    raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {past}", 403)
             status, body = self.bridge.kill(session)
             if status >= 400:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
@@ -2212,8 +2588,124 @@ class LeadService:
             raise LeadError("could not restamp this session with the run's identity: the run was not adopted", 500)
         self.runs.set_run(run["id"], lead_session=session)
         self.runs.event(run["id"], "resumed", None, {"session": session})
+        # After the key and the restamp: its next prompt already names the run and its scope, not only after the
+        # watcher's next tick.
+        self._refresh_roles(self._live())
         label = self.bridge.label_lead(session, run["title"])
-        return 200, {"ok": True, "run": run["id"], **({"label": label} if label else {})}
+        run = self.runs.run(run["id"])
+        asked, failed = self._ask_scope_after(run) if run.get("scope") is None else (self._scope_question(run), None)
+        line = brief.scope_line(run.get("scope"), asked, self._outside(run))
+        text = f"You lead {run['id']} · {run['title']} now. {line}{f' {failed}.' if failed else ''} Run `{brief.CLI} status`."
+        return 200, {
+            "ok": True,
+            "run": run["id"],
+            "scope": run.get("scope"),
+            "text": text,
+            **({"scope_ask_failed": failed} if failed else {}),
+            **({"label": label} if label else {}),
+        }
+
+    # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
+
+    def verb_scope(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead scope [--ask "why"]`: the run's boundary, or a question asking the operator to set or move it.
+        No lead verb moves it: only the operator's answer does. `said` is what became of the reason, truthfully."""
+        _, run = self._lead(caller, self._live())
+        why = flat(payload.get("ask"), MAX_REASON)
+        if payload.get("ask") is not None and not why:
+            raise LeadError('say why the boundary should move: `lead scope --ask "…"`')
+        if why or run.get("scope") is None:
+            asked, said = self._ask_scope(run, why)
+        else:
+            asked, said = self._scope_question(run), ""
+        line = brief.scope_line(run.get("scope"), asked, self._outside(run))
+        return 200, {
+            "ok": True,
+            "run": run["id"],
+            "scope": run.get("scope"),
+            "asked": asked,
+            "text": f"{said} {line}".strip(),
+        }
+
+    def _scope_question(self, run: Mapping) -> str | None:
+        """The run's scope question while it is open, else None. Only a row `_ask_scope` opened counts: it carries
+        the reserved source (runs.py § THE OPERATOR'S BOUNDARY)."""
+        key = run.get("scope_asked")
+        found = self.inbox.get(key) if key else None
+        return key if found is not None and found["state"] == "open" and found["source"] == SCOPE_SOURCE else None
+
+    def _outside(self, run: Mapping) -> list[str]:
+        return list(outside_steps(run, self.runs.steps(run["id"])))
+
+    def _plan_waves(self, run: Mapping) -> dict:
+        """`run` with its plan's waves known: a run with no `plan_waves` reads them once off its own frozen plan copy,
+        the plan as it stood when the run started (runs.py § THE OPERATOR'S BOUNDARY)."""
+        if run.get("plan_waves") is not None:
+            return dict(run)
+        try:
+            text = (self.run_root / run["id"] / "plan.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        return self.runs.note_plan_waves(run["id"], plan_waves_of(text))
+
+    def _ask_scope_after(self, run: Mapping) -> tuple[str | None, str | None]:
+        """`_ask_scope` for a verb whose own work has already committed (an adoption, a resume): `(the question's
+        key or None, None)`, or `(None, why the ask failed)`. Whatever the inbox does, the verb still answers for
+        what it did: a lead that now holds the run must not read a failure for it. The scope stays unrecorded,
+        and `lead status` or `lead scope` asks again."""
+        try:
+            return self._ask_scope(run)[0], None
+        except Exception as err:  # the adoption stands whatever the inbox raised
+            return None, f"The operator was not asked for this run's scope ({err}): `{brief.CLI} scope` asks again"
+
+    def _ask_scope(self, run: Mapping, why: str = "") -> tuple[str | None, str]:
+        """Ask the operator, in the inbox, how far this run may go: `(the open scope question's key or None, what
+        became of the ask, as one true sentence)`. Its assumption is what holds meanwhile: no more steps for an
+        unrecorded run, the current scope for a recorded one, so KEEP changes nothing that is enforced. It is
+        asked under `SCOPE_SOURCE`, so no row a lead opened can stand in for it. runs.py `_on_scope_decision`
+        applies the answer."""
+        open_key = self._scope_question(run)
+        if open_key is not None:
+            unrecorded = " so your reason was not recorded:" if why else ""
+            return open_key, f"{open_key} is already open,{unrecorded} it waits on the operator."
+        earlier = self.inbox.get(run["scope_asked"]) if run.get("scope_asked") else None
+        run = self._plan_waves(run)
+        waves, scope = run.get("plan_waves") or {}, run.get("scope")
+        reached = [waves[p] for s in self.runs.steps(run["id"]) if (p := plan_step_in(s, waves)) is not None]
+        shape = (
+            f"Its plan has waves 1–{max(waves.values())}; a wave is a step's depth in the plan's dependencies."
+            if waves
+            else "Its plan is not a tldrack plan, so it has no waves: the whole plan, or no more steps."
+        )
+        detail = [
+            f"Run {run['id']} · {run['title']}. Its scope now: {brief.scope_words(scope)}.",
+            shape,
+            f"{NO_MORE_STEPS}: the run finishes the steps it holds and adds none.",
+        ]
+        if why:
+            detail.append(f"The lead asks: {why}")
+        if earlier is not None and earlier.get("state") in ("answered", "dismissed"):
+            detail.append(f"Asked before as {earlier['key']} ({earlier['state']}).")
+        title = f"How far may LEAD run {run['id']} go?" if scope is None else f"Move LEAD run {run['id']}'s boundary?"
+        asked = self.inbox.ask(
+            source=SCOPE_SOURCE,
+            title=title,
+            detail=" ".join(detail),
+            blocking=False,
+            assumption=scope_label(scope),
+            options=scope_options(waves, reached),
+            session=run.get("lead_session"),
+            run_id=run["id"],
+        )
+        if asked["outcome"] in ("opened", "existing"):
+            self.runs.note_scope_asked(run["id"], asked["key"])
+            return asked["key"], f"Asked the operator in {asked['key']}."
+        # The same question, word for word, was settled before: nothing new is asked, and the reason is not recorded.
+        return None, (
+            f"The operator already settled this exact question as {asked['key']} ({asked['outcome']}"
+            + (f": {asked['answer']}" if asked.get("answer") else "")
+            + "), so nothing was asked and your reason was not recorded. Give a different reason, or work within the scope."
+        )
 
     # ── the worker's verbs ──────────────────────────────────────────────────────
 
@@ -2221,13 +2713,23 @@ class LeadService:
         live = self._live()
         _, run = self._lead(caller, live)
         run = self.runs.set_cap(run["id"], payload.get("parallel"))
+        return 200, {
+            "ok": True,
+            "run": run["id"],
+            "parallel": run["parallel_max"],
+            "ceiling": self.runs.ceiling(run["lead_identity"]),
+            "worker_live": self._worker_live(run, live),
+        }
+
+    def _worker_live(self, run: Mapping, live: Mapping[str, dict]) -> int:
         steps = self.runs.steps(run["id"])
-        worker_live = sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
-        return 200, {"ok": True, "run": run["id"], "parallel": run["parallel_max"], "worker_live": worker_live}
+        return sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
 
     def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
-        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]))}
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
+        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]), notes)}
 
     def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
@@ -2289,7 +2791,10 @@ class LeadService:
             workers = self._workers(run, groups(run.get("repo")))
             steps = []
             parked = self.inbox.parked_steps(run["id"])
-            for s in self.runs.steps(run["id"]):
+            run_steps = self.runs.steps(run["id"])
+            # Under a wave scope, the steps that deliver no plan step (runs.py § THE OPERATOR'S BOUNDARY).
+            outside = outside_steps(run, run_steps)
+            for s in run_steps:
                 w = workers.get(s.get("branch") or "") or {}
                 steps.append(
                     {
@@ -2310,6 +2815,8 @@ class LeadService:
                         "plan_step": s.get("plan_step"),
                         # What the plan's tick reads (lead/close.py § MERGE EVIDENCE): null until its PR is verified merged.
                         "merge_proof": merge_proof(s),
+                        # Why it is work outside the plan under a wave scope, else null.
+                        "outside_plan": outside.get(s["step_id"]),
                     }
                 )
             lead = self._lead_row(run, live)
@@ -2329,9 +2836,15 @@ class LeadService:
                     "lead_model": run.get("lead_model"),
                     "worker_model": run.get("worker_model"),
                     "merge": self.runs.merge_mode(run["lead_identity"]),
+                    # The operator's boundary (runs.py § THE OPERATOR'S BOUNDARY): null while unrecorded.
+                    "scope": run.get("scope"),
+                    "scope_text": brief.scope_words(run.get("scope"), self._scope_question(run), outside),
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
+                    # The oldest event its lead has not heard and why, and the open LEAD STALLED episode (lead/stall.py).
+                    "wake": self._wake_of(run, live),
+                    "stalled": self._stalled_view(run["id"]),
                 }
             )
         return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}
@@ -2390,6 +2903,8 @@ class LeadService:
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
                     # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.
                     "merge": self._merge_of(row.get("session") or ""),
+                    # The rack's LEAD STALLED: owned by lead/stall.py — see the note there. Null while none is open.
+                    "stalled": self._stalled_view(role[1]) if role[1] else None,
                 }
             }
         worker = {"run": role[1], "step": role[2]}
@@ -2434,6 +2949,8 @@ class LeadService:
         if lead is None:
             return None
         run = lead[1]
+        if run is not None:
+            self._harness_acted(run["id"])  # a tool call: its harness is mid-turn (§ THE BACKGROUND WAIT, 8)
         return _lead_tool_guard(payload.get("tool_name"), payload, capped=bool(run and run.get("worker_model")))
 
     def hook_prompt_keyed(self, payload: Mapping[str, Any]) -> str | None:
@@ -2442,22 +2959,40 @@ class LeadService:
         if lead is None:
             return None
         identity, run = lead
-        return brief.lead_context(run["id"] if run else None, self.runs.merge_mode(identity))
+        run_id = run["id"] if run else None
+        if run_id is not None:
+            self._harness_acted(run_id)  # a prompt starts its turn (§ THE BACKGROUND WAIT, 8)
+        return brief.lead_context(run_id, self.runs.merge_mode(identity), self.runs.ceiling(identity), self._scope_of(run_id))
 
     def hook_prompt(self, session: str) -> str | None:
-        """The role restated on every prompt; a lead's names its merge setting, so a flip reaches it on its next
-        prompt or wake (runs.py § THE MERGE SETTING)."""
+        """The role restated on every prompt; a lead's names its merge setting and worker ceiling, so a change
+        reaches it on its next prompt or wake (runs.py § THE MERGE SETTING, § THE WORKER CEILING)."""
         role = self.role_of(session)
         if role is None:
             return None
         if role[0] == "lead":
-            return brief.lead_context(role[1], self._merge_of(session))
+            identity = self._lead_id_of(session)
+            return brief.lead_context(
+                role[1], self.runs.merge_mode(identity), self.runs.ceiling(identity), self._scope_of(role[1])
+            )
         return brief.worker_context(role[1], role[2])
 
-    def _merge_of(self, session: str) -> str:
+    def _scope_of(self, run_id: str | None) -> str | None:
+        """A lead prompt's scope sentence, or None when it leads no run."""
+        if not run_id:
+            return None
+        try:
+            run = self.runs.run(run_id)
+        except LeadError:
+            return None
+        return brief.scope_line(run.get("scope"), self._scope_question(run), self._outside(run))
+
+    def _lead_id_of(self, session: str) -> str | None:
         with self._lock:
-            identity = self._lead_ids.get(session)
-        return self.runs.merge_mode(identity)
+            return self._lead_ids.get(session)
+
+    def _merge_of(self, session: str) -> str:
+        return self.runs.merge_mode(self._lead_id_of(session))
 
     # ── the watcher ───────────────────────────────────────────────────────────
     #
@@ -2484,9 +3019,8 @@ class LeadService:
     #    stays pending, never woken, and survives a restart (its `typed_at` is in the row).
     # 4. FLUSH types what is safe (the typist's rules), then SETTLE again, so a wake the screen proves lands
     #    in the same tick.
-    # 5. SAY SO. Events unheard past `WAKE_ALERT_SECONDS` while the lead is between turns, held for any
-    #    reason, is one log line and one push per run, until a wake lands. A lead mid-turn (busy, background,
-    #    or on a prompt the notifier already owns) is not a held wake.
+    # 5. SAY SO. An overdue wake is shown in `lead status`, drawn LEAD STALLED on the rack and paged to the operator
+    #    once per episode: owned by lead/stall.py — see the note there.
 
     def tick(self) -> None:
         runs = self.runs.runs()
@@ -2497,8 +3031,10 @@ class LeadService:
         live = self._live() if runs or self._heard or self.typist.pending() else {}
         if self._heard:
             self._forget_gone(live)
-        if not runs and not self.typist.pending():
-            return
+        if not runs:
+            self._forget_stalls([])  # no run is open: no episode is either (lead/stall.py)
+            if not self.typist.pending():
+                return
         self._refresh_roles(live)
         changed = False
         if runs:
@@ -2511,9 +3047,18 @@ class LeadService:
             for run in runs:
                 changed |= self._wake(run, live)
         typed = self._flush(live)
-        for run in self.runs.runs():
+        open_runs = self.runs.runs()
+        now, mono = self._clock(), self._monotonic()
+        last, self._last_tick = self._last_tick, (now, mono)
+        after_gap = last is not None and stall.slept(now - last[0], mono - last[1])
+        for run in open_runs:
             changed |= self._settle_wakes(run["id"])
-            self._say_held_wake(run, live)
+            try:
+                changed |= self._watch_stall(run, live, after_gap=after_gap)
+            except Exception as err:  # one run's stall may never cost another run its tick
+                self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
+                self.stalls.put(run["id"], None)
+        changed |= self._forget_stalls(r["id"] for r in open_runs)
         if changed or typed:
             self.bridge.on_change()
 
@@ -2607,8 +3152,6 @@ class LeadService:
                 f"lead watcher: wake T-{wake_id} for {run_id} reached {line['session']}"
                 f" ({len(events)} events, by {line['receipt'] or 'screen'})"
             )
-            with self._lock:
-                self._wake_said.discard(run_id)
             changed = True
         return changed
 
@@ -2663,28 +3206,98 @@ class LeadService:
         self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} queued for {lead['session']} ({len(events)} events)")
         return True
 
-    def _say_held_wake(self, run: Mapping, live: Mapping[str, dict]) -> None:
-        """§ THE WAKE, 5: a wake held while the lead is between turns is said once, in the log and on the phone."""
-        run_id = run["id"]
+    def _wake_of(
+        self, run: Mapping, live: Mapping[str, dict], unheard: list[dict] | None = None, waiting: bool | None = None
+    ) -> dict | None:
+        """The run's oldest event its lead has not heard, its age and why its wake has not landed (lead/stall.py
+        `outstanding`), or None when the lead has heard everything. `unheard`: `runs.unwoken`, when already read;
+        `waiting`: `_wait_serves`, when already asked."""
+        unheard = self.runs.unwoken(run["id"]) if unheard is None else unheard
+        if not unheard:
+            return None
+        lead = self._lead_row(run, live)
+        if waiting is None:
+            waiting = self._wait_serves(run, lead, unheard)
+        oldest = min(unheard, key=lambda e: (e["at"], e["id"]))
+        line = None
+        if oldest.get("wake_id") is not None:
+            wake_id = int(oldest["wake_id"])
+            # A pending line carries the last flush's hold; a settled one only its stored trail.
+            line = next((i for i in self.typist.pending() if i["id"] == wake_id), None)
+            line = line or self.typist.lines([wake_id]).get(wake_id)
+        tried = bool(line and (line.get("hold") or line.get("last_hold") or line.get("typed_at")))
+        reason = stall.why_unheard(line, lead, TURN_STATES, waiting)
+        return stall.outstanding(unheard, reason=reason, tried=tried, now=self._clock())
+
+    def _stalled_view(self, run_id: str) -> dict | None:
+        with self._lock:
+            view = self._stalled.get(run_id)
+        return dict(view) if view is not None else None
+
+    def _watch_stall(self, run: Mapping, live: Mapping[str, dict], *, after_gap: bool = False) -> bool:
+        """§ THE WAKE, 5, for one run: open or close its episode, page the operator once. True when the row changed."""
+        run_id, now = run["id"], self._clock()
         lead = self._lead_row(run, live)
         unheard = self.runs.unwoken(run_id)
-        if lead is None or not unheard or lead.get("state") in TURN_STATES:
-            return
-        waited = self._clock() - min(e["at"] for e in unheard)
-        if waited < WAKE_ALERT_SECONDS:
-            return
-        with self._lock:
-            if run_id in self._wake_said:
-                return
-            self._wake_said.add(run_id)
-        waiting = [i for i in self.typist.pending(lead["session"]) if i["kind"] == WAKE_KIND]
-        hold = (waiting[0]["hold"] or waiting[0]["last_hold"]) if waiting else None
-        why = hold or "no wake line is waiting"
-        minutes = int(waited // 60)
-        self.bridge.log(
-            f"lead watcher: {run_id}'s lead {lead['session']} has not heard {len(unheard)} events for {minutes}m: {why}"
+        waiting = self._wait_serves(run, lead, unheard)
+        wake = self._wake_of(run, live, unheard, waiting)
+        record, edge = stall.advance(
+            self.stalls.get(run_id),
+            wake,
+            unheard={e["id"] for e in unheard},
+            deliverable=stall.deliverable(lead, waiting, TURN_STATES),
+            now=now,
+            threshold=self.stall_seconds,
+            after_gap=after_gap,
         )
-        self.bridge.notify("LEAD wake held", f"{lead['session']} ({run_id}): {len(unheard)} events unheard {minutes}m: {why}")
+        who = lead["session"] if lead else run.get("lead_session")
+        if edge == "opened" and wake is not None:
+            self.bridge.log(
+                f"lead watcher: {stall.STALLED} {run_id} ({who}): {wake['events']} events unheard"
+                f" {int(wake['age'] // 60)}m: {wake['reason']}"
+            )
+        elif edge == "closed":
+            self.bridge.log(f"lead watcher: {run_id}'s lead heard the stalled wake: the stall is over")
+        episode = (record or {}).get("episode")
+        if wake is not None and episode is not None and stall.page_due(episode, now):
+            name = (self.bridge.worker_label(who) if who else None) or who
+            title, body = stall.push_text(name, run_id, wake, now)
+            try:
+                sent, reason = self.bridge.page(title, body)
+            except Exception as err:  # a channel may never break the watcher; the episode records it and retries
+                sent, reason = False, f"sink-failed: {type(err).__name__}"
+            before = episode["page"]
+            episode["page"] = stall.paged(before, bool(sent), str(reason), now)
+            after = episode["page"]
+            if sent:
+                self.bridge.log(f"lead watcher: {run_id}'s stall paged the operator")
+            elif after["state"] == "failed":  # said once: a failed page is never tried again
+                self.bridge.log(f"lead watcher: {run_id}'s stall page failed for good ({after['error']}): the row still shows it")
+            elif (after["state"], after["error"]) != (before.get("state"), before.get("error")):
+                # Said when it changes, not on every retry of an outage that lasts the night.
+                self.bridge.log(
+                    f"lead watcher: {run_id}'s stall page not sent ({reason}): looking again every"
+                    f" {int(after['next_try'] - now)}s or less until it goes"
+                )
+        self.stalls.put(run_id, record)
+        view = stall.row_view(episode, wake)
+        with self._lock:
+            previous = self._stalled.get(run_id)
+            if view is None:
+                self._stalled.pop(run_id, None)
+            else:
+                self._stalled[run_id] = view
+        return view != previous
+
+    def _forget_stalls(self, open_ids: Iterable[str]) -> bool:
+        """An ended run's episode ends with it. True when a drawn LEAD STALLED went."""
+        keep = set(open_ids)
+        self.stalls.keep_only(keep)
+        with self._lock:
+            gone = [k for k in self._stalled if k not in keep]
+            for key in gone:
+                del self._stalled[key]
+        return bool(gone)
 
     def start(self) -> None:
         if self._thread is not None:

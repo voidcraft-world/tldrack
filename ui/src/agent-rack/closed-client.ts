@@ -177,6 +177,8 @@ export function closed_title(row: ClosedSession): string {
 /** One drawn row of the list. */
 export interface ClosedRowView {
     id: string;
+    /** The tmux name it closed under: what a LEAD run names its lead by (`lead-client.ts` `leadless_stalls`). */
+    session: string;
     /** The first-prompt label the rack showed, else the session name. */
     name: string;
     /** Where it ran, or '' when every row ran in the same place — then it is wallpaper. */
@@ -195,6 +197,7 @@ export function closed_rows_view(rows: readonly ClosedSession[], now_ms: number)
     const show_place = new Set(places).size > 1;
     return rows.map((row, i) => ({
         id: row.id,
+        session: row.session,
         name: row.label || row.session,
         place: show_place ? places[i] : '',
         ago: closed_ago(row.closed_at, now_ms),

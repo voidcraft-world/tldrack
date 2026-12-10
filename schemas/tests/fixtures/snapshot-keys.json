@@ -198,6 +198,8 @@
       "/lead/whoami",
       "/lead/bind",
       "/lead/rekey",
+      "/lead/scope",
+      "/lead/ceiling",
       "/lead/wait"
     ]
   }

@@ -27,7 +27,8 @@ from tldrack.lead import plan_link
 from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
-from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
+from tldrack.lead.merge import MERGE_CLI_TIMEOUT
+from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
@@ -46,12 +47,12 @@ WAIT_BACKOFF = (1.0, 15.0)
 sleep = time.sleep
 
 
-def post(verb: str, body: dict | None = None) -> dict:
+def post(verb: str, body: dict | None = None, *, timeout: float = TIMEOUT) -> dict:
     """One verb. A LEAD verb carries the lead's key and names its pane only when it has one; a worker's
     verb is its pane's, always."""
     if verb not in KEYED_VERBS:
-        return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=TIMEOUT)
-    return lead_call(f"/lead/{verb}", body or {}, missing=MISSING, timeout=TIMEOUT)
+        return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=timeout)
+    return lead_call(f"/lead/{verb}", body or {}, missing=MISSING, timeout=timeout)
 
 
 def lead_call(path: str, body: dict, **kwargs) -> dict:
@@ -277,6 +278,26 @@ def from_plan_step(
     return title or f"{step['id']} · {step['title']}"[:200], read_text(brief_file) if brief_file else brief, deps
 
 
+def push_plan() -> None:
+    """Tell the bridge the plan as its file says now, before a worker starts: `lead brief` serves the notes a
+    step gained after it was registered from the bridge's copy (lead/plan_link.py § A NOTE ADDED AFTER THE
+    STEP WAS REGISTERED), and a note written while the bridge was down never reached it. Best effort and quiet."""
+    try:
+        path = mine()
+    except click.ClickException:
+        return
+    if not path:
+        return
+    try:
+        with plan_file.locked(Path(path)):
+            page = plan_file.read_page(Path(path))
+        loaded = plan_doc.checked(plan_doc.read_island(page))
+    except PlanError as err:
+        click.echo(f"plan not pushed before the spawn: {err}", err=True)
+        return
+    tell_rack(Path(path), loaded, page)
+
+
 def reconcile_plan() -> None:
     """Make the plan say what the run did, after a verb that may have moved the run (lead/plan_link.py).
     Best effort and quiet: a run with no tldrack plan, or a bridge without the routes, is nothing to say."""
@@ -319,7 +340,12 @@ def status(as_json: bool) -> None:
 @lead.command()
 @click.option("--plan", "plan", required=True, help="The plan file (or - for stdin).")
 @click.option("--title", required=True)
-@click.option("--parallel", type=click.IntRange(1, MAX_PARALLEL), default=DEFAULT_PARALLEL, show_default=True)
+@click.option(
+    "--parallel",
+    type=click.IntRange(1, MAX_PARALLEL),
+    default=None,
+    help="The run's live-worker cap. Default: the operator's ceiling (MAX WORKERS on your pane); above it is clamped.",
+)
 @click.option(
     "--repo",
     help="The repository the run leads: a key from the worktree plugin's /repos, or a path in it. "
@@ -327,17 +353,43 @@ def status(as_json: bool) -> None:
 )
 @click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
 @click.option("--no-import", "no_import", is_flag=True, help="Do not convert a Markdown step plan into a tldrack plan first.")
-def start(plan: str, title: str, parallel: int, repo: str | None, base: str, no_import: bool) -> None:
+@click.option("--whole-plan", "whole_plan", is_flag=True, help="The operator said the whole plan (also the default).")
+@click.option(
+    "--through-wave",
+    "through_wave",
+    type=click.IntRange(1),
+    help="The operator's boundary: plan steps through this wave and nothing later. A tldrack plan only.",
+)
+def start(
+    plan: str,
+    title: str,
+    parallel: int | None,
+    repo: str | None,
+    base: str,
+    no_import: bool,
+    whole_plan: bool,
+    through_wave: int | None,
+) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
     pushed to the rack first, and the run then ticks it (lead/plan_link.py). A Markdown plan with
-    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import."""
+    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import. The run keeps the
+    operator's boundary, --whole-plan or --through-wave N, and refuses a step past it (lead/runs.py § THE
+    OPERATOR'S BOUNDARY)."""
+    if whole_plan and through_wave is not None:
+        raise click.UsageError("say one boundary: --whole-plan or --through-wave N")
     standard = tldrack_plan(plan, convert=not no_import)
     path: str | None
     if standard is not None:
         path, text = standard
     else:
         path, text = (None if plan == "-" else str(Path(plan).expanduser().resolve())), read_text(plan)
-    body: dict = {"plan_text": text, "plan_path": path, "title": title, "parallel": parallel, "base": base}
+    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base}
+    if parallel is not None:  # unset: the bridge takes the operator's ceiling (runs.py § THE WORKER CEILING)
+        body["parallel"] = parallel
+    if through_wave is not None:
+        body["through_wave"] = through_wave
+    elif whole_plan:
+        body["whole_plan"] = True
     if repo is not None:
         body["repo"] = repo_arg(repo)
     show(post("start", body))
@@ -353,9 +405,11 @@ def repo_arg(value: str) -> str:
 @lead.command()
 @click.argument("parallel", type=click.IntRange(1, MAX_PARALLEL))
 def cap(parallel: int) -> None:
-    """Change the run's live-worker cap. Lowering it kills no worker; it only holds new spawns."""
+    """Change the run's live-worker cap, at or under the operator's ceiling (MAX WORKERS on your pane). Lowering it
+    kills no worker; it only holds new spawns."""
     result = post("cap", {"parallel": parallel})
-    click.echo(f"{result['run']}: worker cap {result['parallel']} ({result['worker_live']} live)")
+    ceiling = f", ceiling {result['ceiling']}" if "ceiling" in result else ""
+    click.echo(f"{result['run']}: worker cap {result['parallel']} ({result['worker_live']} live{ceiling})")
 
 
 @lead.group()
@@ -381,9 +435,24 @@ def step() -> None:
 )
 @click.option("--lane", type=click.Choice(["claude", "codex", "any"]), default="claude", show_default=True)
 @click.option("--after", multiple=True, help="A step that must land first (repeat).")
+@click.option(
+    "--outside-plan",
+    "outside_plan",
+    help="Why this step is work the plan does not name (a repair, a follow-on). A run bounded to a wave registers a "
+    "step with no --plan-step only with it (lead/runs.py § THE OPERATOR'S BOUNDARY).",
+)
 def step_add(
-    step_id: str, title: str | None, brief_file: str | None, plan_step: str | None, kind: str, lane: str, after: tuple[str, ...]
+    step_id: str,
+    title: str | None,
+    brief_file: str | None,
+    plan_step: str | None,
+    kind: str,
+    lane: str,
+    after: tuple[str, ...],
+    outside_plan: str | None,
 ) -> None:
+    if plan_step and outside_plan is not None:
+        raise click.UsageError("a step that delivers --plan-step is not outside the plan: give one or the other")
     if plan_step:
         name, brief, deps = from_plan_step(plan_step, title, brief_file, after)
     elif title and brief_file:
@@ -391,6 +460,8 @@ def step_add(
     else:
         raise click.UsageError("give --title and --brief-file, or --plan-step for a step of the run's tldrack plan")
     body = {"id": step_id, "title": name, "brief": brief, "kind": kind, "lane": lane, "after": deps}
+    if outside_plan is not None:
+        body["outside_plan"] = outside_plan
     show(post("step", {**body, "plan_step": plan_step} if plan_step else body))
 
 
@@ -405,6 +476,7 @@ def step_add(
 )
 def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
     """Start a worker session for a step: its own worktree, routed profile, parent = you."""
+    push_plan()
     show(post("spawn", {"step": step_id, "follow_up": follow_up, **({"respawn": True} if respawn else {})}))
     reconcile_plan()
 
@@ -520,8 +592,11 @@ def merge(step_id: str) -> None:
     """Merge a step's reviewed pull request: only under AUTO-MERGE, and only once the bridge has checked it
     (the step's own PR, open, not a draft, mergeable, its head the worker's tested commit, checks passing or
     none). A refusal names what is missing. Then `lead close` the step; the steps after it can spawn at once."""
-    result = post("merge", {"step": step_id})  # a refusal is a ClickException carrying its reason
-    click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}). Next: {result['next']}")
+    # It waits out GitHub's passing failures, so it may take minutes (lead/merge.py § RETRYING A TRANSIENT FAILURE).
+    result = post("merge", {"step": step_id}, timeout=MERGE_CLI_TIMEOUT)  # a refusal is a ClickException with its reason
+    retried = ", ".join(str(r) for r in result.get("retried") or [])
+    tried = f", after {result['tries']} tries: {retried}" if isinstance(result.get("tries"), int) else ""
+    click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}{tried}). Next: {result['next']}")
 
 
 @lead.command()
@@ -646,6 +721,13 @@ def bind() -> None:
 
 
 # ── a worker ───────────────────────────────────────────────────────────────────
+
+
+@lead.command()
+@click.option("--ask", "ask", help="Ask the operator to set or move the boundary, saying why. Only their answer moves it.")
+def scope(ask: str | None) -> None:
+    """The run's boundary: the whole plan, through a wave, or no more steps (lead/runs.py § THE OPERATOR'S BOUNDARY)."""
+    show(post("scope", {"ask": ask} if ask is not None else {}))
 
 
 @lead.command()

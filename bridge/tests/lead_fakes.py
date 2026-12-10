@@ -27,11 +27,23 @@ CLAUDE_BOX = "────────────────\n❯  \n──�
 
 
 class Clock:
+    """The wall clock a test moves. `monotonic` moves with it, except over `slept`: the seconds the machine spent
+    asleep, which `time.monotonic` does not count on macOS (lead/stall.py `slept`)."""
+
     def __init__(self, now: float = 1_900_000_000.0) -> None:
         self.now = now
+        self.slept = 0.0
 
     def __call__(self) -> float:
         return self.now
+
+    def monotonic(self) -> float:
+        return self.now - self.slept
+
+    def sleep(self, seconds: float) -> None:
+        """The machine sleeps: the wall clock moves, the monotonic clock does not."""
+        self.now += seconds
+        self.slept += seconds
 
 
 class FakeWorktree:
@@ -220,6 +232,11 @@ class FakeBridge:
         self.git = FakeGit()
         self.gh = FakeGh()
         self.pushes: list[tuple[str, str]] = []
+        # The operator's page channel (lead/stall.py): every try, and what each answers, oldest first; with none
+        # left, `page_default`. `(False, "unconfigured")` is a bridge with no phone pushes set up.
+        self.pages: list[tuple[str, str]] = []
+        self.page_answers: list[tuple[bool, str]] = []
+        self.page_default: tuple[bool, str] = (True, "sent")
         self.names = SessionNameStore(root / "names.json")
         # Per session, the conversation it runs: what its hooks would report (session_records.py), and what
         # `$CLAUDE_CODE_SESSION_ID` says inside it. A launch names it; a test may move it (a host move).
@@ -285,6 +302,7 @@ class FakeBridge:
             worktree=lambda: self.worktree,
             closing=lambda s: self.closings.get(s, f"closing words of {s}"),
             notify=lambda t, b: self.pushes.append((t, b)),
+            page=self.page,
             git=self.git,
             gh=self.gh,
             start_dir="/repo",
@@ -293,6 +311,10 @@ class FakeBridge:
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
         )
+
+    def page(self, title, body):
+        self.pages.append((title, body))
+        return self.page_answers.pop(0) if self.page_answers else self.page_default
 
     def press_enter(self, session):
         self.enters.append(session)
@@ -353,6 +375,7 @@ def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliS
         clock=clock,
         models=models,
         keys=LeadKeys(db, tmp_path / "lead-keys", clock=clock),
+        monotonic=clock.monotonic,
     )
     service.fake = fake
     return service, fake, clock

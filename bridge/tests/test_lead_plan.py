@@ -16,9 +16,11 @@ import pytest
 from click.testing import CliRunner
 
 from lead_fakes import H1, build, launch_and_start, ok, publish, worker_appears
+from test_plan_cli import linked_tree
 from tldrack import mission_cli, plan_cli, plan_doc, plan_page, rack_db
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import plan_link
+from tldrack.plans import PlanStore
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/plan-vectors.json").read_text(encoding="utf-8")
@@ -163,6 +165,91 @@ def test_a_plan_step_a_run_delivers_is_led_until_that_run_step_finishes():
     unmerged = [run_step("S9", "1.2 A budget", "closed", pr_url="https://github.com/o/r/pull/9")]
     assert plan_link.led_step(unmerged, plan, "1.2")["step_id"] == "S9"
     assert plan_link.led_step([run_step("S9", "1.2 A budget", "closed", kind="report")], plan, "1.2") is None
+
+
+# ── a note added after the step was registered (lead/plan_link.py) ────────────
+
+
+def test_notes_to_add_are_the_plan_steps_notes_the_stored_brief_lacks():
+    plan = base()
+    plan_doc.add_note(plan, "2.2", "Before the registration")
+    stored = plan_doc.brief_text(plan, "2.2", "/p/plan.html", led=True)
+    plan_doc.add_note(plan, "2.2", "After it")
+    plan_doc.add_note(plan, "2.2", "And once more")
+    step = run_step("S4", "anything", plan_step="2.2")
+    assert plan_link.notes_to_add(step, stored, plan) == ["After it", "And once more"]
+    assert plan_link.notes_to_add(step, "my own brief", plan) == ["Before the registration", "After it", "And once more"]
+    # Line against line: a note that is only part of a line in the brief is still served.
+    assert plan_link.notes_to_add(step, "Do it. After it, ship.", plan)[1] == "After it"
+    assert plan_link.notes_to_add(run_step("S4", "Tidy"), stored, plan) == []
+    assert plan_link.notes_to_add(step, stored, None) == []
+
+
+def note(text: str, path: Path) -> None:
+    assert CliRunner().invoke(plan_cli.plan, ["note", "2.2", text, "--plan", str(path)], catch_exceptions=False).exit_code == 0
+
+
+def test_a_later_worker_reads_every_note_once_after_the_lead_restarts(tmp_path, monkeypatch):
+    """The step's acceptance: three notes from main and a linked worktree, one before the step is registered and
+    two after, the lead and the bridge both restarted, then the future worker's brief."""
+    main, tree = linked_tree(tmp_path)
+    page = plan_page.new_page(base())
+    for root in (main, tree):
+        (root / "docs").mkdir()
+        (root / "docs" / "plan.html").write_text(page, encoding="utf-8")
+    plan_path = (main / "docs" / "plan.html").resolve()
+    mirror = PlanStore(tmp_path / "plans")
+
+    def bridge(path: str, body: dict | None = None, **_kwargs: object) -> dict:
+        assert path == "/plan", path
+        mirror.put(body["path"], body["plan"], body["page"])
+        return {"ok": True}
+
+    monkeypatch.setattr(plan_cli, "bridge_call", bridge)
+    monkeypatch.setattr(plan_cli, "own_session", lambda: None)
+
+    service, fake, _ = build(tmp_path)
+    service.bridge.plan_for_path = mirror.plan_for_path
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "x", "plan_path": str(plan_path)}, lead))["run"]
+    note("Read the budget from 1.2 first", main / "docs" / "plan.html")
+    registered = plan_doc.brief_text(on_disk(plan_path), "2.2", str(plan_path), led=True)  # what `--plan-step` sends
+    ok(service.handle("step", {"id": "S4", "title": "2.2 · Pick the default", "brief": registered, "plan_step": "2.2"}, lead))
+    note("The flag lives in settings.json", tree / "docs" / "plan.html")
+    note("Keep the old default for one release", main / "docs" / "plan.html")
+    note("The flag lives in settings.json", tree / "docs" / "plan.html")  # a retry says it once
+
+    # The lead dies and a fresh one resumes the run, on a bridge that read its run and its plans back from disk.
+    fake.drop(lead)
+    service.tick()
+    service, fake, _ = build(tmp_path)
+    service.bridge.plan_for_path = PlanStore(tmp_path / "plans").plan_for_path
+    resumed = ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))["session"]
+    ok(service.handle("spawn", {"step": "S4"}, resumed))
+    worker = worker_appears(service, fake, resumed, "S4", run_id)
+    text = ok(service.handle("brief", {}, worker))["text"]
+
+    for said in ("Read the budget from 1.2 first", "The flag lives in settings.json", "Keep the old default for one release"):
+        assert text.count(said) == 1, said
+    assert "Notes added to the plan since this step was registered:\n  The flag lives" in text
+    # Claims and progress stay as they were: only 2.2's notes moved, and the worktree's copy never did.
+    after = on_disk(plan_path)
+    expected = base()
+    expected["steps"][3]["notes"] = (
+        "Read the budget from 1.2 first\nThe flag lives in settings.json\nKeep the old default for one release"
+    )
+    assert after == expected and plan_doc.progress(after) == plan_doc.progress(base())
+    assert (tree / "docs" / "plan.html").read_text(encoding="utf-8") == page
+
+
+def test_a_bridge_with_no_copy_of_the_plan_serves_the_stored_brief_as_it_was(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("step", {"id": "S1", "title": "2.1 Move parsing", "brief": "do it", "plan_step": "2.1"}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    text = ok(service.handle("brief", {}, worker))["text"]
+    assert "\ndo it\n" in text and "Notes added" not in text
 
 
 # ── a change ticks only on its verified merge (lead/close.py § MERGE EVIDENCE) ──
@@ -417,7 +504,7 @@ def test_start_on_any_other_document_is_what_it_always_was(tmp_path, rack):
     assert rack.sent("/plan") == []
     assert rack.sent("/lead/start")[0] == {
         "session": "lead-one", "binds": True, "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T",
-        "parallel": 3, "base": "main",
+        "base": "main",
     }  # fmt: skip
 
 
@@ -466,10 +553,11 @@ def test_spawn_close_and_status_keep_the_plan_in_step_with_the_run(plan_path, ra
     closed = lead("close", "S3")
     assert "plan: 2.1 done · https://github.com/o/r/pull/7" in closed.output
     assert on_disk(plan_path)["steps"][2]["done"]["note"] == "https://github.com/o/r/pull/7"
-    assert [push["plan"]["steps"][2]["state"] for push in rack.sent("/plan")] == ["doing", "done"]
+    # The spawn pushes the plan as it stands first (its brief reads later notes from the bridge's copy), then the tick.
+    assert [push["plan"]["steps"][2]["state"] for push in rack.sent("/plan")] == ["todo", "doing", "done"]
     before = plan_path.read_bytes()
     quiet = lead("status")
-    assert "plan:" not in quiet.output and plan_path.read_bytes() == before and len(rack.sent("/plan")) == 2
+    assert "plan:" not in quiet.output and plan_path.read_bytes() == before and len(rack.sent("/plan")) == 3
 
 
 def test_a_tick_the_cli_missed_heals_on_the_next_status(plan_path, rack):

@@ -53,7 +53,9 @@ may run somewhere else (a background host, a terminal) where nothing can be type
 
 1. Ask the operator for the plan if they have not given one. A doc path is best; prose is fine —
    write it to a file outside the repo first (`$TMPDIR/plan.md`) and pass that.
-2. `tldrack lead start --plan <file> --title "<short title>" [--parallel 3] [--repo <key or path>]`.
+2. `tldrack lead start --plan <file> --title "<short title>" [--parallel <n>] [--repo <key or path>]`.
+   With no `--parallel` the run's worker cap is the operator's ceiling (MAX WORKERS on your pane); a value above
+   it is clamped. Give a lower one when the plan's widest wave is narrower.
    The run leads the repository you work in (else the worktree plugin's first); `--repo` names another the plugin serves, and `lead status` prints which.
    A **tldrack plan** (an `.html` file with a `tldrack-plan` block, `tldrack plan guide`) is checked and shown on the
    rack as the run starts, and the run then ticks it for you: see "A tldrack plan" below.
@@ -67,8 +69,9 @@ may run somewhere else (a background host, a terminal) where nothing can be type
    - `--after` only for a real dependency (a change step waits for its dependency's PR to MERGE).
 4. `tldrack lead spawn <step>` for each step NEXT names. The bridge creates the worktree, picks
    the account (`~/.config/tldrack/routing.json`), briefs the worker and parents it to you.
-   The operator can change the worker cap mid-run: `tldrack lead cap <n>` (lowering it kills no
-   worker; it only holds new spawns).
+   The operator sets your worker CEILING with MAX WORKERS on your pane; every prompt restates it. Keep the
+   run's cap at or under it with `tldrack lead cap <n>`: a cap above it is refused, so ask the operator to
+   raise it instead. Lowering either kills no worker; it only holds new spawns.
 
 ## A tldrack plan
 

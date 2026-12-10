@@ -192,6 +192,54 @@ def test_reopen_refuses_under_a_done_step():
         plan_doc.reopen(plan, "1.2")
 
 
+def test_a_note_is_one_line_appended_under_what_the_step_says():
+    plan = base()
+    assert plan_doc.add_note(plan, "2.2", "  Keep the old default\n for one release. ")
+    assert plan_doc.add_note(plan, "2.2", "The flag lives in settings.json")
+    step = plan_doc.step_of(plan, "2.2")
+    assert step["notes"] == "Keep the old default for one release.\nThe flag lives in settings.json"
+    assert plan_doc.note_lines(step["notes"]) == ["Keep the old default for one release.", "The flag lives in settings.json"]
+    assert plan_doc.validate(plan) == []
+
+
+def test_the_same_note_twice_is_said_once():
+    plan = base()
+    assert plan_doc.add_note(plan, "2.1", "Use the worker pool")
+    before = copy.deepcopy(plan)
+    assert plan_doc.add_note(plan, "2.1", "Use  the worker\tpool") is False and plan == before
+
+
+def test_a_note_goes_only_to_a_step_a_session_is_still_to_run():
+    plan = base()
+    with pytest.raises(PlanError, match=r"1\.1 is done: a note is for a step a session is still to run"):
+        plan_doc.add_note(plan, "1.1", "too late")
+    plan_doc.drop(plan, "2.1", "not needed")
+    with pytest.raises(PlanError, match=r"2\.1 is dropped"):
+        plan_doc.add_note(plan, "2.1", "too late")
+    with pytest.raises(PlanError, match=r"no step 9\.9"):
+        plan_doc.add_note(plan, "9.9", "nowhere")
+    with pytest.raises(PlanError, match="a note needs words"):
+        plan_doc.add_note(plan, "2.2", " \n ")
+    assert plan_doc.add_note(plan, "1.2", "a step being worked still takes one")
+
+
+def test_notes_past_the_cap_are_refused_never_cut():
+    plan = base()
+    plan_doc.add_note(plan, "2.2", "x" * (plan_doc.MAX_NOTES - 10))
+    before = copy.deepcopy(plan)
+    with pytest.raises(PlanError, match="over 2000: shorten this note"):
+        plan_doc.add_note(plan, "2.2", "one more note")
+    assert plan == before
+
+
+def test_a_brief_carries_every_note_one_per_line():
+    plan = base()
+    for note in ("first", "second", "third"):
+        plan_doc.add_note(plan, "2.2", note)
+    text = plan_doc.brief_text(plan, "2.2", "/p/plan.html", led=True)
+    assert "\nNotes: first\nsecond\nthird\n" in text
+
+
 def test_an_unknown_step_lists_the_ones_there_are():
     with pytest.raises(PlanError, match=r"no step 7\.7.*1\.1, 1\.2, 2\.1, 2\.2"):
         plan_doc.step_of(base(), "7.7")

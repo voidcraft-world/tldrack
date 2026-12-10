@@ -179,6 +179,14 @@ def one_line(text: str) -> str:
     return flat if len(flat) <= LINE_MAX else flat[: LINE_MAX - 1] + "…"
 
 
+def typed_intact(line: str) -> bool:
+    """Does `line`, rack marker and all, reach the pane exactly as written? Only when `one_line` leaves it
+    as it is (no line break, no run of whitespace, at most `LINE_MAX`) and it holds nothing a terminal
+    reads as a key. A message that does not is kept as a file and the line names it instead: owned by
+    lead/service.py § A LONG TELL IS A FILE — see the note there."""
+    return line.isprintable() and one_line(line) == line
+
+
 #: One escape sequence of a `capture-pane -e` capture: an SGR (its parameters are group 1), any other
 #: CSI, an OSC, or a two-byte escape.
 _ESCAPE = re.compile(r"\x1b(?:\[([0-9;:]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")

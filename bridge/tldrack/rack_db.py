@@ -241,10 +241,27 @@ CREATE TABLE lead_keys (
 CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
 """
 
+#: A lead's worker ceiling (and when the operator last set it): owned by lead/runs.py § THE WORKER CEILING — see
+#: the note there. NULL until the operator sets one: the lead reads the last ceiling set on any lead, else 3.
+_SCHEMA_V11 = """
+ALTER TABLE lead_sessions ADD COLUMN ceiling INTEGER;
+ALTER TABLE lead_sessions ADD COLUMN ceiling_set_at REAL;
+"""
+
+#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
+#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the
+#: note there. A run started before these columns has NULL `scope`, read as unrecorded, never guessed.
+_SCHEMA_V12 = """
+ALTER TABLE lead_runs ADD COLUMN scope TEXT;
+ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
+ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
+ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
+"""
+
 #: A lead harness's checkpoint in its run's `lead_events`: the newest event a background `lead wait` handed to it
 #: (`cursor`), when (`acked_at`), and whether the lead has been seen awake since (`awake_due`). Owned by
 #: lead/service.py § THE BACKGROUND WAIT — see the note there. A run with no row has handed nothing off yet.
-_SCHEMA_V11 = """
+_SCHEMA_V13 = """
 CREATE TABLE lead_waits (
     run_id TEXT PRIMARY KEY,
     cursor INTEGER NOT NULL,
@@ -265,6 +282,8 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V9,
     _SCHEMA_V10,
     _SCHEMA_V11,
+    _SCHEMA_V12,
+    _SCHEMA_V13,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

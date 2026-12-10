@@ -88,6 +88,7 @@ from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
 from tldrack import plan_ask
 from tldrack.lead import plan_link
+from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
@@ -149,6 +150,7 @@ from tldrack import doctor as doctor_mod
 from tldrack import update as update_mod
 from tldrack.codex_closing import read_codex_turn
 from tldrack.codex_rollout import codex_uses_auto_review
+from tldrack.sinks import PRIORITY_HIGH
 from tldrack.notify import (
     EVENT_DOORS,
     NOTIFY_DAILY_BUDGET,
@@ -332,7 +334,8 @@ def user_ended(event: str, payload: dict) -> bool:
 # `world`: it is the behaviour every caller had before `target` existed, so an
 # older client that omits the param keeps working unchanged.
 #: LEAD verbs only the operator's page may call: behind the decision secret, as the inbox answers (decision_secret.py).
-OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode", "/lead/rekey"})
+#: A lead's limits (whether it may merge, how many workers it may run: lead/runs.py) and its key (lead/keys.py).
+OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode", "/lead/rekey", "/lead/ceiling"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 
@@ -2267,6 +2270,8 @@ def build_status_handler(
             gate=SubscriptionGate(profiles),
             run_root=rack_db.path.parent / "runs",
             models=LeadModels(),
+            # LEAD STALLED's threshold: lead/stall.py `STALL_ENV`, five minutes unless the operator says otherwise.
+            stall_seconds=lead_stall.environ_threshold(lambda message: click.echo(message, err=True)),
             bridge=LeadBridge(
                 rows=lambda: snapshot_payload().get("sessions") or [],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
@@ -2291,6 +2296,7 @@ def build_status_handler(
                 worktree=lambda: capability("worktree"),
                 closing=transcripts.closing_text,
                 notify=lambda title, body: notifier.send_event(title, body),
+                page=lambda title, body: notifier.send_event(title, body, tags="rotating_light", priority=PRIORITY_HIGH),
                 git=run_git,
                 gh=run_gh,
                 start_dir=start_dir,
@@ -2299,6 +2305,7 @@ def build_status_handler(
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
+                plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
         )
@@ -4106,12 +4113,13 @@ def build_status_handler(
             if payload is None:
                 return
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
-            # The merge setting decides whether a lead may merge, so the lead's own shell must not reach it:
-            # the operator's page carries the decision secret, as an answer does (decision_secret.py).
+            # A lead's limits (whether it may merge, how many workers it may run) are the operator's, so the lead's
+            # own shell must not reach them: the operator's page carries the decision secret, as an answer does
+            # (decision_secret.py).
             if f"/lead/{verb}" in OPERATOR_LEAD_VERBS:
                 why = answer_refusal(self.headers, secret, self._allows_origin)
                 if why is not None:
-                    self._send_json(403, {"ok": False, "error": f"the merge setting is the operator's: {why}"})
+                    self._send_json(403, {"ok": False, "error": f"this lead setting is the operator's: {why}"})
                     return
             if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})

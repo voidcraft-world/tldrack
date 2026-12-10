@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tldrack.lead.runs import DEFAULT_PARALLEL
 from tldrack.lead.watcher import brief_typed
+from tldrack.pane_typist import typed_intact
 
 
 SKILL_ENV = "TLDRACK_LEAD_SKILL"
@@ -83,6 +86,54 @@ def merge_line(merge: str) -> str:
 #: BACKGROUND WAIT). Every text that tells a lead to arm it says it with these words.
 WAIT_ARM = f"`{CLI} wait` as a background task (one at a time)"
 
+
+def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None, outside: Iterable[str] = ()) -> str:
+    """The operator's boundary for a run as a lead reads it (lead/runs.py § THE OPERATOR'S BOUNDARY): what it
+    allows and who said it. `asked`: the open inbox question that will set or change it. `outside`: under a wave
+    scope, the run steps allowed outside the plan (runs.py `outside_steps`)."""
+    pending = f"; the operator is asked in {asked}" if asked else ""
+    beyond = list(outside)
+    if beyond:
+        pending = f" · {len(beyond)} step{'s' if len(beyond) != 1 else ''} outside the plan ({', '.join(beyond)}){pending}"
+    if scope is None:
+        return (
+            "not recorded (this run started before the bridge kept one): spawn the steps it holds, register no new "
+            f"one until the operator answers{pending or ': the bridge asks them'}"
+        )
+    by = str(scope.get("by") or "")
+    if scope.get("how") == "default":
+        said = "the default at start: no boundary was named"
+    elif scope.get("how") == "dismissed":
+        said = f"the operator dismissed {by}"
+    else:
+        said = "said at start" if by == "start" else f"the operator's answer to {by}"
+    kind = scope.get("kind")
+    if kind == "wave":
+        what = f"through wave {scope.get('wave')}: plan steps {', '.join(scope.get('plan_steps') or ()) or 'none'}, nothing later"
+    elif kind == "registered":
+        what = f"no more steps: finish {', '.join(scope.get('steps') or ()) or 'nothing'}, register none"
+    else:
+        what = "the whole plan"
+    return f"{what} ({said}){pending}"
+
+
+def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None, outside: Iterable[str] = ()) -> str:
+    """The sentence every lead prompt carries about its run's boundary, so an adopted lead never schedules past it."""
+    return (
+        f"Scope: {scope_words(scope, asked, outside)}. Never spawn or add a step past it; the bridge refuses one, and "
+        f'`{CLI} scope --ask "why"` asks the operator to move it.'
+    )
+
+
+def ceiling_line(ceiling: int) -> str:
+    """The sentence a lead's every prompt carries about its worker ceiling (runs.py § THE WORKER CEILING), so the
+    operator's change reaches it on its next prompt or wake."""
+    return (
+        f"Worker ceiling: {ceiling} (the operator's MAX WORKERS on your pane). Keep your run's cap at or under it: "
+        f"`{CLI} cap <n>` up to {ceiling} when the plan has that many steps ready side by side."
+    )
+
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
@@ -91,20 +142,30 @@ ROLE = (
 )
 
 
-def launch_prompt(resume_run: str | None, plan_path: str | None = None) -> str:
+#: How a lead says the operator's boundary when it starts a run (lead/runs.py § THE OPERATOR'S BOUNDARY).
+START_SCOPE = (
+    'Add `--through-wave N` when the operator bounded the run ("phase 1 only", "through wave 2"), '
+    "`--whole-plan` when they said the whole plan."
+)
+
+
+def launch_prompt(resume_run: str | None, plan_path: str | None = None, scope: str | None = None) -> str:
     """A lead's first line. `plan_path` is a plan the operator picked on the PLANS page: the lead starts
     on it instead of asking for one. The handler takes that path from its own mirror, never the request, and
-    `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here."""
+    `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here.
+    `scope`: a resumed run's boundary (`scope_words`), so the new lead hears it before it acts."""
     if resume_run:
+        bound = f" Its scope: {scope}." if scope else ""
         return (
-            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}: read {SKILL}, then run `{CLI} status`, '
+            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}:{bound} read {SKILL}, then run `{CLI} status`, '
             f"act on its NEXT, and arm {WAIT_ARM} before you end your turn."
         )
     opening = f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` first'
     if plan_path:
         return (
             f"{opening}. The operator picked the plan, so do not ask for one: start a run on {plan_path} "
-            f"(`{CLI} start --plan '{plan_path}' --title '<short title>'`), then add the steps `tldrack plan next` lists."
+            f"(`{CLI} start --plan '{plan_path}' --title '<short title>'`; {START_SCOPE}), then add the steps "
+            "`tldrack plan next` lists."
         )
     return f"{opening}, then ask the operator for the plan."
 
@@ -127,14 +188,46 @@ def worker_prompt(run: Mapping[str, Any], step: Mapping[str, Any]) -> str:
     )
 
 
-def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str:
+def _marked(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str:
     cite = f' from="{source}"' if source else ""
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
 
 
-def lead_context(run_id: str | None, merge: str = "manual") -> str:
+def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str | None:
+    """A tell as its worker reads it, the WHOLE marked line measured, or None when that line would not reach
+    the pane exactly as written and the tell goes as a file (lead/service.py § A LONG TELL IS A FILE)."""
+    line = _marked(run, step_id, text, source)
+    return line if typed_intact(line) else None
+
+
+#: The line that names a long tell's file (lead/service.py § A LONG TELL IS A FILE). The quote it begins with
+#: comes last, so nothing it holds can be read as the path; `note_of` reads the path and digest back.
+NOTE_TELL = (
+    "Your lead's message is too long to type ({chars} characters, {lines} lines), so the rack kept it whole and "
+    "word for word in a file: '{path}' (sha256 {sha256}). Read all of it before you act on any of it. It begins: {gist}"
+)
+_NOTE_OF = re.compile(
+    r"<lead-message [^>]*/> Your lead's message is too long to type \(\d+ characters, \d+ lines\), so the rack kept "
+    r"it whole and word for word in a file: '(?P<path>/[^']+)' \(sha256 (?P<sha256>[0-9a-f]{64})\)\. "
+)
+
+
+def note_line(run: Mapping[str, Any], step_id: str, note: Mapping[str, Any], source: str | None) -> str:
+    """The typed line for a tell kept as a file: `note` is {path, sha256, chars, lines, gist}."""
+    return _marked(run, step_id, NOTE_TELL.format(**note), source)
+
+
+def note_of(line: str | None) -> dict | None:
+    """The file a typed tell line names, as {path, sha256}, or None for a tell typed whole."""
+    found = _NOTE_OF.match(line or "")
+    return {"path": found["path"], "sha256": found["sha256"]} if found else None
+
+
+def lead_context(run_id: str | None, merge: str = "manual", ceiling: int = DEFAULT_PARALLEL, scope: str | None = None) -> str:
+    """A lead's every prompt: its role, its run, its merge setting, its worker ceiling and, leading a run, that
+    run's `scope_line`."""
     where = f"You lead run {run_id}." if run_id else "You lead no run yet: `tldrack lead start --plan <file>`."
-    return f"{ROLE} {where} {merge_line(merge)}"
+    return " ".join(part for part in (ROLE, where, merge_line(merge), ceiling_line(ceiling), scope) if part)
 
 
 def worker_context(run_id: str, step_id: str) -> str:
@@ -195,7 +288,17 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
-        return f"worker cap {d.get('from')} → {d.get('to')}"
+        by = " (the operator lowered your ceiling)" if d.get("by") == "ceiling" else ""
+        return f"worker cap {d.get('from')} → {d.get('to')}{by}"
+    if kind == "scope":
+        return f"the operator set this run's scope: {scope_words(d.get('scope'))}"
+    if kind == "scope_kept":
+        verb = "dismissed" if d.get("verb") == "dismiss" else "kept"
+        return f"the operator {verb} {d.get('decision')}: the scope is unchanged, {scope_words(d.get('scope'))}"
+    if kind == "scope_unclear":
+        return f'{d.get("decision")} named no boundary ("{d.get("answer")}"): the scope is unchanged, asked again when needed'
+    if kind == "scope_asked":
+        return f"asked the operator for this run's scope: {d.get('decision')}"
     return f"{step or ''} {kind}".strip()
 
 
@@ -232,6 +335,32 @@ def wait_status(wait: Mapping[str, Any]) -> str:
 # ── lead status ─────────────────────────────────────────────────────────────
 
 
+#: What `overdue_line` says of the operator's page, per lead/stall.py `paged` state.
+_PAGED = {
+    "sent": "the operator was paged",
+    "due": "the operator is about to be paged",
+    "retrying": "paging the operator failed ({error}), retrying",
+    "off": "the operator's phone pushes are off ({error})",
+    "held": "the operator's daily push budget is spent: paged when it rolls over",
+    "failed": "paging the operator failed for good ({error})",
+}
+
+
+def overdue_line(wake: Mapping[str, Any], stalled: Mapping[str, Any] | None) -> str:
+    """The `wake:` line of `lead status`: the oldest event this lead had not heard, its age and why its wake had not
+    landed (lead/stall.py `outstanding`), and LEAD STALLED with the page when an episode is open."""
+    n = wake["events"]
+    oldest = " ".join(str(part) for part in (wake.get("step_id"), wake["kind"]) if part)
+    line = (
+        f"wake: {n} event{'s' if n != 1 else ''} you had not heard, the oldest {_age(wake['age'])} ({oldest}):"
+        f" {wake['reason']}. This status shows them under NEW SINCE."
+    )
+    if stalled:
+        paged = _PAGED.get(str(stalled.get("paged")), "the operator is about to be paged")
+        line += f" LEAD STALLED on the operator's rack: {paged.format(error=stalled.get('page_error') or 'off')}."
+    return line
+
+
 def _when(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
 
@@ -257,6 +386,7 @@ def step_line(
     waiting: Mapping[str, Any] | None = None,
     label: str | None = None,
     brief_hold: str | None = None,
+    outside_plan: str | None = None,
 ) -> str:
     """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
     (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
@@ -289,6 +419,8 @@ def step_line(
         bits.append(f"stage {worker['stage']}" + (f": {worker.get('note')}" if worker.get("note") else ""))
     if step["after"]:
         bits.append(f"after {', '.join(step['after'])}")
+    if outside_plan:
+        bits.append(f"outside the plan: {outside_plan}")
     if parked_by:
         bits.append(f"PARKED by {', '.join(parked_by)}")
     if waiting:
@@ -312,15 +444,21 @@ def status_text(
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
     merge: str = "manual",
+    scope_asked: str | None = None,
+    outside: Iterable[str] = (),
+    ceiling: int = DEFAULT_PARALLEL,
+    wake: Mapping[str, Any] | None = None,
+    stalled: Mapping[str, Any] | None = None,
     wait: Mapping[str, Any] | None = None,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
         lines.append("You lead no run.")
         lines.append(f"merge: {merge} · {merge_line(merge)}")
+        lines.append(f"workers: {ceiling_line(ceiling)}")
         lines.append(
             f'Start one: `{CLI} start --plan <file> --title "…"` (or `--plan -` with the plan on stdin),'
-            f" then `{CLI} step add …` per step."
+            f" then `{CLI} step add …` per step. {START_SCOPE}"
         )
         orphans = list(orphans)
         if orphans:
@@ -330,6 +468,7 @@ def status_text(
     lines.append(f"RUN {run['id']} · {run['title']} · plan {run.get('plan_path')} (sha {str(run.get('plan_sha256'))[:12]})")
     lines.append(f"base: {run.get('base', 'main')}")
     lines.append(f"merge: {merge} · {merge_line(merge)}")
+    lines.append(f"scope: {scope_words(run.get('scope'), scope_asked, outside)}")
     if repo:
         lines.append(f"repo: {repo}")
     over = (
@@ -337,9 +476,14 @@ def status_text(
         if worker_live > run["parallel_max"]
         else ""
     )
-    lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    lines.append(
+        f"caps: {worker_live}/{run['parallel_max']} workers live{over} · ceiling {ceiling}"
+        f" · {run['spawns']}/{run['spawn_cap']} spawns"
+    )
     if wait is not None:
         lines.append(wait_status(wait))
+    if wake:
+        lines.append(overdue_line(wake, stalled))
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
     if any(s.get("worker_session") for s in steps):
         lines.append(WORKER_NAMES)
@@ -384,7 +528,7 @@ def status_text(
             "  nothing: end your turn. The bridge wakes you when something happens (your pane, or your background wait)."
         )
     for a in actions:
-        if a.get("line"):  # a `wait`: what waits on the operator, not a verb of yours (runs.py `next_actions`)
+        if a.get("line"):  # a `wait` or a `hold`: not a verb of yours (runs.py `next_actions`)
             lines.append(f"  {a['line']}")
             continue
         target = a.get("question") or a.get("step") or ""
@@ -411,8 +555,11 @@ def question_text(question: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def brief_text(run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[Mapping[str, Any]]) -> str:
-    """`lead brief`: the worker's whole brief, read from the store on demand."""
+def brief_text(
+    run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[Mapping[str, Any]], plan_notes: list[str] | None = None
+) -> str:
+    """`lead brief`: the worker's whole brief, read from the store on demand. `plan_notes` are the plan step's
+    notes the stored brief lacks: owned by `lead/plan_link.py` (`notes_to_add`) — see the note there."""
     lines = [
         f"LEAD run {run['id']} · {run['title']} · your step {step['step_id']} ({step['kind']}): {step['title']}",
         f"Plan: {run.get('plan_path')}",
@@ -420,6 +567,10 @@ def brief_text(run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[M
         step["brief"],
         "",
     ]
+    if plan_notes:
+        lines.append("Notes added to the plan since this step was registered:")
+        lines += [f"  {note}" for note in plan_notes]
+        lines.append("")
     answered = [d for d in resolved if d["state"] == "answered" and (not d["steps"] or step["step_id"] in d["steps"])]
     if answered:
         lines.append("Operator decisions that bind you:")

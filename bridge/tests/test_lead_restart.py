@@ -15,7 +15,7 @@ from lead_fakes import FakeBridge, OpenGate, build, worker_appears, launch_and_s
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
-from tldrack.lead import keys
+from tldrack.lead import keys, stall
 from tldrack.lead.service import REKEY_GRANT_SECONDS, WAIT_ARMED_SECONDS, WAIT_GRACE_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute
@@ -1446,3 +1446,78 @@ def test_arming_the_next_wait_tells_the_page_when_it_settles_a_handoff(tmp_path)
     changes.clear()
     ok(wait(service, key, "waiter-two", first=True))
     assert changes and service.runs.unwoken(run_id) == [], "the events it heard changed what the page shows"
+
+
+# ── the stall clock (§ THE BACKGROUND WAIT, 8; lead/stall.py): a lead its wait serves is not overdue ─────────
+
+
+def tick_for(service, clock, seconds, *, every=60, working=None):
+    """The watcher ticking `seconds` on; `working` is a lead harness relaying a tool call each tick."""
+    for _ in range(int(seconds // every)):
+        clock.now += every
+        if working is not None:
+            working()
+        service.tick()
+
+
+def stalled(service):
+    (run,) = service.state_view()["runs"]
+    return run["stalled"]
+
+
+def test_a_lead_only_its_wait_serves_is_never_stalled_by_a_long_turn(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    conversation = next(iter(fake.conversations.values()))
+    tool_call = lambda: service.hook_tool_keyed({"session_id": conversation, "tool_name": "Bash"})  # noqa: E731
+    first = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": first}, None, key))
+    ok(raw(service, "status", {}, None, key))  # awake: its turn starts
+    news(service, run_id, "ready", "S2")  # lands mid-turn: no wait is armed until the turn ends
+    tick_for(service, clock, 3 * service.stall_seconds, working=tool_call)
+    assert stalled(service) is None and fake.pages == [], "a lead working its turn is not overdue"
+    assert "background wait" in service.state_view()["runs"][0]["wake"]["reason"]
+
+    # The turn ends: the next wait hands the news over, and the lead acting on it is the receipt.
+    second = ok(wait(service, key, "waiter-two", first=True))["cursor"]
+    ok(raw(service, "wait", {"ack": second}, None, key))
+    tick_for(service, clock, 60)
+    ok(raw(service, "status", {}, None, key))
+    tick_for(service, clock, 3 * service.stall_seconds)
+    assert stalled(service) is None and fake.pages == [] and service.runs.unwoken(run_id) == []
+
+
+def test_a_lead_whose_harness_never_comes_back_after_its_handoff_still_stalls_and_pages(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))  # handed over; the harness never re-invokes the lead
+    tick_for(service, clock, WAIT_GRACE_SECONDS + service.stall_seconds - 60)
+    assert stalled(service) is None, "the grace, then a full threshold of deliverable time"
+    tick_for(service, clock, 120)
+    episode = stalled(service)
+    assert episode is not None and episode["reason"] == stall.NO_LEAD and len(fake.pages) == 1
+    tick_for(service, clock, 30 * 60)
+    assert len(fake.pages) == 1, "one page per episode"
+
+
+def test_an_armed_wait_holds_the_clock_until_its_harness_stops_asking(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-one", first=True))  # armed, with nothing to hand over yet
+    service.runs.event(run_id, "ready", "S1", {})
+    service._waiters[run_id] = ("waiter-one", clock.now)  # its harness asked a moment ago, mid-slice
+    service.tick()
+    assert service.state_view()["runs"][0]["wake"]["reason"] == stall.WAIT_HOLDS
+    tick_for(service, clock, WAIT_GRACE_SECONDS + service.stall_seconds + 120)  # the harness died: nobody asks
+    assert stalled(service) is not None and len(fake.pages) == 1
+
+
+def test_deliverable_is_one_predicate_over_the_turn_and_the_wait():
+    turns = ("busy", "background", "attention")
+    assert stall.deliverable(None, False, turns), "no lead and no wait: nobody will hear it"
+    assert not stall.deliverable(None, True, turns)
+    assert stall.deliverable({"state": "free"}, False, turns)
+    assert not stall.deliverable({"state": "busy"}, False, turns)
+    assert not stall.deliverable({"state": "free"}, True, turns)
+    assert stall.why_unheard(None, None, turns, True) == stall.WAIT_HOLDS
+    assert stall.why_unheard(None, None, turns) == stall.NO_LEAD

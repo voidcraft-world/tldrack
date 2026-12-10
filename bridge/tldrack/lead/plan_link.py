@@ -30,6 +30,17 @@ bridge: the bridge never opens the plan file (`plans.py` owns why).
 
 A closed step whose plan step still follows something unfinished is reported and left: the plan's
 order is the plan's (`plan_doc.mark_done`), and the tick lands once what it follows does.
+
+A NOTE ADDED AFTER THE STEP WAS REGISTERED. `lead step add --plan-step` stores the brief the plan
+gave at that moment, and the bridge serves that stored text. A note written later (`tldrack plan
+note`, often hours later in an unattended run, from main or from a worker's worktree) would never
+reach the worker who runs the step. So `lead brief` also serves `notes_to_add`: each line of the plan
+step's notes, as the bridge's mirror holds them, that the stored brief does not already carry, below
+it. Line against line, never a substring: a stored brief rendered from the plan carries its notes as
+`Notes: <first>` and one line each after (`plan_doc.brief_text`), and a note is always one line
+(`plan_doc.add_note`), so every note shows exactly once whether it came before the registration or
+after it, and a brief the lead wrote by hand gets the plan's notes too. The mirror is current because
+the note pushes it, and `lead spawn` pushes it again before the worker starts (`lead/cli.py`).
 """
 
 from __future__ import annotations
@@ -53,10 +64,31 @@ def plan_step_of(run_step: Mapping, plan: Mapping) -> str | None:
     stored = run_step.get("plan_step")
     if isinstance(stored, str) and stored in ids:
         return stored
-    lead = _LEADING_ID.match(str(run_step.get("title") or ""))
-    if lead is None:
-        return None
-    return next((token for token in (lead.group(1), lead.group(1).rstrip("._-")) if token in ids), None)
+    return next((token for token in leading_tokens(run_step.get("title")) if token in ids), None)
+
+
+def leading_tokens(title: object) -> tuple[str, ...]:
+    """The id a title opens with, as written and with trailing punctuation dropped (`24.2.` → `24.2`), or ()."""
+    lead = _LEADING_ID.match(str(title or ""))
+    return (lead.group(1), lead.group(1).rstrip("._-")) if lead is not None else ()
+
+
+def notes_to_add(run_step: Mapping, stored_brief: str, plan: Mapping | None) -> list[str]:
+    """The plan step's notes the stored brief does not carry, in the plan's order (module note: a note added
+    after the step was registered). Empty for a step no plan step joins, or with no plan."""
+    if plan is None:
+        return []
+    plan_step_id = plan_step_of(run_step, plan)
+    if plan_step_id is None:
+        return []
+    carried = set()
+    for line in stored_brief.splitlines():
+        line = line.strip()
+        carried.add(line)
+        if line.startswith(plan_doc.NOTES_LEAD):
+            carried.add(line[len(plan_doc.NOTES_LEAD) :].strip())
+    notes = plan_doc.note_lines(plan_doc.step_of(plan, plan_step_id).get("notes"))
+    return [note for note in dict.fromkeys(notes) if note not in carried]
 
 
 def annotate(state: dict, plan_for_path: Callable[[object], dict | None]) -> dict:
