@@ -117,6 +117,7 @@ const STALL_PAGES: Readonly<Record<LeadStalled['paged'], string>> = {
     sent: 'your phone was paged',
     retrying: 'paging your phone failed, retrying',
     off: 'phone pushes are off',
+    held: "today's push budget is spent, paging when it rolls over",
     failed: 'paging your phone failed for good',
 };
 

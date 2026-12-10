@@ -23,6 +23,8 @@ describe('an overdue LEAD wake', () => {
         const parsed = lead_run_schema.parse({ ...run, wake, stalled });
         assert.equal(parsed.wake?.reason, 'queued, not tried yet');
         assert.equal(parsed.stalled?.paged, 'sent');
+        const held = session_lead_schema.parse({ run: null, open_decisions: 0, stalled: { ...stalled, paged: 'held', page_error: 'budget' } });
+        assert.equal(held.stalled?.paged, 'held', "a spent day's budget holds the page, it does not fail it");
     });
 
     it('reads an older bridge, which sends neither, as never stalled', () => {

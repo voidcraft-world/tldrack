@@ -27,11 +27,23 @@ CLAUDE_BOX = "────────────────\n❯  \n──�
 
 
 class Clock:
+    """The wall clock a test moves. `monotonic` moves with it, except over `slept`: the seconds the machine spent
+    asleep, which `time.monotonic` does not count on macOS (lead/stall.py `slept`)."""
+
     def __init__(self, now: float = 1_900_000_000.0) -> None:
         self.now = now
+        self.slept = 0.0
 
     def __call__(self) -> float:
         return self.now
+
+    def monotonic(self) -> float:
+        return self.now - self.slept
+
+    def sleep(self, seconds: float) -> None:
+        """The machine sleeps: the wall clock moves, the monotonic clock does not."""
+        self.now += seconds
+        self.slept += seconds
 
 
 class FakeWorktree:
@@ -363,6 +375,7 @@ def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliS
         clock=clock,
         models=models,
         keys=LeadKeys(db, tmp_path / "lead-keys", clock=clock),
+        monotonic=clock.monotonic,
     )
     service.fake = fake
     return service, fake, clock

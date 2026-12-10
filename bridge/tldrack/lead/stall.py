@@ -16,22 +16,28 @@ This module turns that silence into three things, from one fact: the run's OLDES
 3. ONE PUSH. An episode pages the operator once, through the configured ntfy channel, as a pointer (a session
    name, a run id, a count, an age, and the bridge's own hold text: never an event's words). Every failed try is
    recorded on the episode:
-   - transient (the transport, a raising sink, the daily budget, a 429): retried with backoff,
-     `RETRY_FIRST_SECONDS` doubling to `RETRY_MAX_SECONDS`, at most `MAX_PAGE_ATTEMPTS` tries in all;
-   - permanent (`PERMANENT_REASONS`: ntfy refused the request with a 4xx, the topic cannot be used): `failed`
-     at once, logged once, never tried again, since no retry changes that answer;
-   - off (phone pushes switched off or never configured): no try at all, looked at again every
-     `OFF_RECHECK_SECONDS`, so turning them on still pages an open episode.
-   A failed try costs the shared daily budget nothing (notify.py `send_event` charges only an accepted push), and
-   the cap bounds the retries, so a night with no network cannot spend the budget every other push needs.
+   - transient (the transport, a raising sink, a 408/425/429): retried with backoff, `RETRY_FIRST_SECONDS`
+     doubling to `RETRY_MAX_SECONDS`, and then every `RETRY_MAX_SECONDS` for as long as the episode is open. No
+     cap: an outage from 01:00 to 02:30 under a stall that opened at 01:10 must still page at 02:30, which is the
+     case this step exists for. A failed try costs the shared daily budget nothing (notify.py `send_event`
+     charges only an accepted push), so retrying cannot spend what every other push needs;
+   - permanent (`PERMANENT_REASONS`: ntfy refused the request with a 4xx): `failed` at once, logged once, never
+     tried again, since no retry changes that answer;
+   - off (`OFF_REASONS`: phone pushes switched off, never configured, or a topic the bridge cannot use): no try
+     at all, looked at again every `OFF_RECHECK_SECONDS`, so an operator who turns pushes on or fixes the topic
+     still gets the open episode paged;
+   - held (`HELD_REASONS`: the day's push budget is spent): not a try, looked at again on the same schedule, so
+     a stall after a busy day pages once the budget rolls over.
    A rack page on screen does NOT hold the push, unlike notify.py's property 2: the case this exists for is a run
    stalled overnight in front of a screen nobody is reading, and an episode is one push however long.
 
-The clock is the wall clock, persisted, so time the bridge could not watch would count as stall time: a Mac
-asleep for ten minutes right after a wake was typed, or a bridge that was down, would page for a wake that lands
-seconds after it wakes. So the first tick after a gap (`GAP_SECONDS`, many ticks long; the first tick of a
-bridge counts) RESTARTS the clock of every run whose episode has not opened: the threshold is measured from
-when the bridge could watch again. An episode already open stays open: it was paged for, or is being.
+The clock is the wall clock, persisted, so time the machine spent ASLEEP would count as stall time: a Mac asleep
+for ten minutes right after a wake was typed would page for a wake that lands seconds after it wakes. Sleep is
+told by the two clocks disagreeing: between two ticks the wall clock moved more than `time.monotonic` did, which
+does not advance while macOS sleeps, by over `GAP_SECONDS`. The first tick after such a sleep RESTARTS the clock
+of every run whose episode has not opened. A tick that is merely slow moves both clocks alike and is no sleep,
+and a bridge restart is not one either: the persisted clock carries on, so a bridge restarted every few minutes
+still opens its stall. An episode already open stays open: it was paged for, or is being.
 
 An episode belongs to ITS OWN wake: the oldest unheard event when it opened (`event`). It closes on CONFIRMED
 handling of that event only: woken by a wake line the typist proved sent, or shown by `lead status`. A lead that
@@ -48,6 +54,7 @@ every rule is a test with a fake clock (tests/test_lead_watcher.py).
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -62,18 +69,25 @@ STALL_ENV = "TLDRACK_LEAD_STALL_MINUTES"
 RETRY_FIRST_SECONDS = 30.0
 RETRY_MAX_SECONDS = 15 * 60.0
 OFF_RECHECK_SECONDS = 10 * 60.0
-#: How many failed tries an episode's page gets before it is `failed` for good: 30 s doubling to 15 min spans
-#: about 45 minutes of a network that is down.
-MAX_PAGE_ATTEMPTS = 8
-#: notify.py `NotifyDaemon.send_event` reasons that mean nobody is configured to hear: not a failure, looked at again.
-OFF_REASONS = ("unconfigured", "disabled")
-#: Reasons no retry changes: ntfy refused the request (notify.py `REFUSED`), or the configured topic is not usable.
-PERMANENT_REASONS = ("rejected", "no-sink", "bad-door")
-#: A pause between two watcher ticks this long (24 ticks of lead/watcher.py `TICK_SECONDS`) is time nobody watched:
-#: a machine asleep, a bridge down, a wedged tick. The clocks restart after it.
+#: notify.py `NotifyDaemon.send_event` reasons that mean nobody is configured to hear, or the topic cannot be used
+#: (`no-sink`): no try is made, and they are looked at again, since the operator may fix them.
+OFF_REASONS = ("unconfigured", "disabled", "no-sink")
+#: The day's push budget is spent: no try is made, looked at again until it rolls over.
+HELD_REASONS = ("budget",)
+#: Reasons no retry changes: ntfy refused the request (notify.py `REFUSED`), or a door that does not exist.
+PERMANENT_REASONS = ("rejected", "bad-door")
+#: Wall-clock time this long that `time.monotonic` did not see between two ticks is the machine asleep, and the
+#: clocks restart after it (24 ticks of lead/watcher.py `TICK_SECONDS`).
 GAP_SECONDS = 120.0
 #: Every state a page record may hold (`paged`), for the book's check on load.
-PAGE_STATES = ("due", "sent", "retrying", "off", "failed")
+PAGE_STATES = ("due", "sent", "retrying", "off", "held", "failed")
+
+
+def slept(wall_delta: float, monotonic_delta: float) -> bool:
+    """Did the machine sleep between two ticks? The wall clock moved; `time.monotonic` does not while macOS sleeps."""
+    return wall_delta - monotonic_delta > GAP_SECONDS
+
+
 #: The push's title, and the words the rack's row says.
 STALLED = "LEAD STALLED"
 
@@ -145,8 +159,8 @@ def advance(
     """One tick of a run's episode: (the new record, `opened` | `closed` | None). Pure.
 
     `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer and `unheard` the ids
-    of every event the lead has not heard; `in_turn` says the lead is mid-turn; `after_gap` says nobody watched
-    since the last tick, so a clock not yet an episode restarts now. The episode closes when its own event is no
+    of every event the lead has not heard; `in_turn` says the lead is mid-turn; `after_gap` says the machine slept
+    since the last tick (`slept`), so a clock not yet an episode restarts now. The episode closes when its own event is no
     longer unheard, whatever came after it. A record with nothing in it is None, so a quiet run costs the book
     nothing."""
     record = dict(record or {})
@@ -185,20 +199,19 @@ def page_due(episode: Mapping[str, Any] | None, now: float) -> bool:
 
 
 def paged(page: Mapping[str, Any], sent: bool, reason: str, now: float) -> dict:
-    """The page record after one try. Pure: a send, an `off` channel, a permanent refusal, or a transient failure
-    and its backoff, until `MAX_PAGE_ATTEMPTS` tries have failed."""
+    """The page record after one look. Pure: a send; an `off` channel or a `held` budget, neither a try; a
+    permanent refusal; or a transient failure and its backoff, with no cap."""
     attempts = int(page.get("attempts") or 0)
     if sent:
         return {"state": "sent", "attempts": attempts + 1, "next_try": None, "sent_at": now, "error": None}
-    if reason in OFF_REASONS:
-        return {**page, "state": "off", "next_try": now + OFF_RECHECK_SECONDS, "error": reason}
+    if reason in OFF_REASONS or reason in HELD_REASONS:
+        state = "off" if reason in OFF_REASONS else "held"
+        return {**page, "state": state, "next_try": now + OFF_RECHECK_SECONDS, "error": reason}
     attempts += 1
     if reason in PERMANENT_REASONS:
         return {"state": "failed", "attempts": attempts, "next_try": None, "sent_at": None, "error": reason}
-    if attempts >= MAX_PAGE_ATTEMPTS:
-        error = f"gave up after {attempts} tries: {reason}"
-        return {"state": "failed", "attempts": attempts, "next_try": None, "sent_at": None, "error": error}
-    wait = min(RETRY_FIRST_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
+    # min() before the power: past the cap the exponent only grows, and a float power overflows near 2 ** 1024.
+    wait = RETRY_MAX_SECONDS if attempts > 16 else min(RETRY_FIRST_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
     return {"state": "retrying", "attempts": attempts, "next_try": now + wait, "sent_at": None, "error": reason}
 
 
@@ -226,7 +239,9 @@ def row_view(episode: Mapping[str, Any] | None, wake: Mapping[str, Any] | None) 
 
 
 def _number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A time or a count as this module writes one: a real, finite, non-negative number. NaN and Infinity parse as
+    JSON numbers here, and `next_try: Infinity` would never page; a negative count would retry every tick."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
 def record_problem(record: object) -> str | None:
@@ -244,12 +259,14 @@ def record_problem(record: object) -> str | None:
     for key in ("opened_at", "since"):
         if not _number(episode.get(key)):
             return f"episode {key} is not a time"
-    if not isinstance(episode.get("event"), int) or isinstance(episode.get("event"), bool):
+    event = episode.get("event")
+    if not isinstance(event, int) or isinstance(event, bool) or event < 0:
         return "episode event is not an event id"
     page = episode.get("page")
     if not isinstance(page, dict) or page.get("state") not in PAGE_STATES:
         return "episode page has no known state"
-    if not isinstance(page.get("attempts"), int):
+    attempts = page.get("attempts")
+    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 0:
         return "episode page attempts is not a count"
     for key in ("next_try", "sent_at"):
         if page.get(key) is not None and not _number(page[key]):

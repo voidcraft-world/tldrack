@@ -255,6 +255,7 @@ class LeadService:
         models: LeadModels | None = None,
         keys: LeadKeys,
         stall_seconds: float = stall.DEFAULT_STALL_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
         self.keys = keys
@@ -283,9 +284,11 @@ class LeadService:
         self.stall_seconds = stall_seconds
         self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
         self._stalled: dict[str, dict] = {}
-        # When the watcher last ticked: a pause far longer than a tick restarts the stall clocks (lead/stall.py
-        # `GAP_SECONDS`). None until the first tick, which is itself after a gap: the bridge was not watching.
-        self._last_tick: float | None = None
+        # When the watcher last ticked, on the wall clock and on `monotonic`: their two deltas tell the machine's
+        # sleep from a slow tick (lead/stall.py `slept`). None until this bridge's first tick, which is no sleep:
+        # a restart keeps the persisted clocks.
+        self._monotonic = monotonic
+        self._last_tick: tuple[float, float] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -2307,9 +2310,9 @@ class LeadService:
                 changed |= self._wake(run, live)
         typed = self._flush(live)
         open_runs = self.runs.runs()
-        now = self._clock()
-        after_gap = self._last_tick is None or now - self._last_tick > stall.GAP_SECONDS
-        self._last_tick = now
+        now, mono = self._clock(), self._monotonic()
+        last, self._last_tick = self._last_tick, (now, mono)
+        after_gap = last is not None and stall.slept(now - last[0], mono - last[1])
         for run in open_runs:
             changed |= self._settle_wakes(run["id"])
             try:
@@ -2522,9 +2525,11 @@ class LeadService:
                 self.bridge.log(f"lead watcher: {run_id}'s stall paged the operator")
             elif after["state"] == "failed":  # said once: a failed page is never tried again
                 self.bridge.log(f"lead watcher: {run_id}'s stall page failed for good ({after['error']}): the row still shows it")
-            elif after["state"] != "off" or before.get("state") != "off":
+            elif (after["state"], after["error"]) != (before.get("state"), before.get("error")):
+                # Said when it changes, not on every retry of an outage that lasts the night.
                 self.bridge.log(
-                    f"lead watcher: {run_id}'s stall page not sent ({reason}): next try in {int(after['next_try'] - now)}s"
+                    f"lead watcher: {run_id}'s stall page not sent ({reason}): looking again every"
+                    f" {int(after['next_try'] - now)}s or less until it goes"
                 )
         self.stalls.put(run_id, record)
         view = stall.row_view(episode, wake)

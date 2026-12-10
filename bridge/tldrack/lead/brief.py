@@ -207,6 +207,7 @@ _PAGED = {
     "due": "the operator is about to be paged",
     "retrying": "paging the operator failed ({error}), retrying",
     "off": "the operator's phone pushes are off ({error})",
+    "held": "the operator's daily push budget is spent: paged when it rolls over",
     "failed": "paging the operator failed for good ({error})",
 }
 
