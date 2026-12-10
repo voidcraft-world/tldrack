@@ -938,6 +938,74 @@ def test_a_failing_hook_confirm_never_costs_the_hook_its_state(bridge, monkeypat
     assert "typist: wt-c hook confirm failed (OperationalError)" in capsys.readouterr().err
 
 
+# ── a line's id is its name for good (§ QUEUED) ───────────────────────────────
+
+
+def test_a_refused_line_takes_an_id_that_no_flush_ever_lists(tmp_path):
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: None)
+    refused = typist.refuse("wt-a", "tell", "use 410", "no live worker")
+    queued = typist.queue("wt-a", "L1", "tell", "use 404")
+    assert queued > refused, "one namespace: a later line never reuses a refused one's id"
+    assert [item["id"] for item in typist.pending()] == [queued]
+    assert typist.line(refused)["dropped"] == "no live worker" and typist.line(queued)["dropped"] is None
+    assert typist.drop(refused, "dropped by the lead") is None
+
+
+def test_no_drop_takes_a_line_while_a_flush_is_typing_it(tmp_path):
+    """The race a receipt would lie about: a `lead drop` or a superseding tell landing between the keys
+    and the settle. The line arrives, and the drop says it could not."""
+    typist: PaneTypist
+    attempts: list = []
+
+    def send(session, cli, text):
+        line_id = typist.pending(session)[0]["id"]
+        attempts.append(typist.drop(line_id, "dropped by the lead"))
+        attempts.append(typist.drop_pending(session, "superseded", kind="tell"))
+
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX, send=send)
+    line_id = typist.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
+    typed = typist.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
+    assert [item["id"] for item in typed] == [line_id] and attempts == [None, 0]
+    line = typist.line(line_id)
+    assert line["delivered_at"] is not None and line["dropped"] is None
+
+
+def test_superseding_never_drops_a_line_already_in_the_input(tmp_path):
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX, send=lambda s, cli, text: UNSUBMITTED)
+    typed = typist.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
+    waiting = typist.queue("wt-a", "L1", "tell", "<lead-message/> and say so")
+    typist.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
+    assert typist.drop_pending("wt-a", "superseded", kind="tell") == 1, "only the line nobody has typed yet"
+    assert [item["id"] for item in typist.pending()] == [typed] and typist.line(waiting)["dropped"] == "superseded"
+
+
+def test_the_owners_typed_too_takes_a_typed_line_but_never_one_being_typed(tmp_path):
+    """The wake's owner drops a typed line whose pane is no longer the lead's (`typed_too`); no drop, that
+    one included, lands while a flush is typing the line."""
+    typist: PaneTypist
+    attempts: list = []
+
+    def send(session, cli, text):
+        attempts.append(typist.drop(typist.pending(session)[0]["id"], "the lead moved", typed_too=True))
+        return UNSUBMITTED
+
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX, send=send)
+    line_id = typist.queue("wt-a", "L1", "wake", "<rack-wake/> S1 ready")
+    typist.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
+    assert attempts == [None], "mid-type: not even the owner"
+    assert typist.drop(line_id, "dropped by the lead") is None, "in the input: not a plain drop"
+    assert typist.drop(line_id, "the lead moved", typed_too=True)["id"] == line_id
+
+
+def test_superseding_skips_a_line_typed_before_a_restart(tmp_path):
+    before = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX, send=lambda s, cli, text: UNSUBMITTED)
+    typed = before.queue("wt-a", "L1", "tell", "<lead-message/> use 410")
+    before.flush({"wt-a": {"live": True, "state": "free", "lineage": {"id": "L1"}}}, lambda row: "claude")
+    after = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=lambda s: BOX)  # nothing in memory; the row says typed
+    assert after.drop_pending("wt-a", "superseded", kind="tell") == 0
+    assert [item["id"] for item in after.pending()] == [typed]
+
+
 # ── a line's trail survives a restart (§ SUBMITTED) ───────────────────────────
 
 

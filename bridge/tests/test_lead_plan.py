@@ -356,6 +356,8 @@ class Rack:
             return {"runs": [{"id": "R1", "lead_session": "lead-one", "state": "open", "steps": steps}]}
         if path == "/plan/mine":
             return {"path": str(self.plan_path) if self.plan_path else None}
+        if path == "/lead/whoami":
+            return {"ok": True, "run": "R1", "title": "T", "session": "lead-one"}
         if path == "/lead/step":
             return {"ok": True, "run": "R1", "added": [body["id"]]}
         return {"ok": True, "text": f"{path} ok"}
@@ -377,6 +379,7 @@ def rack(plan_path, monkeypatch) -> Rack:
     for module in (lead_cli, plan_cli):
         monkeypatch.setattr(module, "bridge_call", stand_in)
     monkeypatch.setattr(lead_cli, "require_session", lambda: "lead-one")
+    monkeypatch.setattr(lead_cli, "own_session", lambda: "lead-one")
     monkeypatch.setattr(plan_cli, "own_session", lambda: "lead-one")
     monkeypatch.setattr(mission_cli, "own_session", lambda: "lead-one")
     return stand_in
@@ -413,7 +416,8 @@ def test_start_on_any_other_document_is_what_it_always_was(tmp_path, rack):
     assert lead("start", "--plan", prose, "--title", "T").exit_code == 0
     assert rack.sent("/plan") == []
     assert rack.sent("/lead/start")[0] == {
-        "session": "lead-one", "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T", "parallel": 3, "base": "main",
+        "session": "lead-one", "binds": True, "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T",
+        "parallel": 3, "base": "main",
     }  # fmt: skip
 
 

@@ -205,6 +205,42 @@ ALTER TABLE typed_queue ADD COLUMN held_at REAL;
 ALTER TABLE lead_events ADD COLUMN wake_id INTEGER;
 """
 
+#: Every `lead tell` a lead was allowed to make, refused ones too, keyed by its `typed_queue` id (the T-id): what the
+#: tell answered, why, and the worker question it resolved until its line was dropped. Owned by lead/tells.py — see
+#: the note there.
+_SCHEMA_V9 = """
+CREATE TABLE lead_tells (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    question TEXT,
+    question_settled INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    superseded INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX lead_tells_run ON lead_tells(run_id);
+CREATE INDEX lead_tells_settled ON lead_tells(question_settled);
+"""
+
+#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
+#: there. A lead launched before the `lead_keys` table existed has no row; its CLI gets one through a verified
+#: rebind (`lead bind`).
+_SCHEMA_V10 = """
+CREATE TABLE lead_keys (
+    identity TEXT PRIMARY KEY,
+    digest TEXT NOT NULL UNIQUE,
+    conversation TEXT,
+    generation INTEGER NOT NULL,
+    issued_at REAL NOT NULL,
+    revoked_at REAL,
+    why TEXT
+);
+CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -214,6 +250,8 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V6,
     _SCHEMA_V7,
     _SCHEMA_V8,
+    _SCHEMA_V9,
+    _SCHEMA_V10,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

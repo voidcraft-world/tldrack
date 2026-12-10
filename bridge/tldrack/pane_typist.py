@@ -70,6 +70,14 @@ the input (`UNSUBMITTED`) is never dropped for age: the worker can see it. A bri
 limit: it is the worker's whole task, and nothing replaces it. The owner can also drop one waiting
 line itself (`drop`).
 
+Its id is the line's name for good (`T-<id>`): `lead drop` takes one by it, and lead/tells.py keys a
+tell's receipt on it, so a refused tell reserves one too (`refuse`), as a row born dropped that no
+flush ever lists. A drop never takes a line a flush is typing right now, and takes one already in the
+input (in memory, or `typed_at` from before a restart) only for its owner, who knows the pane is gone
+(`drop`'s `typed_too`): either one may yet arrive, and a line dropped as it arrives would be a receipt
+that lies. So every
+drop, and the claim, run under one lock (`transaction`), always taken before the database's own.
+
 ── SUBMITTED, OR IT SAYS SO ──────────────────────────────────────────────────
 The three rules of create.py's `submit_prompt` (its § SUBMITTED owns the measurement): the Enter
 waits until the pane SHOWS our line in the input box, it is pressed only on that screen, and an
@@ -113,11 +121,12 @@ open-work loop open, and ledger/relay.py files it as machine-typed, not as a hum
 from __future__ import annotations
 
 import re
+import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 
 from tldrack.rack_db import RackDb
 
@@ -616,6 +625,7 @@ class PaneTypist:
         self._pressed: set[int] = set()  # an Enter followed a sighting: an empty input now counts (§ SUBMITTED)
         self._hook_settled: set[int] = set()  # settled by the hook while a flush was still submitting it
         self._dropped: list[dict] = []  # stale lines the owner has not taken yet (`take_dropped`)
+        self._on_commit: list[Callable[[], None]] = []  # run when the open `transaction` commits (§ QUEUED)
         self._receipts: dict[int, str] = {}  # what proved a line sent, until `flush` settles it (`RECEIPTS`)
         self._holds_lock = threading.Lock()
         #: Held across a flush's claim of a line and the hook's settle of one, so a line the hook settles
@@ -794,14 +804,64 @@ class PaneTypist:
         self._log(session, item["id"], "confirmed by hook")
         return int(item["id"])
 
-    def queue(self, session: str, lineage: str | None, kind: str, text: str) -> int:
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction no flush claim, hook settle or drop interleaves with (§ QUEUED): the
+        claim lock, then the database's. A caller that queues, drops and records in one step (lead/tells.py)
+        passes its connection to the `conn=` of each call here."""
+        with self._claim_lock:
+            self._on_commit = []
+            try:
+                with self.db.write() as conn:
+                    yield conn
+                for forget in self._on_commit:  # memory follows the database only once it committed
+                    forget()
+            finally:
+                self._on_commit = []
+
+    def _forget(self, ids: list[int]) -> None:
+        """What this typist remembers of lines just dropped: their holds and their place in the input."""
+        with self._holds_lock:
+            for i in ids:
+                self._holds.pop(i, None)
+                self._unsubmitted.discard(i)
+                self._pressed.discard(i)
+                self._receipts.pop(i, None)
+
+    def _insert(
+        self, conn: sqlite3.Connection, session: str, lineage: str | None, kind: str, text: str, dropped: str | None
+    ) -> int:
+        cur = conn.execute(
+            "INSERT INTO typed_queue (session, lineage, kind, text, queued_at, dropped) VALUES (?,?,?,?,?,?)",
+            (session, lineage, kind, one_line(text), self._clock(), dropped),
+        )
+        return int(cur.lastrowid)
+
+    def queue(self, session: str, lineage: str | None, kind: str, text: str, *, conn: sqlite3.Connection | None = None) -> int:
         """`lineage` None queues the line unpinned: it waits for `pin` (§ QUEUED)."""
-        with self.db.write() as conn:
-            cur = conn.execute(
-                "INSERT INTO typed_queue (session, lineage, kind, text, queued_at) VALUES (?,?,?,?,?)",
-                (session, lineage, kind, one_line(text), self._clock()),
-            )
-            return int(cur.lastrowid)
+        if conn is not None:
+            return self._insert(conn, session, lineage, kind, text, None)
+        with self.db.write() as own:
+            return self._insert(own, session, lineage, kind, text, None)
+
+    def refuse(self, session: str, kind: str, text: str, reason: str, *, conn: sqlite3.Connection | None = None) -> int:
+        """An id for a line refused before it was queued (§ QUEUED): a row born dropped, never listed."""
+        if conn is not None:
+            return self._insert(conn, session, None, kind, text, reason)
+        with self.db.write() as own:
+            return self._insert(own, session, None, kind, text, reason)
+
+    def line(self, item_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
+        """One line by its id, waiting or settled, with the `hold` the last flush gave it."""
+        if conn is not None:
+            row = conn.execute("SELECT * FROM typed_queue WHERE id = ?", (item_id,)).fetchone()
+        else:
+            with self.db.read() as own:
+                row = own.execute("SELECT * FROM typed_queue WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            return None
+        with self._holds_lock:
+            return {**dict(row), "hold": self._holds.get(item_id)}
 
     def pin(self, session: str, lineage: str) -> int:
         """Pin every waiting unpinned line for `session` to the agent its owner has proven is the one."""
@@ -813,27 +873,50 @@ class PaneTypist:
             )
             return int(cur.rowcount)
 
-    def drop_pending(self, session: str, reason: str, *, kind: str | None = None, unpinned_only: bool = False) -> int:
-        """Drop the waiting lines for `session` (of one `kind`, or only the unpinned ones)."""
-        sql = "UPDATE typed_queue SET dropped = ? WHERE session = ? AND delivered_at IS NULL AND dropped IS NULL"
-        args: list = [reason, session]
+    def drop_pending(
+        self,
+        session: str,
+        reason: str,
+        *,
+        kind: str | None = None,
+        unpinned_only: bool = False,
+        typed_too: bool = False,
+        conn: sqlite3.Connection | None = None,
+    ) -> int:
+        """Drop the waiting lines for `session` (of one `kind`, or only the unpinned ones), except one a
+        flush is typing or one in the input, this bridge's or one before a restart (`typed_at`, § QUEUED).
+        `typed_too`, as `drop`'s: the owner knows the pane is gone, so a typed line goes too. `conn` is a
+        `transaction`'s; what this typist remembers of the dropped lines goes only once it commits."""
+        if conn is None:
+            with self.transaction() as own:
+                return self.drop_pending(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=own)
+        sql = "SELECT id FROM typed_queue WHERE session = ? AND delivered_at IS NULL AND dropped IS NULL"
+        if not typed_too:
+            sql += " AND typed_at IS NULL"
+        args: list = [session]
         if kind is not None:
             sql += " AND kind = ?"
             args.append(kind)
         if unpinned_only:
             sql += " AND lineage IS NULL"
-        with self.db.write() as conn:
-            return int(conn.execute(sql, args).rowcount)
+        with self._holds_lock:
+            busy = set(self._typing) if typed_too else self._typing | self._unsubmitted
+        ids = [row["id"] for row in conn.execute(sql, args) if row["id"] not in busy]
+        conn.executemany("UPDATE typed_queue SET dropped = ? WHERE id = ?", [(reason, i) for i in ids])
+        self._on_commit.append(lambda: self._forget(ids))
+        return len(ids)
 
     def drop(self, item_id: int, reason: str, *, sessions: set[str] | None = None, typed_too: bool = False) -> dict | None:
         """Drop ONE waiting line by its id, when it is for one of `sessions` (None: any). The line, or
         None when no such line waits. A line already in the input is left: dropping it here would
         leave its text sitting in the worker's box with nobody pressing Enter or clearing it. Only its
-        owner, knowing the pane it was typed into is gone, drops one of those (`typed_too`)."""
-        with self._holds_lock:
-            if item_id in self._unsubmitted and not typed_too:
+        owner, knowing the pane it was typed into is gone, drops one of those (`typed_too`). A line a flush
+        is typing right now is never dropped, `typed_too` or not: it may be arriving as this runs (§ QUEUED)."""
+        with self.transaction() as conn:
+            with self._holds_lock:
+                busy = self._typing if typed_too else self._typing | self._unsubmitted
+            if item_id in busy:
                 return None
-        with self.db.write() as conn:
             row = conn.execute(
                 "SELECT * FROM typed_queue WHERE id = ? AND delivered_at IS NULL AND dropped IS NULL", (item_id,)
             ).fetchone()
@@ -842,11 +925,7 @@ class PaneTypist:
             if row["typed_at"] is not None and not typed_too:
                 return None
             conn.execute("UPDATE typed_queue SET dropped = ? WHERE id = ?", (reason, item_id))
-        with self._holds_lock:
-            self._holds.pop(item_id, None)
-            self._unsubmitted.discard(item_id)
-            self._pressed.discard(item_id)
-            self._receipts.pop(item_id, None)
+            self._on_commit.append(lambda: self._forget([item_id]))
         return dict(row)
 
     def typed(self, item: Mapping) -> bool:
@@ -985,44 +1064,43 @@ class PaneTypist:
                 continue
             if not self._claim(item["id"]):
                 continue  # the hook settled it since this pass listed it
-            with self._holds_lock:
-                typed_before = item["id"] in self._unsubmitted
             try:
-                cli = cli_of(row)
-                first_brief, tell = item["kind"] == FIRST_BRIEF_KIND, item["kind"] == "tell"
-                pane = None if typed_before else self._capture(session)
-                if not typed_before and self._adopt(session, cli, row.get("state"), item, pane, first_brief, tell):
-                    typed_before = True
-                if typed_before:
-                    hold = self._retry_submit(session, cli, row.get("state"), item["text"], tell=tell, item_id=item["id"])
-                else:
-                    hold = self._try_on(
-                        pane,
-                        session,
-                        cli,
-                        row.get("state"),
-                        item["text"],
-                        first_brief=first_brief,
-                        tell=tell,
-                        item_id=item["id"],
-                    )
+                if self._deliver(session, row, item, cli_of, now):
+                    typed.append(item)
             finally:
+                # Claimed until it is settled or held, never between: a drop in that gap would take a line
+                # that just arrived (§ QUEUED).
                 with self._holds_lock:
                     self._typing.discard(item["id"])
-                    by_hook = item["id"] in self._hook_settled
                     self._hook_settled.discard(item["id"])
-            if by_hook:
-                typed.append(item)  # the hook settled it while this flush was still submitting it
-                continue
-            if hold is not None:
-                if hold in (UNSUBMITTED, TYPED_UNSEEN):
-                    with self._holds_lock:
-                        self._unsubmitted.add(item["id"])
-                    self._mark(item["id"], "typed_at")
-                self._held(session, item["id"], hold)
-                continue
-            with self._holds_lock:
-                receipt = self._receipts.get(item["id"], "screen")
-            self._settle(item["id"], "delivered_at", now, receipt=receipt)
-            typed.append(item)
         return typed
+
+    def _deliver(self, session: str, row: Mapping, item: Mapping, cli_of: Callable[[Mapping], str | None], now: float) -> bool:
+        """`flush`'s turn at one claimed line: True when it arrived (typed, or settled by the hook while
+        this was still submitting it), else it is held with why."""
+        with self._holds_lock:
+            typed_before = item["id"] in self._unsubmitted
+        cli = cli_of(row)
+        first_brief, tell = item["kind"] == FIRST_BRIEF_KIND, item["kind"] == "tell"
+        pane = None if typed_before else self._capture(session)
+        if not typed_before and self._adopt(session, cli, row.get("state"), item, pane, first_brief, tell):
+            typed_before = True
+        if typed_before:
+            hold = self._retry_submit(session, cli, row.get("state"), item["text"], tell=tell, item_id=item["id"])
+        else:
+            hold = self._try_on(
+                pane, session, cli, row.get("state"), item["text"], first_brief=first_brief, tell=tell, item_id=item["id"]
+            )
+        if self._settled_by_hook(item["id"]):
+            return True  # the hook settled it while this flush was still submitting it
+        if hold is not None:
+            if hold in (UNSUBMITTED, TYPED_UNSEEN):
+                with self._holds_lock:
+                    self._unsubmitted.add(item["id"])
+                self._mark(item["id"], "typed_at")
+            self._held(session, item["id"], hold)
+            return False
+        with self._holds_lock:
+            receipt = self._receipts.get(item["id"], "screen")
+        self._settle(item["id"], "delivered_at", now, receipt=receipt)
+        return True
