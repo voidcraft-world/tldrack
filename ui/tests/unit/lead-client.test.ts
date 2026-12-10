@@ -11,7 +11,11 @@ import {
     defer_presets,
     deferred_count,
     handle_lead_action,
+    held_label,
+    held_title,
+    hold_blocks,
     launch_lead,
+    leadless_holds,
     led_run,
     open_decisions,
     parse_decision_request,
@@ -441,4 +445,46 @@ test('a run no live session leads shows its stall on the session that last led i
     });
     assert.deepEqual([...view.keys()], ['lead-gone'], 'a live lead draws its own; a calm run draws nothing');
     assert.equal(leadless_stalls(null).size, 0);
+});
+
+describe('a held run (bridge/tldrack/lead/runs.py § A HELD RUN)', () => {
+    const hold = {
+        at: 1_000, by: 'lead-one', reason: 'operator: stop after S3',
+        waiting: { events: 2, questions: 1, blocking: 1, decisions: 0 },
+    };
+
+    test('the lead row keeps its hold through the snapshot parse; an older bridge sends none', () => {
+        const row = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0, hold } });
+        assert.deepEqual(row?.lead?.hold, hold);
+        const older = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0 } });
+        assert.equal(older?.lead?.hold, undefined);
+    });
+
+    test('the tag carries its age, so a forgotten hold keeps growing on the rack', () => {
+        assert.equal(held_label(hold, 1_000 + 45 * 60), 'HELD 45m');
+        assert.equal(held_label(hold, 1_000 + 5 * 3600), 'HELD 5h');
+        assert.equal(held_label(hold, 1_000 + 3 * 86_400), 'HELD 3d');
+    });
+
+    test('the tooltip counts what waits and says only the operator lifts it', () => {
+        assert.equal(
+            held_title(hold, 1_000 + 90 * 60),
+            'Held 90m by lead-one: "operator: stop after S3". Waiting behind it: 2 events the lead has not heard, '
+                + '1 worker question (1 blocking). The lead resumes only on your own prompt.',
+        );
+        const calm = { ...hold, by: null, waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
+        assert.equal(held_title(calm, 1_000), 'Held 0m: "operator: stop after S3". Nothing waits behind it. The lead resumes only on your own prompt.');
+        assert.equal(hold_blocks(hold), true, 'a blocked worker is a person waited on');
+        assert.equal(hold_blocks(calm), false);
+        assert.equal(hold_blocks({ ...calm, waiting: { ...calm.waiting, decisions: 1 } }), true);
+    });
+
+    test('a run no live session leads shows its hold on the session that last led it', () => {
+        const run = (id: string, lead_session: string, lead_live: boolean, held: typeof hold | null) => ({
+            id, title: 'T', state: 'open' as const, lead_session, lead_live, profile: null, plan_path: null, created_at: 0,
+            steps: [], decisions: [], hold: held,
+        });
+        const view = leadless_holds({ runs: [run('R1', 'lead-gone', false, hold), run('R2', 'lead-here', true, hold), run('R3', 'x', false, null)] });
+        assert.deepEqual([...view.keys()], ['lead-gone']);
+    });
 });

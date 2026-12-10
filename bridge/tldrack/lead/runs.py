@@ -105,7 +105,7 @@ dependency outside the rack. Said only in the lead's conversation it was lost ex
 compacted or adopted lead read NEXT, which said spawn, merge or end, and did it; and the bridge's own wake and
 LEAD STALLED kept prodding a lead, and paging the operator, about a run they had stopped on purpose. So the hold
 is stored on the run (`lead_runs.hold`, `{at, by, reason}`, a rung of rack_db.py) by `lead hold --reason "…"` and
-lifted by `lead resume --reason "…"`. Neither is RESUME or `adopt`, which change WHO leads a run and keep the
+lifted by `lead resume --operator-said "…"`. Neither is RESUME or `adopt`, which change WHO leads a run and keep the
 hold as it is: a run held before its lead's host died is still held under the lead that adopts it.
 
 - Set and lifted atomically: each is one compare-and-set write with its event (`hold`, `hold_lifted`), so a second
@@ -123,6 +123,14 @@ hold as it is: a run held before its lead's host died is still held under the le
   stopped. The events wait unwoken. `hold_lifted` WAKES, so the resume rearms from what is pending: one wake
   covers it and every event that waited, unless the resuming lead reads `lead status` first, and the stall
   clock starts at the resume, never at an event that waited out the hold.
+- Only the operator lifts it, and the store keeps their words. A compacted or adopted lead that reads NEXT must not
+  find a command that ends the hold, so nothing a lead reads while held names one: NEXT, `lead status`, every
+  prompt and every refusal say "wait for the operator's own prompt". `lead resume` takes the operator's words as
+  `--operator-said "…"` (required, like an `--outside-plan` reason) and stores them on `hold_lifted`, so a resume
+  nobody asked for is on the record in the run's own history, quoted. The lead skill names the verb.
+- The operator sees it: the lead's rack row carries `hold` (`hold_view`) and the rack draws HELD with its age and a
+  count of what waits behind it (unheard events, worker questions and how many block, open decisions), on the same
+  rows as LEAD STALLED. A forgotten hold must never read as a quiet, healthy run.
 - A hold never moves the boundary: the resumed run continues within the scope it had (§ THE OPERATOR'S BOUNDARY).
 - Both verbs are the lead's, by its key, on its own run only (lead/keys.py `LEAD_VERBS`): the operator holds a run by
   telling its lead, as they bound it. There is no pane button yet. One would be an operator verb behind the decision
@@ -782,12 +790,16 @@ class LeadRuns:
             self._event(conn, run_id, "hold", None, {**record, "in_flight": live})
         return self.run(run_id)
 
-    def lift_hold(self, run_id: str, *, by: object, reason: object) -> dict:
-        """Lift a run's hold, in one compare-and-set write with its `hold_lifted` event, which wakes the lead: the
-        resume rearms from what waited (§ A HELD RUN). Returns the run, with `lifted`: the hold that ended."""
-        why = flat(reason, MAX_HOLD_REASON)
-        if not why:
-            raise LeadError('say who resumes the run and why: `lead resume --reason "…"`')
+    def lift_hold(self, run_id: str, *, by: object, operator_said: object) -> dict:
+        """Lift a run's hold, in one compare-and-set write with its `hold_lifted` event, which keeps the operator's
+        words and wakes the lead: the resume rearms from what waited (§ A HELD RUN). Returns the run, with `lifted`:
+        the hold that ended."""
+        said = flat(operator_said, MAX_HOLD_REASON)
+        if not said:
+            raise LeadError(
+                'only the operator lifts a hold: quote their own prompt, `lead resume --operator-said "…"`. With no such '
+                "prompt, the run stays held"
+            )
         with self.db.write() as conn:
             row = conn.execute("SELECT state, hold FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
             if row is None or row["state"] != "open":
@@ -800,7 +812,7 @@ class LeadRuns:
                 "SELECT COUNT(*) FROM lead_events WHERE run_id = ? AND wakes = 1 AND woken_at IS NULL AND delivered_at IS NULL",
                 (run_id,),
             ).fetchone()[0]
-            detail = {"by": flat(by, 200) or None, "reason": why, "held_at": lifted.get("at"), "waiting": waited}
+            detail = {"by": flat(by, 200) or None, "operator_said": said, "held_at": lifted.get("at"), "waiting": waited}
             self._event(conn, run_id, "hold_lifted", None, detail)
         return {**self.run(run_id), "lifted": lifted, "waiting": waited}
 
@@ -1190,15 +1202,27 @@ def hold_words(hold: Mapping[str, Any]) -> str:
 
 
 def held_refusal(hold: Mapping[str, Any]) -> str:
-    """Why a spawn, a merge or an end is refused on a held run, and the one way on."""
-    return f'the run is {hold_words(hold)}. Only the operator lifts it: `tldrack lead resume --reason "…"` when they say so'
+    """Why a spawn, a merge or an end is refused on a held run. Never a command that lifts it (§ A HELD RUN)."""
+    return f"the run is {hold_words(hold)}. Held: wait for the operator's own prompt, only their words lift it"
 
 
-#: What a lead does while its run is held: NEXT's `held` line, and every prompt's (brief.py `hold_line`).
+#: What a lead does while its run is held: NEXT's `held` line, `lead status` and every prompt (brief.py `hold_line`).
+#: It names no command that ends the hold: only the operator's own prompt does (§ A HELD RUN).
 HELD_TAIL = (
-    'No spawn, merge or end until the operator says resume, then `tldrack lead resume --reason "…"`. '
+    "Held: wait for the operator's own prompt; only their words lift it. No spawn, merge or end meanwhile. "
     "End your turn: no wake comes while it is held."
 )
+
+
+def hold_view(hold: Mapping[str, Any], *, events: int, questions: int, blocking: int, decisions: int) -> dict:
+    """The lead row's `hold` and `/lead/state`'s: the hold, and what waits behind it, so the operator's rack never
+    shows a forgotten hold as a quiet run (§ A HELD RUN). Pure."""
+    return {
+        "at": hold.get("at"),
+        "by": hold.get("by"),
+        "reason": hold.get("reason") or "",
+        "waiting": {"events": events, "questions": questions, "blocking": blocking, "decisions": decisions},
+    }
 
 
 def held_action(hold: Mapping[str, Any], *, in_flight: Iterable[str], questions: int) -> dict:

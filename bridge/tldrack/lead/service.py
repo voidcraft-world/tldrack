@@ -106,6 +106,7 @@ from tldrack.lead.runs import (
     branch_for,
     ci_overlay,
     deps_met,
+    hold_view,
     held_refusal,
     hold_words,
     merged_overlay,
@@ -350,6 +351,9 @@ class LeadService:
         self.stall_seconds = stall_seconds
         self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
         self._stalled: dict[str, dict] = {}
+        # Each held run's `hold_view`, refreshed on every tick and at `lead hold` / `lead resume`: `/snapshot` reads it on
+        # every build without touching the store (runs.py § A HELD RUN).
+        self._held: dict[str, dict] = {}
         # When the watcher last ticked, on the wall clock and on `monotonic`: their two deltas tell the machine's
         # sleep from a slow tick (lead/stall.py `slept`). None until this bridge's first tick, which is no sleep:
         # a restart keeps the persisted clocks.
@@ -2392,11 +2396,15 @@ class LeadService:
         return 200, {"ok": True, "run": run["id"], "hold": held["hold"], "in_flight": moving, "text": text}
 
     def verb_resume(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        """`lead resume --reason "…"`: the operator lifted the hold. Not RESUME or `adopt`, which change who leads a
-        run. The run continues within the scope it had; what waited rides the one wake `hold_lifted` rearms."""
+        """`lead resume --operator-said "…"`: the operator's own prompt lifted the hold, and their words are kept on
+        `hold_lifted`. Not RESUME or `adopt`, which change who leads a run. The run continues within the scope it had;
+        what waited rides the one wake `hold_lifted` rearms."""
         live = self._live()
         _, run = self._lead(caller, live)
-        resumed = self.runs.lift_hold(run["id"], by=run.get("lead_session"), reason=payload.get("reason"))
+        said = payload.get("operator_said")
+        resumed = self.runs.lift_hold(run["id"], by=run.get("lead_session"), operator_said=said)
+        if self._watch_hold(resumed):
+            self.bridge.on_change()
         line = brief.scope_line(resumed.get("scope"), self._scope_question(resumed), self._outside(resumed))
         waited = resumed["waiting"]
         news = f" {waited} event{'s' if waited != 1 else ''} waited out the hold." if waited else ""
@@ -2410,8 +2418,38 @@ class LeadService:
         """A run just held: its untyped wake line is taken back and its LEAD STALLED closes now (§ THE WAKE, 0)."""
         with self._typing:
             self._wake(run, live)
-        if self._watch_stall(run, live):
+        if self._watch_stall(run, live) | self._watch_hold(run):
             self.bridge.on_change()
+
+    def _hold_view(self, run: Mapping) -> dict | None:
+        """`hold_view` of a held run, counted from the store now; None for a run that is not held."""
+        hold = run.get("hold")
+        if not hold:
+            return None
+        questions = self.runs.questions(run["id"])
+        return hold_view(
+            hold,
+            events=len(self.runs.unwoken(run["id"])),
+            questions=len(questions),
+            blocking=sum(1 for q in questions if q["blocking"]),
+            decisions=len(self.inbox.open_rows(run["id"])),
+        )
+
+    def _watch_hold(self, run: Mapping) -> bool:
+        """Refresh the row's `hold` for one run. True when what the rack draws changed."""
+        view = self._hold_view(run)
+        with self._lock:
+            previous = self._held.get(run["id"])
+            if view is None:
+                self._held.pop(run["id"], None)
+            else:
+                self._held[run["id"]] = view
+        return view != previous
+
+    def _held_view(self, run_id: str) -> dict | None:
+        with self._lock:
+            view = self._held.get(run_id)
+        return json.loads(json.dumps(view)) if view is not None else None
 
     # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
 
@@ -2647,8 +2685,8 @@ class LeadService:
                     # The operator's boundary (runs.py § THE OPERATOR'S BOUNDARY): null while unrecorded.
                     "scope": run.get("scope"),
                     "scope_text": brief.scope_words(run.get("scope"), self._scope_question(run), outside),
-                    # The operator's hold, `{at, by, reason}`, or null (runs.py § A HELD RUN).
-                    "hold": run.get("hold"),
+                    # The operator's hold and what waits behind it (runs.py `hold_view`), or null (§ A HELD RUN).
+                    "hold": self._hold_view(run),
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
@@ -2715,6 +2753,8 @@ class LeadService:
                     "merge": self._merge_of(row.get("session") or ""),
                     # The rack's LEAD STALLED: owned by lead/stall.py — see the note there. Null while none is open.
                     "stalled": self._stalled_view(role[1]) if role[1] else None,
+                    # The operator's hold and what waits behind it, or null: runs.py § A HELD RUN.
+                    "hold": self._held_view(role[1]) if role[1] else None,
                 }
             }
         worker = {"run": role[1], "step": role[2]}
@@ -2870,6 +2910,7 @@ class LeadService:
             except Exception as err:  # one run's stall may never cost another run its tick
                 self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
                 self.stalls.put(run["id"], None)
+            changed |= self._watch_hold(run)
         changed |= self._forget_stalls(r["id"] for r in open_runs)
         if changed or typed:
             self.bridge.on_change()
@@ -3104,14 +3145,17 @@ class LeadService:
         return view != previous
 
     def _forget_stalls(self, open_ids: Iterable[str]) -> bool:
-        """An ended run's episode ends with it. True when a drawn LEAD STALLED went."""
+        """An ended run's episode ends with it, and its hold view. True when a drawn LEAD STALLED or HELD went."""
         keep = set(open_ids)
         self.stalls.keep_only(keep)
         with self._lock:
             gone = [k for k in self._stalled if k not in keep]
             for key in gone:
                 del self._stalled[key]
-        return bool(gone)
+            ended = [k for k in self._held if k not in keep]
+            for key in ended:
+                del self._held[key]
+        return bool(gone or ended)
 
     def start(self) -> None:
         if self._thread is not None:

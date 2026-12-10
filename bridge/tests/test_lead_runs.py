@@ -727,7 +727,8 @@ def test_a_held_next_is_one_line_ahead_of_every_verb():
     (only,) = acts
     assert only["verb"] == "held" and only["step"] is None
     assert '"operator: wait for me"' in only["line"] and "S1 keep working" in only["line"]
-    assert "1 worker question waits above" in only["line"] and "lead resume" in only["line"]
+    assert "1 worker question waits above" in only["line"] and "wait for the operator's own prompt" in only["line"]
+    assert "lead resume" not in only["line"], "NEXT hands a compacted lead no command that lifts the hold"
     closed = [{**s, "state": "closed"} for s in steps]
     assert [a["verb"] for a in next_actions({**run, "hold": None}, closed, live={}, workers={}, parked=set(), questions=[])] == [
         "end"
@@ -741,14 +742,16 @@ def test_hold_and_resume_are_keyed_verbs_with_a_reason_and_a_pane_name_never_rea
     assert {"hold", "resume"} <= KEYED_VERBS
     status, _ = LeadService.handle(service, "hold", {"reason": "x"}, lead, None, (f"%{lead}", lead))
     assert status == 403 and service.runs.run(run_id)["hold"] is None
-    assert service.handle("resume", {"reason": "x"}, lead)[0] == 409, "nothing to resume"
+    assert service.handle("resume", {"operator_said": "x"}, lead)[0] == 409, "nothing to resume"
     assert service.handle("hold", {}, lead)[0] == 400
     ok(service.handle("hold", {"reason": "operator: pause"}, lead))
-    assert service.handle("resume", {"reason": ""}, lead)[0] == 400, "a resume says whose word lifts it"
+    status, body = service.handle("resume", {"operator_said": ""}, lead)
+    assert status == 400 and "quote their own prompt" in body["error"], "no words of the operator's, no resume"
+    assert service.handle("resume", {"reason": "my own call"}, lead)[0] == 400, "a lead's own reason is not their words"
     assert service.runs.run(run_id)["hold"]["by"] == lead
-    for verb in ("hold", "resume"):
+    for verb, flag in (("hold", "--reason"), ("resume", "--operator-said")):
         result = CliRunner().invoke(lead_cli.lead, [verb])
-        assert result.exit_code == 2 and "--reason" in result.output, "the CLI asks for the operator's words"
+        assert result.exit_code == 2 and flag in result.output, "the CLI asks for the operator's words"
 
 
 def test_two_holds_at_once_set_it_once_and_two_resumes_lift_it_once(tmp_path):
@@ -765,11 +768,13 @@ def test_two_holds_at_once_set_it_once_and_two_resumes_lift_it_once(tmp_path):
         except LeadError as err:
             outcomes.append(str(err.status))
 
-    for verb in (service.runs.hold, service.runs.lift_hold):
+    calls = (
+        lambda n: service.runs.hold(run_id, by=lead, reason=f"r{n}"),
+        lambda n: service.runs.lift_hold(run_id, by=lead, operator_said=f"r{n}"),
+    )
+    for call in calls:
         outcomes.clear()
-        threads = [
-            threading.Thread(target=race, args=(lambda v=verb, n=n: v(run_id, by=lead, reason=f"r{n}"),)) for n in range(8)
-        ]
+        threads = [threading.Thread(target=race, args=(lambda c=call, n=n: c(n),)) for n in range(8)]
         for thread in threads:
             thread.start()
         for thread in threads:

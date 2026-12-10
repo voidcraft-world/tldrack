@@ -142,7 +142,8 @@ import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
-    led_run, leadless_stalls, open_decisions, stalled_title, type Decision, type DecisionRequest, type LeadRun, type LeadStalled,
+    held_label, held_title, hold_blocks, led_run, leadless_holds, leadless_stalls, open_decisions, stalled_title, type Decision,
+    type DecisionRequest, type LeadHold, type LeadRun, type LeadStalled,
 } from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import {
@@ -1175,10 +1176,25 @@ function stall_of(row: RackRow): LeadStalled | null {
     if (!row.session || !ended_sessions.value.has(row.session)) return null;
     return leadless_stalled.value.get(row.session) ?? null;
 }
-// The tooltip says how long: `now_s` moves on every payload, and on this timer while any stall is drawn, so the
-// minutes never freeze between payloads.
+// ── HELD ────────────────────────────────────────────────────────────────
+//
+// The operator's hold on a run, with its age and what waits behind it: owned by bridge/tldrack/lead/runs.py § A HELD
+// RUN — see the note there. Drawn on the same rows as LEAD STALLED, so a forgotten hold never reads as a calm run.
+const leadless_held = computed(() => leadless_holds(payload.value?.lead));
+function hold_of(row: RackRow): LeadHold | null {
+    if (row.lead) return row.lead.hold ?? null;
+    if (!row.session || !ended_sessions.value.has(row.session)) return null;
+    return leadless_held.value.get(row.session) ?? null;
+}
+// The tooltip says how long, and HELD's tag its age: `now_s` moves on every payload, and on this timer while any
+// stall or hold is drawn, so the minutes never freeze between payloads.
 const STALL_TOOLTIP_MS = 30_000;
-const any_stall = computed(() => leadless_stalled.value.size > 0 || rows.value.some((row) => !!row.lead?.stalled));
+const any_stall = computed(
+    () =>
+        leadless_stalled.value.size > 0
+        || leadless_held.value.size > 0
+        || rows.value.some((row) => !!row.lead?.stalled || !!row.lead?.hold),
+);
 let stall_timer: ReturnType<typeof setInterval> | null = null;
 function clear_stall_timer(): void {
     if (stall_timer !== null) clearInterval(stall_timer);
@@ -2145,7 +2161,10 @@ onUnmounted(() => {
                         >
                             <span class="closed__glyph" aria-hidden="true">{{ restorable_view.restoring === row.session ? '…' : row.resumable ? '↺' : '+' }}</span>
                             <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
-                                :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span>{{ row.name }}</span>
+                                :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><span
+                                v-if="leadless_held.get(row.session)"
+                                :class="['fui-tag', 'closed__stall', { 'fui-tag--warn': hold_blocks(leadless_held.get(row.session)!) }]"
+                                :title="held_title(leadless_held.get(row.session)!, now_s)">{{ held_label(leadless_held.get(row.session)!, now_s) }}</span>{{ row.name }}</span>
                             <span v-if="row.place" class="closed__place">{{ row.place }}</span>
                             <span class="closed__ago">{{ row.ago }}</span>
                         </button>
@@ -2168,7 +2187,10 @@ onUnmounted(() => {
                     >
                         <span class="closed__glyph" aria-hidden="true">{{ closed_view.reopening === row.id ? '…' : row.resumable ? '↺' : '+' }}</span>
                         <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
-                            :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><svg v-if="row.starred" class="closed__star" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ row.name }}</span>
+                            :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><span
+                            v-if="leadless_held.get(row.session)"
+                            :class="['fui-tag', 'closed__stall', { 'fui-tag--warn': hold_blocks(leadless_held.get(row.session)!) }]"
+                            :title="held_title(leadless_held.get(row.session)!, now_s)">{{ held_label(leadless_held.get(row.session)!, now_s) }}</span><svg v-if="row.starred" class="closed__star" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ row.name }}</span>
                         <span v-if="row.place" class="closed__place">{{ row.place }}</span>
                         <span class="closed__ago">{{ row.ago }}</span>
                     </button>
@@ -2474,6 +2496,11 @@ onUnmounted(() => {
                         <span v-if="stall_of(row)" class="fui-tag fui-tag--warn" role="status"
                             :title="stalled_title(stall_of(row)!, now_s)"
                             :aria-label="stalled_title(stall_of(row)!, now_s)">LEAD STALLED</span>
+                        <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
+                             § A HELD RUN — see the note there. Amber while a person is waited on. -->
+                        <span v-if="hold_of(row)" :class="['fui-tag', { 'fui-tag--warn': hold_blocks(hold_of(row)!) }]" role="status"
+                            :title="held_title(hold_of(row)!, now_s)"
+                            :aria-label="held_title(hold_of(row)!, now_s)">{{ held_label(hold_of(row)!, now_s) }}</span>
                         <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
 
                         <!-- Inline rename. `.stop` on click and keydown is load-bearing:

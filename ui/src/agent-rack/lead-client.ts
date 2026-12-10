@@ -23,6 +23,7 @@ import {
     lead_models_schema,
     lead_run_schema,
     type Decision,
+    type LeadHold,
     type LeadModels,
     type LeadRun,
     type LeadState,
@@ -34,7 +35,7 @@ import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './p
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
-export type { Decision, LeadModels, LeadRun, LeadStalled, LeadState, SessionLead };
+export type { Decision, LeadHold, LeadModels, LeadRun, LeadStalled, LeadState, SessionLead };
 
 export const LEAD_POLL_MS = 4000;
 /** The bridge answers 201 once tmux holds the lead's session; the agent boots after. */
@@ -140,11 +141,58 @@ export function stalled_title(stalled: LeadStalled, now_s: number): string {
  * or after a reboot).
  */
 export function leadless_stalls(state: LeadState | undefined | null): Map<string, LeadStalled> {
-    const out = new Map<string, LeadStalled>();
+    return leadless(state, (run) => run.stalled);
+}
+
+/** HELD for each run no live session leads, keyed and drawn like `leadless_stalls`: a held run outlives its lead. */
+export function leadless_holds(state: LeadState | undefined | null): Map<string, LeadHold> {
+    return leadless(state, (run) => run.hold);
+}
+
+function leadless<T>(state: LeadState | undefined | null, pick: (run: LeadRun) => T | null | undefined): Map<string, T> {
+    const out = new Map<string, T>();
     for (const run of state?.runs ?? []) {
-        if (!run.lead_live && run.stalled && run.lead_session) out.set(run.lead_session, run.stalled);
+        const value = pick(run);
+        if (!run.lead_live && value && run.lead_session) out.set(run.lead_session, value);
     }
     return out;
+}
+
+// ── HELD (`bridge/tldrack/lead/runs.py` § A HELD RUN) ───────────────────────
+
+/** `45m`, `5h`, `3d`: how long a hold has stood, short enough for a tag. */
+function held_for(hold: LeadHold, now_s: number): string {
+    const minutes = Math.max(0, Math.floor((now_s - hold.at) / 60));
+    if (minutes < 120) return `${minutes}m`;
+    const hours = Math.floor(minutes / 60);
+    return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+/** The tag on a held lead's row: `HELD 5h`. Its age is the point: a hold the operator forgot keeps growing. */
+export function held_label(hold: LeadHold, now_s: number): string {
+    return `HELD ${held_for(hold, now_s)}`;
+}
+
+/** Something behind the hold waits on a person: a worker blocked on a question, or a decision in the inbox. */
+export function hold_blocks(hold: LeadHold): boolean {
+    return hold.waiting.blocking > 0 || hold.waiting.decisions > 0;
+}
+
+function counted(n: number, one: string, many: string = `${one}s`): string {
+    return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The HELD tag's tooltip: who held it, why, for how long, what waits behind it, and that only the operator lifts it. */
+export function held_title(hold: LeadHold, now_s: number): string {
+    const { events, questions, blocking, decisions } = hold.waiting;
+    const parts = [
+        events ? `${counted(events, 'event')} the lead has not heard` : '',
+        questions ? `${counted(questions, 'worker question')}${blocking ? ` (${blocking} blocking)` : ''}` : '',
+        decisions ? `${counted(decisions, 'decision')} in your inbox` : '',
+    ].filter(Boolean);
+    const by = hold.by ? ` by ${hold.by}` : '';
+    const waits = parts.length ? `Waiting behind it: ${parts.join(', ')}.` : 'Nothing waits behind it.';
+    return `Held ${held_for(hold, now_s)}${by}: "${hold.reason}". ${waits} The lead resumes only on your own prompt.`;
 }
 
 export function deferred_count(run: LeadRun): number {

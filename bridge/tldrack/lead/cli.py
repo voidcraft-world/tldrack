@@ -629,17 +629,22 @@ def end(report: str) -> None:
 @lead.command()
 @click.option("--reason", required=True, help="The operator's words: why the run stops here.")
 def hold(reason: str) -> None:
-    """Hold the run where it is, because the operator said so: no spawn, merge or end until `lead resume`, and no
-    wake or LEAD STALLED meanwhile. Workers already running keep working (lead/runs.py § A HELD RUN)."""
+    """Hold the run where it is, because the operator said so: no spawn, merge or end until their own prompt lifts it,
+    and no wake or LEAD STALLED meanwhile. Workers already running keep working (lead/runs.py § A HELD RUN)."""
     show(post("hold", {"reason": reason}))
 
 
 @lead.command()
-@click.option("--reason", required=True, help="The operator's words: who lifted the hold, and why.")
-def resume(reason: str) -> None:
-    """Lift the operator's hold: the run continues within its scope, and NEXT is yours again. Not `adopt`, which takes
-    over a run whose lead is gone."""
-    show(post("resume", {"reason": reason}))
+@click.option(
+    "--operator-said",
+    "operator_said",
+    required=True,
+    help="The operator's own prompt that lifts the hold, quoted. Kept in the run's history.",
+)
+def resume(operator_said: str) -> None:
+    """Lift the operator's hold, only when the operator's own prompt says so: the run continues within its scope, and
+    NEXT is yours again. Never on your own judgment. Not `adopt`, which takes over a run whose lead is gone."""
+    show(post("resume", {"operator_said": operator_said}))
 
 
 @lead.command()

@@ -887,7 +887,15 @@ def test_a_hold_mid_step_keeps_the_worker_and_its_news_and_resumes_exactly_once(
     assert lead_wakes(fake, lead) == [], "no wake while held"
     assert fake.pages == [] and service.state_view()["runs"][0]["stalled"] is None, "and no LEAD STALLED"
     assert service.row_fields({"session": lead})["lead"]["stalled"] is None
-    assert service.state_view()["runs"][0]["wake"]["reason"] == "the run is held: its wakes wait for `lead resume`"
+    assert (
+        service.state_view()["runs"][0]["wake"]["reason"] == "the run is held: its wakes wait until the operator lifts the hold"
+    )
+    # The operator sees it: HELD on the lead's row, and what waits behind it.
+    drawn = service.row_fields({"session": lead})["lead"]["hold"]
+    assert drawn["reason"] == "operator: stop after S1 for a review" and drawn["by"] == lead
+    assert drawn["waiting"] == {"events": drawn["waiting"]["events"], "questions": 1, "blocking": 1, "decisions": 0}
+    assert drawn["waiting"]["events"] >= 2, "the question and the ready wait unheard"
+    assert service.state_view()["runs"][0]["hold"] == drawn
     assert service.state_view()["runs"][0]["hold"]["reason"].startswith("operator:")
 
     # NEXT is the hold, alone: no answer, close, spawn, merge or end; and the store refuses the three that advance.
@@ -896,8 +904,11 @@ def test_a_hold_mid_step_keeps_the_worker_and_its_news_and_resumes_exactly_once(
     assert "HELD: the run is held since" in view["text"] and "1 worker question waits above" in view["text"]
     assert "hold: held since" in view["text"] and qid in view["text"], "the question is shown, under the hold"
     assert "S1 ready" in view["text"], "what happened while held is in status"
+    assert view["text"].count("wait for the operator's own prompt") >= 2, "NEXT and the hold line both say it"
+    assert "lead resume" not in view["text"] and "lead resume" not in service.hook_prompt(lead), "and name no command"
     status, body = service.handle("spawn", {"step": "S2"}, lead)
-    assert status == 409 and "held since" in body["error"] and "lead resume" in body["error"]
+    assert status == 409 and "held since" in body["error"] and "wait for the operator's own prompt" in body["error"]
+    assert "lead resume" not in body["error"], "a refusal names no command that lifts the hold"
     assert service.handle("end", {}, lead)[0] == 409
     status, body = service.handle("merge", {"step": "S1"}, lead)
     assert status == 409 and body["code"] == "held"
@@ -909,12 +920,15 @@ def test_a_hold_mid_step_keeps_the_worker_and_its_news_and_resumes_exactly_once(
     # A worker reports while the lead reads: still no wake. Then the operator lifts it, exactly once.
     fake.worktree.worker(service.runs.step(run_id, "S1")["branch"]).update(ci="failing")
     service.tick()
-    resumed = ok(service.handle("resume", {"reason": "operator: review done, go on"}, lead))
+    resumed = ok(service.handle("resume", {"operator_said": "operator: review done, go on"}, lead))
     assert "resumed" in resumed["text"] and resumed["lifted"]["reason"].startswith("operator: stop")
-    status, body = service.handle("resume", {"reason": "again"}, lead)
+    status, body = service.handle("resume", {"operator_said": "again"}, lead)
     assert status == 409 and "not held" in body["error"]
     history = service.runs.history(run_id, 200)
     assert [e["kind"] for e in history].count("hold_lifted") == 1 and [e["kind"] for e in history].count("hold") == 1
+    (lifted,) = [e for e in history if e["kind"] == "hold_lifted"]
+    assert lifted["detail"]["operator_said"] == "operator: review done, go on", "the operator's words are on the record"
+    assert service.row_fields({"session": lead})["lead"]["hold"] is None, "HELD leaves the rack at the resume"
 
     # The resume rearms: one wake carries what waited out the hold, and NEXT is the lead's again.
     service.tick()
@@ -969,7 +983,7 @@ def test_a_hold_after_every_step_closed_survives_a_restart_and_an_adoption(tmp_p
 
     # One resumption, within the scope the run had: NEXT is `end` again, and the run ends.
     scope = rebuilt.runs.run(run_id)["scope"]
-    ok(rebuilt.handle("resume", {"reason": "operator: go on"}, relaunched))
+    ok(rebuilt.handle("resume", {"operator_said": "operator: go on"}, relaunched))
     assert rebuilt.runs.run(run_id)["scope"] == scope
     assert [a["verb"] for a in ok(rebuilt.handle("status", {}, relaunched))["next"]] == ["end"]
     ok(rebuilt.handle("end", {"report": "done"}, relaunched))
@@ -999,7 +1013,7 @@ def test_a_hold_closes_an_open_stall_and_the_resume_starts_the_clock_afresh(tmp_
         service.tick()
     assert len(fake.pages) == 1 and lead_wakes(fake, lead) == []
 
-    ok(service.handle("resume", {"reason": "operator: morning"}, lead))
+    ok(service.handle("resume", {"operator_said": "operator: morning"}, lead))
     for _ in range(4):  # under the threshold, counted from the resume: events an hour old do not page at once
         clock.now += 60
         service.tick()
