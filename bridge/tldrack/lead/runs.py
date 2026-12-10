@@ -11,13 +11,15 @@ refuses a step that already has a worker, is closed or is parked), never against
     any live state ─contradicted assumption→ reopened ─tell / spawn --follow-up→ working / spawning
     spawning ─create failed→ failed ─spawn→ spawning          any ─abandon→ abandoned
     working ─its PR merged with no `ready`→ closed, and so may an `abandoned` step (close.py § DELIVERED BY HAND)
+`closed` is not `landed`: a change step's plan tick waits for its merge proof (close.py § MERGE EVIDENCE).
 `parked` is not a state: it is computed from the inbox (an open blocking decision links the step).
 
 ── EVENTS ────────────────────────────────────────────────────────────────────
 `lead_events` is the run's history AND its wake queue. `wakes` says whether the event is worth waking
 the lead for; `woken_at` is when a wake line covered it; `delivered_at` is when `lead status` showed it.
 A wake is typed only for events not yet woken AND not yet delivered (the lead may have read them by
-itself), so one event never costs two wakes.
+itself), so one event never costs two wakes. `wake_id` is the queued wake line that covers an event, and
+`woken_at` is set only once that line is proved sent: lead/service.py § THE WAKE owns the cycle.
 
 ── THE MERGE SETTING ─────────────────────────────────────────────────────────
 Whether a lead merges its own steps' pull requests is the operator's call, one value per lead: `auto`
@@ -36,6 +38,8 @@ prompt hook (brief.py `merge_line`), printed by `lead status` and read by NEXT.
   trusted to follow. Under `manual` it refuses.
 - A merge the bridge made is stored on its step (`merged`) and overlaid on the worktree plugin's record
   (`merged_overlay`), so the steps after it are spawnable at once, not on the plugin's next PR poll.
+- `merged` is a change step's merge proof, whoever merged it, and under AUTO-MERGE the close waits for it: owned
+  by lead/close.py § MERGE EVIDENCE — see the note there.
 """
 
 from __future__ import annotations
@@ -596,10 +600,28 @@ class LeadRuns:
                 )
             ]
 
-    def mark_woken(self, ids: Iterable[int]) -> None:
-        now = self._clock()
+    def mark_woken(self, ids: Iterable[int], at: float | None = None) -> None:
+        now = self._clock() if at is None else at
         with self.db.write() as conn:
             conn.executemany("UPDATE lead_events SET woken_at = ? WHERE id = ?", [(now, i) for i in ids])
+
+    def wake_cover(self, run_id: str) -> dict[int, list[dict]]:
+        """Per wake line (its `typed_queue` id), the events it covers that are not woken yet, read in `lead
+        status` or not, oldest first (lead/service.py § THE WAKE)."""
+        out: dict[int, list[dict]] = {}
+        with self.db.read() as conn:
+            for r in conn.execute(
+                "SELECT * FROM lead_events WHERE run_id = ? AND wakes = 1 AND woken_at IS NULL AND wake_id IS NOT NULL "
+                "ORDER BY id",
+                (run_id,),
+            ):
+                out.setdefault(int(r["wake_id"]), []).append(_row(r))
+        return out
+
+    def cover(self, ids: Iterable[int], wake_id: int | None) -> None:
+        """Point these events at the wake line that carries them; None hands them back to the next one."""
+        with self.db.write() as conn:
+            conn.executemany("UPDATE lead_events SET wake_id = ? WHERE id = ? AND woken_at IS NULL", [(wake_id, i) for i in ids])
 
     def take_undelivered(self, run_id: str) -> list[dict]:
         """Every event `lead status` has not shown yet, marked shown. Each is printed once."""

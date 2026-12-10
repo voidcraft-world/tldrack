@@ -58,6 +58,7 @@ def by_hand(tmp_path):
     worker = worker_appears(service, fake, lead, "S1", run_id)
     branch = service.runs.step(run_id, "S1")["branch"]
     fake.worktree.worker(branch).update(pr_url="https://github.com/o/r/pull/412", pr_state="merged", pr_head=H1)
+    fake.gh.open_pr(branch, H1, number=412)["state"] = "MERGED"
     service.tick()
     return service, fake, lead, run_id, worker
 
@@ -72,7 +73,7 @@ def test_close_takes_a_step_published_by_hand_and_records_how(by_hand):
     assert refused[0] == 409 and refused[1]["code"] == "unmerged_commits" and fake.killed == []
     fake.git.head = H1
     body = ok(service.handle("close", {"step": "S1"}, lead))
-    assert body == {"ok": True, "step": "S1", "killed": True, "delivered": BY_HAND} and fake.killed == [worker]
+    assert body == {"ok": True, "step": "S1", "killed": True, "delivered": BY_HAND, "merged": True} and fake.killed == [worker]
     step = service.runs.step(run_id, "S1")
     assert step["state"] == "closed"
     assert step["close_facts"]["delivered"] == BY_HAND and step["close_facts"]["merged_head"] == H1

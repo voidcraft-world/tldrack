@@ -107,7 +107,7 @@ def at(session):
 
 
 def legacy(service, fake, lead):
-    """Make `lead` look launched before rack_db.py V8: no key row, no key file."""
+    """Make `lead` look launched before the `lead_keys` table existed: no key row, no key file."""
     with service.keys.db.write() as conn:
         conn.execute("DELETE FROM lead_keys")
     keys.key_file(service.keys.directory, fake.conversations[lead]).unlink()

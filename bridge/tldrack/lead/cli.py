@@ -461,11 +461,20 @@ def escalate(
 
 @lead.command()
 @click.argument("step_id")
-def close(step_id: str) -> None:
+@click.option(
+    "--open-pr",
+    "open_pr",
+    is_flag=True,
+    help="AUTO-MERGE only: close although the step's own PR is still open (GitHub must confirm it is the step's "
+    "and open). The plan ticks the step only once that PR merges.",
+)
+def close(step_id: str, open_pr: bool) -> None:
     """End a worker session once the bridge verifies its work (free, no question, no children, clean
     tree, the claimed commit on its pushed branch or a saved report). A change step with no `ready`
-    report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand)."""
-    show(post("close", {"step": step_id}))
+    report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand).
+    Under AUTO-MERGE a change step closes only once its own PR is verified merged: `lead merge` it first.
+    A change step ticks the plan only on that verified merge (lead/close.py § MERGE EVIDENCE)."""
+    show(post("close", {"step": step_id, **({"open_pr": True} if open_pr else {})}))
     reconcile_plan()
 
 

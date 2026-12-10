@@ -8,8 +8,8 @@ conversation in another host (a background host, a terminal, a restore into a ne
 any process that could name the old pane could speak as the lead. So the authority is a credential instead,
 bound to the lead's lineage, and the pane is only ever a hint.
 
-WHAT IT IS. A random 256-bit token per lead identity. `rack.sqlite` keeps only its SHA-256 (`lead_keys`,
-rack_db.py V8), with the conversation it was issued to (or none) and a generation that counts rotations. The
+WHAT IT IS. A random 256-bit token per lead identity. `rack.sqlite` keeps only its SHA-256 (the
+`lead_keys` table, rack_db.py), with the conversation it was issued to (or none) and a generation that counts rotations. The
 token itself lives in a file, 0600 inside a 0700 directory under the STATE role (`key_dir`): named by the
 SHA-256 of the conversation id it was issued to (`key_file`), or, for a key issued with no conversation, of
 the lineage id of the pane it was issued to (`slot_file`). Hashed, so the directory names neither. The state

@@ -15,7 +15,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from lead_fakes import build, launch_and_start, ok
+from lead_fakes import H1, build, launch_and_start, ok, publish, worker_appears
 from tldrack import mission_cli, plan_cli, plan_doc, plan_page, rack_db
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import plan_link
@@ -30,7 +30,23 @@ def base() -> dict:
 
 
 def run_step(step_id: str, title: str, state: str = "pending", **more: object) -> dict:
-    return {"step_id": step_id, "title": title, "state": state, "worker_session": None, "pr_url": None, "branch": None, **more}
+    return {
+        "step_id": step_id,
+        "title": title,
+        "state": state,
+        "kind": "change",
+        "worker_session": None,
+        "pr_url": None,
+        "branch": None,
+        "merge_proof": None,
+        **more,
+    }
+
+
+def merged(number: int) -> dict:
+    """A change step's fields once its PR is verified merged, as `/lead/state` serves them (lead/close.py § MERGE EVIDENCE)."""
+    url = f"https://github.com/o/r/pull/{number}"
+    return {"pr_url": url, "merge_proof": {"pr": number, "url": url, "head": "a" * 40, "by": "lead merge"}}
 
 
 # ── the one join ────────────────────────────────────────────────────────────
@@ -83,17 +99,17 @@ def test_a_worker_on_a_step_claims_it_and_a_close_ticks_it_with_the_pr():
     assert plan_doc.step_of(plan, "2.1")["claim"] == {"by": "wt-r1-s3", "at": NOW}
     assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == []
 
-    steps = [run_step("S3", "2.1 Move parsing", "closed", worker_session="wt-r1-s3", pr_url="https://github.com/o/r/pull/7")]
+    steps = [run_step("S3", "2.1 Move parsing", "closed", worker_session="wt-r1-s3", **merged(7))]
     assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == ["plan: 2.1 done · https://github.com/o/r/pull/7"]
     assert plan_doc.step_of(plan, "2.1")["done"] == {"at": TODAY, "note": "https://github.com/o/r/pull/7"}
     assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == [] and plan_doc.validate(plan) == []
 
 
-def test_a_close_with_no_pr_is_proved_by_its_branch_and_a_new_worker_takes_the_claim_over():
+def test_a_closed_report_is_proved_by_its_branch_and_a_new_worker_takes_the_claim_over():
     plan = base()
     steps = [
         run_step("S2", "1.2 A budget", "working", worker_session="wt-new"),
-        run_step("S3", "2.1 Move parsing", "closed", branch="lead/r1-s3"),
+        run_step("S3", "2.1 Move parsing", "closed", kind="report", branch="lead/r1-s3"),
     ]
     assert plan_link.reconcile(plan, steps, now=NOW, today=TODAY) == ["plan: 1.2 doing · wt-new", "plan: 2.1 done · lead/r1-s3"]
     assert plan_doc.step_of(plan, "1.2")["claim"]["by"] == "wt-new"
@@ -101,13 +117,13 @@ def test_a_close_with_no_pr_is_proved_by_its_branch_and_a_new_worker_takes_the_c
 
 def test_a_closed_step_whose_plan_step_still_waits_is_left_and_said_then_heals():
     plan = base()
-    late = [run_step("S4", "2.2 Pick the default", "closed", pr_url="https://github.com/o/r/pull/9")]
+    late = [run_step("S4", "2.2 Pick the default", "closed", **merged(9))]
     (line,) = plan_link.reconcile(plan, late, now=NOW, today=TODAY)
     assert line.startswith("plan: 2.2 not ticked (2.2 follows 1.2, 2.1")
     assert plan_doc.step_of(plan, "2.2")["state"] == "todo" and plan_doc.validate(plan) == []
     every = [
-        run_step("S2", "1.2 A budget", "closed", pr_url="https://github.com/o/r/pull/2"),
-        run_step("S3", "2.1 Move parsing", "closed", pr_url="https://github.com/o/r/pull/3"),
+        run_step("S2", "1.2 A budget", "closed", **merged(2)),
+        run_step("S3", "2.1 Move parsing", "closed", **merged(3)),
         *late,
     ]
     assert len(plan_link.reconcile(plan, every, now=NOW, today=TODAY)) == 3
@@ -140,9 +156,149 @@ def test_pending_failed_and_unlinked_steps_change_nothing():
 
 def test_a_plan_step_a_run_delivers_is_led_until_that_run_step_finishes():
     plan = base()
-    steps = [run_step("S3", "2.1 Move parsing", "working"), run_step("S9", "1.2 A budget", "closed")]
+    steps = [run_step("S3", "2.1 Move parsing", "working"), run_step("S9", "1.2 A budget", "closed", **merged(9))]
     assert plan_link.led_step(steps, plan, "2.1")["step_id"] == "S3"
     assert plan_link.led_step(steps, plan, "1.2") is None and plan_link.led_step(steps, plan, "2.2") is None
+    # A change closed before its PR merged is still the run's to tick: never a hand's.
+    unmerged = [run_step("S9", "1.2 A budget", "closed", pr_url="https://github.com/o/r/pull/9")]
+    assert plan_link.led_step(unmerged, plan, "1.2")["step_id"] == "S9"
+    assert plan_link.led_step([run_step("S9", "1.2 A budget", "closed", kind="report")], plan, "1.2") is None
+
+
+# ── a change ticks only on its verified merge (lead/close.py § MERGE EVIDENCE) ──
+
+
+def linked(tmp_path, *, kind="change", merge="auto"):
+    """A run whose one step S1 delivers plan step 2.1, with its worker live; GitHub holds its open PR."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("merge-mode", {"lead": lead, "merge": merge}, None))
+    ok(service.handle("step", {"id": "S1", "title": "Move parsing", "brief": "b", "plan_step": "2.1", "kind": kind}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    fake.gh.open_pr(branch)
+    return service, fake, clock, lead, run_id, worker, branch
+
+
+def tick_plan(service, plan) -> list[str]:
+    """What the lead's CLI does after a verb: reconcile the plan against `/lead/state`."""
+    (run,) = service.state_view()["runs"]
+    return plan_link.reconcile(plan, run["steps"], now=NOW, today=TODAY)
+
+
+def test_a_close_on_an_open_pr_ticks_nothing_until_the_bridge_sees_it_merge(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path)
+    publish(fake, branch)
+    service.tick()
+    plan = base()
+    assert tick_plan(service, plan) == ["plan: 2.1 doing · " + worker]
+    ok(service.handle("close", {"step": "S1", "open_pr": True}, lead))
+    assert tick_plan(service, plan) == ["plan: 2.1 not ticked (S1 is closed; its PR is not verified merged yet)"]
+    assert plan_doc.step_of(plan, "2.1")["state"] == "doing"
+    assert plan_link.led_step(service.runs.steps(run_id), plan, "2.1")["step_id"] == "S1", "no hand ticks it either"
+
+    # The operator merges it on GitHub; the task group's poll sees it, and the watcher verifies it.
+    fake.gh.pr["state"] = "MERGED"
+    fake.worktree.worker(branch).update(pr_state="merged")
+    service.tick()
+    step = service.runs.step(run_id, "S1")
+    assert step["merged"]["by"] == "after close" and step["merged"]["head"] == H1
+    assert any(e["kind"] == "merged" and e["detail"].get("after_close") for e in service.runs.history(run_id))
+    assert tick_plan(service, plan) == ["plan: 2.1 done · https://github.com/o/r/pull/7"]
+    assert plan_link.led_step(service.runs.steps(run_id), plan, "2.1") is None
+
+
+def test_a_closed_pr_that_never_merges_never_ticks(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, merge="manual")
+    publish(fake, branch)
+    service.tick()
+    ok(service.handle("close", {"step": "S1"}, lead))
+    fake.gh.pr["state"] = "CLOSED"
+    fake.worktree.worker(branch).update(pr_state="closed")
+    for _ in range(3):
+        clock.now += 3600
+        service.tick()
+    plan = base()
+    tick_plan(service, plan)
+    assert plan_doc.step_of(plan, "2.1")["state"] != "done" and service.runs.step(run_id, "S1")["merged"] is None
+
+
+def test_lead_status_verifies_a_merge_the_watcher_has_not_seen_yet(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, merge="manual")
+    publish(fake, branch)
+    service.tick()
+    ok(service.handle("close", {"step": "S1"}, lead))
+    fake.gh.pr["state"] = "MERGED"
+    fake.worktree.worker(branch).update(pr_state="merged")
+    ok(service.handle("status", {}, lead))  # the CLI reconciles right after this
+    assert service.runs.step(run_id, "S1")["merged"]["by"] == "after close"
+
+
+def test_github_is_asked_once_per_merge_the_task_group_reports_not_every_tick(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, merge="manual")
+    publish(fake, branch)
+    service.tick()
+    ok(service.handle("close", {"step": "S1"}, lead))
+    views = lambda: sum(1 for argv in fake.gh.calls if argv[1:3] == ["pr", "view"])  # noqa: E731
+    service.tick()
+    assert views() == 1, "asked once after the close"
+    for _ in range(5):
+        clock.now += 3600
+        service.tick()
+    assert views() == 1, "the task group's record still says open: it says when to ask again"
+    fake.worktree.worker(branch).update(pr_state="merged")  # GitHub still says OPEN (its API lags)
+    service.tick()
+    service.tick()
+    assert views() == 2, "asked at once on the record's merge, then not again within the retry"
+    clock.now += 301
+    fake.gh.pr["state"] = "MERGED"
+    service.tick()
+    assert views() == 3 and service.runs.step(run_id, "S1")["merged"] is not None
+    service.tick()
+    assert views() == 3, "proved: never asked again"
+
+
+def test_a_historical_closed_record_with_no_proof_waits_for_github_after_a_restart(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, merge="manual")
+    # A close from before the rule: a claim, no merge verdict, no `merged` record.
+    record = {"claim": H1, "killed": True, "at": clock.now, "kind": "change", "delivered": "ready"}
+    service.runs.update_step(run_id, "S1", state="closed", close_facts=record)
+    fake.drop(worker)
+    fake.worktree.group["workers"].clear()  # its worktree was cleaned: no record, and no PR url to ask about
+    plan = base()
+    assert tick_plan(service, plan) == ["plan: 2.1 not ticked (S1 is closed; its PR is not verified merged yet)"]
+    service.tick()
+    assert fake.gh.calls == [], "nothing names its PR"
+    # A record that names the PR (a later close wrote it): asked on the first tick after the restart, then on retry.
+    service.runs.update_step(run_id, "S1", close_facts={**record, "pr": "https://github.com/o/r/pull/7"})
+    service.tick()
+    assert len(fake.gh.calls) == 1 and service.runs.step(run_id, "S1")["merged"] is None
+    fake.gh.pr["state"] = "MERGED"
+    service.tick()
+    assert len(fake.gh.calls) == 1, "within the retry"
+    clock.now += 301
+    service.tick()
+    assert service.runs.step(run_id, "S1")["merged"]["head"] == H1
+    assert tick_plan(service, plan) == ["plan: 2.1 done · https://github.com/o/r/pull/7"]
+
+
+def test_a_historical_by_hand_close_keeps_its_proof(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, merge="manual")
+    record = {"claim": None, "killed": True, "at": clock.now, "kind": "change", "delivered": "by hand", "merged_head": H1}
+    service.runs.update_step(run_id, "S1", state="closed", close_facts=record)
+    fake.worktree.worker(branch).update(pr_url="https://github.com/o/r/pull/7")
+    plan = base()
+    assert tick_plan(service, plan) == ["plan: 2.1 done · https://github.com/o/r/pull/7"]
+
+
+def test_a_report_ticks_on_its_saved_report_whatever_the_merge_setting(tmp_path):
+    service, fake, clock, lead, run_id, worker, branch = linked(tmp_path, kind="report")
+    service.runs.save_report(run_id, "S1", "what I found", tmp_path / "reports")
+    ok(service.handle("close", {"step": "S1"}, lead))
+    plan = base()
+    assert tick_plan(service, plan)[-1].startswith("plan: 2.1 done · ")
+    assert fake.gh.calls == [], "a report has no PR to ask about"
 
 
 # ── the stored column ───────────────────────────────────────────────────────
@@ -306,7 +462,7 @@ def test_spawn_close_and_status_keep_the_plan_in_step_with_the_run(plan_path, ra
     spawned = lead("spawn", "S3")
     assert spawned.exit_code == 0 and "plan: 2.1 doing · wt-r1-s3" in spawned.output
     assert on_disk(plan_path)["steps"][2]["state"] == "doing"
-    rack.steps[0].update(state="closed", pr_url="https://github.com/o/r/pull/7")
+    rack.steps[0].update(state="closed", **merged(7))
     closed = lead("close", "S3")
     assert "plan: 2.1 done · https://github.com/o/r/pull/7" in closed.output
     assert on_disk(plan_path)["steps"][2]["done"]["note"] == "https://github.com/o/r/pull/7"
@@ -317,7 +473,7 @@ def test_spawn_close_and_status_keep_the_plan_in_step_with_the_run(plan_path, ra
 
 
 def test_a_tick_the_cli_missed_heals_on_the_next_status(plan_path, rack):
-    rack.steps = [run_step("S3", "2.1 · Move parsing", "closed", pr_url="https://github.com/o/r/pull/7")]
+    rack.steps = [run_step("S3", "2.1 · Move parsing", "closed", **merged(7))]
     assert "plan: 2.1 done" in lead("status").output and on_disk(plan_path)["steps"][2]["state"] == "done"
 
 

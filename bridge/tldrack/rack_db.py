@@ -191,9 +191,24 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
-#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
-#: there. A lead launched before V8 has no row; its CLI gets one through a verified rebind (`lead bind`).
+#: A typed line's durable trail (`typed_at` the keys went in, `entered_at` an Enter followed a sighting, `receipt` what
+#: proved it sent, `last_hold` / `held_at` why it last waited and since when): owned by pane_typist.py § SUBMITTED —
+#: see the note there. And which wake line covers a lead event (`wake_id`, a `typed_queue` id): owned by
+#: lead/service.py § THE WAKE — see the note there. NULL everywhere for a row written before V8, which reads as it
+#: did then.
 _SCHEMA_V8 = """
+ALTER TABLE typed_queue ADD COLUMN typed_at REAL;
+ALTER TABLE typed_queue ADD COLUMN entered_at REAL;
+ALTER TABLE typed_queue ADD COLUMN receipt TEXT;
+ALTER TABLE typed_queue ADD COLUMN last_hold TEXT;
+ALTER TABLE typed_queue ADD COLUMN held_at REAL;
+ALTER TABLE lead_events ADD COLUMN wake_id INTEGER;
+"""
+
+#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
+#: there. A lead launched before the `lead_keys` table existed has no row; its CLI gets one through a verified
+#: rebind (`lead bind`).
+_SCHEMA_V9 = """
 CREATE TABLE lead_keys (
     identity TEXT PRIMARY KEY,
     digest TEXT NOT NULL UNIQUE,
@@ -215,6 +230,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V6,
     _SCHEMA_V7,
     _SCHEMA_V8,
+    _SCHEMA_V9,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
