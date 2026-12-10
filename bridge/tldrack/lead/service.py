@@ -205,6 +205,11 @@ HEARD_MAX = 8
 REKEY_HINT = (
     "the operator presses REKEY on this lead's pane (top left, beside the merge setting), then any `tldrack lead` call binds"
 )
+#: What a rebind with no pane needs, in a refusal's words (lead/keys.py § A PARKED LEAD).
+PARK_PROOF = (
+    "the shell names its conversation in $CLAUDE_CODE_SESSION_ID, and Claude's session index shows the lead's live "
+    "pane parked that conversation"
+)
 
 
 @dataclass(frozen=True)
@@ -272,6 +277,9 @@ class Bridge:
     # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
     # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
     plan_for_path: Callable[[object], dict | None] = lambda path: None
+    # `(session, pane id)` of the pane whose Claude parked this conversation into its background host, or None
+    # (agent_index.py § A PARKED CONVERSATION). A bridge built without it (a test) knows no park.
+    parked_pane: Callable[[str], tuple[str, str] | None] = lambda conversation: None
 
 
 class LeadService:
@@ -388,10 +396,17 @@ class LeadService:
                 f"pane. When it cannot (Claude names no conversation, the hooks never named it, a CLI from before "
                 f"lead keys), {REKEY_HINT}"
             )
-        return (
+        needs = (
             "a LEAD verb needs the lead's key, which `tldrack lead` reads for the lead's own conversation: "
-            f"a session or pane name alone is no lead's authority. A lead locked out of its run: {REKEY_HINT}"
+            "a session or pane name alone is no lead's authority. "
         )
+        if caller.pane is None:
+            return needs + (
+                "This shell is in no rack pane. A lead that Claude moved to its background host gets a key by "
+                f"itself, from the park Claude recorded ({PARK_PROOF}). Any other lead locked out of its run runs "
+                f"its call in its own pane: {REKEY_HINT}"
+            )
+        return needs + f"A lead locked out of its run: {REKEY_HINT}"
 
     def _ended_since_issued(self, identity: str) -> bool:
         """Did this identity's run end after its key was issued, with no run open since? Then the key is dead."""
@@ -458,6 +473,17 @@ class LeadService:
                 heard.remove(named)
             heard.append(named)
             del heard[:-HEARD_MAX]
+
+    def _parked(self, conversation: object) -> tuple[str, str] | None:
+        """`(session, pane id)` of the pane whose Claude parked this conversation into its background host, or
+        None: the bridge's own reading of Claude's index, never the caller's word (lead/keys.py § A PARKED LEAD)."""
+        return self.bridge.parked_pane(str(conversation).lower()) if conversation_ok(conversation) else None
+
+    def _parked_lead(self, conversation: object) -> str | None:
+        """The lead whose live pane parked this conversation, or None."""
+        found = self._parked(conversation)
+        identity = self._identity(self._live().get(found[0])) if found is not None else None
+        return identity if identity is not None and identity in self.runs.lead_identities() else None
 
     def _worker_lineage(self, identity: str) -> bool:
         return any(
@@ -941,26 +967,36 @@ class LeadService:
     def verb_bind(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead bind`, the rebind (lead/keys.py § WHEN IT CHANGES): a key for the lead whose pane asks. The pane
         is the one its `X-VC-Pane` resolved to; the conversation must be one that pane's own relay named before,
-        unless the operator's REKEY granted this pane. Answers with the token, which the CLI stores in its own
+        unless the operator's REKEY granted this pane. A call that names no pane is a lead Claude parked in its
+        background host: its pane is the one Claude's own index says parked the conversation, and that record is
+        its evidence (lead/keys.py § A PARKED LEAD). Answers with the token, which the CLI stores in its own
         directory, and nothing else ever does. Also how an ended lead with a live pane starts or adopts again."""
-        if caller.pane is None or caller.pane_id is None:
-            raise LeadError("bind from the lead's own rack pane: its pane is the proof, never a session's name", 403)
+        conversation = payload.get("conversation")
+        if conversation is not None and not conversation_ok(conversation):
+            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
+        pane, pane_id, parked = caller.pane, caller.pane_id, False
+        if pane is None or pane_id is None:
+            found = self._parked(conversation)
+            if found is None:
+                raise LeadError(
+                    "bind from the lead's own rack pane: its pane is the proof, never a session's name. "
+                    f"Outside a pane a bind needs both: {PARK_PROOF}",
+                    403,
+                )
+            (pane, pane_id), parked = found, True
         live = self._live()
-        row = self._caller(caller.pane, live)
+        row = self._caller(pane, live)
         identity = str(self._identity(row))
         session = row["session"]
         if identity not in self.runs.lead_identities():
             raise LeadError(f"'{session}' was not launched as a LEAD: only a lead's own pane binds a lead key", 403)
-        conversation = payload.get("conversation")
-        if conversation is not None and not conversation_ok(conversation):
-            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
         granted = self._grant(identity) == session
-        if not granted:
+        if not granted and not parked:
             if conversation is None:
                 self._refused[identity] = self._clock()
                 raise LeadError(f"this shell names no conversation ($CLAUDE_CODE_SESSION_ID): {REKEY_HINT}", 409)
             with self._lock:
-                heard = list(self._heard.get((session, caller.pane_id), ()))
+                heard = list(self._heard.get((session, pane_id), ()))
             if str(conversation).lower() not in heard:
                 self._refused[identity] = self._clock()
                 raise LeadError(
@@ -972,7 +1008,7 @@ class LeadService:
             generation, token = self._issue(
                 identity,
                 conversation if isinstance(conversation, str) else None,
-                "operator rebind" if granted else "rebind",
+                "operator rebind" if granted else "parked rebind" if parked else "rebind",
                 slot=identity,
             )
         except KeyHeldError as err:
@@ -996,7 +1032,7 @@ class LeadService:
                 run["id"],
                 "rebound",
                 None,
-                {"session": session, "generation": generation, "by": "operator" if granted else "pane"},
+                {"session": session, "generation": generation, "by": "operator" if granted else "park" if parked else "pane"},
             )
         return 200, {
             "ok": True,
@@ -2307,8 +2343,10 @@ class LeadService:
 
     def _keyed_lead(self, payload: Mapping[str, Any]) -> tuple[str, dict | None] | None:
         """The lead whose LIVE key was issued to the conversation a pane-less hook names, and its open run
-        (lead/keys.py § GUARDS FOLLOW THE KEY). None for any other conversation."""
-        identity = self.keys.identity_of_conversation(payload.get("session_id"))
+        (lead/keys.py § GUARDS FOLLOW THE KEY); else the lead whose pane parked that conversation, which has
+        not bound its key yet (§ A PARKED LEAD). None for any other conversation."""
+        conversation = payload.get("session_id")
+        identity = self.keys.identity_of_conversation(conversation) or self._parked_lead(conversation)
         return (identity, self.runs.run_for_lead(identity)) if identity is not None else None
 
     def hook_tool_keyed(self, payload: Mapping[str, Any]) -> dict | None:

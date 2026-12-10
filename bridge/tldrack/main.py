@@ -2298,6 +2298,7 @@ def build_status_handler(
                 label_lead=label_from_title,
                 label_worker=note_prompt,
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
+                parked_pane=lambda conversation: arbiter.parked_pane(conversation),
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),

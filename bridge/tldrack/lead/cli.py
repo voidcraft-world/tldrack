@@ -48,16 +48,17 @@ def post(verb: str, body: dict | None = None) -> dict:
 def lead_call(path: str, body: dict, **kwargs) -> dict:
     """A call that speaks for this lead: its key in `KEY_HEADER`, its pane's session when there is one.
 
-    The verb goes first, with whatever key this shell has. Only when the bridge answers `no_key` from a pane
-    does the CLI bind (lead/keys.py § WHEN IT CHANGES) and ask once more: so a bridge from before lead keys,
-    which never answers that, costs no extra round trip, and a refused bind leaves the verb's own answer,
-    which names the operator's REKEY."""
+    The verb goes first, with whatever key this shell has. Only when the bridge answers `no_key` to a shell
+    that has something to bind with (a pane, or outside one the conversation Claude names: `bind_call`) does
+    the CLI bind (lead/keys.py § WHEN IT CHANGES) and ask once more: so a bridge from before lead keys, which
+    never answers that, costs no extra round trip, and a refused bind leaves the verb's own answer, which
+    names the operator's REKEY."""
     session = own_session()
     payload = {**({"session": session} if session else {}), "binds": True, **body}
     try:
         return bridge_call(path, payload, headers=key_header(own_key(own_lineage())), **kwargs)
     except BridgeRefused as refused:
-        if refused.code != NO_KEY or session is None:
+        if refused.code != NO_KEY or (session is None and own_conversation() is None):
             raise
         try:
             bound = bind_call()
@@ -77,13 +78,28 @@ def key_header(key: str | None) -> dict | None:
     return {KEY_HEADER: key} if key else None
 
 
-def bind_call() -> str:
-    """Bind a lead key from this pane and keep it in THIS shell's key directory (the bridge's may differ): under
-    the conversation Claude names, else under the pane's lineage. Returns the key; never prints it."""
+def own_conversation() -> str | None:
+    """The conversation Claude Code names in this shell, or None."""
     conversation = os.environ.get(CONVERSATION_ENV)
+    return conversation if conversation_ok(conversation) else None
+
+
+def bind_call() -> str:
+    """Bind a lead key and keep it in THIS shell's key directory (the bridge's may differ): under the conversation
+    Claude names, else under the pane's lineage. Returns the key; never prints it.
+
+    From this pane, or, in a shell with no pane, for the conversation Claude names: the bridge finds the pane
+    that parked it in Claude's background host (lead/keys.py § A PARKED LEAD). The CLI sends what it has and
+    proves neither."""
+    session, conversation = own_session(), own_conversation()
+    if session is None and conversation is None:
+        raise click.ClickException(
+            f"nothing to bind with: this shell is in no tmux pane and names no conversation (${CONVERSATION_ENV}). "
+            "Run this from the lead's pane"
+        )
     answer = bridge_call(
         f"/lead/{BIND_VERB}",
-        {"session": require_session(), **({"conversation": conversation} if conversation_ok(conversation) else {})},
+        {**({"session": session} if session else {}), **({"conversation": conversation} if conversation else {})},
         missing=MISSING,
         timeout=TIMEOUT,
     )
@@ -604,8 +620,9 @@ def whoami(as_json: bool) -> None:
 
 @lead.command()
 def bind() -> None:
-    """Get a lead key, from the lead's own rack pane. Every lead verb does this by itself when the bridge
-    asks for one; this says why when the bridge refuses (lead/keys.py § WHEN IT CHANGES)."""
+    """Get a lead key: from the lead's own rack pane, or for a lead Claude moved to its background host.
+    Every lead verb does this by itself when the bridge asks for one; this says why when the bridge refuses
+    (lead/keys.py § WHEN IT CHANGES)."""
     bind_call()
     click.echo("bound: this lead's `tldrack lead` calls carry its key now")
 

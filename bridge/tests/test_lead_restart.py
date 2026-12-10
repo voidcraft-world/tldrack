@@ -493,6 +493,74 @@ def test_rekey_needs_a_live_lead(tmp_path):
     assert raw(service, "rekey", {"lead": "nobody"}, None, None, None)[0] == 409
 
 
+# ── a parked lead: Claude moved the conversation to its background host, a new id and no pane ───────────────
+
+
+def test_a_parked_lead_binds_with_no_pane_from_the_park_claude_recorded(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    launch_key, parked = service.key_in(lead), fake.park(lead)
+
+    status, body = raw(service, "status", {"binds": True}, None, None, None)
+    assert status == 403 and body["code"] == keys.NO_KEY and "background host" in body["error"], body
+    body = ok(raw(service, "bind", {"conversation": parked.upper()}, None, None, None))
+    assert service.keys.record(service.runs.run(run_id)["lead_identity"])["conversation"] == parked
+    assert body["key"] not in body["text"] and "in tmux or not" in body["text"]
+    assert ok(raw(service, "status", {}, None, body["key"]))["run"] == run_id
+    assert service.keys.identity_for(launch_key) is None, "the pane's earlier conversation lost the key"
+    rebound = [e for e in service.runs.history(run_id, 50) if e["kind"] == "rebound"]
+    assert [e["detail"]["by"] for e in rebound] == ["park"]
+
+
+def test_a_bind_with_no_pane_needs_a_park_of_a_live_leads_pane(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key, stranger = service.key_in(lead), "8" * 8 + "-8888-4888-8888-" + "8" * 12
+
+    for payload in ({}, {"conversation": stranger}, {"session": lead, "conversation": fake.conversations[lead]}):
+        status, body = raw(service, "bind", payload, payload.get("session"), None, None)
+        assert status == 403 and "own rack pane" in body["error"], (payload, body)
+
+    fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
+    status, body = raw(service, "bind", {"conversation": fake.park("vc-7")}, None, None, None)
+    assert status == 403 and "not launched as a LEAD" in body["error"], "a park of any other pane binds nothing"
+
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    assert raw(service, "bind", {"conversation": fake.park(worker)}, None, None, None)[0] == 403, "nor a worker's"
+
+    parked = fake.park(lead)
+    fake.drop(lead)
+    status, body = raw(service, "bind", {"conversation": parked}, None, None, None)
+    assert status == 403 and "not a live rack session" in body["error"], "the pane that parked it is gone"
+    assert service.keys.identity_for(key) is not None, "and no refusal touched the live key"
+
+
+def test_a_park_never_takes_another_leads_conversation(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead_a, _ = launch_and_start(service, fake, steps=("S1",))
+    lead_b = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    b_key = service.key_in(lead_b)
+    fake.parked[fake.conversations[lead_b]] = (lead_a, f"%{lead_a}")  # an index that ties B's conversation to A
+    status, body = raw(service, "bind", {"conversation": fake.conversations[lead_b]}, None, None, None)
+    assert status == 409 and "another lead" in body["error"], body
+    assert service.keys.identity_for(b_key) is not None
+
+
+def test_a_parked_lead_keeps_its_guards_before_it_binds(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    parked = fake.park(lead)
+    denied = service.hook_tool_keyed({"session_id": parked, "tool_name": "Edit"})
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert service.hook_tool_keyed({"session_id": parked, "tool_name": "Bash"}) is None
+    assert run_id in service.hook_prompt_keyed({"session_id": parked})
+    fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
+    other = fake.park("vc-7")
+    assert service.hook_tool_keyed({"session_id": other, "tool_name": "Edit"}) is None, "a park of no lead's pane"
+    assert service.hook_prompt_keyed({"session_id": other}) is None
+
+
 # ── the CLI: `tldrack lead` finds or binds the key by itself, in tmux or not ───────────────────────────────
 
 
@@ -575,6 +643,37 @@ def test_the_cli_binds_a_legacy_lead_by_itself_from_its_pane(cli, monkeypatch):
     assert keys.KEY_HEADER in wire.calls[2][2]
     run_cli("status")
     assert wire.paths().count("/lead/bind") == 1, "the key is on disk now"
+
+
+def test_the_cli_binds_a_parked_lead_by_itself_with_no_pane(cli, monkeypatch):
+    """Claude's background host: no `$TMUX_PANE`, and a conversation id no key file is named by."""
+    service, fake, wire, shell = cli
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    parked = fake.park(lead)
+    monkeypatch.setenv(keys.CONVERSATION_ENV, parked)
+    result = run_cli("status")
+    assert result.exit_code == 0 and run_id in result.output, result.output
+    assert wire.paths()[:3] == ["/lead/status", "/lead/bind", "/lead/status"]
+    assert wire.calls[1][1] == {"conversation": parked}, "it names its conversation and no session"
+    assert keys.read_key(shell["dir"], parked) is not None
+    run_cli("status")
+    assert wire.paths().count("/lead/bind") == 1, "the key is on disk now"
+
+
+def test_a_shell_with_no_pane_and_no_park_is_told_what_a_bind_needs(cli, monkeypatch):
+    service, fake, wire, _ = cli
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and "/lead/bind" not in wire.paths(), "no pane, no conversation: nothing to send"
+    monkeypatch.setenv(keys.CONVERSATION_ENV, "8" * 8 + "-8888-4888-8888-" + "8" * 12)
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and wire.paths().count("/lead/bind") == 1
+    assert "background host" in result.output and "REKEY" in result.output, "the verb's own answer, not the bind's"
+    result = CliRunner().invoke(lead_cli.lead, ["bind"])
+    assert result.exit_code == 1 and "session index" in result.output, "`lead bind` says why"
+    monkeypatch.delenv(keys.CONVERSATION_ENV)
+    result = CliRunner().invoke(lead_cli.lead, ["bind"])
+    assert result.exit_code == 1 and "nothing to bind with" in result.output
 
 
 def test_a_shell_with_no_conversation_id_binds_after_rekey(cli, monkeypatch):
