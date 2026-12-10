@@ -18,7 +18,9 @@ import {
     parse_lead_launch_request,
     parse_lead_state,
     post_decision,
+    leadless_stalls,
     run_progress,
+    stalled_title,
     waiting_decisions,
     with_decision_secret,
     type Decision,
@@ -400,4 +402,43 @@ describe('the snapshot row fields', () => {
         const without = build_rack_payload({ rows: [row], focused: 'lead-1', reachable: true, max_sessions: 20 });
         assert.equal('lead' in without, false);
     });
+});
+
+describe('LEAD STALLED on a lead row', () => {
+    const stalled = {
+        since: 1_000, opened_at: 1_300, events: 3, reason: 'a draft is in the input box', paged: 'sent' as const,
+        page_error: null,
+    };
+
+    test('a stalled lead row keeps its stall through the snapshot parse; an older bridge sends none', () => {
+        const row = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0, stalled } });
+        assert.deepEqual(row?.lead?.stalled, stalled);
+        const older = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0 } });
+        assert.equal(older?.lead?.stalled, undefined);
+        assert.equal(older?.lead?.run, 'R1');
+    });
+
+    test('the tooltip says how many, how long, why, and what the page did', () => {
+        assert.equal(
+            stalled_title(stalled, 1_000 + 7 * 60 + 5),
+            'This lead has not heard 3 events for 7m: a draft is in the input box. Your phone was paged.',
+        );
+        assert.equal(
+            stalled_title({ ...stalled, events: 1, paged: 'retrying', page_error: 'transport' }, 1_000),
+            'This lead has not heard 1 event for 0m: a draft is in the input box. Paging your phone failed, retrying (transport).',
+        );
+    });
+});
+
+test('a run no live session leads shows its stall on the session that last led it', () => {
+    const stalled = { since: 1, opened_at: 2, events: 1, reason: 'no live session leads this run', paged: 'sent' as const, page_error: null };
+    const run = (id: string, lead_session: string | null, lead_live: boolean, stall: typeof stalled | null) => ({
+        id, title: 'T', state: 'open' as const, lead_session, lead_live, profile: null, plan_path: null, created_at: 0,
+        steps: [], decisions: [], stalled: stall,
+    });
+    const view = leadless_stalls({
+        runs: [run('R1', 'lead-gone', false, stalled), run('R2', 'lead-here', true, stalled), run('R3', 'lead-calm', false, null)],
+    });
+    assert.deepEqual([...view.keys()], ['lead-gone'], 'a live lead draws its own; a calm run draws nothing');
+    assert.equal(leadless_stalls(null).size, 0);
 });

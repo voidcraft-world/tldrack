@@ -15,6 +15,9 @@ import pytest
 
 from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
 
+from tldrack.lead import stall
+from tldrack.lead.service import Bridge
+from tldrack.notify import NotifyConfig, NotifyDaemon
 from tldrack.lead.watcher import IDLE_SETTLE_SECONDS, NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
 from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED, PaneTypist, plain
 
@@ -416,7 +419,7 @@ def test_a_titled_lead_hears_a_question_and_two_ready_once_with_a_hook_receipt(t
     for _ in range(11 * 60):  # the night 1.1 measured: nothing more is typed, nothing is said
         clock.now += 60
         service.tick()
-    assert tui.keys == [keys] and tui.enters == 1 and fake.pushes == []
+    assert tui.keys == [keys] and tui.enters == 1 and fake.pushes == fake.pages == []
 
 
 def test_the_fakes_instant_sender_still_wakes_a_titled_lead_once(tmp_path):
@@ -488,7 +491,7 @@ def test_after_a_restart_an_empty_box_behind_our_enter_proves_the_wake(tmp_path)
     assert [w["receipt"] for w in wake_lines(service, run_id)] == ["screen"]
 
 
-def test_a_draft_holds_the_wake_and_is_said_once_then_the_wake_lands(tmp_path):
+def test_a_draft_holds_the_wake_and_is_paged_once_then_the_wake_lands(tmp_path):
     logs = []
     service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
     tui.draft = "half a sentence of the operator's"
@@ -499,14 +502,15 @@ def test_a_draft_holds_the_wake_and_is_said_once_then_the_wake_lands(tmp_path):
     for _ in range(40):
         clock.now += 60
         service.tick()
-    assert tui.keys == [] and len(fake.pushes) == 1, "said once, never once a tick"
-    title, body = fake.pushes[0]
-    assert title == "LEAD wake held" and lead in body and "a draft is in the input box" in body
+    assert tui.keys == [] and len(fake.pages) == 1, "said once, never once a tick"
+    title, body = fake.pages[0]
+    assert title == "LEAD STALLED" and lead in body and "a draft is in the input box" in body
     assert "404 or 410" not in body, "a pointer, never the payload"
-    assert sum("has not heard" in entry for entry in logs) == 1
+    assert sum("LEAD STALLED" in entry for entry in logs) == 1
     tui.draft = ""
     service.tick()
     assert len(tui.keys) == 1 and service.runs.unwoken(run_id) == []
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None
 
 
 def test_an_approval_screen_takes_no_keys_and_no_enter(tmp_path):
@@ -519,7 +523,7 @@ def test_an_approval_screen_takes_no_keys_and_no_enter(tmp_path):
     for _ in range(30):
         clock.now += 60
         service.tick()
-    assert tui.keys == [] and tui.enters == 0 and fake.pushes == [], "the notifier owns a lead waiting on a prompt"
+    assert tui.keys == [] and tui.enters == 0 and fake.pushes == fake.pages == [], "the notifier owns a lead waiting on a prompt"
     tui.screen, row["state"] = None, "free"
     service.tick()
     assert len(tui.keys) == 1 and tui.enters == 1 and service.runs.unwoken(run_id) == []
@@ -879,3 +883,563 @@ def test_a_worker_on_a_background_test_wakes_its_lead_once_across_a_service_rest
     tick(rebuilt, "free", seconds=IDLE_SETTLE_SECONDS)
     tick(rebuilt, "free", seconds=600.0)
     assert len(stops(rebuilt)) == 1
+
+
+# ── an overdue wake: shown, LEAD STALLED, paged once (lead/stall.py; LEAD plan "Keep a LEAD run moving overnight",
+# step 1.5). A fake clock crosses the threshold and a fake operator sink answers each page (lead_fakes.py `page`).
+
+
+def wait(service, clock, seconds, step=60.0):
+    """Let `seconds` pass with the watcher ticking every `step`, landing just before the caller's own tick: the
+    bridge awake and watching all along (sleep is `Clock.sleep`)."""
+    end = clock.now + seconds
+    while clock.now + step < end:
+        clock.now += step
+        service.tick()
+    clock.now = end
+
+
+def _stalled_line(text):
+    return next(line for line in text.splitlines() if line.startswith("wake: "))
+
+
+def test_the_threshold_is_five_minutes_unless_the_operator_says_otherwise():
+    assert stall.stall_seconds({}) == (300.0, None)
+    assert stall.stall_seconds({stall.STALL_ENV: "0.5"}) == (30.0, None)
+    for bad in ("soon", "0", "-3", "99999"):
+        seconds, warning = stall.stall_seconds({stall.STALL_ENV: bad})
+        assert seconds == 300.0 and stall.STALL_ENV in warning
+
+
+def test_why_a_wake_has_not_landed():
+    free, busy = {"state": "free"}, {"state": "busy"}
+    turns = ("busy", "background", "attention")
+    assert stall.why_unheard({"hold": "a draft is in the input box"}, None, turns) == stall.NO_LEAD
+    assert stall.why_unheard({"hold": None, "last_hold": "the agent is busy"}, free, turns) == "the agent is busy"
+    assert stall.why_unheard({"hold": None, "last_hold": None, "typed_at": 5.0}, free, turns) == stall.AWAITING_RECEIPT
+    assert stall.why_unheard({"hold": None, "last_hold": None}, busy, turns) == stall.MID_TURN
+    assert stall.why_unheard(None, free, turns) == stall.NOT_QUEUED
+    assert stall.why_unheard({"hold": None, "last_hold": None}, free, turns) == stall.NOT_TRIED
+
+
+def test_a_turn_restarts_the_clock_and_only_confirmed_handling_closes_an_episode():
+    wake = {"event": 1, "since": 0.0, "events": 2, "reason": "r"}
+
+    def tick(record, now, *, in_turn=False, unheard=(1, 2), current=wake):
+        return stall.advance(record, current, unheard=set(unheard), in_turn=in_turn, now=now, threshold=300.0)
+
+    record, edge = tick(None, 10.0)
+    assert record == {"free_since": 10.0, "episode": None} and edge is None
+    record, edge = tick(record, 200.0, in_turn=True)
+    assert record is None and edge is None, "mid-turn: the lead hears its wake when the turn ends"
+    record, _ = tick(record, 400.0)
+    record, edge = tick(record, 699.0)
+    assert edge is None, "the clock counts from the turn's end, not from the event"
+    record, edge = tick(record, 700.0)
+    assert edge == "opened" and record["episode"]["since"] == 400.0 and record["episode"]["event"] == 1
+    record, edge = tick(record, 800.0, in_turn=True)
+    assert edge is None and record["episode"], "turning busy is not hearing: the episode stays open"
+    assert tick(record, 900.0, unheard=(), current=None) == (None, "closed")
+
+
+def test_an_episode_belongs_to_its_own_wake():
+    first = {"event": 1, "since": 0.0, "events": 2, "reason": "r"}
+    later = {"event": 2, "since": 100.0, "events": 1, "reason": "r"}
+    record, edge = stall.advance(None, first, unheard={1, 2}, in_turn=False, now=0.0, threshold=300.0)
+    record, edge = stall.advance(record, first, unheard={1, 2}, in_turn=False, now=300.0, threshold=300.0)
+    assert edge == "opened"
+    # Its own event is heard; a later one still waits: the stall is over, and the later wake's clock starts now.
+    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=500.0, threshold=300.0)
+    assert edge == "closed" and record == {"free_since": 500.0, "episode": None}
+    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=799.0, threshold=300.0)
+    assert edge is None, "not a stall carried over: a later stall waits a whole threshold of its own"
+    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=800.0, threshold=300.0)
+    assert edge == "opened" and record["episode"]["event"] == 2 and record["episode"]["since"] == 500.0
+
+
+def test_a_failed_page_backs_off_and_an_off_channel_is_looked_at_again():
+    page = {"state": "due", "attempts": 0, "next_try": 0.0, "sent_at": None, "error": None}
+    tries = []
+    now = 0.0
+    for _ in range(7):
+        page = stall.paged(page, False, "transport", now)
+        tries.append(page["next_try"] - now)
+        now = page["next_try"]
+    assert tries == [30.0, 60.0, 120.0, 240.0, 480.0, 900.0, 900.0] and page["attempts"] == 7
+    off = stall.paged(page, False, "unconfigured", now)
+    assert off["state"] == "off" and off["attempts"] == 7 and off["next_try"] == now + stall.OFF_RECHECK_SECONDS
+    sent = stall.paged(off, True, "sent", now)
+    assert sent["state"] == "sent" and sent["sent_at"] == now and not stall.page_due({"page": sent}, now + 10**6)
+    for _ in range(2000):  # no cap: an outage as long as the night is retried every 15 min, and never overflows
+        page = stall.paged(page, False, "transport", now)
+    assert page["state"] == "retrying" and page["next_try"] == now + stall.RETRY_MAX_SECONDS and page["attempts"] == 2007
+
+
+def test_a_spent_budget_and_an_unusable_topic_are_looked_at_again_and_never_counted():
+    page = {"state": "retrying", "attempts": 3, "next_try": 0.0, "sent_at": None, "error": "transport"}
+    held = stall.paged(page, False, "budget", 10.0)
+    assert held["state"] == "held" and held["attempts"] == 3 and held["next_try"] == 10.0 + stall.OFF_RECHECK_SECONDS
+    off = stall.paged(page, False, "no-sink", 10.0)
+    assert off["state"] == "off" and off["attempts"] == 3 and stall.page_due({"page": off}, 10.0 + stall.OFF_RECHECK_SECONDS)
+
+
+def test_a_permanent_refusal_fails_the_page_at_once():
+    page = {"state": "due", "attempts": 0, "next_try": 0.0, "sent_at": None, "error": None}
+    for reason in stall.PERMANENT_REASONS:
+        failed = stall.paged(page, False, reason, 5.0)
+        assert failed["state"] == "failed" and failed["error"] == reason and failed["next_try"] is None
+        assert not stall.page_due({"page": failed}, 10**9)
+
+
+def test_lead_status_shows_the_oldest_unheard_event_before_any_try(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    clock.now += 125
+    body = ok(service.handle("status", {}, lead))
+    line = _stalled_line(body["text"])
+    assert "1 event you had not heard, the oldest 2m (S1 asked)" in line and stall.NOT_QUEUED in line, line
+    assert "LEAD STALLED" not in line
+    assert body["wake"]["reason"] == stall.NOT_QUEUED and body["wake"]["tried"] is False
+    again = ok(service.handle("status", {}, lead))["text"].splitlines()
+    assert not any(ln.startswith("wake: ") for ln in again), "shown once: the status read is hearing"
+
+
+def test_one_overdue_wake_is_one_stalled_row_and_one_page_until_it_is_heard(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "half a sentence of the operator's"
+    service.tick()
+    started = clock.now
+    wait(service, clock, 299)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None and fake.pages == []
+    clock.now += 1
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled == {
+        "since": started,
+        "opened_at": clock.now,
+        "events": 3,
+        "reason": "a draft is in the input box",
+        "paged": "sent",
+        "page_error": None,
+    }
+    ((title, body),) = fake.pages
+    assert title == "LEAD STALLED" and body == f"{lead} ({run_id}): 3 events unheard 5m: a draft is in the input box"
+    (run,) = service.state_view()["runs"]
+    assert run["stalled"] == stalled and run["wake"]["events"] == 3 and run["wake"]["tried"] is True
+    for _ in range(30):
+        clock.now += 60
+        service.tick()
+    assert len(fake.pages) == 1, "one page per episode, however long it lasts"
+
+    # The bridge restarts mid-episode: the episode is on disk, so the rebuilt bridge draws it and pages nobody.
+    rebuilt, _, _ = build(tmp_path, clock)
+    rebuilt.bridge = service.bridge
+    real_typist(rebuilt, clock, tui, logs)
+    for _ in range(5):
+        clock.now += 60
+        rebuilt.tick()
+    assert len(fake.pages) == 1 and rebuilt.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+
+    # Recovery: the draft goes, the wake lands with a receipt, the row clears.
+    tui.draft = ""
+    rebuilt.tick()
+    assert rebuilt.runs.unwoken(run_id) == [] and rebuilt.row_fields({"session": lead})["lead"]["stalled"] is None
+    assert any("heard the stalled wake: the stall is over" in entry for entry in logs)
+    assert rebuilt.state_view()["runs"][0]["stalled"] is None
+
+    # A fresh incident is a fresh episode and a fresh page.
+    tui.draft = "another draft"
+    ok(rebuilt.handle("ask", {"text": "and the redirect?", "blocking": True}, rebuilt.runs.step(run_id, "S2")["worker_session"]))
+    rebuilt.tick()
+    wait(rebuilt, clock, 301)
+    rebuilt.tick()
+    assert len(fake.pages) == 2 and "1 event unheard 5m" in fake.pages[1][1]
+    assert rebuilt.row_fields({"session": lead})["lead"]["stalled"]["events"] == 1
+
+
+def test_lead_status_names_the_stall_and_the_page_and_reading_it_ends_the_episode(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    service.tick()
+    wait(service, clock, 7 * 60)
+    service.tick()
+    line = _stalled_line(ok(service.handle("status", {}, lead))["text"])
+    assert "3 events you had not heard, the oldest 7m" in line and "a draft is in the input box" in line
+    assert "LEAD STALLED on the operator's rack: the operator was paged." in line
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None, "the status read is confirmed handling"
+
+
+def test_a_transient_page_failure_is_recorded_and_retried_with_backoff_once_sent(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    fake.page_answers = [(False, "transport"), (False, "transport")]
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert len(fake.pages) == 1 and stalled["paged"] == "retrying" and stalled["page_error"] == "transport"
+    clock.now += 29
+    service.tick()
+    assert len(fake.pages) == 1, "the first retry waits 30 s"
+    clock.now += 1
+    service.tick()
+    assert len(fake.pages) == 2
+    clock.now += 59
+    service.tick()
+    assert len(fake.pages) == 2, "the second waits 60 s"
+    clock.now += 1
+    service.tick()
+    assert len(fake.pages) == 3 and service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    for _ in range(20):
+        clock.now += 60
+        service.tick()
+    assert len(fake.pages) == 3
+    assert sum("page not sent (transport)" in entry for entry in logs) == 1, "said when it changes, not per retry"
+
+
+def test_a_sink_that_raises_is_a_failure_the_episode_retries(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+
+    def broken(title, body):
+        raise OSError("socket closed")
+
+    service.bridge.page = broken
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["paged"] == "retrying" and stalled["page_error"] == "sink-failed: OSError"
+
+
+def test_with_no_channel_configured_the_row_still_stalls_and_a_channel_set_up_later_pages(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    service.bridge.page = Bridge.page  # the dataclass default: a bridge with no phone pushes
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["paged"] == "off" and stalled["page_error"] == "unconfigured"
+    for _ in range(9):
+        clock.now += 60
+        service.tick()
+    assert sum("page not sent (unconfigured)" in entry for entry in logs) == 1, "said once, not every recheck"
+    service.bridge.page = fake.page  # the operator sets up ntfy
+    clock.now += 60
+    service.tick()
+    assert len(fake.pages) == 1 and service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+
+
+def test_a_lead_mid_turn_never_stalls_and_a_run_with_no_lead_does(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    row = next(r for r in fake.rows if r["session"] == lead)
+    row["state"] = "busy"
+    for _ in range(30):
+        clock.now += 60
+        service.tick()
+    assert fake.pages == [] and service.row_fields({"session": lead})["lead"]["stalled"] is None
+    fake.drop(lead)  # the lead dies overnight: nobody resuming it is the stall
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    (run,) = service.state_view()["runs"]
+    assert run["stalled"]["reason"] == stall.NO_LEAD and run["wake"]["reason"] == stall.NO_LEAD
+    ((title, body),) = fake.pages
+    assert body.startswith(f"{lead} ({run_id}): 3 events unheard")
+
+
+def test_an_ended_run_forgets_its_episode(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    assert service.stalls.get(run_id)["episode"]
+    with service.runs.db.write() as conn:  # ended by the operator's hand; how a lead ends one is test_lead_runs.py's
+        conn.execute("UPDATE lead_runs SET state = 'ended' WHERE id = ?", (run_id,))
+    service.tick()
+    assert service.stalls.get(run_id) is None and service._stalled_view(run_id) is None
+    assert json.loads((tmp_path / "runs" / "stalls.json").read_text())["runs"] == {}
+
+
+def test_a_stall_book_that_cannot_be_read_starts_empty(tmp_path):
+    path = tmp_path / "stalls.json"
+    path.write_text("{not json")
+    logs = []
+    book = stall.StallBook(path, log=logs.append)
+    assert book.get("R1") is None and logs and "starting empty" in logs[0]
+    book.put("R1", {"free_since": 1.0, "episode": None})
+    assert stall.StallBook(path).get("R1") == {"free_since": 1.0, "episode": None}
+
+
+def test_the_stall_closes_when_its_own_wake_lands_and_a_later_stall_pages_afresh(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.deaf = True  # the first wake's keys go in; its Enter does not take yet
+    service.tick()
+    (first,) = wake_lines(service, run_id)
+    fake.page_answers = [(False, "transport")]
+    wait(service, clock, 300)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "retrying" and len(fake.pages) == 1
+    worker = service.runs.step(run_id, "S2")["worker_session"]
+    ok(service.handle("ask", {"text": "and the redirect?", "blocking": False, "assume": "301"}, worker))
+    service.tick()  # the later event waits in a line of its own, behind the typed one
+    assert len(wake_lines(service, run_id)) == 2
+    tui.take_enter()  # the stalled wake lands, with its hook
+    service.tick()
+    assert service.typist.lines([first["id"]])[first["id"]]["receipt"] == "hook"
+    assert len(service.runs.unwoken(run_id)) == 1, "the later wake is still queued"
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None, "its own wake was heard: no stall"
+    clock.now += 60
+    service.tick()
+    assert len(fake.pages) == 1, "a page owed to a stall that is over never goes out"
+    wait(service, clock, 240)
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["events"] == 1 and stalled["paged"] == "sent", "the later wake stalled too: a fresh episode"
+    assert len(fake.pages) == 2 and "1 event unheard" in fake.pages[1][1]
+
+
+def test_a_refused_page_fails_for_good_and_is_said_once(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    fake.page_answers = [(False, "rejected")]
+    service.tick()
+    wait(service, clock, 300)
+    for _ in range(120):
+        service.tick()
+        clock.now += 60
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert len(fake.pages) == 1 and stalled["paged"] == "failed" and stalled["page_error"] == "rejected"
+    assert sum("failed for good (rejected)" in entry for entry in logs) == 1
+
+
+class _Sink:
+    """An ntfy that is down: `status` is what it answers. None is no answer: `sent` says whether the request left
+    first (a read timeout: it may have delivered) or never did (off the network)."""
+
+    name = "ntfy-ish"
+
+    def __init__(self, status, sent=True):
+        self.tries, self.up, self.status, self.sent, self.last_refusal = 0, False, status, sent, None
+        self.last_sent = sent
+
+    def publish(self, **kwargs):
+        self.tries += 1
+        self.last_refusal = None if self.up else self.status
+        self.last_sent = True if self.up else self.sent
+        return self.up
+
+
+def _paged_through_a_notifier(service, sink):
+    class Store:
+        def get(self):
+            return NotifyConfig(topic="tldrack-ops-abcdefghijklmnop")
+
+    notifier = NotifyDaemon(config_store=Store(), read_sessions=list, read_presence_count=lambda: 0, sink_factory=lambda _c: sink)
+    service.bridge.page = lambda title, body: notifier.send_event(title, body, priority=4)
+    return notifier
+
+
+def test_an_outage_that_answers_spends_no_budget_and_the_page_goes_out_when_the_network_is_back(tmp_path):
+    """The shared daily budget against the stall's retries: ntfy answers 503 from 01:00 to 02:30, the stall opens
+    at 01:10, and the page must still reach the operator at 02:30. An answered refusal reached no phone, so the
+    budget is untouched by the failed tries."""
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    sink = _Sink(503)
+    notifier = _paged_through_a_notifier(service, sink)
+    service.tick()  # 01:05, the wake held
+    wait(service, clock, 300)
+    service.tick()  # 01:10: the stall opens, ntfy refuses
+    for _ in range(80 // 5):  # 80 minutes, a tick every five: past every retry's time
+        clock.now += 300
+        service.tick()
+    assert sink.tries > 8, "no give-up: the page is still being tried"
+    assert notifier.state()["sent_today"] == 0, "an answered refusal costs the budget nothing"
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "retrying"
+    assert sum("page not sent (transport)" in line for line in logs) == 1, "said once, not on every retry"
+    sink.up = True  # 02:30, the network is back
+    wait(service, clock, stall.RETRY_MAX_SECONDS)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert notifier.state()["sent_today"] == 1
+
+
+def test_a_night_off_the_network_spends_no_budget_and_pages_at_the_first_success(tmp_path):
+    """The Mac is awake and off the network all night: every try fails before its request leaves, reached no
+    phone and costs nothing, so every other push keeps its budget and the page goes out when the network does."""
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    sink = _Sink(None, sent=False)
+    notifier = _paged_through_a_notifier(service, sink)
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()  # the stall opens
+    for _ in range(12 * 60 // 5):  # twelve hours, a tick every five minutes
+        clock.now += 300
+        service.tick()
+    assert sink.tries > notifier.state()["daily_budget"], "tried past the budget's size"
+    assert notifier.state()["sent_today"] == 0, "and spent none of it"
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "retrying"
+    sink.up = True  # the network is back
+    wait(service, clock, stall.RETRY_MAX_SECONDS)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert notifier.state()["sent_today"] == 1
+
+
+def test_a_page_that_times_out_all_night_stops_at_the_budget_and_pages_once_after_the_rollover(tmp_path, monkeypatch):
+    """A slow ntfy that delivers after its read timeout: every try reads `transport` and may have reached the
+    phone. The budget bounds them, the page is held, and the next day's first try pages once."""
+    import tldrack.notify as notify
+
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    sink = _Sink(None, sent=True)
+    notifier = _paged_through_a_notifier(service, sink)
+    budget = notifier.state()["daily_budget"]
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()  # the stall opens
+    for _ in range(12 * 60 // 5):  # twelve hours, a tick every five minutes
+        clock.now += 300
+        service.tick()
+    assert sink.tries == budget, "tries stop at the budget"
+    assert notifier.state()["sent_today"] == budget
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["paged"] == "held" and stalled["page_error"] == "budget"
+    assert sum("page not sent" in line for line in logs) == 2, "said when it went to retrying, then to held"
+    today = notify.local_day()
+    monkeypatch.setattr(notify, "local_day", lambda stamp=None: today + 1)  # the rollover
+    sink.up = True
+    wait(service, clock, stall.OFF_RECHECK_SECONDS)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert sink.tries == budget + 1 and notifier.state()["sent_today"] == 1, "paged once"
+    for _ in range(12):
+        clock.now += 300
+        service.tick()
+    assert sink.tries == budget + 1, "and never again for this episode"
+
+
+def test_a_stall_after_the_budget_is_spent_pages_once_it_rolls_over(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    fake.page_answers = [(False, "budget")] * 3  # 23:00 on a busy day
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["paged"] == "held" and stalled["page_error"] == "budget"
+    for _ in range(3):
+        wait(service, clock, stall.OFF_RECHECK_SECONDS)
+        service.tick()
+    assert len(fake.pages) == 4 and service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert service.stalls.get(run_id)["episode"]["page"]["attempts"] == 1, "only the send was a try"
+
+
+def test_a_topic_fixed_while_the_episode_is_open_still_pages(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    fake.page_answers = [(False, "no-sink")]  # a topic the bridge cannot use
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "off"
+    wait(service, clock, stall.OFF_RECHECK_SECONDS)  # the operator fixes notify.json
+    service.tick()
+    assert len(fake.pages) == 2 and service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+
+
+def test_time_nobody_watched_restarts_the_clock_and_an_open_episode_stays():
+    wake = {"event": 1, "since": 0.0, "events": 1, "reason": "r"}
+    record, _ = stall.advance(None, wake, unheard={1}, in_turn=False, now=0.0, threshold=300.0)
+    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=600.0, threshold=300.0, after_gap=True)
+    assert edge is None and record["free_since"] == 600.0, "ten minutes asleep are not ten minutes of stall"
+    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=900.0, threshold=300.0)
+    assert edge == "opened"
+    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=5000.0, threshold=300.0, after_gap=True)
+    assert edge is None and record["episode"]["opened_at"] == 900.0, "an open episode is not a clock to restart"
+
+
+def test_a_sleep_right_after_a_wake_was_typed_pages_nobody_when_it_lands_on_waking(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.deaf = True  # typed; the Enter is uncertain
+    service.tick()
+    assert len(service.runs.unwoken(run_id)) == 3
+    clock.sleep(10 * 60)  # the machine sleeps: no tick for ten minutes
+    service.tick()
+    assert fake.pages == [] and service.row_fields({"session": lead})["lead"]["stalled"] is None
+    tui.deaf = False
+    tui.take_enter()  # seconds after waking the wake lands
+    service.tick()
+    assert service.runs.unwoken(run_id) == [] and fake.pages == []
+
+
+def test_restarts_and_slow_ticks_are_not_sleep_and_the_stall_still_opens(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    service.tick()
+    started = clock.now
+    for _ in range(2):  # a bridge restarted every two minutes: the persisted clock carries on
+        clock.now += 120
+        service, _, _ = build(tmp_path, clock)
+        service.bridge = fake.bridge()
+        real_typist(service, clock, tui, logs)
+        service.tick()
+    assert fake.pages == []
+    clock.now += 150  # a tick slower than the gap, with the machine awake: both clocks moved alike
+    service.tick()
+    assert clock.now - started == 390 and len(fake.pages) == 1
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["since"] == started
+
+
+def test_the_book_drops_a_record_it_cannot_read_with_one_line_and_keeps_the_rest(tmp_path):
+    good = {"free_since": 5.0, "episode": None}
+    sent = {"state": "sent", "attempts": 1, "next_try": None, "sent_at": 9.0, "error": None}
+    episode = {"opened_at": 9.0, "since": 4.0, "event": 7, "page": sent}
+    bad = {
+        "R1": {"free_since": 5.0, "episode": {"event": 7, "page": sent}},  # no `since`, no `opened_at`
+        "R2": {"free_since": 5.0, "episode": {**episode, "page": {"attempts": 1}}},
+        "R3": {"free_since": "soon", "episode": None},
+        "R4": ["not", "a", "record"],
+        "R5": {"free_since": None, "episode": {**episode, "event": True}},
+        "R6": {"free_since": None, "episode": {**episode, "page": {**sent, "next_try": float("inf")}}},
+        "R7": {"free_since": float("nan"), "episode": None},
+        "R8": {"free_since": None, "episode": {**episode, "page": {**sent, "attempts": -1_000_000}}},
+        "R10": {"free_since": -5.0, "episode": None},
+        "R11": {"free_since": None, "episode": {**episode, "since": float("-inf")}},
+        "R12": {"free_since": None, "episode": {**episode, "event": -3}},
+    }
+    path = tmp_path / "stalls.json"
+    # json.dumps writes NaN and Infinity, and json.loads reads them back: the shapes a hand-edited file can hold.
+    path.write_text(json.dumps({"version": 1, "runs": {"R0": good, "R9": {"free_since": 1.0, "episode": episode}, **bad}}))
+    logs = []
+    book = stall.StallBook(path, log=logs.append)
+    assert book.get("R0") == good and book.get("R9")["episode"] == episode
+    assert all(book.get(k) is None for k in bad) and len(logs) == len(bad)
+    assert all("dropped" in line for line in logs)
+
+
+def test_a_stall_record_that_breaks_a_tick_is_dropped_and_the_other_runs_tick_on(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    service.tick()
+    service.stalls.put(run_id, {"free_since": "soon", "episode": None})  # written past the load check: it raises
+    service.tick()
+    assert sum("stall record dropped" in line for line in logs) == 1
+    wait(service, clock, 60 + 300)  # a clean record's clock starts at the next tick
+    service.tick()
+    assert len(fake.pages) == 1, "the run watches again from a clean record"

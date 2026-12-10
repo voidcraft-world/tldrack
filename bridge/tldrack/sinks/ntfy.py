@@ -40,8 +40,10 @@ anonymous use. Fine for a best-effort operator ping. Never a delivery guarantee.
 
 from __future__ import annotations
 
+import http.client
 import re
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -77,6 +79,24 @@ def header_safe(value: str, limit: int) -> str:
     return " ".join(collapsed.split())[:limit]
 
 
+#: The last outcome `_say` printed, per topic URL (in memory; a sink is built per send, so it cannot hold this).
+_SAID: dict[str, str] = {}
+_SAID_LOCK = threading.Lock()
+
+
+def _say(url: str, outcome: str, line: str) -> None:
+    """Print a publish's outcome to stderr only when it differs from the last one for this topic: a caller
+    retrying through a night-long outage (lead/stall.py) would otherwise write the same line every try. The
+    first success says nothing; a success after a failure says the line once."""
+    with _SAID_LOCK:
+        before = _SAID.get(url)
+        if before == outcome or (before is None and outcome == "accepted"):
+            _SAID[url] = outcome
+            return
+        _SAID[url] = outcome
+    print(line, file=sys.stderr)
+
+
 class NtfySink:
     """Write-only ntfy publisher. Never raises; returns False on any failure."""
 
@@ -87,6 +107,12 @@ class NtfySink:
             raise ValueError(f"ntfy topic must match {NTFY_TOPIC_RE.pattern} (long enough not to be guessable)")
         self._topic = topic
         self._server = server.rstrip("/")
+        #: The HTTP status of the last publish ntfy answered with a refusal, None after a success or a network
+        #: failure: what lets a caller tell a permanent answer (403, a bad topic) from a transient one (sinks/__init__.py).
+        self.last_refusal: int | None = None
+        #: Whether the last publish's request left this machine (sinks/__init__.py): a failure after it may have
+        #: been delivered, one before it reached nobody.
+        self.last_sent = False
 
     @property
     def url(self) -> str:
@@ -118,6 +144,7 @@ class NtfySink:
         if click:
             headers["Click"] = header_safe(click, 256)
 
+        self.last_refusal, self.last_sent = None, False
         request = urllib.request.Request(
             self.url,
             data=body[:MAX_BODY_CHARS].encode("utf-8"),
@@ -126,12 +153,32 @@ class NtfySink:
         )
         try:
             with urllib.request.urlopen(request, timeout=SINK_TIMEOUT_SECONDS) as response:
-                return 200 <= response.status < 300
+                accepted = 200 <= response.status < 300
+            self.last_sent = True
+            if accepted:
+                _say(self.url, "accepted", "tldrack: ntfy accepts notifications again")
+            else:
+                self.last_refusal = response.status  # an answer, even an odd one: nothing was delivered
+                _say(self.url, f"status {response.status}", f"tldrack: ntfy answered {response.status}")
+            return accepted
         except urllib.error.HTTPError as err:
+            self.last_sent = True
             # 429 here is ntfy's daily cap, which our own budget should have
             # prevented reaching — say so rather than logging a bare number.
+            self.last_refusal = err.code
             hint = " (ntfy rate limit — check the daily budget)" if err.code == 429 else ""
-            print(f"tldrack: ntfy refused the notification: {err.code}{hint}", file=sys.stderr)
-        except (urllib.error.URLError, OSError, ValueError) as err:
-            print(f"tldrack: could not reach ntfy ({err}) — notification dropped", file=sys.stderr)
+            _say(self.url, f"refused {err.code}", f"tldrack: ntfy refused the notification: {err.code}{hint}")
+        except (urllib.error.URLError, ValueError) as err:
+            # urllib wraps every failure up to and including sending the request (resolve, connect, TLS, write)
+            # in URLError, and raises what fails while reading the answer as it is: the request never left.
+            cause = type(getattr(err, "reason", err)).__name__
+            _say(self.url, f"unreachable {cause}", f"tldrack: could not reach ntfy ({err}) — notification dropped")
+        except (OSError, http.client.HTTPException) as err:
+            # Sent, and no answer came (a read timeout, a reset, a bad status line): it may have been delivered.
+            self.last_sent = True
+            _say(
+                self.url,
+                f"unanswered {type(err).__name__}",
+                f"tldrack: ntfy did not answer ({err or type(err).__name__}) — it may have been delivered",
+            )
         return False

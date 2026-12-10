@@ -141,7 +141,9 @@ import PlanCard from './PlanCard.vue';
 import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
-import { led_run, open_decisions, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
+import {
+    led_run, leadless_stalls, open_decisions, stalled_title, type Decision, type DecisionRequest, type LeadRun, type LeadStalled,
+} from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import {
     card_press,
@@ -1161,6 +1163,31 @@ const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() =>
     const decisions = run ? open_decisions(run) : [];
     return run && decisions.length > 0 ? { run, decisions } : null;
 });
+// ── LEAD STALLED ────────────────────────────────────────────────────────
+//
+// A wake overdue past the bridge's threshold: owned by bridge/tldrack/lead/stall.py — see the note there. A live
+// lead's row carries it; a run whose lead is gone is drawn on that lead's ended row and its ↺ rows.
+const leadless_stalled = computed(() => leadless_stalls(payload.value?.lead));
+// Ended rows only: a live row without the lead role is someone else wearing the name.
+const ended_sessions = computed(() => new Set((payload.value?.sessions ?? []).filter((s) => !s.live).map((s) => s.session)));
+function stall_of(row: RackRow): LeadStalled | null {
+    if (row.lead) return row.lead.stalled ?? null;
+    if (!row.session || !ended_sessions.value.has(row.session)) return null;
+    return leadless_stalled.value.get(row.session) ?? null;
+}
+// The tooltip says how long: `now_s` moves on every payload, and on this timer while any stall is drawn, so the
+// minutes never freeze between payloads.
+const STALL_TOOLTIP_MS = 30_000;
+const any_stall = computed(() => leadless_stalled.value.size > 0 || rows.value.some((row) => !!row.lead?.stalled));
+let stall_timer: ReturnType<typeof setInterval> | null = null;
+function clear_stall_timer(): void {
+    if (stall_timer !== null) clearInterval(stall_timer);
+    stall_timer = null;
+}
+watch(any_stall, (on) => {
+    clear_stall_timer();
+    if (on) stall_timer = setInterval(() => { now_s.value = Date.now() / 1000; }, STALL_TOOLTIP_MS);
+}, { immediate: true });
 // ── the PLAN card ───────────────────────────────────────────────────────
 //
 // What the opened row follows: its run's plan for a lead or a worker, else the plan the session last
@@ -1893,6 +1920,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
     close_open_work_menu();
+    clear_stall_timer();
     metric_recorder.stop();
     if (metric_timer !== null) clearInterval(metric_timer);
     document.removeEventListener('visibilitychange', metric_recorder.tick);
@@ -2116,7 +2144,8 @@ onUnmounted(() => {
                             @click="send('restore', undefined, row.session)"
                         >
                             <span class="closed__glyph" aria-hidden="true">{{ restorable_view.restoring === row.session ? '…' : row.resumable ? '↺' : '+' }}</span>
-                            <span class="closed__name">{{ row.name }}</span>
+                            <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
+                                :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span>{{ row.name }}</span>
                             <span v-if="row.place" class="closed__place">{{ row.place }}</span>
                             <span class="closed__ago">{{ row.ago }}</span>
                         </button>
@@ -2138,7 +2167,8 @@ onUnmounted(() => {
                         @click="send('reopen', undefined, row.id)"
                     >
                         <span class="closed__glyph" aria-hidden="true">{{ closed_view.reopening === row.id ? '…' : row.resumable ? '↺' : '+' }}</span>
-                        <span class="closed__name"><svg v-if="row.starred" class="closed__star" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ row.name }}</span>
+                        <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
+                            :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><svg v-if="row.starred" class="closed__star" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ row.name }}</span>
                         <span v-if="row.place" class="closed__place">{{ row.place }}</span>
                         <span class="closed__ago">{{ row.ago }}</span>
                     </button>
@@ -2439,6 +2469,11 @@ onUnmounted(() => {
                         <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
                         </span>
+                        <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
+                             bridge/tldrack/lead/stall.py — see the note there. -->
+                        <span v-if="stall_of(row)" class="fui-tag fui-tag--warn" role="status"
+                            :title="stalled_title(stall_of(row)!, now_s)"
+                            :aria-label="stalled_title(stall_of(row)!, now_s)">LEAD STALLED</span>
                         <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
 
                         <!-- Inline rename. `.stop` on click and keydown is load-bearing:
@@ -3260,6 +3295,8 @@ onUnmounted(() => {
 .closed__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .closed__place { opacity: 0.55; font-size: 11.5px; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .closed__ago { opacity: 0.55; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* Inside the name cell, ahead of the name: the grid keeps its four columns and the ellipsis cuts the name, never the tag. */
+.closed__stall { margin-right: 6px; }
 
 /* DEVICES: pinned under the list (the list is the flex-grow item), so it sits
    in the space a short rack leaves empty and is on screen however long the list is.

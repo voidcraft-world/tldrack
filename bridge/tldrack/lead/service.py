@@ -42,7 +42,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -116,6 +116,7 @@ from tldrack.lead.runs import (
     scope_options,
     scope_refusal,
 )
+from tldrack.lead import stall
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, Tells, TellRefused, receipt_text, refused_body, tell_id
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
@@ -204,10 +205,8 @@ GIT_TIMEOUT = 30
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
 WAITING_SHOWN_SECONDS = 60.0
-#: The typist's queue kind of a lead's wake line, and how long its events may go unheard while the lead is between
-#: turns before that is said (§ THE WAKE).
+#: The typist's queue kind of a lead's wake line (§ THE WAKE).
 WAKE_KIND = "wake"
-WAKE_ALERT_SECONDS = 15 * 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 
 
@@ -288,6 +287,9 @@ class Bridge:
     capture: Callable[[str], str | None] = capture_pane
     press_enter: Callable[[str], bool] | None = None
     sleep: Callable[[float], None] = time.sleep
+    # The operator's page for an overdue wake (lead/stall.py): notify.py `NotifyDaemon.send_event`'s `(sent, reason)`.
+    # A bridge built without it (a test) has no channel: every try reads as `unconfigured`.
+    page: Callable[[str, str], tuple[bool, str]] = lambda title, body: (False, "unconfigured")
     # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
     # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
     plan_for_path: Callable[[object], dict | None] = lambda path: None
@@ -307,6 +309,8 @@ class LeadService:
         clock: Callable[[], float] = time.time,
         models: LeadModels | None = None,
         keys: LeadKeys,
+        stall_seconds: float = stall.DEFAULT_STALL_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
         self.keys = keys
@@ -335,7 +339,16 @@ class LeadService:
         self._gh_end = threading.local()  # `.at`: the end of the `lead merge` this thread runs, else None (`_gh`)
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
-        self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
+        # An overdue wake's episodes, beside the run folders so a restart keeps them (lead/stall.py), and each open
+        # episode's row view, which `/snapshot` reads on every build without touching the store.
+        self.stall_seconds = stall_seconds
+        self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
+        self._stalled: dict[str, dict] = {}
+        # When the watcher last ticked, on the wall clock and on `monotonic`: their two deltas tell the machine's
+        # sleep from a slow tick (lead/stall.py `slept`). None until this bridge's first tick, which is no sleep:
+        # a restart keeps the persisted clocks.
+        self._monotonic = monotonic
+        self._last_tick: tuple[float, float] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -855,6 +868,7 @@ class LeadService:
             self._ask_scope(run)
             run = self.runs.run(run["id"])
         view = self._view(run, live)
+        wake = self._wake_of(run, live)  # before the read below marks the events shown
         events = self.runs.take_undelivered(run["id"])
         text = brief.status_text(
             run,
@@ -874,6 +888,8 @@ class LeadService:
             question_shown=QUESTION_SHOWN,
             scope_asked=self._scope_question(run),
             outside=view["outside"],
+            wake=wake,
+            stalled=self._stalled_view(run["id"]),
         )
         return 200, {
             "ok": True,
@@ -889,6 +905,7 @@ class LeadService:
             "base": run["base"],
             "merge": view["merge"],
             "scope": run.get("scope"),
+            "wake": wake,
         }
 
     def _view(self, run: Mapping, live: Mapping[str, dict]) -> dict:
@@ -2573,6 +2590,9 @@ class LeadService:
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
+                    # The oldest event its lead has not heard and why, and the open LEAD STALLED episode (lead/stall.py).
+                    "wake": self._wake_of(run, live),
+                    "stalled": self._stalled_view(run["id"]),
                 }
             )
         return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}
@@ -2631,6 +2651,8 @@ class LeadService:
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
                     # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.
                     "merge": self._merge_of(row.get("session") or ""),
+                    # The rack's LEAD STALLED: owned by lead/stall.py — see the note there. Null while none is open.
+                    "stalled": self._stalled_view(role[1]) if role[1] else None,
                 }
             }
         worker = {"run": role[1], "step": role[2]}
@@ -2741,9 +2763,8 @@ class LeadService:
     #    stays pending, never woken, and survives a restart (its `typed_at` is in the row).
     # 4. FLUSH types what is safe (the typist's rules), then SETTLE again, so a wake the screen proves lands
     #    in the same tick.
-    # 5. SAY SO. Events unheard past `WAKE_ALERT_SECONDS` while the lead is between turns, held for any
-    #    reason, is one log line and one push per run, until a wake lands. A lead mid-turn (busy, background,
-    #    or on a prompt the notifier already owns) is not a held wake.
+    # 5. SAY SO. An overdue wake is shown in `lead status`, drawn LEAD STALLED on the rack and paged to the operator
+    #    once per episode: owned by lead/stall.py — see the note there.
 
     def tick(self) -> None:
         runs = self.runs.runs()
@@ -2754,8 +2775,10 @@ class LeadService:
         live = self._live() if runs or self._heard or self.typist.pending() else {}
         if self._heard:
             self._forget_gone(live)
-        if not runs and not self.typist.pending():
-            return
+        if not runs:
+            self._forget_stalls([])  # no run is open: no episode is either (lead/stall.py)
+            if not self.typist.pending():
+                return
         self._refresh_roles(live)
         changed = False
         if runs:
@@ -2768,9 +2791,18 @@ class LeadService:
             for run in runs:
                 changed |= self._wake(run, live)
         typed = self._flush(live)
-        for run in self.runs.runs():
+        open_runs = self.runs.runs()
+        now, mono = self._clock(), self._monotonic()
+        last, self._last_tick = self._last_tick, (now, mono)
+        after_gap = last is not None and stall.slept(now - last[0], mono - last[1])
+        for run in open_runs:
             changed |= self._settle_wakes(run["id"])
-            self._say_held_wake(run, live)
+            try:
+                changed |= self._watch_stall(run, live, after_gap=after_gap)
+            except Exception as err:  # one run's stall may never cost another run its tick
+                self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
+                self.stalls.put(run["id"], None)
+        changed |= self._forget_stalls(r["id"] for r in open_runs)
         if changed or typed:
             self.bridge.on_change()
 
@@ -2864,8 +2896,6 @@ class LeadService:
                 f"lead watcher: wake T-{wake_id} for {run_id} reached {line['session']}"
                 f" ({len(events)} events, by {line['receipt'] or 'screen'})"
             )
-            with self._lock:
-                self._wake_said.discard(run_id)
             changed = True
         return changed
 
@@ -2916,28 +2946,92 @@ class LeadService:
         self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} queued for {lead['session']} ({len(events)} events)")
         return True
 
-    def _say_held_wake(self, run: Mapping, live: Mapping[str, dict]) -> None:
-        """§ THE WAKE, 5: a wake held while the lead is between turns is said once, in the log and on the phone."""
-        run_id = run["id"]
+    def _wake_of(self, run: Mapping, live: Mapping[str, dict], unheard: list[dict] | None = None) -> dict | None:
+        """The run's oldest event its lead has not heard, its age and why its wake has not landed (lead/stall.py
+        `outstanding`), or None when the lead has heard everything. `unheard`: `runs.unwoken`, when already read."""
+        unheard = self.runs.unwoken(run["id"]) if unheard is None else unheard
+        if not unheard:
+            return None
+        oldest = min(unheard, key=lambda e: (e["at"], e["id"]))
+        line = None
+        if oldest.get("wake_id") is not None:
+            wake_id = int(oldest["wake_id"])
+            # A pending line carries the last flush's hold; a settled one only its stored trail.
+            line = next((i for i in self.typist.pending() if i["id"] == wake_id), None)
+            line = line or self.typist.lines([wake_id]).get(wake_id)
+        tried = bool(line and (line.get("hold") or line.get("last_hold") or line.get("typed_at")))
+        reason = stall.why_unheard(line, self._lead_row(run, live), TURN_STATES)
+        return stall.outstanding(unheard, reason=reason, tried=tried, now=self._clock())
+
+    def _stalled_view(self, run_id: str) -> dict | None:
+        with self._lock:
+            view = self._stalled.get(run_id)
+        return dict(view) if view is not None else None
+
+    def _watch_stall(self, run: Mapping, live: Mapping[str, dict], *, after_gap: bool = False) -> bool:
+        """§ THE WAKE, 5, for one run: open or close its episode, page the operator once. True when the row changed."""
+        run_id, now = run["id"], self._clock()
         lead = self._lead_row(run, live)
         unheard = self.runs.unwoken(run_id)
-        if lead is None or not unheard or lead.get("state") in TURN_STATES:
-            return
-        waited = self._clock() - min(e["at"] for e in unheard)
-        if waited < WAKE_ALERT_SECONDS:
-            return
-        with self._lock:
-            if run_id in self._wake_said:
-                return
-            self._wake_said.add(run_id)
-        waiting = [i for i in self.typist.pending(lead["session"]) if i["kind"] == WAKE_KIND]
-        hold = (waiting[0]["hold"] or waiting[0]["last_hold"]) if waiting else None
-        why = hold or "no wake line is waiting"
-        minutes = int(waited // 60)
-        self.bridge.log(
-            f"lead watcher: {run_id}'s lead {lead['session']} has not heard {len(unheard)} events for {minutes}m: {why}"
+        wake = self._wake_of(run, live, unheard)
+        in_turn = lead is not None and lead.get("state") in TURN_STATES
+        record, edge = stall.advance(
+            self.stalls.get(run_id),
+            wake,
+            unheard={e["id"] for e in unheard},
+            in_turn=in_turn,
+            now=now,
+            threshold=self.stall_seconds,
+            after_gap=after_gap,
         )
-        self.bridge.notify("LEAD wake held", f"{lead['session']} ({run_id}): {len(unheard)} events unheard {minutes}m: {why}")
+        who = lead["session"] if lead else run.get("lead_session")
+        if edge == "opened" and wake is not None:
+            self.bridge.log(
+                f"lead watcher: {stall.STALLED} {run_id} ({who}): {wake['events']} events unheard"
+                f" {int(wake['age'] // 60)}m: {wake['reason']}"
+            )
+        elif edge == "closed":
+            self.bridge.log(f"lead watcher: {run_id}'s lead heard the stalled wake: the stall is over")
+        episode = (record or {}).get("episode")
+        if wake is not None and episode is not None and stall.page_due(episode, now):
+            name = (self.bridge.worker_label(who) if who else None) or who
+            title, body = stall.push_text(name, run_id, wake, now)
+            try:
+                sent, reason = self.bridge.page(title, body)
+            except Exception as err:  # a channel may never break the watcher; the episode records it and retries
+                sent, reason = False, f"sink-failed: {type(err).__name__}"
+            before = episode["page"]
+            episode["page"] = stall.paged(before, bool(sent), str(reason), now)
+            after = episode["page"]
+            if sent:
+                self.bridge.log(f"lead watcher: {run_id}'s stall paged the operator")
+            elif after["state"] == "failed":  # said once: a failed page is never tried again
+                self.bridge.log(f"lead watcher: {run_id}'s stall page failed for good ({after['error']}): the row still shows it")
+            elif (after["state"], after["error"]) != (before.get("state"), before.get("error")):
+                # Said when it changes, not on every retry of an outage that lasts the night.
+                self.bridge.log(
+                    f"lead watcher: {run_id}'s stall page not sent ({reason}): looking again every"
+                    f" {int(after['next_try'] - now)}s or less until it goes"
+                )
+        self.stalls.put(run_id, record)
+        view = stall.row_view(episode, wake)
+        with self._lock:
+            previous = self._stalled.get(run_id)
+            if view is None:
+                self._stalled.pop(run_id, None)
+            else:
+                self._stalled[run_id] = view
+        return view != previous
+
+    def _forget_stalls(self, open_ids: Iterable[str]) -> bool:
+        """An ended run's episode ends with it. True when a drawn LEAD STALLED went."""
+        keep = set(open_ids)
+        self.stalls.keep_only(keep)
+        with self._lock:
+            gone = [k for k in self._stalled if k not in keep]
+            for key in gone:
+                del self._stalled[key]
+        return bool(gone)
 
     def start(self) -> None:
         if self._thread is not None:
