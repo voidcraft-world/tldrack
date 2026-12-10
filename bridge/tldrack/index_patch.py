@@ -11,7 +11,7 @@ Every failure degrades gracefully to ttyd's stock page: the terminal still works
 you only lose the live font size, the Shift+Enter newline, the hidden
 scrollbar (see the style sheet in INJECTED_SCRIPT), copy-on-select, image attachments, ◧ DRAW,
 ◇ SKILLS, the buttons mounted plugins declare (pane_buttons.py), ⟳ SYNC, ⇡ DEPS, ✓ CHECKS, ⤒ TOP
-and, on a LEAD's pane, its merge toggle.
+and, on a LEAD's pane, its merge toggle and MAX WORKERS stepper.
 
 Copy-on-select: a tmux copy reaches this page only as an OSC 52 escape, which
 ttyd's xterm.js drops. The script handles it. Why, and the read-refusal rule:
@@ -520,18 +520,24 @@ INJECTED_SCRIPT = r"""
         start_skill(button, 'sync-main');
     }
 
-    /* A LEAD's merge setting, top left: AUTO-MERGE or MANUAL-MERGE. Drawn ONLY on a lead's pane; every
-       other pane shows nothing there. Nothing is typed: the bridge restates the setting in the lead's next
-       prompt hook. The setting, its words and why the bridge is what merges: bridge/tldrack/lead/runs.py
-       § THE MERGE SETTING. Loaded once the terminal opens and on focus, so two pages on one session agree.
-       Two hues, so the state reads without reading the word. */
+    /* A LEAD's limits, top left, on a lead's pane only; every other pane shows nothing there. Nothing is
+       typed: the bridge restates both in the lead's next prompt hook. Loaded once the terminal opens and
+       on focus, so two pages on one session agree. Both POSTs go through post_operator.
+       - The merge setting: AUTO-MERGE or MANUAL-MERGE, in two hues so the state reads without reading the
+         word. Its words and why the bridge is what merges: bridge/tldrack/lead/runs.py § THE MERGE SETTING.
+       - MAX WORKERS − N +: the lead's worker ceiling. The lead keeps its run's cap at or under it:
+         bridge/tldrack/lead/runs.py § THE WORKER CEILING. */
     var MERGE_HUES = { auto: '#5fc48a', manual: '#e0a650' };
     var MERGE_DIM = '#4d6466';
     var merge_box = null;
     var merge_words = {};
     var merge_states = null;
     var merge_value = null;
-    var merge_busy = false;
+    var lead_busy = false;
+    var ceiling_box = null;
+    var ceiling_value = null;
+    var ceiling_max = null;
+    var ceiling_parts = null;
 
     function paint_merge() {
         if (!merge_box || !merge_states) return;
@@ -547,10 +553,34 @@ INJECTED_SCRIPT = r"""
         merge_box.style.display = 'flex';
     }
 
+    function draw_ceiling(view) {
+        // An older bridge sends no ceiling: no stepper, the merge toggle alone.
+        if (typeof view.ceiling !== 'number' || typeof view.ceiling_max !== 'number') {
+            ceiling_box.style.display = 'none';
+            return;
+        }
+        ceiling_value = view.ceiling;
+        ceiling_max = view.ceiling_max;
+        ceiling_parts.value.textContent = String(ceiling_value);
+        ceiling_parts.down.disabled = ceiling_value <= 1;
+        ceiling_parts.up.disabled = ceiling_value >= ceiling_max;
+        [ceiling_parts.down, ceiling_parts.up].forEach(function (button) {
+            button.style.color = button.disabled ? MERGE_DIM : '#c6dddd';
+            button.style.cursor = button.disabled ? 'default' : 'pointer';
+        });
+        var run = typeof view.run_cap === 'number'
+            ? ' · the lead runs ' + view.run_cap + ' · ' + (view.worker_live || 0) + ' live'
+            : ' · no run yet: the run starts at the ceiling';
+        ceiling_box.title = 'MAX WORKERS: at most ' + ceiling_value + ' workers at once' + run +
+            '. The lead keeps its cap at or under this; lowering it kills no worker, it only holds new spawns.';
+        ceiling_box.style.display = 'flex';
+    }
+
     function draw_merge(view) {
         rekey_button.style.display = view && view.lead && view.rekey === true ? 'block' : 'none';
         if (!view || !view.lead || !view.states || !MERGE_HUES[view.merge]) {
             merge_box.style.display = 'none';  // not a lead (any more), or an older bridge
+            ceiling_box.style.display = 'none';
             return;
         }
         merge_states = view.states;
@@ -570,6 +600,7 @@ INJECTED_SCRIPT = r"""
             });
         }
         paint_merge();
+        draw_ceiling(view);
     }
 
     function load_merge() {
@@ -578,69 +609,74 @@ INJECTED_SCRIPT = r"""
         fetch(attachment_url('/lead/state') + '?session=' + encodeURIComponent(session), {
             signal: AbortSignal.timeout(10000)
         }).then(function (response) {
-            if (!response.ok) { merge_box.style.display = 'none'; return; }
+            if (!response.ok) { draw_merge(null); return; }
             return response.json().then(draw_merge);
-        }).catch(function () { /* bridge down: the toggle waits for the next focus */ });
+        }).catch(function () { /* bridge down: the controls wait for the next focus */ });
     }
 
-    function flip_merge() {
+    /* One operator POST about this pane's lead: `done` takes the bridge's answer, redraws from it and says
+       what changed. Each carries the per-launch decision secret, as an inbox answer does, so a lead's own
+       shell cannot change its own limits or grant its own key (bridge/tldrack/decision_secret.py). Fetched
+       per press: a restarted bridge mints a new one. */
+    function post_operator(path, body, unsaved, done) {
         var session = arg_session();
-        if (!session || merge_busy || !merge_states) return;
-        merge_busy = true;
-        var next = merge_value === 'auto' ? 'manual' : 'auto';
-        /* The flip carries the per-launch decision secret, as an inbox answer does, so a lead's own shell
-           cannot flip its setting (bridge/tldrack/decision_secret.py). Fetched per flip: a restarted
-           bridge mints a new one. */
+        if (!session || lead_busy) return;
+        lead_busy = true;
+        body.lead = session;
         fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) })
             .then(function (response) {
                 return response.json().then(function (result) {
                     if (!response.ok || typeof result.secret !== 'string') throw new Error(result.error || 'No decision secret: restart the bridge');
-                    return fetch(attachment_url('/lead/merge-mode'), {
+                    return fetch(attachment_url(path), {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': result.secret },
-                        body: JSON.stringify({ lead: session, merge: next }),
+                        body: JSON.stringify(body),
                         signal: AbortSignal.timeout(10000)
                     });
                 });
             }).then(function (response) {
                 return response.json().then(function (result) {
-                    if (!response.ok) throw new Error(result.error || 'Merge setting not saved: restart the bridge');
-                    draw_merge(result);
-                    image_result(merge_states[merge_value].label + " from the lead's next wake");
+                    if (!response.ok) throw new Error(result.error || unsaved);
+                    image_result(done(result));
                 });
             }).catch(function (error) { image_result(error.message); })
-            .finally(function () { merge_busy = false; });
+            .finally(function () { lead_busy = false; });
+    }
+
+    function flip_merge() {
+        if (!merge_states) return;
+        post_operator('/lead/merge-mode', { merge: merge_value === 'auto' ? 'manual' : 'auto' },
+            'Merge setting not saved: restart the bridge',
+            function (view) {
+                draw_merge(view);
+                return merge_states[merge_value].label + " from the lead's next wake";
+            });
+    }
+
+    function step_ceiling(delta) {
+        var next = ceiling_value + delta;
+        if (ceiling_value === null || next < 1 || next > ceiling_max) return;
+        post_operator('/lead/ceiling', { parallel: next }, 'Worker ceiling not saved: restart the bridge',
+            function (view) {
+                draw_merge(view);
+                var said = view.lowered_from
+                    ? ': the run cap went ' + view.lowered_from + ' → ' + view.ceiling + ', no worker is killed'
+                    : " from the lead's next wake";
+                return 'MAX WORKERS ' + view.ceiling + said;
+            });
     }
 
     /* REKEY, under the merge setting: drawn only while this lead's pane is refused for want of a lead key the
        CLI cannot bind by itself (bridge/tldrack/lead/keys.py § WHEN IT CHANGES). The press is the operator's
-       authority, so it carries the decision secret like the flip above; the lead's next `tldrack lead` call
-       binds. Nothing is typed. */
+       authority, so it goes through post_operator like the two controls above; the lead's next `tldrack lead`
+       call binds. Nothing is typed. */
     var rekey_button = null;
 
     function press_rekey() {
-        var session = arg_session();
-        if (!session || merge_busy) return;
-        merge_busy = true;
-        fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) })
-            .then(function (response) {
-                return response.json().then(function (result) {
-                    if (!response.ok || typeof result.secret !== 'string') throw new Error(result.error || 'No decision secret: restart the bridge');
-                    return fetch(attachment_url('/lead/rekey'), {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': result.secret },
-                        body: JSON.stringify({ lead: session }),
-                        signal: AbortSignal.timeout(10000)
-                    });
-                });
-            }).then(function (response) {
-                return response.json().then(function (result) {
-                    if (!response.ok) throw new Error(result.error || 'REKEY not granted: restart the bridge');
-                    rekey_button.style.display = 'none';
-                    image_result(result.text);
-                });
-            }).catch(function (error) { image_result(error.message); })
-            .finally(function () { merge_busy = false; });
+        post_operator('/lead/rekey', {}, 'REKEY not granted: restart the bridge', function (result) {
+            rekey_button.style.display = 'none';
+            return result.text;
+        });
     }
 
     function install_merge_toggle() {
@@ -650,13 +686,39 @@ INJECTED_SCRIPT = r"""
         rekey_button.style.cssText = 'position:fixed;left:8px;top:32px;z-index:20;display:none;padding:4px 8px;background:#091419;color:#e0a650;border:1px solid #2b4446;border-left:3px solid #e0a650;font:12px monospace;letter-spacing:0.06em;cursor:pointer;';
         rekey_button.addEventListener('click', press_rekey);
         document.body.appendChild(rekey_button);
+        // One strip, top left: the merge switch, then the worker stepper. Hidden until the bridge says this
+        // pane is a lead's (each part draws itself; an empty strip shows nothing).
+        var strip = document.createElement('div');
+        strip.style.cssText = 'position:fixed;left:8px;top:4px;z-index:20;display:flex;align-items:stretch;gap:6px;';
+        var part = 'display:none;align-items:center;gap:6px;padding:4px 8px;background:#091419;border:1px solid #2b4446;font:12px monospace;letter-spacing:0.06em;white-space:nowrap;';
         merge_box = document.createElement('button');
         merge_box.setAttribute('role', 'switch');
         merge_box.setAttribute('aria-label', 'Merge setting');
-        // Hidden until the bridge says this pane is a lead's.
-        merge_box.style.cssText = 'position:fixed;left:8px;top:4px;z-index:20;display:none;align-items:center;gap:6px;padding:4px 8px;background:#091419;border:1px solid #2b4446;border-left-width:3px;font:12px monospace;letter-spacing:0.06em;cursor:pointer;white-space:nowrap;';
+        merge_box.style.cssText = part + 'border-left-width:3px;cursor:pointer;';
         merge_box.addEventListener('click', flip_merge);
-        document.body.appendChild(merge_box);
+        strip.appendChild(merge_box);
+
+        ceiling_box = document.createElement('div');
+        ceiling_box.setAttribute('role', 'group');
+        ceiling_box.setAttribute('aria-label', 'Worker ceiling');
+        ceiling_box.style.cssText = part + 'color:#8fb3b5;';
+        var label = document.createElement('span');
+        label.textContent = 'MAX WORKERS';
+        function stepper(text, delta, name) {
+            var button = document.createElement('button');
+            button.textContent = text;
+            button.setAttribute('aria-label', name);
+            button.style.cssText = 'background:none;border:none;padding:0 4px;font:inherit;';
+            button.addEventListener('click', function () { step_ceiling(delta); });
+            return button;
+        }
+        var value = document.createElement('span');
+        value.style.cssText = 'color:#e6f2f2;font-weight:bold;min-width:1ch;text-align:center;';
+        ceiling_parts = { down: stepper('−', -1, 'Fewer workers'), value: value, up: stepper('+', 1, 'More workers') };
+        [label, ceiling_parts.down, value, ceiling_parts.up].forEach(function (node) { ceiling_box.appendChild(node); });
+        strip.appendChild(ceiling_box);
+
+        document.body.appendChild(strip);
         window.addEventListener('focus', load_merge);
     }
     install_merge_toggle();
