@@ -21,6 +21,7 @@ from tldrack.pane_typist import (
     COMPOSER,
     DRAFT_HOLDS,
     KEYS_REFUSED,
+    LINE_MAX,
     STALE,
     STALE_SECONDS,
     SUBMIT_TRIES,
@@ -37,6 +38,7 @@ from tldrack.pane_typist import (
     submit,
     submitted,
     type_line,
+    typed_intact,
     undimmed,
 )
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
@@ -72,6 +74,25 @@ def test_draft_reader_and_one_line():
     assert claude_draft(BOX) == ""
     assert claude_draft(BOX.replace("❯  ", "❯ fix the\nnav bar")) == "fix the nav bar", "a multi-line draft"
     assert one_line("a\nb\n\nc") == "a b c" and len(one_line("x" * 5000)) == 2000
+
+
+@pytest.mark.parametrize(
+    ("line", "intact"),
+    [
+        ("<lead-message/> use 410", True),
+        ("<lead-message/> пиши 410 ✓", True),
+        ("<lead-message/> " + "x" * (LINE_MAX - 16), True),  # exactly LINE_MAX, marker included
+        ("<lead-message/> " + "x" * (LINE_MAX - 15), False),  # one over: one_line would cut it
+        ("<lead-message/> two\nlines", False),
+        ("<lead-message/> two  spaces", False),
+        ("<lead-message/> a\ttab", False),
+        ("<lead-message/> ends in a space ", False),
+        ("<lead-message/> \x1b[2J", False),  # an escape: a key, not a character
+    ],
+)
+def test_typed_intact_is_a_line_the_typist_types_exactly_as_written(line, intact):
+    assert typed_intact(line) is intact
+    assert (one_line(line) == line) is intact or not line.isprintable()
 
 
 def test_flush_types_once_and_drops_a_line_meant_for_another_agent(tmp_path):
