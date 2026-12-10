@@ -454,7 +454,7 @@ def status_text(
     lines.append(f"merge: {merge} · {merge_line(merge)}")
     lines.append(f"scope: {scope_words(run.get('scope'), scope_asked, outside)}")
     if hold:
-        lines.append(f"hold: {hold_words(hold)}. NEXT says what that leaves you.")
+        lines.append(f"hold: {hold_words(hold)}. {HELD_TAIL}")
     if repo:
         lines.append(f"repo: {repo}")
     over = (

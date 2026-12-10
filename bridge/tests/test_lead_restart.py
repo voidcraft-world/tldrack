@@ -1035,3 +1035,26 @@ def test_a_hold_that_lands_while_a_merge_reads_the_pr_stops_the_merge_before_it_
     status, body = service.handle("merge", {"step": "S1"}, lead)
     assert status == 409 and body["code"] == "held" and "not yet" in body["error"], body
     assert gh.merges() == [], "never sent"
+
+
+def test_a_hold_that_lands_while_a_merge_waits_to_retry_stops_the_next_try(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("merge-mode", {"lead": lead, "merge": "auto"}, None))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    fake.gh.open_pr(branch)
+    service.tick()
+    fake.gh.refuse_merge = "Base branch was modified. Review and try the merge again."  # GitHub's passing trouble
+
+    def sleep_then_hold(seconds):
+        fake.gh.refuse_merge = None  # the next try would merge
+        if service.runs.run(run_id)["hold"] is None:
+            service.runs.hold(run_id, by=lead, reason="operator: not tonight")
+
+    service.bridge.sleep = sleep_then_hold
+    status, body = service.handle("merge", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "held" and "not tonight" in body["error"], body
+    assert len(fake.gh.merges()) == 1 and fake.gh.pr["state"] == "OPEN", "the first try failed; no second was sent"

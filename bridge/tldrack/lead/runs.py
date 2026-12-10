@@ -104,7 +104,7 @@ two wide has no use for five workers.
 dependency outside the rack. Said only in the lead's conversation it was lost exactly like the boundary was: a
 compacted or adopted lead read NEXT, which said spawn, merge or end, and did it; and the bridge's own wake and
 LEAD STALLED kept prodding a lead, and paging the operator, about a run they had stopped on purpose. So the hold
-is stored on the run (`lead_runs.hold`, `{at, by, reason}`, rack_db.py V13) by `lead hold --reason "…"` and
+is stored on the run (`lead_runs.hold`, `{at, by, reason}`, a rung of rack_db.py) by `lead hold --reason "…"` and
 lifted by `lead resume --reason "…"`. Neither is RESUME or `adopt`, which change WHO leads a run and keep the
 hold as it is: a run held before its lead's host died is still held under the lead that adopts it.
 
@@ -124,6 +124,12 @@ hold as it is: a run held before its lead's host died is still held under the le
   covers it and every event that waited, unless the resuming lead reads `lead status` first, and the stall
   clock starts at the resume, never at an event that waited out the hold.
 - A hold never moves the boundary: the resumed run continues within the scope it had (§ THE OPERATOR'S BOUNDARY).
+- Both verbs are the lead's, by its key, on its own run only (lead/keys.py `LEAD_VERBS`): the operator holds a run by
+  telling its lead, as they bound it. There is no pane button yet. One would be an operator verb behind the decision
+  secret, like the merge toggle (main.py `OPERATOR_LEAD_VERBS`), calling this module's `hold` and `lift_hold` with the
+  operator as `by`; never a claim a pane name alone makes.
+- Every door that hands a lead its run's news as work to do reads the hold first: NEXT, the wake and LEAD STALLED
+  here, and any other added later.
 """
 
 from __future__ import annotations
