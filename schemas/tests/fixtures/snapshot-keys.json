@@ -195,7 +195,8 @@
       "/lead/nudge",
       "/session-pause",
       "/lead/whoami",
-      "/lead/bind"
+      "/lead/bind",
+      "/lead/rekey"
     ]
   }
 }

@@ -260,7 +260,8 @@ def test_start_on_any_other_document_is_what_it_always_was(tmp_path, rack):
     assert lead("start", "--plan", prose, "--title", "T").exit_code == 0
     assert rack.sent("/plan") == []
     assert rack.sent("/lead/start")[0] == {
-        "session": "lead-one", "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T", "parallel": 3, "base": "main",
+        "session": "lead-one", "binds": True, "plan_text": "# Do the thing\n", "plan_path": str(prose.resolve()), "title": "T",
+        "parallel": 3, "base": "main",
     }  # fmt: skip
 
 

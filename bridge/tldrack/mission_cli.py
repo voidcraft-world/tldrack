@@ -19,6 +19,8 @@ from typing import Any
 
 import click
 
+from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
+
 BRIDGE_TIMEOUT_SECONDS = 5
 
 
@@ -36,6 +38,35 @@ def own_session() -> str | None:
     )
     name = result.stdout.strip()
     return name if result.returncode == 0 and name else None
+
+
+def own_lineage() -> str | None:
+    """This pane's session lineage id (`@vc_lineage`, session_lineage.py), or None outside tmux or unstamped."""
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return None
+    result = subprocess.run(
+        ["tmux", "display-message", "-p", "-t", pane, "#{" + LINEAGE_OPTION + "}"],
+        capture_output=True,
+        text=True,
+        timeout=3,
+        check=False,
+    )
+    lineage = parse_lineage(result.stdout.strip()) if result.returncode == 0 else None
+    found = (lineage or {}).get("id")
+    return found if isinstance(found, str) else None
+
+
+class BridgeRefusal(click.ClickException):
+    """The bridge answered with an error: its sentence, its HTTP `status` and its `code`, when it named one."""
+
+    def __init__(self, message: str, status: int, code: str | None = None) -> None:
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+class MissingRoute(click.ClickException):
+    """A 404: the bridge predates the route (the only thing a 404 here ever means)."""
 
 
 def require_session() -> str:
@@ -68,12 +99,18 @@ def call(
             return json.loads(response.read())
     except urllib.error.HTTPError as err:
         if err.code == 404:  # 404 only ever means this: the bridge predates the route
-            raise click.ClickException(missing) from err
+            raise MissingRoute(missing) from err
         try:
-            message = json.loads(err.read()).get("error")
-        except (ValueError, AttributeError):
-            message = None
-        raise click.ClickException(message or f"bridge answered {err.code}") from err
+            answer = json.loads(err.read())
+        except ValueError:
+            answer = None
+        answer = answer if isinstance(answer, dict) else {}
+        message, code = answer.get("error"), answer.get("code")
+        raise BridgeRefusal(
+            message if isinstance(message, str) and message else f"bridge answered {err.code}",
+            err.code,
+            code if isinstance(code, str) else None,
+        ) from err
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
         raise click.ClickException(f"bridge not reachable: {err}") from err
 

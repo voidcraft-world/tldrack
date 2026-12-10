@@ -34,8 +34,8 @@ from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
-from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, OPERATOR_VERBS, LeadKeys, KeyWriteError, conversation_ok
-from tldrack.lead.keys import new_conversation
+from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, LeadKeys, KeyWriteError
+from tldrack.lead.keys import conversation_ok, new_conversation
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
 from tldrack.lead.merge import (
     HABIT_SAMPLE,
@@ -92,6 +92,7 @@ LEAD_VERBS = (
     "status",
     "whoami",
     "bind",
+    "rekey",
     "start",
     "step",
     "spawn",
@@ -134,17 +135,43 @@ WAITING_SHOWN_SECONDS = 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 
 
-#: Why a lead's key was revoked at `lead end`: a rebind never brings such a key back (lead/keys.py).
+#: Why a lead's key was revoked at `lead end` (lead/keys.py § WHEN IT CHANGES).
 ENDED = "the run ended"
+#: How long after a lead's pane was last refused for want of a key its pane shows REKEY.
+REKEY_SHOWN_SECONDS = 3600.0
+#: How many conversations a pane's relay named are kept per pane: the evidence a rebind reads (`note_heard`).
+HEARD_MAX = 8
+#: Where every refusal a rebind cannot fix points the lead (lead/keys.py § WHEN IT CHANGES, the operator's REKEY).
+REKEY_HINT = (
+    "the operator presses REKEY on this lead's pane (top left, beside the merge setting), then any `tldrack lead` call binds"
+)
 
 
 @dataclass(frozen=True)
 class Caller:
-    """Who a `POST /lead/<verb>` came from: the session its pane names (a hint for a lead, a worker's whole
-    identity) and the lead key it presented (a lead's whole authority: lead/keys.py owns why)."""
+    """Who a `POST /lead/<verb>` came from (main.py reads every field off the request):
+    - `session`: the session it names, its pane first and the body's `session` second: a hint for a lead, a
+      worker's whole identity (as before keys);
+    - `key`: the lead key it presented, a lead's whole authority (lead/keys.py owns why);
+    - `pane`, `pane_id`: the session its `X-VC-Pane` resolved to, and that pane, and nothing else: what a
+      rebind and an operator's grant read, never the body's word."""
 
     session: str | None = None
     key: str | None = None
+    pane: str | None = None
+    pane_id: str | None = None
+    #: The CLI says it binds a key when asked (`binds: true` in the body): an operator's grant then asks it to
+    #: bind rather than letting its pane act, which is only for a CLI from before keys (`_granted`).
+    binds: bool = False
+
+
+class KeylessError(LeadError):
+    """A LEAD verb with no current key: a 403 whose `code` (`NO_KEY`) tells the CLI a rebind may fix it."""
+
+    code = NO_KEY
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, 403)
 
 
 @dataclass
@@ -182,9 +209,6 @@ class Bridge:
     capture: Callable[[str], str | None] = capture_pane
     press_enter: Callable[[str], bool] | None = None
     sleep: Callable[[float], None] = time.sleep
-    # The conversation id a live session's own hooks last reported (session_records.py), or None: what a
-    # verified rebind checks the CLI's claim against (lead/keys.py § WHEN IT CHANGES).
-    conversation: Callable[[str], str | None] = lambda session: None
 
 
 class LeadService:
@@ -211,6 +235,10 @@ class LeadService:
         self.models = models
         self._roles: dict[str, tuple] = {}
         self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
+        # (session, pane id) → the conversations that pane's own relay named, newest last: a rebind's evidence.
+        self._heard: dict[tuple[str, str], list[str]] = {}
+        self._grants: dict[str, str] = {}  # lead identity → the session the operator's REKEY granted
+        self._refused: dict[str, float] = {}  # lead identity → when its pane was last refused for want of a key
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
@@ -243,10 +271,20 @@ class LeadService:
         return self.keys.identity_for(key)
 
     def _key_identity(self, caller: Caller, live: Mapping[str, dict]) -> str:
-        """The lead identity a LEAD verb acts for: the caller's key, never its pane (lead/keys.py owns why)."""
+        """The lead identity a LEAD verb acts for: the caller's key, never its pane (lead/keys.py owns why). The
+        one exception is the operator's: a pane its REKEY granted, while it waits for a key (`_granted`)."""
         identity = self.keys.identity_for(caller.key)
+        if identity is not None and self._ended_since_issued(identity):
+            self.keys.revoke(identity, ENDED)  # `verb_end` stopped between the end and the revoke
+            identity = None
         if identity is None:
-            raise LeadError(self._keyless(caller, live), 403)
+            granted = self._granted(caller, live)
+            if granted is not None:
+                return granted
+            pane_identity = self._identity(live.get(caller.pane or ""))
+            if pane_identity in self.runs.lead_identities():
+                self._refused[str(pane_identity)] = self._clock()
+            raise KeylessError(self._keyless(caller, live))
         # Redundant on purpose: a key presented from the pane of ANOTHER agent of the rack (a worker, another
         # lead) is a leaked key, whatever it verifies as. A pane of no role (a host the conversation moved to,
         # a plain shell) is fine: that is the move the key exists for.
@@ -259,19 +297,52 @@ class LeadService:
     def _keyless(self, caller: Caller, live: Mapping[str, dict]) -> str:
         if caller.key is not None:
             return (
-                "this lead key is not current: the run was resumed or adopted by another session, or the run ended "
-                "(`tldrack lead bind` from the lead's own rack pane gets a current one)"
+                "this lead key is not current: the run was resumed or adopted by another session, or the run ended. "
+                f"From the lead's own rack pane the CLI binds a current one by itself; if that is refused, {REKEY_HINT}"
             )
-        row = live.get(caller.session or "")
-        if self._identity(row) in self.runs.lead_identities():
+        if self._identity(live.get(caller.pane or "")) in self.runs.lead_identities():
             return (
-                f"'{caller.session}' is a lead with no key for this conversation yet: run `tldrack lead bind` "
-                "from its pane (the CLI does it by itself when it can)"
+                f"'{caller.pane}' is a lead with no key for this conversation: the CLI binds one by itself from its "
+                f"pane. When it cannot (Claude names no conversation, the hooks never named it, a CLI from before "
+                f"lead keys), {REKEY_HINT}"
             )
         return (
             "a LEAD verb needs the lead's key, which `tldrack lead` reads for the lead's own conversation: "
-            "a session or pane name alone is no lead's authority"
+            f"a session or pane name alone is no lead's authority. A lead locked out of its run: {REKEY_HINT}"
         )
+
+    def _ended_since_issued(self, identity: str) -> bool:
+        """Did this identity's run end after its key was issued, with no run open since? Then the key is dead."""
+        if self.runs.run_for_lead(identity) is not None:
+            return False
+        issued = (self.keys.record(identity) or {}).get("issued_at")
+        return issued is not None and any(
+            r["lead_identity"] == identity and r["state"] != "open" and (r.get("ended_at") or 0) > issued
+            for r in self.runs.runs(open_only=False)
+        )
+
+    def _granted(self, caller: Caller, live: Mapping[str, dict]) -> str | None:
+        """The identity the operator's REKEY granted to the caller's PANE (never a body's session), while that
+        pane still wears it (lead/keys.py § WHEN IT CHANGES)."""
+        if caller.pane is None or caller.binds:
+            return None
+        identity = self._identity(live.get(caller.pane))
+        return identity if identity is not None and self._grants.get(identity) == caller.pane else None
+
+    def note_heard(self, session: str, pane_id: str, conversation: object) -> None:
+        """A hook whose session was resolved from its pane named this conversation (main.py `/hook`). Only that
+        path calls this: it is a rebind's evidence, and a `?session=` hook is anyone's word."""
+        if not conversation_ok(conversation) or not pane_id or len(pane_id) > 64:
+            return
+        named = str(conversation).lower()
+        with self._lock:
+            heard = self._heard.setdefault((session, pane_id), [])
+            if heard and heard[-1] == named:
+                return
+            if named in heard:
+                heard.remove(named)
+            heard.append(named)
+            del heard[:-HEARD_MAX]
 
     def _worker_lineage(self, identity: str) -> bool:
         return any(
@@ -477,9 +548,17 @@ class LeadService:
 
     # ── dispatch ──────────────────────────────────────────────────────────────
 
-    def handle(self, verb: str, payload: Mapping[str, Any], caller: str | None, key: str | None = None) -> tuple[int, dict]:
-        """One verb. `caller` is the session the request's pane names, `key` the lead key it carried (main.py
-        reads both; lead/keys.py owns which verbs a key reaches)."""
+    def handle(
+        self,
+        verb: str,
+        payload: Mapping[str, Any],
+        caller: str | None,
+        key: str | None = None,
+        pane: tuple[str, str] | None = None,
+    ) -> tuple[int, dict]:
+        """One verb. `caller` is the session the request names (its pane first, the body second), `key` the lead
+        key it carried, `pane` its `(X-VC-Pane, the session that pane resolved to)` or None. main.py reads all
+        three off the request (`Caller` owns what each may decide; lead/keys.py which verbs a key reaches)."""
         handler = getattr(self, f"verb_{verb.replace('-', '_')}", None)
         if handler is None:
             return 404, {"ok": False, "error": f"no lead verb '{verb}'"}
@@ -487,9 +566,11 @@ class LeadService:
             if key is not None and verb not in KEYED_VERBS:
                 whose = "the operator's" if verb in OPERATOR_VERBS else "a worker's" if verb != BIND_VERB else "the pane's"
                 raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
-            status, body = handler(payload, Caller(caller, key))
+            who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
+            status, body = handler(payload, who)
         except InboxError as err:
-            return err.status, {"ok": False, "error": str(err)}
+            code = getattr(err, "code", None)
+            return err.status, {"ok": False, "error": str(err), **({"code": code} if isinstance(code, str) else {})}
         self.bridge.on_change()
         return status, body
 
@@ -739,42 +820,82 @@ class LeadService:
         }
 
     def verb_bind(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        """`lead bind`, the verified rebind (lead/keys.py § WHEN IT CHANGES): a key for the conversation this
-        lead's own pane runs, issued only when the pane wears a lead identity and the conversation the CLI names
-        is the one that pane's own hooks reported. How a lead launched before keys gets one."""
+        """`lead bind`, the rebind (lead/keys.py § WHEN IT CHANGES): a key for the lead whose pane asks. The pane
+        is the one its `X-VC-Pane` resolved to; the conversation must be one that pane's own relay named before,
+        unless the operator's REKEY granted this pane. Answers with the token, which the CLI stores in its own
+        directory, and nothing else ever does. Also how an ended lead with a live pane starts or adopts again."""
+        if caller.pane is None or caller.pane_id is None:
+            raise LeadError("bind from the lead's own rack pane: its pane is the proof, never a session's name", 403)
         live = self._live()
-        row = self._caller(caller.session, live)
-        identity = self._identity(row)
+        row = self._caller(caller.pane, live)
+        identity = str(self._identity(row))
         session = row["session"]
         if identity not in self.runs.lead_identities():
             raise LeadError(f"'{session}' was not launched as a LEAD: only a lead's own pane binds a lead key", 403)
-        record = self.keys.record(identity)
-        if record is not None and record["revoked_at"] is not None and record["why"] == ENDED:
-            if self.runs.run_for_lead(identity) is None:
-                raise LeadError("this lead's run ended, and its key with it: a new run is a new LEAD launch", 409)
         conversation = payload.get("conversation")
-        if not conversation_ok(conversation):
-            raise LeadError("bind from the lead's own Claude session: it names its conversation, and the CLI sends it")
-        seen = self.bridge.conversation(session)
-        if not conversation_ok(seen):
-            raise LeadError(
-                f"the bridge has not heard '{session}' name its conversation yet: send it one prompt (its hooks "
-                "report it), then bind again. `tldrack hooks` checks the hooks are installed",
-                409,
-            )
-        if str(seen).lower() != str(conversation).lower():
-            raise LeadError(f"that is not the conversation '{session}' runs: bind from inside that lead", 403)
+        if conversation is not None and not conversation_ok(conversation):
+            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
+        granted = self._grants.get(identity) == session
+        if not granted:
+            if conversation is None:
+                self._refused[identity] = self._clock()
+                raise LeadError(f"this shell names no conversation ($CLAUDE_CODE_SESSION_ID): {REKEY_HINT}", 409)
+            with self._lock:
+                heard = list(self._heard.get((session, caller.pane_id), ()))
+            if str(conversation).lower() not in heard:
+                self._refused[identity] = self._clock()
+                raise LeadError(
+                    f"this pane's hooks never named that conversation, so nothing proves it runs here. Send the "
+                    f"lead one prompt (its hooks report it; `tldrack hooks` checks they are installed). Else: {REKEY_HINT}",
+                    403,
+                )
         try:
-            generation = self.keys.issue(identity, str(conversation), "rebind")
+            generation, token = self.keys.issue(
+                identity,
+                conversation if isinstance(conversation, str) else None,
+                "operator rebind" if granted else "rebind",
+                slot=identity,
+            )
         except KeyWriteError as err:
             raise LeadError(str(err), 503) from err
+        self._grants.pop(identity, None)
+        self._refused.pop(identity, None)
         run = self.runs.run_for_lead(identity)
         if run is not None:
-            self.runs.event(run["id"], "rebound", None, {"session": session, "generation": generation})
+            self.runs.event(
+                run["id"],
+                "rebound",
+                None,
+                {"session": session, "generation": generation, "by": "operator" if granted else "pane"},
+            )
         return 200, {
             "ok": True,
             "run": run["id"] if run else None,
-            "text": f"{session}: this conversation's `tldrack lead` calls carry its lead key now, in tmux or not",
+            # The one answer that carries a key (lead/keys.py § WHAT IT IS NOT): the CLI writes it and prints none.
+            "key": token,
+            **({"conversation": conversation} if isinstance(conversation, str) else {"slot": identity}),
+            "text": f"{session}: its `tldrack lead` calls carry a lead key now"
+            + (", in tmux or not" if isinstance(conversation, str) else ", from this pane"),
+        }
+
+    def verb_rekey(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/rekey {lead: <session>}` — the operator's REKEY on a lead's pane (behind the decision secret
+        and a browser origin: main.py `OPERATOR_LEAD_VERBS`). Grants that pane its next bind with no conversation
+        evidence, and, until a key is bound, the LEAD verbs of a CLI from before keys (lead/keys.py)."""
+        if caller.session is not None or caller.pane is not None:
+            raise LeadError("REKEY is the operator's: the button on the lead's pane", 403)
+        session = payload.get("lead")
+        if not isinstance(session, str) or not NAME_RE.fullmatch(session):
+            raise LeadError("name the lead's session: lead")
+        identity = self._identity(self._live().get(session))
+        if identity is None or identity not in self.runs.lead_identities():
+            raise LeadError(f"'{session}' is not a live LEAD", 409)
+        self._grants[identity] = session
+        self._refused.pop(identity, None)
+        return 200, {
+            "ok": True,
+            "lead": session,
+            "text": f"{session} may bind a lead key from its pane: its next `tldrack lead` call does it",
         }
 
     def verb_start(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
@@ -1384,7 +1505,13 @@ class LeadService:
             "run": run["id"] if run else None,
             "merge": self.runs.merge_mode(identity),
             "states": brief.MERGE_STATES,
+            # Draw REKEY: this lead's pane was refused for want of a key in the last hour, and no grant waits
+            # (lead/keys.py § WHEN IT CHANGES). Additive, and only when true: an older page ignores it.
+            **({"rekey": True} if self._wants_rekey(identity) else {}),
         }
+
+    def _wants_rekey(self, identity: str) -> bool:
+        return identity not in self._grants and self._clock() - self._refused.get(identity, float("-inf")) < REKEY_SHOWN_SECONDS
 
     def verb_peek(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
@@ -1798,12 +1925,8 @@ class LeadService:
         tool = payload.get("tool_name")
         if role is None:
             return None
-        if role[0] == "lead" and tool in EDIT_TOOLS:
-            return _deny(brief.EDIT_DENIAL)
-        if role[0] == "lead" and tool in AGENT_TOOLS and session in self._capped:
-            tool_input = payload.get("tool_input")
-            if isinstance(tool_input, dict) and tool_input.get("subagent_type") == FORK_TYPE:
-                return _deny(brief.FORK_DENIAL)
+        if role[0] == "lead":
+            return _lead_tool_guard(tool, payload, capped=session in self._capped)
         if role[0] == "worker" and tool == "AskUserQuestion":
             questions = (
                 (payload.get("tool_input") or {}).get("questions") if isinstance(payload.get("tool_input"), dict) else None
@@ -1819,6 +1942,29 @@ class LeadService:
             self.bridge.on_change()
             return _deny(brief.ask_denial(", ".join(qids)))
         return None
+
+    def _keyed_lead(self, payload: Mapping[str, Any]) -> tuple[str, dict | None] | None:
+        """The lead whose LIVE key was issued to the conversation a pane-less hook names, and its open run
+        (lead/keys.py § GUARDS FOLLOW THE KEY). None for any other conversation."""
+        identity = self.keys.identity_of_conversation(payload.get("session_id"))
+        return (identity, self.runs.run_for_lead(identity)) if identity is not None else None
+
+    def hook_tool_keyed(self, payload: Mapping[str, Any]) -> dict | None:
+        """PreToolUse from a hook with no pane (a lead outside tmux): the lead's guards, by its key's conversation.
+        Grants nothing and writes nothing; any other conversation is left alone."""
+        lead = self._keyed_lead(payload)
+        if lead is None:
+            return None
+        run = lead[1]
+        return _lead_tool_guard(payload.get("tool_name"), payload, capped=bool(run and run.get("worker_model")))
+
+    def hook_prompt_keyed(self, payload: Mapping[str, Any]) -> str | None:
+        """UserPromptSubmit from a hook with no pane: the lead's role restated, by its key's conversation."""
+        lead = self._keyed_lead(payload)
+        if lead is None:
+            return None
+        identity, run = lead
+        return brief.lead_context(run["id"] if run else None, self.runs.merge_mode(identity))
 
     def hook_prompt(self, session: str) -> str | None:
         """The role restated on every prompt; a lead's names its merge setting, so a flip reaches it on its next
@@ -1998,6 +2144,17 @@ def _json_object(text: str) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _lead_tool_guard(tool: object, payload: Mapping[str, Any], *, capped: bool) -> dict | None:
+    """A lead's PreToolUse guards: no edit (subagents too), and no fork under a capped subagent model."""
+    if tool in EDIT_TOOLS:
+        return _deny(brief.EDIT_DENIAL)
+    if tool in AGENT_TOOLS and capped:
+        tool_input = payload.get("tool_input")
+        if isinstance(tool_input, dict) and tool_input.get("subagent_type") == FORK_TYPE:
+            return _deny(brief.FORK_DENIAL)
+    return None
 
 
 def _deny(reason: str) -> dict:

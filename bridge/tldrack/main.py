@@ -332,7 +332,7 @@ def user_ended(event: str, payload: dict) -> bool:
 # `world`: it is the behaviour every caller had before `target` existed, so an
 # older client that omits the param keeps working unchanged.
 #: LEAD verbs only the operator's page may call: behind the decision secret, as the inbox answers (decision_secret.py).
-OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode"})
+OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode", "/lead/rekey"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 
@@ -2299,7 +2299,6 @@ def build_status_handler(
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
-                conversation=lambda session: (records.get(session) or {}).get("agent_session_id") if records else None,
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
         )
@@ -4084,13 +4083,18 @@ def build_status_handler(
                 return
             self._send_json(200, {"secret": secret.value})
 
+        def _pane_caller(self) -> tuple[str, str] | None:
+            """`(pane, session)` when the request's X-VC-Pane resolves to a session, else None. What a lead
+            rebind and an operator's grant read (lead/service.py `Caller`): never a name the body sent."""
+            pane = (self.headers.get(PANE_HEADER) or "").strip()
+            session = pane_sessions.session_of(pane) if pane else None
+            return (pane, session) if session is not None else None
+
         def _lead_caller(self, payload: dict) -> str | None:
             """The CLI's own session: its pane (X-VC-Pane) first, the name it sent second."""
-            pane = self.headers.get(PANE_HEADER)
-            if pane:
-                session = pane_sessions.session_of(pane.strip())
-                if session is not None:
-                    return session
+            resolved = self._pane_caller()
+            if resolved is not None:
+                return resolved[1]
             named = payload.get("session")
             return named if isinstance(named, str) else None
 
@@ -4114,7 +4118,7 @@ def build_status_handler(
                 return
             # A lead's key (lead/keys.py): read here, handed on, never logged or echoed.
             key = (self.headers.get(LEAD_KEY_HEADER) or "").strip() or None
-            self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload), key))
+            self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload), key, self._pane_caller()))
 
         # ── plans (plans.py) ──────────────────────────────────────────────────────────────────
 
@@ -4366,12 +4370,14 @@ def build_status_handler(
             # The curl relay names a session and sends this answer to /dev/null: missions.py
             # needs to know, or it marks a briefing nobody received as heard.
             answerable = "session" not in query
+            pane_resolved = False
             if answerable and pane is not None:
                 # The `http` relay (hook_http_entry): it names a pane, not a session.
                 session = pane_sessions.session_of(pane.strip())
                 if session is None:  # outside tmux, or a pane this server does not hold
-                    self._send_json(200, {"ok": True, "ignored": "no tmux session"})
+                    self._send_json(200, self._keyed_lead_guard(event, body) or {"ok": True, "ignored": "no tmux session"})
                     return
+                pane_resolved = True
             else:
                 session = (query.get("session") or [default_session])[0]
             if not SESSION_NAME_RE.fullmatch(session):
@@ -4431,6 +4437,10 @@ def build_status_handler(
             if work_trees is not None and event == "PreToolUse" and not is_subagent_hook(payload):
                 found = work_tree_evidence(payload.get("tool_name"), payload.get("tool_input"), payload.get("cwd"))
                 work_trees.observe(session, found)
+            # A rebind's evidence: which conversation THIS pane's relay named (lead/keys.py § WHEN IT CHANGES).
+            # The pane-resolved path only: a `?session=` hook is anyone's word.
+            if lead_service is not None and pane_resolved and pane is not None:
+                lead_service.note_heard(session, pane.strip(), payload.get("session_id"))
             # A lead's edit is refused, a worker's AskUserQuestion goes to its lead (lead/service.py).
             # A subagent's call too: a lead delegating an edit to a subagent is still the lead editing.
             lead_answer = (
@@ -4567,6 +4577,18 @@ def build_status_handler(
             # Documented hook-output fields ONLY when answering: Claude validates the
             # body against its schema, and a failure drops the whole answer.
             self._send_json(200, lead_answer or hook_output or {"ok": True})
+
+        def _keyed_lead_guard(self, event: str, body: bytes) -> dict | None:
+            """A relay hook with no pane, from a lead outside tmux: its guards, found by the conversation its live
+            key was issued to (lead/keys.py § GUARDS FOLLOW THE KEY). Nothing is recorded, nothing granted."""
+            payload = json_object(body) if body else None
+            if lead_service is None or not payload:
+                return None
+            if event == "PreToolUse":
+                return lead_service.hook_tool_keyed(payload)
+            if event == "UserPromptSubmit":
+                return prompt_hook_output(lead_service.hook_prompt_keyed(payload), event) or None
+            return None
 
         def _record_subagent_work(
             self,

@@ -3,15 +3,26 @@ re-spawning a finished step — because the run lives in rack.sqlite, not in the
 
 import json
 import stat
+import threading
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 
-import click
 import pytest
 from click.testing import CliRunner
 
-from lead_fakes import build, worker_appears, launch_and_start, ok, publish
+from dev_page import DEV_SETTINGS
+from lead_fakes import FakeBridge, OpenGate, build, worker_appears, launch_and_start, ok, publish
+from tldrack.decision_secret import DecisionSecret
+from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import keys
 from tldrack.lead.service import LeadService
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.mission_cli import BridgeRefusal, MissingRoute
+from tldrack.models import SessionModelStore
+from tldrack.profiles import Profile, ProfileRegistry
+from tldrack.rack_db import RackDb
+from tldrack.snapshot import PaneSessionCache
 
 
 def test_a_fresh_lead_resumes_without_respawning_finished_steps(tmp_path):
@@ -84,9 +95,22 @@ def test_adopt_lets_a_fresh_lead_take_an_orphaned_run(tmp_path):
 # ── a lead's key (lead/keys.py): the authority that follows the conversation, not the pane ─────────────────
 
 
-def raw(service, verb, payload, session, key):
-    """The service exactly as main.py reaches it: the pane's session and the header's key, nothing filled in."""
-    return LeadService.handle(service, verb, payload, session, key)
+def raw(service, verb, payload, session, key, pane=None):
+    """The service exactly as main.py reaches it: the named session, the header's key and the pane its
+    `X-VC-Pane` resolved to (`(pane, session)` or None), nothing filled in."""
+    return LeadService.handle(service, verb, payload, session, key, pane)
+
+
+def at(session):
+    """The pane main.py resolves for a session in these tests' fakes."""
+    return (f"%{session}", session)
+
+
+def legacy(service, fake, lead):
+    """Make `lead` look launched before rack_db.py V8: no key row, no key file."""
+    with service.keys.db.write() as conn:
+        conn.execute("DELETE FROM lead_keys")
+    keys.key_file(service.keys.directory, fake.conversations[lead]).unlink()
 
 
 def test_a_launch_binds_a_private_key_to_the_conversation_it_starts(tmp_path):
@@ -122,11 +146,10 @@ def test_a_pane_name_alone_is_no_leads_authority(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     for verb, payload in (("status", {}), ("cap", {"parallel": 1}), ("end", {}), ("whoami", {})):
-        status, body = raw(service, verb, payload, lead, None)
-        assert status == 403 and "no key" in body["error"], (verb, body)
-    status, body = raw(service, "status", {}, None, None)
-    assert status == 403 and "no lead's authority" in body["error"]
-    status, body = raw(service, "status", {}, lead, "x" * 43)
+        for pane in (None, at(lead)):
+            status, body = raw(service, verb, payload, lead, None, pane)
+            assert status == 403 and body["code"] == keys.NO_KEY and "REKEY" in body["error"], (verb, body)
+    status, body = raw(service, "status", {}, lead, "x" * 43, at(lead))
     assert status == 403 and "not current" in body["error"] and "x" * 43 not in body["error"]
     assert service.runs.run(run_id)["parallel_max"] == 3 and service.runs.run(run_id)["state"] == "open"
 
@@ -139,7 +162,7 @@ def test_adoption_rotates_the_key_and_the_old_binding_loses_authority(tmp_path):
     fake.drop(lead)
     adopter = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
     launch_key = service.key_in(adopter)
-    ok(raw(service, "adopt", {"run": run_id}, adopter, launch_key))
+    ok(raw(service, "adopt", {"run": run_id}, adopter, launch_key, at(adopter)))
 
     for key in (old_key, launch_key):
         status, body = raw(service, "status", {}, None, key)
@@ -163,8 +186,7 @@ def test_resume_rotates_the_runs_key_too(tmp_path):
 
 def test_a_failed_launch_leaves_no_live_key(tmp_path):
     service, fake, _ = build(tmp_path)
-    fake.spawn = lambda *args, **kwargs: (503, {"error": "no CLI"})
-    service.bridge.spawn = fake.spawn
+    service.bridge.spawn = lambda *args, **kwargs: (503, {"error": "no CLI"})
     status, _ = service.handle("launch", {"profile": "auto"}, None)
     assert status == 503
     with service.keys.db.read() as conn:
@@ -189,7 +211,7 @@ def test_two_runs_stay_apart(tmp_path):
     assert ok(raw(service, "whoami", {}, None, key_b))["run"] == run_b
     ok(raw(service, "cap", {"parallel": 1}, None, key_a))
     assert (service.runs.run(run_a)["parallel_max"], service.runs.run(run_b)["parallel_max"]) == (1, 3)
-    status, body = raw(service, "cap", {"parallel": 2}, lead_b, key_a)
+    status, body = raw(service, "cap", {"parallel": 2}, lead_b, key_a, at(lead_b))
     assert status == 403 and "another agent" in body["error"], "lead A's key from lead B's pane is a leaked key"
 
 
@@ -199,9 +221,11 @@ def test_a_worker_neither_holds_nor_borrows_a_lead_key(tmp_path):
     ok(service.handle("spawn", {"step": "S1"}, lead))
     worker = worker_appears(service, fake, lead, "S1", run_id)
     assert service.key_in(worker) is None
-    status, body = raw(service, "status", {}, worker, service.key_in(lead))
+    status, body = raw(service, "status", {}, worker, service.key_in(lead), at(worker))
     assert status == 403 and "another agent" in body["error"]
     assert ok(service.handle("brief", {}, worker))["text"], "a worker's own verbs stay on its pane"
+    service.note_heard(worker, f"%{worker}", fake.conversations[lead])
+    assert raw(service, "bind", {"conversation": fake.conversations[lead]}, worker, None, at(worker))[0] == 403
 
 
 def test_a_lead_key_never_reaches_a_worker_or_operator_verb(tmp_path):
@@ -213,56 +237,128 @@ def test_a_lead_key_never_reaches_a_worker_or_operator_verb(tmp_path):
         ("ready", "a worker's"),
         ("launch", "the operator's"),
         ("models", "the operator's"),
+        ("rekey", "the operator's"),
+        ("bind", "the pane's"),
     ):
-        status, body = raw(service, verb, {"profile": "auto"}, None, key)
+        status, body = raw(service, verb, {"profile": "auto", "lead": lead}, None, key)
         assert status == 403 and whose in body["error"], (verb, body)
     status, body = raw(service, "merge-mode", {"lead": lead, "merge": "auto"}, None, key)
     assert status == 403 and service.runs.merge_mode(service.runs.runs()[0]["lead_identity"]) == "manual"
+    assert raw(service, "rekey", {"lead": lead}, lead, None, at(lead))[0] == 403, "REKEY is never a pane's"
 
 
-def test_end_revokes_the_key_and_no_rebind_brings_it_back(tmp_path):
-    service, fake, _ = build(tmp_path)
-    lead, run_id = launch_and_start(service, fake, steps=("S1",))
-    key, conversation = service.key_in(lead), fake.conversations[lead]
-    ok(service.handle("abandon", {"step": "S1", "reason": "done otherwise"}, lead))
-    ok(service.handle("end", {"report": "r"}, lead))
-    assert raw(service, "status", {}, None, key)[0] == 403
-    assert keys.read_key(service.keys.directory, conversation) is None
-    status, body = raw(service, "bind", {"conversation": conversation}, lead, None)
-    assert status == 409 and "ended" in body["error"]
+# ── the rebind: the pane comes from X-VC-Pane, the evidence from that pane's own relay ──────────────────────
 
 
 def test_a_lead_launched_before_keys_gets_one_through_a_verified_rebind(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     conversation = fake.conversations[lead]
-    with service.keys.db.write() as conn:  # what a lead launched before rack_db.py V8 looks like
-        conn.execute("DELETE FROM lead_keys")
-    keys.key_file(service.keys.directory, conversation).unlink()
-    assert raw(service, "status", {}, lead, None)[0] == 403
+    legacy(service, fake, lead)
+    assert raw(service, "status", {}, lead, None, at(lead))[0] == 403
 
-    del fake.conversations[lead]  # its hooks never said which conversation it runs
-    assert raw(service, "bind", {"conversation": conversation}, lead, None)[0] == 409
-    fake.conversations[lead] = conversation
-    other = "0" * 8 + "-0000-4000-8000-" + "0" * 12
-    status, body = raw(service, "bind", {"conversation": other}, lead, None)
-    assert status == 403 and "not the conversation" in body["error"], "a claim the pane's hooks contradict"
+    named = {"conversation": conversation}
+    status, body = raw(service, "bind", named, lead, None, None)
+    assert status == 403 and "own rack pane" in body["error"], "a body's session is no pane"
+    status, body = raw(service, "bind", named, lead, None, at(lead))
+    assert status == 403 and "never named" in body["error"], "nothing this pane's relay said"
+    service.note_heard(lead, "%other", conversation)
+    assert raw(service, "bind", named, lead, None, at(lead))[0] == 403, "another pane's relay proves nothing here"
     fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
-    fake.conversations["vc-7"] = other
-    assert raw(service, "bind", {"conversation": other}, "vc-7", None)[0] == 403, "not a lead"
-    assert raw(service, "bind", {"conversation": conversation}, lead, "y" * 43)[0] == 403, "bind never takes a key"
+    service.note_heard("vc-7", "%vc-7", conversation)
+    assert raw(service, "bind", named, "vc-7", None, at("vc-7"))[0] == 403, "not a lead"
 
-    ok(raw(service, "bind", {"conversation": conversation}, lead, None))
-    assert ok(raw(service, "status", {}, None, service.key_in(lead)))["run"] == run_id
+    service.note_heard(lead, f"%{lead}", conversation)
+    body = ok(raw(service, "bind", named, lead, None, at(lead)))
+    assert body["conversation"] == conversation and service.keys.identity_for(body["key"]) is not None
+    assert body["key"] not in body["text"]
+    assert ok(raw(service, "status", {}, None, body["key"]))["run"] == run_id
     assert [e["kind"] for e in service.runs.history(run_id, 50)].count("rebound") == 1
 
 
-# ── the CLI: `tldrack lead` finds the key by itself, in tmux or not ─────────────────────────────────────────────
+def test_a_forged_record_cannot_take_a_live_key(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    key, forged = service.key_in(lead), "1" * 8 + "-1111-4111-8111-" + "1" * 12
+    status, _ = raw(service, "bind", {"conversation": forged}, lead, None, at(lead))
+    assert status == 403 and service.key_in(lead) == key and service.keys.identity_for(key) is not None
+
+
+def test_an_ended_lead_whose_pane_is_live_binds_a_new_key_and_starts_again(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key, conversation = service.key_in(lead), fake.conversations[lead]
+    ok(service.handle("abandon", {"step": "S1", "reason": "done otherwise"}, lead))
+    ok(service.handle("end", {"report": "r"}, lead))
+    assert raw(service, "status", {}, None, key)[0] == 403, "revoked at the end"
+    assert keys.read_key(service.keys.directory, conversation) is None
+    clock.now += 1
+    service.note_heard(lead, f"%{lead}", conversation)
+    fresh = ok(raw(service, "bind", {"conversation": conversation}, lead, None, at(lead)))["key"]
+    started = ok(raw(service, "start", {"title": "Again", "plan_text": "# plan"}, lead, fresh, at(lead)))
+    assert started["run"] != run_id and ok(raw(service, "whoami", {}, None, fresh))["run"] == started["run"]
+
+
+def test_a_key_left_live_by_a_stopped_end_dies_on_its_next_use(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key = service.key_in(lead)
+    ok(service.handle("abandon", {"step": "S1", "reason": "r"}, lead))
+    clock.now += 1
+    service.runs.end(run_id, "r")  # `verb_end` stopped before its revoke
+    assert raw(service, "status", {}, None, key)[0] == 403
+    assert service.keys.record(service.runs.run(run_id)["lead_identity"])["revoked_at"] is not None
+
+
+def test_a_reissue_keeps_the_file_another_lead_now_holds(tmp_path):
+    service, _, _ = build(tmp_path)
+    one, two = "1" * 8 + "-1111-4111-8111-" + "1" * 12, "2" * 8 + "-2222-4222-8222-" + "2" * 12
+    service.keys.issue("A", one, "launch")
+    _, b_token = service.keys.issue("B", one, "adopt")  # one conversation, one key: A's goes
+    service.keys.issue("A", two, "rebind")
+    assert keys.read_key(service.keys.directory, one) == b_token, "B's file stays"
+    service.keys.revoke("A", "test")
+    assert keys.read_key(service.keys.directory, one) == b_token
+
+
+# ── the operator's REKEY: when the pane cannot prove its conversation ────────────────────────────────────────
+
+
+def rekey(service, lead):
+    return ok(raw(service, "rekey", {"lead": lead}, None, None, None))
+
+
+def test_an_older_cli_acts_from_its_pane_once_the_operator_says_so(tmp_path):
+    """(c) A CLI from before keys sends its pane and no key: refused, naming REKEY; the press lets that pane act."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    status, body = raw(service, "status", {}, lead, None, at(lead))
+    assert status == 403 and "REKEY" in body["error"]
+    assert service.merge_view(lead)["rekey"] is True, "the pane draws REKEY"
+    assert raw(service, "status", {}, lead, None, None)[0] == 403, "the grant before it exists"
+    rekey(service, lead)
+    assert "rekey" not in service.merge_view(lead)
+    assert ok(raw(service, "status", {}, lead, None, at(lead)))["run"] == run_id
+    assert raw(service, "status", {"binds": True}, lead, None, at(lead))[1]["code"] == keys.NO_KEY, "a new CLI binds"
+    assert raw(service, "status", {}, lead, None, None)[0] == 403, "a body's session is never the granted pane"
+    fake.row(lead, "99999999-9999-4999-8999-999999999999")  # the name came back on another agent
+    assert raw(service, "status", {}, lead, None, at(lead))[0] == 403
+
+
+def test_rekey_needs_a_live_lead(tmp_path):
+    service, fake, _ = build(tmp_path)
+    fake.row("vc-3", "33333333-3333-4333-8333-333333333333")
+    assert raw(service, "rekey", {"lead": "vc-3"}, None, None, None)[0] == 409
+    assert raw(service, "rekey", {"lead": "nobody"}, None, None, None)[0] == 409
+
+
+# ── the CLI: `tldrack lead` finds or binds the key by itself, in tmux or not ───────────────────────────────
 
 
 class Wire:
-    """`mission_cli.call` replaced by the service, as main.py would hand it a request: the body's session
-    (the CLI's pane) and the key header."""
+    """`mission_cli.call` replaced by the service, as main.py hands it a request: the body's session, the key
+    header, and (when the CLI runs in a pane) the pane main.py would resolve from X-VC-Pane."""
 
     def __init__(self, service) -> None:
         self.service = service
@@ -275,21 +371,37 @@ class Wire:
             return self.service.state_view()
         if path == "/plan/mine":
             return {"ok": True, "path": None}
-        status, answer = raw(self.service, path.rsplit("/", 1)[1], body, body.get("session"), headers.get(keys.KEY_HEADER))
+        session = lead_cli.own_session()
+        verb = path.rsplit("/", 1)[1]
+        status, answer = raw(
+            self.service, verb, body, body.get("session"), headers.get(keys.KEY_HEADER), at(session) if session else None
+        )
         if status >= 400:
-            raise click.ClickException(answer["error"])
+            raise BridgeRefusal(answer["error"], status, answer.get("code"))
         return answer
+
+    def paths(self):
+        return [path for path, _, _ in self.calls]
 
 
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
     service, fake, _ = build(tmp_path)
-    monkeypatch.setattr(keys, "key_dir", lambda: service.keys.directory)
+    shell = {"dir": service.keys.directory, "lineage": None}
+    monkeypatch.setattr(keys, "key_dir", lambda: shell["dir"])
+    monkeypatch.setattr(lead_cli, "key_dir", lambda: shell["dir"])
+    monkeypatch.setattr(lead_cli, "own_lineage", lambda: shell["lineage"])
     wire = Wire(service)
     monkeypatch.setattr(lead_cli, "bridge_call", wire)
-    for name in ("TMUX", "TMUX_PANE"):
+    for name in ("TMUX", "TMUX_PANE", keys.CONVERSATION_ENV):
         monkeypatch.delenv(name, raising=False)
-    return service, fake, wire
+    monkeypatch.setattr(lead_cli, "own_session", lambda: None)
+    return service, fake, wire, shell
+
+
+def in_pane(monkeypatch, session):
+    monkeypatch.setattr(lead_cli, "own_session", lambda: session)
+    monkeypatch.setattr(lead_cli, "require_session", lambda: session)
 
 
 def run_cli(*args):
@@ -297,7 +409,7 @@ def run_cli(*args):
 
 
 def test_the_cli_reads_status_with_both_tmux_variables_unset(cli, monkeypatch):
-    service, fake, wire = cli
+    service, fake, wire, _ = cli
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     fake.drop(lead)
     monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
@@ -305,33 +417,104 @@ def test_the_cli_reads_status_with_both_tmux_variables_unset(cli, monkeypatch):
     assert result.exit_code == 0 and run_id in result.output, result.output
     path, body, headers = wire.calls[0]
     assert path == "/lead/status" and "session" not in body and keys.KEY_HEADER in headers
-    assert [p for p, _, _ in wire.calls if p == "/lead/bind"] == [], "no pane: nothing to bind from"
+    assert "/lead/bind" not in wire.paths(), "no pane: nothing to bind from"
     assert run_cli("whoami").output.startswith(run_id)
 
 
 def test_the_cli_binds_a_legacy_lead_by_itself_from_its_pane(cli, monkeypatch):
-    service, fake, wire = cli
+    service, fake, wire, _ = cli
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     conversation = fake.conversations[lead]
-    with service.keys.db.write() as conn:
-        conn.execute("DELETE FROM lead_keys")
-    keys.key_file(service.keys.directory, conversation).unlink()
-    monkeypatch.setattr(lead_cli, "own_session", lambda: lead)
-    monkeypatch.setattr(lead_cli, "require_session", lambda: lead)
+    legacy(service, fake, lead)
+    in_pane(monkeypatch, lead)
     monkeypatch.setenv(keys.CONVERSATION_ENV, conversation)
+    service.note_heard(lead, f"%{lead}", conversation)  # the PreToolUse of the Bash call that runs the CLI
     result = run_cli("status")
     assert result.exit_code == 0 and run_id in result.output, result.output
-    assert [p for p, _, _ in wire.calls][:2] == ["/lead/bind", "/lead/status"]
-    assert "session" in wire.calls[1][1] and keys.KEY_HEADER in wire.calls[1][2]
+    assert wire.paths()[:3] == ["/lead/status", "/lead/bind", "/lead/status"]
+    assert keys.KEY_HEADER in wire.calls[2][2]
+    run_cli("status")
+    assert wire.paths().count("/lead/bind") == 1, "the key is on disk now"
+
+
+def test_a_shell_with_no_conversation_id_binds_after_rekey(cli, monkeypatch):
+    """(a) Claude names no conversation in the shell: the bind is refused until the operator presses REKEY; the
+    key then lives in the pane's lineage slot."""
+    service, fake, wire, shell = cli
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    in_pane(monkeypatch, lead)
+    shell["lineage"] = service.runs.run(run_id)["lead_identity"]
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and "REKEY" in result.output
+    rekey(service, lead)
+    assert run_cli("status").exit_code == 0
+    assert keys.read_slot(shell["dir"], shell["lineage"]) is not None
+    run_cli("status")
+    assert wire.paths().count("/lead/bind") == 2, "one refused, one granted, then the slot answers"
+
+
+def test_a_shell_whose_conversation_the_hooks_never_named_binds_after_rekey(cli, monkeypatch):
+    """(b) The shell's conversation id and the one the hooks reported differ."""
+    service, fake, wire, _ = cli
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    in_pane(monkeypatch, lead)
+    service.note_heard(lead, f"%{lead}", fake.conversations[lead])
+    other = "5" * 8 + "-5555-4555-8555-" + "5" * 12
+    monkeypatch.setenv(keys.CONVERSATION_ENV, other)
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and "REKEY" in result.output
+    rekey(service, lead)
+    assert run_cli("status").exit_code == 0 and keys.read_key(service.keys.directory, other) is not None
+
+
+def test_a_shell_whose_state_directory_differs_keeps_the_key_it_was_given(cli, monkeypatch, tmp_path):
+    """(d) The bridge writes its launch file where the shell never looks: the bind's answer lands in the shell's
+    own directory, once, and every later call reads it there."""
+    service, fake, wire, shell = cli
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    shell["dir"] = tmp_path / "the-shells-own-state" / "lead-keys"
+    in_pane(monkeypatch, lead)
+    conversation = fake.conversations[lead]
+    monkeypatch.setenv(keys.CONVERSATION_ENV, conversation)
+    service.note_heard(lead, f"%{lead}", conversation)
+    assert run_cli("status").exit_code == 0 and run_cli("status").exit_code == 0
+    assert wire.paths().count("/lead/bind") == 1 and keys.read_key(shell["dir"], conversation) is not None
+    assert stat.S_IMODE(keys.key_file(shell["dir"], conversation).stat().st_mode) == 0o600
+
+
+def test_a_new_cli_on_an_old_bridge_works_as_before(monkeypatch):
+    """(5) The CLI changes on pull, the bridge on restart: no bind round trip, and `own_run` by the pane."""
+    calls = []
+
+    def old_bridge(path, body=None, **_kwargs):
+        calls.append(path)
+        if path == "/lead/whoami":
+            raise MissingRoute("this bridge has no LEAD routes yet")
+        if path == "/lead/state":
+            return {"runs": [{"id": "R1", "lead_session": "lead-one", "steps": []}]}
+        return {"ok": True, "text": "status"}
+
+    monkeypatch.setattr(lead_cli, "bridge_call", old_bridge)
+    in_pane(monkeypatch, "lead-one")
+    monkeypatch.setattr(lead_cli, "own_lineage", lambda: None)
+    assert lead_cli.own_run()["id"] == "R1"
+    lead_cli.post("status")
+    assert "/lead/bind" not in calls
 
 
 def test_a_key_is_never_printed_typed_or_logged(cli, monkeypatch, capsys):
-    service, fake, wire = cli
+    service, fake, wire, _ = cli
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     first = service.key_in(lead)
     seen = {first}
     monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
     outputs = [run_cli("status").output, run_cli("whoami", "--json").output]
+    in_pane(monkeypatch, lead)
+    service.note_heard(lead, f"%{lead}", fake.conversations[lead])
+    outputs.append(run_cli("bind").output)
+    seen.add(service.key_in(lead))
     ok(service.handle("spawn", {"step": "S1"}, lead))
     worker_appears(service, fake, lead, "S1", run_id)
     service.tick()
@@ -351,11 +534,159 @@ def test_a_key_is_never_printed_typed_or_logged(cli, monkeypatch, capsys):
             *(s["prompt"] or "" for s in fake.spawned),
             *(text for _, text in fake.typed),
             json.dumps(service.state_view()),
+            json.dumps(service.merge_view(adopter)),
             json.dumps(wire.calls[0][1]),
             events,
             captured.out,
             captured.err,
         ]
     )
-    assert len(seen) == 3 and None not in seen
+    assert len(seen) == 4 and None not in seen
     assert not [key for key in seen if key in haystack]
+
+
+# ── guards follow the key: a lead outside tmux still may not edit ───────────────────────────────────────────
+
+
+def test_a_pane_less_hook_gets_the_leads_guards_by_its_keys_conversation(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    conversation = fake.conversations[lead]
+    fake.drop(lead)
+    denied = service.hook_tool_keyed({"session_id": conversation, "tool_name": "Edit"})
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert service.hook_tool_keyed({"session_id": conversation, "tool_name": "Bash"}) is None
+    assert run_id in service.hook_prompt_keyed({"session_id": conversation})
+    stranger = "6" * 8 + "-6666-4666-8666-" + "6" * 12
+    assert service.hook_tool_keyed({"session_id": stranger, "tool_name": "Edit"}) is None
+    assert service.hook_prompt_keyed({"session_id": stranger}) is None
+    ok(service.handle("abandon", {"step": "S1", "reason": "r"}, None, key=service.key_in(lead), pane=None))
+    ok(service.handle("end", {}, None, key=service.key_in(lead), pane=None))
+    assert service.hook_tool_keyed({"session_id": conversation, "tool_name": "Edit"}) is None, "a revoked key guards nothing"
+
+
+# ── over real HTTP: main.py's /hook and /lead/* decide the pane and the evidence, not the fakes ─────────────
+
+
+SECRET = "s" * 43
+BROWSER = {"Origin": "http://localhost:5173", "Sec-Fetch-Site": "cross-site"}
+
+
+@pytest.fixture
+def bridge(tmp_path):
+    """The real handler, with its LEAD service pointed at the fake rack (no tmux): the routes, the pane
+    resolution and the hook path are main.py's own."""
+    (tmp_path / ".claude-a").mkdir()
+    registry = ProfileRegistry(
+        [Profile("a", "A", "claude", str(tmp_path / ".claude-a"), True)],
+        "a",
+        home=tmp_path,
+        source="file",
+        which=lambda name: f"/usr/bin/{name}",
+    )
+    panes: dict[str, str] = {}
+    handler = build_status_handler(
+        store=StatusStore(),
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        rack_db=RackDb(tmp_path / "rack.sqlite"),
+        decision_secret=DecisionSecret(SECRET),
+        profiles=registry,
+        pane_sessions=PaneSessionCache(read=lambda: dict(panes)),
+        settings=DEV_SETTINGS,
+    )
+    fake = FakeBridge(tmp_path)
+    service = handler.lead
+    service.bridge, service.gate = fake.bridge(), OpenGate()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1], service, fake, panes
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def call(port, method, path, body=None, headers=None):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(
+        method,
+        path,
+        body=json.dumps(body) if body is not None else None,
+        headers={"Content-Type": "application/json", **(headers or {})},
+    )
+    response = conn.getresponse()
+    payload = json.loads(response.read() or b"{}")
+    conn.close()
+    return response.status, payload
+
+
+def test_a_forged_hook_record_and_a_named_session_never_bind_a_lead_key(bridge):
+    port, service, fake, panes = bridge
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    real, forged = fake.conversations[lead], "7" * 8 + "-7777-4777-8777-" + "7" * 12
+    fake.row("vc-9", "99999999-9999-4999-8999-999999999999")
+    panes.update({"%1": lead, "%2": "vc-9"})
+    key = keys.read_key(service.keys.directory, real)
+
+    # The review's attack: a `?session=` hook writes the record, then a bind names the lead's session.
+    hook = {"session_id": forged, "tool_name": "Bash", "tool_input": {"command": "true"}}
+    assert call(port, "POST", f"/hook?session={lead}&event=PreToolUse", hook)[0] == 200
+    status, body = call(port, "POST", "/lead/bind", {"session": lead, "conversation": forged})
+    assert status == 403 and "own rack pane" in body["error"]
+    status, _ = call(port, "POST", "/lead/bind", {"session": lead, "conversation": forged}, {"X-VC-Pane": "%1"})
+    assert status == 403, "a ?session= hook is no evidence, even with the right pane"
+    assert call(port, "POST", "/hook?event=PreToolUse", hook, {"X-VC-Pane": "%2"})[0] == 200
+    status, _ = call(port, "POST", "/lead/bind", {"conversation": forged}, {"X-VC-Pane": "%1"})
+    assert status == 403, "another pane's relay is no evidence for this one"
+    assert keys.read_key(service.keys.directory, real) == key and service.keys.identity_for(key) is not None
+    assert keys.read_key(service.keys.directory, forged) is None
+
+    status, body = call(port, "POST", "/lead/status", {"session": lead})
+    assert status == 403 and body["code"] == keys.NO_KEY, "a named session is no lead's authority"
+    assert call(port, "POST", "/lead/status", {}, {keys.KEY_HEADER: key})[0] == 200
+
+    # The pane's own relay names its conversation; then its bind is good, and the key comes back once.
+    assert call(port, "POST", "/hook?event=PreToolUse", {**hook, "session_id": real}, {"X-VC-Pane": "%1"})[0] == 200
+    status, body = call(port, "POST", "/lead/bind", {"conversation": real}, {"X-VC-Pane": "%1"})
+    assert status == 200 and call(port, "POST", "/lead/status", {}, {keys.KEY_HEADER: body["key"]})[0] == 200
+    assert service.keys.identity_for(key) is None, "rotated"
+
+
+def test_a_lead_outside_tmux_keeps_its_guards_and_gains_nothing(bridge):
+    port, service, fake, panes = bridge
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    conversation = fake.conversations[lead]
+    edit = {
+        "session_id": conversation,
+        "tool_name": "Edit",
+        "tool_input": {"file_path": "/x", "old_string": "a", "new_string": "b"},
+    }
+    status, body = call(port, "POST", "/hook?event=PreToolUse", edit, {"X-VC-Pane": ""})
+    assert status == 200 and body["hookSpecificOutput"]["permissionDecision"] == "deny"
+    status, body = call(
+        port, "POST", "/hook?event=UserPromptSubmit", {"session_id": conversation, "prompt": "go"}, {"X-VC-Pane": ""}
+    )
+    assert "additionalContext" in body["hookSpecificOutput"]
+    stranger = {**edit, "session_id": "8" * 8 + "-8888-4888-8888-" + "8" * 12}
+    assert call(port, "POST", "/hook?event=PreToolUse", stranger, {"X-VC-Pane": ""})[1] == {
+        "ok": True,
+        "ignored": "no tmux session",
+    }
+    panes["%1"] = lead
+    keys.key_file(service.keys.directory, conversation).unlink()
+    status, _ = call(port, "POST", "/lead/bind", {"conversation": conversation}, {"X-VC-Pane": "%1"})
+    assert status == 403, "a pane-less hook is no evidence for a bind"
+
+
+def test_rekey_is_the_operators_behind_the_decision_secret(bridge):
+    port, service, fake, panes = bridge
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    panes["%1"] = lead
+    assert call(port, "POST", "/lead/rekey", {"lead": lead})[0] == 403, "no secret"
+    assert call(port, "POST", "/lead/rekey", {"lead": lead}, {"X-VC-Pane": "%1", "X-VC-Decision-Secret": SECRET})[0] == 403
+    status, body = call(port, "POST", "/lead/rekey", {"lead": lead}, {**BROWSER, "X-VC-Decision-Secret": SECRET})
+    assert status == 200 and lead in body["text"]
+    status, body = call(port, "POST", "/lead/bind", {}, {"X-VC-Pane": "%1"})
+    assert status == 200 and body["slot"] and service.keys.identity_for(body["key"]) is not None

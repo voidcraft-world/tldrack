@@ -143,7 +143,7 @@ def test_a_worker_that_worked_before_a_restart_is_never_killable(tmp_path):
     row["state"] = "free"
     service.tick()
     rebuilt, _, _ = build(tmp_path, clock)  # same rack.sqlite, a new service
-    rebuilt.bridge = service.bridge
+    rebuilt.bridge, rebuilt.fake = service.bridge, service.fake
     row.pop("prompted")  # the new bridge's StatusStore never saw the turn
     clock.now += NEVER_STARTED_SECONDS * 10
     rebuilt.tick()

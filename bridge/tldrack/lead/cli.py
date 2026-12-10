@@ -22,11 +22,12 @@ import click
 
 from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
-from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, conversation_ok, own_key
+from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
+from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import call as bridge_call
-from tldrack.mission_cli import own_session, require_session
+from tldrack.mission_cli import BridgeRefusal, MissingRoute, own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
 from tldrack.plan_doc import PlanError
@@ -45,37 +46,53 @@ def post(verb: str, body: dict | None = None) -> dict:
 
 
 def lead_call(path: str, body: dict, **kwargs) -> dict:
-    """A call that speaks for this lead: its key in `KEY_HEADER`, its pane's session when there is one."""
-    session, key = own_session(), lead_key()
-    return bridge_call(
-        path, {**({"session": session} if session else {}), **body}, headers={KEY_HEADER: key} if key else None, **kwargs
-    )
+    """A call that speaks for this lead: its key in `KEY_HEADER`, its pane's session when there is one.
 
-
-def lead_key() -> str | None:
-    """This conversation's lead key, or None. In a lead's own pane with no key yet (a lead launched before
-    keys, or one whose conversation changed), it binds one first: the bridge checks the pane and the
-    conversation against what the pane's hooks reported (lead/keys.py § WHEN IT CHANGES). Quiet when that is
-    refused: the verb's own answer then says what is missing."""
-    key = own_key()
-    if key is not None or own_session() is None or not conversation_ok(os.environ.get(CONVERSATION_ENV)):
-        return key
+    The verb goes first, with whatever key this shell has. Only when the bridge answers `no_key` from a pane
+    does the CLI bind (lead/keys.py § WHEN IT CHANGES) and ask once more: so a bridge from before lead keys,
+    which never answers that, costs no extra round trip, and a refused bind leaves the verb's own answer,
+    which names the operator's REKEY."""
+    session = own_session()
+    payload = {**({"session": session} if session else {}), "binds": True, **body}
     try:
-        bind_call()
-    except click.ClickException:
-        return None
-    return own_key()
+        return bridge_call(path, payload, headers=key_header(own_key(own_lineage())), **kwargs)
+    except BridgeRefusal as refused:
+        if refused.code != NO_KEY or session is None:
+            raise
+        try:
+            bound = bind_call()
+        except click.ClickException:
+            raise refused from None
+    return bridge_call(path, payload, headers=key_header(bound), **kwargs)
 
 
-def bind_call() -> dict:
+def key_header(key: str | None) -> dict | None:
+    return {KEY_HEADER: key} if key else None
+
+
+def bind_call() -> str:
+    """Bind a lead key from this pane and keep it in THIS shell's key directory (the bridge's may differ): under
+    the conversation Claude names, else under the pane's lineage. Returns the key; never prints it."""
     conversation = os.environ.get(CONVERSATION_ENV)
-    if not conversation_ok(conversation):
-        raise click.ClickException(
-            f"bind from inside the lead's Claude session: it names its conversation in ${CONVERSATION_ENV}"
-        )
-    return bridge_call(
-        f"/lead/{BIND_VERB}", {"session": require_session(), "conversation": conversation}, missing=MISSING, timeout=TIMEOUT
+    answer = bridge_call(
+        f"/lead/{BIND_VERB}",
+        {"session": require_session(), **({"conversation": conversation} if conversation_ok(conversation) else {})},
+        missing=MISSING,
+        timeout=TIMEOUT,
     )
+    key, directory = answer.get("key"), key_dir()
+    if not isinstance(key, str) or not TOKEN_RE.fullmatch(key):
+        raise click.ClickException("the bridge bound no key")
+    named = answer.get("conversation")
+    slot = answer.get("slot")
+    try:
+        if conversation_ok(named):
+            write_key(key_file(directory, str(named)), key)
+        elif isinstance(slot, str) and slot:
+            write_key(slot_file(directory, slot), key)
+    except KeyWriteError as err:
+        raise click.ClickException(str(err)) from err
+    return key
 
 
 def read_text(path: str) -> str:
@@ -185,7 +202,12 @@ def tldrack_plan(named: str, *, convert: bool = True) -> tuple[str, str] | None:
 def own_run() -> dict | None:
     """The open run this lead leads, as `/lead/state` shows it: its steps with their plan steps. Found by the
     lead's key (`lead whoami`), so it is the same run in tmux or out of it."""
-    run_id = post("whoami").get("run")
+    try:
+        run_id = post("whoami").get("run")
+    except MissingRoute:  # a bridge from before lead keys: the run its pane leads, as it was found then
+        session = require_session()
+        runs = bridge_call("/lead/state", missing=MISSING).get("runs") or []
+        return next((run for run in runs if run.get("lead_session") == session), None)
     if not run_id:
         return None
     runs = bridge_call("/lead/state", missing=MISSING).get("runs") or []
@@ -516,9 +538,10 @@ def whoami(as_json: bool) -> None:
 
 @lead.command()
 def bind() -> None:
-    """Get a lead key for this conversation, from the lead's own rack pane. Every lead verb does this by
-    itself when it finds no key; this says why when the bridge refuses (lead/keys.py § WHEN IT CHANGES)."""
-    show(bind_call())
+    """Get a lead key, from the lead's own rack pane. Every lead verb does this by itself when the bridge
+    asks for one; this says why when the bridge refuses (lead/keys.py § WHEN IT CHANGES)."""
+    bind_call()
+    click.echo("bound: this lead's `tldrack lead` calls carry its key now")
 
 
 # ── a worker ───────────────────────────────────────────────────────────────────

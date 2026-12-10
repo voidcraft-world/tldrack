@@ -292,7 +292,6 @@ class FakeBridge:
             capture=lambda s: self.panes.get(s),
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
-            conversation=self.conversations.get,
         )
 
     def press_enter(self, session):
@@ -317,18 +316,23 @@ AS_CLI = object()
 
 
 class CliService(LeadService):
-    """The service as `tldrack lead` reaches it. A call from a session carries, for a LEAD verb, the key the CLI
-    would find there: the file of that session's conversation (lead/keys.py `read_key`, as lead/cli.py reads it).
-    So every test exercises the key's delivery, and a test that says `key=None` makes a pane-name-only claim."""
+    """The service as `tldrack lead` reaches it from inside `caller`'s pane. A call carries, for a LEAD verb, the
+    key the CLI would find there: the file of that session's conversation (lead/keys.py `read_key`, as lead/cli.py
+    reads it), and the pane main.py would resolve (`%<session>`). So every test exercises the key's delivery, and
+    a test that says `key=None` makes a pane-name-only claim."""
 
-    def handle(self, verb, payload, caller, key=AS_CLI):
+    fake: FakeBridge
+
+    def handle(self, verb, payload, caller, key=AS_CLI, pane=AS_CLI):
         if key is AS_CLI:
             key = self.key_in(caller) if verb in KEYED_VERBS else None
-        return super().handle(verb, payload, caller, key)
+        if pane is AS_CLI:
+            pane = (f"%{caller}", caller) if caller else None
+        return super().handle(verb, payload, caller, key, pane)
 
     def key_in(self, session: str | None) -> str | None:
         """The key a `tldrack lead` call inside `session` would carry, or None."""
-        return read_key(self.keys.directory, self.bridge.conversation(session or ""))
+        return read_key(self.keys.directory, self.fake.conversations.get(session or ""))
 
 
 def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliService, FakeBridge, Clock]:
@@ -350,6 +354,7 @@ def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliS
         models=models,
         keys=LeadKeys(db, tmp_path / "lead-keys", clock=clock),
     )
+    service.fake = fake
     return service, fake, clock
 
 

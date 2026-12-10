@@ -9,16 +9,19 @@ any process that could name the old pane could speak as the lead. So the authori
 bound to the lead's lineage, and the pane is only ever a hint.
 
 WHAT IT IS. A random 256-bit token per lead identity. `rack.sqlite` keeps only its SHA-256 (`lead_keys`,
-rack_db.py V8), with the conversation it was issued to and a generation that counts rotations. The token
-itself exists in exactly one place: a file named by the SHA-256 of that conversation id, 0600 inside a 0700
-directory under the STATE role (`key_dir`). The state role, because a key is something the bridge writes and
-could lose (a lost key is one verified rebind away), and because the data role may be a directory the
-operator syncs or commits.
+rack_db.py V8), with the conversation it was issued to (or none) and a generation that counts rotations. The
+token itself lives in a file, 0600 inside a 0700 directory under the STATE role (`key_dir`): named by the
+SHA-256 of the conversation id it was issued to (`key_file`), or, for a key issued with no conversation, of
+the lineage id of the pane it was issued to (`slot_file`). Hashed, so the directory names neither. The state
+role, because a key is something the bridge writes and could lose (a lost key is one rebind away), and
+because the data role may be a directory the operator syncs or commits.
 
 HOW THE LEAD FINDS IT. Claude Code puts its conversation id in every command it runs (`CONVERSATION_ENV`), and
-that id survives a resume, in tmux or not. The CLI hashes it, reads the file and sends the token in
-`KEY_HEADER` on every LEAD verb (lead/cli.py). The launch knows the conversation before the lead does: it
-starts Claude with `--session-id <uuid>` it minted, writes the file first, then spawns.
+that id survives a resume, in tmux or not. The CLI reads the file that id names, else (in a pane, with no id)
+the slot its pane's lineage names, and sends the token in `KEY_HEADER` on every LEAD verb (lead/cli.py). The
+launch knows the conversation before the lead does: it starts Claude with `--session-id <uuid>` it minted,
+writes the file first, then spawns. A rebind answers with the token itself, and the CLI writes it into ITS
+OWN directory: so a CLI whose state role differs from the bridge's still keeps what it was given.
 
 WHEN IT CHANGES.
 - Launch: a new identity gets a key bound to the conversation the launch minted.
@@ -27,22 +30,40 @@ WHEN IT CHANGES.
   replaced, so a lead still running somewhere else (the case this exists for) loses its authority at once.
   One conversation holds one key: an issue revokes any other identity bound to that conversation, which is
   how an adopter's own launch key goes.
-- `lead end`: revoked, and its file deleted. An ended lead's key never comes back through a rebind.
-- A verified rebind (`lead bind`, which the CLI runs by itself when it finds no key): a lead launched before
-  keys existed, or one whose conversation changed in its own pane. The bridge re-issues only when the pane
-  resolves to a live row wearing a lead identity AND the conversation the CLI names is the one that row's
-  own hooks reported (session_records.py `agent_session_id`). Two observations, one of them the agent CLI's.
+- `lead end`: revoked, and its file deleted. A lead whose pane is still live gets a NEW key through a rebind,
+  so it can start or adopt again, as before keys; its old conversation elsewhere stays locked out.
+- `lead bind`, which the CLI runs by itself when a LEAD verb answers `no_key` from a pane (lead/service.py
+  `verb_bind`). Two proofs, and the caller supplies neither:
+  - the PANE comes only from `X-VC-Pane` resolved to a live row wearing a lead identity, never from a
+    `session` in a body or a `?session=` query;
+  - the CONVERSATION must be one that this same pane's own hook relay named earlier (`note_heard`, fed only
+    by `/hook` calls whose session was resolved from their pane). A `?session=` hook proves nothing.
+  So a forged record cannot take a live key, and a rotation on bind always lands on a conversation the pane
+  itself reported.
+- The operator's REKEY (`POST /lead/rekey`, behind the decision secret and a browser origin, like every
+  operator decision: decision_secret.py): when that proof cannot be made (Claude names no conversation in the
+  shell, the shell's id and the hooks' differ, the hooks are not installed), the operator authorizes that
+  lead's PANE. Its next bind needs no conversation evidence, and until a key is bound a CLI that predates
+  keys may act from that pane. The grant lasts while the pane wears that identity, and goes once a key is
+  bound or the bridge restarts. Every 403 that a rebind cannot fix names it.
 
 ROLES. A key authorizes the LEAD verbs (`LEAD_VERBS` below) for its identity's run and nothing else: worker
 verbs stay on the worker's pane and lineage (a worker is spawned into tmux by the bridge and never moves),
-and the operator's verbs (`OPERATOR_VERBS`) refuse any request that carries a key, because an agent holding
-one is an agent.
+and the operator's verbs (`OPERATOR_VERBS`) refuse any request that carries a key. Those refusals, and the one
+for a key presented from another agent's pane, are labels: an agent can omit a header. What holds is that no
+verb accepts a pane name as a lead's authority, and the operator's verbs need the decision secret.
+
+GUARDS FOLLOW THE KEY. A lead outside tmux still sends its hooks; with no pane they resolve to nothing. The
+bridge then resolves such a hook to the lead whose LIVE key was issued to the conversation the hook names
+(`identity_of_conversation`), for the lead's guards only (no Edit, its role restated): that path grants
+nothing and writes nothing.
 
 WHAT IT IS NOT. Every agent on the rack runs as the operator's user, so a process that reads this account's
-files can read a key, as it can read rack.sqlite (decision_secret.py owns that caveat). The key closes the
-accidents and the cheap claims: a pane name, a reused session name, a lead in a pane it no longer runs in, an
-old lead after adoption. It is never written into a prompt, a status, `/lead/state`, an HTTP answer or a log
-line; the tests check each.
+files can read a key, as it can read rack.sqlite (decision_secret.py owns that caveat), and `X-VC-Pane` is a
+header like any other. The key closes the accidents and the cheap claims: a pane name, a reused session name,
+a lead in a pane it no longer runs in, an old lead after adoption, a forged hook record. It is never written
+into a prompt, a status, `/lead/state`, an error or a log line; the one answer that carries it is a granted
+rebind's, to the pane it was granted to. The tests check each.
 """
 
 from __future__ import annotations
@@ -66,6 +87,8 @@ KEY_DIR_NAME = "lead-keys"
 TOKEN_BYTES = 32
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 CONVERSATION_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+#: The `code` of a 403 that a rebind may fix: the CLI binds and asks once more (lead/cli.py `lead_call`).
+NO_KEY = "no_key"
 
 #: Who may call which `POST /lead/<verb>` (lead/service.py `LEAD_VERBS` is every verb; this splits them).
 LEAD_VERBS = frozenset(
@@ -90,13 +113,14 @@ LEAD_VERBS = frozenset(
     }
 )
 WORKER_VERBS = frozenset({"brief", "ask", "progress", "ready", "report"})
-OPERATOR_VERBS = frozenset({"launch", "models", "merge-mode"})
-#: The verified rebind: from the lead's own pane, never with a key (it is how a key is got).
+OPERATOR_VERBS = frozenset({"launch", "models", "merge-mode", "rekey"})
+#: The rebind: from the lead's own pane, never with a key (it is how a key is got).
 BIND_VERB = "bind"
 
 
 def key_dir() -> Path:
-    """Where key files live: the bridge writes here, the CLI reads here, both through this one function."""
+    """Where key files live: the bridge writes here, the CLI reads and writes here, both through this one
+    function. Each resolves its own state role; a rebind's answer covers a CLI whose role differs."""
     return paths.state_dir(create=False) / KEY_DIR_NAME
 
 
@@ -113,25 +137,59 @@ def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _hashed(directory: Path, prefix: str, value: str) -> Path:
+    return directory / f"{prefix}{hashlib.sha256(value.lower().encode()).hexdigest()}.key"
+
+
 def key_file(directory: Path, conversation: str) -> Path:
     """The file a conversation's key lives in. Named by a hash, so the directory names no conversation."""
-    return directory / f"{hashlib.sha256(conversation.lower().encode()).hexdigest()}.key"
+    return _hashed(directory, "", conversation)
 
 
-def read_key(directory: Path, conversation: object) -> str | None:
-    """The key the bridge left for this conversation, or None. What the CLI calls; never raises."""
-    if not conversation_ok(conversation):
-        return None
+def slot_file(directory: Path, lineage: str) -> Path:
+    """The file a key issued with no conversation lives in, named by the pane's lineage id (hashed)."""
+    return _hashed(directory, "l-", lineage)
+
+
+def _read(path: Path) -> str | None:
     try:
-        token = key_file(directory, str(conversation)).read_text(encoding="ascii").strip()
+        token = path.read_text(encoding="ascii").strip()
     except (OSError, UnicodeDecodeError):
         return None
     return token if TOKEN_RE.fullmatch(token) else None
 
 
-def own_key() -> str | None:
-    """The calling process's key: its conversation's file, when Claude Code named one."""
-    return read_key(key_dir(), os.environ.get(CONVERSATION_ENV))
+def read_key(directory: Path, conversation: object) -> str | None:
+    """The key left for this conversation, or None. Never raises."""
+    return _read(key_file(directory, str(conversation))) if conversation_ok(conversation) else None
+
+
+def read_slot(directory: Path, lineage: object) -> str | None:
+    """The key left for this pane lineage, or None. Never raises."""
+    return _read(slot_file(directory, lineage)) if isinstance(lineage, str) and lineage else None
+
+
+def own_key(lineage: str | None = None) -> str | None:
+    """The calling process's key: its conversation's file when Claude Code names one, else its pane's slot."""
+    directory = key_dir()
+    return read_key(directory, os.environ.get(CONVERSATION_ENV)) or read_slot(directory, lineage)
+
+
+def write_key(path: Path, token: str) -> None:
+    """Write a key file atomically, 0600 in a 0700 directory. Raises KeyWriteError."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.chmod(0o700)
+        scratch = path.with_suffix(f".{secrets.token_hex(4)}.tmp")
+        fd = os.open(scratch, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, f"{token}\n".encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(scratch, path)
+    except OSError as err:
+        raise KeyWriteError(f"could not write the lead's key file ({type(err).__name__})") from err
 
 
 class KeyWriteError(Exception):
@@ -158,6 +216,16 @@ class LeadKeys:
             ).fetchone()
         return row["identity"] if row is not None else None
 
+    def identity_of_conversation(self, conversation: object) -> str | None:
+        """The lead identity whose LIVE key was issued to this conversation, or None (§ GUARDS FOLLOW THE KEY)."""
+        if not conversation_ok(conversation):
+            return None
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT identity FROM lead_keys WHERE conversation = ? AND revoked_at IS NULL", (str(conversation).lower(),)
+            ).fetchone()
+        return row["identity"] if row is not None else None
+
     def record(self, identity: str) -> dict | None:
         """The stored row for an identity: `conversation`, `generation`, `issued_at`, `revoked_at`, `why`."""
         with self.db.read() as conn:
@@ -169,35 +237,43 @@ class LeadKeys:
 
     # ── writing ─────────────────────────────────────────────────────────────────
 
-    def issue(self, identity: str, conversation: str, why: str) -> int:
-        """Bind a fresh key for `identity` to `conversation`, and return its generation.
+    def issue(self, identity: str, conversation: str | None, why: str, *, slot: str | None = None) -> tuple[int, str]:
+        """Bind a fresh key for `identity`, and return (its generation, the token). The token goes nowhere but
+        the file and the caller: a launch, RESUME or adopt hands it to no one; a rebind answers with it.
 
-        Rotates: the identity's earlier key stops working, and its earlier conversation's file goes. Any other
-        identity bound to this conversation is revoked (one conversation, one key). The file is written before
-        the row commits, so a key that verifies always has its file; a crash between the two leaves a file no
-        digest matches, which the next issue overwrites."""
-        if not conversation_ok(conversation):
+        Bound to `conversation` (its file is written), or, with none, to the pane lineage `slot` (that file).
+        Rotates: the identity's earlier key stops working, and its earlier file goes unless another live key
+        has since been issued to that conversation. Any other identity bound to this conversation is revoked
+        (one conversation, one key). The file is written before the row commits, so a key that verifies always
+        has its file; a crash between the two leaves a file no digest matches, which the next issue overwrites."""
+        if conversation is not None and not conversation_ok(conversation):
             raise ValueError("a key is bound to a conversation id (a uuid)")
+        if conversation is None and not slot:
+            raise ValueError("a key with no conversation is bound to a pane's lineage")
+        bound = conversation.lower() if conversation else None
         token = secrets.token_urlsafe(TOKEN_BYTES)
         now = self._clock()
         with self.db.write() as conn:
             earlier = conn.execute("SELECT conversation, generation FROM lead_keys WHERE identity = ?", (identity,)).fetchone()
-            self._write_file(conversation, token)
-            conn.execute(
-                "UPDATE lead_keys SET revoked_at = ?, why = ? WHERE conversation = ? AND identity != ? AND revoked_at IS NULL",
-                (now, f"its conversation now holds another lead's key ({why})", conversation.lower(), identity),
-            )
+            write_key(key_file(self.directory, bound) if bound else slot_file(self.directory, str(slot)), token)
+            if bound:
+                conn.execute(
+                    "UPDATE lead_keys SET revoked_at = ?, why = ? WHERE conversation = ? AND identity != ? AND revoked_at IS NULL",
+                    (now, f"its conversation now holds another lead's key ({why})", bound, identity),
+                )
             generation = (earlier["generation"] if earlier is not None else 0) + 1
             conn.execute(
                 "INSERT INTO lead_keys (identity, digest, conversation, generation, issued_at, revoked_at, why) "
                 "VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(identity) DO UPDATE SET digest = excluded.digest, "
                 "conversation = excluded.conversation, generation = excluded.generation, issued_at = excluded.issued_at, "
                 "revoked_at = NULL, why = excluded.why",
-                (identity, digest(token), conversation.lower(), generation, now, why),
+                (identity, digest(token), bound, generation, now, why),
             )
-        if earlier is not None and earlier["conversation"] and earlier["conversation"] != conversation.lower():
-            self._remove_file(earlier["conversation"])
-        return generation
+            old = earlier["conversation"] if earlier is not None else None
+            stale = old if old and old != bound and not self._held(conn, old, identity) else None
+        if stale:
+            self._remove_file(stale)
+        return generation, token
 
     def revoke(self, identity: str, why: str) -> bool:
         """The identity's key stops working and its file goes. False when it had no live key."""
@@ -208,25 +284,21 @@ class LeadKeys:
             if row is None:
                 return False
             conn.execute("UPDATE lead_keys SET revoked_at = ?, why = ? WHERE identity = ?", (self._clock(), why, identity))
-        if row["conversation"]:
-            self._remove_file(row["conversation"])
+            stale = row["conversation"] if row["conversation"] and not self._held(conn, row["conversation"], identity) else None
+        if stale:
+            self._remove_file(stale)
         return True
 
-    def _write_file(self, conversation: str, token: str) -> None:
-        try:
-            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.directory.chmod(0o700)
-            target = key_file(self.directory, conversation)
-            scratch = target.with_suffix(f".{secrets.token_hex(4)}.tmp")
-            fd = os.open(scratch, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            try:
-                os.write(fd, f"{token}\n".encode("ascii"))
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(scratch, target)
-        except OSError as err:
-            raise KeyWriteError(f"could not write the lead's key file ({type(err).__name__})") from err
+    @staticmethod
+    def _held(conn, conversation: str, identity: str) -> bool:
+        """Does another identity hold a live key on this conversation? Then its file is that key's, not ours."""
+        return (
+            conn.execute(
+                "SELECT 1 FROM lead_keys WHERE conversation = ? AND identity != ? AND revoked_at IS NULL",
+                (conversation, identity),
+            ).fetchone()
+            is not None
+        )
 
     def _remove_file(self, conversation: str) -> None:
         try:
