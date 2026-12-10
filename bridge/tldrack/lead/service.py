@@ -569,6 +569,9 @@ class LeadService:
                 return listed
         argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
         code, out = self._gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        if code and out == GH_NO_TIME:  # not asked, so no answer: status, NEXT and the watcher keep what they had
+            self._history_errors[(slug, base)] = out
+            return None
         try:
             value = json.loads(out) if code == 0 else None
         except ValueError:
@@ -1776,13 +1779,26 @@ class LeadService:
         method: str | None = None
         code, why = None, ""  # the last try's refusal, which an exhausted answer keeps
 
-        def refuse(status: int, refusal: str, error: str, **more: object) -> tuple[int, dict]:
+        def refuse(status: int, refusal: str, error: str, *, again: str = "", **more: object) -> tuple[int, dict]:
             # Once a merge was sent, no refusal is said before GitHub is asked whether it landed (§ RETRYING).
+            # `again`: when to run it again, for a refusal that ends with nothing merged as far as this command knows.
             if sent is not None:
                 landed = self._landed(run, sent, step_id, retries, final=True)
                 if landed is not None:
                     return landed
+                if again:  # GitHub said OPEN, and a read can lag a merge: this command cannot say nothing merged
+                    number = (repo_of(sent[0].pr_url or "") or ("", "?"))[1]
+                    error = (
+                        f"{error}. GitHub still showed PR {number} open after a merge that failed, so it may yet land: "
+                        f"the next `tldrack lead merge {step_id}` asks GitHub first whether it did, and never merges twice"
+                    )
+            elif again:
+                error = f"{error}. Nothing merged: run `tldrack lead merge {step_id}` again {again}"
             return status, retries.refusal(refusal, error, self._clock(), **more)
+
+        def out_of_time(doing: str) -> tuple[int, dict]:
+            # A gh call skipped for want of time (`GH_NO_TIME`) is this command's limit, not GitHub's answer.
+            return refuse(503, "out_of_time", f"no time left {doing} before this command's end", again="now")
 
         while True:
             if retries.tries:
@@ -1795,8 +1811,9 @@ class LeadService:
             if retries.tries > 1:
                 try:  # the key may have been rotated, the run ended, while this waited
                     _, again = self._lead(caller, self._live())
-                except LeadError as err:
-                    return refuse(err.status, "not_the_lead", f"{err}: nothing more is merged for this lead")
+                except LeadError as err:  # a revoked key answers `no_key`, so the CLI rebinds and asks again
+                    code = getattr(err, "code", None) or "not_the_lead"
+                    return refuse(err.status, code, f"{err}: nothing more is merged for this lead")
                 if again["id"] != run["id"]:
                     return refuse(409, "not_the_lead", f"this lead now leads {again['id']}, not {run['id']}")
                 run = again
@@ -1810,6 +1827,8 @@ class LeadService:
                 return refuse(409, "no_pr", f"{step_id} is {step['state']}: it has no pull request to merge")
             facts = self.merge_facts(run, step, self._live())
             code, why = decide_merge(facts)
+            if code is not None and GH_NO_TIME in why:
+                return out_of_time("to read the PR")
             if code is not None:
                 if retryable(code, why):
                     retries.retried(retry_reason(code, why, "reading the PR"))
@@ -1818,6 +1837,8 @@ class LeadService:
             slug, number = repo_of(facts.pr_url or "") or ("", "")
             if method is None:
                 method, why, again_later = self._merge_method(run, slug)
+                if method is None and GH_NO_TIME in why:
+                    return out_of_time("to work out how it merges")
                 if method is None:
                     if again_later:
                         code = "gh_error"
@@ -1826,8 +1847,7 @@ class LeadService:
                     return refuse(409, "no_method", why)
             claim = facts.claim_head or ""
             if not merge_fits(self._clock(), end):
-                error = f"no time left to merge PR {number} and record it before this command's end. Nothing merged: run `tldrack lead merge {step_id}` again"
-                return refuse(503, "out_of_time", error)
+                return out_of_time(f"to merge PR {number} and record it")
             # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
             exit_code, out = self._gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
             if exit_code == 0:
@@ -1837,8 +1857,8 @@ class LeadService:
             sent, code, why = (facts, method, claim), "github_unavailable", f"GitHub failed while merging PR {number}: {out}"
             retries.retried(retry_reason(code, why, "merging"))
         # Spent: the last try's own refusal (`unknown`, `gh_error`), or `github_unavailable` for a failed merge.
-        error = f"{why}. Nothing merged: run `tldrack lead merge {step_id}` again in a few minutes"
-        return refuse(503 if code == "github_unavailable" else 409, code or "gh_error", error, exhausted=True)
+        status = 503 if code == "github_unavailable" else 409
+        return refuse(status, code or "gh_error", why, again="in a few minutes", exhausted=True)
 
     def _landed(
         self, run: Mapping, sent: tuple[MergeFacts, str, str], step_id: str, retries: Retries, *, final: bool = False

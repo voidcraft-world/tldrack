@@ -19,6 +19,7 @@ from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
 from tldrack.lead.close import GIT_TIMEOUT
+from tldrack.lead.keys import NO_KEY
 from tldrack.lead.merge import (
     BACKOFF,
     CLI_SLACK,
@@ -602,7 +603,10 @@ def test_github_failing_every_merge_ends_in_an_actionable_answer_within_the_dead
     f.gh.script[("pr", "merge")] = [(1, GRAPHQL)] * 20
     status, body = merge(f)
     assert status == 503 and body["code"] == "github_unavailable" and body["exhausted"] is True
-    assert body["tries"] == MERGE_ATTEMPTS and "Nothing merged" in body["error"] and "lead merge S1" in body["error"]
+    assert body["tries"] == MERGE_ATTEMPTS and "lead merge S1" in body["error"]
+    assert "Nothing merged" not in body["error"], "a merge was sent: this command cannot know nothing merged"
+    assert "GitHub still showed PR 7 open after a merge that failed" in body["error"]
+    assert "asks GitHub first whether it did, and never merges twice" in body["error"]
     assert "Something went wrong" in body["error"]
     assert body["retried"] == [f"GraphQL internal error while merging ×{MERGE_ATTEMPTS}"]
     assert f"after {MERGE_ATTEMPTS} tries over 119s; retried: GraphQL internal error while merging ×8" in body["error"]
@@ -801,7 +805,8 @@ def test_a_lead_that_lost_its_key_or_its_run_during_the_wait_merges_nothing(flak
 
         f.then.append(adopted)
     status, body = merge(f)
-    assert status >= 400 and body["code"] == "not_the_lead" and "nothing more is merged" in body["error"]
+    assert status == 403 and body["code"] == NO_KEY, "the CLI rebinds on no_key and asks again"
+    assert "nothing more is merged" in body["error"]
     assert body["retried"] == ["mergeable UNKNOWN"] and f.fake.gh.merges() == []
 
 
@@ -945,7 +950,11 @@ def test_a_merge_is_never_sent_without_time_to_record_it(flaky):
 
     f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN"), slow_mergeable]
     status, body = merge(f)
-    assert status == 503 and body["code"] == "out_of_time" and "Nothing merged" in body["error"]
+    assert (
+        status == 503
+        and body["code"] == "out_of_time"
+        and "Nothing merged: run `tldrack lead merge S1` again now" in body["error"]
+    )
     assert body["retried"] == ["mergeable UNKNOWN"] and "retried: mergeable UNKNOWN)" in body["error"]
     assert f.fake.gh.merges() == [] and f.service.runs.step(f.run_id, "S1").get("merged") is None
 
@@ -959,6 +968,33 @@ def test_a_gh_call_that_could_end_past_the_end_is_not_made(flaky):
     assert not transient(GH_NO_TIME), "out of time stops the command: it is no passing failure"
     assert gh_fits(0, GH_TIMEOUT) and not gh_fits(1, GH_TIMEOUT)
     assert merge_fits(0, 2 * GH_TIMEOUT) and not merge_fits(1, 2 * GH_TIMEOUT)
+
+
+def test_a_history_read_skipped_for_time_is_never_cached(flaky):
+    f = flaky
+    good = [{"mergeCommit": {"oid": "e" * 40}, "statusCheckRollup": [{"name": "ci-ok"}]}]
+    f.service._history[("o/r", "main")] = (f.service._clock(), good)
+    f.service._gh_end.at = f.service._clock() + GH_TIMEOUT - 1  # a merge with too little time left
+    assert f.service._merged_history("o/r", "main", max_age=0) is None
+    f.service._gh_end.at = None
+    assert f.service._history[("o/r", "main")][1] == good, "status, NEXT and the watcher keep the read they had"
+    assert f.service._repo_checks("https://github.com/o/r/pull/7", "main", max_age=600) is True
+    assert not any(argv[1:3] == ["pr", "list"] for argv in f.fake.gh.calls), "no call was made, none is cached"
+
+
+def test_a_read_skipped_for_time_answers_out_of_time_and_says_run_it_again(flaky):
+    f = flaky
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")]
+    started = f.service._clock()
+    # The wait ends with too little time left for the next read of the PR.
+    f.then.append(lambda: setattr(f.service._clock, "now", started + MERGE_BUDGET - GH_TIMEOUT + 1))
+    status, body = merge(f)
+    assert status == 503 and body["code"] == "out_of_time", body
+    assert (
+        "no time left to read the PR" in body["error"]
+        and "Nothing merged: run `tldrack lead merge S1` again now" in body["error"]
+    )
+    assert body["retried"] == ["mergeable UNKNOWN"] and f.fake.gh.merges() == []
 
 
 # ── a merge GitHub took is recorded ──────────────────────────────────────────
