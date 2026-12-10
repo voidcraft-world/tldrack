@@ -141,7 +141,7 @@ def test_cap_is_the_leads_raises_and_lowers_and_kills_nobody(tmp_path):
     body = ok(service.handle("cap", {"parallel": 1}, lead))
     assert body["worker_live"] == 3 and fake.killed == [], "lowering kills nobody"
     text = ok(service.handle("status", {}, lead))["text"]
-    assert "caps: 3/1 workers live (over the cap: no new spawn until 3 close)" in text
+    assert "caps: 3/1 workers live (over the cap: no new spawn until 3 close) · ceiling 3" in text
     kinds = [e["kind"] for e in service.runs.history(run_id, 50)]
     assert kinds.count("cap") == 2
 

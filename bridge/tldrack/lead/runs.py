@@ -78,6 +78,26 @@ that only the operator moves it, through an answer to the run's scope question; 
 with `lead scope --ask`. Resolved once and frozen, because the operator authorized that set of steps: a
 dependency added to the plan later never moves a step across the line. The words people read: brief.py
 `scope_words`.
+
+── THE WORKER CEILING ────────────────────────────────────────────────────────
+How many workers a lead may run at once is spend (accounts, tokens, CI minutes), so the operator sets its
+CEILING, one value per lead, from the MAX WORKERS stepper beside the merge toggle on the lead's pane
+(index_patch.py). Before it, only the lead's own shell could set the cap (`lead start --parallel`, `lead cap`).
+The lead still picks its run's cap, `lead_runs.parallel_max`, at or below the ceiling: a plan whose waves are
+two wide has no use for five workers.
+
+- Stored in `lead_sessions` (rack_db.py V11) beside the merge setting, keyed and carried the same way. A new
+  lead starts on the ceiling the operator last set on any lead (`ceiling_set_at`), `DEFAULT_PARALLEL` before.
+- One invariant, `parallel_max <= ceiling`, kept at every write, so the spawn check, NEXT's room and the
+  `caps:` line read `parallel_max` alone:
+  - `start` with no cap takes the ceiling; one above it is clamped, and the run says `clamped_from`.
+  - `set_cap` above the ceiling is refused: the lead asks the operator to raise it.
+  - The operator LOWERING the ceiling below an open run's cap lowers the cap with it, in one transaction
+    (a `cap` event). No worker is killed: new spawns wait, as for any lowered cap.
+  - RAISING it leaves the run's cap where the lead set it. The lead reads the new ceiling in its next prompt
+    hook (brief.py `ceiling_line`) and `lead cap`s up to it if the plan has the room.
+- Set only through `POST /lead/ceiling`, behind the decision secret like the merge setting
+  (main.py `OPERATOR_LEAD_VERBS`), so the lead's own shell cannot raise its own ceiling.
 """
 
 from __future__ import annotations
@@ -90,7 +110,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from tldrack.inbox import InboxError, flat
 from tldrack.lead.watcher import brief_typed
@@ -187,6 +207,11 @@ def worker_sessions(db_path: Path) -> frozenset[str]:
 
 class LeadError(InboxError):
     """A refused lead verb; `status` is the HTTP status."""
+
+
+def valid_parallel(value: object) -> TypeGuard[int]:
+    """A worker cap or ceiling: an int 1–`MAX_PARALLEL`, never a bool (JSON `true` is not 1 worker)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_PARALLEL
 
 
 def spawn_cap(step_count: int) -> int:
@@ -467,6 +492,54 @@ class LeadRuns:
             )
         return str(mode)
 
+    @staticmethod
+    def _last_ceiling(conn: sqlite3.Connection) -> int:
+        row = conn.execute(
+            "SELECT ceiling FROM lead_sessions WHERE ceiling_set_at IS NOT NULL ORDER BY ceiling_set_at DESC LIMIT 1"
+        ).fetchone()
+        return row["ceiling"] if row is not None and valid_parallel(row["ceiling"]) else DEFAULT_PARALLEL
+
+    @classmethod
+    def _ceiling_in(cls, conn: sqlite3.Connection, identity: str | None) -> int:
+        """§ THE WORKER CEILING: this lead's own value, else the last the operator set on any lead, else 3."""
+        if identity:
+            row = conn.execute("SELECT ceiling FROM lead_sessions WHERE identity = ?", (identity,)).fetchone()
+            if row is not None and valid_parallel(row["ceiling"]):
+                return int(row["ceiling"])
+        return cls._last_ceiling(conn)
+
+    def ceiling(self, identity: str | None) -> int:
+        with self.db.read() as conn:
+            return self._ceiling_in(conn, identity)
+
+    def set_ceiling(self, identity: str, session: str, ceiling: object) -> dict:
+        """The operator's stepper (§ THE WORKER CEILING). Lowering it below the open run's cap lowers that cap in
+        the same transaction. Returns `{ceiling, run, lowered_from}`."""
+        if not valid_parallel(ceiling):
+            raise LeadError(f"the ceiling must be 1–{MAX_PARALLEL}")
+        lowered: tuple[str, int] | None = None
+        with self.db.write() as conn:
+            latest = conn.execute("SELECT MAX(ceiling_set_at) FROM lead_sessions").fetchone()[0]
+            at = max(self._clock(), (latest or 0.0) + 0.001)  # a strict order, as set_merge_mode's
+            conn.execute(
+                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge, ceiling, ceiling_set_at) "
+                "VALUES (?, ?, NULL, ?, ?, ?, ?) ON CONFLICT(identity) DO UPDATE "
+                "SET ceiling = excluded.ceiling, ceiling_set_at = excluded.ceiling_set_at",
+                (identity, session, self._clock(), self._last_merge(conn), ceiling, at),
+            )
+            run = conn.execute(
+                "SELECT id, parallel_max FROM lead_runs WHERE state = 'open' AND lead_identity = ?", (identity,)
+            ).fetchone()
+            if run is not None and run["parallel_max"] > ceiling:
+                lowered = (run["id"], run["parallel_max"])
+                conn.execute("UPDATE lead_runs SET parallel_max = ? WHERE id = ?", (ceiling, run["id"]))
+                self._event(conn, run["id"], "cap", None, {"from": run["parallel_max"], "to": ceiling, "by": "ceiling"})
+        return {
+            "ceiling": ceiling,
+            "run": run["id"] if run is not None else None,
+            "lowered_from": lowered[1] if lowered else None,
+        }
+
     def lead_identities(self) -> set[str]:
         """Every lineage id that is a lead: launched as one, or leading an open run."""
         with self.db.read() as conn:
@@ -486,7 +559,7 @@ class LeadRuns:
         plan_path: str | None,
         plan_text: str,
         run_dir: Callable[[str], Path],
-        parallel_max: object = DEFAULT_PARALLEL,
+        parallel_max: object = None,
         lead_model: str | None = None,
         worker_model: str | None = None,
         repo: str | None = None,
@@ -501,7 +574,7 @@ class LeadRuns:
             raise LeadError("a run needs a title")
         if not plan_text.strip():
             raise LeadError("the plan is empty")
-        if isinstance(parallel_max, bool) or not isinstance(parallel_max, int) or not 1 <= parallel_max <= MAX_PARALLEL:
+        if parallel_max is not None and not valid_parallel(parallel_max):
             raise LeadError(f"parallel must be 1–{MAX_PARALLEL}")
         now = self._clock()
         waves = plan_waves_of(plan_text)
@@ -511,12 +584,19 @@ class LeadRuns:
             scope = make_scope(SCOPE_WAVE, by="start", at=now, waves=waves, wave=through_wave)
         else:
             scope = make_scope(SCOPE_PLAN, by="start", at=now, waves=waves, how=None if whole_plan else "default")
+        clamped_from: int | None = None
         with self.db.write() as conn:
             busy = conn.execute(
                 "SELECT id FROM lead_runs WHERE state = 'open' AND lead_identity = ?", (lead_identity,)
             ).fetchone()
             if busy is not None:
                 raise LeadError(f"this lead already runs {busy[0]}; end it first", 409)
+            # § THE WORKER CEILING: no cap means the ceiling; one above it is clamped, and the answer says so.
+            ceiling = self._ceiling_in(conn, lead_identity)
+            if parallel_max is None:
+                parallel_max = ceiling
+            elif isinstance(parallel_max, int) and parallel_max > ceiling:
+                clamped_from, parallel_max = parallel_max, ceiling
             run_id = new_run_id(now)
             while conn.execute("SELECT 1 FROM lead_runs WHERE id = ?", (run_id,)).fetchone():
                 run_id = new_run_id(now)
@@ -555,7 +635,8 @@ class LeadRuns:
                 **({"repo": repo} if repo else {}),
             }
             self._event(conn, run_id, "started", None, started)
-        return self.run(run_id)
+        run = self.run(run_id)
+        return {**run, "clamped_from": clamped_from} if clamped_from is not None else run
 
     def run(self, run_id: str) -> dict:
         with self.db.read() as conn:
@@ -575,14 +656,20 @@ class LeadRuns:
         return _run_row(row) if row is not None else None
 
     def set_cap(self, run_id: str, parallel_max: object) -> dict:
-        """Change a run's live-worker cap. Lowering it below the number of live workers kills nobody: it only holds
-        new spawns (`next_actions`, `verb_spawn`) until enough have closed."""
-        if isinstance(parallel_max, bool) or not isinstance(parallel_max, int) or not 1 <= parallel_max <= MAX_PARALLEL:
+        """Change a run's live-worker cap, at or below its lead's ceiling (§ THE WORKER CEILING). Lowering it below the
+        number of live workers kills nobody: it only holds new spawns (`next_actions`, `verb_spawn`) until enough
+        have closed."""
+        if not valid_parallel(parallel_max):
             raise LeadError(f"the cap must be 1–{MAX_PARALLEL}")
         with self.db.write() as conn:
-            row = conn.execute("SELECT parallel_max, state FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+            row = conn.execute("SELECT parallel_max, state, lead_identity FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
             if row is None or row["state"] != "open":
                 raise LeadError("only an open run's worker cap can change", 404)
+            ceiling = self._ceiling_in(conn, row["lead_identity"])
+            if parallel_max > ceiling:
+                raise LeadError(
+                    f"the operator's ceiling is {ceiling} workers: ask them to raise it (MAX WORKERS on your pane)", 409
+                )
             if row["parallel_max"] != parallel_max:
                 conn.execute("UPDATE lead_runs SET parallel_max = ? WHERE id = ?", (parallel_max, run_id))
                 self._event(conn, run_id, "cap", None, {"from": row["parallel_max"], "to": parallel_max})
@@ -775,7 +862,9 @@ class LeadRuns:
             # Again inside the claim: an answer may have moved the boundary since the service checked it.
             why = scope_refusal(_run_row(run), _row(row))
             if why is not None:
-                raise LeadError(f"{step_id} is not spawned: {why}", 403)
+                spent = run["spawns"] >= run["spawn_cap"]
+                also = f". Also: {run_id} has spent its {run['spawn_cap']} worker spawns" if spent else ""
+                raise LeadError(f"{step_id} is not spawned: {why}{also}", 403)
             if run["spawns"] >= run["spawn_cap"]:
                 raise LeadError(f"{run_id} has spent its {run['spawn_cap']} worker spawns; end or abandon steps", 429)
             conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))

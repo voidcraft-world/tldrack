@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tldrack.lead.runs import DEFAULT_PARALLEL
 from tldrack.lead.watcher import brief_typed
 
 
@@ -117,6 +118,15 @@ def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None, outsid
     )
 
 
+def ceiling_line(ceiling: int) -> str:
+    """The sentence a lead's every prompt carries about its worker ceiling (runs.py § THE WORKER CEILING), so the
+    operator's change reaches it on its next prompt or wake."""
+    return (
+        f"Worker ceiling: {ceiling} (the operator's MAX WORKERS on your pane). Keep your run's cap at or under it: "
+        f"`{CLI} cap <n>` up to {ceiling} when the plan has that many steps ready side by side."
+    )
+
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
@@ -175,10 +185,11 @@ def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | Non
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
 
 
-def lead_context(run_id: str | None, merge: str = "manual", scope: str | None = None) -> str:
-    """A lead's every prompt: its role, its run, its merge setting and, leading a run, that run's `scope_line`."""
+def lead_context(run_id: str | None, merge: str = "manual", ceiling: int = DEFAULT_PARALLEL, scope: str | None = None) -> str:
+    """A lead's every prompt: its role, its run, its merge setting, its worker ceiling and, leading a run, that
+    run's `scope_line`."""
     where = f"You lead run {run_id}." if run_id else "You lead no run yet: `tldrack lead start --plan <file>`."
-    return " ".join(part for part in (ROLE, where, merge_line(merge), scope) if part)
+    return " ".join(part for part in (ROLE, where, merge_line(merge), ceiling_line(ceiling), scope) if part)
 
 
 def worker_context(run_id: str, step_id: str) -> str:
@@ -239,7 +250,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
-        return f"worker cap {d.get('from')} → {d.get('to')}"
+        by = " (the operator lowered your ceiling)" if d.get("by") == "ceiling" else ""
+        return f"worker cap {d.get('from')} → {d.get('to')}{by}"
     if kind == "scope":
         return f"the operator set this run's scope: {scope_words(d.get('scope'))}"
     if kind == "scope_kept":
@@ -346,11 +358,13 @@ def status_text(
     merge: str = "manual",
     scope_asked: str | None = None,
     outside: Iterable[str] = (),
+    ceiling: int = DEFAULT_PARALLEL,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
         lines.append("You lead no run.")
         lines.append(f"merge: {merge} · {merge_line(merge)}")
+        lines.append(f"workers: {ceiling_line(ceiling)}")
         lines.append(
             f'Start one: `{CLI} start --plan <file> --title "…"` (or `--plan -` with the plan on stdin),'
             f" then `{CLI} step add …` per step. {START_SCOPE}"
@@ -371,7 +385,10 @@ def status_text(
         if worker_live > run["parallel_max"]
         else ""
     )
-    lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    lines.append(
+        f"caps: {worker_live}/{run['parallel_max']} workers live{over} · ceiling {ceiling}"
+        f" · {run['spawns']}/{run['spawn_cap']} spawns"
+    )
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
     if any(s.get("worker_session") for s in steps):
         lines.append(WORKER_NAMES)

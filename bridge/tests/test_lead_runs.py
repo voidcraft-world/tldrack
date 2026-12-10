@@ -245,6 +245,8 @@ def wave_plan() -> str:
 
 def start_on_plan(service, fake, **scope) -> tuple[str, str]:
     lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    if "parallel" in scope:  # the operator's MAX WORKERS first, so the run's cap is not clamped under it
+        ok(service.handle("ceiling", {"lead": lead, "parallel": scope["parallel"]}, None))
     body = ok(service.handle("start", {"title": "T", "plan_text": wave_plan(), "plan_path": "/plans/w.plan.html", **scope}, lead))
     return lead, body["run"]
 
@@ -687,3 +689,20 @@ def test_a_failed_scope_question_never_fails_an_adoption_or_a_resume(tmp_path):
     fake.drop(fresh)
     resumed = ok(service.handle("launch", {"profile": "auto", "resume": run_id}, None))
     assert resumed["run"] == run_id and "database is locked" in resumed["scope_ask_failed"]
+
+
+def test_a_spawn_past_the_boundary_with_a_full_cap_hears_both(tmp_path):
+    """The scope and the cap (at or under the operator's ceiling) each refuse a spawn; neither hides the other."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, whole_plan=True, parallel=1)
+    ok(add(service, lead, "S1", "1.1"))
+    ok(add(service, lead, "S3", "2.1"))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    asked = ok(service.handle("scope", {"ask": "stop after wave 1"}, lead))["asked"]
+    service.inbox.answer(asked, "text", "through wave 1")
+    status, body = service.handle("spawn", {"step": "S3"}, lead)
+    assert status == 403
+    assert "2.1 is wave 2" in body["error"] and "workers are live (cap 1)" in body["error"], body["error"]
+    ok(add(service, lead, "S2", "1.2"))
+    status, body = service.handle("spawn", {"step": "S2"}, lead)
+    assert status == 429 and "cap 1" in body["error"] and "boundary" not in body["error"], "inside the scope: the cap alone"
