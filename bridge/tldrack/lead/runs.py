@@ -58,7 +58,7 @@ compacted, replaced or adopted lost it and scheduled the rest of the plan. So it
   - a step that delivers no plan step registers only with `--outside-plan "why"`, stored on the step
     (`lead_steps.outside_plan`) and shown wherever the run is read (`outside_steps`);
   - a step already registered with no plan step when an answer set the wave (`before` on the scope) stays
-    spawnable. Refusing it would deadlock the run inside its own wave: what waits on that repair could
+    spawnable, unless it names one the frozen plan lacks (by `plan_step` or a plan-id-shaped title). Refusing it would deadlock the run inside its own wave: what waits on that repair could
     never start.
 - `registered`: no more steps. The run finishes the steps it holds and registers none.
 - None: unrecorded. A run started before the `scope` column existed never said, and a guess would be the bug this fixes. Its
@@ -350,7 +350,10 @@ def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bo
     if target is None:
         claim = plan_id_claim(step.get("title"), waves)
         if adding and claim is not None:
-            return f"its title names {claim}, which is not in the plan this run froze, so it is past the operator's boundary"
+            return (
+                f"its title names {claim}, which is not in the plan this run froze, so it is past the operator's "
+                f"boundary. If it is not plan step {claim}, retitle it so it does not open with {claim}"
+            )
         if reason or (not adding and step.get("step_id") in scope.get("before", ())):
             return None  # outside the plan, said so (`outside_steps`)
         return (
@@ -952,8 +955,17 @@ class LeadRuns:
             self._event(conn, run_id, "scope_unclear", None, {"decision": key, "answer": decision.get("answer")})
             return {"reopened": []}
         if scope["kind"] == SCOPE_WAVE:
-            # Registered with no plan step and no reason, before any wave said one was needed: still spawnable.
-            scope["before"] = [r["step_id"] for r in rows if plan_step_in(r, waves) is None and not r.get("outside_plan")]
+            # Registered with no plan step and no reason, before any wave said one was needed: still spawnable. A step
+            # that NAMES a plan step the frozen plan lacks (by --plan-step or a plan-id-shaped title) is not one: it
+            # is later plan work, past the wave like any other.
+            scope["before"] = [
+                r["step_id"]
+                for r in rows
+                if plan_step_in(r, waves) is None
+                and not r.get("outside_plan")
+                and r.get("plan_step") is None
+                and plan_id_claim(r.get("title"), waves) is None
+            ]
         conn.execute("UPDATE lead_runs SET scope = ? WHERE id = ?", (json.dumps(scope), run_id))
         self._event(conn, run_id, "scope", None, {"decision": key, "scope": scope})
         return {"reopened": [], "scope": scope}

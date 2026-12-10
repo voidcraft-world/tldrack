@@ -543,6 +543,8 @@ def test_outside_the_plan_is_said_and_a_step_added_to_the_plan_later_is_past_the
     assert status == 403 and "3.2 is not in the plan this run froze" in body["error"]
     status, body = service.handle("step", {"id": "S1", "title": "3.2 · auth", "brief": "b"}, lead)
     assert status == 403 and "its title names 3.2" in body["error"]
+    status, body = service.handle("step", {"id": "S1", "title": "3.12 python bump", "brief": "b", "outside_plan": "x"}, lead)
+    assert status == 403 and "If it is not plan step 3.12, retitle it" in body["error"]
     status, body = service.handle("step", {"id": "S1", "title": "3.2 · auth", "brief": "b", "outside_plan": "x"}, lead)
     assert status == 403 and "its title names 3.2" in body["error"], "the flag cannot launder a plan id"
     status, body = service.handle("step", {"id": "S1", "title": "Step 4.1: auth", "brief": "b"}, lead)
@@ -625,3 +627,22 @@ def test_a_respawn_reads_the_scope_again_before_it_kills_the_worker(tmp_path):
     assert status == 403 and "its worker lives" in body["error"]
     assert fake.killed == [] and any(r["session"] == sessions["S1"] for r in fake.rows), "no kill without a successor"
     assert service.runs.step(run_id, "S1")["attempts"] == 1
+
+
+def test_a_step_naming_a_later_plan_step_is_not_grandfathered_when_the_wave_is_set(tmp_path):
+    """Under the whole plan a step may name plan step 5.1, added to the plan after the run froze its copy. When the
+    operator then bounds the run, that step is later plan work, refused like 4.1, and only a true repair is kept."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, whole_plan=True)
+    ok(add(service, lead, "S1", "5.1"))
+    ok(service.handle("step", {"id": "S2", "title": "5.1 · auth", "brief": "b"}, lead))
+    ok(add(service, lead, "S3", "4.1"))
+    ok(add(service, lead, "R1"))
+    asked = ok(service.handle("scope", {"ask": "the operator wants a stop after wave 2"}, lead))["asked"]
+    service.inbox.answer(asked, "text", "Through wave 2")  # below the steps it reaches, so typed, not a button
+    assert service.runs.run(run_id)["scope"]["before"] == ["R1"]
+    for step_id in ("S1", "S2", "S3"):
+        assert service.handle("spawn", {"step": step_id}, lead)[0] == 403, step_id
+    ok(service.handle("spawn", {"step": "R1"}, lead))
+    holds = {a["step"] for a in ok(service.handle("status", {}, lead))["next"] if a["verb"] == "hold"}
+    assert holds == {"S1", "S2", "S3"}
