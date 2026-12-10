@@ -357,6 +357,15 @@ def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bo
             )
         if reason or (not adding and step.get("step_id") in scope.get("before", ())):
             return None  # outside the plan, said so (`outside_steps`)
+        if not adding:
+            # Registered already (under a wider scope), so neither flag can reach it any more.
+            named = step.get("plan_step") or claim
+            what = f"plan step {named}, which is not in the plan this run froze" if named else "no plan step"
+            return (
+                f"it delivers {what}, so it is past the operator's boundary (through wave {scope['wave']}): "
+                f"abandon it (`lead abandon {step.get('step_id')}`), or ask the operator to move the boundary "
+                '(`lead scope --ask "why"`)'
+            )
         return (
             "it delivers no plan step of the plan this run froze: name one with --plan-step, or, for work the plan "
             'does not name, add it with --outside-plan "why"'

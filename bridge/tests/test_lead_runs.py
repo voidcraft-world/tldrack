@@ -630,7 +630,14 @@ def test_a_step_naming_a_later_plan_step_is_not_grandfathered_when_the_wave_is_s
     service.inbox.answer(asked, "text", "Through wave 2")  # below the steps it reaches, so typed, not a button
     assert service.runs.run(run_id)["scope"]["before"] == ["R1"]
     for step_id in ("S1", "S2", "S3"):
-        assert service.handle("spawn", {"step": step_id}, lead)[0] == 403, step_id
+        status, body = service.handle("spawn", {"step": step_id}, lead)
+        assert status == 403, step_id
+        assert "--outside-plan" not in body["error"], "a registered step cannot take the flag"
+    for step_id, why in (("S1", "plan step 5.1, which is not in the plan"), ("S2", "plan step 5.1"), ("S3", "4.1 is wave 4")):
+        error = service.handle("spawn", {"step": step_id}, lead)[1]["error"]
+        assert why in error, (step_id, error)
+    error = service.handle("spawn", {"step": "S1"}, lead)[1]["error"]
+    assert "`lead abandon S1`" in error and "`lead scope --ask" in error
     ok(service.handle("spawn", {"step": "R1"}, lead))
     holds = {a["step"] for a in ok(service.handle("status", {}, lead))["next"] if a["verb"] == "hold"}
     assert holds == {"S1", "S2", "S3"}
@@ -646,3 +653,37 @@ def test_lead_scope_is_a_keyed_verb_and_a_pane_name_never_reaches_it(tmp_path):
     status, body = LeadService.handle(service, "scope", {}, lead, None, None)
     assert status == 403, body
     assert "through wave 1" in ok(service.handle("scope", {}, lead))["text"], "with its key it answers"
+
+
+def test_a_failed_scope_question_never_fails_an_adoption_or_a_resume(tmp_path):
+    """The adoption (or the resume) has committed when the scope is asked: a lead that now holds the run reads that
+    it does, and that the question was not asked; `lead status` asks again."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake)
+    make_historical(service, run_id)
+    fake.drop(lead)
+    service = restarted(tmp_path, fake, clock)
+    real_ask = service.inbox.ask
+
+    def refused(**_):
+        raise sqlite3.OperationalError("database is locked")
+
+    service.inbox.ask = refused
+    fresh = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    adopted = ok(service.handle("adopt", {"run": run_id}, fresh))
+    assert service.runs.run(run_id)["lead_session"] == fresh, "the adoption stands"
+    assert "database is locked" in adopted["scope_ask_failed"] and "lead scope` asks again" in adopted["text"]
+    assert service.inbox.open_rows(run_id) == []
+
+    service.inbox.ask = real_ask
+    ok(service.handle("status", {}, fresh))
+    [question] = service.inbox.open_rows(run_id)
+    assert question["source"] == "lead-scope", "status asked again"
+
+    # A resume after its lead is gone: the launch answers 201 for the lead it started.
+    service.inbox.answer(question["key"], "text", "not sure yet")  # unclear: still unrecorded, nothing open
+    assert service.runs.run(run_id)["scope"] is None and service.inbox.open_rows(run_id) == []
+    service.inbox.ask = refused
+    fake.drop(fresh)
+    resumed = ok(service.handle("launch", {"profile": "auto", "resume": run_id}, None))
+    assert resumed["run"] == run_id and "database is locked" in resumed["scope_ask_failed"]

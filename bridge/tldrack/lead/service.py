@@ -746,14 +746,23 @@ class LeadService:
             self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
         self.runs.note_lead(lineage["id"], name, profile)
+        failed: str | None = None
         if run is not None:
             self.runs.set_run(run["id"], lead_session=name, profile=profile)
             self.runs.event(run["id"], "resumed", None, {"session": name})
             self.bridge.label_lead(name, run["title"])
             if run.get("scope") is None:
-                self._ask_scope(self.runs.run(run["id"]))  # the key reaches the lead through status
+                # The key reaches the lead through status; a failed ask is said, and status asks again.
+                failed = self._ask_scope_after(self.runs.run(run["id"]))[1]
         self._refresh_roles(self._live())
-        return 201, {"ok": True, "session": name, "profile": profile, "run": run["id"] if run else None, **pair}
+        return 201, {
+            "ok": True,
+            "session": name,
+            "profile": profile,
+            "run": run["id"] if run else None,
+            **pair,
+            **({"scope_ask_failed": failed} if failed else {}),
+        }
 
     def _pick_claude(self) -> str | None:
         claude = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) == "claude"]
@@ -2040,10 +2049,17 @@ class LeadService:
         self._refresh_roles(self._live())
         label = self.bridge.label_lead(session, run["title"])
         run = self.runs.run(run["id"])
-        asked = self._ask_scope(run)[0] if run.get("scope") is None else self._scope_question(run)
+        asked, failed = self._ask_scope_after(run) if run.get("scope") is None else (self._scope_question(run), None)
         line = brief.scope_line(run.get("scope"), asked, self._outside(run))
-        text = f"You lead {run['id']} · {run['title']} now. {line} Run `{brief.CLI} status`."
-        return 200, {"ok": True, "run": run["id"], "scope": run.get("scope"), "text": text, **({"label": label} if label else {})}
+        text = f"You lead {run['id']} · {run['title']} now. {line}{f' {failed}.' if failed else ''} Run `{brief.CLI} status`."
+        return 200, {
+            "ok": True,
+            "run": run["id"],
+            "scope": run.get("scope"),
+            "text": text,
+            **({"scope_ask_failed": failed} if failed else {}),
+            **({"label": label} if label else {}),
+        }
 
     # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
 
@@ -2087,6 +2103,16 @@ class LeadService:
         except (OSError, UnicodeDecodeError):
             text = ""
         return self.runs.note_plan_waves(run["id"], plan_waves_of(text))
+
+    def _ask_scope_after(self, run: Mapping) -> tuple[str | None, str | None]:
+        """`_ask_scope` for a verb whose own work has already committed (an adoption, a resume): `(the question's
+        key or None, None)`, or `(None, why the ask failed)`. Whatever the inbox does, the verb still answers for
+        what it did: a lead that now holds the run must not read a failure for it. The scope stays unrecorded,
+        and `lead status` or `lead scope` asks again."""
+        try:
+            return self._ask_scope(run)[0], None
+        except Exception as err:  # the adoption stands whatever the inbox raised
+            return None, f"The operator was not asked for this run's scope ({err}): `{brief.CLI} scope` asks again"
 
     def _ask_scope(self, run: Mapping, why: str = "") -> tuple[str | None, str]:
         """Ask the operator, in the inbox, how far this run may go: `(the open scope question's key or None, what
