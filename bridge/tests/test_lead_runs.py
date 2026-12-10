@@ -786,10 +786,12 @@ def test_two_holds_at_once_set_it_once_and_two_resumes_lift_it_once(tmp_path):
 
 def test_a_rack_db_from_before_the_hold_reads_every_run_as_not_held(tmp_path):
     path = tmp_path / "rack.sqlite"
+    # The file as it stood the rung before the hold's, wherever that rung sits on the ladder.
+    (before,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "ADD COLUMN hold " in rung]
     conn = sqlite3.connect(path)
-    for rung in rack_db.MIGRATIONS[:12]:
+    for rung in rack_db.MIGRATIONS[:before]:
         conn.executescript(rung)
-    conn.execute("PRAGMA user_version = 12")
+    conn.execute(f"PRAGMA user_version = {before}")
     conn.execute(
         "INSERT INTO lead_runs (id, title, plan_path, plan_sha256, lead_identity, lead_session, parallel_max, spawn_cap, "
         "state, created_at, base) VALUES ('R0101-abcd', 't', '/p', 'x', 'i', 's', 3, 2, 'open', 1.0, 'main')"
@@ -799,3 +801,50 @@ def test_a_rack_db_from_before_the_hold_reads_every_run_as_not_held(tmp_path):
     runs = LeadRuns(rack_db.RackDb(path))
     assert runs.run("R0101-abcd")["hold"] is None
     assert runs.hold("R0101-abcd", by="s", reason="operator: stop")["hold"]["reason"] == "operator: stop"
+
+
+def test_a_respawn_reads_the_hold_again_before_it_kills_the_worker(tmp_path):
+    service, fake, _clock, lead, run_id, sessions = unstarted(tmp_path)
+    looked = service.bridge.capture
+
+    def held_meanwhile(session):  # the operator's hold lands while the respawn checks the pane
+        if service.runs.run(run_id)["hold"] is None:
+            service.runs.hold(run_id, by=lead, reason="operator: stop")
+        return looked(session)
+
+    service.bridge.capture = held_meanwhile
+    status, body = service.handle("spawn", {"step": "S1", "respawn": True}, lead)
+    assert status == 409 and "held since" in body["error"], body
+    assert fake.killed == [] and any(r["session"] == sessions["S1"] for r in fake.rows), "no kill without a successor"
+    assert service.runs.step(run_id, "S1")["attempts"] == 1
+
+
+def test_what_a_hold_still_allows(tmp_path):
+    """runs.py § A HELD RUN: every verb that does not advance the run past the operator's stop still works."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2", "S3"))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    fake.worktree.worker(branch).update(pr_state="merged")
+    service.tick()
+    qid = ok(service.handle("ask", {"text": "which table?", "blocking": True}, worker))["question"]
+    ok(service.handle("hold", {"reason": "operator: review first"}, lead))
+
+    ok(service.handle("step", {"id": "S4", "title": "step S4", "brief": "do it"}, lead))  # registered, not started
+    ok(service.handle("tell", {"step": "S1", "text": "Use the new table.", "question": qid}, lead))
+    key = ok(service.handle("escalate", {"title": "Which store?", "detail": "d", "blocking": False, "assume": "sqlite"}, lead))[
+        "key"
+    ]
+    ok(service.handle("cap", {"parallel": 2}, lead))
+    asked = ok(service.handle("scope", {"ask": "S5 needs the next wave"}, lead))
+    ok(service.handle("abandon", {"step": "S3", "reason": "the operator dropped it"}, lead))
+    ok(service.handle("close", {"step": "S1"}, lead))  # done work is finished; nothing new starts
+
+    run = service.runs.run(run_id)
+    assert run["hold"]["reason"] == "operator: review first" and run["parallel_max"] == 2
+    assert service.runs.step(run_id, "S1")["state"] == "closed" and service.runs.step(run_id, "S3")["state"] == "abandoned"
+    assert service.runs.step(run_id, "S4")["state"] == "pending" and key and asked["asked"]
+    assert [a["verb"] for a in ok(service.handle("status", {}, lead))["next"]] == ["held"], "still held, still one line"
+    assert service.handle("spawn", {"step": "S4"}, lead)[0] == 409

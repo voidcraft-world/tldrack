@@ -113,8 +113,19 @@ hold as it is: a run held before its lead's host died is still held under the le
 - Honoured ahead of everything else: `next_actions` answers one `held` line and nothing else, so no spawn, merge,
   close, answer or end is suggested; and the store refuses the three verbs that advance a run, `spawn` (inside
   `note_spawn`'s claim), `end` (inside `end`) and `merge` (service.py `verb_merge`, read again right before the
-  `gh pr merge` is sent). Every other verb still works: a hold stops the lead, never the operator speaking
-  through it.
+  `gh pr merge` is sent). A respawn reads it again right before it kills the worker it replaces, under the same lock
+  `lead hold` commits under, so a hold never leaves a worker killed with no successor.
+- Every other verb still works, because none of them advances the run past where the operator stopped it, and the
+  operator may still speak through the lead while it is held:
+  - `close`: verifies and finishes work that is already done; it starts nothing, and a worker that finished
+    should not sit idle all night.
+  - `abandon`: ends a step; it only ever narrows the run.
+  - `step add`: registers work, under the scope as ever; registering is not starting (spawn is refused).
+  - `tell`: answers a worker in flight, or passes on the operator's words; a hold never silences a question.
+  - `escalate`: puts a decision in front of the operator, who is exactly who a held run waits on.
+  - `cap`: the next spawn's room, which only matters after the resume.
+  - `scope --ask`: asks the operator to move the boundary; only their answer moves it.
+  - and the reads (`status`, `peek`, `question`, `receipt`), `drop` and `nudge`, which act on lines already sent.
 - Nothing in flight is stopped or lost. A worker already running keeps running, the watcher keeps observing it,
   and its events and questions land in the store as ever; the operator's inbox answers still apply (`on_decision`).
   `lead status` shows all of it, under the held NEXT.

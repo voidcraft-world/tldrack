@@ -1228,7 +1228,8 @@ class LeadService:
         if mode == "fresh" and follow_up:
             follow_up = False
         if run.get("hold"):
-            # First, before a respawn kills anything (runs.py § A HELD RUN); `note_spawn` checks it again in its claim.
+            # First, so a held run's spawn is refused before any other check (runs.py § A HELD RUN). A respawn reads the
+            # hold again right before its kill (`_kill_unstarted`), and `note_spawn` once more inside its claim.
             raise LeadError(f"{step['step_id']} is not spawned: {held_refusal(run['hold'])}", 409)
         why = scope_refusal(run, step)
         if why is not None:
@@ -2245,8 +2246,9 @@ class LeadService:
     def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str, *, spawning: bool = False) -> str:
         """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
         check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay.
-        `spawning`: a respawn, which re-reads the operator's boundary just before the kill, so a scope narrowed
-        since `verb_spawn` checked it leaves the worker alive rather than killed with no successor."""
+        `spawning`: a respawn, which re-reads the operator's boundary and hold just before the kill, so a scope narrowed
+        or a hold set since `verb_spawn` checked leaves the worker alive rather than killed with no successor. Both reads
+        are under `_typing`, which `lead hold` commits under too, so no hold lands between this read and the kill."""
         session = step["worker_session"]
         self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
         with self._typing:  # no flush is mid-submit while this holds
@@ -2258,7 +2260,11 @@ class LeadService:
                 why = "its pane draws a running turn"
             self._refuse_unless_unstarted(step, why, verb)
             if spawning:
-                past = scope_refusal(self.runs.run(run["id"]), self.runs.step(run["id"], step["step_id"]))
+                now_run = self.runs.run(run["id"])
+                if now_run.get("hold"):
+                    why = held_refusal(now_run["hold"])
+                    raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {why}", 409)
+                past = scope_refusal(now_run, self.runs.step(run["id"], step["step_id"]))
                 if past is not None:
                     raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {past}", 403)
             status, body = self.bridge.kill(session)
@@ -2387,8 +2393,11 @@ class LeadService:
         live = self._live()
         row, run = self._lead(caller, live)
         by = row["session"] if row is not None else run.get("lead_session")
-        held = self.runs.hold(run["id"], by=by, reason=payload.get("reason"))
-        self._suspend(held, live)
+        with self._typing:  # no flush types a wake line between the commit and the take-back (§ THE WAKE, 0)
+            held = self.runs.hold(run["id"], by=by, reason=payload.get("reason"))
+            self._wake(held, live)
+        if self._watch_stall(held, live) | self._watch_hold(held):
+            self.bridge.on_change()
         steps = self.runs.steps(run["id"])
         moving = [s["step_id"] for s in steps if s["state"] == "spawning" or self._worker_row(s, live) is not None]
         still = f" {', '.join(moving)} keep working and their events wait for you." if moving else ""
@@ -2413,13 +2422,6 @@ class LeadService:
             f"Run `{brief.CLI} status`: its NEXT is yours again."
         )
         return 200, {"ok": True, "run": run["id"], "lifted": resumed["lifted"], "scope": resumed.get("scope"), "text": text}
-
-    def _suspend(self, run: Mapping, live: Mapping[str, dict]) -> None:
-        """A run just held: its untyped wake line is taken back and its LEAD STALLED closes now (§ THE WAKE, 0)."""
-        with self._typing:
-            self._wake(run, live)
-        if self._watch_stall(run, live) | self._watch_hold(run):
-            self.bridge.on_change()
 
     def _hold_view(self, run: Mapping) -> dict | None:
         """`hold_view` of a held run, counted from the store now; None for a run that is not held."""
@@ -3011,6 +3013,10 @@ class LeadService:
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:
         """§ THE WAKE, 1 to 3, for one run; the caller holds `_typing`. True when the store changed."""
         run_id = run["id"]
+        # The hold as stored NOW, not as `run` read it: a tick reads its runs, observes them (slowly), then wakes, and a
+        # `lead hold` committed in between must still type nothing. `verb_hold` commits under `_typing`, so no flush
+        # can type a line between its commit and its own `_wake` (§ THE WAKE, 0).
+        run = {**run, "hold": self.runs.run(run_id).get("hold")}
         changed = self._settle_wakes(run_id)
         covered = self.runs.wake_cover(run_id)
         lines = self.typist.lines(covered)

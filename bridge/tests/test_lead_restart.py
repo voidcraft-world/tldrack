@@ -1072,3 +1072,52 @@ def test_a_hold_that_lands_while_a_merge_waits_to_retry_stops_the_next_try(tmp_p
     status, body = service.handle("merge", {"step": "S1"}, lead)
     assert status == 409 and body["code"] == "held" and "not tonight" in body["error"], body
     assert len(fake.gh.merges()) == 1 and fake.gh.pr["state"] == "OPEN", "the first try failed; no second was sent"
+
+
+def test_an_inbox_answer_during_a_hold_reaches_the_resumed_lead_exactly_once(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    detail = {"title": "Which store?", "detail": "d", "steps": ["S1"], "blocking": True}
+    key = ok(service.handle("escalate", detail, lead))["key"]
+    ok(service.handle("status", {}, lead))
+    ok(service.handle("hold", {"reason": "operator: wait for my answer"}, lead))
+    fake.typed.clear()
+
+    service.inbox.answer(key, "text", "sqlite")  # the operator answers in the inbox while the run is held
+    for _ in range(12):
+        clock.now += 300
+        service.tick()
+    assert lead_wakes(fake, lead) == [] and fake.pages == []
+    assert any(e["kind"] == "answered" and e["detail"]["decision"] == key for e in service.runs.unwoken(run_id)), "kept"
+    assert service.row_fields({"session": lead})["lead"]["hold"]["waiting"]["events"] >= 1, "counted on the row"
+
+    ok(service.handle("resume", {"operator_said": "go on"}, lead))
+    for _ in range(3):
+        service.tick()
+    (wake,) = lead_wakes(fake, lead)
+    assert wake.count(f"{key} answered") == 1 and "the hold was lifted" in wake
+    assert service.runs.unwoken(run_id) == [], "heard, once"
+
+
+def test_a_hold_committed_while_the_tick_observes_types_no_wake(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    ok(service.handle("status", {}, lead))
+    fake.typed.clear()
+    publish(fake, service.runs.step(run_id, "S1")["branch"])
+    observe = service._observe_run
+
+    def hold_midway(run, live, groups, trees):
+        changed = observe(run, live, groups, trees)  # the ready event lands, read by a tick that saw no hold
+        service.runs.hold(run_id, by=lead, reason="operator: stop")
+        return changed
+
+    service._observe_run = hold_midway
+    service.tick()
+    assert lead_wakes(fake, lead) == [], "the wake reads the hold as stored, not as the tick first read it"
+    assert not [i for i in service.typist.pending() if i["kind"] == "wake"]
+    assert service.runs.unwoken(run_id), "its events wait for the resume"
