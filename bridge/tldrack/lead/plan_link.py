@@ -64,10 +64,13 @@ def plan_step_of(run_step: Mapping, plan: Mapping) -> str | None:
     stored = run_step.get("plan_step")
     if isinstance(stored, str) and stored in ids:
         return stored
-    lead = _LEADING_ID.match(str(run_step.get("title") or ""))
-    if lead is None:
-        return None
-    return next((token for token in (lead.group(1), lead.group(1).rstrip("._-")) if token in ids), None)
+    return next((token for token in leading_tokens(run_step.get("title")) if token in ids), None)
+
+
+def leading_tokens(title: object) -> tuple[str, ...]:
+    """The id a title opens with, as written and with trailing punctuation dropped (`24.2.` → `24.2`), or ()."""
+    lead = _LEADING_ID.match(str(title or ""))
+    return (lead.group(1), lead.group(1).rstrip("._-")) if lead is not None else ()
 
 
 def notes_to_add(run_step: Mapping, stored_brief: str, plan: Mapping | None) -> list[str]:
