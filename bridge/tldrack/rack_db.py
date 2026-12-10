@@ -225,6 +225,22 @@ CREATE INDEX lead_tells_run ON lead_tells(run_id);
 CREATE INDEX lead_tells_settled ON lead_tells(question_settled);
 """
 
+#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
+#: there. A lead launched before the `lead_keys` table existed has no row; its CLI gets one through a verified
+#: rebind (`lead bind`).
+_SCHEMA_V10 = """
+CREATE TABLE lead_keys (
+    identity TEXT PRIMARY KEY,
+    digest TEXT NOT NULL UNIQUE,
+    conversation TEXT,
+    generation INTEGER NOT NULL,
+    issued_at REAL NOT NULL,
+    revoked_at REAL,
+    why TEXT
+);
+CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -235,6 +251,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V7,
     _SCHEMA_V8,
     _SCHEMA_V9,
+    _SCHEMA_V10,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

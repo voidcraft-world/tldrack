@@ -156,5 +156,5 @@ def test_cap_is_bounded_and_lead_only(tmp_path):
     fake.row(worker, str(uuid.uuid4()), parent=service.runs.run(run_id)["lead_identity"])
     service.tick()
     status, body = service.handle("cap", {"parallel": 5}, worker)
-    assert status == 409 and "leads no open run" in body["error"]
+    assert status == 403 and "needs the lead's key" in body["error"], "a worker holds no lead key"
     assert service.runs.run(run_id)["parallel_max"] == 3

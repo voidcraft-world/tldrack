@@ -128,8 +128,8 @@ def test_a_name_reused_by_another_agent_is_never_killed(published):
 def test_only_the_runs_lead_may_close(published):
     service, fake, _, _, worker, _ = published
     fake.row("vc-9", "66666666-6666-4666-8666-666666666666")
-    assert service.handle("close", {"step": "S1"}, "vc-9")[0] == 409, "a session that leads nothing"
-    assert service.handle("close", {"step": "S1"}, worker)[0] == 409, "the worker cannot close itself"
+    assert service.handle("close", {"step": "S1"}, "vc-9")[0] == 403, "a session with no lead key"
+    assert service.handle("close", {"step": "S1"}, worker)[0] == 403, "the worker cannot close itself: it holds no lead key"
     assert fake.killed == []
 
 
