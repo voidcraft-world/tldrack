@@ -14,7 +14,6 @@ from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, worker_appears
 
 from tldrack import mission_cli
 from tldrack.lead import cli as lead_cli
-from tldrack.lead.service import LeadService
 from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED
 from tldrack.pane_typist import STALE_SECONDS, PaneTypist
 
@@ -286,7 +285,7 @@ def test_receipts_survive_a_restart_and_ids_are_never_reused(rack):
         clock=service._clock,
         send=lambda s, cli, text: fake.typed.append((s, text)),
     )
-    restarted = LeadService(
+    restarted = type(service)(  # the CLI's door, as the fixture's service is: a lead verb carries its key
         runs=service.runs,
         inbox=service.inbox,
         typist=typist,
@@ -295,7 +294,9 @@ def test_receipts_survive_a_restart_and_ids_are_never_reused(rack):
         run_root=service.run_root,
         routing_table=dict,
         clock=service._clock,
+        keys=service.keys,  # the same rack.sqlite and key directory
     )
+    restarted.fake = service.fake
     assert receipt(restarted, lead, refused["id"])["outcome"] == REFUSED
     restarted.tick()
     assert worker_row["live"] and receipt(restarted, lead, held["id"])["now"] == DELIVERED

@@ -19,6 +19,8 @@ from typing import Any
 
 import click
 
+from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
+
 BRIDGE_TIMEOUT_SECONDS = 5
 
 
@@ -38,6 +40,27 @@ def own_session() -> str | None:
     return name if result.returncode == 0 and name else None
 
 
+def own_lineage() -> str | None:
+    """This pane's session lineage id (`@vc_lineage`, session_lineage.py), or None outside tmux or unstamped."""
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return None
+    result = subprocess.run(
+        ["tmux", "display-message", "-p", "-t", pane, "#{" + LINEAGE_OPTION + "}"],
+        capture_output=True,
+        text=True,
+        timeout=3,
+        check=False,
+    )
+    lineage = parse_lineage(result.stdout.strip()) if result.returncode == 0 else None
+    found = (lineage or {}).get("id")
+    return found if isinstance(found, str) else None
+
+
+class MissingRoute(click.ClickException):
+    """A bare 404: the bridge predates the route (`route_answered` says which 404 that is)."""
+
+
 def require_session() -> str:
     session = own_session()
     if session is None:
@@ -53,6 +76,9 @@ class BridgeRefused(click.ClickException):
         super().__init__(message)
         self.status = status
         self.body = body
+        code = body.get("code")
+        #: The refusal's machine word, when it named one (a lead's `no_key`: lead/keys.py).
+        self.code: str | None = code if isinstance(code, str) else None
 
 
 def route_answered(body: Mapping[str, Any]) -> bool:
@@ -68,11 +94,13 @@ def call(
     *,
     missing: str = "this bridge has no missions yet: restart it",
     timeout: float = BRIDGE_TIMEOUT_SECONDS,
+    headers: Mapping[str, str] | None = None,
 ) -> dict:
     """One bridge call. Every failure is a ClickException, so an agent reads a sentence. The call
     names its pane (`X-VC-Pane`), as the hook relay does, so the bridge knows which session asks.
-    `tldrack lead` (lead/cli.py) shares it."""
-    headers = {"Content-Type": "application/json"}
+    `tldrack lead` (lead/cli.py) shares it, and adds a lead's key in `headers` (lead/keys.py); no
+    error here ever repeats a header."""
+    headers = {"Content-Type": "application/json", **(headers or {})}
     if os.environ.get("TMUX_PANE"):
         headers["X-VC-Pane"] = os.environ["TMUX_PANE"]
     request = urllib.request.Request(
@@ -88,7 +116,7 @@ def call(
             body = None
         body = body if isinstance(body, dict) else {}
         if err.code == 404 and not route_answered(body):
-            raise click.ClickException(missing) from err  # the bridge predates the route
+            raise MissingRoute(missing) from err  # the bridge predates the route
         message = body.get("error") if isinstance(body.get("error"), str) else None
         raise BridgeRefused(message or f"bridge answered {err.code}", err.code, body) from err
     except (urllib.error.URLError, TimeoutError, ValueError) as err:

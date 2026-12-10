@@ -548,6 +548,7 @@ INJECTED_SCRIPT = r"""
     }
 
     function draw_merge(view) {
+        rekey_button.style.display = view && view.lead && view.rekey === true ? 'block' : 'none';
         if (!view || !view.lead || !view.states || !MERGE_HUES[view.merge]) {
             merge_box.style.display = 'none';  // not a lead (any more), or an older bridge
             return;
@@ -611,7 +612,44 @@ INJECTED_SCRIPT = r"""
             .finally(function () { merge_busy = false; });
     }
 
+    /* REKEY, under the merge setting: drawn only while this lead's pane is refused for want of a lead key the
+       CLI cannot bind by itself (bridge/tldrack/lead/keys.py § WHEN IT CHANGES). The press is the operator's
+       authority, so it carries the decision secret like the flip above; the lead's next `tldrack lead` call
+       binds. Nothing is typed. */
+    var rekey_button = null;
+
+    function press_rekey() {
+        var session = arg_session();
+        if (!session || merge_busy) return;
+        merge_busy = true;
+        fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) })
+            .then(function (response) {
+                return response.json().then(function (result) {
+                    if (!response.ok || typeof result.secret !== 'string') throw new Error(result.error || 'No decision secret: restart the bridge');
+                    return fetch(attachment_url('/lead/rekey'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-VC-Decision-Secret': result.secret },
+                        body: JSON.stringify({ lead: session }),
+                        signal: AbortSignal.timeout(10000)
+                    });
+                });
+            }).then(function (response) {
+                return response.json().then(function (result) {
+                    if (!response.ok) throw new Error(result.error || 'REKEY not granted: restart the bridge');
+                    rekey_button.style.display = 'none';
+                    image_result(result.text);
+                });
+            }).catch(function (error) { image_result(error.message); })
+            .finally(function () { merge_busy = false; });
+    }
+
     function install_merge_toggle() {
+        rekey_button = document.createElement('button');
+        rekey_button.textContent = 'REKEY';
+        rekey_button.title = "This lead cannot bind its key by itself: let its pane bind one";
+        rekey_button.style.cssText = 'position:fixed;left:8px;top:32px;z-index:20;display:none;padding:4px 8px;background:#091419;color:#e0a650;border:1px solid #2b4446;border-left:3px solid #e0a650;font:12px monospace;letter-spacing:0.06em;cursor:pointer;';
+        rekey_button.addEventListener('click', press_rekey);
+        document.body.appendChild(rekey_button);
         merge_box = document.createElement('button');
         merge_box.setAttribute('role', 'switch');
         merge_box.setAttribute('aria-label', 'Merge setting');

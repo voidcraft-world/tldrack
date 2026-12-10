@@ -11,7 +11,7 @@ import pytest
 from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, worker_appears
 
 from tldrack.lead import brief
-from tldrack.lead.service import REFUSED_COPY_CHARS, TELL_MAX, LeadService
+from tldrack.lead.service import REFUSED_COPY_CHARS, TELL_MAX
 from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, receipt_text
 from tldrack.pane_typist import LINE_MAX, PaneTypist, one_line, typed_intact
 
@@ -151,7 +151,7 @@ def test_a_queued_long_tell_survives_a_restart_and_arrives_whole(rack):
         clock=service._clock,
         send=lambda s, cli, text: fake.typed.append((s, text)),
     )
-    restarted = LeadService(
+    restarted = type(service)(  # the CLI's door, as the fixture's service is: a lead verb carries its key
         runs=service.runs,
         inbox=service.inbox,
         typist=typist,
@@ -160,7 +160,9 @@ def test_a_queued_long_tell_survives_a_restart_and_arrives_whole(rack):
         run_root=service.run_root,
         routing_table=dict,
         clock=service._clock,
+        keys=service.keys,  # the same rack.sqlite and key directory
     )
+    restarted.fake = service.fake
     restarted.tick()
     session, line = fake.typed[-1]
     assert session == worker and worker_reads(line) == NOTE.encode("utf-8")
