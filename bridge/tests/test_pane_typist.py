@@ -676,6 +676,56 @@ def test_the_empty_codex_composer_is_read_through_its_styles():
     assert decide_typing("codex", "free", pane) is None and submitted("codex", pane)
 
 
+# ── a named session titles its box ────────────────────────────────────────────
+# A Claude session with a display name (`claude -n <name>`; a rack LEAD whose Claude record says
+# `nameSource: derived`) draws that name INSIDE the input box's top rule, measured on 2.1.339 and 2.1.341
+# (2026-12-10): `───── probe titled box ─`, each word grey with plain spaces between. `_is_rule` wants a
+# rule of `─` alone, so the whole box reads as no box: every wake to that lead holds on "no Claude
+# input box in the pane", `_wake` returns False without a word, and the lead is never woken (LEAD plan
+# "Keep a LEAD run moving overnight", step 1.1). The rules cut to 16 columns, as above.
+
+TITLED_RULE = (
+    "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mprobe\x1b[39m \x1b[38;5;244mtitled\x1b[39m"
+    " \x1b[38;5;244mbox\x1b[39m \x1b[38;5;244m─"
+)
+
+
+def titled_box(caret_line: str) -> str:
+    return "\n".join((TITLED_RULE, caret_line, RULE, STATUS)) + "\n"
+
+
+TITLED_EMPTY = titled_box("\x1b[39m❯\xa0")
+TITLED_TRY = titled_box('\x1b[39m❯\xa0\x1b[2mTry "write a test for test_session_routes.py"\x1b[0m')
+TITLED_DRAFTED = titled_box("\x1b[39m❯\xa0refactor the registry")
+TITLED_OURS = titled_box(f"\x1b[39m❯\xa0{LINE}")
+LOST_BOX = pytest.mark.xfail(strict=True, reason="a titled top rule reads as no input box (LEAD plan step 1.1)")
+
+
+def test_the_title_is_the_only_difference_between_a_box_that_takes_a_line_and_one_that_never_does():
+    assert plain(TITLED_EMPTY).splitlines()[0] == "──────────────── probe titled box ─"
+    assert plain(TITLED_EMPTY).splitlines()[1:] == plain(EMPTY).splitlines()[1:]
+    assert decide_typing("claude", "free", EMPTY) is None
+    assert decide_typing("claude", "free", TITLED_EMPTY) == "no Claude input box in the pane", "today's hold, every tick"
+
+
+@LOST_BOX
+@pytest.mark.parametrize("pane", [TITLED_EMPTY, TITLED_TRY], ids=["empty", "suggestion"])
+def test_a_titled_empty_box_takes_a_line(pane):
+    assert claude_ready(plain(pane)) and claude_draft(pane) == ""
+    assert decide_typing("claude", "free", pane) is None
+
+
+@LOST_BOX
+def test_a_titled_box_holds_a_draft_as_a_draft():
+    assert decide_typing("claude", "free", TITLED_DRAFTED) == "a draft is in the input box"
+
+
+@LOST_BOX
+def test_our_line_in_a_titled_box_is_entered_and_confirmed():
+    tmux = FakeTmux(TITLED_OURS, after_enter=(TITLED_EMPTY,))
+    assert _type("claude", tmux) is None and tmux.enters == 1
+
+
 # ── a held tell goes stale ────────────────────────────────────────────────────
 
 

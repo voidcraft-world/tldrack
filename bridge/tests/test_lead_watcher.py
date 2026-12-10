@@ -4,7 +4,7 @@ worker that never started told to its lead."""
 
 import pytest
 
-from lead_fakes import CLAUDE_BOX, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
 
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
 from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED
@@ -281,3 +281,64 @@ def test_status_says_the_brief_is_typed_not_submitted_never_working_free(tmp_pat
     (step_line,) = [ln for ln in ok(service.handle("status", {}, lead))["text"].splitlines() if ln.lstrip().startswith("S1 ")]
     assert "brief typed, not submitted" in step_line
     assert "working" not in step_line and " free " not in step_line, step_line
+
+
+# ── the lost wake: a lead whose box is titled (LEAD plan "Keep a LEAD run moving overnight", step 1.1) ──
+# Every boundary of one wake, replayed with fake time: the events are written, `unwoken` selects them, the
+# lineage lookup finds the lead, its row is free, and then `try_now` holds because the box's top rule carries
+# the session's name (tests/test_pane_typist.py § a named session titles its box owns the measured shape).
+# `_wake` returns False on that hold without a log line, an event or a push, so the events stay unwoken and
+# the lead hears nothing until it runs `lead status` on its own. The expected receipt is the one wake line,
+# typed and entered; the lead's `UserPromptSubmit` hook then carries its `<rack-wake run=…` marker.
+
+TITLED_LEAD_BOX = (
+    "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mlead\x1b[39m \x1b[38;5;244mrun\x1b[39m \x1b[38;5;244m─\n"
+    "\x1b[39m❯\xa0\n\x1b[38;5;244m────────────────\n"
+)
+
+
+def _titled_lead_with_a_question_and_two_ready(tmp_path, logs):
+    service, fake, clock = build(tmp_path)
+    service.bridge.log = logs.append
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    workers = {}
+    for sid in ("S1", "S2"):
+        ok(service.handle("spawn", {"step": sid}, lead))
+        workers[sid] = worker_appears(service, fake, lead, sid, run_id)
+    ok(service.handle("status", {}, lead))
+    fake.typed.clear()
+    fake.panes[lead] = TITLED_LEAD_BOX
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "free"
+    ok(service.handle("ask", {"text": "404 or 410?", "blocking": True}, workers["S1"]))
+    for sid in ("S1", "S2"):
+        worker = fake.worktree.worker(service.runs.step(run_id, sid)["branch"])
+        worker.update(stage="ready", head=H1)  # ready, no PR yet: one `ready` event each
+        fake.git.tips[worker["branch"]] = H1
+    return service, fake, clock, lead, run_id
+
+
+def test_a_titled_lead_box_holds_its_wake_at_try_now_and_says_nothing(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    service.tick()
+    unwoken = service.runs.unwoken(run_id)
+    assert [(e["kind"], e["step_id"]) for e in unwoken] == [("asked", "S1"), ("ready", "S1"), ("ready", "S2")]
+    live = service._live()
+    assert service._lead_row(service.runs.run(run_id), live)["session"] == lead, "the lineage lookup finds the lead"
+    assert live[lead]["state"] == "free"
+    hold = service.typist.try_now(lead, "claude", "free", "<rack-wake/> probe")
+    assert hold == "no Claude input box in the pane", "the first lost transition"
+    for _ in range(11 * 60):  # eleven hours of ticks a minute apart
+        clock.now += 60
+        service.tick()
+    assert fake.typed == [] and [e["id"] for e in service.runs.unwoken(run_id)] == [e["id"] for e in unwoken]
+    assert not any("wake" in line for line in logs) and fake.pushes == [], "the hold is silent"
+
+
+@pytest.mark.xfail(strict=True, reason="a titled top rule reads as no input box (LEAD plan step 1.1)")
+def test_a_titled_lead_box_gets_its_one_wake(tmp_path):
+    service, fake, _, lead, run_id = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    service.tick()
+    ((session, line),) = fake.typed
+    assert session == lead and line.startswith(f'<rack-wake run="{run_id}" n="3"/>')
+    assert service.runs.unwoken(run_id) == []
