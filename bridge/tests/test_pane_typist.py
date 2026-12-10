@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 from dev_page import DEV_SETTINGS
+from lead_fakes import Clock
 
 from tldrack import main as main_module
 from tldrack.decision_secret import DecisionSecret
@@ -29,6 +30,7 @@ from tldrack.pane_typist import (
     claude_draft,
     claude_ready,
     decide_typing,
+    input_box,
     one_line,
     plain,
     still_drafted,
@@ -682,7 +684,8 @@ def test_the_empty_codex_composer_is_read_through_its_styles():
 # (2026-12-10): `───── probe titled box ─`, each word grey with plain spaces between. `_is_rule` wants a
 # rule of `─` alone, so the whole box reads as no box: every wake to that lead holds on "no Claude
 # input box in the pane", `_wake` returns False without a word, and the lead is never woken (LEAD plan
-# "Keep a LEAD run moving overnight", step 1.1). The rules cut to 16 columns, as above.
+# "Keep a LEAD run moving overnight", step 1.1). The rules cut to 16 columns, as above. Fixed in `input_box`
+# (pane_typist.py § A NAMED SESSION TITLES ITS BOX), so every reader of the box takes the title.
 
 TITLED_RULE = (
     "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mprobe\x1b[39m \x1b[38;5;244mtitled\x1b[39m"
@@ -698,32 +701,46 @@ TITLED_EMPTY = titled_box("\x1b[39m❯\xa0")
 TITLED_TRY = titled_box('\x1b[39m❯\xa0\x1b[2mTry "write a test for test_session_routes.py"\x1b[0m')
 TITLED_DRAFTED = titled_box("\x1b[39m❯\xa0refactor the registry")
 TITLED_OURS = titled_box(f"\x1b[39m❯\xa0{LINE}")
-LOST_BOX = pytest.mark.xfail(strict=True, reason="a titled top rule reads as no input box (LEAD plan step 1.1)")
 
 
-def test_the_title_is_the_only_difference_between_a_box_that_takes_a_line_and_one_that_never_does():
+def test_the_title_is_the_only_difference_and_both_boxes_take_a_line():
     assert plain(TITLED_EMPTY).splitlines()[0] == "──────────────── probe titled box ─"
     assert plain(TITLED_EMPTY).splitlines()[1:] == plain(EMPTY).splitlines()[1:]
     assert decide_typing("claude", "free", EMPTY) is None
-    assert decide_typing("claude", "free", TITLED_EMPTY) == "no Claude input box in the pane", "today's hold, every tick"
+    assert decide_typing("claude", "free", TITLED_EMPTY) is None, "held on every tick before the fix"
 
 
-@LOST_BOX
 @pytest.mark.parametrize("pane", [TITLED_EMPTY, TITLED_TRY], ids=["empty", "suggestion"])
 def test_a_titled_empty_box_takes_a_line(pane):
     assert claude_ready(plain(pane)) and claude_draft(pane) == ""
     assert decide_typing("claude", "free", pane) is None
 
 
-@LOST_BOX
 def test_a_titled_box_holds_a_draft_as_a_draft():
     assert decide_typing("claude", "free", TITLED_DRAFTED) == "a draft is in the input box"
 
 
-@LOST_BOX
 def test_our_line_in_a_titled_box_is_entered_and_confirmed():
     tmux = FakeTmux(TITLED_OURS, after_enter=(TITLED_EMPTY,))
     assert _type("claude", tmux) is None and tmux.enters == 1
+
+
+@pytest.mark.parametrize(
+    "pane",
+    [
+        "──────────────── Results ─\nall 12 passed\n",  # a heading of output, no caret under it
+        "──────── short ─\n❯ \n────────────────\n",  # fewer than a rule's columns before the title
+        "──────────────── ─\n❯ \n────────────────\n",  # no title in it
+    ],
+    ids=["no-caret", "short", "empty-title"],
+)
+def test_a_titled_rule_is_a_box_only_with_its_caret_and_its_columns(pane):
+    assert input_box(pane) is None and decide_typing("claude", "free", pane) == "no Claude input box in the pane"
+
+
+def test_a_titled_box_is_a_current_composer_for_a_background_tell():
+    pane = plain(TITLED_EMPTY) + "1 background task\n"
+    assert decide_typing("claude", "background", pane, tell=True) is None
 
 
 # ── a held tell goes stale ────────────────────────────────────────────────────
@@ -919,3 +936,51 @@ def test_a_failing_hook_confirm_never_costs_the_hook_its_state(bridge, monkeypat
     status, row = _call(port, "GET", "/status?session=wt-c")
     assert status == 200 and row["state"] == "busy", "the turn's state is recorded all the same"
     assert "typist: wt-c hook confirm failed (OperationalError)" in capsys.readouterr().err
+
+
+# ── a line's trail survives a restart (§ SUBMITTED) ───────────────────────────
+
+
+def test_keys_typed_before_a_restart_are_never_typed_again_and_entered_on_the_sighting(tmp_path):
+    pane = Pane()  # a TUI still starting: the keys go in, the box does not show them
+    before = _typist(tmp_path, pane)
+    item = before.queue("wt-c", "id-c", "brief", S3_LINE)
+    before.flush(_rows(), lambda row: "claude")
+    trail = before.lines([item])[item]
+    assert trail["typed_at"] and trail["entered_at"] is None and trail["last_hold"] == UNSUBMITTED
+    after = _typist(tmp_path, pane)  # nothing in memory: the row says the keys went in
+    assert after.flush(_rows(), lambda row: "claude") == [] and pane.typed == [S3_LINE]
+    assert after.pending()[0]["hold"] == TYPED_UNSEEN and after.drop(item, "x") is None, "in the input: never dropped"
+    pane.screen = drafted_box(S3_LINE)
+    assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [item]
+    assert pane.typed == [S3_LINE] and pane.enters == 1
+    trail = after.lines([item])[item]
+    assert trail["receipt"] == "screen" and trail["entered_at"] and trail["delivered_at"]
+
+
+def test_an_enter_before_a_restart_still_counts_when_the_box_is_empty_after_it(tmp_path):
+    slow = FakeTmux(drafted_box(S3_LINE))  # the TUI never shows it leave while this bridge looks
+    before = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=slow.capture, run=slow.run, sleep=lambda s: None)
+    item = before.queue("wt-c", "id-c", "brief", S3_LINE)
+    before.flush(_rows(), lambda row: "claude")
+    assert slow.enters == SUBMIT_TRIES and before.lines([item])[item]["entered_at"]
+    empty = FakeTmux(BOX)
+    after = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=empty.capture, run=empty.run, sleep=lambda s: None)
+    assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [item]
+    assert empty.calls == [], "no key and no Enter: the empty box after our Enter is the proof"
+    assert after.lines([item])[item]["receipt"] == "screen"
+
+
+def test_the_hook_is_the_receipt_and_a_hold_is_kept_with_its_start(tmp_path):
+    pane = Pane(drafted_box("someone else's draft, long enough to count as one"))
+    clock = Clock()
+    typist = PaneTypist(RackDb(tmp_path / "rack.sqlite"), capture=pane.capture, run=pane.run, sleep=lambda s: None, clock=clock)
+    item = typist.queue("wt-c", "id-c", "brief", S3_LINE)
+    typist.flush(_rows(), lambda row: "claude")
+    held = clock()
+    clock.now += 60
+    typist.flush(_rows(), lambda row: "claude")
+    trail = typist.lines([item])[item]
+    assert (trail["last_hold"], trail["held_at"], trail["typed_at"]) == ("a draft is in the input box", held, None)
+    assert typist.note_prompt("wt-c", S3_LINE) == item
+    assert typist.lines([item])[item]["receipt"] == "hook"
