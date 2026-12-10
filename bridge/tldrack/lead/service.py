@@ -203,7 +203,7 @@ class LeadService:
         models: LeadModels | None = None,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
-        self.tells = Tells(typist, clock)
+        self._tells: Tells | None = None
         self.run_root = run_root
         self._routing = routing_table
         self._clock = clock
@@ -225,6 +225,13 @@ class LeadService:
         inbox.add_listener(runs.on_decision)
 
     # ── identity ──────────────────────────────────────────────────────────────
+
+    @property
+    def tells(self) -> Tells:
+        """The tell receipts (lead/tells.py), over whichever typist this service types through now."""
+        if self._tells is None or self._tells.typist is not self.typist:
+            self._tells = Tells(self.typist, self._clock)
+        return self._tells
 
     def _live(self) -> dict[str, dict]:
         return {r["session"]: r for r in self.bridge.rows() if r.get("live") and isinstance(r.get("session"), str)}
@@ -835,8 +842,9 @@ class LeadService:
         if worker_model:
             request["model"] = worker_model
         prompt = brief.worker_prompt(run, step)
-        # A respawn's new brief replaces any the last attempt never delivered, or both would go.
-        self.typist.drop_pending(session, "superseded", kind="brief")
+        # A respawn's new brief replaces any the last attempt never delivered, or both would go. Typed ones
+        # too: a spawn starts only with no live worker in that session, so the pane they were typed into is gone.
+        self.typist.drop_pending(session, "superseded", kind="brief", typed_too=True)
         status, body = self._wt("POST", "/create", request, repo=run.get("repo"))
         if status >= 400:
             return self._spawn_failed(run, step, body.get("error") or f"worktree create answered {status}")
@@ -938,15 +946,16 @@ class LeadService:
                 )
             except TellRefused as err:
                 return err.status, refused_body(err)
-            if step["state"] == "reopened":
-                with contextlib.suppress(LeadError):  # another path moved the step since: it is no longer reopened
-                    self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
-            self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
             self._flush_held(live)
             waiting = self.typist.pending(step["worker_session"])
             mine = next((item for item in waiting if item["id"] == queued_id), None)
             ahead = sum(1 for item in waiting if item["id"] < queued_id)
             receipt = self.tells.answer(queued_id, hold=(mine or {}).get("hold"), ahead=ahead)
+        if receipt["outcome"] != REFUSED:  # a tell dropped before it answered was never told, and moves no step
+            if step["state"] == "reopened":
+                with contextlib.suppress(LeadError):  # another path moved the step since: it is no longer reopened
+                    self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
+            self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
         return self._told(receipt, superseded, ahead)
 
     @staticmethod
@@ -1552,7 +1561,8 @@ class LeadService:
             status, body = self.bridge.kill(session)
             if status >= 400:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
-            self.typist.drop_pending(session, f"its worker was killed by {verb}, never started")
+            # The pane is gone: a line typed into it goes too (`typed_too`), or it waits a day and holds the next brief.
+            self.typist.drop_pending(session, f"its worker was killed by {verb}, never started", typed_too=True)
         self.runs.event(run["id"], "killed_unstarted", step["step_id"], {"session": session, "verb": verb})
         return session
 

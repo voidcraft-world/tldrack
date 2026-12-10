@@ -25,9 +25,11 @@ line's own row keeps what has happened to it since, in the typist's trail (pane_
 Under the typist's `transaction` (its claim lock, then the database's), so no flush claim, hook
 settle or drop lands between the parts:
 
-  accept   supersede the step's waiting tells, reopen the questions they had answered, check the
-           question this one answers is open and this run's, queue the line, write the receipt,
-           resolve the question. Any refusal rolls all of it back and writes a refused receipt.
+  accept   reopen every question whose answer was dropped since the last sweep, supersede the step's
+           waiting tells and reopen the questions they had answered, check the question this one
+           answers is open and this run's, queue the line, write the receipt, resolve the question.
+           Any refusal rolls all of it back, the typist's memory of the dropped lines included, and
+           writes a refused receipt. Only a tell that did not end refused leaves a `told` event.
   answer   after the flush, read the line's row: delivered, dropped (refused) or waiting (queued).
 
 A question is resolved only by an answer that was queued. When that answer's line is dropped before
@@ -135,6 +137,8 @@ class Tells:
         session = step["worker_session"]
         try:
             with self.typist.transaction() as conn:
+                # First, whatever answer was dropped since the last sweep: its question is open, not "already resolved".
+                self._reopen(conn)
                 superseded = 0
                 if supersede:
                     # The lead says this tell replaces what it said before: the older ones are never typed.

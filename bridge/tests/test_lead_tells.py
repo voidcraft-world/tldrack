@@ -380,3 +380,69 @@ def test_tells_and_ticks_at_once_neither_deadlock_nor_starve_the_leads_wake(rack
     service.tick()
     assert any(session == lead and "<rack-wake" in text for session, text in fake.typed), "the wake went"
     assert not any("note " in text for _, text in fake.typed), "the tells still wait behind the draft"
+
+
+# ── review fixes: a 404 that is the route's own, rollback, reopen, a refused tell's traces ──
+
+
+@pytest.mark.parametrize(
+    ("args", "said"),
+    [
+        (["tell", "S9", "use 410"], "no step S9"),
+        (["tell", "S1", "use 410", "--question", "Q-none"], "no question Q-none"),
+    ],
+)
+def test_a_tell_refused_with_a_404_prints_its_receipt_not_restart_advice(rack, monkeypatch, args, said):
+    service, _, lead, _, _ = rack
+    body = {"step": args[1], "text": args[2], **({"question": args[4]} if len(args) > 3 else {})}
+    status, answer = service.handle("tell", body, lead)
+    assert status == 404 and answer["outcome"] == REFUSED
+    answering(monkeypatch, status, answer)
+    result = CliRunner().invoke(lead_cli.lead, args)
+    assert result.exit_code == 1 and said in result.stderr and "restart" not in result.stderr
+    assert json.loads(result.stdout)["id"] == answer["id"]
+
+
+def test_a_receipt_the_run_does_not_hold_is_named_not_restart_advice(rack, monkeypatch):
+    service, _, lead, _, _ = rack
+    answering(monkeypatch, *service.handle("receipt", {"tell": "T-999999"}, lead))
+    result = CliRunner().invoke(lead_cli.lead, ["receipt", "T-999999"])
+    assert result.exit_code == 1 and "is no tell" in result.stderr and "restart" not in result.stderr
+
+
+def test_a_bare_404_still_means_the_bridge_predates_the_route(monkeypatch):
+    answering(monkeypatch, 404, {"error": "unknown path — POST /lead/status"})
+    result = CliRunner().invoke(lead_cli.lead, ["receipt", "T-1"])
+    assert result.exit_code == 1 and result.stderr.strip().endswith(lead_cli.MISSING)
+
+
+def test_an_answer_dropped_without_a_sweep_leaves_its_question_answerable(rack):
+    service, fake, lead, run_id, worker = rack
+    qid = ask(service, run_id, worker)
+    fake.panes[worker] = DRAFT
+    _, first = told(service, lead, {"step": "S1", "text": "use 410", "question": qid})
+    service.typist.drop(int(first["id"][2:]), "the name reused")  # the typist's own drop: no reopen ran yet
+    _, again = told(service, lead, {"step": "S1", "text": "use 404", "question": qid})
+    assert again["outcome"] == QUEUED and service.runs.question(qid)["resolution"] == "use 404"
+
+
+def test_a_refused_supersede_keeps_why_the_earlier_tell_waits(rack):
+    service, fake, lead, _, worker = rack
+    fake.panes[worker] = DRAFT
+    told(service, lead, {"step": "S1", "text": "use 410"})
+    assert service.typist.pending(worker)[0]["hold"] == "a draft is in the input box"
+    status, _ = told(service, lead, {"step": "S1", "text": "use 404", "question": "Q-none", "supersede": True})
+    assert status == 404
+    assert service.typist.pending(worker)[0]["hold"] == "a draft is in the input box", "rolled back in memory too"
+
+
+def test_a_tell_refused_after_its_queue_leaves_no_told_event_and_moves_no_step(rack):
+    service, fake, lead, run_id, worker = rack
+    service.runs.update_step(run_id, "S1", state="reopened")
+    fake.panes[worker] = DRAFT
+    race(service, lambda rows: [service.typist.drop(i["id"], "dropped by the lead") for i in service.typist.pending(worker)])
+    status, body = told(service, lead, {"step": "S1", "text": "use 410"})
+    assert status == 409 and body["outcome"] == REFUSED
+    assert service.runs.step(run_id, "S1")["state"] == "reopened"
+    told_events = [e for e in service.runs.history(run_id, 200) if e["kind"] == "told"]
+    assert all(e["detail"].get("tell") != body["id"] for e in told_events)

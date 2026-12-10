@@ -55,6 +55,13 @@ class BridgeRefused(click.ClickException):
         self.body = body
 
 
+def route_answered(body: Mapping[str, Any]) -> bool:
+    """Did the route itself answer this 404? A bridge without the route answers with the core's
+    `{"error": "unknown path …"}` and nothing else; a route that refuses (a LEAD verb's unknown step, a
+    tell's receipt) always says `ok`, and a tell its `outcome`. Only the bare one means: restart."""
+    return "ok" in body or "outcome" in body
+
+
 def call(
     path: str,
     body: Mapping[str, Any] | None = None,
@@ -75,13 +82,13 @@ def call(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as err:
-        if err.code == 404:  # 404 only ever means this: the bridge predates the route
-            raise click.ClickException(missing) from err
         try:
             body = json.loads(err.read())
         except ValueError:
             body = None
         body = body if isinstance(body, dict) else {}
+        if err.code == 404 and not route_answered(body):
+            raise click.ClickException(missing) from err  # the bridge predates the route
         message = body.get("error") if isinstance(body.get("error"), str) else None
         raise BridgeRefused(message or f"bridge answered {err.code}", err.code, body) from err
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
