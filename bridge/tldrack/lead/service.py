@@ -71,7 +71,9 @@ from tldrack.lead.close import (
     verify_merge,
 )
 from tldrack.lead.merge import (
+    GH_NO_TIME,
     HABIT_SAMPLE,
+    MERGE_BUDGET,
     MERGE_DEADLINE,
     METHODS,
     PR_FIELDS,
@@ -79,6 +81,8 @@ from tldrack.lead.merge import (
     Retries,
     decide_merge,
     gets_checks,
+    gh_fits,
+    merge_fits,
     habit,
     pr_facts,
     repo_of,
@@ -319,6 +323,7 @@ class LeadService:
         # (run, step) of each `lead merge` running now: a second one of the same step waits its turn (verb_merge).
         self._merging: set[tuple[str, str]] = set()
         self._merging_lock = threading.Lock()
+        self._gh_end = threading.local()  # `.at`: the end of the `lead merge` this thread runs, else None (`_gh`)
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
         self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
@@ -554,7 +559,7 @@ class LeadService:
             if now - at < (max_age if listed is not None else min(max_age, HISTORY_RETRY_SECONDS)):
                 return listed
         argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
-        code, out = self.bridge.gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        code, out = self._gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
         try:
             value = json.loads(out) if code == 0 else None
         except ValueError:
@@ -1689,13 +1694,23 @@ class LeadService:
         try:
             return self._merge(run, step_id)
         finally:
+            self._gh_end.at = None
             with self._merging_lock:
                 self._merging.discard(key)
+
+    def _gh(self, argv: list[str]) -> tuple[int, str]:
+        """`bridge.gh`, held to the end of a `lead merge` running on this thread: a call that could end past it is
+        not made (lead/merge.py § THE WHOLE COMMAND HAS ONE END). Every other thread calls gh as it always did."""
+        end = getattr(self._gh_end, "at", None)
+        if end is not None and not gh_fits(self._clock(), end):
+            return 1, GH_NO_TIME
+        return self.bridge.gh(argv)
 
     def _merge(self, run: Mapping, step_id: str) -> tuple[int, dict]:
         """`verb_merge`'s tries, each from a fresh read (lead/merge.py § RETRYING A TRANSIENT FAILURE)."""
         retries = Retries(started=self._clock())
         deadline = retries.started + MERGE_DEADLINE
+        end = self._gh_end.at = retries.started + MERGE_BUDGET  # every gh call of this thread ends by it (`_gh`)
         sent: tuple[MergeFacts, str, str] | None = None  # (facts, method, head) of a `gh pr merge` that failed
         method: str | None = None
         code, why = None, ""  # the last try's refusal, which an exhausted answer keeps
@@ -1732,10 +1747,13 @@ class LeadService:
                         continue
                     return 409, retries.refusal("no_method", why, self._clock())
             claim = facts.claim_head or ""
+            if not merge_fits(self._clock(), end):
+                error = f"no time left to merge PR {number} and record it before this command's end. Nothing merged: run `tldrack lead merge {step_id}` again"
+                return 503, retries.refusal("out_of_time", error, self._clock())
             # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
-            exit_code, out = self.bridge.gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
+            exit_code, out = self._gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
             if exit_code == 0:
-                return self._record_merge(run, step_id, facts, method, deadline, retries)
+                return self._record_merge(run, step_id, facts, method, retries)
             if not transient(out):
                 return 502, retries.refusal("github_refused", f"GitHub refused the merge of PR {number}: {out}", self._clock())
             sent, code, why = (facts, method, claim), "github_unavailable", f"GitHub failed while merging PR {number}: {out}"
@@ -1759,7 +1777,7 @@ class LeadService:
         not GitHub's passing trouble: then the merge may have landed, and that is the answer."""
         facts, method, head = sent
         slug, number = repo_of(facts.pr_url or "") or ("", "")
-        code, out = self.bridge.gh(["gh", "pr", "view", number, "--repo", slug, "--json", PR_FIELDS])
+        code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", PR_FIELDS])
         pr = pr_facts(out) if code == 0 else None
         if pr is None:
             if not final and transient(out):
@@ -1774,29 +1792,20 @@ class LeadService:
         if pr["head_sha"] != head:
             error = f"PR {number} merged at {pr['head_sha'][:12]}, not the tested commit {head[:12]} this merge sent"
             return 409, retries.refusal("merged", error, self._clock())
-        return self._record_merge(run, step_id, facts, method, self._clock() + MERGE_DEADLINE, retries)
+        return self._record_merge(run, step_id, facts, method, retries)
 
-    def _record_merge(
-        self, run: Mapping, step_id: str, facts: MergeFacts, method: str, deadline: float, retries: Retries
-    ) -> tuple[int, dict]:
+    def _record_merge(self, run: Mapping, step_id: str, facts: MergeFacts, method: str, retries: Retries) -> tuple[int, dict]:
         """GitHub merged the step's PR at its tested commit: read the merge commit, store the merge on the step,
         and say which steps can spawn now."""
         slug, number = repo_of(facts.pr_url or "") or ("", "")
-        after: dict = {}
-        reads = 0
-        while True:
-            reads += 1
-            exit_code, out = self.bridge.gh(["gh", "pr", "view", number, "--repo", slug, "--json", "state,mergeCommit"])
-            if exit_code == 0 or not transient(out):
-                after = _json_object(out) if exit_code == 0 else {}
-                break
-            wait = retry_wait(reads, deadline - self._clock())
-            if wait is None:
-                break
-            self.bridge.sleep(wait)
-        if str(after.get("state") or "").upper() != "MERGED":
+        # One read for the merge commit. GitHub took this merge, so a read that fails records it all the same, with
+        # no commit; only a state GitHub names that is not MERGED (a merge queue) leaves it unrecorded.
+        exit_code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", "state,mergeCommit"])
+        after = _json_object(out) if exit_code == 0 else {}
+        state = str(after.get("state") or "").upper()
+        if state and state != "MERGED":
             error = (
-                f"gh merged PR {number} without an error, but GitHub does not say MERGED (a merge queue?): "
+                f"gh merged PR {number} without an error, but GitHub says {state}, not MERGED (a merge queue?): "
                 "`lead status` shows it once it lands"
             )
             return 502, retries.refusal("not_merged", error, self._clock())
@@ -1858,7 +1867,7 @@ class LeadService:
         where = repo_of(facts.pr_url or "")
         if facts.mode != AUTO_MERGE or facts.kind != "change" or facts.already_merged or where is None:
             return facts
-        code, out = self.bridge.gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
+        code, out = self._gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
         if code:
             facts.gh_error = out[:300]
             return facts
@@ -1879,7 +1888,7 @@ class LeadService:
         """(the `gh pr merge` flag, "") for the repository's habit (lead/merge.py § THE METHOD IS THE REPOSITORY'S
         HABIT), or (None, why)."""
         fields = ",".join(key for _flag, key in METHODS)
-        code, out = self.bridge.gh(["gh", "repo", "view", slug, "--json", fields])
+        code, out = self._gh(["gh", "repo", "view", slug, "--json", fields])
         allowed = _json_object(out) if code == 0 else None
         if not allowed:
             return None, f"gh could not read how {slug} merges: {out[:200]}"

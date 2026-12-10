@@ -18,17 +18,24 @@ from tldrack import main as main_module
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
+from tldrack.lead.close import GIT_TIMEOUT
 from tldrack.lead.merge import (
     BACKOFF,
+    CLI_SLACK,
+    GH_NO_TIME,
     GH_TIMEOUT,
     MERGE_ATTEMPTS,
+    MERGE_BUDGET,
     MERGE_CLI_TIMEOUT,
     MERGE_DEADLINE,
+    METHOD_GIT_CALLS,
     MergeFacts,
     checks_of,
     decide_merge,
     gets_checks,
+    gh_fits,
     habit,
+    merge_fits,
     retry_wait,
     retryable,
     transient,
@@ -740,7 +747,117 @@ def test_the_cli_waits_as_long_as_a_merge_may_take(monkeypatch):
     result = CliRunner().invoke(lead_cli.lead, ["merge", "S1"])
     assert result.exit_code == 0 and "merged (merge, after 3 tries: mergeable UNKNOWN ×2)" in result.output
     assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT}
-    assert MERGE_CLI_TIMEOUT >= MERGE_DEADLINE + 2 * GH_TIMEOUT
+    assert MERGE_CLI_TIMEOUT == MERGE_BUDGET + METHOD_GIT_CALLS * GIT_TIMEOUT + CLI_SLACK
+    assert MERGE_BUDGET == MERGE_DEADLINE + 2 * GH_TIMEOUT, "a try begun at the deadline still has room to merge and record"
+
+
+# ── one end for the whole command (lead/merge.py § THE WHOLE COMMAND HAS ONE END) ──
+
+
+class SlowGh:
+    """Every gh call takes `cost` seconds of the service's clock; `starts` is when each began."""
+
+    def __init__(self, gh, clock, cost: float) -> None:
+        self.gh, self.clock, self.cost = gh, clock, cost
+        self.starts: list[float] = []
+
+    def __call__(self, argv):
+        self.starts.append(self.clock.now)
+        self.clock.now += self.cost
+        return self.gh(argv)
+
+
+@pytest.mark.parametrize("cost", [1.0, 20.0, 45.0, float(GH_TIMEOUT)])
+@pytest.mark.parametrize("unknown", [0, 3, 20], ids=["mergeable", "UNKNOWN 3 times", "UNKNOWN throughout"])
+def test_no_gh_call_ends_past_the_end_and_a_merge_sent_is_recorded(flaky, cost, unknown):
+    f = flaky
+    started = f.service._clock()
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")] * unknown
+    slow = SlowGh(f.gh, f.service._clock, cost)
+    f.service.bridge.gh = slow
+    status, body = merge(f)
+    end = started + MERGE_BUDGET
+    assert slow.starts and all(at + GH_TIMEOUT <= end for at in slow.starts), "no call could end past the end"
+    assert f.service._clock() <= end, "the bridge's answer comes by the end"
+    recorded = f.service.runs.step(f.run_id, "S1").get("merged")
+    assert len(f.fake.gh.merges()) == (1 if recorded else 0), "a merge sent is a merge recorded"
+    assert (status == 200) == bool(recorded), body
+    if status != 200:
+        assert body["code"] in ("out_of_time", "unknown", "gh_error"), body
+    assert f.service._gh_end.at is None, "the end is this command's: the thread's next gh call is not held to it"
+
+
+def test_a_merge_is_never_sent_without_time_to_record_it(flaky):
+    f = flaky
+
+    def slow_mergeable(argv):  # GitHub works it out, but the answer takes 130 s
+        f.service._clock.now += 130
+        f.fake.gh.calls.append(list(argv))
+        return 0, json.dumps(f.fake.gh.pr)
+
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN"), slow_mergeable]
+    status, body = merge(f)
+    assert status == 503 and body["code"] == "out_of_time" and "Nothing merged" in body["error"]
+    assert body["retried"] == ["mergeable UNKNOWN"] and "retried: mergeable UNKNOWN)" in body["error"]
+    assert f.fake.gh.merges() == [] and f.service.runs.step(f.run_id, "S1").get("merged") is None
+
+
+def test_a_gh_call_that_could_end_past_the_end_is_not_made(flaky):
+    f = flaky
+    f.service._gh_end.at = f.service._clock() + GH_TIMEOUT - 1
+    assert f.service._gh(["gh", "pr", "view", "7"]) == (1, GH_NO_TIME) and f.fake.gh.calls == []
+    f.service._gh_end.at = None
+    assert f.service._gh(["gh", "pr", "view", "7", "--json", "number"])[0] == 0, "outside a merge, gh as always"
+    assert not transient(GH_NO_TIME), "out of time stops the command: it is no passing failure"
+    assert gh_fits(0, GH_TIMEOUT) and not gh_fits(1, GH_TIMEOUT)
+    assert merge_fits(0, 2 * GH_TIMEOUT) and not merge_fits(1, 2 * GH_TIMEOUT)
+
+
+# ── a merge GitHub took is recorded ──────────────────────────────────────────
+
+
+def unreadable_commit(f, said):
+    """gh with the read of the merge commit failing with `said`, and every other call as the script says."""
+
+    def gh(argv):
+        if argv[-1] == "state,mergeCommit":
+            f.fake.gh.calls.append(list(argv))
+            return 1, said
+        return f.gh(argv)
+
+    f.service.bridge.gh = gh
+
+
+def test_a_merge_whose_commit_gh_cannot_read_is_recorded_without_it(flaky):
+    f = flaky
+    unreadable_commit(f, BAD_GATEWAY)
+    body = ok(merge(f))
+    assert body["commit"] is None and "tries" not in body and len(f.fake.gh.merges()) == 1
+    step = f.service.runs.step(f.run_id, "S1")
+    assert step["merged"]["head"] == H1 and step["merged"]["commit"] is None
+
+
+def test_a_landed_merge_whose_commit_gh_cannot_read_is_recorded_without_it(flaky):
+    f = flaky
+    real = f.fake.gh
+
+    def merged_then_timed_out(argv):
+        real(argv)
+        return 1, "gh: TimeoutExpired"
+
+    f.gh.script[("pr", "merge")] = [merged_then_timed_out]
+    unreadable_commit(f, GRAPHQL)
+    body = ok(merge(f))
+    assert body["commit"] is None and body["tries"] == 2 and len(real.merges()) == 1
+    assert f.service.runs.step(f.run_id, "S1")["merged"]["commit"] is None
+
+
+def test_not_merged_only_when_github_names_another_state(flaky):
+    f = flaky
+    f.gh.script[("pr", "merge")] = [(0, "")]  # gh says done; GitHub queued it, the PR stays OPEN
+    status, body = merge(f)
+    assert status == 502 and body["code"] == "not_merged" and "says OPEN" in body["error"]
+    assert f.service.runs.step(f.run_id, "S1").get("merged") is None
 
 
 # ── over HTTP: the pane page's two calls ─────────────────────────────────────

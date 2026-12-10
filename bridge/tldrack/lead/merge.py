@@ -69,9 +69,24 @@ commit that was sent is this command's merge, recorded as one; merged at another
 on to the checks. A second `gh pr merge` is sent only after GitHub said the PR is still open, and carries
 `--match-head-commit`, so nothing merges twice. Spent with that question unanswered, the result says the merge
 may have landed (`merge_unconfirmed`) and records nothing; `lead status` and a second `lead merge` read it.
+A merge GitHub took (`gh pr merge` exited 0, or the look after a failed one said MERGED at the commit sent) is
+recorded even when the read of its merge commit fails: with `commit` None. `not_merged` answers only a state
+GitHub names that is not MERGED (a merge queue).
 
-The CLI waits `MERGE_CLI_TIMEOUT`: the deadline, plus room for the try that began just before it. Two
-`lead merge` calls of one step never run at once (service.py `verb_merge` answers `merging`).
+── THE WHOLE COMMAND HAS ONE END ─────────────────────────────────────────────
+The lead's CLI gives up at `MERGE_CLI_TIMEOUT`, and a bridge still merging after that leaves the lead reading
+"timed out" about a merge that lands anyway. So the bridge's work has a hard end, `MERGE_BUDGET` after the
+command began, and three rules keep it there:
+1. no new try starts past `MERGE_DEADLINE`;
+2. no gh call of the merge's thread starts unless it can end by the end (`gh_fits`; service.py `_gh` answers
+   `GH_NO_TIME` instead, which is no passing failure, so it stops the command with what it was doing);
+3. `gh pr merge` is sent only with time left for itself and the read that records it (`merge_fits`), so a
+   merge is never sent that the command could not record.
+gh is the slow part, and is held to the end call by call: a try's reads may call it more often than they
+look (the worker overlay, the history, the PR), and none of those can outrun the end. git runs only when the
+method is first worked out (`habit`), at most `METHOD_GIT_CALLS` calls; the rest is the bridge's own store.
+So `MERGE_CLI_TIMEOUT` is the end, that git, and `CLI_SLACK` for the local work and the HTTP round trip.
+Two `lead merge` calls of one step never run at once (service.py `verb_merge` answers `merging`).
 """
 
 from __future__ import annotations
@@ -84,6 +99,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from tldrack.lead.close import GIT_TIMEOUT
 from tldrack.lead.runs import AUTO_MERGE
 
 GH_TIMEOUT = 60
@@ -110,8 +126,17 @@ MERGE_STATE_REFUSALS = {
 BACKOFF = (2.0, 4.0, 8.0, 15.0, 30.0)
 MERGE_DEADLINE = 120.0
 MERGE_ATTEMPTS = 8
-#: How long `tldrack lead merge` waits for its answer: the deadline, and a try begun just before it (a few gh calls).
-MERGE_CLI_TIMEOUT = MERGE_DEADLINE + 3 * GH_TIMEOUT
+#: § THE WHOLE COMMAND HAS ONE END: no gh call of a merge ends past `MERGE_BUDGET`, which leaves a try begun at
+#: the deadline room for its merge and the read that records it.
+MERGE_BUDGET = MERGE_DEADLINE + 2 * GH_TIMEOUT
+#: The git calls of working out the method (`habit`): a rev-list, and on a miss a fetch, a rev-parse and the
+#: rev-list again. Each is held to close.py's `GIT_TIMEOUT`.
+METHOD_GIT_CALLS = 4
+CLI_SLACK = 30
+#: How long `tldrack lead merge` waits for its answer: the bridge's end, the method's git, and the slack.
+MERGE_CLI_TIMEOUT = MERGE_BUDGET + METHOD_GIT_CALLS * GIT_TIMEOUT + CLI_SLACK
+#: What a gh call answers that was not made, because it could have ended past the merge's end.
+GH_NO_TIME = "gh: not run, it could end past this merge's deadline"
 #: What gh prints for a failure that is GitHub's passing trouble, not an answer about the PR.
 TRANSIENT_RE = re.compile(
     r"\bHTTP 5\d\d\b"  # GitHub's 500, 502, 503, 504
@@ -228,6 +253,16 @@ _TRANSIENT_NAMES = {
     "something went wrong while executing your query": "GraphQL internal error",
     "gh: timeoutexpired": "gh timeout",
 }
+
+
+def gh_fits(now: float, end: float) -> bool:
+    """May a gh call start now and still end by `end`? Pure."""
+    return now + GH_TIMEOUT <= end
+
+
+def merge_fits(now: float, end: float) -> bool:
+    """Is there time for `gh pr merge` and the read that records it? Pure."""
+    return now + 2 * GH_TIMEOUT <= end
 
 
 def retry_reason(code: str | None, why: str, doing: str) -> str:
