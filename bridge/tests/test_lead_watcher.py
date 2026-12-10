@@ -1222,16 +1222,19 @@ def test_a_refused_page_fails_for_good_and_is_said_once(tmp_path):
 
 
 class _Sink:
-    """An ntfy that is down: `status` is what it answers (None: no answer at all, the try may have delivered)."""
+    """An ntfy that is down: `status` is what it answers. None is no answer: `sent` says whether the request left
+    first (a read timeout: it may have delivered) or never did (off the network)."""
 
     name = "ntfy-ish"
 
-    def __init__(self, status):
-        self.tries, self.up, self.status, self.last_refusal = 0, False, status, None
+    def __init__(self, status, sent=True):
+        self.tries, self.up, self.status, self.sent, self.last_refusal = 0, False, status, sent, None
+        self.last_sent = sent
 
     def publish(self, **kwargs):
         self.tries += 1
         self.last_refusal = None if self.up else self.status
+        self.last_sent = True if self.up else self.sent
         return self.up
 
 
@@ -1271,6 +1274,29 @@ def test_an_outage_that_answers_spends_no_budget_and_the_page_goes_out_when_the_
     assert notifier.state()["sent_today"] == 1
 
 
+def test_a_night_off_the_network_spends_no_budget_and_pages_at_the_first_success(tmp_path):
+    """The Mac is awake and off the network all night: every try fails before its request leaves, reached no
+    phone and costs nothing, so every other push keeps its budget and the page goes out when the network does."""
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.draft = "a draft"
+    sink = _Sink(None, sent=False)
+    notifier = _paged_through_a_notifier(service, sink)
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()  # the stall opens
+    for _ in range(12 * 60 // 5):  # twelve hours, a tick every five minutes
+        clock.now += 300
+        service.tick()
+    assert sink.tries > notifier.state()["daily_budget"], "tried past the budget's size"
+    assert notifier.state()["sent_today"] == 0, "and spent none of it"
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "retrying"
+    sink.up = True  # the network is back
+    wait(service, clock, stall.RETRY_MAX_SECONDS)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert notifier.state()["sent_today"] == 1
+
+
 def test_a_page_that_times_out_all_night_stops_at_the_budget_and_pages_once_after_the_rollover(tmp_path, monkeypatch):
     """A slow ntfy that delivers after its read timeout: every try reads `transport` and may have reached the
     phone. The budget bounds them, the page is held, and the next day's first try pages once."""
@@ -1279,7 +1305,7 @@ def test_a_page_that_times_out_all_night_stops_at_the_budget_and_pages_once_afte
     logs = []
     service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
     tui.draft = "a draft"
-    sink = _Sink(None)
+    sink = _Sink(None, sent=True)
     notifier = _paged_through_a_notifier(service, sink)
     budget = notifier.state()["daily_budget"]
     service.tick()

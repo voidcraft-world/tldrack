@@ -22,6 +22,12 @@ last publish it refused (an HTTP 4xx or 5xx), None after a success or a failure 
 never got an answer. `notify.py` `refusal_reason` reads it to tell a permanent refusal,
 which no retry will change, from a transient one; a sink without it reads as transient.
 
+And `last_sent: bool`, for a publish that got no answer: True when the request LEFT (a
+read timeout, a connection dropped after sending), so it may have been delivered; False
+when it never did (DNS, a refused or timed-out connect, TLS), so it reached no phone.
+`notify.py` `send_event` charges the daily budget for the first and not the second; a
+sink without it reads as sent, since an unknown outcome may have reached the phone.
+
 Deliberately kwargs rather than a shared dataclass: a dataclass here would have
 to be imported by `notify.py` AND every sink, which is a cycle waiting to happen
 the moment a sink wants to consult policy. Five keyword arguments cost nothing.

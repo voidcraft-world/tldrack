@@ -863,11 +863,13 @@ class NotifyDaemon:
         `EVENT_BODY_MAX` and stripped of control characters here, not trusted to be.
 
         The budget guards the phone, so it is charged for every publish that MAY have
-        reached it: one the transport accepted, and one that got no answer at all (a
-        timeout, a dropped connection, a raising sink), since a slow ntfy can deliver
-        after its 2 s read timeout. A publish ntfy ANSWERED with a refusal (a 4xx, a 5xx)
-        never reached the phone and costs nothing, so a caller retrying through an outage
-        that answers (lead/stall.py) does not spend the budget every other push needs. One
+        reached it: one the transport accepted, and one whose request LEFT and got no
+        answer (a read timeout, a connection dropped after sending, a raising sink), since
+        a slow ntfy can deliver after its 2 s read timeout. A publish that never left (DNS,
+        a refused or timed-out connect, TLS: the sink's `last_sent`, sinks/__init__.py) or
+        that ntfy ANSWERED with a refusal (a 4xx, a 5xx) reached no phone and costs
+        nothing, so a caller retrying through a night off the network (lead/stall.py) does
+        not spend the budget every other push needs, and pages at its first success. One
         that retries unanswered tries is bounded by the budget: it reads `budget` once the
         day's units are spent, until the rollover.
         """
@@ -899,7 +901,7 @@ class NotifyDaemon:
         self._pushed("event", (), _event_text(title, EVENT_TITLE_MAX), sent)
         if not sent:
             status = getattr(sink, "last_refusal", None)
-            if status is None:  # no answer: it may have reached the phone (the docstring above)
+            if status is None and getattr(sink, "last_sent", True):  # sent, no answer: it may have delivered
                 self._ledger.record((), time.monotonic())
             return False, refusal_reason(status)
         self._ledger.record((), time.monotonic())

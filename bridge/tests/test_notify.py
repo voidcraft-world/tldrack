@@ -433,12 +433,14 @@ def test_an_event_opens_a_named_door_never_a_url_of_the_callers():
 
 
 class RefusingSink:
-    """A transport that answers every publish with `status` (None: no answer at all, the network is down)."""
+    """A transport that answers every publish with `status`. None is no answer at all: `sent` says whether the
+    request left first (a read timeout) or never did (the network is down)."""
 
     name = "refusing"
 
-    def __init__(self, status=None):
+    def __init__(self, status=None, sent=True):
         self.last_refusal = status
+        self.last_sent = sent
         self.published = []
 
     def publish(self, **kwargs):
@@ -457,8 +459,17 @@ def test_an_answered_refusal_spends_no_budget_unit():
     assert bridge.send_event("t", "b") == (True, "sent") and bridge.state()["sent_today"] == 1
 
 
+def test_a_send_that_never_left_spends_nothing_however_often_it_is_tried():
+    bridge, sink = daemon([], sink=RefusingSink(None, sent=False))
+    for _ in range(NOTIFY_DAILY_BUDGET * 3):
+        assert bridge.send_event("t", "b") == (False, "transport")
+    assert bridge.state()["sent_today"] == 0, "a night off the network reached no phone"
+    sink.publish = lambda **kwargs: True
+    assert bridge.send_event("t", "b") == (True, "sent"), "and the first success goes out"
+
+
 def test_an_unanswered_send_may_have_delivered_so_it_spends_a_unit_and_the_budget_bounds_it():
-    for sink in (RefusingSink(None), ExplodingSink()):
+    for sink in (RefusingSink(None, sent=True), ExplodingSink()):
         bridge, _ = daemon([], sink=sink)
         for _ in range(NOTIFY_DAILY_BUDGET):
             assert bridge.send_event("t", "b")[0] is False
@@ -518,7 +529,39 @@ def test_the_ntfy_sink_says_a_failure_once_until_the_outcome_changes(monkeypatch
     assert results == [False] * 7 + [True] * 3
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 3, lines
-    assert "could not reach ntfy" in lines[0] and "503" in lines[1] and "again" in lines[2]
+    assert "did not answer" in lines[0] and "503" in lines[1] and "again" in lines[2]
+
+
+def test_the_ntfy_sink_says_whether_a_failed_request_left(monkeypatch):
+    """urllib wraps what fails up to sending (resolve, connect, TLS) in URLError, and raises what fails while
+    reading the answer as it is: only the second may have been delivered."""
+    import http.client
+    import socket
+    import urllib.error
+    import urllib.request
+
+    from tldrack.sinks import ntfy
+
+    monkeypatch.setattr(ntfy, "_SAID", {})
+    cases = [
+        (urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided")), False),  # DNS
+        (urllib.error.URLError(ConnectionRefusedError(61, "refused")), False),
+        (urllib.error.URLError(OSError(65, "No route to host")), False),
+        (urllib.error.URLError(TimeoutError("connect timed out")), False),
+        (TimeoutError("The read operation timed out"), True),
+        (ConnectionResetError(54, "reset by peer"), True),
+        (http.client.RemoteDisconnected("closed without response"), True),
+        (http.client.BadStatusLine("junk"), True),
+    ]
+    for error, sent in cases:
+
+        def fake_urlopen(request, timeout, error=error):
+            raise error
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        sink = NtfySink(TOPIC)
+        assert sink.publish(title="t", body="b", priority=3) is False
+        assert (sink.last_sent, sink.last_refusal) == (sent, None), error
 
 
 def test_an_event_survives_a_raising_sink():

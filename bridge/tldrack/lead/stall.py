@@ -20,8 +20,8 @@ This module turns that silence into three things, from one fact: the run's OLDES
      doubling to `RETRY_MAX_SECONDS`, and then every `RETRY_MAX_SECONDS` for as long as the episode is open. No
      give-up: an outage from 01:00 to 02:30 under a stall that opened at 01:10 must still page at 02:30, which is
      the case this step exists for. The bound is the shared daily budget, for the tries that could have reached
-     the phone: notify.py `send_event` charges a publish with no answer (a slow ntfy may deliver after its
-     timeout), never one ntfy answered with a refusal. So a slow ntfy that does deliver pages the phone at most a
+     the phone: notify.py `send_event` charges a publish that was sent and got no answer (a slow ntfy may deliver
+     after its timeout), never one that could not be sent (a night off the network) or that ntfy refused. So a slow ntfy that does deliver pages the phone at most a
      budget's worth in a day, then the page is `held` below until the rollover;
    - permanent (`PERMANENT_REASONS`: ntfy refused the request with a 4xx): `failed` at once, logged once, never
      tried again, since no retry changes that answer;
