@@ -343,10 +343,30 @@ def status(as_json: bool) -> None:
 )
 @click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
 @click.option("--no-import", "no_import", is_flag=True, help="Do not convert a Markdown step plan into a tldrack plan first.")
-def start(plan: str, title: str, parallel: int | None, repo: str | None, base: str, no_import: bool) -> None:
+@click.option("--whole-plan", "whole_plan", is_flag=True, help="The operator said the whole plan (also the default).")
+@click.option(
+    "--through-wave",
+    "through_wave",
+    type=click.IntRange(1),
+    help="The operator's boundary: plan steps through this wave and nothing later. A tldrack plan only.",
+)
+def start(
+    plan: str,
+    title: str,
+    parallel: int | None,
+    repo: str | None,
+    base: str,
+    no_import: bool,
+    whole_plan: bool,
+    through_wave: int | None,
+) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
     pushed to the rack first, and the run then ticks it (lead/plan_link.py). A Markdown plan with
-    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import."""
+    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import. The run keeps the
+    operator's boundary, --whole-plan or --through-wave N, and refuses a step past it (lead/runs.py § THE
+    OPERATOR'S BOUNDARY)."""
+    if whole_plan and through_wave is not None:
+        raise click.UsageError("say one boundary: --whole-plan or --through-wave N")
     standard = tldrack_plan(plan, convert=not no_import)
     path: str | None
     if standard is not None:
@@ -356,6 +376,10 @@ def start(plan: str, title: str, parallel: int | None, repo: str | None, base: s
     body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base}
     if parallel is not None:  # unset: the bridge takes the operator's ceiling (runs.py § THE WORKER CEILING)
         body["parallel"] = parallel
+    if through_wave is not None:
+        body["through_wave"] = through_wave
+    elif whole_plan:
+        body["whole_plan"] = True
     if repo is not None:
         body["repo"] = repo_arg(repo)
     show(post("start", body))
@@ -401,9 +425,24 @@ def step() -> None:
 )
 @click.option("--lane", type=click.Choice(["claude", "codex", "any"]), default="claude", show_default=True)
 @click.option("--after", multiple=True, help="A step that must land first (repeat).")
+@click.option(
+    "--outside-plan",
+    "outside_plan",
+    help="Why this step is work the plan does not name (a repair, a follow-on). A run bounded to a wave registers a "
+    "step with no --plan-step only with it (lead/runs.py § THE OPERATOR'S BOUNDARY).",
+)
 def step_add(
-    step_id: str, title: str | None, brief_file: str | None, plan_step: str | None, kind: str, lane: str, after: tuple[str, ...]
+    step_id: str,
+    title: str | None,
+    brief_file: str | None,
+    plan_step: str | None,
+    kind: str,
+    lane: str,
+    after: tuple[str, ...],
+    outside_plan: str | None,
 ) -> None:
+    if plan_step and outside_plan is not None:
+        raise click.UsageError("a step that delivers --plan-step is not outside the plan: give one or the other")
     if plan_step:
         name, brief, deps = from_plan_step(plan_step, title, brief_file, after)
     elif title and brief_file:
@@ -411,6 +450,8 @@ def step_add(
     else:
         raise click.UsageError("give --title and --brief-file, or --plan-step for a step of the run's tldrack plan")
     body = {"id": step_id, "title": name, "brief": brief, "kind": kind, "lane": lane, "after": deps}
+    if outside_plan is not None:
+        body["outside_plan"] = outside_plan
     show(post("step", {**body, "plan_step": plan_step} if plan_step else body))
 
 
@@ -611,6 +652,13 @@ def bind() -> None:
 
 
 # ── a worker ───────────────────────────────────────────────────────────────────
+
+
+@lead.command()
+@click.option("--ask", "ask", help="Ask the operator to set or move the boundary, saying why. Only their answer moves it.")
+def scope(ask: str | None) -> None:
+    """The run's boundary: the whole plan, through a wave, or no more steps (lead/runs.py § THE OPERATOR'S BOUNDARY)."""
+    show(post("scope", {"ask": ask} if ask is not None else {}))
 
 
 @lead.command()
