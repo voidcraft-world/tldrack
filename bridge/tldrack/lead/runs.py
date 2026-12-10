@@ -11,6 +11,7 @@ refuses a step that already has a worker, is closed or is parked), never against
     any live state ─contradicted assumption→ reopened ─tell / spawn --follow-up→ working / spawning
     spawning ─create failed→ failed ─spawn→ spawning          any ─abandon→ abandoned
     working ─its PR merged with no `ready`→ closed, and so may an `abandoned` step (close.py § DELIVERED BY HAND)
+`closed` is not `landed`: a change step's plan tick waits for its merge proof (close.py § MERGE EVIDENCE).
 `parked` is not a state: it is computed from the inbox (an open blocking decision links the step).
 
 ── EVENTS ────────────────────────────────────────────────────────────────────
@@ -36,6 +37,8 @@ prompt hook (brief.py `merge_line`), printed by `lead status` and read by NEXT.
   trusted to follow. Under `manual` it refuses.
 - A merge the bridge made is stored on its step (`merged`) and overlaid on the worktree plugin's record
   (`merged_overlay`), so the steps after it are spawnable at once, not on the plugin's next PR poll.
+- `merged` is a change step's merge proof, whoever merged it, and under AUTO-MERGE the close waits for it: owned
+  by lead/close.py § MERGE EVIDENCE — see the note there.
 """
 
 from __future__ import annotations

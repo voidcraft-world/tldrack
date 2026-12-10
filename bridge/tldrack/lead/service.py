@@ -32,7 +32,20 @@ from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
-from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
+from tldrack.lead.close import (
+    MERGED,
+    PROOF_FIELDS,
+    CloseFacts,
+    decide_close,
+    delivery,
+    head_is,
+    merge_proof,
+    open_pr_used,
+    publication,
+    read_pr,
+    tree_clean,
+    verify_merge,
+)
 from tldrack.lead.merge import (
     HABIT_SAMPLE,
     METHODS,
@@ -80,6 +93,9 @@ BODY_MAX = 600 * 1024
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
 #: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
 HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
+#: How soon a closed change step with no merge proof is asked of GitHub again when the task group's record cannot
+#: say it merged (`_settle_merges`; lead/close.py § MERGE EVIDENCE). Its record saying merged asks at once.
+SETTLE_RETRY_SECONDS = 300.0
 #: Every `POST /lead/<verb>`; each is a `verb_<name>` method below. `launch` is the operator's (the rack's
 #: LEAD fork and RESUME), the rest are the CLI's.
 LEAD_VERBS = (
@@ -190,6 +206,8 @@ class LeadService:
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
+        # (run, step) → when `_settle_merges` last asked GitHub about that closed step's PR, and what it saw merged.
+        self._settled: dict[tuple[str, str], tuple[float, bool]] = {}
         self._lock = threading.Lock()
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
@@ -519,6 +537,8 @@ class LeadService:
                 orphans=orphans,
             )
             return 200, {"ok": True, "run": None, "text": text, "orphans": [o["id"] for o in orphans]}
+        # A merge verified now is proof the CLI's reconcile, right after this, ticks the plan on.
+        self._settle_merges(run, self._workers(run))
         view = self._view(run, live)
         events = self.runs.take_undelivered(run["id"])
         text = brief.status_text(
@@ -987,7 +1007,7 @@ class LeadService:
         step = self.runs.step(run["id"], str(payload.get("step")))
         if step["state"] == "closed":
             raise LeadError(f"{step['step_id']} is already closed", 409)
-        facts = self.close_facts(run, step, live)
+        facts = self.close_facts(run, step, live, open_pr=payload.get("open_pr") is True)
         if step["state"] == "abandoned" and (facts.claim_head or not facts.merged_head):
             # Only the by-hand proof reopens the record (close.py § DELIVERED BY HAND).
             raise LeadError(f"{step['step_id']} is abandoned, and its branch has no merged PR to close it on", 409)
@@ -1005,6 +1025,7 @@ class LeadService:
                     return 500, {"ok": False, "error": body.get("error") or "the kill failed"}
                 killed = bool(body.get("killed"))
         delivered = delivery(facts)
+        open_pr = open_pr_used(facts)
         record = {
             "claim": facts.claim_head,
             "killed": killed,
@@ -1012,7 +1033,11 @@ class LeadService:
             "kind": step["kind"],
             "delivered": delivered,
             **({"merged_head": facts.merged_head} if not facts.claim_head and facts.merged_head else {}),
+            # lead/close.py § MERGE EVIDENCE: the PR, what GitHub said of it, and an `--open-pr` that let it pass.
+            **({"pr": facts.pr_url, "merge": facts.merge_check or "unasked"} if step["kind"] == "change" else {}),
+            **({"open_pr": True} if open_pr else {}),
         }
+        proof = facts.merge_proof if facts.merge_check == MERGED and facts.merge_proof != step.get("merged") else None
         self.runs.update_step(
             run["id"],
             step["step_id"],
@@ -1020,11 +1045,17 @@ class LeadService:
             closed_at=self._clock(),
             close_facts=record,
             expect=(step["state"],),
-            event=("closed", {"killed": killed, "delivered": delivered}),
+            event=("closed", {"killed": killed, "delivered": delivered, **({"open_pr": True} if open_pr else {})}),
+            **({"merged": proof} if proof else {}),
         )
-        return 200, {"ok": True, "step": step["step_id"], "killed": killed, "delivered": delivered}
+        out = {"ok": True, "step": step["step_id"], "killed": killed, "delivered": delivered}
+        if step["kind"] == "change":
+            out["merged"] = facts.merge_check == MERGED
+        if open_pr:
+            out["note"] = "closed with its PR open: the plan ticks this step once the bridge sees that PR merge"
+        return 200, out
 
-    def close_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> CloseFacts:
+    def close_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict], *, open_pr: bool = False) -> CloseFacts:
         row = live.get(step.get("worker_session") or "")
         lineage = (row or {}).get("lineage") or {}
         children = running_descendants(live.values()).get(step.get("worker_session") or "", 0) if row else 0
@@ -1059,7 +1090,88 @@ class LeadService:
             # No claim, but its own PR merged: close.py § DELIVERED BY HAND.
             facts.merged_head = worker["pr_head"]
             facts.head_at_merge = head_is(path, facts.merged_head, self.bridge.git)
+        # close.py § MERGE EVIDENCE: GitHub is asked when the guard needs it (AUTO-MERGE) or a merge may be there to
+        # prove (the record says merged, or the bridge merged it); a MANUAL close of an open PR asks nothing.
+        facts.merge_mode = self.runs.merge_mode(run["lead_identity"])
+        facts.open_pr_override = open_pr
+        facts.pr_url = self._pr_url(step, worker)
+        expected = facts.claim_head or facts.merged_head
+        if expected and (facts.merge_mode == AUTO_MERGE or worker.get("pr_state") == "merged" or step.get("merged")):
+            facts.merge_check, facts.merge_why, facts.merge_proof = self._verify_merge(run, step, worker, expected, by="close")
         return facts
+
+    @staticmethod
+    def _pr_url(step: Mapping, worker: Mapping) -> str | None:
+        """The step's own PR: the task group's record for its branch, else what a merge or a close recorded."""
+        for url in (worker.get("pr_url"), (step.get("merged") or {}).get("url"), (step.get("close_facts") or {}).get("pr")):
+            if isinstance(url, str) and url:
+                return url
+        return None
+
+    def _verify_merge(
+        self, run: Mapping, step: Mapping, worker: Mapping, expected: str, *, by: str
+    ) -> tuple[str, str, dict | None]:
+        """(verdict, why, proof) for the step's own PR having merged exactly `expected` (close.py § MERGE EVIDENCE).
+        A merge the bridge made of that commit is its own proof; anything else is GitHub's word, never the record's."""
+        record = step.get("merged")
+        if isinstance(record, dict) and record.get("head") == expected:
+            return MERGED, f"PR {record.get('pr') or '?'} merged by the bridge", record
+        url = self._pr_url(step, worker)
+        where = repo_of(url or "")
+        if where is None:
+            return "no_pr", "the step has no GitHub pull request" + (f" ({url})" if url else ""), None
+        code, out = self.bridge.gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PROOF_FIELDS])
+        pr = read_pr(out) if code == 0 else None
+        branch = worker.get("publication_branch") or step.get("branch") or ""
+        verdict, why = verify_merge(pr, branch=branch, base=run["base"], head=expected, gh_error="" if code == 0 else out[:300])
+        if verdict != MERGED or pr is None:
+            return verdict, why, None
+        proof = {
+            "pr": pr["number"],
+            "url": url,
+            "branch": branch,
+            "base": run["base"],
+            "head": expected,
+            "commit": pr["commit"],
+            "at": self._clock(),
+            "by": by,
+        }
+        return verdict, why, proof
+
+    def _settle_merges(self, run: Mapping, workers: Mapping[str, Mapping]) -> bool:
+        """Verify, once its PR merges, each closed change step that has no merge proof yet, and store the proof
+        (close.py § MERGE EVIDENCE, rule 2): what lets a step closed on an open PR (MANUAL-MERGE, `--open-pr`), or
+        closed before this rule, earn its plan tick later. GitHub is asked at once when the task group's record says
+        merged and the step was not seen merged, else at most every `SETTLE_RETRY_SECONDS`. True when one landed."""
+        now = self._clock()
+        landed = False
+        for step in self.runs.steps(run["id"]):
+            if step["state"] != "closed" or step["kind"] != "change" or merge_proof(step) is not None:
+                continue
+            closed = step.get("close_facts") or {}
+            expected = closed.get("claim") or closed.get("merged_head")
+            if not isinstance(expected, str) or not SHA_RE.fullmatch(expected):
+                continue
+            worker = workers.get(step.get("branch") or "") or {}
+            key = (run["id"], step["step_id"])
+            last, seen_merged = self._settled.get(key, (None, False))
+            says_merged = worker.get("pr_state") == "merged"
+            if last is not None:
+                # With a record, the task group polls the PR and says when to ask: at once when it turns merged,
+                # then again only after a failed verification. With none (a cleaned worktree), every retry.
+                due = now - last >= SETTLE_RETRY_SECONDS and (says_merged or not worker)
+                if not (says_merged and not seen_merged) and not due:
+                    continue
+            verdict, _why, proof = self._verify_merge(run, step, worker, expected, by="after close")
+            if verdict != "no_pr":  # nothing names its PR: GitHub was not asked, so no retry clock starts
+                self._settled[key] = (now, says_merged)
+            if verdict != MERGED or proof is None:
+                continue
+            detail = {"pr": proof.get("url"), "after_close": True}
+            self.runs.update_step(run["id"], step["step_id"], merged=proof, event=("merged", detail))
+            self._settled.pop(key, None)
+            landed = True
+        return landed
 
     @staticmethod
     def _report_ok(step: Mapping) -> bool:
@@ -1108,10 +1220,13 @@ class LeadService:
         record = {
             "pr": int(number),
             "url": facts.pr_url,
+            "branch": facts.branch,
+            "base": facts.base,
             "head": claim,
             "commit": commit if isinstance(commit, str) else None,
             "method": method.removeprefix("--"),
             "at": self._clock(),
+            "by": "lead merge",
         }
         # The watcher must not announce this merge a second time: its last-seen facts already say merged.
         observed = {**(step.get("observed") or {}), "pr_state": "merged"}
@@ -1541,6 +1656,8 @@ class LeadService:
                         "ci": ("pending" if w.get("ci") == CI_NOT_STARTED else w.get("ci")) if w.get("pr_url") else None,
                         # As stored. The handler fills it from the title when the run's plan is known (lead/plan_link.py).
                         "plan_step": s.get("plan_step"),
+                        # What the plan's tick reads (lead/close.py § MERGE EVIDENCE): null until its PR is verified merged.
+                        "merge_proof": merge_proof(s),
                     }
                 )
             lead = self._lead_row(run, live)
@@ -1693,10 +1810,10 @@ class LeadService:
 
     def _observe_run(self, run: Mapping, live: Mapping[str, dict], groups: Mapping[str, dict], trees: Mapping[str, dict]) -> bool:
         workers = self._workers(run, groups)
+        changed = self._settle_merges(run, workers)
         open_q = {q["step_id"] for q in self.runs.questions(run["id"])}
         spawned = {e["step_id"]: e["at"] for e in self.runs.history(run["id"], 200) if e["kind"] == "spawned"}
         brief_holds = self._brief_holds()
-        changed = False
         for step in self.runs.steps(run["id"]):
             if step["state"] in FINAL or step["state"] == "pending":
                 continue

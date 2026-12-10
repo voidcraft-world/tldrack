@@ -3,9 +3,11 @@
 from dataclasses import replace
 
 import pytest
+import json
+
 from lead_fakes import H1, H2, build, worker_appears, launch_and_start, ok, publish
 
-from tldrack.lead.close import CloseFacts, decide_close
+from tldrack.lead.close import BY_HAND, CloseFacts, decide_close, merge_proof, read_pr, verify_merge
 
 LEAD_ID = "11111111-1111-4111-8111-111111111111"
 WORKER_ID = "22222222-2222-4222-8222-222222222222"
@@ -129,3 +131,181 @@ def test_only_the_runs_lead_may_close(published):
     assert service.handle("close", {"step": "S1"}, "vc-9")[0] == 409, "a session that leads nothing"
     assert service.handle("close", {"step": "S1"}, worker)[0] == 409, "the worker cannot close itself"
     assert fake.killed == []
+
+
+# ── merge evidence (lead/close.py § MERGE EVIDENCE) ─────────────────────────
+
+AUTO = replace(PASSING, kind="change", merge_mode="auto")
+
+
+@pytest.mark.parametrize(
+    "check, override, code",
+    [
+        ("merged", False, None),
+        ("open", False, "pr_open"),
+        ("open", True, None),
+        ("closed", False, "pr_closed"),
+        ("closed", True, "pr_closed"),
+        ("not_the_steps", True, "not_the_steps"),
+        ("not_the_claim", True, "not_the_claim"),
+        ("no_pr", True, "no_pr"),
+        ("unknown", True, "merge_unknown"),
+        (None, True, "merge_unknown"),
+    ],
+)
+def test_auto_merge_closes_a_change_only_on_a_verified_merge_and_the_override_passes_open_alone(check, override, code):
+    facts = replace(AUTO, merge_check=check, open_pr_override=override)
+    assert decide_close(facts)[0] == code
+    by_hand = replace(facts, claim_head=None, claim_published=None, head_published=None, merged_head=H1, head_at_merge=True)
+    assert decide_close(by_hand)[0] == code, "the by-hand door passes the same guard"
+
+
+def test_the_guard_runs_after_every_other_check_and_never_under_manual():
+    assert decide_close(replace(AUTO, merge_check="open", tree_clean=False))[0] == "dirty"
+    assert decide_close(replace(AUTO, merge_check="open", state="busy"))[0] == "busy"
+    assert decide_close(replace(AUTO, merge_mode="manual", merge_check="open")) == (None, "closed")
+    assert decide_close(replace(AUTO, merge_mode="manual", merge_check=None)) == (None, "closed")
+    report = replace(AUTO, kind="report", report_ok=True, merge_check="open")
+    assert decide_close(report) == (None, "closed"), "a report has no PR to merge"
+    code, why = decide_close(replace(AUTO, merge_check="open", merge_why="PR 7 is open, not merged"))
+    assert code == "pr_open" and "lead merge" in why and "--open-pr" in why
+
+
+def pr(**over):
+    view = {
+        "number": 7,
+        "url": "https://github.com/o/r/pull/7",
+        "state": "MERGED",
+        "headRefName": "lead/b",
+        "headRefOid": H1,
+        "baseRefName": "main",
+        "mergeCommit": {"oid": "d" * 40},
+    }
+    return read_pr(json.dumps({**view, **over}))
+
+
+@pytest.mark.parametrize(
+    "view, verdict",
+    [
+        (pr(), "merged"),
+        (pr(state="OPEN", mergeCommit=None), "open"),
+        (pr(state="CLOSED", mergeCommit=None), "closed"),
+        (pr(state="WEIRD"), "unknown"),
+        (pr(headRefName="lead/other"), "not_the_steps"),
+        (pr(baseRefName="release"), "not_the_steps"),
+        (pr(headRefOid=H2), "not_the_claim"),
+        (pr(headRefOid=None), "not_the_claim"),
+        (None, "unknown"),
+    ],
+)
+def test_verify_merge_reads_the_steps_own_pr_its_base_and_its_head(view, verdict):
+    assert verify_merge(view, branch="lead/b", base="main", head=H1)[0] == verdict
+
+
+def test_read_pr_takes_only_a_pr():
+    assert read_pr("not json") is None and read_pr("[]") is None and read_pr('{"number": "7"}') is None
+    assert pr()["commit"] == "d" * 40 and pr(mergeCommit=None)["commit"] is None
+
+
+def test_merge_proof_is_a_merged_record_or_a_by_hand_close_from_before_the_rule():
+    record = {"pr": 7, "url": "https://github.com/o/r/pull/7", "head": H1, "commit": None, "at": 1.0}
+    assert merge_proof({"kind": "change", "merged": record})["by"] == "lead merge", "a merge the bridge made"
+    assert merge_proof({"kind": "ship", "merged": {**record, "by": "close"}})["by"] == "close", "the legacy kind too"
+    assert merge_proof({"kind": "report", "merged": record}) is None
+    assert merge_proof({"kind": "change", "merged": {**record, "head": "nope"}}) is None
+    historical = {"claim": None, "delivered": BY_HAND, "merged_head": H1, "at": 1.0}
+    assert merge_proof({"kind": "change", "close_facts": historical})["head"] == H1
+    assert merge_proof({"kind": "change", "close_facts": {**historical, "merge": "unknown"}}) is None, "a new record needs GitHub"
+    assert merge_proof({"kind": "change", "close_facts": {"claim": H1, "delivered": "ready", "at": 1.0}}) is None
+
+
+# ── merge evidence, the route ───────────────────────────────────────────────
+
+
+def auto(service, lead):
+    ok(service.handle("merge-mode", {"lead": lead, "merge": "auto"}, None))
+
+
+def test_a_refused_merge_then_a_close_on_the_green_open_pr_leaves_the_worker_alive(published):
+    """The night of the fault: `lead merge` refused (a blocked base), then `lead close` on the green PR."""
+    service, fake, lead, run_id, worker, branch = published
+    auto(service, lead)
+    fake.gh.open_pr(branch)["mergeStateStatus"] = "BLOCKED"
+    assert service.handle("merge", {"step": "S1"}, lead)[1]["code"] == "blocked"
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "pr_open" and "--open-pr" in body["error"]
+    assert fake.killed == [] and worker in {r["session"] for r in fake.rows}
+    step = service.runs.step(run_id, "S1")
+    assert step["state"] == "published" and step["merged"] is None
+    assert service.state_view()["runs"][0]["steps"][0]["merge_proof"] is None
+
+
+@pytest.mark.parametrize(
+    "change, code",
+    [
+        ({"headRefName": "lead/someone-else"}, "not_the_steps"),
+        ({"baseRefName": "release"}, "not_the_steps"),
+        ({"state": "CLOSED"}, "pr_closed"),
+        ({"state": "MERGED", "headRefOid": H2}, "not_the_claim"),
+    ],
+)
+def test_the_override_never_passes_a_pr_that_is_not_open_or_not_the_steps(published, change, code):
+    service, fake, lead, run_id, _, branch = published
+    auto(service, lead)
+    fake.gh.open_pr(branch).update(change)
+    status, body = service.handle("close", {"step": "S1", "open_pr": True}, lead)
+    assert status == 409 and body["code"] == code and fake.killed == []
+
+
+def test_a_gh_that_cannot_say_refuses(published):
+    service, fake, lead, *_ = published
+    auto(service, lead)
+    fake.gh.pr = {}
+    status, body = service.handle("close", {"step": "S1", "open_pr": True}, lead)
+    assert status == 409 and body["code"] == "merge_unknown" and fake.killed == []
+
+
+def test_open_pr_closes_records_the_override_and_proves_nothing(published):
+    service, fake, lead, run_id, worker, branch = published
+    auto(service, lead)
+    fake.gh.open_pr(branch)
+    assert service.handle("close", {"step": "S1", "open_pr": "yes"}, lead)[1]["code"] == "pr_open", "only a real true"
+    body = ok(service.handle("close", {"step": "S1", "open_pr": True}, lead))
+    assert body["killed"] is True and body["merged"] is False and "note" in body and fake.killed == [worker]
+    step = service.runs.step(run_id, "S1")
+    assert step["state"] == "closed" and step["merged"] is None
+    assert step["close_facts"]["open_pr"] is True and step["close_facts"]["merge"] == "open"
+    assert step["close_facts"]["pr"] == "https://github.com/o/r/pull/7"
+    assert any(e["kind"] == "closed" and e["detail"].get("open_pr") for e in service.runs.history(run_id))
+
+
+def test_a_pr_the_operator_merged_on_github_closes_with_its_proof(published):
+    service, fake, lead, run_id, worker, branch = published
+    auto(service, lead)
+    fake.gh.open_pr(branch)["state"] = "MERGED"
+    fake.gh.pr["mergeCommit"] = {"oid": "d" * 40}
+    body = ok(service.handle("close", {"step": "S1"}, lead))
+    assert body["merged"] is True and fake.killed == [worker]
+    step = service.runs.step(run_id, "S1")
+    assert step["merged"]["head"] == H1 and step["merged"]["by"] == "close" and step["merged"]["commit"] == "d" * 40
+    assert step["merged"]["branch"] == branch and step["merged"]["base"] == "main"
+    assert service.state_view()["runs"][0]["steps"][0]["merge_proof"]["url"] == "https://github.com/o/r/pull/7"
+
+
+def test_a_merge_the_bridge_made_is_its_own_proof_and_github_is_not_asked_again(published):
+    service, fake, lead, run_id, _, branch = published
+    auto(service, lead)
+    fake.gh.open_pr(branch)
+    ok(service.handle("merge", {"step": "S1"}, lead))
+    asked = len(fake.gh.calls)
+    body = ok(service.handle("close", {"step": "S1"}, lead))
+    assert body["merged"] is True and len(fake.gh.calls) == asked
+    assert service.runs.step(run_id, "S1")["merged"]["by"] == "lead merge"
+
+
+def test_manual_closes_an_open_pr_as_before_without_asking_github(published):
+    service, fake, lead, run_id, worker, branch = published
+    fake.gh.open_pr(branch)
+    body = ok(service.handle("close", {"step": "S1"}, lead))
+    assert body["merged"] is False and fake.killed == [worker] and fake.gh.calls == []
+    assert service.runs.step(run_id, "S1")["close_facts"]["merge"] == "unasked"
