@@ -44,7 +44,7 @@ prompt hook (brief.py `merge_line`), printed by `lead status` and read by NEXT.
 How far a run may go is the operator's call, said once when they hand the plan over: the whole plan, or
 through a named wave ("do phase 1 and stop"). It lived only in the lead's conversation, so a lead that was
 compacted, replaced or adopted lost it and scheduled the rest of the plan. So it is stored on the run
-(`lead_runs.scope`, rack_db.py V8), restated wherever a lead reads its run, and enforced here, in the store:
+(`lead_runs.scope`, with `plan_waves` and `scope_asked` beside it), restated wherever a lead reads its run, and enforced here, in the store:
 
 - `plan`: the whole plan. The lead may also add steps the plan does not name (a fix, a follow-on).
 - `wave`: through wave N, resolved at the moment it is set against the plan's dependency depths
@@ -55,7 +55,7 @@ compacted, replaced or adopted lost it and scheduled the rest of the plan. So it
   inside its own wave, since what waits on a repair could never start, and would only punish honest
   labelling, because a title that opens with a plan step id passes.
 - `registered`: no more steps. The run finishes the steps it holds and registers none.
-- None: unrecorded. A run started before V8 never said, and a guess would be the bug this fixes. Its
+- None: unrecorded. A run started before the `scope` column existed never said, and a guess would be the bug this fixes. Its
   registered steps still spawn (its lead registered them while it knew), a new one is refused, and the bridge
   asks the operator in the inbox (service.py `_ask_scope`) once. Their answer sets the scope. Until then the
   question's assumption, "No more steps", is what the store enforces, so KEEP and a dismissal both mean
@@ -533,7 +533,7 @@ class LeadRuns:
         return self.run(run_id)
 
     def note_plan_waves(self, run_id: str, waves: Mapping[str, int]) -> dict:
-        """A run started before V8 learns its plan's waves once, from its own frozen copy (service.py `_plan_waves`)."""
+        """A run with no `plan_waves` yet (started before the column existed) learns them once, from its own frozen copy (service.py `_plan_waves`)."""
         with self.db.write() as conn:
             conn.execute(
                 "UPDATE lead_runs SET plan_waves = ? WHERE id = ? AND plan_waves IS NULL", (json.dumps(dict(waves)), run_id)

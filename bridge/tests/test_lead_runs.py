@@ -345,7 +345,7 @@ def test_a_start_with_no_boundary_records_the_default_and_a_markdown_plan_has_no
 
 
 def make_historical(service, run_id: str) -> None:
-    """The run as a bridge before V8 left it: no scope, no waves."""
+    """The run as a bridge before the scope columns left it: no scope, no waves."""
     with service.runs.db.write() as conn:
         conn.execute("UPDATE lead_runs SET scope = NULL, plan_waves = NULL WHERE id = ?", (run_id,))
 

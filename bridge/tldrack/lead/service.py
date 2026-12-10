@@ -552,7 +552,7 @@ class LeadService:
             return 200, {"ok": True, "run": None, "text": text, "orphans": [o["id"] for o in orphans]}
         # A merge verified now is proof the CLI's reconcile, right after this, ticks the plan on.
         self._settle_merges(run, self._workers(run))
-        if run.get("scope") is None:  # an adopted run from before V8 learns its boundary from the operator, once
+        if run.get("scope") is None:  # a run with no recorded scope learns it from the operator, once
             self._ask_scope(run)
             run = self.runs.run(run["id"])
         view = self._view(run, live)
@@ -1643,7 +1643,7 @@ class LeadService:
         return outside_plan(run, self.runs.steps(run["id"]))
 
     def _plan_waves(self, run: Mapping) -> dict:
-        """`run` with its plan's waves known: a run from before V8 reads them once off its own frozen plan copy,
+        """`run` with its plan's waves known: a run with no `plan_waves` reads them once off its own frozen plan copy,
         the plan as it stood when the run started (runs.py § THE OPERATOR'S BOUNDARY)."""
         if run.get("plan_waves") is not None:
             return dict(run)

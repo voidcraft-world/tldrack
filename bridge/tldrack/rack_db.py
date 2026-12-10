@@ -192,8 +192,8 @@ ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
 #: The operator's boundary for a run, the plan's waves it was resolved against, and the inbox question that asks
-#: for it: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the note there. A run started before V8 has NULL
-#: `scope`, read as unrecorded, never guessed.
+#: for it: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the note there. A run started before these columns has
+#: NULL `scope`, read as unrecorded, never guessed.
 _SCHEMA_V8 = """
 ALTER TABLE lead_runs ADD COLUMN scope TEXT;
 ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
