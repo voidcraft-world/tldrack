@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tldrack.lead.runs import DEFAULT_PARALLEL
 from tldrack.lead.watcher import brief_typed
 
 
@@ -79,6 +80,15 @@ def merge_line(merge: str) -> str:
     )
 
 
+def ceiling_line(ceiling: int) -> str:
+    """The sentence a lead's every prompt carries about its worker ceiling (runs.py § THE WORKER CEILING), so the
+    operator's change reaches it on its next prompt or wake."""
+    return (
+        f"Worker ceiling: {ceiling} (the operator's MAX WORKERS on your pane). Keep your run's cap at or under it: "
+        f"`{CLI} cap <n>` up to {ceiling} when the plan has that many steps ready side by side."
+    )
+
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
@@ -125,9 +135,9 @@ def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | Non
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
 
 
-def lead_context(run_id: str | None, merge: str = "manual") -> str:
+def lead_context(run_id: str | None, merge: str = "manual", ceiling: int = DEFAULT_PARALLEL) -> str:
     where = f"You lead run {run_id}." if run_id else "You lead no run yet: `tldrack lead start --plan <file>`."
-    return f"{ROLE} {where} {merge_line(merge)}"
+    return f"{ROLE} {where} {merge_line(merge)} {ceiling_line(ceiling)}"
 
 
 def worker_context(run_id: str, step_id: str) -> str:
@@ -188,7 +198,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
-        return f"worker cap {d.get('from')} → {d.get('to')}"
+        by = " (the operator lowered your ceiling)" if d.get("by") == "ceiling" else ""
+        return f"worker cap {d.get('from')} → {d.get('to')}{by}"
     return f"{step or ''} {kind}".strip()
 
 
@@ -281,11 +292,13 @@ def status_text(
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
     merge: str = "manual",
+    ceiling: int = DEFAULT_PARALLEL,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
         lines.append("You lead no run.")
         lines.append(f"merge: {merge} · {merge_line(merge)}")
+        lines.append(f"workers: {ceiling_line(ceiling)}")
         lines.append(
             f'Start one: `{CLI} start --plan <file> --title "…"` (or `--plan -` with the plan on stdin),'
             f" then `{CLI} step add …` per step."
@@ -305,7 +318,10 @@ def status_text(
         if worker_live > run["parallel_max"]
         else ""
     )
-    lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    lines.append(
+        f"caps: {worker_live}/{run['parallel_max']} workers live{over} · ceiling {ceiling}"
+        f" · {run['spawns']}/{run['spawn_cap']} spawns"
+    )
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
     if any(s.get("worker_session") for s in steps):
         lines.append(WORKER_NAMES)

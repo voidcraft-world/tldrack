@@ -53,7 +53,18 @@ def test_the_setting_is_read_and_set_over_the_lead_surface(tmp_path):
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
     fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
     view = service.merge_view(lead)
-    assert view == {"session": lead, "lead": True, "run": run_id, "merge": "manual", "states": view["states"]}
+    assert view == {
+        "session": lead,
+        "lead": True,
+        "run": run_id,
+        "merge": "manual",
+        "states": view["states"],
+        # The MAX WORKERS stepper's facts (runs.py § THE WORKER CEILING): test_lead_ceiling.py.
+        "ceiling": 3,
+        "ceiling_max": 8,
+        "run_cap": 3,
+        "worker_live": 0,
+    }
     assert set(view["states"]) == {"auto", "manual"} and view["states"]["auto"]["label"] == "AUTO-MERGE"
     assert service.merge_view("vc-7") == {"session": "vc-7", "lead": False}, "a worker's or any other pane draws nothing"
     assert service.merge_view("gone") == {"session": "gone", "lead": False}
@@ -549,9 +560,18 @@ def test_the_pane_reads_and_flips_through_the_lead_routes(port):
         {"Origin": "https://evil.example", "X-VC-Decision-Secret": SECRET},
     ],
 )
-def test_only_the_operators_page_with_the_decision_secret_flips_a_setting(port, headers):
-    status, body = call(port, "POST", "/lead/merge-mode", {"lead": "vc-3", "merge": "auto"}, headers)
-    assert status == 403, body
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/lead/merge-mode", {"lead": "vc-3", "merge": "auto"}), ("/lead/ceiling", {"lead": "vc-3", "parallel": 8})],
+)
+def test_only_the_operators_page_with_the_decision_secret_flips_a_setting(port, headers, path, body):
+    status, answer = call(port, "POST", path, body, headers)
+    assert status == 403, answer
+
+
+def test_the_ceiling_passes_the_wall_like_the_merge_setting(port):
+    status, body = call(port, "POST", "/lead/ceiling", {"lead": "vc-3", "parallel": 4}, {**PAGE, "X-VC-Decision-Secret": SECRET})
+    assert status == 404 and "not a live LEAD" in body["error"], "past the wall, the service's own checks run"
 
 
 def test_the_work_persona_route_is_gone(port):
@@ -567,6 +587,7 @@ def test_the_browser_may_send_the_secret_to_the_merge_setting_and_to_no_other_le
         conn.close()
         return response.status, response.getheader("Access-Control-Allow-Headers") or ""
 
-    status, headers = allowed("/lead/merge-mode")
-    assert status == 204 and "X-VC-Decision-Secret" in headers
+    for path in ("/lead/merge-mode", "/lead/ceiling"):
+        status, headers = allowed(path)
+        assert status == 204 and "X-VC-Decision-Secret" in headers, path
     assert "X-VC-Decision-Secret" not in allowed("/lead/merge")[1]

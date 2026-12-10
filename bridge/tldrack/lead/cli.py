@@ -25,7 +25,7 @@ from tldrack.lead import plan_link
 from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
-from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
+from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
@@ -310,7 +310,12 @@ def status(as_json: bool) -> None:
 @lead.command()
 @click.option("--plan", "plan", required=True, help="The plan file (or - for stdin).")
 @click.option("--title", required=True)
-@click.option("--parallel", type=click.IntRange(1, MAX_PARALLEL), default=DEFAULT_PARALLEL, show_default=True)
+@click.option(
+    "--parallel",
+    type=click.IntRange(1, MAX_PARALLEL),
+    default=None,
+    help="The run's live-worker cap. Default: the operator's ceiling (MAX WORKERS on your pane); above it is clamped.",
+)
 @click.option(
     "--repo",
     help="The repository the run leads: a key from the worktree plugin's /repos, or a path in it. "
@@ -318,7 +323,7 @@ def status(as_json: bool) -> None:
 )
 @click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
 @click.option("--no-import", "no_import", is_flag=True, help="Do not convert a Markdown step plan into a tldrack plan first.")
-def start(plan: str, title: str, parallel: int, repo: str | None, base: str, no_import: bool) -> None:
+def start(plan: str, title: str, parallel: int | None, repo: str | None, base: str, no_import: bool) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
     pushed to the rack first, and the run then ticks it (lead/plan_link.py). A Markdown plan with
     `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import."""
@@ -328,7 +333,9 @@ def start(plan: str, title: str, parallel: int, repo: str | None, base: str, no_
         path, text = standard
     else:
         path, text = (None if plan == "-" else str(Path(plan).expanduser().resolve())), read_text(plan)
-    body: dict = {"plan_text": text, "plan_path": path, "title": title, "parallel": parallel, "base": base}
+    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base}
+    if parallel is not None:  # unset: the bridge takes the operator's ceiling (runs.py § THE WORKER CEILING)
+        body["parallel"] = parallel
     if repo is not None:
         body["repo"] = repo_arg(repo)
     show(post("start", body))
@@ -344,9 +351,11 @@ def repo_arg(value: str) -> str:
 @lead.command()
 @click.argument("parallel", type=click.IntRange(1, MAX_PARALLEL))
 def cap(parallel: int) -> None:
-    """Change the run's live-worker cap. Lowering it kills no worker; it only holds new spawns."""
+    """Change the run's live-worker cap, at or under the operator's ceiling (MAX WORKERS on your pane). Lowering it
+    kills no worker; it only holds new spawns."""
     result = post("cap", {"parallel": parallel})
-    click.echo(f"{result['run']}: worker cap {result['parallel']} ({result['worker_live']} live)")
+    ceiling = f", ceiling {result['ceiling']}" if "ceiling" in result else ""
+    click.echo(f"{result['run']}: worker cap {result['parallel']} ({result['worker_live']} live{ceiling})")
 
 
 @lead.group()
