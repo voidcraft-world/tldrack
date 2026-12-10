@@ -35,7 +35,7 @@ from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
-from tldrack.lead.keys import LeadKeys
+from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
 from tldrack.lead.close import (
     MERGED,
@@ -318,8 +318,16 @@ class LeadService:
         row = live.get(caller.session or "")
         other = self._identity(row)
         if other is not None and other != identity and (other in self.runs.lead_identities() or self._worker_lineage(other)):
+            if self._unfinished_adoption(identity, other):
+                raise KeylessError(f"'{caller.session}' never finished adopting that run: its CLI binds this lead's own key back")
             raise LeadError(f"'{caller.session}' is another agent of the rack: a lead's key speaks only for its own lead", 403)
         return identity
+
+    def _unfinished_adoption(self, key_identity: str, pane_identity: str) -> bool:
+        """The key an adoption issued to this pane's conversation, while the pane still wears the identity it was
+        adopted FROM: the restamp after the issue never happened (`verb_adopt`)."""
+        conversation = (self.keys.record(key_identity) or {}).get("conversation")
+        return self.keys.taken_over_from(conversation) == pane_identity
 
     def _keyless(self, caller: Caller, live: Mapping[str, dict]) -> str:
         if caller.key is not None:
@@ -919,9 +927,16 @@ class LeadService:
                 slot=identity,
             )
         except KeyHeldError as err:
-            # Never REKEY's to fix, so nothing is recorded as refused: this shell names ANOTHER lead's
-            # conversation, and binding it would hand that lead this one's token (lead/keys.py `issue`).
-            raise LeadError(f"{err}: bind from this lead's own shell, never another lead's", 409) from err
+            if self.keys.taken_over_from(conversation) != identity:
+                # Never REKEY's to fix, so nothing is recorded as refused: this shell names ANOTHER lead's
+                # conversation, and binding it would hand that lead this one's token (lead/keys.py `issue`).
+                raise LeadError(f"{err}: bind from this lead's own shell, never another lead's", 409) from err
+            # This pane's own conversation, taken by an adoption whose restamp never happened (`verb_adopt`):
+            # the run's key held it for no pane, so taking it back costs that run nothing a new adopt cannot redo.
+            try:
+                generation, token = self._issue(identity, str(conversation), "adoption undone", take_over=True)
+            except KeyWriteError as write_err:
+                raise LeadError(str(write_err), 503) from write_err
         except KeyWriteError as err:
             raise LeadError(str(err), 503) from err
         self._grants.pop(identity, None)
@@ -1890,13 +1905,19 @@ class LeadService:
         if self._lead_row(run, live) is not None:
             raise LeadError(f"{run['id']} already has a live lead", 409)
         own = dict(row.get("lineage") or {})
-        if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
-            raise LeadError("could not restamp this session with the run's identity", 500)
+        # The key first, the identity after: a key that fails to write leaves the pane as it was, and a pane
+        # that never got the run's identity (a crash here, a failed restamp) still wears its own, which is what
+        # lets its bind take its conversation back (`verb_bind`, lead/keys.py `taken_over_from`).
         try:
-            self._issue(run["lead_identity"], str(conversation), "adopt", take_over=True)
+            self._issue(run["lead_identity"], str(conversation), ADOPTED, take_over=True)
         except KeyWriteError as err:
-            self.bridge.restamp(session, own)  # back as it was: the adopter keeps its own key and identity
             raise LeadError(f"{err}: the run was not adopted", 503) from err
+        if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
+            try:
+                self._issue(identity, str(conversation), "adoption undone", take_over=True)
+            except KeyWriteError:
+                pass  # its pane's next bind takes the conversation back (`verb_bind`)
+            raise LeadError("could not restamp this session with the run's identity: the run was not adopted", 500)
         self.runs.set_run(run["id"], lead_session=session)
         self.runs.event(run["id"], "resumed", None, {"session": session})
         label = self.bridge.label_lead(session, run["title"])

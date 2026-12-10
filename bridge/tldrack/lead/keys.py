@@ -28,8 +28,10 @@ WHEN IT CHANGES.
 - RESUME (a fresh lead wearing a run's identity) and `lead adopt` (a launched lead taking a run over): the
   run's identity is re-issued to the new conversation. The old conversation's file is deleted and its digest
   replaced, so a lead still running somewhere else (the case this exists for) loses its authority at once.
-  One conversation holds one key: an issue revokes any other identity bound to that conversation, which is
-  how an adopter's own launch key goes.
+  One conversation holds one key: an adoption revokes the identity bound to that conversation before, which is
+  how an adopter's own launch key goes. The key is issued BEFORE the pane is restamped with the run's identity:
+  an adoption cut off between the two leaves a pane still wearing its own identity, which its CLI is told to
+  rebind (`no_key`), and whose bind takes its own conversation back (`taken_over_from`).
 - `lead end`: revoked, and its file deleted. A lead whose pane is still live gets a NEW key through a rebind,
   so it can start or adopt again, as before keys; its old conversation elsewhere stays locked out.
 - `lead bind`, which the CLI runs by itself when a LEAD verb answers `no_key` from a pane (lead/service.py
@@ -200,6 +202,10 @@ class KeyWriteError(Exception):
     """A key could not be written; the caller refuses the verb that needed it."""
 
 
+#: Why a key was issued by `lead adopt` (`taken_over_from` reads it).
+ADOPTED = "adopt"
+
+
 class KeyHeldError(Exception):
     """The conversation holds another identity's live key, and this issue may not take it (`issue`)."""
 
@@ -233,6 +239,26 @@ class LeadKeys:
                 "SELECT identity FROM lead_keys WHERE conversation = ? AND revoked_at IS NULL", (str(conversation).lower(),)
             ).fetchone()
         return row["identity"] if row is not None else None
+
+    def taken_over_from(self, conversation: object) -> str | None:
+        """The identity whose key on this conversation an ADOPTION took over, while the adopted key still holds
+        it: the adopter's own launch identity. lead/service.py `verb_adopt` restamps the pane only after that
+        issue, so a pane that still wears this identity is an adoption that never finished (a crash, a failed
+        restamp), and its bind may take its own conversation back (`verb_bind`)."""
+        if not conversation_ok(conversation):
+            return None
+        named = str(conversation).lower()
+        with self.db.read() as conn:
+            holder = conn.execute(
+                "SELECT identity, issued_at, why FROM lead_keys WHERE conversation = ? AND revoked_at IS NULL", (named,)
+            ).fetchone()
+            if holder is None or holder["why"] != ADOPTED:
+                return None
+            prior = conn.execute(
+                "SELECT identity FROM lead_keys WHERE conversation = ? AND identity != ? AND revoked_at = ?",
+                (named, holder["identity"], holder["issued_at"]),
+            ).fetchone()
+        return prior["identity"] if prior is not None else None
 
     def record(self, identity: str) -> dict | None:
         """The stored row for an identity: `conversation`, `generation`, `issued_at`, `revoked_at`, `why`."""

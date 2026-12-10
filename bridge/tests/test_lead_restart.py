@@ -174,6 +174,82 @@ def test_adoption_rotates_the_key_and_the_old_binding_loses_authority(tmp_path):
     assert service.keys.record(service.runs.run(run_id)["lead_identity"])["generation"] == 2
 
 
+def orphan(service, fake):
+    """A run whose lead is gone, and a freshly launched lead to adopt it."""
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    fake.drop(lead)
+    adopter = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    return run_id, adopter
+
+
+def test_a_failed_restamp_leaves_the_adopter_as_it_was(tmp_path):
+    service, fake, _ = build(tmp_path)
+    run_id, adopter = orphan(service, fake)
+    restamp = service.bridge.restamp
+    service.bridge.restamp = lambda *args: False
+    status, body = service.handle("adopt", {"run": run_id}, adopter)
+    assert status == 500 and "not adopted" in body["error"]
+    assert ok(service.handle("whoami", {}, adopter))["run"] is None, "its own key again, on its own identity"
+    service.bridge.restamp = restamp
+    assert ok(service.handle("adopt", {"run": run_id}, adopter))["run"] == run_id
+    assert ok(service.handle("status", {}, adopter))["run"] == run_id
+
+
+def test_a_key_that_fails_to_write_never_touches_the_adopters_identity(tmp_path, monkeypatch):
+    """The key is issued before the restamp, so a failed write leaves the pane as it was; no restamp back to
+    fail."""
+    service, fake, _ = build(tmp_path)
+    run_id, adopter = orphan(service, fake)
+    stamps = []
+    service.bridge.restamp = lambda session, stamp: stamps.append(stamp) and False
+    real_write = keys.write_key
+    monkeypatch.setattr(keys, "write_key", lambda path, token: (_ for _ in ()).throw(keys.KeyWriteError("disk full")))
+    status, body = service.handle("adopt", {"run": run_id}, adopter)
+    assert status == 503 and "not adopted" in body["error"] and stamps == []
+    monkeypatch.setattr(keys, "write_key", real_write)
+    assert ok(service.handle("whoami", {}, adopter))["run"] is None, "its own key, on its own identity"
+
+
+def test_an_adoption_cut_off_before_its_restamp_is_recovered_by_a_bind(tmp_path):
+    """A crash between the issue and the restamp: the conversation holds the run's key, the pane still wears its
+    own identity. The CLI is told `no_key`, its bind takes the conversation back, and the adopt can run again."""
+    service, fake, _ = build(tmp_path)
+    run_id, adopter = orphan(service, fake)
+    conversation = fake.conversations[adopter]
+    service.keys.issue(service.runs.run(run_id)["lead_identity"], conversation, keys.ADOPTED, take_over=True)
+    status, body = raw(service, "status", {}, adopter, service.key_in(adopter), at(adopter))
+    assert status == 403 and body["code"] == keys.NO_KEY, body
+
+    service.note_heard(adopter, f"%{adopter}", conversation)
+    fresh = ok(raw(service, "bind", {"conversation": conversation}, adopter, None, at(adopter)))["key"]
+    assert ok(raw(service, "whoami", {}, adopter, fresh, at(adopter)))["run"] is None
+    assert ok(service.handle("adopt", {"run": run_id}, adopter))["run"] == run_id
+    assert ok(service.handle("status", {}, adopter))["run"] == run_id
+
+
+def test_only_the_pane_an_adoption_was_cut_from_takes_its_conversation_back(tmp_path):
+    service, fake, _ = build(tmp_path)
+    run_id, adopter = orphan(service, fake)
+    other, _ = launch_and_start(service, fake, steps=("S1",))
+    conversation = fake.conversations[adopter]
+    service.keys.issue(service.runs.run(run_id)["lead_identity"], conversation, keys.ADOPTED, take_over=True)
+    service.note_heard(other, f"%{other}", conversation)
+    status, _ = raw(service, "bind", {"conversation": conversation}, other, None, at(other))
+    assert status == 409, "another lead's pane gets nothing from it"
+    assert service.keys.identity_of_conversation(conversation) == service.runs.run(run_id)["lead_identity"]
+    assert ok(service.handle("status", {}, other))["run"] != run_id, "nor does its own key change"
+
+
+def test_a_finished_adoption_is_never_taken_back(tmp_path):
+    service, fake, _ = build(tmp_path)
+    run_id, adopter = orphan(service, fake)
+    conversation = fake.conversations[adopter]
+    ok(service.handle("adopt", {"run": run_id}, adopter))
+    service.note_heard(adopter, f"%{adopter}", conversation)
+    ok(raw(service, "bind", {"conversation": conversation}, adopter, None, at(adopter)))  # wears the run's identity
+    assert ok(service.handle("status", {}, adopter))["run"] == run_id, "the bind rotated the RUN's key, as before"
+
+
 def test_resume_rotates_the_runs_key_too(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, run_id = launch_and_start(service, fake, steps=("S1",))
