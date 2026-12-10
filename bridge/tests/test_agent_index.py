@@ -5,8 +5,11 @@ import json
 from tldrack.agent_index import (
     AgentIndexReader,
     IndexEntry,
+    ParkEnd,
     one_per_session,
+    parked_conversations,
     parse_index_entry,
+    parse_park_end,
     parse_ps_table,
     place_on_panes,
     tmux_pane_of,
@@ -281,3 +284,88 @@ def test_still_running_needs_positive_evidence_of_death():
     assert not dead.still_running(entry)
     recycled = AgentIndexReader(list, alive=lambda pid: True, started=lambda pid: "Fri Oct  9 01:00:00 2026")
     assert not recycled.still_running(entry)
+
+
+# ── a parked conversation: Claude's background host (module docstring § A PARKED CONVERSATION) ──────────────
+
+JOB = "0a1b2c3d"
+PARKED = "0a1b2c3d-0000-4000-8000-00000000000a"
+
+
+def parker(**over):
+    """The pane's Claude after a park: `raw()`, idle, naming the job it parked."""
+    return raw(**{"status": "idle", "parkedJobId": JOB, **over})
+
+
+def host(**over):
+    """The background host's entry for that job: a new conversation, no `tmux`."""
+    body = raw(**{"pid": 60002, "kind": "bg", "jobId": JOB, "sessionId": PARKED, "status": "busy", **over})
+    del body["tmux"]
+    return body
+
+
+def park_reader(tmp_path, **kwargs):
+    kwargs = {"alive": lambda pid: True, "started": lambda pid: STARTED, "panes": SPIKE_PANE, **kwargs}
+    return AgentIndexReader(lambda: [str(tmp_path)], **kwargs)
+
+
+def test_both_ends_of_a_park_parse():
+    assert parse_park_end(parker(), 50001) == ParkEnd(JOB, 50001, "Thu Oct 1 09:00:00 2026", pane="%2")
+    assert parse_park_end(host(sessionId=PARKED.upper()), 60002) == ParkEnd(
+        JOB, 60002, "Thu Oct 1 09:00:00 2026", conversation=PARKED
+    )
+    assert parse_index_entry(host(), 60002) is None, "a host has no pane, so it is no row's entry"
+
+
+def test_an_entry_that_is_neither_end_of_a_park_is_none():
+    assert parse_park_end(raw(), 50001) is None, "a Claude that parked nothing"
+    assert parse_park_end(parker(), 50002) is None, "the filename's pid rules"
+    assert parse_park_end(parker(procStart=""), 50001) is None
+    for bad in (None, 7, "", "x" * 65, "../job", "a b"):
+        assert parse_park_end(parker(parkedJobId=bad), 50001) is None, bad
+        assert parse_park_end(host(jobId=bad), 60002) is None, bad
+    assert parse_park_end(host(kind="interactive"), 60002) is None, "only the background host runs a parked job"
+    assert parse_park_end(host(sessionId="not-a-uuid"), 60002) is None
+    in_a_pane = {**host(), "tmux": "other:@4.%4"}
+    assert parse_park_end(in_a_pane, 60002) is None, "an entry in a pane is only ever the parking end"
+
+
+def test_a_park_joins_on_its_job_and_a_contested_job_says_nothing():
+    pane, running = ParkEnd(JOB, 1, STARTED, pane="%2"), ParkEnd(JOB, 2, STARTED, conversation=PARKED)
+    assert parked_conversations([pane, running]) == {PARKED: "%2"}
+    assert parked_conversations([pane]) == {} and parked_conversations([running]) == {}
+    assert parked_conversations([pane, running, ParkEnd(JOB, 3, STARTED, pane="%3")]) == {}, "two panes parked it"
+    twin = ParkEnd(JOB, 4, STARTED, conversation="0a1b2c3d-0000-4000-8000-00000000000b")
+    assert parked_conversations([pane, running, twin]) == {}, "two hosts run it"
+    assert parked_conversations([pane, ParkEnd("ffffffff", 2, STARTED, conversation=PARKED)]) == {}, "another job"
+
+
+def test_the_reader_finds_the_pane_a_conversation_was_parked_from(tmp_path):
+    write_index(tmp_path, 50001, parker())
+    write_index(tmp_path, 60002, host())
+    reader = park_reader(tmp_path)
+    assert reader.parked_pane(PARKED) == ("vc-spike", "%2")
+    assert reader.parked_pane(PARKED.upper()) == ("vc-spike", "%2")
+    assert reader.parked_pane(SID) is None, "the pane's own conversation was not parked"
+    assert reader.parked_pane("0a1b2c3d") is None and reader.parked_pane(None) is None
+    assert park_reader(tmp_path, panes=panes(p2="renamed")).parked_pane(PARKED) == ("renamed", "%2")
+    assert list(reader.read()) == ["vc-spike"], "and the pane's row is read as before"
+
+
+def test_a_park_is_believed_only_while_both_ends_live_and_its_pane_does(tmp_path):
+    write_index(tmp_path, 50001, parker())
+    write_index(tmp_path, 60002, host())
+    assert park_reader(tmp_path, alive=lambda pid: pid != 60002).parked_pane(PARKED) is None, "the host died"
+    assert park_reader(tmp_path, alive=lambda pid: pid != 50001).parked_pane(PARKED) is None, "the pane's Claude died"
+    recycled = park_reader(tmp_path, started=lambda pid: STARTED if pid == 50001 else "Fri Oct  9 01:00:00 2026")
+    assert recycled.parked_pane(PARKED) is None, "the host's pid belongs to another process now"
+    assert park_reader(tmp_path, panes=panes(p9="elsewhere")).parked_pane(PARKED) is None, "the pane is gone"
+
+
+def test_a_park_never_joins_across_config_dirs(tmp_path):
+    write_index(tmp_path / "a", 50001, parker())
+    write_index(tmp_path / "b", 60002, host())
+    reader = AgentIndexReader(
+        lambda: [str(tmp_path / "a"), str(tmp_path / "b")], alive=lambda pid: True, started=lambda pid: STARTED, panes=SPIKE_PANE
+    )
+    assert reader.parked_pane(PARKED) is None

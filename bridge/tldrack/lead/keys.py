@@ -17,7 +17,7 @@ role, because a key is something the bridge writes and could lose (a lost key is
 because the data role may be a directory the operator syncs or commits.
 
 HOW THE LEAD FINDS IT. Claude Code puts its conversation id in every command it runs (`CONVERSATION_ENV`), and
-that id survives a resume, in tmux or not. The CLI reads the file that id names, else (in a pane, with no id)
+that id survives a resume, in tmux or not (a park is the move that changes it: § A PARKED LEAD). The CLI reads the file that id names, else (in a pane, with no id)
 the slot its pane's lineage names, and sends the token in `KEY_HEADER` on every LEAD verb (lead/cli.py). The
 launch knows the conversation before the lead does: it starts Claude with `--session-id <uuid>` it minted,
 writes the file first, then spawns. A rebind answers with the token itself, and the CLI writes it into ITS
@@ -35,7 +35,7 @@ WHEN IT CHANGES.
 - `lead end`: revoked, and its file deleted. A lead whose pane is still live gets a NEW key through a rebind,
   so it can start or adopt again, as before keys; its old conversation elsewhere stays locked out.
 - `lead bind`, which the CLI runs by itself when a LEAD verb answers `no_key` from a pane (lead/service.py
-  `verb_bind`). Two proofs, and the caller supplies neither:
+  `verb_bind`; with no pane it is § A PARKED LEAD's). Two proofs, and the caller supplies neither:
   - the PANE comes only from `X-VC-Pane` resolved to a live row wearing a lead identity, never from a
     `session` in a body or a `?session=` query;
   - the CONVERSATION must be one that this same pane's own hook relay named earlier (`note_heard`, fed only
@@ -53,6 +53,21 @@ WHEN IT CHANGES.
   while the pane wears that identity, and goes sooner once a key is bound or the bridge restarts: an old CLI
   never binds, so the clock is what ends its pane-name authority. Every 403 that a rebind cannot fix names it.
 
+A PARKED LEAD. Claude can move a lead's conversation out of its pane and into Claude's own background host
+(agent_index.py § A PARKED CONVERSATION owns what that is and how it was measured). There the conversation has
+a NEW id, so the file its key lives in no longer answers, and a shell with no pane: nothing to bind from, and
+nothing the operator's REKEY reaches, since a grant is a pane's. Such a lead was locked out of its run until
+someone passed its CLI the pane's name by hand. So a rebind that names no pane is read as a park:
+- the PANE is the one Claude's own session index says parked that conversation, live and wearing a lead
+  identity. The bridge reads both ends of the park itself; the caller supplies only the conversation id it is
+  looked up by, which names a pane or names nothing;
+- that record is the CONVERSATION's evidence too, in place of the relay's: a parked conversation's hooks name
+  no pane, so `note_heard` never hears it.
+The key rotates onto the parked conversation, as any rebind's does, so the pane's earlier conversation loses
+it. The CLI tries this by itself whenever a shell with no pane is answered `no_key`. An index that shows no
+park (an older Claude, a format that drifted) leaves what there was before: the operator's REKEY, and a call
+that names the pane itself (`TMUX_PANE=<pane id> tldrack lead …`).
+
 ROLES. A key authorizes the LEAD verbs (`LEAD_VERBS` below) for its identity's run and nothing else: worker
 verbs stay on the worker's pane and lineage (a worker is spawned into tmux by the bridge and never moves),
 and the operator's verbs (`OPERATOR_VERBS`) refuse any request that carries a key. Those refusals, and the one
@@ -62,11 +77,12 @@ verb accepts a pane name as a lead's authority, and the operator's verbs need th
 GUARDS FOLLOW THE KEY. A lead outside tmux still sends its hooks; with no pane they resolve to nothing. The
 bridge then resolves such a hook to the lead whose LIVE key was issued to the conversation the hook names
 (`identity_of_conversation`), for the lead's guards only (no Edit, its role restated): that path grants
-nothing and writes nothing.
+nothing and writes nothing. A parked lead that has not bound yet holds no key on its new conversation, so its
+guards find it by its park instead (§ A PARKED LEAD), on the same terms.
 
 WHAT IT IS NOT. Every agent on the rack runs as the operator's user, so a process that reads this account's
-files can read a key, as it can read rack.sqlite (decision_secret.py owns that caveat), and `X-VC-Pane` is a
-header like any other. The key closes the accidents and the cheap claims: a pane name, a reused session name,
+files can read a key, as it can read rack.sqlite (decision_secret.py owns that caveat), `X-VC-Pane` is a
+header like any other, and Claude's session index is this account's own files. The key closes the accidents and the cheap claims: a pane name, a reused session name,
 a lead in a pane it no longer runs in, an old lead after adoption, a hook record posted under a session's
 name. It is never written into a prompt, a status, `/lead/state`, an error or a log line; the one answer that
 carries it is a granted rebind's, which travels to the pane that asked, over loopback. The tests check each.

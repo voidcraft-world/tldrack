@@ -281,6 +281,12 @@ class StateArbiter:
     def stop(self) -> None:
         self._stop.set()
 
+    def parked_pane(self, conversation: object) -> tuple[str, str] | None:
+        """`(session, pane)` of the pane whose Claude parked this conversation into its background host
+        (agent_index.py § A PARKED CONVERSATION). None before `start`, for the reason the class gives: a
+        handler a test built never reads this machine's real Claude sessions."""
+        return self._reader.parked_pane(conversation) if self._thread is not None else None
+
     def last_index(self) -> dict[str, IndexEntry]:
         """The most recent read — `/restore` asks it which conversations are open."""
         with self._lock:

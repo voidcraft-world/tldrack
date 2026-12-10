@@ -152,6 +152,9 @@ class FakeReader:
     def read(self):
         return dict(self.index)
 
+    def parked_pane(self, conversation):
+        return ("vc-2", "%2")
+
     def still_running(self, entry):
         return entry.pid in self.running
 
@@ -649,3 +652,16 @@ def test_an_unread_process_table_is_no_count_and_writes_nothing_for_an_idle_entr
     assert arbiter.tick() == [] and store.get("vc-2")["state"] == "background"
     processes.text = ""  # a table that reads, and holds no child: now it is free
     assert arbiter.tick() == [("vc-2", "free")]
+
+
+def test_only_a_started_arbiter_reads_a_park():
+    """A handler a test built never starts its arbiter, so it never reads this machine's real Claude sessions."""
+    arbiter = StateArbiter(
+        StatusStore(), FakeReader({}), on_correction=lambda *a: None, on_changed=lambda: None, process_table=FakeProcesses()
+    )
+    assert arbiter.parked_pane("a conversation") is None
+    arbiter.start()
+    try:
+        assert arbiter.parked_pane("a conversation") == ("vc-2", "%2")
+    finally:
+        arbiter.stop()
