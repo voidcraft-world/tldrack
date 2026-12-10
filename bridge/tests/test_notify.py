@@ -432,6 +432,53 @@ def test_an_event_opens_a_named_door_never_a_url_of_the_callers():
     assert sink.published[1]["click"] != EVENT_DOORS["laya_recent"], "no door: the configured click, as before"
 
 
+class RefusingSink:
+    """A transport that answers every publish with `status` (None: no answer at all, the network is down)."""
+
+    name = "refusing"
+
+    def __init__(self, status=None):
+        self.last_refusal = status
+        self.published = []
+
+    def publish(self, **kwargs):
+        self.published.append(kwargs)
+        return False
+
+
+def test_a_failed_event_spends_no_budget_unit():
+    bridge, sink = daemon([], sink=RefusingSink())
+    for _ in range(NOTIFY_DAILY_BUDGET + 5):
+        assert bridge.send_event("t", "b") == (False, "transport")
+    assert bridge.state()["sent_today"] == 0, "the budget guards the phone, and a failed send never reached it"
+    assert len(sink.published) == NOTIFY_DAILY_BUDGET + 5
+    sink.publish = lambda **kwargs: True
+    assert bridge.send_event("t", "b") == (True, "sent") and bridge.state()["sent_today"] == 1
+
+
+def test_a_permanent_refusal_is_told_from_a_transient_one():
+    for status, reason in ((403, "rejected"), (400, "rejected"), (429, "transport"), (408, "transport"), (502, "transport")):
+        bridge, _ = daemon([], sink=RefusingSink(status))
+        assert bridge.send_event("t", "b") == (False, reason), status
+    plain, _ = daemon([], sink=type("Plain", (), {"name": "plain", "publish": lambda self, **kw: False})())
+    assert plain.send_event("t", "b") == (False, "transport"), "a sink that cannot say reads as transient"
+
+
+def test_the_ntfy_sink_keeps_the_status_of_its_last_refusal(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    sink = NtfySink(TOPIC)
+    answers = [urllib.error.HTTPError(sink.url, 403, "Forbidden", {}, None), urllib.error.URLError("down")]
+
+    def fake_urlopen(request, timeout):
+        raise answers.pop(0)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal == 403
+    assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal is None
+
+
 def test_an_event_survives_a_raising_sink():
     bridge, _ = daemon([], sink=ExplodingSink())
     assert bridge.send_event("t", "b") == (False, "sink-failed")

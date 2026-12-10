@@ -2001,10 +2001,10 @@ class LeadService:
         self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} queued for {lead['session']} ({len(events)} events)")
         return True
 
-    def _wake_of(self, run: Mapping, live: Mapping[str, dict]) -> dict | None:
+    def _wake_of(self, run: Mapping, live: Mapping[str, dict], unheard: list[dict] | None = None) -> dict | None:
         """The run's oldest event its lead has not heard, its age and why its wake has not landed (lead/stall.py
-        `outstanding`), or None when the lead has heard everything."""
-        unheard = self.runs.unwoken(run["id"])
+        `outstanding`), or None when the lead has heard everything. `unheard`: `runs.unwoken`, when already read."""
+        unheard = self.runs.unwoken(run["id"]) if unheard is None else unheard
         if not unheard:
             return None
         oldest = min(unheard, key=lambda e: (e["at"], e["id"]))
@@ -2027,9 +2027,17 @@ class LeadService:
         """§ THE WAKE, 5, for one run: open or close its episode, page the operator once. True when the row changed."""
         run_id, now = run["id"], self._clock()
         lead = self._lead_row(run, live)
-        wake = self._wake_of(run, live)
+        unheard = self.runs.unwoken(run_id)
+        wake = self._wake_of(run, live, unheard)
         in_turn = lead is not None and lead.get("state") in TURN_STATES
-        record, edge = stall.advance(self.stalls.get(run_id), wake, in_turn=in_turn, now=now, threshold=self.stall_seconds)
+        record, edge = stall.advance(
+            self.stalls.get(run_id),
+            wake,
+            unheard={e["id"] for e in unheard},
+            in_turn=in_turn,
+            now=now,
+            threshold=self.stall_seconds,
+        )
         who = lead["session"] if lead else run.get("lead_session")
         if edge == "opened" and wake is not None:
             self.bridge.log(
@@ -2037,7 +2045,7 @@ class LeadService:
                 f" {int(wake['age'] // 60)}m: {wake['reason']}"
             )
         elif edge == "closed":
-            self.bridge.log(f"lead watcher: {run_id}'s lead heard its events: the stall is over")
+            self.bridge.log(f"lead watcher: {run_id}'s lead heard the stalled wake: the stall is over")
         episode = (record or {}).get("episode")
         if wake is not None and episode is not None and stall.page_due(episode, now):
             name = (self.bridge.worker_label(who) if who else None) or who
@@ -2051,6 +2059,8 @@ class LeadService:
             after = episode["page"]
             if sent:
                 self.bridge.log(f"lead watcher: {run_id}'s stall paged the operator")
+            elif after["state"] == "failed":  # said once: a failed page is never tried again
+                self.bridge.log(f"lead watcher: {run_id}'s stall page failed for good ({after['error']}): the row still shows it")
             elif after["state"] != "off" or before.get("state") != "off":
                 self.bridge.log(
                     f"lead watcher: {run_id}'s stall page not sent ({reason}): next try in {int(after['next_try'] - now)}s"

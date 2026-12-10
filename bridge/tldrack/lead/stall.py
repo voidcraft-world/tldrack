@@ -14,16 +14,25 @@ This module turns that silence into three things, from one fact: the run's OLDES
    the turn ends, so it restarts the clock (`free_since`), and a long turn is never a stall. A run with no live
    lead counts: overnight, nobody resuming it is the stall.
 3. ONE PUSH. An episode pages the operator once, through the configured ntfy channel, as a pointer (a session
-   name, a run id, a count, an age, and the bridge's own hold text: never an event's words). A transient failure
-   (the transport, a raising sink, the daily budget) is recorded on the episode and retried with backoff,
-   `RETRY_FIRST_SECONDS` doubling to `RETRY_MAX_SECONDS`; phone pushes switched off or never configured are
-   recorded as `off` and looked at again every `OFF_RECHECK_SECONDS`, so turning them on still pages an open
-   episode. A rack page on screen does NOT hold the push, unlike notify.py's property 2: the case this exists
-   for is a run stalled overnight in front of a screen nobody is reading, and an episode is one push however long.
+   name, a run id, a count, an age, and the bridge's own hold text: never an event's words). Every failed try is
+   recorded on the episode:
+   - transient (the transport, a raising sink, the daily budget, a 429): retried with backoff,
+     `RETRY_FIRST_SECONDS` doubling to `RETRY_MAX_SECONDS`, at most `MAX_PAGE_ATTEMPTS` tries in all;
+   - permanent (`PERMANENT_REASONS`: ntfy refused the request with a 4xx, the topic cannot be used): `failed`
+     at once, logged once, never tried again, since no retry changes that answer;
+   - off (phone pushes switched off or never configured): no try at all, looked at again every
+     `OFF_RECHECK_SECONDS`, so turning them on still pages an open episode.
+   A failed try costs the shared daily budget nothing (notify.py `send_event` charges only an accepted push), and
+   the cap bounds the retries, so a night with no network cannot spend the budget every other push needs.
+   A rack page on screen does NOT hold the push, unlike notify.py's property 2: the case this exists for is a run
+   stalled overnight in front of a screen nobody is reading, and an episode is one push however long.
 
-An episode closes on CONFIRMED handling only: every outstanding event woken by a wake line the typist proved
-sent, or shown by `lead status`. A lead that merely turns busy keeps the row stalled until it has heard. The
-next overdue wake is a fresh episode and a fresh push.
+An episode belongs to ITS OWN wake: the oldest unheard event when it opened (`event`). It closes on CONFIRMED
+handling of that event only: woken by a wake line the typist proved sent, or shown by `lead status`. A lead that
+merely turns busy keeps the row stalled until it has heard. Events that arrived later and still wait do not hold
+it open (their line queues behind the stalled one, pane_typist.py's order), so the stall the operator was paged
+for ends when its own wake lands, and the clock restarts from that moment: a later wake that stalls in turn is a
+fresh episode and a fresh push.
 
 The episode is persisted (`StallBook`, one JSON file beside the run folders), so a bridge restart neither pages
 twice for one episode nor forgets one that was mid-retry. The decisions are pure functions over plain dicts, so
@@ -35,7 +44,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +56,13 @@ STALL_ENV = "TLDRACK_LEAD_STALL_MINUTES"
 RETRY_FIRST_SECONDS = 30.0
 RETRY_MAX_SECONDS = 15 * 60.0
 OFF_RECHECK_SECONDS = 10 * 60.0
+#: How many failed tries an episode's page gets before it is `failed` for good: 30 s doubling to 15 min spans
+#: about 45 minutes of a network that is down.
+MAX_PAGE_ATTEMPTS = 8
 #: notify.py `NotifyDaemon.send_event` reasons that mean nobody is configured to hear: not a failure, looked at again.
-OFF_REASONS = ("unconfigured", "disabled", "no-sink")
+OFF_REASONS = ("unconfigured", "disabled")
+#: Reasons no retry changes: ntfy refused the request (notify.py `REFUSED`), or the configured topic is not usable.
+PERMANENT_REASONS = ("rejected", "no-sink", "bad-door")
 #: The push's title, and the words the rack's row says.
 STALLED = "LEAD STALLED"
 
@@ -108,19 +122,32 @@ def outstanding(unheard: Sequence[Mapping[str, Any]], *, reason: str, tried: boo
 
 
 def advance(
-    record: Mapping[str, Any] | None, wake: Mapping[str, Any] | None, *, in_turn: bool, now: float, threshold: float
+    record: Mapping[str, Any] | None,
+    wake: Mapping[str, Any] | None,
+    *,
+    unheard: Collection[int],
+    in_turn: bool,
+    now: float,
+    threshold: float,
 ) -> tuple[dict | None, str | None]:
     """One tick of a run's episode: (the new record, `opened` | `closed` | None). Pure.
 
-    `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer; `in_turn` says the
-    lead is mid-turn. A record with nothing in it is None, so a quiet run costs the book nothing."""
+    `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer and `unheard` the ids
+    of every event the lead has not heard; `in_turn` says the lead is mid-turn. The episode closes when its own
+    event is no longer unheard, whatever came after it. A record with nothing in it is None, so a quiet run costs
+    the book nothing."""
     record = dict(record or {})
     episode = record.get("episode")
+    free_since = record.get("free_since")
+    edge = None
+    if episode is not None and episode.get("event") not in unheard:
+        # Its own wake was handled: the stall is over, and a later wake's clock starts now.
+        episode, edge, free_since = None, "closed", now
     if wake is None:
-        return None, "closed" if episode else None
-    free_since = None if in_turn else (record.get("free_since") or now)
-    if episode is None and not in_turn:
-        clock = max(float(wake["since"]), float(free_since or now))
+        return None, edge
+    free_since = None if in_turn else (now if free_since is None else free_since)
+    if episode is None and edge is None and free_since is not None:
+        clock = max(float(wake["since"]), float(free_since))
         if now - clock >= threshold:
             episode = {
                 "opened_at": now,
@@ -130,26 +157,32 @@ def advance(
             }
             return {"free_since": free_since, "episode": episode}, "opened"
     if free_since is None and episode is None:
-        return None, None
-    return {"free_since": free_since, "episode": episode}, None
+        return None, edge
+    return {"free_since": free_since, "episode": episode}, edge
 
 
 def page_due(episode: Mapping[str, Any] | None, now: float) -> bool:
-    """Is this episode's push owed now: never sent, and its next try has come?"""
+    """Is this episode's push owed now: neither sent nor given up, and its next try has come?"""
     if not episode:
         return False
     page = episode.get("page") or {}
-    return page.get("state") != "sent" and now >= float(page.get("next_try") or 0.0)
+    return page.get("state") not in ("sent", "failed") and now >= float(page.get("next_try") or 0.0)
 
 
 def paged(page: Mapping[str, Any], sent: bool, reason: str, now: float) -> dict:
-    """The page record after one try. Pure: a send, an `off` channel, or a failure and its backoff."""
+    """The page record after one try. Pure: a send, an `off` channel, a permanent refusal, or a transient failure
+    and its backoff, until `MAX_PAGE_ATTEMPTS` tries have failed."""
     attempts = int(page.get("attempts") or 0)
     if sent:
         return {"state": "sent", "attempts": attempts + 1, "next_try": None, "sent_at": now, "error": None}
     if reason in OFF_REASONS:
         return {**page, "state": "off", "next_try": now + OFF_RECHECK_SECONDS, "error": reason}
     attempts += 1
+    if reason in PERMANENT_REASONS:
+        return {"state": "failed", "attempts": attempts, "next_try": None, "sent_at": None, "error": reason}
+    if attempts >= MAX_PAGE_ATTEMPTS:
+        error = f"gave up after {attempts} tries: {reason}"
+        return {"state": "failed", "attempts": attempts, "next_try": None, "sent_at": None, "error": error}
     wait = min(RETRY_FIRST_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
     return {"state": "retrying", "attempts": attempts, "next_try": now + wait, "sent_at": None, "error": reason}
 

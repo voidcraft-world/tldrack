@@ -97,7 +97,7 @@ export const lead_wake_schema = z.object({
 export type LeadWake = z.infer<typeof lead_wake_schema>;
 
 /** The operator's page for a stall: owned by `bridge/tldrack/lead/stall.py` `paged`. */
-export const LEAD_STALL_PAGES = ['due', 'sent', 'retrying', 'off'] as const;
+export const LEAD_STALL_PAGES = ['due', 'sent', 'retrying', 'off', 'failed'] as const;
 
 /**
  * An open LEAD STALLED episode: a wake overdue past the bridge's threshold, until the lead has heard every event.

@@ -17,6 +17,11 @@ and a wedged notifier that stalls the bridge would be a far worse bug than a
 missed push. Same contract as `hook_command`'s 2s curl timeout and progress.py's
 "the ledger is observability, never control flow".
 
+A sink MAY also carry `last_refusal: int | None`, the transport's status code for the
+last publish it refused (an HTTP 4xx or 5xx), None after a success or a failure that
+never got an answer. `notify.py` `refusal_reason` reads it to tell a permanent refusal,
+which no retry will change, from a transient one; a sink without it reads as transient.
+
 Deliberately kwargs rather than a shared dataclass: a dataclass here would have
 to be imported by `notify.py` AND every sink, which is a cycle waiting to happen
 the moment a sink wants to consult policy. Five keyword arguments cost nothing.

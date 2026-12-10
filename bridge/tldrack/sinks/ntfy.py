@@ -87,6 +87,9 @@ class NtfySink:
             raise ValueError(f"ntfy topic must match {NTFY_TOPIC_RE.pattern} (long enough not to be guessable)")
         self._topic = topic
         self._server = server.rstrip("/")
+        #: The HTTP status of the last publish ntfy answered with a refusal, None after a success or a network
+        #: failure: what lets a caller tell a permanent answer (403, a bad topic) from a transient one (sinks/__init__.py).
+        self.last_refusal: int | None = None
 
     @property
     def url(self) -> str:
@@ -118,6 +121,7 @@ class NtfySink:
         if click:
             headers["Click"] = header_safe(click, 256)
 
+        self.last_refusal = None
         request = urllib.request.Request(
             self.url,
             data=body[:MAX_BODY_CHARS].encode("utf-8"),
@@ -130,6 +134,7 @@ class NtfySink:
         except urllib.error.HTTPError as err:
             # 429 here is ntfy's daily cap, which our own budget should have
             # prevented reaching — say so rather than logging a bare number.
+            self.last_refusal = err.code
             hint = " (ntfy rate limit — check the daily budget)" if err.code == 429 else ""
             print(f"tldrack: ntfy refused the notification: {err.code}{hint}", file=sys.stderr)
         except (urllib.error.URLError, OSError, ValueError) as err:

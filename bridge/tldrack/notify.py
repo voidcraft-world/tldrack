@@ -103,6 +103,18 @@ EVENT_TAGS_RE = re.compile(r"[a-z0-9_]{1,32}(,[a-z0-9_]{1,32}){0,2}")
 #: over phone-link; the deep link is owned by `android/` `LayaRules.kt` `LINK_SCHEME`).
 EVENT_DOORS: dict[str, str] = {"laya_recent": "tldrack://review"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+#: `send_event`'s reason for a publish the transport refused for good (a 4xx: a bad or reserved topic, a forbidden
+#: request), which retrying cannot change; every other failed publish is `transport`.
+REFUSED = "rejected"
+#: 4xx answers that are about timing, not the request: worth another try later.
+TRANSIENT_REFUSALS = frozenset({408, 425, 429})
+
+
+def refusal_reason(status: object) -> str:
+    """`rejected` for a permanent refusal (a 4xx other than `TRANSIENT_REFUSALS`), else `transport`."""
+    if isinstance(status, int) and 400 <= status < 500 and status not in TRANSIENT_REFUSALS:
+        return REFUSED
+    return "transport"
 
 
 def _event_text(text: str, limit: int) -> str:
@@ -837,6 +849,8 @@ class NotifyDaemon:
         a batch caller's step, a long run), or the bridge's own (a LEAD's overdue wake, at
         `PRIORITY_HIGH`: lead/stall.py). `(sent, reason)`; never raises. `door` names where a
         tap lands (`EVENT_DOORS`); an unknown name is refused before anything is spent.
+        A failed publish is `transport`, or `rejected` when the sink says the refusal is
+        permanent (`refusal_reason`).
 
         Not the agent policy above: an event happens once, so there is no grace,
         cooldown or coalescing to apply, and presence is NOT checked — the run being
@@ -844,6 +858,11 @@ class NotifyDaemon:
         `enabled`, the daily budget (a looping caller cannot spam the phone), and
         pointer-only text — the caller's strings are cut to `EVENT_TITLE_MAX` /
         `EVENT_BODY_MAX` and stripped of control characters here, not trusted to be.
+
+        The budget is charged only for a push the transport ACCEPTED: it guards the phone,
+        and a failed send never reaches it. Charging failures let a caller retrying through
+        a night with no network (lead/stall.py) spend the day's budget on nothing and block
+        every push after it, its own included. Bounding those retries is the caller's job.
         """
         if door is not None and door not in EVENT_DOORS:
             return False, "bad-door"
@@ -858,7 +877,6 @@ class NotifyDaemon:
         sink = self._sink_factory(config)
         if sink is None:
             return False, "no-sink"
-        self._ledger.record((), time.monotonic())
         try:
             sent = sink.publish(
                 title=_event_text(title, EVENT_TITLE_MAX),
@@ -870,9 +888,12 @@ class NotifyDaemon:
         except Exception as err:  # noqa: BLE001 - a sink may never break its caller
             print(f"tldrack: {getattr(sink, 'name', 'sink')} raised ({err}) — event dropped", file=sys.stderr)
             return False, "sink-failed"
-        self._signal("ping_sent", None, "event")
         self._pushed("event", (), _event_text(title, EVENT_TITLE_MAX), sent)
-        return bool(sent), "sent" if sent else "transport"
+        if not sent:
+            return False, refusal_reason(getattr(sink, "last_refusal", None))
+        self._ledger.record((), time.monotonic())
+        self._signal("ping_sent", None, "event")
+        return True, "sent"
 
     def state(self) -> dict:
         """Everything a client needs to render the toggle. No topic — that is a
