@@ -5,17 +5,34 @@ checks before it merges a step's pull request."""
 import json
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 
 import pytest
+from click.testing import CliRunner
 from dev_page import DEV_SETTINGS
 from lead_fakes import H1, H2, build, launch_and_start, ok, publish, worker_appears
 
 from tldrack import main as main_module
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
-from tldrack.lead.merge import MergeFacts, checks_of, decide_merge, gets_checks, habit
+from tldrack.lead import cli as lead_cli
+from tldrack.lead.merge import (
+    BACKOFF,
+    GH_TIMEOUT,
+    MERGE_ATTEMPTS,
+    MERGE_CLI_TIMEOUT,
+    MERGE_DEADLINE,
+    MergeFacts,
+    checks_of,
+    decide_merge,
+    gets_checks,
+    habit,
+    retry_wait,
+    retryable,
+    transient,
+)
 from tldrack.lead.runs import CI_NOT_STARTED, ci_overlay, next_actions
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
@@ -493,6 +510,219 @@ def test_habit_follows_history_within_what_the_repository_allows():
     assert habit({"rebaseMergeAllowed": True}, [1, 1]) == "--rebase"
     assert habit({"squashMergeAllowed": True}, [2, 2]) == "--squash", "a habit the repository no longer allows yields"
     assert habit(every, []) == "--merge" and habit({}, [2]) is None
+
+
+# ── transient failures (lead/merge.py § RETRYING A TRANSIENT FAILURE) ──────
+
+GRAPHQL = "GraphQL: Something went wrong while executing your query. Please include `C0DE:1234` when reporting this issue."
+BAD_GATEWAY = "HTTP 502: Bad Gateway (https://api.github.com/graphql)"
+
+
+class ScriptedGh:
+    """The fake GitHub with a script in front: per gh verb (`("pr", "merge")`), the answers to give before the
+    fake answers. A tuple is an answer, counted in `calls`; a callable is run with the argv and returns one."""
+
+    def __init__(self, gh) -> None:
+        self.gh = gh
+        self.script: dict[tuple[str, str], list] = {}
+
+    def __call__(self, argv):
+        queue = self.script.get(tuple(argv[1:3]))
+        if queue:
+            answer = queue.pop(0)
+            if callable(answer):
+                return answer(argv)
+            self.gh.calls.append(list(argv))
+            return answer
+        return self.gh(argv)
+
+
+@pytest.fixture
+def flaky(green):
+    """`green` under AUTO-MERGE, its gh behind a script and its sleep moving the service's clock. `then` runs
+    once at the next sleep: what changes on GitHub or the pane while the merge waits."""
+    service, fake, lead, run_id, worker, branch = green
+    flip(service, lead, "auto")
+    gh = ScriptedGh(fake.gh)
+    service.bridge.gh = gh
+    sleeps: list[float] = []
+    then: list = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        service._clock.now += seconds
+        while then:
+            then.pop(0)()
+
+    service.bridge.sleep = sleep
+    return SimpleNamespace(
+        service=service, fake=fake, lead=lead, run_id=run_id, worker=worker, branch=branch, gh=gh, sleeps=sleeps, then=then
+    )
+
+
+def view_with(fake, **fields):
+    """A `gh pr view` answer of the fake's PR with `fields` changed: one look at a PR GitHub is still working on."""
+    return lambda argv: (fake.gh.calls.append(list(argv)), (0, json.dumps({**fake.gh.pr, **fields})))[1]
+
+
+def merge(f):
+    return f.service.handle("merge", {"step": "S1"}, f.lead)
+
+
+@pytest.mark.parametrize(
+    "first",
+    ["unknown", GRAPHQL, BAD_GATEWAY, "gh: TimeoutExpired"],
+    ids=["mergeable UNKNOWN", "GraphQL internal error", "HTTP 502", "gh timed out"],
+)
+def test_a_passing_failure_reading_the_pr_merges_on_a_later_try(flaky, first):
+    f = flaky
+    answer = view_with(f.fake, mergeable="UNKNOWN") if first == "unknown" else (1, first)
+    f.gh.script[("pr", "view")] = [answer, answer]
+    body = ok(merge(f))
+    assert body["pr"] == 7 and body["tries"] == 3 and f.sleeps == [2.0, 4.0]
+    assert len(f.fake.gh.merges()) == 1 and f.service.runs.step(f.run_id, "S1")["merged"]["head"] == H1
+
+
+def test_github_failing_every_merge_ends_in_an_actionable_answer_within_the_deadline(flaky):
+    f = flaky
+    started = f.service._clock()
+    f.gh.script[("pr", "merge")] = [(1, GRAPHQL)] * 20
+    status, body = merge(f)
+    assert status == 503 and body["code"] == "github_unavailable" and body["exhausted"] is True
+    assert body["tries"] == MERGE_ATTEMPTS and "nothing merged" in body["error"] and "lead merge S1" in body["error"]
+    assert "Something went wrong" in body["error"]
+    assert f.service._clock() - started <= MERGE_DEADLINE and sum(f.sleeps) <= MERGE_DEADLINE
+    assert f.service.runs.step(f.run_id, "S1").get("merged") is None
+    # Each merge after the first was sent only once GitHub had said the PR is still open.
+    merges = [i for i, argv in enumerate(f.fake.gh.calls) if argv[1:3] == ["pr", "merge"]]
+    assert len(merges) == MERGE_ATTEMPTS
+    for before, after in zip(merges, merges[1:]):
+        assert any(argv[1:3] == ["pr", "view"] for argv in f.fake.gh.calls[before + 1 : after])
+    assert f.fake.gh.calls[-1][1:3] == ["pr", "view"], "spent, it asks once more whether the last one landed"
+
+
+def test_mergeable_unknown_to_the_end_keeps_its_own_refusal(flaky):
+    f = flaky
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")] * 20
+    status, body = merge(f)
+    assert status == 409 and body["code"] == "unknown" and body["exhausted"] is True and body["tries"] == MERGE_ATTEMPTS
+    assert f.fake.gh.merges() == []
+
+
+@pytest.mark.parametrize("to_manual", [False, True], ids=["as it was", "toggled to MANUAL-MERGE meanwhile"])
+def test_a_merge_that_timed_out_after_github_merged_is_recorded_once(flaky, to_manual):
+    f = flaky
+
+    def merged_then_timed_out(argv):
+        f.fake.gh(argv)  # GitHub merged it...
+        return 1, "gh: TimeoutExpired"  # ...and gh never heard back
+
+    f.gh.script[("pr", "merge")] = [merged_then_timed_out]
+    if to_manual:
+        f.then.append(lambda: flip(f.service, f.lead, "manual"))
+    body = ok(merge(f))
+    assert body["tries"] == 2 and body["commit"] == "d" * 40 and len(f.fake.gh.merges()) == 1
+    step = f.service.runs.step(f.run_id, "S1")
+    assert step["merged"]["head"] == H1 and step["merged"]["by"] == "lead merge"
+    assert [e["kind"] for e in f.service.runs.history(f.run_id)].count("merged") == 1
+    second = refusal(f.service, f.lead)["code"]
+    assert second == ("manual" if to_manual else "merged"), "and a second `lead merge` merges nothing"
+    assert len(f.fake.gh.merges()) == 1
+
+
+def test_a_merge_that_landed_at_another_head_is_refused(flaky):
+    f = flaky
+    f.gh.script[("pr", "merge")] = [(1, BAD_GATEWAY)]
+    f.then.append(lambda: f.fake.gh.pr.update(state="MERGED", headRefOid=H2))
+    status, body = merge(f)
+    assert status == 409 and body["code"] == "merged" and H2[:12] in body["error"]
+    assert f.service.runs.step(f.run_id, "S1").get("merged") is None
+
+
+def test_a_merge_gh_cannot_confirm_says_so_and_records_nothing(flaky):
+    f = flaky
+    f.gh.script[("pr", "merge")] = [(1, BAD_GATEWAY)]
+    f.then.append(lambda: f.gh.script.update({("pr", "view"): [(1, BAD_GATEWAY)] * 40}))
+    status, body = merge(f)
+    assert status == 502 and body["code"] == "merge_unconfirmed" and "never merges twice" in body["error"]
+    assert len(f.fake.gh.merges()) == 1 and f.service.runs.step(f.run_id, "S1").get("merged") is None
+
+
+@pytest.mark.parametrize(
+    "meanwhile,code",
+    [
+        (lambda f: f.fake.gh.pr.update(headRefOid=H2), "not_the_claim"),
+        (
+            lambda f: f.fake.gh.pr.update(statusCheckRollup=[{"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}]),
+            "checks_failing",
+        ),
+        (lambda f: flip(f.service, f.lead, "manual"), "manual"),
+        (lambda f: next(r for r in f.fake.rows if r["session"] == f.worker).update(state="busy"), "worker_busy"),
+    ],
+    ids=["head changed", "checks failing", "toggled to MANUAL-MERGE", "worker busy"],
+)
+@pytest.mark.parametrize("first", ["unknown", "merge failed"])
+def test_every_guard_is_read_again_before_a_retry(flaky, meanwhile, code, first):
+    f = flaky
+    if first == "unknown":
+        f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")]
+    else:
+        f.gh.script[("pr", "merge")] = [(1, BAD_GATEWAY)]  # GitHub failed, and the PR stayed open
+    f.then.append(lambda: meanwhile(f))
+    status, body = merge(f)
+    assert status == 409 and body["code"] == code and body["tries"] == 2
+    assert len(f.fake.gh.merges()) == (0 if first == "unknown" else 1), "nothing is sent again"
+    assert f.service.runs.step(f.run_id, "S1").get("merged") is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Head branch was modified. Review and try the merge again.", "Pull request is not mergeable", "HTTP 401: Bad credentials"],
+)
+def test_a_permanent_refusal_is_never_retried(flaky, said):
+    f = flaky
+    f.gh.script[("pr", "merge")] = [(1, said)]
+    status, body = merge(f)
+    assert status == 502 and body["code"] == "github_refused" and "tries" not in body
+    assert f.sleeps == [] and len(f.fake.gh.merges()) == 1
+
+
+def test_a_second_merge_of_the_same_step_waits_for_the_first(flaky):
+    f = flaky
+    f.service._merging.add((f.run_id, "S1"))
+    status, body = merge(f)
+    assert status == 409 and body["code"] == "merging" and f.fake.gh.calls == []
+    f.service._merging.clear()
+    assert ok(merge(f))["pr"] == 7
+
+
+def test_what_is_transient_and_how_long_it_waits():
+    for text in (GRAPHQL, BAD_GATEWAY, "HTTP 503: Service Unavailable", "gh: TimeoutExpired", "read: connection reset by peer"):
+        assert transient(text), text
+    for text in ("HTTP 401: Bad credentials", "Pull request is not mergeable", "HTTP 422: Validation Failed", "", None):
+        assert not transient(text), text
+    assert retryable("unknown", "GitHub has not worked out whether PR 7 merges yet")
+    assert retryable("gh_error", f"gh could not read the PR: {BAD_GATEWAY}")
+    assert not retryable("gh_error", "gh could not read the PR: HTTP 404: Not Found")
+    assert not retryable("checks_pending", "checks still running on PR 7: ci-ok")
+    waits = [retry_wait(n, MERGE_DEADLINE) for n in range(1, MERGE_ATTEMPTS)]
+    assert waits[: len(BACKOFF)] == list(BACKOFF) and sum(waits) <= MERGE_DEADLINE, "the two bounds agree"
+    assert retry_wait(MERGE_ATTEMPTS, MERGE_DEADLINE) is None and retry_wait(1, 0) is None
+    assert retry_wait(5, 3.0) == 3.0, "never a wait past the deadline"
+
+
+def test_the_cli_waits_as_long_as_a_merge_may_take(monkeypatch):
+    seen = {}
+
+    def post(verb, body=None, *, timeout=lead_cli.TIMEOUT):
+        seen.update(verb=verb, timeout=timeout)
+        return {"step": "S1", "pr": 7, "method": "merge", "next": "`tldrack lead close S1`", "tries": 3}
+
+    monkeypatch.setattr(lead_cli, "post", post)
+    result = CliRunner().invoke(lead_cli.lead, ["merge", "S1"])
+    assert result.exit_code == 0 and "merged (merge, after 3 tries)" in result.output
+    assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT}
+    assert MERGE_CLI_TIMEOUT >= MERGE_DEADLINE + 2 * GH_TIMEOUT
 
 
 # ── over HTTP: the pane page's two calls ─────────────────────────────────────

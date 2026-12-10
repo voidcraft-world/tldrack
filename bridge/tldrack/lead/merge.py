@@ -47,6 +47,28 @@ killed it. The close's own proof still runs whole: the merge is recorded on the 
 merged, and the service lays that over the plugin's record (runs.py `merged_overlay`), so `publication`
 (close.py) finds the claim on the merged head even after GitHub deleted the branch. A step the lead closed
 first can still be merged: NEXT offers it.
+
+── RETRYING A TRANSIENT FAILURE ──────────────────────────────────────────────
+An unattended run merges overnight, and GitHub fails in passing: `mergeable` reads UNKNOWN until GitHub has
+worked it out, an API call answers a 5xx, a GraphQL call answers "Something went wrong while executing your
+query", gh times out. One `lead merge` rides those out: it tries again with backoff (`BACKOFF`), never past
+`MERGE_DEADLINE` and never more than `MERGE_ATTEMPTS` times, whichever comes first (the fake clock of a test
+cannot stall it). `transient` is the list of failures worth waiting for; anything else stops at once, as a
+refusal always did.
+
+Every try starts from nothing: the step, the merge setting, the worker, the PR, its head and its checks are
+read again and `decide_merge` runs whole, so a toggle to MANUAL-MERGE, a push, a red check or a busy worker
+during the wait refuses, exactly as on a first try.
+
+A failed `gh pr merge` is ambiguous: a 502 or a timeout may come back after GitHub merged. So once a merge was
+sent, the next look asks GitHub first whether that PR merged, whatever the setting now says: merged at the
+commit that was sent is this command's merge, recorded as one; merged at another head is a refusal; open goes
+on to the checks. A second `gh pr merge` is sent only after GitHub said the PR is still open, and carries
+`--match-head-commit`, so nothing merges twice. Spent with that question unanswered, the result says the merge
+may have landed (`merge_unconfirmed`) and records nothing; `lead status` and a second `lead merge` read it.
+
+The CLI waits `MERGE_CLI_TIMEOUT`: the deadline, plus room for the try that began just before it. Two
+`lead merge` calls of one step never run at once (service.py `verb_merge` answers `merging`).
 """
 
 from __future__ import annotations
@@ -80,6 +102,22 @@ MERGE_STATE_REFUSALS = {
     "BLOCKED": ("blocked", "the base's branch protection blocks it (a required review?): the operator merges it"),
     "DRAFT": ("draft", "it is a draft"),
 }
+#: § RETRYING A TRANSIENT FAILURE: the waits between tries, the last repeating; the window a new try may start
+#: in; the most tries. The waits before the eighth try sum to 119 s, so the two bounds agree.
+BACKOFF = (2.0, 4.0, 8.0, 15.0, 30.0)
+MERGE_DEADLINE = 120.0
+MERGE_ATTEMPTS = 8
+#: How long `tldrack lead merge` waits for its answer: the deadline, and a try begun just before it (a few gh calls).
+MERGE_CLI_TIMEOUT = MERGE_DEADLINE + 3 * GH_TIMEOUT
+#: What gh prints for a failure that is GitHub's passing trouble, not an answer about the PR.
+TRANSIENT_RE = re.compile(
+    r"\bHTTP 5\d\d\b"  # GitHub's 500, 502, 503, 504
+    r"|Something went wrong while executing your query"  # GitHub's GraphQL internal error
+    r"|\bgh: TimeoutExpired\b"  # run_gh's own timeout
+    r"|Base branch was modified"  # another merge landed on the base mid-merge: mergeability is worked out again
+    r"|connection reset|i/o timeout|TLS handshake timeout|unexpected EOF",
+    re.IGNORECASE,
+)
 _FAILING = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE"}
 
 
@@ -161,6 +199,25 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
     if f.worker_state not in (None, "free"):
         return "worker_busy", f"its worker is {f.worker_state}: it may still push. Merge once it is free"
     return None, "merge"
+
+
+def transient(text: object) -> bool:
+    """Is this gh failure GitHub's passing trouble, worth another try (§ RETRYING A TRANSIENT FAILURE)? Pure."""
+    return isinstance(text, str) and TRANSIENT_RE.search(text) is not None
+
+
+def retryable(code: str | None, why: str) -> bool:
+    """Is `decide_merge`'s refusal one a moment may lift: mergeability not worked out yet, or gh failing in
+    passing? Every other refusal is an answer about the PR, and stands. Pure."""
+    return code == "unknown" or (code == "gh_error" and transient(why))
+
+
+def retry_wait(tries: int, remaining: float) -> float | None:
+    """The wait before the next try, after `tries` tries, with `remaining` seconds of `MERGE_DEADLINE` left:
+    None once either bound is spent. Pure."""
+    if tries >= MERGE_ATTEMPTS or remaining <= 0:
+        return None
+    return min(BACKOFF[min(max(tries, 1), len(BACKOFF)) - 1], remaining)
 
 
 def not_started_why(number: object) -> str:
