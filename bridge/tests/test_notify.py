@@ -432,6 +432,138 @@ def test_an_event_opens_a_named_door_never_a_url_of_the_callers():
     assert sink.published[1]["click"] != EVENT_DOORS["laya_recent"], "no door: the configured click, as before"
 
 
+class RefusingSink:
+    """A transport that answers every publish with `status`. None is no answer at all: `sent` says whether the
+    request left first (a read timeout) or never did (the network is down)."""
+
+    name = "refusing"
+
+    def __init__(self, status=None, sent=True):
+        self.last_refusal = status
+        self.last_sent = sent
+        self.published = []
+
+    def publish(self, **kwargs):
+        self.published.append(kwargs)
+        return False
+
+
+def test_an_answered_refusal_spends_no_budget_unit():
+    bridge, sink = daemon([], sink=RefusingSink(503))
+    for _ in range(NOTIFY_DAILY_BUDGET + 5):
+        assert bridge.send_event("t", "b") == (False, "transport")
+    assert bridge.state()["sent_today"] == 0, "the budget guards the phone, and an answered refusal never reached it"
+    assert len(sink.published) == NOTIFY_DAILY_BUDGET + 5
+    sink.publish = lambda **kwargs: True
+    sink.last_refusal = None
+    assert bridge.send_event("t", "b") == (True, "sent") and bridge.state()["sent_today"] == 1
+
+
+def test_a_send_that_never_left_spends_nothing_however_often_it_is_tried():
+    bridge, sink = daemon([], sink=RefusingSink(None, sent=False))
+    for _ in range(NOTIFY_DAILY_BUDGET * 3):
+        assert bridge.send_event("t", "b") == (False, "transport")
+    assert bridge.state()["sent_today"] == 0, "a night off the network reached no phone"
+    sink.publish = lambda **kwargs: True
+    assert bridge.send_event("t", "b") == (True, "sent"), "and the first success goes out"
+
+
+def test_an_unanswered_send_may_have_delivered_so_it_spends_a_unit_and_the_budget_bounds_it():
+    for sink in (RefusingSink(None, sent=True), ExplodingSink()):
+        bridge, _ = daemon([], sink=sink)
+        for _ in range(NOTIFY_DAILY_BUDGET):
+            assert bridge.send_event("t", "b")[0] is False
+        assert bridge.state()["sent_today"] == NOTIFY_DAILY_BUDGET
+        assert bridge.send_event("t", "b") == (False, "budget"), "a slow ntfy that delivers is bounded by the budget"
+
+
+def test_a_permanent_refusal_is_told_from_a_transient_one():
+    for status, reason in ((403, "rejected"), (400, "rejected"), (429, "transport"), (408, "transport"), (502, "transport")):
+        bridge, _ = daemon([], sink=RefusingSink(status))
+        assert bridge.send_event("t", "b") == (False, reason), status
+    plain, _ = daemon([], sink=type("Plain", (), {"name": "plain", "publish": lambda self, **kw: False})())
+    assert plain.send_event("t", "b") == (False, "transport"), "a sink that cannot say reads as transient"
+
+
+def test_the_ntfy_sink_keeps_the_status_of_its_last_refusal(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    sink = NtfySink(TOPIC)
+    answers = [urllib.error.HTTPError(sink.url, 403, "Forbidden", {}, None), urllib.error.URLError("down")]
+
+    def fake_urlopen(request, timeout):
+        raise answers.pop(0)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal == 403
+    assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal is None
+
+
+def test_the_ntfy_sink_says_a_failure_once_until_the_outcome_changes(monkeypatch, capsys):
+    import urllib.error
+    import urllib.request
+
+    from tldrack.sinks import ntfy
+
+    class Answer:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(ntfy, "_SAID", {})
+    answers = [TimeoutError("timed out")] * 5 + [urllib.error.HTTPError("u", 503, "x", {}, None)] * 2 + [Answer()] * 3
+
+    def fake_urlopen(request, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    results = [NtfySink(TOPIC).publish(title="t", body="b", priority=3) for _ in range(10)]  # a sink per send
+    assert results == [False] * 7 + [True] * 3
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 3, lines
+    assert "did not answer" in lines[0] and "503" in lines[1] and "again" in lines[2]
+
+
+def test_the_ntfy_sink_says_whether_a_failed_request_left(monkeypatch):
+    """urllib wraps what fails up to sending (resolve, connect, TLS) in URLError, and raises what fails while
+    reading the answer as it is: only the second may have been delivered."""
+    import http.client
+    import socket
+    import urllib.error
+    import urllib.request
+
+    from tldrack.sinks import ntfy
+
+    monkeypatch.setattr(ntfy, "_SAID", {})
+    cases = [
+        (urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided")), False),  # DNS
+        (urllib.error.URLError(ConnectionRefusedError(61, "refused")), False),
+        (urllib.error.URLError(OSError(65, "No route to host")), False),
+        (urllib.error.URLError(TimeoutError("connect timed out")), False),
+        (TimeoutError("The read operation timed out"), True),
+        (ConnectionResetError(54, "reset by peer"), True),
+        (http.client.RemoteDisconnected("closed without response"), True),
+        (http.client.BadStatusLine("junk"), True),
+    ]
+    for error, sent in cases:
+
+        def fake_urlopen(request, timeout, error=error):
+            raise error
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        sink = NtfySink(TOPIC)
+        assert sink.publish(title="t", body="b", priority=3) is False
+        assert (sink.last_sent, sink.last_refusal) == (sent, None), error
+
+
 def test_an_event_survives_a_raising_sink():
     bridge, _ = daemon([], sink=ExplodingSink())
     assert bridge.send_event("t", "b") == (False, "sink-failed")

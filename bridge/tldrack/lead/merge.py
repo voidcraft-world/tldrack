@@ -47,6 +47,52 @@ killed it. The close's own proof still runs whole: the merge is recorded on the 
 merged, and the service lays that over the plugin's record (runs.py `merged_overlay`), so `publication`
 (close.py) finds the claim on the merged head even after GitHub deleted the branch. A step the lead closed
 first can still be merged: NEXT offers it.
+
+── RETRYING A TRANSIENT FAILURE ──────────────────────────────────────────────
+An unattended run merges overnight, and GitHub fails in passing: `mergeable` reads UNKNOWN until GitHub has
+worked it out, an API call answers a 5xx, a GraphQL call answers "Something went wrong while executing your
+query", gh times out. One `lead merge` rides those out: it tries again with backoff (`BACKOFF`), never past
+`MERGE_DEADLINE` and never more than `MERGE_ATTEMPTS` times, whichever comes first (the fake clock of a test
+cannot stall it). `transient` is the list of failures worth waiting for; anything else stops at once, as a
+refusal always did. Checks that have not started are not waited for: after a push they stay so for minutes,
+past any deadline one command should hold (§ CHECKS THAT NEVER STARTED), and NEXT offers the merge again.
+Every answer after a retry says what it waited out and for how long (`Retries`: `tries`, `retried`, `waited`,
+and the same at the end of a refusal's `error`).
+
+Every try starts from nothing: the lead's key and its open run, the step, the merge setting, the worker, the
+PR, its head and its checks are read again and `decide_merge` runs whole, so a REKEY or an ended run, a toggle
+to MANUAL-MERGE, a push, a red check or a busy worker during the wait refuses, exactly as on a first try.
+
+Passing trouble is not only GitHub's. A worktree plugin that does not list the run's task group for a moment
+would read as "no pull request" (`worktree_error` instead, retried), and a failed fetch of origin's base while
+the method is worked out is retried too. The method is never chosen from a failed read: a history gh could not
+list is no history, so it waits or refuses (`no_method`) rather than fall back to the first allowed method.
+
+A failed `gh pr merge` is ambiguous: a 502 or a timeout may come back after GitHub merged. So once a merge was
+sent, the next look asks GitHub first whether that PR merged, whatever the setting now says: merged at the
+commit that was sent is this command's merge, recorded as one; merged at another head is a refusal; open goes
+on to the checks. A read can be stale (OPEN just after a merge), so after a merge was sent EVERY refusal asks
+once more before it is said: GitHub answering a second merge "already merged" is that merge, recorded. A second `gh pr merge` is sent only after GitHub said the PR is still open, and carries
+`--match-head-commit`, so nothing merges twice. Spent with that question unanswered, the result says the merge
+may have landed (`merge_unconfirmed`) and records nothing; `lead status` and a second `lead merge` read it.
+A merge GitHub took (`gh pr merge` exited 0, or the look after a failed one said MERGED at the commit sent) is
+recorded even when the read of its merge commit fails: with `commit` None. `not_merged` answers only a state
+GitHub names that is not MERGED (a merge queue).
+
+── THE WHOLE COMMAND HAS ONE END ─────────────────────────────────────────────
+The lead's CLI gives up at `MERGE_CLI_TIMEOUT`, and a bridge still merging after that leaves the lead reading
+"timed out" about a merge that lands anyway. So the bridge's work has a hard end, `MERGE_BUDGET` after the
+command began, and three rules keep it there:
+1. no new try starts past `MERGE_DEADLINE`;
+2. no gh call of the merge's thread starts unless it can end by the end (`gh_fits`; service.py `_gh` answers
+   `GH_NO_TIME` instead, which is no passing failure, so it stops the command with what it was doing);
+3. `gh pr merge` is sent only with time left for itself and the read that records it (`merge_fits`), so a
+   merge is never sent that the command could not record.
+gh is the slow part, and is held to the end call by call: a try's reads may call it more often than they
+look (the worker overlay, the history, the PR), and none of those can outrun the end. git runs only when the
+method is first worked out (`habit`), at most `METHOD_GIT_CALLS` calls; the rest is the bridge's own store.
+So `MERGE_CLI_TIMEOUT` is the end, that git, and `CLI_SLACK` for the local work and the HTTP round trip.
+Two `lead merge` calls of one step never run at once (service.py `verb_merge` answers `merging`).
 """
 
 from __future__ import annotations
@@ -59,6 +105,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from tldrack.lead.close import GIT_TIMEOUT
 from tldrack.lead.runs import AUTO_MERGE
 
 GH_TIMEOUT = 60
@@ -80,6 +127,31 @@ MERGE_STATE_REFUSALS = {
     "BLOCKED": ("blocked", "the base's branch protection blocks it (a required review?): the operator merges it"),
     "DRAFT": ("draft", "it is a draft"),
 }
+#: § RETRYING A TRANSIENT FAILURE: the waits between tries, the last repeating; the window a new try may start
+#: in; the most tries. The waits before the eighth try sum to 119 s, so the two bounds agree.
+BACKOFF = (2.0, 4.0, 8.0, 15.0, 30.0)
+MERGE_DEADLINE = 120.0
+MERGE_ATTEMPTS = 8
+#: § THE WHOLE COMMAND HAS ONE END: no gh call of a merge ends past `MERGE_BUDGET`, which leaves a try begun at
+#: the deadline room for its merge and the read that records it.
+MERGE_BUDGET = MERGE_DEADLINE + 2 * GH_TIMEOUT
+#: The git calls of working out the method (`habit`): a rev-list, and on a miss a fetch, a rev-parse and the
+#: rev-list again. Each is held to close.py's `GIT_TIMEOUT`.
+METHOD_GIT_CALLS = 4
+CLI_SLACK = 30
+#: How long `tldrack lead merge` waits for its answer: the bridge's end, the method's git, and the slack.
+MERGE_CLI_TIMEOUT = MERGE_BUDGET + METHOD_GIT_CALLS * GIT_TIMEOUT + CLI_SLACK
+#: What a gh call answers that was not made, because it could have ended past the merge's end.
+GH_NO_TIME = "gh: not run, it could end past this merge's deadline"
+#: What gh prints for a failure that is GitHub's passing trouble, not an answer about the PR.
+TRANSIENT_RE = re.compile(
+    r"\bHTTP 5\d\d\b"  # GitHub's 500, 502, 503, 504
+    r"|Something went wrong while executing your query"  # GitHub's GraphQL internal error
+    r"|\bgh: TimeoutExpired\b"  # run_gh's own timeout
+    r"|Base branch was modified"  # another merge landed on the base mid-merge: mergeability is worked out again
+    r"|connection reset|i/o timeout|TLS handshake timeout|unexpected EOF",
+    re.IGNORECASE,
+)
 _FAILING = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "STALE"}
 
 
@@ -100,6 +172,8 @@ class MergeFacts:
     pr: dict | None = None
     gh_error: str | None = None
     checks: dict = field(default_factory=lambda: {"failing": [], "pending": [], "passing": 0})
+    #: The worktree plugin did not list the run's task group: a hiccup, not "no pull request" (§ RETRYING).
+    worker_error: str | None = None
     #: Read only when the PR has no check at all: did the repository's recent merged PRs into the base carry
     #: one (`gets_checks`)? None: not read, or gh could not say, and that refuses (§ CHECKS THAT NEVER STARTED).
     repo_checks: bool | None = None
@@ -114,6 +188,8 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
         )
     if f.kind != "change":
         return "not_a_change", "a report step has no pull request"
+    if f.worker_error:
+        return "worktree_error", f"the worktree plugin could not say what the step's worker published: {f.worker_error}"
     if f.already_merged:
         return "merged", "its PR is already merged: `tldrack lead close` it"
     if not f.pr_url:
@@ -161,6 +237,81 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
     if f.worker_state not in (None, "free"):
         return "worker_busy", f"its worker is {f.worker_state}: it may still push. Merge once it is free"
     return None, "merge"
+
+
+def transient(text: object) -> bool:
+    """Is this gh failure GitHub's passing trouble, worth another try (§ RETRYING A TRANSIENT FAILURE)? Pure."""
+    return isinstance(text, str) and TRANSIENT_RE.search(text) is not None
+
+
+def retryable(code: str | None, why: str) -> bool:
+    """Is `decide_merge`'s refusal one a moment may lift: mergeability not worked out yet, or gh failing in
+    passing, the worktree plugin not listing the task group? Every other refusal is an answer about the PR, and
+    stands. Pure."""
+    return code in ("unknown", "worktree_error") or (code == "gh_error" and transient(why))
+
+
+def retry_wait(tries: int, remaining: float) -> float | None:
+    """The wait before the next try, after `tries` tries, with `remaining` seconds of `MERGE_DEADLINE` left:
+    None once either bound is spent. Pure."""
+    if tries >= MERGE_ATTEMPTS or remaining <= 0:
+        return None
+    return min(BACKOFF[min(max(tries, 1), len(BACKOFF)) - 1], remaining)
+
+
+#: Short names for what `TRANSIENT_RE` found, as a refusal lists them.
+_TRANSIENT_NAMES = {
+    "something went wrong while executing your query": "GraphQL internal error",
+    "gh: timeoutexpired": "gh timeout",
+}
+
+
+def gh_fits(now: float, end: float) -> bool:
+    """May a gh call start now and still end by `end`? Pure."""
+    return now + GH_TIMEOUT <= end
+
+
+def merge_fits(now: float, end: float) -> bool:
+    """Is there time for `gh pr merge` and the read that records it? Pure."""
+    return now + 2 * GH_TIMEOUT <= end
+
+
+def retry_reason(code: str | None, why: str, doing: str) -> str:
+    """What one try that is retried ran into, in a few words: `mergeable UNKNOWN`, `HTTP 502 while merging`. Pure."""
+    if code == "unknown":
+        return "mergeable UNKNOWN"
+    if code == "worktree_error":
+        return "worktree plugin did not list the task group"
+    found = TRANSIENT_RE.search(why)
+    said = found.group(0) if found else why[:60]
+    return f"{_TRANSIENT_NAMES.get(said.lower(), said)} while {doing}"
+
+
+@dataclass
+class Retries:
+    """One `lead merge`'s tries, and what each retried one ran into (§ RETRYING A TRANSIENT FAILURE). Every answer
+    after a retry says both, so a lead reading a refusal knows what was waited out and for how long."""
+
+    started: float
+    tries: int = 0
+    said: dict[str, int] = field(default_factory=dict)
+
+    def retried(self, reason: str) -> None:
+        self.said[reason] = self.said.get(reason, 0) + 1
+
+    def fields(self, now: float) -> dict:
+        """`tries`, `retried` and `waited` for an answer; nothing when the first try answered."""
+        if self.tries <= 1:
+            return {}
+        listed = [f"{reason} ×{n}" if n > 1 else reason for reason, n in self.said.items()]
+        return {"tries": self.tries, "retried": listed, "waited": round(now - self.started)}
+
+    def refusal(self, code: str, why: str, now: float, **more: object) -> dict:
+        """A refusal's body, its `error` ending in what was retried."""
+        extra = self.fields(now)
+        if extra:
+            why = f"{why} (after {extra['tries']} tries over {extra['waited']}s; retried: {', '.join(extra['retried'])})"
+        return {"ok": False, "code": code, "error": why, **more, **extra}
 
 
 def not_started_why(number: object) -> str:

@@ -25,6 +25,7 @@ from tldrack.lead import plan_link
 from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
+from tldrack.lead.merge import MERGE_CLI_TIMEOUT
 from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
@@ -37,12 +38,12 @@ MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridg
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
 
 
-def post(verb: str, body: dict | None = None) -> dict:
+def post(verb: str, body: dict | None = None, *, timeout: float = TIMEOUT) -> dict:
     """One verb. A LEAD verb carries the lead's key and names its pane only when it has one; a worker's
     verb is its pane's, always."""
     if verb not in KEYED_VERBS:
-        return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=TIMEOUT)
-    return lead_call(f"/lead/{verb}", body or {}, missing=MISSING, timeout=TIMEOUT)
+        return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=timeout)
+    return lead_call(f"/lead/{verb}", body or {}, missing=MISSING, timeout=timeout)
 
 
 def lead_call(path: str, body: dict, **kwargs) -> dict:
@@ -591,8 +592,11 @@ def merge(step_id: str) -> None:
     """Merge a step's reviewed pull request: only under AUTO-MERGE, and only once the bridge has checked it
     (the step's own PR, open, not a draft, mergeable, its head the worker's tested commit, checks passing or
     none). A refusal names what is missing. Then `lead close` the step; the steps after it can spawn at once."""
-    result = post("merge", {"step": step_id})  # a refusal is a ClickException carrying its reason
-    click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}). Next: {result['next']}")
+    # It waits out GitHub's passing failures, so it may take minutes (lead/merge.py § RETRYING A TRANSIENT FAILURE).
+    result = post("merge", {"step": step_id}, timeout=MERGE_CLI_TIMEOUT)  # a refusal is a ClickException with its reason
+    retried = ", ".join(str(r) for r in result.get("retried") or [])
+    tried = f", after {result['tries']} tries: {retried}" if isinstance(result.get("tries"), int) else ""
+    click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}{tried}). Next: {result['next']}")
 
 
 @lead.command()

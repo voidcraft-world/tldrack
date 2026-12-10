@@ -63,7 +63,10 @@ genuinely different rules — not duplication to be collapsed later.
 
 === WHAT MAY GO IN A MESSAGE ===
 
-Session names and counts. That is the whole list. A name is the one the rack shows: the row's
+Session names and counts, and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
+id, how many minutes it has waited, and the reason in the BRIDGE's own fixed words (a typist hold
+such as "a draft is in the input box", or "no live session leads this run"). That is the whole
+list. A name is the one the rack shows: the row's
 `label` (its auto title, a few words) when it has one, else the tmux name, because `vc-3` on a
 phone names nothing. See `sinks/ntfy.py` for why
 (short version: on hosted ntfy.sh the topic name is the only secret, so anyone
@@ -103,6 +106,18 @@ EVENT_TAGS_RE = re.compile(r"[a-z0-9_]{1,32}(,[a-z0-9_]{1,32}){0,2}")
 #: over phone-link; the deep link is owned by `android/` `LayaRules.kt` `LINK_SCHEME`).
 EVENT_DOORS: dict[str, str] = {"laya_recent": "tldrack://review"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+#: `send_event`'s reason for a publish the transport refused for good (a 4xx: a bad or reserved topic, a forbidden
+#: request), which retrying cannot change; every other failed publish is `transport`.
+REFUSED = "rejected"
+#: 4xx answers that are about timing, not the request: worth another try later.
+TRANSIENT_REFUSALS = frozenset({408, 425, 429})
+
+
+def refusal_reason(status: object) -> str:
+    """`rejected` for a permanent refusal (a 4xx other than `TRANSIENT_REFUSALS`), else `transport`."""
+    if isinstance(status, int) and 400 <= status < 500 and status not in TRANSIENT_REFUSALS:
+        return REFUSED
+    return "transport"
 
 
 def _event_text(text: str, limit: int) -> str:
@@ -830,10 +845,15 @@ class NotifyDaemon:
         self._pushed("test", (), "tldrack test", sent)
         return sent
 
-    def send_event(self, title: str, body: str, tags: str | None = None, door: str | None = None) -> tuple[bool, str]:
+    def send_event(
+        self, title: str, body: str, tags: str | None = None, door: str | None = None, *, priority: int = PRIORITY_DEFAULT
+    ) -> tuple[bool, str]:
         """Publish a one-off event a LOCAL TOOL reports finished (`POST /notify/send`:
-        a batch caller's step, a long run). `(sent, reason)`; never raises. `door` names where a
+        a batch caller's step, a long run), or the bridge's own (a LEAD's overdue wake, at
+        `PRIORITY_HIGH`: lead/stall.py). `(sent, reason)`; never raises. `door` names where a
         tap lands (`EVENT_DOORS`); an unknown name is refused before anything is spent.
+        A failed publish is `transport`, or `rejected` when the sink says the refusal is
+        permanent (`refusal_reason`).
 
         Not the agent policy above: an event happens once, so there is no grace,
         cooldown or coalescing to apply, and presence is NOT checked — the run being
@@ -841,6 +861,17 @@ class NotifyDaemon:
         `enabled`, the daily budget (a looping caller cannot spam the phone), and
         pointer-only text — the caller's strings are cut to `EVENT_TITLE_MAX` /
         `EVENT_BODY_MAX` and stripped of control characters here, not trusted to be.
+
+        The budget guards the phone, so it is charged for every publish that MAY have
+        reached it: one the transport accepted, and one whose request LEFT and got no
+        answer (a read timeout, a connection dropped after sending, a raising sink), since
+        a slow ntfy can deliver after its 2 s read timeout. A publish that never left (DNS,
+        a refused or timed-out connect, TLS: the sink's `last_sent`, sinks/__init__.py) or
+        that ntfy ANSWERED with a refusal (a 4xx, a 5xx) reached no phone and costs
+        nothing, so a caller retrying through a night off the network (lead/stall.py) does
+        not spend the budget every other push needs, and pages at its first success. One
+        that retries unanswered tries is bounded by the budget: it reads `budget` once the
+        day's units are spent, until the rollover.
         """
         if door is not None and door not in EVENT_DOORS:
             return False, "bad-door"
@@ -855,21 +886,27 @@ class NotifyDaemon:
         sink = self._sink_factory(config)
         if sink is None:
             return False, "no-sink"
-        self._ledger.record((), time.monotonic())
         try:
             sent = sink.publish(
                 title=_event_text(title, EVENT_TITLE_MAX),
                 body=_event_text(body, EVENT_BODY_MAX),
-                priority=PRIORITY_DEFAULT,
+                priority=priority,
                 click=EVENT_DOORS[door] if door is not None else config.click,
                 tags=tags if tags and EVENT_TAGS_RE.fullmatch(tags) else "checkered_flag",
             )
         except Exception as err:  # noqa: BLE001 - a sink may never break its caller
             print(f"tldrack: {getattr(sink, 'name', 'sink')} raised ({err}) — event dropped", file=sys.stderr)
+            self._ledger.record((), time.monotonic())  # no answer: it may have reached the phone
             return False, "sink-failed"
-        self._signal("ping_sent", None, "event")
         self._pushed("event", (), _event_text(title, EVENT_TITLE_MAX), sent)
-        return bool(sent), "sent" if sent else "transport"
+        if not sent:
+            status = getattr(sink, "last_refusal", None)
+            if status is None and getattr(sink, "last_sent", True):  # sent, no answer: it may have delivered
+                self._ledger.record((), time.monotonic())
+            return False, refusal_reason(status)
+        self._ledger.record((), time.monotonic())
+        self._signal("ping_sent", None, "event")
+        return True, "sent"
 
     def state(self) -> dict:
         """Everything a client needs to render the toggle. No topic — that is a
