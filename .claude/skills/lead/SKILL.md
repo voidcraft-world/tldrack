@@ -27,6 +27,26 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
 
 Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
 
+## Your background wait
+
+The pane wake reaches you only while your conversation runs in your rack pane. A resumed conversation
+may run somewhere else (a background host, a terminal) where nothing can be typed into it. So keep ONE
+`tldrack lead wait` running as a **background task** (Claude Code: the Bash tool with
+`run_in_background: true`). It costs nothing while it waits, and its exit is your wake.
+
+- **Arm it** once your run exists: after `lead start`, after `adopt`, and first thing on a resume (after
+  `lead status`). Never in the foreground: it blocks until there is news.
+- **When it completes**, its output is one `<rack-wake run="…" n="1" cursor="N"/>` line naming one event.
+  That is a wake: run `tldrack lead status` (it lists everything new, that event included), act on NEXT,
+  then re-arm with `tldrack lead wait --after N` as a background task, and end your turn.
+- **One at a time.** Arming a new one retires the old one, which exits saying `a newer … is armed …
+  Nothing to do`: do nothing for that one. A wait that says `no open run` is over with the run.
+- **It exits 1** saying the key is not current: another session leads the run now. Stop; do not re-arm.
+  It says the bridge has no `lead wait` yet: tell the operator once that a bridge restart adds it, and
+  rely on the pane wake meanwhile.
+- It never marks news read: `lead status` does, so nothing is lost if a wake and a status cross. It
+  rides out a bridge restart by itself.
+
 ## Starting a run (once)
 
 1. Ask the operator for the plan if they have not given one. A doc path is best; prose is fine —

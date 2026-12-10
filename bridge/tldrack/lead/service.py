@@ -110,6 +110,7 @@ LEAD_VERBS = (
     "models",
     "status",
     "whoami",
+    "wait",
     "bind",
     "rekey",
     "start",
@@ -157,6 +158,15 @@ WAITING_SHOWN_SECONDS = 60.0
 WAKE_KIND = "wake"
 WAKE_ALERT_SECONDS = 15 * 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
+#: The background wait (§ THE BACKGROUND WAIT): the longest one request blocks (the CLI asks again at once, so a
+#: dead client holds a thread no longer than this), how often a blocked request reads the store again whatever it
+#: was told, and how long after its last request a waiter still counts as armed.
+WAIT_SLICE_MAX = 30.0
+WAIT_POLL_SECONDS = 1.0
+WAIT_ARMED_SECONDS = WAIT_SLICE_MAX + 15.0
+WAITER_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+#: How many superseded waiters per run are remembered, so each is told it was replaced and none takes the run back.
+SUPERSEDED_KEPT = 16
 
 
 #: Why a lead's key was revoked at `lead end` (lead/keys.py § WHEN IT CHANGES).
@@ -276,6 +286,9 @@ class LeadService:
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
         self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
+        # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
+        self._waiters: dict[str, tuple[str, float]] = {}
+        self._superseded: dict[str, list[str]] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -647,10 +660,13 @@ class LeadService:
                 raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
             who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
             status, body = handler(payload, who)
+            if verb in KEYED_VERBS and verb != "wait" and status < 400:
+                self._lead_acted(who)
         except InboxError as err:
             code = getattr(err, "code", None)
             return err.status, {"ok": False, "error": str(err), **({"code": code} if isinstance(code, str) else {})}
-        self.bridge.on_change()
+        if verb != "wait" or body.get("acked") is not None:
+            self.bridge.on_change()  # a wait's re-ask every half minute changes nothing a page shows
         return status, body
 
     # ── the operator's door: launch / resume ───────────────────────────────────
@@ -774,6 +790,7 @@ class LeadService:
         self._settle_merges(run, self._workers(run))
         view = self._view(run, live)
         events = self.runs.take_undelivered(run["id"])
+        wait = self.wait_view(run["id"])
         text = brief.status_text(
             run,
             merge=view["merge"],
@@ -789,6 +806,7 @@ class LeadService:
             # A line a flush is about to type is not news; `--json` below carries every one.
             queued=[item for item in view["queued"] if item["age"] >= WAITING_SHOWN_SECONDS],
             question_shown=QUESTION_SHOWN,
+            wait=wait,
         )
         return 200, {
             "ok": True,
@@ -803,6 +821,7 @@ class LeadService:
             "repo": run.get("repo"),
             "base": run["base"],
             "merge": view["merge"],
+            "wait": wait,
         }
 
     def _view(self, run: Mapping, live: Mapping[str, dict]) -> dict:
@@ -899,6 +918,138 @@ class LeadService:
             "title": run["title"] if run else None,
             "session": row["session"] if row else None,
         }
+
+    # ── THE BACKGROUND WAIT ───────────────────────────────────────────────────
+    # The pane is one way to wake a lead (§ THE WAKE): the watcher types a line into it. A lead whose
+    # conversation moved to a host with no pane the bridge can type into (a background host, a terminal, a
+    # desktop app) never hears that line, and a resumed lead went eleven hours deaf that way (LEAD plan "Keep a
+    # LEAD run moving overnight", step 1.1). So the lead's own harness is the second way: the lead keeps ONE
+    # `tldrack lead wait` running as a background task, the command exits when its run has news, and the
+    # harness re-invokes the lead on that exit. Neither path depends on the other.
+    #
+    # 1. THE CURSOR. `lead_events.id` only grows, so a run's events after id N are a total order. A wait asks
+    #    for the oldest WAKING event after its cursor that no path brought the lead yet (`lead status` has not
+    #    shown it, no pane line proved it sent): runs.py `next_wake`. It reads what is already committed BEFORE
+    #    it blocks, so an event that landed before the wait was armed, or between two waits, is never missed.
+    # 2. ONE EVENT, THEN EXIT. The wait prints that one event and its id (the next cursor) and exits: the exit
+    #    is the wake. It never marks the event delivered: `take_undelivered` stays `lead status`'s alone, so
+    #    NEW SINCE YOUR LAST STATUS still lists everything once the lead reads it, in order.
+    # 3. THE CHECKPOINT. After printing, the CLI acks the id (`lead_waits`, rack_db.py): the run's harness
+    #    checkpoint, which only moves up, survives a bridge restart and is where the next wait starts when it
+    #    names no `--after`. A re-arm with `--after N` acks N too. A lost ack costs at most the same event
+    #    handed off again, never one lost: the cursor is a lower bound, and an id is printed with its event.
+    # 4. RECONNECT. One request blocks at most `WAIT_SLICE_MAX`; the CLI asks again with the same waiter token
+    #    until an event comes, and rides out a bridge restart with backoff (lead/cli.py `wait`).
+    # 5. ONE WAITER. The newest wait a lead armed wins (`first`); an older one still asking is told it was
+    #    superseded and exits quietly, so two background tasks never wake the lead twice for one event. After a
+    #    restart, a reconnecting waiter takes the run only if no other has asked within `WAIT_ARMED_SECONDS`.
+    # 6. RECEIPT, ONCE THE LEAD IS AWAKE. A handoff proves only that a process printed a line. The lead acting
+    #    afterwards (any keyed verb, or arming its next wait) proves it heard: then the events it was handed are
+    #    woken (runs.py `lead_awake`), so the pane path types no wake for them. Events a pane line already
+    #    carries stay that line's to settle, and the wait skips any event a pane line woke: the lead heard it.
+
+    def verb_wait(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead wait`: block until this lead's run has news, then answer with one event (§ THE BACKGROUND WAIT).
+        `{waiter, after?, first?, slice?}` asks; `{ack}` records a handoff."""
+        live = self._live()
+        identity = self._key_identity(caller, live)
+        run = self.runs.run_for_lead(identity)
+        if run is None:
+            return 200, {"ok": True, "run": None, "event": None, "text": brief.WAIT_NO_RUN}
+        run_id = run["id"]
+        if "ack" in payload:
+            acked = self.runs.wait_ack(run_id, _cursor_arg(payload["ack"], "ack"))
+            if acked is None:
+                raise LeadError(f"{payload['ack']} is no event of {run_id}")
+            return 200, {"ok": True, "run": run_id, "acked": acked}
+        waiter = payload.get("waiter")
+        if not isinstance(waiter, str) or not WAITER_RE.fullmatch(waiter):
+            raise LeadError("a wait names its waiter (8 to 64 letters, digits, - or _)")
+        after = payload.get("after")
+        if after is not None:
+            after = _cursor_arg(after, "after")
+            if after > self.runs.wait_cursor(run_id) and self.runs.wait_ack(run_id, after) is None:
+                raise LeadError(f"--after {after} is no event of {run_id}")
+        slice_ = payload.get("slice", WAIT_SLICE_MAX)
+        if isinstance(slice_, bool) or not isinstance(slice_, (int, float)):
+            raise LeadError("slice is a number of seconds")
+        first = payload.get("first") is True
+        if not self._arm(run_id, waiter, first):
+            return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+        if first:
+            self._run_acted(run_id)  # the lead armed it in a turn of its own (§ 6)
+        cursor = max(after or 0, self.runs.wait_cursor(run_id))
+        deadline = time.monotonic() + min(max(float(slice_), 0.0), WAIT_SLICE_MAX)
+        while True:
+            event = self.runs.next_wake(run_id, cursor)
+            if event is not None:
+                self._disarm(run_id, waiter)
+                return 200, {
+                    "ok": True,
+                    "run": run_id,
+                    "event": {key: event[key] for key in ("id", "kind", "step_id", "at", "detail")},
+                    "cursor": event["id"],
+                    "text": brief.wait_line(run_id, event),
+                }
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return 200, {"ok": True, "run": run_id, "event": None, "cursor": cursor}
+            with self.runs.arrived:
+                self.runs.arrived.wait(min(remaining, WAIT_POLL_SECONDS))
+            moved = caller.key is not None and self.keys.identity_for(caller.key) != identity
+            # Read after the key: `lead end` commits the end BEFORE it revokes the key, so a key gone to the end is
+            # always seen with its ended run, and an ended run is news, never a refusal.
+            if self.runs.run(run_id)["state"] != "open":
+                return 200, {"ok": True, "run": None, "event": None, "text": brief.WAIT_NO_RUN}
+            if moved:
+                raise KeylessError(self._keyless(caller, self._live()))  # resumed or adopted elsewhere meanwhile
+            if not self._arm(run_id, waiter, False):
+                return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+
+    def _arm(self, run_id: str, waiter: str, first: bool) -> bool:
+        """§ THE BACKGROUND WAIT, 5: is `waiter` the run's one armed wait now? Marks it seen when it is."""
+        now = self._clock()
+        with self._lock:
+            gone = self._superseded.setdefault(run_id, [])
+            if waiter in gone:
+                return False
+            current = self._waiters.get(run_id)
+            if current is None or current[0] == waiter or first or now - current[1] >= WAIT_ARMED_SECONDS:
+                if current is not None and current[0] != waiter:
+                    gone.append(current[0])
+                    del gone[:-SUPERSEDED_KEPT]
+                self._waiters[run_id] = (waiter, now)
+                return True
+            gone.append(waiter)  # a reconnect from before a restart, while a newer wait is armed
+            del gone[:-SUPERSEDED_KEPT]
+            return False
+
+    def _disarm(self, run_id: str, waiter: str) -> None:
+        with self._lock:
+            if self._waiters.get(run_id, ("",))[0] == waiter:
+                del self._waiters[run_id]
+
+    def wait_view(self, run_id: str) -> dict:
+        """Whether a background wait is armed for the run, and its checkpoint: what `lead status` prints."""
+        with self._lock:
+            current = self._waiters.get(run_id)
+        armed = current is not None and self._clock() - current[1] < WAIT_ARMED_SECONDS
+        return {"armed": armed, "cursor": self.runs.wait_cursor(run_id)}
+
+    def _lead_acted(self, caller: Caller) -> None:
+        """A keyed verb went through: its lead is awake (§ THE BACKGROUND WAIT, 6)."""
+        identity = self.keys.identity_for(caller.key) if caller.key is not None else None
+        run = self.runs.run_for_lead(identity) if identity is not None else None
+        if run is not None:
+            self._run_acted(run["id"])
+
+    def _run_acted(self, run_id: str) -> None:
+        if not self.runs.awake_due(run_id):
+            return
+        with self._typing:  # no wake cycle is covering these events meanwhile (§ THE WAKE, 2 and 3)
+            woken = self.runs.lead_awake(run_id)
+        if woken:
+            self.bridge.log(f"lead wait: {run_id}'s lead acted after its handoff: {len(woken)} events heard")
 
     def verb_bind(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead bind`, the rebind (lead/keys.py § WHEN IT CHANGES): a key for the lead whose pane asks. The pane
@@ -2496,6 +2647,13 @@ def _absolute(value: object) -> Path | None:
         return candidate.resolve() if candidate.is_absolute() else None
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def _cursor_arg(value: object, name: str) -> int:
+    """An event id a wait was given (`after`, `ack`): a whole number, never a bool."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**62:
+        raise LeadError(f"{name} is an event id from an earlier `lead wait`")
+    return value
 
 
 def _json_object(text: str) -> dict:

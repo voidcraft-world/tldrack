@@ -79,11 +79,15 @@ def merge_line(merge: str) -> str:
     )
 
 
+#: The one background task a lead keeps running: its wake when no pane can be typed into (lead/service.py § THE
+#: BACKGROUND WAIT). Every text that tells a lead to arm it says it with these words.
+WAIT_ARM = f"`{CLI} wait` as a background task (one at a time)"
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
-    f"plan's dependencies allow. Each wake: run `{CLI} status`, act on its NEXT list, end "
-    f"your turn. Never sleep, poll or wait. {LEAD_FLOOR}"
+    f"plan's dependencies allow. Each wake: run `{CLI} status`, act on its NEXT list, keep {WAIT_ARM} armed, "
+    f"end your turn. Never sleep or poll. {LEAD_FLOOR}"
 )
 
 
@@ -92,7 +96,10 @@ def launch_prompt(resume_run: str | None, plan_path: str | None = None) -> str:
     on it instead of asking for one. The handler takes that path from its own mirror, never the request, and
     `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here."""
     if resume_run:
-        return f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}: read {SKILL}, then run `{CLI} status`.'
+        return (
+            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}: read {SKILL}, then run `{CLI} status`, '
+            f"act on its NEXT, and arm {WAIT_ARM} before you end your turn."
+        )
     opening = f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` first'
     if plan_path:
         return (
@@ -198,6 +205,30 @@ def wake_line(run_id: str, events: list[Mapping[str, Any]]) -> str:
     return f'<rack-wake run="{run_id}" n="{len(events)}"/> {shown}. Run: {CLI} status'
 
 
+# ── the background wait (lead/service.py § THE BACKGROUND WAIT) ──────────────
+
+WAIT_NO_RUN = f"this lead leads no open run: nothing to wait for (`{CLI} start` or `{CLI} adopt`)"
+
+
+def wait_line(run_id: str, event: Mapping[str, Any]) -> str:
+    """What a background `lead wait` prints when it ends: the wake, one event, and the cursor to re-arm from."""
+    return (
+        f'<rack-wake run="{run_id}" n="1" cursor="{event["id"]}"/> {_event_phrase(event)}. Run `{CLI} status`, act on '
+        f"its NEXT, then re-arm: `{CLI} wait --after {event['id']}` as a background task."
+    )
+
+
+def wait_superseded(run_id: str) -> str:
+    return f"a newer `{CLI} wait` is armed for {run_id}: this one stops. Nothing to do."
+
+
+def wait_status(wait: Mapping[str, Any]) -> str:
+    """`lead status`'s wake line: is the background wait armed? Read after a wait ended, it says to re-arm."""
+    if wait.get("armed"):
+        return f"wake: a background `{CLI} wait` is armed (cursor {wait.get('cursor', 0)})"
+    return f"wake: no background wait is armed. Before you end your turn, arm {WAIT_ARM}"
+
+
 # ── lead status ─────────────────────────────────────────────────────────────
 
 
@@ -281,6 +312,7 @@ def status_text(
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
     merge: str = "manual",
+    wait: Mapping[str, Any] | None = None,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -306,6 +338,8 @@ def status_text(
         else ""
     )
     lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    if wait is not None:
+        lines.append(wait_status(wait))
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
     if any(s.get("worker_session") for s in steps):
         lines.append(WORKER_NAMES)
@@ -346,7 +380,9 @@ def status_text(
         lines += [f"  {_when(e['at'])} {_event_phrase(e)}" for e in events]
     lines += ["", "NEXT"]
     if not actions:
-        lines.append("  nothing: end your turn. The bridge wakes you when something happens.")
+        lines.append(
+            "  nothing: end your turn. The bridge wakes you when something happens (your pane, or your background wait)."
+        )
     for a in actions:
         if a.get("line"):  # a `wait`: what waits on the operator, not a verb of yours (runs.py `next_actions`)
             lines.append(f"  {a['line']}")

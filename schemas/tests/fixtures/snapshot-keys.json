@@ -197,7 +197,8 @@
       "/session-pause",
       "/lead/whoami",
       "/lead/bind",
-      "/lead/rekey"
+      "/lead/rekey",
+      "/lead/wait"
     ]
   }
 }

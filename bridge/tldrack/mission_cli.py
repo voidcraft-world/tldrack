@@ -8,6 +8,7 @@ name wrong.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import subprocess
@@ -81,6 +82,11 @@ class BridgeRefused(click.ClickException):
         self.code: str | None = code if isinstance(code, str) else None
 
 
+class BridgeUnreachable(click.ClickException):
+    """No answer at all: nothing listens, the connection dropped mid-answer (a bridge restart), or it timed out. A
+    caller that can wait it out (`lead wait`) asks again; every other caller reads the sentence."""
+
+
 def route_answered(body: Mapping[str, Any]) -> bool:
     """Did the route itself answer this 404? A bridge without the route answers with the core's
     `{"error": "unknown path …"}` and nothing else; a route that refuses (a LEAD verb's unknown step, a
@@ -119,7 +125,9 @@ def call(
             raise MissingRoute(missing) from err  # the bridge predates the route
         message = body.get("error") if isinstance(body.get("error"), str) else None
         raise BridgeRefused(message or f"bridge answered {err.code}", err.code, body) from err
-    except (urllib.error.URLError, TimeoutError, ValueError) as err:
+    except (OSError, http.client.HTTPException) as err:  # URLError, a timeout, a connection reset or cut short
+        raise BridgeUnreachable(f"bridge not reachable: {err}") from err
+    except ValueError as err:
         raise click.ClickException(f"bridge not reachable: {err}") from err
 
 
