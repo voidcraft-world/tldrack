@@ -926,7 +926,7 @@ def test_a_turn_restarts_the_clock_and_only_confirmed_handling_closes_an_episode
     wake = {"event": 1, "since": 0.0, "events": 2, "reason": "r"}
 
     def tick(record, now, *, in_turn=False, unheard=(1, 2), current=wake):
-        return stall.advance(record, current, unheard=set(unheard), in_turn=in_turn, now=now, threshold=300.0)
+        return stall.advance(record, current, unheard=set(unheard), deliverable=not in_turn, now=now, threshold=300.0)
 
     record, edge = tick(None, 10.0)
     assert record == {"free_since": 10.0, "episode": None} and edge is None
@@ -945,15 +945,15 @@ def test_a_turn_restarts_the_clock_and_only_confirmed_handling_closes_an_episode
 def test_an_episode_belongs_to_its_own_wake():
     first = {"event": 1, "since": 0.0, "events": 2, "reason": "r"}
     later = {"event": 2, "since": 100.0, "events": 1, "reason": "r"}
-    record, edge = stall.advance(None, first, unheard={1, 2}, in_turn=False, now=0.0, threshold=300.0)
-    record, edge = stall.advance(record, first, unheard={1, 2}, in_turn=False, now=300.0, threshold=300.0)
+    record, edge = stall.advance(None, first, unheard={1, 2}, deliverable=True, now=0.0, threshold=300.0)
+    record, edge = stall.advance(record, first, unheard={1, 2}, deliverable=True, now=300.0, threshold=300.0)
     assert edge == "opened"
     # Its own event is heard; a later one still waits: the stall is over, and the later wake's clock starts now.
-    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=500.0, threshold=300.0)
+    record, edge = stall.advance(record, later, unheard={2}, deliverable=True, now=500.0, threshold=300.0)
     assert edge == "closed" and record == {"free_since": 500.0, "episode": None}
-    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=799.0, threshold=300.0)
+    record, edge = stall.advance(record, later, unheard={2}, deliverable=True, now=799.0, threshold=300.0)
     assert edge is None, "not a stall carried over: a later stall waits a whole threshold of its own"
-    record, edge = stall.advance(record, later, unheard={2}, in_turn=False, now=800.0, threshold=300.0)
+    record, edge = stall.advance(record, later, unheard={2}, deliverable=True, now=800.0, threshold=300.0)
     assert edge == "opened" and record["episode"]["event"] == 2 and record["episode"]["since"] == 500.0
 
 
@@ -1363,12 +1363,12 @@ def test_a_topic_fixed_while_the_episode_is_open_still_pages(tmp_path):
 
 def test_time_nobody_watched_restarts_the_clock_and_an_open_episode_stays():
     wake = {"event": 1, "since": 0.0, "events": 1, "reason": "r"}
-    record, _ = stall.advance(None, wake, unheard={1}, in_turn=False, now=0.0, threshold=300.0)
-    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=600.0, threshold=300.0, after_gap=True)
+    record, _ = stall.advance(None, wake, unheard={1}, deliverable=True, now=0.0, threshold=300.0)
+    record, edge = stall.advance(record, wake, unheard={1}, deliverable=True, now=600.0, threshold=300.0, after_gap=True)
     assert edge is None and record["free_since"] == 600.0, "ten minutes asleep are not ten minutes of stall"
-    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=900.0, threshold=300.0)
+    record, edge = stall.advance(record, wake, unheard={1}, deliverable=True, now=900.0, threshold=300.0)
     assert edge == "opened"
-    record, edge = stall.advance(record, wake, unheard={1}, in_turn=False, now=5000.0, threshold=300.0, after_gap=True)
+    record, edge = stall.advance(record, wake, unheard={1}, deliverable=True, now=5000.0, threshold=300.0, after_gap=True)
     assert edge is None and record["episode"]["opened_at"] == 900.0, "an open episode is not a clock to restart"
 
 

@@ -258,9 +258,21 @@ ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
 ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
 """
 
+#: A lead harness's checkpoint in its run's `lead_events`: the newest event a background `lead wait` handed to it
+#: (`cursor`), when (`acked_at`), and whether the lead has been seen awake since (`awake_due`). Owned by
+#: lead/service.py § THE BACKGROUND WAIT — see the note there. A run with no row has handed nothing off yet.
+_SCHEMA_V13 = """
+CREATE TABLE lead_waits (
+    run_id TEXT PRIMARY KEY,
+    cursor INTEGER NOT NULL,
+    acked_at REAL NOT NULL,
+    awake_due INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 #: An intentional hold on a run, `{at, by, reason}` as JSON, NULL while the run is not held: owned by
 #: lead/runs.py § A HELD RUN — see the note there.
-_SCHEMA_V13 = """
+_SCHEMA_V14 = """
 ALTER TABLE lead_runs ADD COLUMN hold TEXT;
 """
 
@@ -278,6 +290,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V11,
     _SCHEMA_V12,
     _SCHEMA_V13,
+    _SCHEMA_V14,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -10,9 +10,12 @@ This module turns that silence into three things, from one fact: the run's OLDES
    read marks the events shown), and `/lead/state` serves it per run as `wake`.
 2. LEAD STALLED. Past the threshold (`DEFAULT_STALL_SECONDS`, five minutes; `TLDRACK_LEAD_STALL_MINUTES` changes
    it) an EPISODE opens: the lead row carries `stalled` on `/snapshot` and the rack draws LEAD STALLED. The clock
-   runs only while the wake is deliverable: a lead mid-turn (busy, background, on a prompt) hears its wake when
-   the turn ends, so it restarts the clock (`free_since`), and a long turn is never a stall. A run with no live
-   lead counts: overnight, nobody resuming it is the stall.
+   runs only while the wake is deliverable (`deliverable`): a lead mid-turn (busy, background, on a prompt) hears
+   its wake when the turn ends, so it restarts the clock (`free_since`), and a long turn is never a stall. So does
+   a lead its background wait serves (lead/service.py § THE BACKGROUND WAIT): a wait armed, a handoff the lead has
+   not acted on within the grace, or a lead with no pane whose harness is still working its turn. A run with no
+   live lead and no wait counts: overnight, nobody resuming it is the stall, and a harness that never comes back
+   after its handoff is that too, once the grace is over.
 3. ONE PUSH. An episode pages the operator once, through the configured ntfy channel, as a pointer (a session
    name, a run id, a count, an age, and the bridge's own hold text: never an event's words). Every failed try is
    recorded on the episode:
@@ -99,6 +102,7 @@ MID_TURN = "the lead is mid-turn: its wake waits for the turn to end"
 NOT_QUEUED = "no wake line is queued yet"
 NOT_TRIED = "queued, not tried yet"
 AWAITING_RECEIPT = "typed and entered, waiting for its receipt"
+WAIT_HOLDS = "the lead's background wait has it: heard once the lead acts"
 #: A held run's wakes wait for its resume, and it never stalls (lead/runs.py § A HELD RUN).
 HELD = "the run is held: its wakes wait until the operator lifts the hold"
 
@@ -117,9 +121,22 @@ def stall_seconds(environ: Mapping[str, str]) -> tuple[float, str | None]:
     return minutes * 60.0, None
 
 
-def why_unheard(line: Mapping[str, Any] | None, lead: Mapping[str, Any] | None, turn_states: Iterable[str]) -> str:
+def deliverable(lead: Mapping[str, Any] | None, waiting: bool, turn_states: Iterable[str]) -> bool:
+    """Whether the run's oldest unheard wake could land now, so its stall clock runs (2. above). Pure. Not while
+    the lead is mid-turn, nor while `waiting`: its background wait holds that event (lead/service.py
+    `_wait_serves`). A run with no live lead and no wait is deliverable: nobody will hear it, and that is the stall."""
+    if waiting:
+        return False
+    return lead is None or lead.get("state") not in tuple(turn_states)
+
+
+def why_unheard(
+    line: Mapping[str, Any] | None, lead: Mapping[str, Any] | None, turn_states: Iterable[str], waiting: bool = False
+) -> str:
     """Why the wake carrying the oldest unheard event has not landed. Pure. `line` is its typist row (with the
-    flush's in-memory `hold` when it is still pending), None when no line carries it."""
+    flush's in-memory `hold` when it is still pending), None when no line carries it. `waiting`: as `deliverable`."""
+    if waiting:
+        return WAIT_HOLDS
     if lead is None:
         return NO_LEAD
     if line is not None:
@@ -155,7 +172,7 @@ def advance(
     wake: Mapping[str, Any] | None,
     *,
     unheard: Collection[int],
-    in_turn: bool,
+    deliverable: bool,
     now: float,
     threshold: float,
     after_gap: bool = False,
@@ -163,7 +180,7 @@ def advance(
     """One tick of a run's episode: (the new record, `opened` | `closed` | None). Pure.
 
     `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer and `unheard` the ids
-    of every event the lead has not heard; `in_turn` says the lead is mid-turn; `after_gap` says the machine slept
+    of every event the lead has not heard; `deliverable` is `deliverable`'s answer; `after_gap` says the machine slept
     since the last tick (`slept`), so a clock not yet an episode restarts now. The episode closes when its own event is no
     longer unheard, whatever came after it. A record with nothing in it is None, so a quiet run costs the book
     nothing."""
@@ -178,7 +195,7 @@ def advance(
         episode, edge, free_since = None, "closed", now
     if wake is None:
         return None, edge
-    free_since = None if in_turn else (now if free_since is None else free_since)
+    free_since = None if not deliverable else (now if free_since is None else free_since)
     if episode is None and edge is None and free_since is not None:
         clock = max(float(wake["since"]), float(free_since))
         if now - clock >= threshold:

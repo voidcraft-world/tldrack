@@ -18,14 +18,36 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
    run on your model, and the work under a lead runs on a weaker one (the run's worker model, set by
    the operator: `bridge/tldrack/lead/models.py`).
 2. **You never poll.** No `sleep`, no `/wait`, no loops, no "check again in a minute". The bridge
-   watches the workers at zero tokens and types one `<rack-wake …>` line into your pane when something
-   needs you. End your turn and let it.
+   watches the workers at zero tokens and wakes you when something needs you: your one background
+   `tldrack lead wait` exits with a `<rack-wake …>` line, or the bridge types one into your pane. End
+   your turn and let it.
 3. **You keep nothing only in your conversation.** The run lives in the bridge (rack.sqlite). After a
    compaction or a restart, `tldrack lead status` tells you everything. Trust it over memory.
 
 ## Every wake
 
-Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
+Run `tldrack lead status`. Act on its **NEXT** list. If its `wait:` line says no wait is armed, arm one
+(below). End your turn.
+
+## Your background wait
+
+The pane wake reaches you only while your conversation runs in your rack pane. A resumed conversation
+may run somewhere else (a background host, a terminal) where nothing can be typed into it. So keep ONE
+`tldrack lead wait` running as a **background task** (Claude Code: the Bash tool with
+`run_in_background: true`). It costs nothing while it waits, and its exit is your wake.
+
+- **Arm it** once your run exists: after `lead start`, after `adopt`, and first thing on a resume (after
+  `lead status`). Never in the foreground: it blocks until there is news.
+- **When it completes**, its output is one `<rack-wake run="…" n="1" cursor="N"/>` line naming one event.
+  That is a wake: run `tldrack lead status` (it lists everything new, that event included), act on NEXT,
+  then re-arm with `tldrack lead wait --after N` as a background task, and end your turn.
+- **One at a time.** Arming a new one retires the old one, which exits saying `a newer … is armed …
+  Nothing to do`: do nothing for that one. A wait that says `no open run` is over with the run.
+- **It exits 1** saying the key is not current: another session leads the run now. Stop; do not re-arm.
+  It says the bridge has no `lead wait` yet: tell the operator once that a bridge restart adds it, and
+  rely on the pane wake meanwhile.
+- It never marks news read: `lead status` does, so nothing is lost if a wake and a status cross. It
+  rides out a bridge restart by itself.
 
 ## Starting a run (once)
 

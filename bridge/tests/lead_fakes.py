@@ -241,6 +241,8 @@ class FakeBridge:
         # Per session, the conversation it runs: what its hooks would report (session_records.py), and what
         # `$CLAUDE_CODE_SESSION_ID` says inside it. A launch names it; a test may move it (a host move).
         self.conversations: dict[str, str] = {}
+        # conversation → (session, pane id): the parks Claude's index would show (`park`).
+        self.parked: dict[str, tuple[str, str]] = {}
         self.summaries = [
             {"id": "a", "kind": "claude", "cli_found": True, "usage": None},
             {"id": "b", "kind": "claude", "cli_found": True, "usage": None},
@@ -259,6 +261,13 @@ class FakeBridge:
 
     def drop(self, session: str) -> None:
         self.rows = [r for r in self.rows if r["session"] != session]
+
+    def park(self, session: str) -> str:
+        """Claude moves `session`'s conversation into its background host: a NEW conversation id, in a shell with
+        no pane, which Claude's index ties to that session's pane (agent_index.py § A PARKED CONVERSATION)."""
+        conversation = str(uuid.uuid4())
+        self.parked[conversation] = (session, f"%{session}")
+        return conversation
 
     def spawn(self, name, profile, prompt, lineage, conversation=None, **models):
         """`models`: the `model` / `subagent_model` a launch named, stamped on the row as tmux would. `conversation`:
@@ -310,6 +319,7 @@ class FakeBridge:
             capture=lambda s: self.panes.get(s),
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
+            parked_pane=lambda conversation: self.parked.get(conversation),
         )
 
     def page(self, title, body):

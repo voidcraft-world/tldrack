@@ -200,6 +200,7 @@
       "/lead/rekey",
       "/lead/scope",
       "/lead/ceiling",
+      "/lead/wait",
       "/lead/hold",
       "/lead/resume"
     ]

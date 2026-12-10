@@ -86,6 +86,27 @@ binaries themselves, and live sessions):
   only: a resumed agent notifies again under the same id, so the transcript
   never decides the state.
 
+── A PARKED CONVERSATION: CLAUDE'S BACKGROUND HOST ────────────────────────────
+Claude can move a conversation out of its terminal into its own background
+host, a daemon that runs outside tmux. Measured 2026-12-10 on 2.1.339–2.1.341,
+from the index files of a live park:
+
+- **The pane's Claude stays**, idle, and its entry gains `parkedJobId: "<job>"`.
+- **The conversation goes on in a process the daemon owns**, with an entry of its
+  own: `kind: "bg"`, `jobId: "<job>"`, a NEW `sessionId`, and no `tmux` field,
+  so `parse_index_entry` drops it. Its commands run with neither `$TMUX` nor
+  `$TMUX_PANE`, and its hooks name no pane.
+
+So nothing a parked conversation sends says which rack row it is. The pair of
+entries does: `parked_conversations` joins them on the job id, inside one config
+dir, and `AgentIndexReader.parked_pane` answers the pane a conversation was
+parked from. Both ends must be believable (rules 1 and 2 above) and the pane
+live, and a job that two panes parked, or that two hosts run, says nothing.
+
+Its one reader is a lead's key (lead/keys.py § A PARKED LEAD). The row's STATE
+does not follow the park yet: it still reads the pane's entry, which says `idle`
+for as long as the park lasts.
+
 Stdlib only, like the rest of the bridge. The decisions made FROM this live in
 `state_arbiter.py`.
 """
@@ -99,7 +120,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from tldrack.profiles import AGENT_SESSION_ID_RE
 from tldrack.snapshot import PANE_ID_RE, SESSION_NAME_RE, list_tmux_pane_sessions
@@ -206,6 +227,73 @@ def parse_index_entry(raw: object, pid: int) -> IndexEntry | None:
         pane=tmux_pane_of(raw.get("tmux")),
         version=version if isinstance(version, str) and len(version) <= VERSION_MAX else "",
     )
+
+
+#: Claude's `kind` for an entry its background host runs (§ A PARKED CONVERSATION).
+BACKGROUND_KIND = "bg"
+
+#: A job id is a short token Claude mints (eight hex digits on 2.1.341); anything longer is not one.
+JOB_ID_MAX = 64
+
+
+@dataclass(frozen=True)
+class ParkEnd:
+    """One end of a park (§ A PARKED CONVERSATION): `pane` when this is the Claude that parked the job,
+    `conversation` when this is the background host that runs it. Never both."""
+
+    job: str
+    pid: int
+    proc_start: str
+    pane: str | None = None
+    conversation: str | None = None
+
+
+def job_id_of(raw: object) -> str | None:
+    """A `parkedJobId` / `jobId` value, or None for anything that is not a short plain token."""
+    return raw if isinstance(raw, str) and 0 < len(raw) <= JOB_ID_MAX and raw.isalnum() and raw.isascii() else None
+
+
+def parse_park_end(raw: object, pid: int) -> ParkEnd | None:
+    """One `sessions/<pid>.json` body → the end of a park it is, or None. Pure.
+
+    The pid rule is `parse_index_entry`'s. An entry in a pane is only ever the
+    parking end: a host that had a pane would name it in `$TMUX_PANE` itself.
+    """
+    if not isinstance(raw, dict) or raw.get("pid") != pid:
+        return None
+    proc_start = raw.get("procStart")
+    if not isinstance(proc_start, str) or not proc_start.strip():
+        return None
+    started = " ".join(proc_start.split())
+    pane = tmux_pane_of(raw.get("tmux"))
+    if pane is not None:
+        parked = job_id_of(raw.get("parkedJobId"))
+        return ParkEnd(parked, pid, started, pane=pane) if parked is not None else None
+    job, conversation = job_id_of(raw.get("jobId")), raw.get("sessionId")
+    if raw.get("kind") != BACKGROUND_KIND or job is None:
+        return None
+    if not isinstance(conversation, str) or not AGENT_SESSION_ID_RE.fullmatch(conversation):
+        return None
+    return ParkEnd(job, pid, started, conversation=conversation.lower())
+
+
+def parked_conversations(ends: Iterable[ParkEnd]) -> dict[str, str]:
+    """conversation → the pane it was parked from, over ONE config dir's ends. Pure.
+
+    A job needs exactly one of each end. Two panes that parked it, or two hosts
+    that run it: the index cannot say which pair is the conversation, so it
+    says nothing about that job (as `one_per_session` does for a row).
+    """
+    panes: dict[str, list[str]] = {}
+    conversations: dict[str, list[str]] = {}
+    for end in ends:
+        if end.pane is not None:
+            panes.setdefault(end.job, []).append(end.pane)
+        elif end.conversation is not None:
+            conversations.setdefault(end.job, []).append(end.conversation)
+    return {
+        running[0]: panes[job][0] for job, running in conversations.items() if len(running) == 1 and len(panes.get(job, ())) == 1
+    }
 
 
 def place_on_panes(entries: Iterable[IndexEntry], panes: Mapping[str, str]) -> list[IndexEntry]:
@@ -376,11 +464,19 @@ class AgentIndexReader:
         return by_root
 
     def _read_dir(self, directory: Path) -> list[IndexEntry]:
+        found: list[IndexEntry] = []
+        for pid, raw in self._live_bodies(directory):
+            entry = parse_index_entry(raw, pid)
+            if entry is not None and self._same_process(pid, entry.proc_start):
+                found.append(entry)
+        return found
+
+    def _live_bodies(self, directory: Path) -> Iterator[tuple[int, object]]:
+        """`(pid, parsed body)` of every index file in a directory whose pid is alive."""
         try:
             paths = sorted(directory.glob("*.json"))
         except OSError:
-            return []
-        found: list[IndexEntry] = []
+            return
         for path in paths:
             if not path.stem.isdigit():
                 continue
@@ -390,13 +486,32 @@ class AgentIndexReader:
             if not self._alive(pid):
                 continue
             try:
-                raw = json.loads(path.read_text())
+                yield pid, json.loads(path.read_text())
             except (OSError, ValueError):
                 continue  # rewritten mid-read by its running Claude — next tick
-            entry = parse_index_entry(raw, pid)
-            if entry is not None and self._same_process(pid, entry.proc_start):
-                found.append(entry)
-        return found
+
+    def parked_pane(self, conversation: object) -> tuple[str, str] | None:
+        """`(session, pane)` of the live pane whose Claude parked this conversation
+        into its background host, or None (§ A PARKED CONVERSATION).
+
+        The session is the one that pane is in NOW (rule 3). A read of the files
+        on every call, and no `public` stand-in: its callers are rare (a lead's
+        rebind, a hook that names no pane), and a root whose format drifted
+        answers None, which is the bridge from before this lookup.
+        """
+        if not isinstance(conversation, str) or not AGENT_SESSION_ID_RE.fullmatch(conversation):
+            return None
+        for root in dict.fromkeys(self._roots()):
+            ends = [
+                end
+                for pid, raw in self._live_bodies(Path(root) / INDEX_DIR_NAME)
+                if (end := parse_park_end(raw, pid)) is not None and self._same_process(pid, end.proc_start)
+            ]
+            pane = parked_conversations(ends).get(conversation.lower())
+            if pane is not None:
+                session = self._panes().get(pane)
+                return (session, pane) if session is not None else None
+        return None
 
     def still_running(self, entry: IndexEntry) -> bool:
         """Is the process behind a previously believed entry still that process?
