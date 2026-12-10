@@ -51,11 +51,13 @@ def call(
     *,
     missing: str = "this bridge has no missions yet: restart it",
     timeout: float = BRIDGE_TIMEOUT_SECONDS,
+    headers: Mapping[str, str] | None = None,
 ) -> dict:
     """One bridge call. Every failure is a ClickException, so an agent reads a sentence. The call
     names its pane (`X-VC-Pane`), as the hook relay does, so the bridge knows which session asks.
-    `tldrack lead` (lead/cli.py) shares it."""
-    headers = {"Content-Type": "application/json"}
+    `tldrack lead` (lead/cli.py) shares it, and adds a lead's key in `headers` (lead/keys.py); no
+    error here ever repeats a header."""
+    headers = {"Content-Type": "application/json", **(headers or {})}
     if os.environ.get("TMUX_PANE"):
         headers["X-VC-Pane"] = os.environ["TMUX_PANE"]
     request = urllib.request.Request(

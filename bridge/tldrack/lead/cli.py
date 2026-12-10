@@ -1,8 +1,10 @@
 """`tldrack lead …` — the only door a LEAD and its workers use. A client of the running bridge.
 
-Every verb posts to `/lead/<verb>` with the caller's session (its pane, as the hook relay names it),
-and the bridge checks it against the stored run (lead/service.py). There is NO answer verb: answers
-to the operator's decisions come only from the operator's UI (decision_secret.py owns why).
+Every verb posts to `/lead/<verb>` with the caller's session (its pane, as the hook relay names it), and
+a LEAD verb also carries the lead's key, read for this conversation wherever it runs, in tmux or not
+(lead/keys.py owns why; `lead_key` finds it). The bridge checks both against the stored run
+(lead/service.py). There is NO answer verb: answers to the operator's decisions come only from the
+operator's UI (decision_secret.py owns why).
 
 The CLI reads local files for the bridge (`--plan`, `--brief-file`, `--body-file`, a report) and
 `git rev-parse HEAD` for `ready`, so the bridge never opens a path an agent named.
@@ -11,6 +13,7 @@ The CLI reads local files for the bridge (`--plan`, `--brief-file`, `--body-file
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -19,9 +22,11 @@ import click
 
 from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
+from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, conversation_ok, own_key
+from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import call as bridge_call
-from tldrack.mission_cli import require_session
+from tldrack.mission_cli import own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
 from tldrack.plan_doc import PlanError
@@ -32,7 +37,45 @@ TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
 
 
 def post(verb: str, body: dict | None = None) -> dict:
-    return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=TIMEOUT)
+    """One verb. A LEAD verb carries the lead's key and names its pane only when it has one; a worker's
+    verb is its pane's, always."""
+    if verb not in KEYED_VERBS:
+        return bridge_call(f"/lead/{verb}", {"session": require_session(), **(body or {})}, missing=MISSING, timeout=TIMEOUT)
+    return lead_call(f"/lead/{verb}", body or {}, missing=MISSING, timeout=TIMEOUT)
+
+
+def lead_call(path: str, body: dict, **kwargs) -> dict:
+    """A call that speaks for this lead: its key in `KEY_HEADER`, its pane's session when there is one."""
+    session, key = own_session(), lead_key()
+    return bridge_call(
+        path, {**({"session": session} if session else {}), **body}, headers={KEY_HEADER: key} if key else None, **kwargs
+    )
+
+
+def lead_key() -> str | None:
+    """This conversation's lead key, or None. In a lead's own pane with no key yet (a lead launched before
+    keys, or one whose conversation changed), it binds one first: the bridge checks the pane and the
+    conversation against what the pane's hooks reported (lead/keys.py § WHEN IT CHANGES). Quiet when that is
+    refused: the verb's own answer then says what is missing."""
+    key = own_key()
+    if key is not None or own_session() is None or not conversation_ok(os.environ.get(CONVERSATION_ENV)):
+        return key
+    try:
+        bind_call()
+    except click.ClickException:
+        return None
+    return own_key()
+
+
+def bind_call() -> dict:
+    conversation = os.environ.get(CONVERSATION_ENV)
+    if not conversation_ok(conversation):
+        raise click.ClickException(
+            f"bind from inside the lead's Claude session: it names its conversation in ${CONVERSATION_ENV}"
+        )
+    return bridge_call(
+        f"/lead/{BIND_VERB}", {"session": require_session(), "conversation": conversation}, missing=MISSING, timeout=TIMEOUT
+    )
 
 
 def read_text(path: str) -> str:
@@ -140,15 +183,23 @@ def tldrack_plan(named: str, *, convert: bool = True) -> tuple[str, str] | None:
 
 
 def own_run() -> dict | None:
-    """The open run this session leads, as `/lead/state` shows it: its steps with their plan steps."""
-    session = require_session()
+    """The open run this lead leads, as `/lead/state` shows it: its steps with their plan steps. Found by the
+    lead's key (`lead whoami`), so it is the same run in tmux or out of it."""
+    run_id = post("whoami").get("run")
+    if not run_id:
+        return None
     runs = bridge_call("/lead/state", missing=MISSING).get("runs") or []
-    return next((run for run in runs if run.get("lead_session") == session), None)
+    return next((run for run in runs if run.get("id") == run_id), None)
+
+
+def mine() -> str | None:
+    """The plan file this lead's run follows (`POST /plan/mine`), asked with the lead's key."""
+    return lead_call("/plan/mine", {}, missing=PLAN_MISSING).get("path")
 
 
 def own_plan() -> tuple[Path, dict]:
     """The tldrack plan this session's run follows."""
-    path = bridge_call("/plan/mine", {"session": require_session()}, missing=PLAN_MISSING).get("path")
+    path = mine()
     if not path:
         raise click.ClickException(
             "this run does not follow a tldrack plan: `lead start --plan <plan.html>`, or `tldrack plan import` its Markdown"
@@ -189,7 +240,7 @@ def reconcile_plan() -> None:
     """Make the plan say what the run did, after a verb that may have moved the run (lead/plan_link.py).
     Best effort and quiet: a run with no tldrack plan, or a bridge without the routes, is nothing to say."""
     try:
-        path = bridge_call("/plan/mine", {"session": require_session()}, missing=PLAN_MISSING).get("path")
+        path = mine()
         run = own_run() if path else None
     except click.ClickException:
         return
@@ -445,8 +496,29 @@ def end(report: str) -> None:
 @lead.command()
 @click.argument("run_id")
 def adopt(run_id: str) -> None:
-    """Lead a run whose lead is gone (the operator said "resume <run>")."""
+    """Lead a run whose lead is gone (the operator said "resume <run>"). The run's key moves to this
+    conversation: the gone lead's stops working, wherever it still runs."""
     show(post("adopt", {"run": run_id}))
+
+
+@lead.command()
+@click.option("--json", "as_json", is_flag=True)
+def whoami(as_json: bool) -> None:
+    """The run this lead's key leads, and its rack session if one is live. Reads only."""
+    result = post("whoami")
+    if as_json:
+        show(result, as_json=True)
+    elif result.get("run"):
+        click.echo(f"{result['run']} · {result['title']} · " + (result.get("session") or "no live rack session"))
+    else:
+        click.echo("this lead leads no open run (`tldrack lead start` or `adopt`)")
+
+
+@lead.command()
+def bind() -> None:
+    """Get a lead key for this conversation, from the lead's own rack pane. Every lead verb does this by
+    itself when it finds no key; this says why when the bridge refuses (lead/keys.py § WHEN IT CHANGES)."""
+    show(bind_call())
 
 
 # ── a worker ───────────────────────────────────────────────────────────────────

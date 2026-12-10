@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 
 from tldrack.inbox import Inbox
+from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
+from tldrack.lead.keys import LeadKeys, read_key
 from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import Bridge, LeadService
 from tldrack.pane_typist import PaneTypist
@@ -219,6 +221,9 @@ class FakeBridge:
         self.gh = FakeGh()
         self.pushes: list[tuple[str, str]] = []
         self.names = SessionNameStore(root / "names.json")
+        # Per session, the conversation it runs: what its hooks would report (session_records.py), and what
+        # `$CLAUDE_CODE_SESSION_ID` says inside it. A launch names it; a test may move it (a host move).
+        self.conversations: dict[str, str] = {}
         self.summaries = [
             {"id": "a", "kind": "claude", "cli_found": True, "usage": None},
             {"id": "b", "kind": "claude", "cli_found": True, "usage": None},
@@ -238,9 +243,12 @@ class FakeBridge:
     def drop(self, session: str) -> None:
         self.rows = [r for r in self.rows if r["session"] != session]
 
-    def spawn(self, name, profile, prompt, lineage, **models):
-        """`models`: the `model` / `subagent_model` a launch named, stamped on the row as tmux would."""
+    def spawn(self, name, profile, prompt, lineage, conversation=None, **models):
+        """`models`: the `model` / `subagent_model` a launch named, stamped on the row as tmux would. `conversation`:
+        the `--session-id` a LEAD launch starts Claude with."""
         self.spawned.append({"name": name, "profile": profile, "prompt": prompt, "lineage": lineage, **models})
+        if conversation is not None:
+            self.conversations[name] = conversation
         row = self.row(name, lineage["id"], parent=lineage.get("parent_id"), profile=profile)
         row.update(
             {
@@ -284,6 +292,7 @@ class FakeBridge:
             capture=lambda s: self.panes.get(s),
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
+            conversation=self.conversations.get,
         )
 
     def press_enter(self, session):
@@ -303,14 +312,33 @@ class OpenGate:
         return None
 
 
-def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[LeadService, FakeBridge, Clock]:
+#: `CliService.handle`'s default: send what `tldrack lead` would send from that session.
+AS_CLI = object()
+
+
+class CliService(LeadService):
+    """The service as `tldrack lead` reaches it. A call from a session carries, for a LEAD verb, the key the CLI
+    would find there: the file of that session's conversation (lead/keys.py `read_key`, as lead/cli.py reads it).
+    So every test exercises the key's delivery, and a test that says `key=None` makes a pane-name-only claim."""
+
+    def handle(self, verb, payload, caller, key=AS_CLI):
+        if key is AS_CLI:
+            key = self.key_in(caller) if verb in KEYED_VERBS else None
+        return super().handle(verb, payload, caller, key)
+
+    def key_in(self, session: str | None) -> str | None:
+        """The key a `tldrack lead` call inside `session` would carry, or None."""
+        return read_key(self.keys.directory, self.bridge.conversation(session or ""))
+
+
+def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliService, FakeBridge, Clock]:
     clock = clock or Clock()
     fake = FakeBridge(tmp_path)
     db = RackDb(tmp_path / "rack.sqlite")
     typist = PaneTypist(
         db, capture=lambda s: fake.panes.get(s), clock=clock, send=lambda s, cli, text: fake.typed.append((s, text))
     )
-    service = LeadService(
+    service = CliService(
         runs=LeadRuns(db, clock=clock),
         inbox=Inbox(db, clock=clock),
         typist=typist,
@@ -320,6 +348,7 @@ def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[Lead
         routing_table=dict,
         clock=clock,
         models=models,
+        keys=LeadKeys(db, tmp_path / "lead-keys", clock=clock),
     )
     return service, fake, clock
 

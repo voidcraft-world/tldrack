@@ -168,6 +168,7 @@ from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
 from tldrack.inbox import Inbox, InboxError
 from tldrack.lead.close import run_git
+from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversation_ok, key_dir as lead_key_dir
 from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.runs import LeadRuns, worker_sessions
@@ -2105,9 +2106,12 @@ def build_status_handler(
         subagent_model: object = None,
         permission_mode: object = None,
         cwd: str | None = None,
+        session_id: str | None = None,
     ) -> tuple[int, dict]:
         """Start a NEW tmux session on a resolved profile. POST /spawn and the LEAD launch share it.
         `lineage_for` runs only after the name is known to be free (it may stamp a legacy parent).
+        `session_id`: the conversation id a Claude launch starts with (`--session-id`), the LEAD launch's only:
+        its key is bound to that conversation before the agent exists (lead/keys.py owns why).
         `model` / `subagent_model`: owned by profiles.py § LAUNCH MODELS — see the note there.
         `permission_mode`: owned by profiles.py (`PERMISSION_ARGS`) — see the note there."""
         profile = profiles.get(profile_id) if profiles is not None else None
@@ -2129,6 +2133,8 @@ def build_status_handler(
             mode_refused = profiles.permission_refusal(profile_id, permission_mode)
             if mode_refused:
                 return 400, {"ok": False, "error": mode_refused}
+        if session_id is not None and (profile.kind != "claude" or not conversation_ok(session_id)):
+            return 400, {"ok": False, "error": "a launch names its conversation only for Claude, and only as a uuid"}
         if name in list_tmux_sessions():
             return 409, {"ok": False, "error": f"a session named '{name}' already exists"}
         try:
@@ -2163,7 +2169,8 @@ def build_status_handler(
                     profile_id,
                     name,
                     cwd,
-                    [prompt] if prompt else (),
+                    # `=`-attached, before the prompt: never read as a flag's value (profiles.py `resume_args`).
+                    [*([f"--session-id={session_id}"] if session_id else []), *([prompt] if prompt else [])],
                     lineage=lineage,
                     model=model,
                     subagent_model=subagent_model,
@@ -2252,8 +2259,9 @@ def build_status_handler(
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
+        lead_runs = LeadRuns(rack_db)
         lead_service = LeadService(
-            runs=LeadRuns(rack_db),
+            runs=lead_runs,
             inbox=decision_inbox,
             typist=PaneTypist(rack_db, log=lambda message: click.echo(message, err=True)),
             gate=SubscriptionGate(profiles),
@@ -2265,8 +2273,17 @@ def build_status_handler(
                 ranked=ranked_profiles,
                 kind_of=profiles.kind_of,
                 prepare_lineage=profiles.prepare_lineage,
-                spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None: spawn_session_now(
-                    name, profile_id, prompt, lambda: lineage, "LEAD launch", model=model, subagent_model=subagent_model
+                spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None: (
+                    spawn_session_now(
+                        name,
+                        profile_id,
+                        prompt,
+                        lambda: lineage,
+                        "LEAD launch",
+                        model=model,
+                        subagent_model=subagent_model,
+                        session_id=conversation,
+                    )
                 ),
                 model_refusal=profiles.model_refusal,
                 kill=lambda session: kill_session_now(session, "the LEAD's verified close"),
@@ -2282,7 +2299,9 @@ def build_status_handler(
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
+                conversation=lambda session: (records.get(session) or {}).get("agent_session_id") if records else None,
             ),
+            keys=LeadKeys(lead_runs.db, lead_key_dir()),
         )
 
     class StatusHandler(BridgeHandler):
@@ -4093,12 +4112,23 @@ def build_status_handler(
             if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})
                 return
-            self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload)))
+            # A lead's key (lead/keys.py): read here, handed on, never logged or echoed.
+            key = (self.headers.get(LEAD_KEY_HEADER) or "").strip() or None
+            self._send_json(*lead_service.handle(verb, payload, self._lead_caller(payload), key))
 
         # ── plans (plans.py) ──────────────────────────────────────────────────────────────────
 
+        def _keyed_lead(self) -> str | None:
+            """The lead identity this request's lead key speaks for, or None (lead/keys.py)."""
+            key = (self.headers.get(LEAD_KEY_HEADER) or "").strip()
+            return lead_service.key_identity(key) if key and lead_service is not None else None
+
         def _caller_lineage(self, payload: dict) -> str | None:
-            """The lineage id of the session a CLI call came from (its pane first, as `_lead_caller`), or None."""
+            """The lineage id of the session a CLI call came from, or None: a lead's key first (it speaks for the
+            lead wherever its conversation runs: lead/keys.py), else its pane, as `_lead_caller`."""
+            keyed = self._keyed_lead()
+            if keyed is not None:
+                return keyed
             session = self._lead_caller(payload)
             row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
             return ((row or {}).get("lineage") or {}).get("id")
@@ -4154,8 +4184,11 @@ def build_status_handler(
             payload = self._read_json_object() if mirror is not None else None
             if mirror is None or payload is None:
                 return
-            session = self._lead_caller(payload)
-            led = lead_service.plan_path_of(session) if lead_service is not None and session else None
+            session, keyed = self._lead_caller(payload), self._keyed_lead()
+            if keyed is not None and lead_service is not None:
+                led = lead_service.plan_path_of_lead(keyed)
+            else:
+                led = lead_service.plan_path_of(session) if lead_service is not None and session else None
             found = mirror.plan_for_path(led) if led else mirror.plan_of_follower(self._caller_lineage(payload))
             self._send_json(200, {"ok": True, "path": found["path"] if found else None, "key": found["key"] if found else None})
 

@@ -191,7 +191,31 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
-MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7)
+#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
+#: there. A lead launched before V8 has no row; its CLI gets one through a verified rebind (`lead bind`).
+_SCHEMA_V8 = """
+CREATE TABLE lead_keys (
+    identity TEXT PRIMARY KEY,
+    digest TEXT NOT NULL UNIQUE,
+    conversation TEXT,
+    generation INTEGER NOT NULL,
+    issued_at REAL NOT NULL,
+    revoked_at REAL,
+    why TEXT
+);
+CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
+"""
+
+MIGRATIONS: tuple[str, ...] = (
+    _SCHEMA_V1,
+    _SCHEMA_V2,
+    _SCHEMA_V3,
+    _SCHEMA_V4,
+    _SCHEMA_V5,
+    _SCHEMA_V6,
+    _SCHEMA_V7,
+    _SCHEMA_V8,
+)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
