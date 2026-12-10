@@ -2,12 +2,21 @@
 busy worker or a pending check, persisted facts across a restart, one coalesced line per wake, and a
 worker that never started told to its lead."""
 
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
 import pytest
 
-from lead_fakes import CLAUDE_BOX, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
 
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
-from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED
+from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED, PaneTypist, plain
 
 ID = "11111111-1111-4111-8111-111111111111"
 WORKER = "22222222-2222-4222-8222-222222222222"
@@ -281,3 +290,416 @@ def test_status_says_the_brief_is_typed_not_submitted_never_working_free(tmp_pat
     (step_line,) = [ln for ln in ok(service.handle("status", {}, lead))["text"].splitlines() if ln.lstrip().startswith("S1 ")]
     assert "brief typed, not submitted" in step_line
     assert "working" not in step_line and " free " not in step_line, step_line
+
+
+# ── the lost wake: a lead whose box is titled (LEAD plan "Keep a LEAD run moving overnight", steps 1.1 and 1.3) ──
+# 1.1 replayed one wake with fake time: the events were written, `unwoken` selected them, the lineage lookup
+# found the lead, its row was free, and then `try_now` held every tick because the box's top rule carried the
+# session's name (tests/test_pane_typist.py § a named session titles its box owns the measured shape), and
+# `_wake` returned without a word for 11 hours. The wake is now a queued line with a receipt (lead/service.py §
+# THE WAKE); these drive it through the typist's OWN tmux path, against a pane that behaves as the resumed lead's.
+
+LEAD_TITLE = "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mlead\x1b[39m \x1b[38;5;244mrun\x1b[39m \x1b[38;5;244m─"
+LEAD_RULE = "\x1b[38;5;244m────────────────"
+TITLED_LEAD_BOX = f"{LEAD_TITLE}\n\x1b[39m❯\xa0\n{LEAD_RULE}\n"
+#: Claude's permission dialog where the input box was: no box, so nothing is typed and no Enter can answer it.
+APPROVAL = (
+    f"{LEAD_RULE}\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n"
+    " ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n"
+)
+
+
+class TitledLead:
+    """The resumed lead's pane as 1.1 measured it, its name in the box's top rule. Keys land in the box; an Enter
+    sends what the box holds, and the `UserPromptSubmit` hook that follows reaches the typist as main.py hands it
+    on (`note_prompt`): at once, or kept in `hooks` while `hook_later` is set. `deaf` drops Enters (a TUI that
+    never took one); `screen` set by a test replaces the box (a dialog, an operator's draft)."""
+
+    def __init__(self, session: str) -> None:
+        self.session = session
+        self.note_prompt = None  # the live typist's, bound by `real_typist`
+        self.draft = ""
+        self.screen: str | None = None
+        self.keys: list[str] = []
+        self.enters = 0
+        self.sent: list[str] = []
+        self.hooks: list[str] = []
+        self.hook_later = False
+        self.deaf = False
+
+    def run(self, argv: list[str]) -> bool:
+        if argv[argv.index("-t") + 1] != f"={self.session}:":
+            return True
+        if "-l" in argv:
+            self.keys.append(argv[-1])
+            self.draft += argv[-1]
+        elif argv[-1] == "Enter":
+            self.enters += 1
+            if self.screen is None and not self.deaf:
+                self.take_enter()
+        return True
+
+    def take_enter(self) -> None:
+        """The box's line is sent: by an Enter that lands now, or one the TUI was behind on."""
+        if not self.draft:
+            return
+        prompt, self.draft = self.draft, ""
+        self.sent.append(prompt)
+        self.hooks.append(prompt)
+        if not self.hook_later:
+            self.deliver()
+
+    def capture(self, session: str) -> str | None:
+        if session != self.session:
+            return None
+        return self.screen if self.screen is not None else TITLED_LEAD_BOX.replace("❯\xa0", f"❯\xa0{self.draft}")
+
+    def deliver(self) -> None:
+        while self.hooks:
+            self.note_prompt(self.session, self.hooks.pop(0))
+
+
+def real_typist(service, clock, tui: TitledLead, logs: list[str]) -> None:
+    """Swap the fakes' instant `send` for the typist's own tmux path, on the same rack.sqlite: what a bridge
+    (or a bridge after a restart) runs."""
+    service.typist = PaneTypist(
+        service.runs.db, capture=tui.capture, run=tui.run, clock=clock, sleep=lambda _s: None, log=logs.append
+    )
+    tui.note_prompt = service.typist.note_prompt
+
+
+def _titled_lead_with_a_question_and_two_ready(tmp_path, logs, *, real=True):
+    service, fake, clock = build(tmp_path)
+    service.bridge.log = logs.append
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    workers = {}
+    for sid in ("S1", "S2"):
+        ok(service.handle("spawn", {"step": sid}, lead))
+        workers[sid] = worker_appears(service, fake, lead, sid, run_id)
+    ok(service.handle("status", {}, lead))
+    fake.typed.clear()
+    tui = TitledLead(lead)
+    if real:
+        real_typist(service, clock, tui, logs)
+    fake.panes[lead] = TITLED_LEAD_BOX
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "free"
+    ok(service.handle("ask", {"text": "404 or 410?", "blocking": True}, workers["S1"]))
+    for sid in ("S1", "S2"):
+        ready(service, fake, run_id, sid)
+    return service, fake, clock, lead, run_id, tui
+
+
+def ready(service, fake, run_id, sid):
+    worker = fake.worktree.worker(service.runs.step(run_id, sid)["branch"])
+    worker.update(stage="ready", head=H1)  # ready, no PR yet: one `ready` event
+    fake.git.tips[worker["branch"]] = H1
+
+
+def wake_lines(service, run_id):
+    """Every wake line the run's events were ever covered by, with its trail (the receipts)."""
+    with service.runs.db.read() as conn:
+        ids = {
+            r[0]
+            for r in conn.execute("SELECT DISTINCT wake_id FROM lead_events WHERE run_id = ? AND wake_id IS NOT NULL", (run_id,))
+        }
+    return [service.typist.lines(ids)[i] for i in sorted(ids)]
+
+
+def test_a_titled_lead_hears_a_question_and_two_ready_once_with_a_hook_receipt(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    service.tick()
+    (keys,) = tui.keys
+    assert keys.startswith(f'<rack-wake run="{run_id}" n="3"/>') and "S1 asked" in keys and "S2 ready" in keys
+    assert tui.enters == 1 and tui.sent == [keys], "typed once, entered once, on the sighting"
+    assert service.runs.unwoken(run_id) == []
+    (line,) = wake_lines(service, run_id)
+    assert line["receipt"] == "hook" and line["typed_at"] and line["entered_at"] and line["delivered_at"] == clock.now
+    assert any(f"wake T-{line['id']} for {run_id} reached {lead} (3 events, by hook)" in entry for entry in logs)
+    for _ in range(11 * 60):  # the night 1.1 measured: nothing more is typed, nothing is said
+        clock.now += 60
+        service.tick()
+    assert tui.keys == [keys] and tui.enters == 1 and fake.pushes == []
+
+
+def test_the_fakes_instant_sender_still_wakes_a_titled_lead_once(tmp_path):
+    service, fake, _, lead, run_id, _ = _titled_lead_with_a_question_and_two_ready(tmp_path, [], real=False)
+    service.tick()
+    ((session, line),) = fake.typed
+    assert session == lead and line.startswith(f'<rack-wake run="{run_id}" n="3"/>')
+    assert service.runs.unwoken(run_id) == [] and [w["receipt"] for w in wake_lines(service, run_id)] == ["sent"]
+
+
+def test_an_event_arriving_with_the_acknowledgment_is_never_acknowledged_by_it(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.deaf = True  # the keys go in; the Enters never take: an uncertain Enter
+    service.tick()
+    (first,) = wake_lines(service, run_id)
+    assert first["typed_at"] and first["entered_at"] and first["delivered_at"] is None
+    assert len(service.runs.unwoken(run_id)) == 3, "an uncertain Enter wakes nobody"
+    tui.deaf, tui.screen = False, "\x1b[2J"  # the TUI repaints: no box to read, nothing to press
+    ok(
+        service.handle(
+            "ask",
+            {"text": "and the redirect?", "blocking": False, "assume": "301"},
+            service.runs.step(run_id, "S2")["worker_session"],
+        )
+    )
+    service.tick()
+    lines = wake_lines(service, run_id)
+    assert [w["id"] for w in lines][0] == first["id"] and len(lines) == 2, "the new event waits in a line of its own"
+    assert len(tui.keys) == 1, "the line in the box is never replaced or typed again"
+    # The Enter the lead's TUI was behind on lands at last, and its hook arrives while the newer event waits.
+    tui.screen = None
+    tui.take_enter()
+    assert tui.sent == tui.keys
+    service.tick()
+    by_id = {w["id"]: w for w in wake_lines(service, run_id)}
+    assert by_id[first["id"]]["receipt"] == "hook"
+    (later,) = [w for w in by_id.values() if w["id"] != first["id"]]
+    assert later["delivered_at"] is not None and later["text"].startswith(f'<rack-wake run="{run_id}" n="1"/>')
+    assert [k[:40] for k in tui.keys] == [first["text"][:40], later["text"][:40]], "each line typed once"
+    assert service.runs.unwoken(run_id) == []
+    woken = {e["kind"]: e["woken_at"] for e in service.runs.history(run_id, 50) if e.get("wake_id") == first["id"]}
+    assert set(woken) == {"asked", "ready"} and all(woken.values())
+
+
+def test_a_restart_after_typing_and_before_confirmation_never_types_the_wake_again(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.deaf = True
+    service.tick()
+    assert len(tui.keys) == 1 and service.runs.unwoken(run_id)
+    rebuilt, _, _ = build(tmp_path, clock)  # the bridge restarts: same rack.sqlite, nothing in memory
+    rebuilt.bridge = service.bridge
+    real_typist(rebuilt, clock, tui, logs)
+    tui.deaf = False  # the TUI caught up and still shows our line: the next Enter is safe
+    rebuilt.tick()
+    assert len(tui.keys) == 1 and tui.sent == tui.keys, "entered on the sighting, never typed again"
+    assert [w["receipt"] for w in wake_lines(rebuilt, run_id)] == ["hook"] and rebuilt.runs.unwoken(run_id) == []
+
+
+def test_after_a_restart_an_empty_box_behind_our_enter_proves_the_wake(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.hook_later = True  # it was sent; the hook is lost with the bridge that went down
+    tui.screen = None
+    real_capture = tui.capture
+    tui.capture = lambda s: real_capture(s).replace("❯\xa0", "❯\xa0") if s else None
+    service.tick()
+    assert tui.sent and service.runs.unwoken(run_id) == [], "the empty box after our Enter is the proof here"
+    assert [w["receipt"] for w in wake_lines(service, run_id)] == ["screen"]
+
+
+def test_a_draft_holds_the_wake_and_is_said_once_then_the_wake_lands(tmp_path):
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "half a sentence of the operator's"
+    service.tick()
+    assert tui.keys == [] and len(service.runs.unwoken(run_id)) == 3
+    (line,) = wake_lines(service, run_id)
+    assert line["last_hold"] == "a draft is in the input box" and line["held_at"] == clock.now
+    for _ in range(40):
+        clock.now += 60
+        service.tick()
+    assert tui.keys == [] and len(fake.pushes) == 1, "said once, never once a tick"
+    title, body = fake.pushes[0]
+    assert title == "LEAD wake held" and lead in body and "a draft is in the input box" in body
+    assert "404 or 410" not in body, "a pointer, never the payload"
+    assert sum("has not heard" in entry for entry in logs) == 1
+    tui.draft = ""
+    service.tick()
+    assert len(tui.keys) == 1 and service.runs.unwoken(run_id) == []
+
+
+def test_an_approval_screen_takes_no_keys_and_no_enter(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.screen = APPROVAL
+    row = next(r for r in fake.rows if r["session"] == lead)
+    service.tick()  # a stale `free` row over the dialog
+    assert tui.keys == [] and tui.enters == 0
+    row["state"] = "attention"
+    for _ in range(30):
+        clock.now += 60
+        service.tick()
+    assert tui.keys == [] and tui.enters == 0 and fake.pushes == [], "the notifier owns a lead waiting on a prompt"
+    tui.screen, row["state"] = None, "free"
+    service.tick()
+    assert len(tui.keys) == 1 and tui.enters == 1 and service.runs.unwoken(run_id) == []
+
+
+def test_a_wake_waits_for_a_resumed_lead_and_follows_it_to_its_new_session(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    tui.deaf = True
+    service.tick()  # typed into the old lead's box, never entered
+    (old,) = wake_lines(service, run_id)
+    fake.drop(lead)  # the lead dies
+    for _ in range(3):
+        clock.now += 60
+        service.tick()
+    assert len(service.runs.unwoken(run_id)) == 3, "nobody leads: the events wait"
+    resumed = ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))["session"]
+    fresh = TitledLead(resumed)
+    real_typist(service, clock, fresh, [])
+    service.tick()
+    assert service.typist.lines([old["id"]])[old["id"]]["dropped"] == "the lead moved to another session"
+    (line,) = wake_lines(service, run_id)
+    assert line["session"] == resumed and line["receipt"] == "hook"
+    assert len(fresh.keys) == 1 and fresh.keys[0].startswith(f'<rack-wake run="{run_id}" n="3"/>')
+    assert service.runs.unwoken(run_id) == []
+
+
+def test_events_lead_status_already_showed_retire_their_untyped_wake(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "busy"
+    service.tick()
+    (line,) = wake_lines(service, run_id)
+    ok(service.handle("status", {}, lead))  # mid-turn, it read them itself
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "free"
+    service.tick()
+    assert tui.keys == [] and service.typist.lines([line["id"]])[line["id"]]["dropped"] == "read in lead status"
+
+
+def test_new_events_join_a_wake_nobody_has_typed_yet(tmp_path):
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
+    row = next(r for r in fake.rows if r["session"] == lead)
+    row["state"] = "busy"
+    service.tick()
+    (first,) = wake_lines(service, run_id)
+    ok(
+        service.handle(
+            "ask",
+            {"text": "and the redirect?", "blocking": False, "assume": "301"},
+            service.runs.step(run_id, "S2")["worker_session"],
+        )
+    )
+    service.tick()
+    row["state"] = "free"
+    service.tick()
+    (keys,) = tui.keys
+    assert keys.startswith(f'<rack-wake run="{run_id}" n="4"/>'), "one line for all four"
+    assert service.typist.lines([first["id"]])[first["id"]]["dropped"].startswith("superseded")
+    assert service.runs.unwoken(run_id) == []
+
+
+# ── the same wake into a real pane: tmux, its keys and its escape sequences ───
+# What the fakes above cannot show: that a terminal really draws the titled box the way `capture-pane -e` reads
+# it, that `send-keys -l` puts the wake in it and one Enter sends it. The pane runs `RESUMED_LEAD`, a stand-in for
+# a resumed Claude lead (its history above, its name in the box's top rule): it spends no turn on any account.
+# Its submit is written where main.py's `/hook` would read a `UserPromptSubmit`, and handed to the typist the
+# way main.py hands it (`note_prompt`). A private tmux server under the test's own directory: never the
+# operator's. Skipped where tmux is not installed.
+
+RESUMED_LEAD = r"""
+import codecs, json, os, sys, termios, tty
+receipts, title = sys.argv[1], sys.argv[2]
+GREY, RESET, WIDTH = "\x1b[38;5;244m", "\x1b[39m", 96
+draft = ""
+def draw():
+    rows = [draft[i:i + WIDTH] for i in range(0, len(draft), WIDTH)] or [""]
+    out = ["\x1b[H\x1b[2J", "⏺ Resumed. S1 and S2 are working; waiting on the run.\r\n\r\n"]
+    out.append(f"{GREY}{'─' * 16}{RESET} {GREY}{title}{RESET} {GREY}─{RESET}\r\n")
+    out.append(f"{RESET}❯\xa0{rows[0]}\r\n" + "".join(f"  {row}\r\n" for row in rows[1:]))
+    out.append(f"{GREY}{'─' * 16}{RESET}\r\n  {GREY}83% left · wk 28%{RESET}\r\n")
+    sys.stdout.write("".join(out)); sys.stdout.flush()
+tty.setraw(0)
+decode = codecs.getincrementaldecoder("utf-8")()
+draw()
+while True:
+    for ch in decode.decode(os.read(0, 4096)):
+        if ch == "\r":
+            if draft:
+                with open(receipts, "a") as sink:
+                    sink.write(json.dumps({"prompt": draft}) + "\n")
+            draft = ""
+        elif ch == "\x03":
+            sys.exit(0)
+        elif ch >= " ":
+            draft += ch
+    draw()
+"""
+
+
+@pytest.fixture
+def tmux_pane(tmp_path):
+    """`(start, run, capture)` against a tmux server of the test's own; the server is killed after."""
+    tmux = shutil.which("tmux")
+    if tmux is None:
+        pytest.skip("tmux is not installed")
+    # A socket path past ~100 bytes is refused (macOS), and pytest's directories are longer: a short one of its own.
+    short = tempfile.mkdtemp(prefix="vc-tmux-", dir="/tmp" if os.path.isdir("/tmp") else None)
+    sock = os.path.join(short, "s")
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+
+    def run(argv: list[str]) -> bool:
+        return subprocess.run([tmux, "-S", sock, *argv[1:]], env=env, capture_output=True, timeout=5).returncode == 0
+
+    def capture(session: str) -> str | None:
+        done = subprocess.run(
+            [tmux, "-S", sock, "capture-pane", "-p", "-e", "-t", f"={session}:"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return done.stdout if done.returncode == 0 else None
+
+    def start(session: str, receipts: Path, title: str) -> None:
+        script = tmp_path / "resumed_lead.py"
+        script.write_text(RESUMED_LEAD)
+        argv = [
+            "tmux",
+            "new-session",
+            "-d",
+            "-x",
+            "120",
+            "-y",
+            "30",
+            "-s",
+            session,
+            sys.executable,
+            str(script),
+            str(receipts),
+            title,
+        ]
+        assert run(argv), "tmux would not start the pane"
+        deadline = time.monotonic() + 10
+        while "❯" not in (capture(session) or ""):
+            assert time.monotonic() < deadline, "the pane never drew its box"
+            time.sleep(0.05)
+
+    try:
+        yield start, run, capture
+    finally:
+        subprocess.run([tmux, "-S", sock, "kill-server"], env=env, capture_output=True, timeout=5)
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_a_real_titled_pane_takes_its_wake_once_with_a_hook_receipt(tmp_path, tmux_pane):
+    start, run, capture = tmux_pane
+    logs = []
+    service, fake, clock, lead, run_id, _ = _titled_lead_with_a_question_and_two_ready(tmp_path, logs, real=False)
+    receipts = tmp_path / "prompts.jsonl"
+    start(lead, receipts, "lead run")
+    assert plain(capture(lead)).splitlines()[2] == "──────────────── lead run ─", "a titled box, as 1.1 measured it"
+    hooked: list[str] = []
+
+    def hook_relay(seconds: float) -> None:
+        """Between the typist's looks: each prompt the pane submitted reaches the typist as main.py's `/hook` hands it."""
+        time.sleep(min(seconds, 0.1))
+        lines = receipts.read_text().splitlines() if receipts.exists() else []
+        for line in lines[len(hooked) :]:
+            hooked.append(json.loads(line)["prompt"])
+            service.typist.note_prompt(lead, hooked[-1])
+
+    service.typist = PaneTypist(service.runs.db, capture=capture, run=run, clock=clock, sleep=hook_relay, log=logs.append)
+    service.tick()
+    (prompt,) = hooked
+    assert prompt.startswith(f'<rack-wake run="{run_id}" n="3"/>') and "S2 ready" in prompt
+    (line,) = wake_lines(service, run_id)
+    assert line["receipt"] == "hook" and line["typed_at"] and line["entered_at"]
+    assert service.runs.unwoken(run_id) == []
+    for _ in range(3):
+        clock.now += 60
+        service.tick()
+    assert len(receipts.read_text().splitlines()) == 1, "one submission, never a second"

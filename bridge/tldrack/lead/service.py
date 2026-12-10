@@ -141,6 +141,10 @@ GIT_TIMEOUT = 30
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
 WAITING_SHOWN_SECONDS = 60.0
+#: The typist's queue kind of a lead's wake line, and how long its events may go unheard while the lead is between
+#: turns before that is said (§ THE WAKE).
+WAKE_KIND = "wake"
+WAKE_ALERT_SECONDS = 15 * 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 
 
@@ -211,6 +215,7 @@ class LeadService:
         self._lock = threading.Lock()
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
+        self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -1784,6 +1789,33 @@ class LeadService:
         return self.runs.merge_mode(identity)
 
     # ── the watcher ───────────────────────────────────────────────────────────
+    #
+    # ── THE WAKE ──────────────────────────────────────────────────────────────
+    # A wake is the one line that tells a free lead its run has news: `<rack-wake run=… n=…/>`, then the
+    # events' phrases. It was typed straight into the lead's pane and its events marked woken as soon as the
+    # keys went in; a hold returned without a word. A titled lead box (pane_typist.py § A NAMED SESSION
+    # TITLES ITS BOX) held every wake for 11 hours and nobody heard (LEAD plan "Keep a LEAD run moving
+    # overnight", step 1.1), and a line typed and never entered was called a wake. So a wake is now a line in
+    # the typist's queue (kind `WAKE_KIND`), and each tick runs one cycle per run:
+    #
+    # 1. SETTLE. A wake line the typist delivered marks woken exactly the events it covers (`lead_events.
+    #    wake_id`), with the line's own delivery time. An event that arrived after the line was written is not
+    #    in it, so no acknowledgment ever covers a later arrival. The line's row is the receipt: `typed_at`,
+    #    `entered_at`, `receipt` (hook, screen, turn) and `last_hold` (pane_typist.py § SUBMITTED).
+    # 2. RECONCILE, under `_typing`, so no flush is mid-submit. A line dropped (aged out, its name reused)
+    #    hands its events back. A line for a session that is no longer the lead (RESUME starts a new one) is
+    #    dropped, typed or not: that pane is not the lead's. An untyped line whose events `lead status` has
+    #    already shown is dropped as read. With no lead row, nothing more: the events wait in the store and
+    #    RESUME's first `lead status` prints them.
+    # 3. COALESCE. New events join the newest UNTYPED line, which is superseded by one covering all of them.
+    #    A line whose keys went in is never replaced or typed again: the new events get a line queued behind
+    #    it, and the typist's order holds that one until the first is settled. An uncertain Enter therefore
+    #    stays pending, never woken, and survives a restart (its `typed_at` is in the row).
+    # 4. FLUSH types what is safe (the typist's rules), then SETTLE again, so a wake the screen proves lands
+    #    in the same tick.
+    # 5. SAY SO. Events unheard past `WAKE_ALERT_SECONDS` while the lead is between turns, held for any
+    #    reason, is one log line and one push per run, until a wake lands. A lead mid-turn (busy, background,
+    #    or on a prompt the notifier already owns) is not a held wake.
 
     def tick(self) -> None:
         runs = self.runs.runs()
@@ -1802,9 +1834,13 @@ class LeadService:
             for run in runs:
                 changed |= self._observe_run(run, live, groups(run.get("repo")), trees(run.get("repo")))
         self._pin_lines(runs)
+        with self._typing:
+            for run in runs:
+                changed |= self._wake(run, live)
         typed = self._flush(live)
         for run in self.runs.runs():
-            changed |= self._wake(run, live)
+            changed |= self._settle_wakes(run["id"])
+            self._say_held_wake(run, live)
         if changed or typed:
             self.bridge.on_change()
 
@@ -1883,21 +1919,93 @@ class LeadService:
                 self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
         return typed
 
+    def _settle_wakes(self, run_id: str) -> bool:
+        """§ THE WAKE, 1: the events a delivered wake line covers are woken, at its delivery."""
+        covered = self.runs.wake_cover(run_id)
+        changed = False
+        for wake_id, line in self.typist.lines(covered).items():
+            if line["delivered_at"] is None:
+                continue
+            events = covered[wake_id]
+            self.runs.mark_woken((e["id"] for e in events), at=line["delivered_at"])
+            self.bridge.log(
+                f"lead watcher: wake T-{wake_id} for {run_id} reached {line['session']}"
+                f" ({len(events)} events, by {line['receipt'] or 'screen'})"
+            )
+            with self._lock:
+                self._wake_said.discard(run_id)
+            changed = True
+        return changed
+
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:
-        events = self.runs.unwoken(run["id"])
-        if not events:
-            return False
+        """§ THE WAKE, 1 to 3, for one run; the caller holds `_typing`. True when the store changed."""
+        run_id = run["id"]
+        changed = self._settle_wakes(run_id)
+        covered = self.runs.wake_cover(run_id)
+        lines = self.typist.lines(covered)
         lead = self._lead_row(run, live)
-        if lead is None:
-            return False  # RESUME's first prompt says `lead status`; the events wait for it there
-        hold = self.typist.try_now(lead["session"], self._cli_of(lead), lead.get("state"), brief.wake_line(run["id"], events))
-        if hold == UNSUBMITTED:
-            # In the lead's input but never seen to leave it: typing it again would double it.
-            self.bridge.log(f"lead watcher: the wake for {run['id']} sits unsent in {lead['session']}")
-        elif hold is not None:
-            return False
-        self.runs.mark_woken(e["id"] for e in events)
+        loose = [e for e in self.runs.unwoken(run_id) if e.get("wake_id") is None]
+        open_lines: list[int] = []  # untyped wake lines waiting for this lead: the ones new events may join
+        for wake_id, events in sorted(covered.items()):
+            line = lines.get(wake_id)
+            unread = [e for e in events if e["delivered_at"] is None]
+            if line is None or line["dropped"] is not None:
+                why = line["dropped"] if line is not None else "gone"
+                self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} was dropped ({why}): its events wait again")
+                self.runs.cover((e["id"] for e in events), None)
+                loose += unread
+                changed = True
+                continue
+            if line["delivered_at"] is not None or lead is None:
+                continue  # settled above; or nobody leads: the line and its events wait for RESUME
+            typed = self.typist.typed(line)
+            if line["session"] != lead["session"]:
+                reason = "the lead moved to another session"
+            elif not unread and not typed:
+                reason = "read in lead status"
+            else:
+                if not typed:
+                    open_lines.append(wake_id)
+                continue
+            self.typist.drop(wake_id, reason, typed_too=True)
+            self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} dropped: {reason}")
+            self.runs.cover((e["id"] for e in events), None)
+            loose += unread
+            changed = True
+        if lead is None or not loose:
+            return changed
+        for wake_id in open_lines:  # § THE WAKE, 3: never typed, so the new events join it
+            if self.typist.drop(wake_id, "superseded by a wake with newer events") is not None:
+                self.runs.cover((e["id"] for e in covered[wake_id]), None)
+                loose += [e for e in covered[wake_id] if e["delivered_at"] is None]
+        events = sorted({e["id"]: e for e in loose}.values(), key=lambda e: e["id"])
+        wake_id = self.typist.queue(lead["session"], run["lead_identity"], WAKE_KIND, brief.wake_line(run_id, events))
+        self.runs.cover((e["id"] for e in events), wake_id)
+        self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} queued for {lead['session']} ({len(events)} events)")
         return True
+
+    def _say_held_wake(self, run: Mapping, live: Mapping[str, dict]) -> None:
+        """§ THE WAKE, 5: a wake held while the lead is between turns is said once, in the log and on the phone."""
+        run_id = run["id"]
+        lead = self._lead_row(run, live)
+        unheard = self.runs.unwoken(run_id)
+        if lead is None or not unheard or lead.get("state") in TURN_STATES:
+            return
+        waited = self._clock() - min(e["at"] for e in unheard)
+        if waited < WAKE_ALERT_SECONDS:
+            return
+        with self._lock:
+            if run_id in self._wake_said:
+                return
+            self._wake_said.add(run_id)
+        waiting = [i for i in self.typist.pending(lead["session"]) if i["kind"] == WAKE_KIND]
+        hold = (waiting[0]["hold"] or waiting[0]["last_hold"]) if waiting else None
+        why = hold or "no wake line is waiting"
+        minutes = int(waited // 60)
+        self.bridge.log(
+            f"lead watcher: {run_id}'s lead {lead['session']} has not heard {len(unheard)} events for {minutes}m: {why}"
+        )
+        self.bridge.notify("LEAD wake held", f"{lead['session']} ({run_id}): {len(unheard)} events unheard {minutes}m: {why}")
 
     def start(self) -> None:
         if self._thread is not None:
