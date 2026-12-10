@@ -79,10 +79,14 @@ def merge_line(merge: str) -> str:
     )
 
 
-def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None) -> str:
+def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None, outside: Iterable[str] = ()) -> str:
     """The operator's boundary for a run as a lead reads it (lead/runs.py § THE OPERATOR'S BOUNDARY): what it
-    allows and who said it. `asked`: the open inbox question that will set or change it."""
+    allows and who said it. `asked`: the open inbox question that will set or change it. `outside`: under a wave
+    scope, the run steps that deliver no plan step (runs.py `outside_plan`)."""
     pending = f"; the operator is asked in {asked}" if asked else ""
+    beyond = list(outside)
+    if beyond:
+        pending = f" · {len(beyond)} step{'s' if len(beyond) != 1 else ''} outside the plan ({', '.join(beyond)}){pending}"
     if scope is None:
         return (
             "not recorded (this run started before the bridge kept one): spawn the steps it holds, register no new "
@@ -105,10 +109,10 @@ def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None) -> st
     return f"{what} ({said}){pending}"
 
 
-def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None) -> str:
+def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None, outside: Iterable[str] = ()) -> str:
     """The sentence every lead prompt carries about its run's boundary, so an adopted lead never schedules past it."""
     return (
-        f"Scope: {scope_words(scope, asked)}. Never spawn or add a step past it; the bridge refuses one, and "
+        f"Scope: {scope_words(scope, asked, outside)}. Never spawn or add a step past it; the bridge refuses one, and "
         f'`{CLI} scope --ask "why"` asks the operator to move it.'
     )
 
@@ -238,6 +242,9 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"worker cap {d.get('from')} → {d.get('to')}"
     if kind == "scope":
         return f"the operator set this run's scope: {scope_words(d.get('scope'))}"
+    if kind == "scope_kept":
+        verb = "dismissed" if d.get("verb") == "dismiss" else "kept"
+        return f"the operator {verb} {d.get('decision')}: the scope is unchanged, {scope_words(d.get('scope'))}"
     if kind == "scope_unclear":
         return f'{d.get("decision")} named no boundary ("{d.get("answer")}"): the scope is unchanged, asked again when needed'
     if kind == "scope_asked":
@@ -279,6 +286,7 @@ def step_line(
     waiting: Mapping[str, Any] | None = None,
     label: str | None = None,
     brief_hold: str | None = None,
+    outside_plan: bool = False,
 ) -> str:
     """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
     (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
@@ -311,6 +319,8 @@ def step_line(
         bits.append(f"stage {worker['stage']}" + (f": {worker.get('note')}" if worker.get("note") else ""))
     if step["after"]:
         bits.append(f"after {', '.join(step['after'])}")
+    if outside_plan:
+        bits.append("outside the plan")
     if parked_by:
         bits.append(f"PARKED by {', '.join(parked_by)}")
     if waiting:
@@ -335,6 +345,7 @@ def status_text(
     question_shown: int = 600,
     merge: str = "manual",
     scope_asked: str | None = None,
+    outside: Iterable[str] = (),
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -352,7 +363,7 @@ def status_text(
     lines.append(f"RUN {run['id']} · {run['title']} · plan {run.get('plan_path')} (sha {str(run.get('plan_sha256'))[:12]})")
     lines.append(f"base: {run.get('base', 'main')}")
     lines.append(f"merge: {merge} · {merge_line(merge)}")
-    lines.append(f"scope: {scope_words(run.get('scope'), scope_asked)}")
+    lines.append(f"scope: {scope_words(run.get('scope'), scope_asked, outside)}")
     if repo:
         lines.append(f"repo: {repo}")
     over = (

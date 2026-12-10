@@ -73,8 +73,10 @@ from tldrack.lead.runs import (
     deps_met,
     merged_overlay,
     next_actions,
+    outside_plan,
     plan_step_in,
     plan_waves_of,
+    SCOPE_SOURCE,
     scope_label,
     scope_options,
     scope_refusal,
@@ -519,7 +521,7 @@ class LeadService:
             self.runs.event(run["id"], "resumed", None, {"session": name})
             self.bridge.label_lead(name, run["title"])
             if run.get("scope") is None:
-                self._ask_scope(self.runs.run(run["id"]))
+                self._ask_scope(self.runs.run(run["id"]))  # the key reaches the lead through status
         self._refresh_roles(self._live())
         return 201, {"ok": True, "session": name, "profile": profile, "run": run["id"] if run else None, **pair}
 
@@ -571,6 +573,7 @@ class LeadService:
             queued=[item for item in view["queued"] if item["age"] >= WAITING_SHOWN_SECONDS],
             question_shown=QUESTION_SHOWN,
             scope_asked=self._scope_question(run),
+            outside=view["outside"],
         )
         return 200, {
             "ok": True,
@@ -597,6 +600,7 @@ class LeadService:
         worker_rows = {s["step_id"]: self._worker_row(s, live) for s in steps}
         waiting = self._waiting()
         brief_holds = self._brief_holds()
+        outside = outside_plan(run, steps)
         lines = [
             brief.step_line(
                 s,
@@ -606,6 +610,7 @@ class LeadService:
                 waiting=waiting.get(s.get("worker_session") or ""),
                 brief_hold=brief_holds.get(s.get("worker_session") or ""),
                 label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
+                outside_plan=s["step_id"] in outside,
             )
             for s in steps
         ]
@@ -626,6 +631,7 @@ class LeadService:
             "parked": parked,
             "queued": self._queued(steps),
             "merge": merge,
+            "outside": outside,
         }
 
     def _queued(self, steps: list[dict]) -> list[dict]:
@@ -727,10 +733,11 @@ class LeadService:
     def verb_step(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         if run.get("scope") is None:
-            key = self._ask_scope(run)
+            key, _ = self._ask_scope(run)
+            where = f"the operator is asked in {key}" if key else "the operator is asked"
             raise LeadError(
                 f"{run['id']} registers no new step: its boundary is not recorded (it started before the bridge kept "
-                f"one), and the operator is asked in {key}. Spawn the steps it holds meanwhile.",
+                f"one), and {where}. Spawn the steps it holds meanwhile.",
                 409,
             )
         items = payload.get("steps") if isinstance(payload.get("steps"), list) else [payload]
@@ -1598,33 +1605,42 @@ class LeadService:
         self._refresh_roles(live)
         label = self.bridge.label_lead(caller, run["title"])
         run = self.runs.run(run["id"])
-        asked = self._ask_scope(run) if run.get("scope") is None else None
-        text = f"You lead {run['id']} · {run['title']} now. {brief.scope_line(run.get('scope'), asked)} Run `{brief.CLI} status`."
+        asked = self._ask_scope(run)[0] if run.get("scope") is None else self._scope_question(run)
+        line = brief.scope_line(run.get("scope"), asked, self._outside(run))
+        text = f"You lead {run['id']} · {run['title']} now. {line} Run `{brief.CLI} status`."
         return 200, {"ok": True, "run": run["id"], "scope": run.get("scope"), "text": text, **({"label": label} if label else {})}
 
     # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
 
     def verb_scope(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         """`lead scope [--ask "why"]`: the run's boundary, or a question asking the operator to set or move it.
-        No lead verb moves it: only the operator's answer does."""
+        No lead verb moves it: only the operator's answer does. `said` is what became of the reason, truthfully."""
         _, run = self._lead(caller, self._live())
         why = flat(payload.get("ask"), MAX_REASON)
         if payload.get("ask") is not None and not why:
             raise LeadError('say why the boundary should move: `lead scope --ask "…"`')
-        asked = self._ask_scope(run, why) if why or run.get("scope") is None else self._scope_question(run)
+        if why or run.get("scope") is None:
+            asked, said = self._ask_scope(run, why)
+        else:
+            asked, said = self._scope_question(run), ""
+        line = brief.scope_line(run.get("scope"), asked, self._outside(run))
         return 200, {
             "ok": True,
             "run": run["id"],
             "scope": run.get("scope"),
             "asked": asked,
-            "text": brief.scope_line(run.get("scope"), asked),
+            "text": f"{said} {line}".strip(),
         }
 
     def _scope_question(self, run: Mapping) -> str | None:
-        """The run's scope question while it is open, else None."""
+        """The run's scope question while it is open, else None. Only a row `_ask_scope` opened counts: it carries
+        the reserved source (runs.py § THE OPERATOR'S BOUNDARY)."""
         key = run.get("scope_asked")
         found = self.inbox.get(key) if key else None
-        return key if found is not None and found["state"] == "open" else None
+        return key if found is not None and found["state"] == "open" and found["source"] == SCOPE_SOURCE else None
+
+    def _outside(self, run: Mapping) -> list[str]:
+        return outside_plan(run, self.runs.steps(run["id"]))
 
     def _plan_waves(self, run: Mapping) -> dict:
         """`run` with its plan's waves known: a run from before V8 reads them once off its own frozen plan copy,
@@ -1637,13 +1653,16 @@ class LeadService:
             text = ""
         return self.runs.note_plan_waves(run["id"], plan_waves_of(text))
 
-    def _ask_scope(self, run: Mapping, why: str = "") -> str:
-        """Ask the operator, in the inbox, how far this run may go, or return the question already open. Its
-        assumption is what holds meanwhile: no more steps for an unrecorded run, the current scope for a recorded
-        one, so KEEP changes nothing that is enforced. runs.py `_on_scope_decision` applies the answer."""
+    def _ask_scope(self, run: Mapping, why: str = "") -> tuple[str | None, str]:
+        """Ask the operator, in the inbox, how far this run may go: `(the open scope question's key or None, what
+        became of the ask, as one true sentence)`. Its assumption is what holds meanwhile: no more steps for an
+        unrecorded run, the current scope for a recorded one, so KEEP changes nothing that is enforced. It is
+        asked under `SCOPE_SOURCE`, so no row a lead opened can stand in for it. runs.py `_on_scope_decision`
+        applies the answer."""
         open_key = self._scope_question(run)
         if open_key is not None:
-            return open_key
+            unrecorded = " so your reason was not recorded:" if why else ""
+            return open_key, f"{open_key} is already open,{unrecorded} it waits on the operator."
         earlier = self.inbox.get(run["scope_asked"]) if run.get("scope_asked") else None
         run = self._plan_waves(run)
         waves, scope = run.get("plan_waves") or {}, run.get("scope")
@@ -1660,11 +1679,11 @@ class LeadService:
         ]
         if why:
             detail.append(f"The lead asks: {why}")
-        if earlier is not None and earlier.get("state") == "answered":
-            detail.append(f"Asked before as {earlier['key']}; that answer named no boundary.")
+        if earlier is not None and earlier.get("state") in ("answered", "dismissed"):
+            detail.append(f"Asked before as {earlier['key']} ({earlier['state']}).")
         title = f"How far may LEAD run {run['id']} go?" if scope is None else f"Move LEAD run {run['id']}'s boundary?"
         asked = self.inbox.ask(
-            source="lead",
+            source=SCOPE_SOURCE,
             title=title,
             detail=" ".join(detail),
             blocking=False,
@@ -1675,7 +1694,13 @@ class LeadService:
         )
         if asked["outcome"] in ("opened", "existing"):
             self.runs.note_scope_asked(run["id"], asked["key"])
-        return asked["key"]
+            return asked["key"], f"Asked the operator in {asked['key']}."
+        # The same question, word for word, was settled before: nothing new is asked, and the reason is not recorded.
+        return None, (
+            f"The operator already settled this exact question as {asked['key']} ({asked['outcome']}"
+            + (f": {asked['answer']}" if asked.get("answer") else "")
+            + "), so nothing was asked and your reason was not recorded. Give a different reason, or work within the scope."
+        )
 
     # ── the worker's verbs ──────────────────────────────────────────────────────
 
@@ -1751,7 +1776,10 @@ class LeadService:
             workers = self._workers(run, groups(run.get("repo")))
             steps = []
             parked = self.inbox.parked_steps(run["id"])
-            for s in self.runs.steps(run["id"]):
+            run_steps = self.runs.steps(run["id"])
+            # Under a wave scope, the steps that deliver no plan step (runs.py § THE OPERATOR'S BOUNDARY).
+            outside = outside_plan(run, run_steps)
+            for s in run_steps:
                 w = workers.get(s.get("branch") or "") or {}
                 steps.append(
                     {
@@ -1772,6 +1800,7 @@ class LeadService:
                         "plan_step": s.get("plan_step"),
                         # What the plan's tick reads (lead/close.py § MERGE EVIDENCE): null until its PR is verified merged.
                         "merge_proof": merge_proof(s),
+                        "outside_plan": s["step_id"] in outside,
                     }
                 )
             lead = self._lead_row(run, live)
@@ -1793,7 +1822,7 @@ class LeadService:
                     "merge": self.runs.merge_mode(run["lead_identity"]),
                     # The operator's boundary (runs.py § THE OPERATOR'S BOUNDARY): null while unrecorded.
                     "scope": run.get("scope"),
-                    "scope_text": brief.scope_words(run.get("scope"), self._scope_question(run)),
+                    "scope_text": brief.scope_words(run.get("scope"), self._scope_question(run), outside),
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
@@ -1903,7 +1932,7 @@ class LeadService:
             run = self.runs.run(run_id)
         except LeadError:
             return None
-        return brief.scope_line(run.get("scope"), self._scope_question(run))
+        return brief.scope_line(run.get("scope"), self._scope_question(run), self._outside(run))
 
     def _merge_of(self, session: str) -> str:
         with self._lock:

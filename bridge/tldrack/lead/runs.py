@@ -48,15 +48,23 @@ compacted, replaced or adopted lost it and scheduled the rest of the plan. So it
 
 - `plan`: the whole plan. The lead may also add steps the plan does not name (a fix, a follow-on).
 - `wave`: through wave N, resolved at the moment it is set against the plan's dependency depths
-  (plan_doc.py `waves`, frozen with it as `plan_waves`) into the plan steps it authorizes. A run step must
-  deliver one of those (`plan_step`, else its title: lead/plan_link.py `plan_step_of`) to be registered or
-  spawned, follow-ups included. A step that delivers no plan step is outside it.
+  (plan_doc.py `waves`, frozen with it as `plan_waves`) into the plan steps it authorizes. A run step that
+  delivers a plan step (`plan_step`, else its title: lead/plan_link.py `plan_step_of`) must deliver one of
+  those to be registered or spawned, follow-ups included. A step that delivers NO plan step (a repair, a
+  follow-on) is allowed and shown as outside the plan (`outside_plan`): refusing it would deadlock a run
+  inside its own wave, since what waits on a repair could never start, and would only punish honest
+  labelling, because a title that opens with a plan step id passes.
 - `registered`: no more steps. The run finishes the steps it holds and registers none.
 - None: unrecorded. A run started before V8 never said, and a guess would be the bug this fixes. Its
   registered steps still spawn (its lead registered them while it knew), a new one is refused, and the bridge
-  asks the operator in the inbox (service.py `_ask_scope`) once. Their answer sets the scope; a dismissal
-  hands the call back to the lead, which is the whole plan. Until then the question's assumption, "No more
-  steps", is what the store enforces, so KEEP means exactly that.
+  asks the operator in the inbox (service.py `_ask_scope`) once. Their answer sets the scope. Until then the
+  question's assumption, "No more steps", is what the store enforces, so KEEP and a dismissal both mean
+  exactly that.
+
+A dismissal or KEEP NEVER widens. On a recorded scope (a lead's `lead scope --ask`) it keeps the scope and only
+says so. Only a row this module's asker opened is the scope question: it carries `SCOPE_SOURCE`, a source
+no lead verb can write, because the inbox merges a question into any open row with the same title and
+detail, and a lead could otherwise pre-open that row with an assumption of its own for KEEP to apply.
 
 `lead start` sets it (`--whole-plan`, the default when the operator named none, or `--through-wave N`). After
 that only the operator moves it, through an answer to the run's scope question; a lead that needs more asks
@@ -148,6 +156,7 @@ WAKING = frozenset(
         "never_started",
         "undelivered",
         "scope",
+        "scope_kept",
         "scope_unclear",
     }
 )
@@ -204,6 +213,8 @@ def deps_met(step: Mapping[str, Any], steps: Mapping[str, Mapping[str, Any]], me
 # ── the operator's boundary (§ THE OPERATOR'S BOUNDARY) ──────────────────────
 
 SCOPE_PLAN, SCOPE_WAVE, SCOPE_REGISTERED = "plan", "wave", "registered"
+#: The inbox source of a scope question, and of nothing else: `lead escalate` writes `lead` (§ THE OPERATOR'S BOUNDARY).
+SCOPE_SOURCE = "lead-scope"
 SCOPE_KINDS = (SCOPE_PLAN, SCOPE_WAVE, SCOPE_REGISTERED)
 #: The scope question's two fixed options, and its assumption: what the store enforces until it is answered.
 WHOLE_PLAN, NO_MORE_STEPS = "Whole plan", "No more steps"
@@ -313,10 +324,19 @@ def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bo
     waves = run.get("plan_waves") or {}
     target = plan_step_in(step, waves)
     if target is None:
-        return f"it delivers no plan step, and the operator's boundary is through wave {scope['wave']}"
+        return None  # outside the plan, which the wave does not bound (`outside_plan`)
     if target not in scope.get("plan_steps", ()):
         return f"plan step {target} is wave {waves[target]}, past the operator's boundary (through wave {scope['wave']})"
     return None
+
+
+def outside_plan(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Under a wave scope, the run steps that deliver no plan step: allowed, and shown as outside the plan."""
+    scope = run.get("scope") or {}
+    if scope.get("kind") != SCOPE_WAVE:
+        return []
+    waves = run.get("plan_waves") or {}
+    return [s["step_id"] for s in steps if plan_step_in(s, waves) is None]
 
 
 def _run_row(r: sqlite3.Row) -> dict:
@@ -688,6 +708,10 @@ class LeadRuns:
                 raise LeadError("no such step", 404)
             if row["state"] not in set(expect):
                 raise LeadError(f"{step_id} is {row['state']} now", 409)
+            # Again inside the claim: an answer may have moved the boundary since the service checked it.
+            why = scope_refusal(_run_row(run), _row(row))
+            if why is not None:
+                raise LeadError(f"{step_id} is not spawned: {why}", 403)
             if run["spawns"] >= run["spawn_cap"]:
                 raise LeadError(f"{run_id} has spent its {run['spawn_cap']} worker spawns; end or abandon steps", 429)
             conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
@@ -820,11 +844,13 @@ class LeadRuns:
         answer unparks; a dismissal hands the call back to the lead. A held assumption changes
         nothing and wakes nobody."""
         run_id = decision.get("run_id")
+        if decision.get("source") == SCOPE_SOURCE and run_id:
+            run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+            if run is not None and run["scope_asked"] == decision["key"]:
+                return self._on_scope_decision(conn, _run_row(run), decision, verb)
+            return None  # a scope question the run no longer waits on: nothing moves
         if decision.get("source") != "lead" or not run_id:
             return None
-        run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
-        if run is not None and run["scope_asked"] == decision["key"]:
-            return self._on_scope_decision(conn, _run_row(run), decision, verb)
         steps = list(decision.get("steps") or ())
         detail = {
             "decision": decision["key"],
@@ -854,15 +880,21 @@ class LeadRuns:
         self, conn: sqlite3.Connection, run: Mapping[str, Any], decision: Mapping[str, Any], verb: str
     ) -> dict:
         """The operator answered the run's scope question (§ THE OPERATOR'S BOUNDARY): their answer becomes the
-        scope, a dismissal the whole plan. An answer that names no boundary changes nothing and wakes the lead;
-        the question is asked again, quoting it, the next time the run needs one."""
-        key, run_id = decision["key"], run["id"]
+        scope. KEEP or a dismissal never widens: a recorded scope is kept, an unrecorded one becomes the question's
+        assumption, no more steps. An answer that names no boundary changes nothing and wakes the lead; the
+        question is asked again, quoting it, the next time the run needs one."""
+        key, run_id, current = decision["key"], run["id"], run.get("scope")
         waves, now = run.get("plan_waves") or {}, self._clock()
+        held = verb == "dismiss" or decision.get("answer_kind") == "keep"
+        if held and current is not None:
+            self._event(conn, run_id, "scope_kept", None, {"decision": key, "verb": verb, "scope": current})
+            return {"reopened": []}
+        registered = [r[0] for r in conn.execute("SELECT step_id FROM lead_steps WHERE run_id = ? ORDER BY ord", (run_id,))]
         scope: dict | None
-        if verb == "dismiss":
-            scope = make_scope(SCOPE_PLAN, by=key, at=now, waves=waves, how="dismissed")
+        if held:
+            how = "dismissed" if verb == "dismiss" else None
+            scope = make_scope(SCOPE_REGISTERED, by=key, at=now, waves=waves, registered=registered, how=how)
         else:
-            registered = [r[0] for r in conn.execute("SELECT step_id FROM lead_steps WHERE run_id = ? ORDER BY ord", (run_id,))]
             scope = scope_answer(decision.get("answer"), by=key, at=now, waves=waves, registered=registered)
         if scope is None:
             self._event(conn, run_id, "scope_unclear", None, {"decision": key, "answer": decision.get("answer")})
