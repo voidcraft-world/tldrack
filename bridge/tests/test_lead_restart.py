@@ -16,7 +16,7 @@ from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import keys
-from tldrack.lead.service import REKEY_GRANT_SECONDS, WAIT_ARMED_SECONDS, LeadService
+from tldrack.lead.service import REKEY_GRANT_SECONDS, WAIT_ARMED_SECONDS, WAIT_GRACE_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute
 from tldrack.mission_cli import call as mission_call
@@ -1141,7 +1141,7 @@ def test_done_when_a_resumed_lead_handles_two_events_through_background_completi
     fake.drop(resumed)  # its conversation runs in a background host: no pane
     monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[resumed])
     fake.typed.clear()
-    assert "wake: no background wait is armed" in run_cli("status").output, "the resumed lead reads, then arms"
+    assert "wait: no background wait is armed" in run_cli("status").output, "the resumed lead reads, then arms"
     wire.calls.clear()
 
     reports = iter(["S1", "S2"])
@@ -1236,3 +1236,102 @@ def test_an_unreachable_bridge_is_its_own_refusal(monkeypatch):
     monkeypatch.setenv("TLDRACK_STATUS_PORT", "1")  # nothing listens on port 1
     with pytest.raises(BridgeUnreachable):
         mission_call("/lead/wait", {}, timeout=1)
+
+
+# ── one event, one wake (lead/service.py § THE BACKGROUND WAIT, 7): a lead in its pane with a wait armed ─────
+
+
+def in_rack(tmp_path):
+    """A lead in its own rack pane, free, with its background wait armed: both wake paths are live."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    key = service.key_in(lead)
+    ok(raw(service, "status", {}, None, key))
+    assert ok(wait(service, key, "waiter-one", first=True))["event"] is None  # armed, blocking in the background
+    fake.typed.clear()
+    return service, fake, clock, lead, run_id, key
+
+
+def pane_wakes(fake):
+    return [line for _, line in fake.typed if line.startswith("<rack-wake")]
+
+
+def lead_row(fake, lead):
+    return next(r for r in fake.rows if r["session"] == lead)
+
+
+def test_an_armed_wait_and_the_pane_wake_the_lead_once_per_event(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    handoffs = []
+    for step_id in ("S1", "S2"):
+        landed = news(service, run_id, "ready", step_id)
+        service.tick()  # the watcher ticks before the wait reads: the armed wait has it
+        body = ok(wait(service, key, "waiter-one" if step_id == "S1" else "waiter-after-S1"))
+        handoffs.append(body["cursor"])
+        ok(raw(service, "wait", {"ack": landed}, None, key))
+        service.tick()
+        ok(raw(service, "status", {}, None, key))  # the harness re-invoked the lead: it handles the wake
+        ok(wait(service, key, f"waiter-after-{step_id}", first=True))  # and re-arms before it ends its turn
+        for _ in range(4):
+            clock.now += 20
+            assert ok(wait(service, key, f"waiter-after-{step_id}"))["event"] is None  # its next ask, a slice later
+            service.tick()
+    assert len(handoffs) == 2 and pane_wakes(fake) == [], "two events, two wakes, all through the wait"
+
+
+def test_a_lead_that_never_acts_after_a_handoff_gets_the_pane_wake_after_the_grace(tmp_path):
+    service, fake, clock, _, run_id, key = in_rack(tmp_path)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-two", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    clock.now += WAIT_GRACE_SECONDS - 1
+    service.tick()
+    assert pane_wakes(fake) == [], "inside the grace the wait's handoff is the wake"
+    clock.now += 2
+    service.tick()
+    service.tick()
+    assert len(pane_wakes(fake)) == 1 and "S1 ready" in pane_wakes(fake)[0], "the harness never woke it: the pane does, once"
+
+
+def test_a_lead_mid_turn_after_a_handoff_keeps_the_pane_quiet(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    lead_row(fake, lead)["state"] = "busy"  # it is working through something long, with no lead verb
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-two", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    for _ in range(10):
+        clock.now += 60
+        service.tick()
+    lead_row(fake, lead)["state"] = "free"  # the turn ends; its harness re-invokes it with the wait's exit
+    service.tick()
+    assert pane_wakes(fake) == [], "the grace runs from the lead's last turn, not from the handoff"
+
+
+def test_a_pane_line_not_yet_typed_gives_its_events_to_the_wait(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    service._disarm(run_id, "waiter-one")  # no wait armed when the event lands
+    lead_row(fake, lead)["state"] = "busy"
+    landed = news(service, run_id)
+    service.tick()
+    assert service.runs.wake_cover(run_id), "the pane path queued a line, held while the lead works"
+    ok(wait(service, key, "waiter-two", first=True))  # the lead arms its wait: the event goes with it
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    lead_row(fake, lead)["state"] = "free"
+    service.tick()
+    assert pane_wakes(fake) == [] and not service.runs.wake_cover(run_id), "the untyped line was dropped"
+    (line,) = service.typist.lines([1]).values() if service.typist.lines([1]) else [None]
+    assert line is None or line["dropped"] == "handed to the lead's background wait"
+
+
+def test_the_wait_passes_over_an_event_a_pane_line_just_typed(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    service._disarm(run_id, "waiter-one")
+    lead_row(fake, lead)["state"] = "busy"
+    news(service, run_id)
+    service.tick()
+    (wake_id,) = service.runs.wake_cover(run_id)
+    with service.runs.db.write() as conn:  # its keys went in; its Enter is not proved yet
+        conn.execute("UPDATE typed_queue SET typed_at = ? WHERE id = ?", (clock.now, wake_id))
+    assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "that line is the lead's wake for it"
+    clock.now += WAIT_GRACE_SECONDS
+    assert ok(wait(service, key, "waiter-three", first=True))["event"]["kind"] == "ready", "an unproved line stops counting"

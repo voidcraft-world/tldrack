@@ -165,6 +165,9 @@ WAIT_SLICE_MAX = 30.0
 WAIT_POLL_SECONDS = 1.0
 WAIT_ARMED_SECONDS = WAIT_SLICE_MAX + 15.0
 WAITER_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+#: One event, one wake (§ THE BACKGROUND WAIT, 7): how long the pane path leaves an event to the background wait
+#: that has it, or is about to, counted from the later of the handoff and the lead's last turn.
+WAIT_GRACE_SECONDS = 90.0
 #: How many superseded waiters per run are remembered, so each is told it was replaced and none takes the run back.
 SUPERSEDED_KEPT = 16
 
@@ -289,6 +292,8 @@ class LeadService:
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
+        self._handed: dict[str, tuple[int, float]] = {}  # run → (the newest event a wait answered with, when)
+        self._turn_seen: dict[str, float] = {}  # run → when its lead was last seen mid-turn (§ THE BACKGROUND WAIT, 7)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -947,6 +952,12 @@ class LeadService:
     #    afterwards (any keyed verb, or arming its next wait) proves it heard: then the events it was handed are
     #    woken (runs.py `lead_awake`), so the pane path types no wake for them. Events a pane line already
     #    carries stay that line's to settle, and the wait skips any event a pane line woke: the lead heard it.
+    # 7. ONE EVENT, ONE WAKE. A lead in its rack pane has both paths, and each would wake it once per event. So
+    #    the pane path leaves an event to the wait (`_wait_holds`) while the wait has handed it over, or is about
+    #    to (a waiter is armed), for `WAIT_GRACE_SECONDS` from the later of that handoff and the lead's last
+    #    turn; a not-yet-typed pane line whose events the wait took is dropped. Only a lead that has not acted
+    #    by then gets the pane wake too: the fallback for a harness that never re-invoked it. The other way
+    #    round, the wait passes over an event a pane line typed within the same grace, until that line settles.
 
     def verb_wait(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead wait`: block until this lead's run has news, then answer with one event (§ THE BACKGROUND WAIT).
@@ -981,9 +992,11 @@ class LeadService:
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
         deadline = time.monotonic() + min(max(float(slice_), 0.0), WAIT_SLICE_MAX)
         while True:
-            event = self.runs.next_wake(run_id, cursor)
+            event = self._next_for_wait(run_id, cursor)
             if event is not None:
                 self._disarm(run_id, waiter)
+                with self._lock:
+                    self._handed[run_id] = (int(event["id"]), self._clock())
                 return 200, {
                     "ok": True,
                     "run": run_id,
@@ -1005,6 +1018,42 @@ class LeadService:
                 raise KeylessError(self._keyless(caller, self._live()))  # resumed or adopted elsewhere meanwhile
             if not self._arm(run_id, waiter, False):
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+
+    def _next_for_wait(self, run_id: str, cursor: int) -> dict | None:
+        """runs.py `next_wake`, passing over an event a pane line typed within `WAIT_GRACE_SECONDS` and has not
+        settled yet (§ THE BACKGROUND WAIT, 7): that line is the lead's wake for it."""
+        now = self._clock()
+        while True:
+            event = self.runs.next_wake(run_id, cursor)
+            if event is None or event.get("wake_id") is None:
+                return event
+            line = self.typist.lines([event["wake_id"]]).get(int(event["wake_id"]))
+            typed_at = (line or {}).get("typed_at")
+            fresh = typed_at is not None and now - typed_at < WAIT_GRACE_SECONDS
+            if line is None or line["dropped"] is not None or not fresh:
+                return event
+            cursor = int(event["id"])
+
+    def _wait_holds(self, run_id: str, lead: Mapping | None) -> Callable[[Mapping], bool]:
+        """§ THE BACKGROUND WAIT, 7: which unwoken events the pane path leaves to the background wait now."""
+        now = self._clock()
+        with self._lock:
+            if lead is not None and lead.get("state") in TURN_STATES:
+                self._turn_seen[run_id] = now
+            turn = self._turn_seen.get(run_id, 0.0)
+            current = self._waiters.get(run_id)
+            armed = current is not None and now - current[1] < WAIT_ARMED_SECONDS
+            handed_id, handed_at = self._handed.get(run_id, (0, 0.0))
+        record = self.runs.wait_record(run_id)
+        if record is not None and record["awake_due"] and int(record["cursor"]) >= handed_id:
+            handed_id, handed_at = int(record["cursor"]), max(handed_at, float(record["acked_at"]))
+
+        def held(event: Mapping) -> bool:
+            if event["id"] <= handed_id:
+                return now - max(handed_at, turn) < WAIT_GRACE_SECONDS
+            return armed and now - max(float(event["at"]), turn) < WAIT_GRACE_SECONDS
+
+        return held
 
     def _arm(self, run_id: str, waiter: str, first: bool) -> bool:
         """§ THE BACKGROUND WAIT, 5: is `waiter` the run's one armed wait now? Marks it seen when it is."""
@@ -2545,6 +2594,7 @@ class LeadService:
         covered = self.runs.wake_cover(run_id)
         lines = self.typist.lines(covered)
         lead = self._lead_row(run, live)
+        held = self._wait_holds(run_id, lead)
         loose = [e for e in self.runs.unwoken(run_id) if e.get("wake_id") is None]
         open_lines: list[int] = []  # untyped wake lines waiting for this lead: the ones new events may join
         for wake_id, events in sorted(covered.items()):
@@ -2564,6 +2614,8 @@ class LeadService:
                 reason = "the lead moved to another session"
             elif not unread and not typed:
                 reason = "read in lead status"
+            elif not typed and all(held(e) for e in unread):
+                reason = "handed to the lead's background wait"  # § THE BACKGROUND WAIT, 7
             else:
                 if not typed:
                     open_lines.append(wake_id)
@@ -2573,12 +2625,13 @@ class LeadService:
             self.runs.cover((e["id"] for e in events), None)
             loose += unread
             changed = True
+        loose = [e for e in loose if not held(e)]  # the background wait's for now (§ THE BACKGROUND WAIT, 7)
         if lead is None or not loose:
             return changed
         for wake_id in open_lines:  # § THE WAKE, 3: never typed, so the new events join it
             if self.typist.drop(wake_id, "superseded by a wake with newer events") is not None:
                 self.runs.cover((e["id"] for e in covered[wake_id]), None)
-                loose += [e for e in covered[wake_id] if e["delivered_at"] is None]
+                loose += [e for e in covered[wake_id] if e["delivered_at"] is None and not held(e)]
         events = sorted({e["id"]: e for e in loose}.values(), key=lambda e: e["id"])
         wake_id = self.typist.queue(lead["session"], run["lead_identity"], WAKE_KIND, brief.wake_line(run_id, events))
         self.runs.cover((e["id"] for e in events), wake_id)

@@ -686,6 +686,12 @@ class LeadRuns:
             )
         return cursor
 
+    def wait_record(self, run_id: str) -> dict | None:
+        """The run's `lead_waits` row (`cursor`, `acked_at`, `awake_due`), or None before its first handoff."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+        return dict(row) if row is not None else None
+
     def awake_due(self, run_id: str) -> bool:
         with self.db.read() as conn:
             row = conn.execute("SELECT awake_due FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()

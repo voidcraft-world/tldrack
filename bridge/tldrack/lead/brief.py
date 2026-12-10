@@ -223,10 +223,10 @@ def wait_superseded(run_id: str) -> str:
 
 
 def wait_status(wait: Mapping[str, Any]) -> str:
-    """`lead status`'s wake line: is the background wait armed? Read after a wait ended, it says to re-arm."""
+    """`lead status`'s wait line: is the background wait armed? Read after a wait ended, it says to re-arm."""
     if wait.get("armed"):
-        return f"wake: a background `{CLI} wait` is armed (cursor {wait.get('cursor', 0)})"
-    return f"wake: no background wait is armed. Before you end your turn, arm {WAIT_ARM}"
+        return f"wait: a background `{CLI} wait` is armed (cursor {wait.get('cursor', 0)})"
+    return f"wait: no background wait is armed. Before you end your turn, arm {WAIT_ARM}"
 
 
 # ── lead status ─────────────────────────────────────────────────────────────
