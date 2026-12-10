@@ -11,11 +11,12 @@ import pytest
 from click.testing import CliRunner
 
 from dev_page import DEV_SETTINGS
-from lead_fakes import FakeBridge, OpenGate, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import CLAUDE_BOX, FakeBridge, OpenGate, build, worker_appears, launch_and_start, ok, publish
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import keys
+from tldrack.lead.runs import LeadError
 from tldrack.lead.service import REKEY_GRANT_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.mission_cli import BridgeRefused, MissingRoute
@@ -851,3 +852,186 @@ def test_rekey_is_the_operators_behind_the_decision_secret(bridge):
     assert status == 200 and lead in body["text"]
     status, body = call(port, "POST", "/lead/bind", {}, {"X-VC-Pane": "%1"})
     assert status == 200 and body["slot"] and service.keys.identity_for(body["key"]) is not None
+
+
+# ── a held run (lead/runs.py § A HELD RUN; LEAD plan "Keep a LEAD run moving overnight", step 3.3) ──────────────
+
+
+def lead_wakes(fake, lead):
+    return [line for session, line in fake.typed if session == lead and line.startswith("<rack-wake")]
+
+
+def test_a_hold_mid_step_keeps_the_worker_and_its_news_and_resumes_exactly_once(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2", "S3"), parallel=1)
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    ok(service.handle("status", {}, lead))
+    fake.typed.clear()
+
+    held = ok(service.handle("hold", {"reason": "operator: stop after S1 for a review"}, lead))
+    assert held["hold"]["reason"] == "operator: stop after S1 for a review" and held["in_flight"] == ["S1"]
+    assert "S1 keep working" in held["text"]
+    status, body = service.handle("hold", {"reason": "again"}, lead)
+    assert status == 409 and "stop after S1" in body["error"], "the first hold stands, with its own words"
+    assert service.handle("hold", {"reason": "  "}, lead)[0] == 400, "a hold says why"
+
+    # The worker in flight keeps working: it asks, it reports ready, and the watcher records all of it.
+    qid = ok(service.handle("ask", {"text": "which table?", "blocking": True}, worker))["question"]
+    publish(fake, service.runs.step(run_id, "S1")["branch"])
+    for _ in range(12):
+        clock.now += 300
+        service.tick()
+    assert service.runs.step(run_id, "S1")["state"] == "published"
+    assert [q["id"] for q in service.runs.questions(run_id)] == [qid], "its question is retained"
+    assert lead_wakes(fake, lead) == [], "no wake while held"
+    assert fake.pages == [] and service.state_view()["runs"][0]["stalled"] is None, "and no LEAD STALLED"
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None
+    assert service.state_view()["runs"][0]["wake"]["reason"] == "the run is held: its wakes wait for `lead resume`"
+    assert service.state_view()["runs"][0]["hold"]["reason"].startswith("operator:")
+
+    # NEXT is the hold, alone: no answer, close, spawn, merge or end; and the store refuses the three that advance.
+    view = ok(service.handle("status", {}, lead))
+    assert [a["verb"] for a in view["next"]] == ["held"]
+    assert "HELD: the run is held since" in view["text"] and "1 worker question waits above" in view["text"]
+    assert "hold: held since" in view["text"] and qid in view["text"], "the question is shown, under the hold"
+    assert "S1 ready" in view["text"], "what happened while held is in status"
+    status, body = service.handle("spawn", {"step": "S2"}, lead)
+    assert status == 409 and "held since" in body["error"] and "lead resume" in body["error"]
+    assert service.handle("end", {}, lead)[0] == 409
+    status, body = service.handle("merge", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "held"
+    with pytest.raises(LeadError, match="held since"):  # the claim checks it again in its own transaction
+        service.runs.note_spawn(run_id, "S2", expect=("pending",), branch="b", session="s", profile="a", follow_up=False)
+    prompt = service.hook_prompt(lead)
+    assert "HELD: this run is held since" in prompt and "Scope:" in prompt, "every prompt restates it"
+
+    # A worker reports while the lead reads: still no wake. Then the operator lifts it, exactly once.
+    fake.worktree.worker(service.runs.step(run_id, "S1")["branch"]).update(ci="failing")
+    service.tick()
+    resumed = ok(service.handle("resume", {"reason": "operator: review done, go on"}, lead))
+    assert "resumed" in resumed["text"] and resumed["lifted"]["reason"].startswith("operator: stop")
+    status, body = service.handle("resume", {"reason": "again"}, lead)
+    assert status == 409 and "not held" in body["error"]
+    history = service.runs.history(run_id, 200)
+    assert [e["kind"] for e in history].count("hold_lifted") == 1 and [e["kind"] for e in history].count("hold") == 1
+
+    # The resume rearms: one wake carries what waited out the hold, and NEXT is the lead's again.
+    service.tick()
+    (wake,) = lead_wakes(fake, lead)
+    assert "the hold was lifted" in wake and "S1 CI failing" in wake
+    service.tick()
+    assert len(lead_wakes(fake, lead)) == 1, "exactly one"
+    verbs = {(a["verb"], a.get("question") or a["step"]) for a in ok(service.handle("status", {}, lead))["next"]}
+    assert ("answer", qid) in verbs and ("tell", "S1") in verbs and ("held", None) not in verbs
+
+
+def test_a_hold_after_every_step_closed_survives_a_restart_and_an_adoption(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    fake.worktree.worker(branch).update(pr_state="merged")  # the operator merged it
+    service.tick()
+    ok(service.handle("close", {"step": "S1"}, lead))
+    assert [a["verb"] for a in ok(service.handle("status", {}, lead))["next"]] == ["end"]
+    ok(service.handle("hold", {"reason": "operator: hold before phase 2"}, lead))
+    fake.typed.clear()
+    assert [a["verb"] for a in ok(service.handle("status", {}, lead))["next"]] == ["held"], "ahead of end"
+    status, body = service.handle("end", {}, lead)
+    assert status == 409 and "hold before phase 2" in body["error"]
+
+    # The bridge restarts (same rack.sqlite) and the lead's host dies: the hold is in the store, not a conversation.
+    rebuilt, _, _ = build(tmp_path, clock)
+    rebuilt.bridge, rebuilt.fake = service.bridge, fake
+    fake.drop(lead)
+    rebuilt.tick()
+    adopter = ok(rebuilt.handle("launch", {"profile": "auto"}, None))["session"]
+    adopted = ok(rebuilt.handle("adopt", {"run": run_id}, adopter))
+    assert adopted["hold"]["reason"] == "operator: hold before phase 2"
+    assert "HELD: this run is held since" in adopted["text"], "an adoption changes who leads, never the hold"
+    view = ok(rebuilt.handle("status", {}, adopter))
+    assert [a["verb"] for a in view["next"]] == ["held"] and view["hold"]["reason"].startswith("operator:")
+    assert rebuilt.handle("end", {}, adopter)[0] == 409
+    for _ in range(12):
+        clock.now += 300
+        rebuilt.tick()
+    assert fake.pages == [] and lead_wakes(fake, adopter) == []
+
+    # RESUME (a new lead for the run) is not `lead resume`: the new lead's first line says the run is held.
+    fake.drop(adopter)
+    rebuilt.tick()
+    relaunched = ok(rebuilt.handle("launch", {"profile": "a", "resume": run_id}, None))["session"]
+    assert "HELD: this run is held since" in fake.spawned[-1]["prompt"]
+    assert rebuilt.runs.run(run_id)["hold"] is not None
+
+    # One resumption, within the scope the run had: NEXT is `end` again, and the run ends.
+    scope = rebuilt.runs.run(run_id)["scope"]
+    ok(rebuilt.handle("resume", {"reason": "operator: go on"}, relaunched))
+    assert rebuilt.runs.run(run_id)["scope"] == scope
+    assert [a["verb"] for a in ok(rebuilt.handle("status", {}, relaunched))["next"]] == ["end"]
+    ok(rebuilt.handle("end", {"report": "done"}, relaunched))
+
+
+def test_a_hold_closes_an_open_stall_and_the_resume_starts_the_clock_afresh(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    ok(service.handle("status", {}, lead))
+    fake.typed.clear()
+    fake.panes[lead] = "────────────────\n❯ half a sentence\n────────────────\n"  # the operator's draft holds every wake
+    publish(fake, service.runs.step(run_id, "S1")["branch"])
+    for _ in range(7):
+        clock.now += 60
+        service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is not None and len(fake.pages) == 1
+    assert service.typist.pending(), "an untyped wake line waits"
+
+    ok(service.handle("hold", {"reason": "operator: going to bed"}, lead))
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None, "closed at the hold, not a tick later"
+    assert not [i for i in service.typist.pending() if i["kind"] == "wake"], "the untyped wake is taken back"
+    assert service.runs.unwoken(run_id), "its events wait, unwoken"
+    for _ in range(60):
+        clock.now += 60
+        service.tick()
+    assert len(fake.pages) == 1 and lead_wakes(fake, lead) == []
+
+    ok(service.handle("resume", {"reason": "operator: morning"}, lead))
+    for _ in range(4):  # under the threshold, counted from the resume: events an hour old do not page at once
+        clock.now += 60
+        service.tick()
+    assert len(fake.pages) == 1 and service.row_fields({"session": lead})["lead"]["stalled"] is None
+    for _ in range(3):
+        clock.now += 60
+        service.tick()
+    assert len(fake.pages) == 2, "a fresh episode, counted from the resume"
+    fake.panes[lead] = CLAUDE_BOX
+    service.tick()
+    (wake,) = lead_wakes(fake, lead)
+    assert "S1 ready" in wake and "the hold was lifted" in wake
+
+
+def test_a_hold_that_lands_while_a_merge_reads_the_pr_stops_the_merge_before_it_is_sent(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("merge-mode", {"lead": lead, "merge": "auto"}, None))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    publish(fake, branch)
+    fake.gh.open_pr(branch)
+    service.tick()
+    gh = fake.gh
+
+    def hold_while_reading(argv):
+        if argv[1:3] == ["pr", "view"] and service.runs.run(run_id)["hold"] is None:
+            service.runs.hold(run_id, by=lead, reason="operator: not yet")
+        return gh(argv)
+
+    service.bridge.gh = hold_while_reading
+    status, body = service.handle("merge", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "held" and "not yet" in body["error"], body
+    assert gh.merges() == [], "never sent"

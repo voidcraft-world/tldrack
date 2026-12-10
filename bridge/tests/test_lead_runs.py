@@ -3,14 +3,17 @@ a contradicted assumption reopening work, and routing that waits instead of down
 
 import json
 import sqlite3
+import threading
 
 import pytest
+from click.testing import CliRunner
 from lead_fakes import build, worker_appears, launch_and_start, ok, publish
 from test_lead_unstarted import unstarted
 
 from tldrack import plan_doc, rack_db
 from tldrack.lead import brief
-from tldrack.lead.runs import LeadError, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
+from tldrack.lead import cli as lead_cli
+from tldrack.lead.runs import LeadError, LeadRuns, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.service import LeadService
 
@@ -706,3 +709,88 @@ def test_a_spawn_past_the_boundary_with_a_full_cap_hears_both(tmp_path):
     ok(add(service, lead, "S2", "1.2"))
     status, body = service.handle("spawn", {"step": "S2"}, lead)
     assert status == 429 and "cap 1" in body["error"] and "boundary" not in body["error"], "inside the scope: the cap alone"
+
+
+# ── a held run (runs.py § A HELD RUN) ───────────────────────────────────────
+
+
+def test_a_held_next_is_one_line_ahead_of_every_verb():
+    hold = {"at": 1_900_000_000.0, "by": "lead-a", "reason": "operator: wait for me"}
+    run = {"parallel_max": 3, "spawn_cap": 10, "spawns": 1, "hold": hold}
+    steps = [
+        {"step_id": "S1", "state": "working", "kind": "change", "after": [], "branch": "b1"},
+        {"step_id": "S2", "state": "pending", "kind": "change", "after": [], "branch": None},
+        {"step_id": "S3", "state": "closed", "kind": "change", "after": [], "branch": "b3"},
+    ]
+    question = {"id": "Q-1", "step_id": "S1"}
+    acts = next_actions(run, steps, live={"S1": {"state": "free"}}, workers={}, parked=set(), questions=[question])
+    (only,) = acts
+    assert only["verb"] == "held" and only["step"] is None
+    assert '"operator: wait for me"' in only["line"] and "S1 keep working" in only["line"]
+    assert "1 worker question waits above" in only["line"] and "lead resume" in only["line"]
+    closed = [{**s, "state": "closed"} for s in steps]
+    assert [a["verb"] for a in next_actions({**run, "hold": None}, closed, live={}, workers={}, parked=set(), questions=[])] == [
+        "end"
+    ]
+    assert [a["verb"] for a in next_actions(run, closed, live={}, workers={}, parked=set(), questions=[])] == ["held"]
+
+
+def test_hold_and_resume_are_keyed_verbs_with_a_reason_and_a_pane_name_never_reaches_them(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    assert {"hold", "resume"} <= KEYED_VERBS
+    status, _ = LeadService.handle(service, "hold", {"reason": "x"}, lead, None, (f"%{lead}", lead))
+    assert status == 403 and service.runs.run(run_id)["hold"] is None
+    assert service.handle("resume", {"reason": "x"}, lead)[0] == 409, "nothing to resume"
+    assert service.handle("hold", {}, lead)[0] == 400
+    ok(service.handle("hold", {"reason": "operator: pause"}, lead))
+    assert service.handle("resume", {"reason": ""}, lead)[0] == 400, "a resume says whose word lifts it"
+    assert service.runs.run(run_id)["hold"]["by"] == lead
+    for verb in ("hold", "resume"):
+        result = CliRunner().invoke(lead_cli.lead, [verb])
+        assert result.exit_code == 2 and "--reason" in result.output, "the CLI asks for the operator's words"
+
+
+def test_two_holds_at_once_set_it_once_and_two_resumes_lift_it_once(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    barrier = threading.Barrier(8)
+    outcomes: list[str] = []
+
+    def race(call):
+        barrier.wait()
+        try:
+            call()
+            outcomes.append("ok")
+        except LeadError as err:
+            outcomes.append(str(err.status))
+
+    for verb in (service.runs.hold, service.runs.lift_hold):
+        outcomes.clear()
+        threads = [
+            threading.Thread(target=race, args=(lambda v=verb, n=n: v(run_id, by=lead, reason=f"r{n}"),)) for n in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert sorted(outcomes) == ["409"] * 7 + ["ok"]
+    kinds = [e["kind"] for e in service.runs.history(run_id, 100)]
+    assert kinds.count("hold") == 1 and kinds.count("hold_lifted") == 1
+
+
+def test_a_rack_db_from_before_the_hold_reads_every_run_as_not_held(tmp_path):
+    path = tmp_path / "rack.sqlite"
+    conn = sqlite3.connect(path)
+    for rung in rack_db.MIGRATIONS[:12]:
+        conn.executescript(rung)
+    conn.execute("PRAGMA user_version = 12")
+    conn.execute(
+        "INSERT INTO lead_runs (id, title, plan_path, plan_sha256, lead_identity, lead_session, parallel_max, spawn_cap, "
+        "state, created_at, base) VALUES ('R0101-abcd', 't', '/p', 'x', 'i', 's', 3, 2, 'open', 1.0, 'main')"
+    )
+    conn.commit()
+    conn.close()
+    runs = LeadRuns(rack_db.RackDb(path))
+    assert runs.run("R0101-abcd")["hold"] is None
+    assert runs.hold("R0101-abcd", by="s", reason="operator: stop")["hold"]["reason"] == "operator: stop"

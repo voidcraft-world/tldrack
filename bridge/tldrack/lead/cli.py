@@ -627,6 +627,22 @@ def end(report: str) -> None:
 
 
 @lead.command()
+@click.option("--reason", required=True, help="The operator's words: why the run stops here.")
+def hold(reason: str) -> None:
+    """Hold the run where it is, because the operator said so: no spawn, merge or end until `lead resume`, and no
+    wake or LEAD STALLED meanwhile. Workers already running keep working (lead/runs.py § A HELD RUN)."""
+    show(post("hold", {"reason": reason}))
+
+
+@lead.command()
+@click.option("--reason", required=True, help="The operator's words: who lifted the hold, and why.")
+def resume(reason: str) -> None:
+    """Lift the operator's hold: the run continues within its scope, and NEXT is yours again. Not `adopt`, which takes
+    over a run whose lead is gone."""
+    show(post("resume", {"reason": reason}))
+
+
+@lead.command()
 @click.argument("run_id")
 def adopt(run_id: str) -> None:
     """Lead a run whose lead is gone (the operator said "resume <run>"). The run's key moves to this

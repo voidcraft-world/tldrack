@@ -99,6 +99,11 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   - blocking: `tldrack lead escalate --question Q-3f2a --blocking` — only the steps it names park;
   - not blocking: `tldrack lead escalate --title "…" --detail "…" --steps S2 --steps S4 --assume "what the work does meanwhile" [--option A --option B]`.
   Prefer non-blocking with a sensible assumption. Never ask anything `lead status` lists as answered.
+- **The operator says hold** ("stop after S3", "pause overnight"): `tldrack lead hold --reason "<their words>"`.
+  The run is held in the store, so a restart, RESUME or adoption keeps it: NEXT says HELD and nothing else,
+  `spawn`, `merge` and `end` are refused, and no wake comes. Workers already running keep working and their
+  news waits in `lead status`. Only when the operator says go on: `tldrack lead resume --reason "<their words>"`.
+  Never resume on your own judgment. (`adopt` and RESUME change who leads; they never lift a hold.)
 - **An answer reopened work** (NEXT says `tell` or `spawn --follow-up`): brief the worker with the
   operator's answer, or spawn a follow-up into the same worktree if its worker is closed.
 - **A worker stopped without reporting**: `tldrack lead peek S2` shows its last message. That is

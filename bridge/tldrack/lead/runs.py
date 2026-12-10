@@ -98,6 +98,32 @@ two wide has no use for five workers.
     hook (brief.py `ceiling_line`) and `lead cap`s up to it if the plan has the room.
 - Set only through `POST /lead/ceiling`, behind the decision secret like the merge setting
   (main.py `OPERATOR_LEAD_VERBS`), so the lead's own shell cannot raise its own ceiling.
+
+── A HELD RUN ────────────────────────────────────────────────────────────────
+"Hold the run here" is the operator's call, said to the lead: stop advancing, for a review, the night, a
+dependency outside the rack. Said only in the lead's conversation it was lost exactly like the boundary was: a
+compacted or adopted lead read NEXT, which said spawn, merge or end, and did it; and the bridge's own wake and
+LEAD STALLED kept prodding a lead, and paging the operator, about a run they had stopped on purpose. So the hold
+is stored on the run (`lead_runs.hold`, `{at, by, reason}`, rack_db.py V13) by `lead hold --reason "…"` and
+lifted by `lead resume --reason "…"`. Neither is RESUME or `adopt`, which change WHO leads a run and keep the
+hold as it is: a run held before its lead's host died is still held under the lead that adopts it.
+
+- Set and lifted atomically: each is one compare-and-set write with its event (`hold`, `hold_lifted`), so a second
+  `lead hold` is refused with the first one's words, and two `lead resume`s lift it exactly once.
+- Honoured ahead of everything else: `next_actions` answers one `held` line and nothing else, so no spawn, merge,
+  close, answer or end is suggested; and the store refuses the three verbs that advance a run, `spawn` (inside
+  `note_spawn`'s claim), `end` (inside `end`) and `merge` (service.py `verb_merge`, read again right before the
+  `gh pr merge` is sent). Every other verb still works: a hold stops the lead, never the operator speaking
+  through it.
+- Nothing in flight is stopped or lost. A worker already running keeps running, the watcher keeps observing it,
+  and its events and questions land in the store as ever; the operator's inbox answers still apply (`on_decision`).
+  `lead status` shows all of it, under the held NEXT.
+- The wake is suspended, not lost (service.py § THE WAKE, 0): no wake line is queued for a held run and an untyped
+  one is taken back, and no LEAD STALLED episode opens (an open one closes): nobody is late for a run the operator
+  stopped. The events wait unwoken. `hold_lifted` WAKES, so the resume rearms from what is pending: one wake
+  covers it and every event that waited, unless the resuming lead reads `lead status` first, and the stall
+  clock starts at the resume, never at an event that waited out the hold.
+- A hold never moves the boundary: the resumed run continues within the scope it had (§ THE OPERATOR'S BOUNDARY).
 """
 
 from __future__ import annotations
@@ -167,7 +193,10 @@ MAX_REPORT_BYTES = 512 * 1024
 #: `lead question Q-…` (or `status --json`) the rest: a question cut mid-sentence was answered wrong.
 MAX_QUESTION = 8000
 QUESTION_SHOWN = 600
-#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait`, `withdrawn` and a held assumption do not.
+#: A hold's reason, and a resume's: the operator's words as the lead relays them (§ A HELD RUN).
+MAX_HOLD_REASON = 400
+#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait`, `withdrawn`, a held assumption (`held`) and the
+#: lead's own `hold` do not.
 WAKING = frozenset(
     {
         "ready",
@@ -185,6 +214,7 @@ WAKING = frozenset(
         "scope",
         "scope_kept",
         "scope_unclear",
+        "hold_lifted",
     }
 )
 
@@ -422,7 +452,7 @@ def outside_steps(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) ->
 
 def _run_row(r: sqlite3.Row) -> dict:
     out = dict(r)
-    for key in ("scope", "plan_waves"):
+    for key in ("scope", "plan_waves", "hold"):
         if isinstance(out.get(key), str):
             out[key] = json.loads(out[key])
     return out
@@ -702,6 +732,8 @@ class LeadRuns:
             row = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
             if row is None or row["state"] != "open":
                 raise LeadError("no open run by that id", 404)
+            if row["hold"] is not None:
+                raise LeadError(f"{run_id} is not ended: {held_refusal(json.loads(row['hold']))}", 409)
             live = [
                 r["step_id"]
                 for r in conn.execute(
@@ -716,6 +748,55 @@ class LeadRuns:
             )
             self._event(conn, run_id, "ended", None, {})
         return self.run(run_id)
+
+    # ── the hold (§ A HELD RUN) ───────────────────────────────────────────────
+
+    def hold(self, run_id: str, *, by: object, reason: object) -> dict:
+        """Hold an open run, in one compare-and-set write with its `hold` event. A run already held is refused with
+        the hold that stands, never overwritten: the first reason is the operator's, and stays."""
+        why = flat(reason, MAX_HOLD_REASON)
+        if not why:
+            raise LeadError('say why the run is held, in the operator\'s words: `lead hold --reason "…"`')
+        record = {"at": self._clock(), "by": flat(by, 200) or None, "reason": why}
+        with self.db.write() as conn:
+            row = conn.execute("SELECT state, hold FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None or row["state"] != "open":
+                raise LeadError("no open run by that id", 404)
+            if row["hold"] is not None:
+                raise LeadError(f"{run_id} is already {hold_words(json.loads(row['hold']))}", 409)
+            conn.execute("UPDATE lead_runs SET hold = ? WHERE id = ? AND hold IS NULL", (json.dumps(record), run_id))
+            live = [
+                r["step_id"]
+                for r in conn.execute(
+                    "SELECT step_id FROM lead_steps WHERE run_id = ? AND state IN ('spawning', 'working', 'reopened') "
+                    "ORDER BY ord",
+                    (run_id,),
+                )
+            ]
+            self._event(conn, run_id, "hold", None, {**record, "in_flight": live})
+        return self.run(run_id)
+
+    def lift_hold(self, run_id: str, *, by: object, reason: object) -> dict:
+        """Lift a run's hold, in one compare-and-set write with its `hold_lifted` event, which wakes the lead: the
+        resume rearms from what waited (§ A HELD RUN). Returns the run, with `lifted`: the hold that ended."""
+        why = flat(reason, MAX_HOLD_REASON)
+        if not why:
+            raise LeadError('say who resumes the run and why: `lead resume --reason "…"`')
+        with self.db.write() as conn:
+            row = conn.execute("SELECT state, hold FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None or row["state"] != "open":
+                raise LeadError("no open run by that id", 404)
+            if row["hold"] is None:
+                raise LeadError(f"{run_id} is not held: nothing to resume", 409)
+            lifted = json.loads(row["hold"])
+            conn.execute("UPDATE lead_runs SET hold = NULL WHERE id = ? AND hold IS NOT NULL", (run_id,))
+            waited = conn.execute(
+                "SELECT COUNT(*) FROM lead_events WHERE run_id = ? AND wakes = 1 AND woken_at IS NULL AND delivered_at IS NULL",
+                (run_id,),
+            ).fetchone()[0]
+            detail = {"by": flat(by, 200) or None, "reason": why, "held_at": lifted.get("at"), "waiting": waited}
+            self._event(conn, run_id, "hold_lifted", None, detail)
+        return {**self.run(run_id), "lifted": lifted, "waiting": waited}
 
     # ── steps ─────────────────────────────────────────────────────────────────
 
@@ -859,6 +940,9 @@ class LeadRuns:
                 raise LeadError("no such step", 404)
             if row["state"] not in set(expect):
                 raise LeadError(f"{step_id} is {row['state']} now", 409)
+            # Inside the claim: a `lead hold` may have landed since the service checked (§ A HELD RUN).
+            if run["hold"] is not None:
+                raise LeadError(f"{step_id} is not spawned: {held_refusal(json.loads(run['hold']))}", 409)
             # Again inside the claim: an answer may have moved the boundary since the service checked it.
             why = scope_refusal(_run_row(run), _row(row))
             if why is not None:
@@ -1088,6 +1172,40 @@ class LeadRuns:
         return {"reopened": [], "scope": scope}
 
 
+# ── a held run (§ A HELD RUN) ─────────────────────────────────────────────────
+
+
+def hold_words(hold: Mapping[str, Any]) -> str:
+    """A hold as a lead reads it: since when, who set it and why."""
+    at = hold.get("at")
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) if isinstance(at, (int, float)) else "an unknown time"
+    by = f" by {hold['by']}" if hold.get("by") else ""
+    return f'held since {when}{by}: "{hold.get("reason") or ""}"'
+
+
+def held_refusal(hold: Mapping[str, Any]) -> str:
+    """Why a spawn, a merge or an end is refused on a held run, and the one way on."""
+    return f'the run is {hold_words(hold)}. Only the operator lifts it: `tldrack lead resume --reason "…"` when they say so'
+
+
+#: What a lead does while its run is held: NEXT's `held` line, and every prompt's (brief.py `hold_line`).
+HELD_TAIL = (
+    'No spawn, merge or end until the operator says resume, then `tldrack lead resume --reason "…"`. '
+    "End your turn: no wake comes while it is held."
+)
+
+
+def held_action(hold: Mapping[str, Any], *, in_flight: Iterable[str], questions: int) -> dict:
+    """NEXT on a held run: this line alone (§ A HELD RUN). It names what is still moving, so a lead reads that
+    nothing is lost, and the one verb that lifts it."""
+    moving = list(in_flight)
+    still = f" {', '.join(moving)} keep working; their events wait in this status." if moving else ""
+    plural = questions != 1
+    asked = f" {questions} worker question{'s' if plural else ''} wait{'' if plural else 's'} above." if questions else ""
+    line = f"HELD: the run is {hold_words(hold)}. {HELD_TAIL}{still}{asked}"
+    return {"verb": "held", "step": None, "why": "the operator's hold", "line": line}
+
+
 def scope_hold(step_id: str, why: str) -> dict:
     """NEXT's line for a step past the operator's boundary: no spawn of the lead's, and the two ways out."""
     line = f'{step_id}: not yours to spawn, {why}. `tldrack lead abandon {step_id}`, or `tldrack lead scope --ask "…"`'
@@ -1162,7 +1280,13 @@ def next_actions(
     maps a branch to its task-group worker. `merge` is the run's merge setting (§ THE MERGE SETTING): under
     AUTO-MERGE a reviewed, green PR is merged before its step closes; under MANUAL-MERGE it closes as before,
     and a `wait` line names each PR that waits on the operator. A spawn past the operator's boundary is never
-    suggested: a `hold` line says why (§ THE OPERATOR'S BOUNDARY). Every verb this suggests is re-checked by its route."""
+    suggested: a `hold` line says why (§ THE OPERATOR'S BOUNDARY). A held run answers one `held` line and nothing
+    else (§ A HELD RUN). Every verb this suggests is re-checked by its route."""
+    hold = run.get("hold")
+    if hold:
+        # Ahead of everything, `end` included (§ A HELD RUN).
+        in_flight = [s["step_id"] for s in steps if s["state"] == "spawning" or live.get(s["step_id"]) is not None]
+        return [held_action(hold, in_flight=in_flight, questions=len(questions))]
     by_id = {s["step_id"]: s for s in steps}
     past = {s["step_id"]: why for s in steps if (why := scope_refusal(run, s)) is not None}
     merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}

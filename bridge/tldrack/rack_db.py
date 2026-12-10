@@ -258,6 +258,12 @@ ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
 ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
 """
 
+#: An intentional hold on a run, `{at, by, reason}` as JSON, NULL while the run is not held: owned by
+#: lead/runs.py § A HELD RUN — see the note there.
+_SCHEMA_V13 = """
+ALTER TABLE lead_runs ADD COLUMN hold TEXT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -271,6 +277,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V10,
     _SCHEMA_V11,
     _SCHEMA_V12,
+    _SCHEMA_V13,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

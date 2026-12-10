@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from tldrack.lead.runs import DEFAULT_PARALLEL
+from tldrack.lead.runs import DEFAULT_PARALLEL, HELD_TAIL, hold_words
 from tldrack.lead.watcher import brief_typed
 from tldrack.pane_typist import typed_intact
 
@@ -120,6 +120,12 @@ def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None, outsid
     )
 
 
+def hold_line(hold: Mapping[str, Any]) -> str:
+    """The sentence every prompt of a held run's lead carries, and an adoption's and a RESUME's first line: a lead
+    that lost its conversation reads the hold before it reads NEXT (lead/runs.py § A HELD RUN)."""
+    return f"HELD: this run is {hold_words(hold)}. {HELD_TAIL}"
+
+
 def ceiling_line(ceiling: int) -> str:
     """The sentence a lead's every prompt carries about its worker ceiling (runs.py § THE WORKER CEILING), so the
     operator's change reaches it on its next prompt or wake."""
@@ -144,15 +150,19 @@ START_SCOPE = (
 )
 
 
-def launch_prompt(resume_run: str | None, plan_path: str | None = None, scope: str | None = None) -> str:
+def launch_prompt(
+    resume_run: str | None, plan_path: str | None = None, scope: str | None = None, hold: Mapping[str, Any] | None = None
+) -> str:
     """A lead's first line. `plan_path` is a plan the operator picked on the PLANS page: the lead starts
     on it instead of asking for one. The handler takes that path from its own mirror, never the request, and
     `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here.
-    `scope`: a resumed run's boundary (`scope_words`), so the new lead hears it before it acts."""
+    `scope`: a resumed run's boundary (`scope_words`), and `hold` its hold, so the new lead hears both before it acts."""
     if resume_run:
         bound = f" Its scope: {scope}." if scope else ""
+        held = f" {hold_line(hold)}" if hold else ""
         return (
-            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}:{bound} read {SKILL}, then run `{CLI} status`.'
+            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}:{bound}{held} read {SKILL}, then run '
+            f"`{CLI} status`."
         )
     opening = f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` first'
     if plan_path:
@@ -293,6 +303,10 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f'{d.get("decision")} named no boundary ("{d.get("answer")}"): the scope is unchanged, asked again when needed'
     if kind == "scope_asked":
         return f"asked the operator for this run's scope: {d.get('decision')}"
+    if kind == "hold":
+        return f"the run was held: {json.dumps(d.get('reason'), ensure_ascii=False)}"
+    if kind == "hold_lifted":
+        return f"the hold was lifted ({json.dumps(d.get('reason'), ensure_ascii=False)}): NEXT is yours again"
     return f"{step or ''} {kind}".strip()
 
 
@@ -419,6 +433,7 @@ def status_text(
     ceiling: int = DEFAULT_PARALLEL,
     wake: Mapping[str, Any] | None = None,
     stalled: Mapping[str, Any] | None = None,
+    hold: Mapping[str, Any] | None = None,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -438,6 +453,8 @@ def status_text(
     lines.append(f"base: {run.get('base', 'main')}")
     lines.append(f"merge: {merge} · {merge_line(merge)}")
     lines.append(f"scope: {scope_words(run.get('scope'), scope_asked, outside)}")
+    if hold:
+        lines.append(f"hold: {hold_words(hold)}. NEXT says what that leaves you.")
     if repo:
         lines.append(f"repo: {repo}")
     over = (

@@ -99,6 +99,8 @@ MID_TURN = "the lead is mid-turn: its wake waits for the turn to end"
 NOT_QUEUED = "no wake line is queued yet"
 NOT_TRIED = "queued, not tried yet"
 AWAITING_RECEIPT = "typed and entered, waiting for its receipt"
+#: A held run's wakes wait for its resume, and it never stalls (lead/runs.py § A HELD RUN).
+HELD = "the run is held: its wakes wait for `lead resume`"
 
 
 def stall_seconds(environ: Mapping[str, str]) -> tuple[float, str | None]:
