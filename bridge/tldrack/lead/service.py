@@ -1212,16 +1212,23 @@ class LeadService:
             return f"{worker_live} workers are live (cap {run['parallel_max']}); close one first"
         return None
 
-    def _step_lock(self, caller: Caller, payload: Mapping[str, Any]) -> threading.Lock:
+    def _step_lock(self, caller: Caller, payload: Mapping[str, Any]) -> threading.Lock | None:
         """The lock of the step `payload` names, in the caller's run (§ A TELL WHILE ITS WORKER SPAWNS): one per
         step, so only a tell to the step being spawned waits for its brief. The caller is checked again once it is
-        held, so a key rotated or revoked during the wait is refused."""
+        held, so a key rotated or revoked during the wait is refused. None for a step the run does not have: nothing
+        spawns it, and the verb refuses it on its own, so a made-up name never grows the table. `lead end` empties
+        the run's entries."""
         _, run = self._lead(caller, self._live())
+        try:
+            step = self.runs.step(run["id"], str(payload.get("step") or ""))
+        except LeadError:
+            return None
         with self._lock:
-            return self._spawns.setdefault((run["id"], str(payload.get("step") or "")), threading.Lock())
+            return self._spawns.setdefault((run["id"], step["step_id"]), threading.Lock())
 
     def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        with self._step_lock(caller, payload):  # a tell to this step waits for the brief it would follow
+        lock = self._step_lock(caller, payload)
+        with lock if lock is not None else contextlib.nullcontext():  # a tell to this step waits for its brief
             return self._spawn(payload, caller)
 
     def _spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
@@ -1412,6 +1419,9 @@ class LeadService:
         Every refusal past the caller's own check is written down too, and answers with its T-id. A step still
         spawning gets it behind its brief (§ A TELL WHILE ITS WORKER SPAWNS)."""
         lock = self._step_lock(caller, payload)
+        if lock is None:  # no such step: `_tell` refuses it, with its receipt
+            live = self._live()
+            return self._tell(self._lead(caller, live)[1], payload, live)
         if not lock.acquire(timeout=TELL_WAIT_SECONDS):
             # Never past the CLI's own timeout: a tell it reports failed and the bridge queued anyway is sent twice.
             _, run = self._lead(caller, self._live())
@@ -2230,6 +2240,9 @@ class LeadService:
             for session in {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}:
                 self.typist.drop_pending(session, RUN_ENDED)
         self.tells.reopen()
+        with self._lock:  # no step of an ended run spawns again, nor takes a tell (§ A TELL WHILE ITS WORKER SPAWNS)
+            for key in [k for k in self._spawns if k[0] == run["id"]]:
+                del self._spawns[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
         self.keys.revoke(run["lead_identity"], ENDED)
         return 200, {"ok": True, "run": ended["id"], "state": ended["state"]}

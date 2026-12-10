@@ -1216,3 +1216,54 @@ def test_a_long_runs_history_never_hides_a_steps_spawn(tmp_path):
     service.tick()
     assert service.runs.step(run_id, "S1")["state"] == "failed", "the spawn's grace still ends it"
     assert receipt_of(service, lead, body["id"])["dropped"].startswith("its worker's spawn failed")
+
+
+def test_the_rung_back_fills_each_steps_spawn_time_from_its_newest_spawn_on_a_database_at_mains_version(tmp_path):
+    import json
+    import sqlite3
+
+    from tldrack import rack_db
+
+    path = tmp_path / "rack.sqlite"
+    conn = sqlite3.connect(path, isolation_level=None)
+    before = len(rack_db.MIGRATIONS) - 1  # this branch's rung is the last
+    for script in rack_db.MIGRATIONS[:before]:
+        conn.executescript(script)
+    conn.execute(f"PRAGMA user_version = {before}")
+    conn.execute(
+        "INSERT INTO lead_runs (id, title, lead_identity, parallel_max, spawn_cap, state, created_at) "
+        "VALUES ('R1', 'T', 'lead-id', 3, 10, 'open', 0)"
+    )
+    for n, sid in enumerate(("NEVER", "ONCE", "AGAIN")):
+        conn.execute(
+            "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state) "
+            "VALUES ('R1', ?, ?, ?, 'do it', 'change', 'claude', '[]', ?)",
+            (sid, n, sid, "pending" if sid == "NEVER" else "working"),
+        )
+    events = [("ONCE", "spawned", 100.0), ("AGAIN", "spawned", 200.0), ("AGAIN", "failed", 250.0), ("AGAIN", "spawned", 300.0)]
+    events += [("ONCE", "ready", 400.0), (None, "spawned", 500.0)]  # a later event of another kind, and one of no step
+    for sid, kind, at in events:
+        conn.execute(
+            "INSERT INTO lead_events (run_id, at, kind, step_id, detail, wakes) VALUES ('R1', ?, ?, ?, ?, 0)",
+            (at, kind, sid, json.dumps({})),
+        )
+    conn.close()
+    with rack_db.RackDb(path).read() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION
+        got = {r["step_id"]: r["spawned_at"] for r in conn.execute("SELECT step_id, spawned_at FROM lead_steps")}
+    assert got == {"NEVER": None, "ONCE": 100.0, "AGAIN": 300.0}, "never spawned, spawned once, and the newest respawn"
+
+
+def test_step_locks_are_the_runs_real_steps_only_and_go_with_the_run(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    for made_up in ("S9", "x" * 40, ""):
+        status, body = service.handle("tell", {"step": made_up, "text": "note"}, lead)
+        assert status == 404 and body["outcome"] == "refused", "refused with its receipt, as before"
+        assert service.handle("spawn", {"step": made_up}, lead)[0] == 404
+    assert service._spawns == {}, "a made-up name never grows the table"
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    assert set(service._spawns) == {(run_id, "S1")}
+    ok(service.handle("abandon", {"step": "S1", "reason": "plan changed"}, lead))
+    ok(service.handle("end", {"report": "done"}, lead))
+    assert service._spawns == {}
