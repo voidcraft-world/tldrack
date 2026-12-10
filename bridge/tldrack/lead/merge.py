@@ -59,14 +59,20 @@ past any deadline one command should hold (§ CHECKS THAT NEVER STARTED), and NE
 Every answer after a retry says what it waited out and for how long (`Retries`: `tries`, `retried`, `waited`,
 and the same at the end of a refusal's `error`).
 
-Every try starts from nothing: the step, the merge setting, the worker, the PR, its head and its checks are
-read again and `decide_merge` runs whole, so a toggle to MANUAL-MERGE, a push, a red check or a busy worker
-during the wait refuses, exactly as on a first try.
+Every try starts from nothing: the lead's key and its open run, the step, the merge setting, the worker, the
+PR, its head and its checks are read again and `decide_merge` runs whole, so a REKEY or an ended run, a toggle
+to MANUAL-MERGE, a push, a red check or a busy worker during the wait refuses, exactly as on a first try.
+
+Passing trouble is not only GitHub's. A worktree plugin that does not list the run's task group for a moment
+would read as "no pull request" (`worktree_error` instead, retried), and a failed fetch of origin's base while
+the method is worked out is retried too. The method is never chosen from a failed read: a history gh could not
+list is no history, so it waits or refuses (`no_method`) rather than fall back to the first allowed method.
 
 A failed `gh pr merge` is ambiguous: a 502 or a timeout may come back after GitHub merged. So once a merge was
 sent, the next look asks GitHub first whether that PR merged, whatever the setting now says: merged at the
 commit that was sent is this command's merge, recorded as one; merged at another head is a refusal; open goes
-on to the checks. A second `gh pr merge` is sent only after GitHub said the PR is still open, and carries
+on to the checks. A read can be stale (OPEN just after a merge), so after a merge was sent EVERY refusal asks
+once more before it is said: GitHub answering a second merge "already merged" is that merge, recorded. A second `gh pr merge` is sent only after GitHub said the PR is still open, and carries
 `--match-head-commit`, so nothing merges twice. Spent with that question unanswered, the result says the merge
 may have landed (`merge_unconfirmed`) and records nothing; `lead status` and a second `lead merge` read it.
 A merge GitHub took (`gh pr merge` exited 0, or the look after a failed one said MERGED at the commit sent) is
@@ -166,6 +172,8 @@ class MergeFacts:
     pr: dict | None = None
     gh_error: str | None = None
     checks: dict = field(default_factory=lambda: {"failing": [], "pending": [], "passing": 0})
+    #: The worktree plugin did not list the run's task group: a hiccup, not "no pull request" (§ RETRYING).
+    worker_error: str | None = None
     #: Read only when the PR has no check at all: did the repository's recent merged PRs into the base carry
     #: one (`gets_checks`)? None: not read, or gh could not say, and that refuses (§ CHECKS THAT NEVER STARTED).
     repo_checks: bool | None = None
@@ -180,6 +188,8 @@ def decide_merge(f: MergeFacts) -> tuple[str | None, str]:
         )
     if f.kind != "change":
         return "not_a_change", "a report step has no pull request"
+    if f.worker_error:
+        return "worktree_error", f"the worktree plugin could not say what the step's worker published: {f.worker_error}"
     if f.already_merged:
         return "merged", "its PR is already merged: `tldrack lead close` it"
     if not f.pr_url:
@@ -236,8 +246,9 @@ def transient(text: object) -> bool:
 
 def retryable(code: str | None, why: str) -> bool:
     """Is `decide_merge`'s refusal one a moment may lift: mergeability not worked out yet, or gh failing in
-    passing? Every other refusal is an answer about the PR, and stands. Pure."""
-    return code == "unknown" or (code == "gh_error" and transient(why))
+    passing, the worktree plugin not listing the task group? Every other refusal is an answer about the PR, and
+    stands. Pure."""
+    return code in ("unknown", "worktree_error") or (code == "gh_error" and transient(why))
 
 
 def retry_wait(tries: int, remaining: float) -> float | None:
@@ -269,6 +280,8 @@ def retry_reason(code: str | None, why: str, doing: str) -> str:
     """What one try that is retried ran into, in a few words: `mergeable UNKNOWN`, `HTTP 502 while merging`. Pure."""
     if code == "unknown":
         return "mergeable UNKNOWN"
+    if code == "worktree_error":
+        return "worktree plugin did not list the task group"
     found = TRANSIENT_RE.search(why)
     said = found.group(0) if found else why[:60]
     return f"{_TRANSIENT_NAMES.get(said.lower(), said)} while {doing}"

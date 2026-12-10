@@ -706,12 +706,28 @@ def test_a_permanent_refusal_is_never_retried(flaky, said):
 
 
 def test_a_second_merge_of_the_same_step_waits_for_the_first(flaky):
+    """Two real calls on two threads: the first is held in its backoff while the second asks."""
     f = flaky
-    f.service._merging.add((f.run_id, "S1"))
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")]
+    waiting, go = threading.Event(), threading.Event()
+
+    def held(seconds):
+        waiting.set()
+        assert go.wait(10), "the test never let the first merge go on"
+
+    f.service.bridge.sleep = held
+    first: list = []
+    thread = threading.Thread(target=lambda: first.append(merge(f)))
+    thread.start()
+    assert waiting.wait(10), "the first merge never reached its backoff"
     status, body = merge(f)
-    assert status == 409 and body["code"] == "merging" and f.fake.gh.calls == []
-    f.service._merging.clear()
-    assert ok(merge(f))["pr"] == 7
+    assert status == 409 and body["code"] == "merging" and "already running" in body["error"]
+    assert f.fake.gh.merges() == [], "the second call sent nothing"
+    go.set()
+    thread.join(10)
+    ((status, body),) = first
+    assert status == 200 and body["tries"] == 2 and len(f.fake.gh.merges()) == 1
+    assert f.service._merging == set(), "and the step is free again"
 
 
 def test_what_is_transient_and_how_long_it_waits():
@@ -749,6 +765,138 @@ def test_the_cli_waits_as_long_as_a_merge_may_take(monkeypatch):
     assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT}
     assert MERGE_CLI_TIMEOUT == MERGE_BUDGET + METHOD_GIT_CALLS * GIT_TIMEOUT + CLI_SLACK
     assert MERGE_BUDGET == MERGE_DEADLINE + 2 * GH_TIMEOUT, "a try begun at the deadline still has room to merge and record"
+
+
+# ── the review's cases: a stale read, the lead's key, trouble that is not GitHub's ──
+
+
+def test_already_merged_after_a_stale_open_read_is_the_merge_that_landed(flaky):
+    f = flaky
+
+    def merged_then_timed_out(argv):
+        f.fake.gh(argv)
+        return 1, "gh: TimeoutExpired"
+
+    stale = view_with(f.fake, state="OPEN")  # GitHub's read lags its own merge
+    f.gh.script[("pr", "merge")] = [merged_then_timed_out, (1, "GraphQL: Pull request is already merged (mergePullRequest)")]
+    f.gh.script[("pr", "view")] = [stale, stale]
+    body = ok(merge(f))
+    assert body["tries"] == 2 and body["retried"] == ["gh timeout while merging"]
+    step = f.service.runs.step(f.run_id, "S1")
+    assert step["merged"]["head"] == H1 and [e["kind"] for e in f.service.runs.history(f.run_id)].count("merged") == 1
+
+
+@pytest.mark.parametrize("lost", ["key", "run"], ids=["REKEY during the wait", "run adopted by another lead during the wait"])
+def test_a_lead_that_lost_its_key_or_its_run_during_the_wait_merges_nothing(flaky, lost):
+    f = flaky
+    f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")]
+    identity = f.service.runs.run(f.run_id)["lead_identity"]
+    if lost == "key":
+        f.then.append(lambda: f.service.keys.revoke(identity, "operator REKEY"))
+    else:
+
+        def adopted():  # a run with an open step cannot end; it changes lead when another lead adopts it
+            f.fake.drop(f.lead)
+            ok(f.service.handle("adopt", {"run": f.run_id}, launch(f.service)))
+
+        f.then.append(adopted)
+    status, body = merge(f)
+    assert status >= 400 and body["code"] == "not_the_lead" and "nothing more is merged" in body["error"]
+    assert body["retried"] == ["mergeable UNKNOWN"] and f.fake.gh.merges() == []
+
+
+def test_a_merge_that_landed_before_the_lead_lost_its_key_is_still_recorded(flaky):
+    f = flaky
+
+    def merged_then_502(argv):
+        f.fake.gh(argv)
+        return 1, BAD_GATEWAY
+
+    f.gh.script[("pr", "merge")] = [merged_then_502]
+    identity = f.service.runs.run(f.run_id)["lead_identity"]
+    f.then.append(lambda: f.service.keys.revoke(identity, "operator REKEY"))
+    body = ok(merge(f))
+    assert body["tries"] == 2 and len(f.fake.gh.merges()) == 1
+    assert f.service.runs.step(f.run_id, "S1")["merged"]["head"] == H1, "GitHub's merge is recorded, key or not"
+
+
+def test_a_worktree_plugin_hiccup_is_retried_not_read_as_no_pr(flaky):
+    f = flaky
+    real, misses = f.fake.worktree.handle_get, [1]
+
+    def handle_get(path, query):
+        if path == "/groups" and misses:
+            misses.pop()
+            return 503, {"error": "busy"}
+        return real(path, query)
+
+    f.fake.worktree.handle_get = handle_get
+    body = ok(merge(f))
+    assert body["tries"] == 2 and body["retried"] == ["worktree plugin did not list the task group"]
+
+
+def squash_git(fake, broken):
+    """git whose merge commits are one-parent (squash), failing rev-list and the fetch while `broken`."""
+
+    def git(argv):
+        if "rev-list" in argv or "fetch" in argv:
+            fake.git.calls.append(list(argv))
+            if broken:
+                return 1, "fatal: unable to access origin"
+            if "rev-list" in argv:
+                return 0, "\n".join(f"{oid} {'1' * 40}" for oid in argv[argv.index("--parents") + 1 :])
+            return 0, ""
+        return fake.git(argv)
+
+    return git
+
+
+def test_a_failed_fetch_while_working_out_the_method_is_retried(flaky):
+    f = flaky
+    f.fake.gh.history = ["e" * 40]
+    broken = [True]
+    f.service.bridge.git = lambda argv: squash_git(f.fake, broken[0])(argv)
+    f.then.append(lambda: broken.clear() or broken.append(False))
+    body = ok(merge(f))
+    assert body["method"] == "squash" and body["tries"] == 2
+    assert body["retried"][0].endswith("while working out the method")
+    assert any("fetch" in argv for argv in f.fake.git.calls)
+
+
+@pytest.mark.parametrize("said", ["HTTP 502: Bad Gateway", "HTTP 404: Not Found"], ids=["transient", "permanent"])
+def test_the_method_is_never_chosen_from_a_failed_history_read(flaky, said):
+    f = flaky
+    f.fake.gh.history = ["e" * 40]
+    f.service.bridge.git = squash_git(f.fake, False)
+    f.fake.gh.list_error = said
+    f.then.append(lambda: setattr(f.fake.gh, "list_error", None))
+    status, body = merge(f)
+    if said.startswith("HTTP 404"):
+        assert status == 409 and body["code"] == "no_method" and "merged pull requests" in body["error"]
+        assert f.fake.gh.merges() == [], "no fallback to the first allowed method"
+        return
+    assert status == 200 and body["method"] == "squash", "the habit, read once gh could list it: never --merge"
+    assert body["retried"] == ["HTTP 502 while working out the method"]
+
+
+def test_a_transient_history_read_where_checks_never_started_is_retried(flaky):
+    f = flaky
+    f.fake.gh.open_pr(f.branch, checks=[])
+    f.fake.gh.history, f.fake.gh.history_checks = ["e" * 40], False
+    f.fake.gh.list_error = "HTTP 503: Service Unavailable"
+    f.then.append(lambda: setattr(f.fake.gh, "list_error", None))
+    body = ok(merge(f))
+    assert body["tries"] == 2 and body["retried"] == ["HTTP 503 while reading the PR"] and len(f.fake.gh.merges()) == 1
+
+
+def test_an_exhausted_answer_names_everything_it_waited_out(flaky):
+    f = flaky
+    unknown = view_with(f.fake, mergeable="UNKNOWN")
+    f.gh.script[("pr", "view")] = [unknown] * 5 + [(1, BAD_GATEWAY)] * 2 + [unknown]
+    status, body = merge(f)
+    assert status == 409 and body["code"] == "unknown" and body["exhausted"] is True
+    assert body["retried"] == ["mergeable UNKNOWN ×6", "HTTP 502 while reading the PR ×2"]
+    assert "retried: mergeable UNKNOWN ×6, HTTP 502 while reading the PR ×2)" in body["error"]
 
 
 # ── one end for the whole command (lead/merge.py § THE WHOLE COMMAND HAS ONE END) ──
