@@ -287,3 +287,24 @@ def test_the_lead_is_woken_with_the_way_out(tmp_path):
     _service, fake, _clock, lead, _run, _sessions = unstarted(tmp_path, steps=("S1",))
     (wake,) = [text for name, text in fake.typed if name == lead and "never started" in text]
     assert "spawn S1 --respawn" in wake
+
+
+@pytest.mark.parametrize("verb", ["respawn", "abandon"])
+def test_a_killed_workers_brief_left_in_its_input_goes_with_it(typed_unsent, verb):
+    """Its pane is gone, so the typed brief goes too (`typed_too`): kept, it would wait a day and hold the
+    respawn's new brief behind it."""
+    service, fake, lead, session, _keys, clock = typed_unsent
+    old = service.typist.pending(session)[0]
+    assert old["typed_at"] is not None, "the keys went in: no plain drop takes it"
+    fake.closings[session] = None
+    fake.git.head = MAIN
+    clock.now += NEVER_STARTED_SECONDS + 1
+    service.tick()
+    if verb == "respawn":
+        ok(service.handle("spawn", {"step": "S1", "respawn": True}, lead))
+    else:
+        ok(service.handle("abandon", {"step": "S1", "reason": "never started"}, lead))
+    assert fake.killed == [session]
+    assert service.typist.line(old["id"])["dropped"].startswith(f"its worker was killed by {verb}")
+    fresh = service.typist.pending(session)
+    assert [i["kind"] for i in fresh] == (["brief"] if verb == "respawn" else []), "nothing old waits ahead"

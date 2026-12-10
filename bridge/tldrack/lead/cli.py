@@ -20,7 +20,7 @@ import click
 from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
 from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
-from tldrack.mission_cli import call as bridge_call
+from tldrack.mission_cli import BridgeRefused, call as bridge_call
 from tldrack.mission_cli import require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
@@ -325,9 +325,26 @@ def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
 @click.option("--supersede", is_flag=True, help="Drop your earlier tells still waiting for this worker: this one replaces them.")
 def tell(step_id: str, text: str, source: str | None, question: str | None, supersede: bool) -> None:
     """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's.
-    The answer says whether it was typed or waits, and why; a tell that waits 20 minutes is dropped and you
-    are told, never typed late."""
-    show(post("tell", {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}))
+    The answer is a receipt: its T-id and an outcome, delivered, queued or refused, with why; a refused
+    tell prints the same answer and exits 1. A tell that waits 20 minutes is dropped and you are told,
+    never typed late; `lead receipt T-…` says what became of one."""
+    body = {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}
+    try:
+        result = post("tell", body)
+    except BridgeRefused as err:
+        if "outcome" not in err.body:
+            raise  # refused before it was a tell (not this run's lead): no receipt
+        show(err.body)  # the same answer a tell that went prints, receipt and all, and then the exit says so
+        raise
+    show(result)
+
+
+@lead.command()
+@click.argument("tell_id")
+@click.option("--json", "as_json", is_flag=True)
+def receipt(tell_id: str, as_json: bool) -> None:
+    """What one of your tells answered (T-…), and what has become of it since."""
+    show(post("receipt", {"tell": tell_id}), as_json=as_json)
 
 
 @lead.command()
