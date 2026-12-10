@@ -16,6 +16,7 @@ caveat). The guard that matters is that every verb is re-checked against the sto
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -74,6 +75,7 @@ from tldrack.lead.runs import (
     next_actions,
 )
 from tldrack.lead.subscription import SubscriptionGate
+from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, Tells, TellRefused, receipt_text, refused_body, tell_id
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
@@ -106,6 +108,7 @@ LEAD_VERBS = (
     "step",
     "spawn",
     "tell",
+    "receipt",
     "drop",
     "question",
     "escalate",
@@ -196,6 +199,7 @@ class LeadService:
         models: LeadModels | None = None,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
+        self.tells = Tells(typist, clock)
         self.run_root = run_root
         self._routing = routing_table
         self._clock = clock
@@ -892,41 +896,86 @@ class LeadService:
         return 503, {"ok": False, "error": f"no profile for {step['step_id']}: {why}", "code": "route_wait"}
 
     def verb_tell(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead tell`: one message to a step's worker, answered with its receipt (lead/tells.py owns why).
+        Every refusal past the caller's own check is written down too, and answers with its T-id."""
         live = self._live()
         _, run = self._lead(caller, live)
-        step = self.runs.step(run["id"], str(payload.get("step")))
-        text = " ".join(str(payload.get("text") or "").split())
-        if not text:
-            raise LeadError("tell needs text")
-        worker = self._worker_row(step, live)
-        if worker is None:
-            raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+        step_id = str(payload.get("step") or "")
+        raw = " ".join(str(payload.get("text") or "").split())
         source = payload.get("from") if isinstance(payload.get("from"), str) else None
-        qid = payload.get("question")
-        if isinstance(qid, str) and qid:
-            self.runs.settle_question(qid, state="resolved", resolution=text[:1000], source=source)
-        superseded = 0
-        if payload.get("supersede"):
-            # The lead says this tell replaces what it said before: the older ones are never typed.
-            superseded = self.typist.drop_pending(step["worker_session"], "superseded", kind="tell")
-        queued_id = self.typist.queue(
-            step["worker_session"], self._identity(worker), "tell", brief.tell_line(run, step["step_id"], text, source)
-        )
-        if step["state"] == "reopened":
-            self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
-        self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source})
-        self._flush(live)
-        waiting = [item for item in self.typist.pending(step["worker_session"])]
-        mine = next((item for item in waiting if item["id"] == queued_id), None)
-        return 202, {
-            "ok": True,
-            "queued": True,
-            "id": f"T-{queued_id}",
-            "delivered": mine is None,
+        qid = payload.get("question") if isinstance(payload.get("question"), str) and payload.get("question") else None
+        step: dict | None = None
+        try:
+            step = self.runs.step(run["id"], step_id)
+            if not raw:
+                raise LeadError("tell needs text")
+            worker = self._worker_row(step, live)
+            if worker is None:
+                raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+        except LeadError as err:
+            refused = self.tells.refuse(
+                run["id"], step_id, (step or {}).get("worker_session"), raw, err, question=qid, source=source
+            )
+            return refused.status, refused_body(refused)
+        # Past here the tell is queued or refused by `accept` alone: nothing after it may write a second receipt.
+        with self._typing:  # no flush is mid-submit while the queue changes, nor until the answer is read
+            try:
+                queued_id, superseded = self.tells.accept(
+                    run,
+                    step,
+                    brief.tell_line(run, step["step_id"], raw, source),
+                    self._identity(worker),
+                    question=qid,
+                    resolution=raw,
+                    source=source,
+                    supersede=bool(payload.get("supersede")),
+                    raw=raw,
+                )
+            except TellRefused as err:
+                return err.status, refused_body(err)
+            if step["state"] == "reopened":
+                with contextlib.suppress(LeadError):  # another path moved the step since: it is no longer reopened
+                    self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
+            self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
+            self._flush_held(live)
+            waiting = self.typist.pending(step["worker_session"])
+            mine = next((item for item in waiting if item["id"] == queued_id), None)
+            ahead = sum(1 for item in waiting if item["id"] < queued_id)
+            receipt = self.tells.answer(queued_id, hold=(mine or {}).get("hold"), ahead=ahead)
+        return self._told(receipt, superseded, ahead)
+
+    @staticmethod
+    def _told(receipt: Mapping[str, Any], superseded: int, ahead: int) -> tuple[int, dict]:
+        """A tell's answer: its receipt's `id`, `outcome` and `reason`, and the fields a lead read before
+        receipts (`queued`, `delivered`, `superseded`, `hold`, `ahead`), kept as they were."""
+        outcome = receipt["outcome"]
+        body: dict[str, Any] = {
+            "ok": outcome != REFUSED,
+            "queued": outcome != REFUSED,
+            "id": receipt["id"],
+            "delivered": outcome == DELIVERED,
+            "outcome": outcome,
+            **({"reason": receipt["reason"]} if receipt.get("reason") else {}),
             **({"superseded": superseded} if superseded else {}),
-            # Still waiting: why, and how many older lines go first. A lead reads this at once, not an hour on.
-            **({"hold": mine["hold"], "ahead": sum(1 for item in waiting if item["id"] < queued_id)} if mine is not None else {}),
         }
+        if outcome == QUEUED:
+            # Still waiting: why, and how many older lines go first. A lead reads this at once, not an hour on.
+            body.update(hold=receipt["reason"], ahead=ahead)
+        if outcome == REFUSED:
+            # Queued, then dropped before the tell could answer: a 409 like every refusal, with its receipt.
+            return 409, {**body, "error": f"{receipt['id']} was not delivered: {receipt['reason']}"}
+        return 202, body
+
+    def verb_receipt(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+        """`lead receipt T-…`: what one tell of this run answered, and what its line has done since."""
+        _, run = self._lead(caller, self._live())
+        match = QUEUED_ID_RE.fullmatch(str(payload.get("tell") or ""))
+        if match is None:
+            raise LeadError("name the tell: T-… (every `lead tell` answers with one)")
+        receipt = self.tells.receipt(int(match.group(1)), run_id=run["id"])
+        if receipt is None:
+            raise LeadError(f"{match.group(0)} is no tell of {run['id']}", 404)
+        return 200, {"ok": True, "receipt": receipt, "text": receipt_text(receipt)}
 
     def verb_drop(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         """`lead drop T-…`: take back one line still waiting for a worker of this run (pane_typist.py § QUEUED)."""
@@ -937,8 +986,16 @@ class LeadService:
         sessions = {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}
         dropped = self.typist.drop(int(match.group(1)), "dropped by the lead", sessions=sessions)
         if dropped is None:
-            raise LeadError(f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, or in its input)", 409)
-        return 200, {"ok": True, "dropped": match.group(0), "text": dropped["text"]}
+            raise LeadError(
+                f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, being typed, or in its input)", 409
+            )
+        reopened = self.tells.reopen()  # its answer never arrived: the question it answered is open again
+        return 200, {
+            "ok": True,
+            "dropped": match.group(0),
+            "text": dropped["text"],
+            **({"reopened": reopened} if reopened else {}),
+        }
 
     def verb_question(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
         """`lead question Q-…`: one worker question of this run, whole (`lead status` shortens a long one)."""
@@ -1881,6 +1938,8 @@ class LeadService:
             if step is not None and item.get("kind") == "tell":
                 detail = {"queued": item["id"], "why": item.get("hold"), "age": item.get("age"), "reason": STALE}
                 self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
+        # A tell dropped by this flush (stale, the name reused) leaves the question it answered open again.
+        self.tells.reopen()
         return typed
 
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:

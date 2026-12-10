@@ -191,7 +191,36 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
-MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6, _SCHEMA_V7)
+#: Every `lead tell` a lead was allowed to make, refused ones too, keyed by its `typed_queue` id (the T-id): what the
+#: tell answered, why, and the worker question it resolved until its line was dropped. Owned by lead/tells.py — see
+#: the note there.
+_SCHEMA_V8 = """
+CREATE TABLE lead_tells (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    question TEXT,
+    question_settled INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    superseded INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX lead_tells_run ON lead_tells(run_id);
+CREATE INDEX lead_tells_settled ON lead_tells(question_settled);
+"""
+
+MIGRATIONS: tuple[str, ...] = (
+    _SCHEMA_V1,
+    _SCHEMA_V2,
+    _SCHEMA_V3,
+    _SCHEMA_V4,
+    _SCHEMA_V5,
+    _SCHEMA_V6,
+    _SCHEMA_V7,
+    _SCHEMA_V8,
+)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

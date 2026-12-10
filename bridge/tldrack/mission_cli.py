@@ -45,6 +45,16 @@ def require_session() -> str:
     return session
 
 
+class BridgeRefused(click.ClickException):
+    """The bridge answered and refused: the sentence an agent reads, and the whole answer, for a verb
+    whose refusal is a result too (`lead tell`'s receipt, lead/tells.py)."""
+
+    def __init__(self, message: str, status: int, body: dict) -> None:
+        super().__init__(message)
+        self.status = status
+        self.body = body
+
+
 def call(
     path: str,
     body: Mapping[str, Any] | None = None,
@@ -68,10 +78,12 @@ def call(
         if err.code == 404:  # 404 only ever means this: the bridge predates the route
             raise click.ClickException(missing) from err
         try:
-            message = json.loads(err.read()).get("error")
-        except (ValueError, AttributeError):
-            message = None
-        raise click.ClickException(message or f"bridge answered {err.code}") from err
+            body = json.loads(err.read())
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        message = body.get("error") if isinstance(body.get("error"), str) else None
+        raise BridgeRefused(message or f"bridge answered {err.code}", err.code, body) from err
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
         raise click.ClickException(f"bridge not reachable: {err}") from err
 

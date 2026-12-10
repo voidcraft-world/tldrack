@@ -173,6 +173,7 @@
       "/lead/step",
       "/lead/spawn",
       "/lead/tell",
+      "/lead/receipt",
       "/lead/drop",
       "/lead/question",
       "/lead/escalate",
