@@ -11,9 +11,9 @@ import pytest
 from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, worker_appears
 
 from tldrack.lead import brief
-from tldrack.lead.service import TELL_MAX, LeadService
+from tldrack.lead.service import REFUSED_COPY_CHARS, TELL_MAX, LeadService
 from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, receipt_text
-from tldrack.pane_typist import LINE_MAX, PaneTypist, typed_intact
+from tldrack.pane_typist import LINE_MAX, PaneTypist, one_line, typed_intact
 
 DRAFT = CLAUDE_BOX.replace("\n❯", "\n❯ the operator is typing", 1)
 
@@ -197,10 +197,35 @@ def test_a_note_that_is_not_text_is_refused(rack):
     assert service.typist.pending(worker) == []
 
 
-def test_a_tell_past_the_cap_is_refused_with_its_size(rack):
+def stored_text(service, tell: str) -> str:
+    with service.typist.db.read() as conn:
+        return conn.execute("SELECT text FROM typed_queue WHERE id = ?", (int(tell[2:]),)).fetchone()["text"]
+
+
+def test_a_tell_past_the_cap_is_refused_and_its_row_keeps_only_its_start_and_length(rack):
     service, _, lead, _, _ = rack
-    status, body = service.handle("tell", {"step": "S1", "text": "x" * (TELL_MAX + 1)}, lead)
-    assert status == 413 and body["outcome"] == REFUSED and str(TELL_MAX + 1) in body["reason"]
+    text = "start of it " + "x" * TELL_MAX
+    status, body = service.handle("tell", {"step": "S1", "text": text}, lead)
+    assert status == 413 and body["outcome"] == REFUSED and str(len(text)) in body["reason"]
+    kept = stored_text(service, body["id"])
+    assert kept == f"{text[:REFUSED_COPY_CHARS]}… ({len(text)} characters)" and len(kept) < 600
+
+
+def test_a_long_tell_refused_inside_its_queue_transaction_keeps_a_bounded_row_too(rack):
+    service, fake, lead, run_id, worker = rack
+    qid = service.runs.ask(run_id, "S1", worker, "410 or 404?", blocking=True)["id"]
+    ok(service.handle("tell", {"step": "S1", "text": "use 410", "question": qid}, lead))
+    status, body = service.handle("tell", {"step": "S1", "text": NOTE, "question": qid}, lead)
+    assert status == 409 and body["outcome"] == REFUSED, "a second answer, refused by `accept`"
+    # The row holds the copy as the typist stores any line: one line (pane_typist `one_line`).
+    assert stored_text(service, body["id"]) == one_line(f"{NOTE[:REFUSED_COPY_CHARS]}… (3000 characters)")
+
+
+def test_a_short_refused_tell_keeps_its_whole_text(rack):
+    service, fake, lead, _, worker = rack
+    fake.drop(worker)
+    _, body = service.handle("tell", {"step": "S1", "text": "use 410"}, lead)
+    assert body["outcome"] == REFUSED and stored_text(service, body["id"]) == "use 410"
 
 
 def test_a_receipt_reads_the_note_only_from_a_line_the_rack_wrote():

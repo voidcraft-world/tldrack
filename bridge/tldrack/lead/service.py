@@ -113,6 +113,16 @@ from tldrack.pane_typist import (
 BODY_MAX = 600 * 1024
 #: The longest tell, in characters: the route's body cap, at the six bytes JSON may spend on one (§ A LONG TELL).
 TELL_MAX = 100_000
+#: How much of a refused tell its receipt's row keeps: its start, then its length (`refused_copy`).
+REFUSED_COPY_CHARS = 500
+
+
+def refused_copy(text: str) -> str:
+    """What a refused tell's queue row keeps of its text: a refused tell was never sent, so the row is a record of
+    what was refused, never a second copy of a note up to the body cap. Its start, and its length when cut."""
+    return text if len(text) <= REFUSED_COPY_CHARS else f"{text[:REFUSED_COPY_CHARS]}… ({len(text)} characters)"
+
+
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
 #: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
 HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
@@ -959,7 +969,7 @@ class LeadService:
             line = self._tell_line(run, step["step_id"], raw, source)
         except LeadError as err:
             refused = self.tells.refuse(
-                run["id"], step_id, (step or {}).get("worker_session"), raw, err, question=qid, source=source
+                run["id"], step_id, (step or {}).get("worker_session"), refused_copy(raw), err, question=qid, source=source
             )
             return refused.status, refused_body(refused)
         # Past here the tell is queued or refused by `accept` alone: nothing after it may write a second receipt.
@@ -974,7 +984,7 @@ class LeadService:
                     resolution=raw,
                     source=source,
                     supersede=bool(payload.get("supersede")),
-                    raw=raw,
+                    raw=refused_copy(raw),
                 )
             except TellRefused as err:
                 return err.status, refused_body(err)
