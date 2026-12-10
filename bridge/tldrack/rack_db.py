@@ -248,10 +248,20 @@ ALTER TABLE lead_sessions ADD COLUMN ceiling INTEGER;
 ALTER TABLE lead_sessions ADD COLUMN ceiling_set_at REAL;
 """
 
+#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
+#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the
+#: note there. A run started before these columns has NULL `scope`, read as unrecorded, never guessed.
+_SCHEMA_V12 = """
+ALTER TABLE lead_runs ADD COLUMN scope TEXT;
+ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
+ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
+ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
+"""
+
 #: A queued line bound behind another (`after`, the `typed_queue` id it follows: a worker's brief, for a tell sent while
 #: its worker spawns) and one its lead asked to keep until delivered (`keep`, past the stale and age limits): owned by
 #: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it did.
-_SCHEMA_V12 = """
+_SCHEMA_V13 = """
 ALTER TABLE typed_queue ADD COLUMN after INTEGER;
 ALTER TABLE typed_queue ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
 """
@@ -269,6 +279,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V10,
     _SCHEMA_V11,
     _SCHEMA_V12,
+    _SCHEMA_V13,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
