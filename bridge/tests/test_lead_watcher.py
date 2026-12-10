@@ -1221,39 +1221,47 @@ def test_a_refused_page_fails_for_good_and_is_said_once(tmp_path):
     assert sum("failed for good (rejected)" in entry for entry in logs) == 1
 
 
-def test_an_outage_spends_no_budget_and_the_page_goes_out_when_the_network_is_back(tmp_path):
-    """The shared daily budget against the stall's retries: the network is down from 01:00 to 02:30, the stall opens
-    at 01:10, and the page must still reach the operator at 02:30, with the budget untouched by the failed tries."""
-    logs = []
-    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
-    tui.draft = "a draft"
+class _Sink:
+    """An ntfy that is down: `status` is what it answers (None: no answer at all, the try may have delivered)."""
 
-    class Sink:
-        name = "ntfy-ish"
-        last_refusal = None
+    name = "ntfy-ish"
 
-        def __init__(self):
-            self.tries, self.up = 0, False
+    def __init__(self, status):
+        self.tries, self.up, self.status, self.last_refusal = 0, False, status, None
 
-        def publish(self, **kwargs):
-            self.tries += 1
-            return self.up
+    def publish(self, **kwargs):
+        self.tries += 1
+        self.last_refusal = None if self.up else self.status
+        return self.up
 
+
+def _paged_through_a_notifier(service, sink):
     class Store:
         def get(self):
             return NotifyConfig(topic="tldrack-ops-abcdefghijklmnop")
 
-    sink = Sink()
     notifier = NotifyDaemon(config_store=Store(), read_sessions=list, read_presence_count=lambda: 0, sink_factory=lambda _c: sink)
     service.bridge.page = lambda title, body: notifier.send_event(title, body, priority=4)
+    return notifier
+
+
+def test_an_outage_that_answers_spends_no_budget_and_the_page_goes_out_when_the_network_is_back(tmp_path):
+    """The shared daily budget against the stall's retries: ntfy answers 503 from 01:00 to 02:30, the stall opens
+    at 01:10, and the page must still reach the operator at 02:30. An answered refusal reached no phone, so the
+    budget is untouched by the failed tries."""
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    sink = _Sink(503)
+    notifier = _paged_through_a_notifier(service, sink)
     service.tick()  # 01:05, the wake held
     wait(service, clock, 300)
-    service.tick()  # 01:10: the stall opens, the network is down
+    service.tick()  # 01:10: the stall opens, ntfy refuses
     for _ in range(80 // 5):  # 80 minutes, a tick every five: past every retry's time
         clock.now += 300
         service.tick()
-    assert sink.tries > 8, "no cap: the page is still being tried"
-    assert notifier.state()["sent_today"] == 0, "a failed try costs the budget nothing"
+    assert sink.tries > 8, "no give-up: the page is still being tried"
+    assert notifier.state()["sent_today"] == 0, "an answered refusal costs the budget nothing"
     assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "retrying"
     assert sum("page not sent (transport)" in line for line in logs) == 1, "said once, not on every retry"
     sink.up = True  # 02:30, the network is back
@@ -1261,6 +1269,41 @@ def test_an_outage_spends_no_budget_and_the_page_goes_out_when_the_network_is_ba
     service.tick()
     assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
     assert notifier.state()["sent_today"] == 1
+
+
+def test_a_page_that_times_out_all_night_stops_at_the_budget_and_pages_once_after_the_rollover(tmp_path, monkeypatch):
+    """A slow ntfy that delivers after its read timeout: every try reads `transport` and may have reached the
+    phone. The budget bounds them, the page is held, and the next day's first try pages once."""
+    import tldrack.notify as notify
+
+    logs = []
+    service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, logs)
+    tui.draft = "a draft"
+    sink = _Sink(None)
+    notifier = _paged_through_a_notifier(service, sink)
+    budget = notifier.state()["daily_budget"]
+    service.tick()
+    wait(service, clock, 300)
+    service.tick()  # the stall opens
+    for _ in range(12 * 60 // 5):  # twelve hours, a tick every five minutes
+        clock.now += 300
+        service.tick()
+    assert sink.tries == budget, "tries stop at the budget"
+    assert notifier.state()["sent_today"] == budget
+    stalled = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert stalled["paged"] == "held" and stalled["page_error"] == "budget"
+    assert sum("page not sent" in line for line in logs) == 2, "said when it went to retrying, then to held"
+    today = notify.local_day()
+    monkeypatch.setattr(notify, "local_day", lambda stamp=None: today + 1)  # the rollover
+    sink.up = True
+    wait(service, clock, stall.OFF_RECHECK_SECONDS)
+    service.tick()
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert sink.tries == budget + 1 and notifier.state()["sent_today"] == 1, "paged once"
+    for _ in range(12):
+        clock.now += 300
+        service.tick()
+    assert sink.tries == budget + 1, "and never again for this episode"
 
 
 def test_a_stall_after_the_budget_is_spent_pages_once_it_rolls_over(tmp_path):

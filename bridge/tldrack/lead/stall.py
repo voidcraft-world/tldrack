@@ -18,9 +18,11 @@ This module turns that silence into three things, from one fact: the run's OLDES
    recorded on the episode:
    - transient (the transport, a raising sink, a 408/425/429): retried with backoff, `RETRY_FIRST_SECONDS`
      doubling to `RETRY_MAX_SECONDS`, and then every `RETRY_MAX_SECONDS` for as long as the episode is open. No
-     cap: an outage from 01:00 to 02:30 under a stall that opened at 01:10 must still page at 02:30, which is the
-     case this step exists for. A failed try costs the shared daily budget nothing (notify.py `send_event`
-     charges only an accepted push), so retrying cannot spend what every other push needs;
+     give-up: an outage from 01:00 to 02:30 under a stall that opened at 01:10 must still page at 02:30, which is
+     the case this step exists for. The bound is the shared daily budget, for the tries that could have reached
+     the phone: notify.py `send_event` charges a publish with no answer (a slow ntfy may deliver after its
+     timeout), never one ntfy answered with a refusal. So a slow ntfy that does deliver pages the phone at most a
+     budget's worth in a day, then the page is `held` below until the rollover;
    - permanent (`PERMANENT_REASONS`: ntfy refused the request with a 4xx): `failed` at once, logged once, never
      tried again, since no retry changes that answer;
    - off (`OFF_REASONS`: phone pushes switched off, never configured, or a topic the bridge cannot use): no try

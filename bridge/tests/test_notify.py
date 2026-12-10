@@ -446,14 +446,24 @@ class RefusingSink:
         return False
 
 
-def test_a_failed_event_spends_no_budget_unit():
-    bridge, sink = daemon([], sink=RefusingSink())
+def test_an_answered_refusal_spends_no_budget_unit():
+    bridge, sink = daemon([], sink=RefusingSink(503))
     for _ in range(NOTIFY_DAILY_BUDGET + 5):
         assert bridge.send_event("t", "b") == (False, "transport")
-    assert bridge.state()["sent_today"] == 0, "the budget guards the phone, and a failed send never reached it"
+    assert bridge.state()["sent_today"] == 0, "the budget guards the phone, and an answered refusal never reached it"
     assert len(sink.published) == NOTIFY_DAILY_BUDGET + 5
     sink.publish = lambda **kwargs: True
+    sink.last_refusal = None
     assert bridge.send_event("t", "b") == (True, "sent") and bridge.state()["sent_today"] == 1
+
+
+def test_an_unanswered_send_may_have_delivered_so_it_spends_a_unit_and_the_budget_bounds_it():
+    for sink in (RefusingSink(None), ExplodingSink()):
+        bridge, _ = daemon([], sink=sink)
+        for _ in range(NOTIFY_DAILY_BUDGET):
+            assert bridge.send_event("t", "b")[0] is False
+        assert bridge.state()["sent_today"] == NOTIFY_DAILY_BUDGET
+        assert bridge.send_event("t", "b") == (False, "budget"), "a slow ntfy that delivers is bounded by the budget"
 
 
 def test_a_permanent_refusal_is_told_from_a_transient_one():
@@ -477,6 +487,38 @@ def test_the_ntfy_sink_keeps_the_status_of_its_last_refusal(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal == 403
     assert sink.publish(title="t", body="b", priority=3) is False and sink.last_refusal is None
+
+
+def test_the_ntfy_sink_says_a_failure_once_until_the_outcome_changes(monkeypatch, capsys):
+    import urllib.error
+    import urllib.request
+
+    from tldrack.sinks import ntfy
+
+    class Answer:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(ntfy, "_SAID", {})
+    answers = [TimeoutError("timed out")] * 5 + [urllib.error.HTTPError("u", 503, "x", {}, None)] * 2 + [Answer()] * 3
+
+    def fake_urlopen(request, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    results = [NtfySink(TOPIC).publish(title="t", body="b", priority=3) for _ in range(10)]  # a sink per send
+    assert results == [False] * 7 + [True] * 3
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 3, lines
+    assert "could not reach ntfy" in lines[0] and "503" in lines[1] and "again" in lines[2]
 
 
 def test_an_event_survives_a_raising_sink():

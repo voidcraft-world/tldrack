@@ -862,10 +862,14 @@ class NotifyDaemon:
         pointer-only text — the caller's strings are cut to `EVENT_TITLE_MAX` /
         `EVENT_BODY_MAX` and stripped of control characters here, not trusted to be.
 
-        The budget is charged only for a push the transport ACCEPTED: it guards the phone,
-        and a failed send never reaches it. Charging failures let a caller retrying through
-        a night with no network (lead/stall.py) spend the day's budget on nothing and block
-        every push after it, its own included. Bounding those retries is the caller's job.
+        The budget guards the phone, so it is charged for every publish that MAY have
+        reached it: one the transport accepted, and one that got no answer at all (a
+        timeout, a dropped connection, a raising sink), since a slow ntfy can deliver
+        after its 2 s read timeout. A publish ntfy ANSWERED with a refusal (a 4xx, a 5xx)
+        never reached the phone and costs nothing, so a caller retrying through an outage
+        that answers (lead/stall.py) does not spend the budget every other push needs. One
+        that retries unanswered tries is bounded by the budget: it reads `budget` once the
+        day's units are spent, until the rollover.
         """
         if door is not None and door not in EVENT_DOORS:
             return False, "bad-door"
@@ -890,10 +894,14 @@ class NotifyDaemon:
             )
         except Exception as err:  # noqa: BLE001 - a sink may never break its caller
             print(f"tldrack: {getattr(sink, 'name', 'sink')} raised ({err}) — event dropped", file=sys.stderr)
+            self._ledger.record((), time.monotonic())  # no answer: it may have reached the phone
             return False, "sink-failed"
         self._pushed("event", (), _event_text(title, EVENT_TITLE_MAX), sent)
         if not sent:
-            return False, refusal_reason(getattr(sink, "last_refusal", None))
+            status = getattr(sink, "last_refusal", None)
+            if status is None:  # no answer: it may have reached the phone (the docstring above)
+                self._ledger.record((), time.monotonic())
+            return False, refusal_reason(status)
         self._ledger.record((), time.monotonic())
         self._signal("ping_sent", None, "event")
         return True, "sent"

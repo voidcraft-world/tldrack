@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -75,6 +76,24 @@ def header_safe(value: str, limit: int) -> str:
     """
     collapsed = "".join(char if 32 <= ord(char) < 127 else " " for char in value)
     return " ".join(collapsed.split())[:limit]
+
+
+#: The last outcome `_say` printed, per topic URL (in memory; a sink is built per send, so it cannot hold this).
+_SAID: dict[str, str] = {}
+_SAID_LOCK = threading.Lock()
+
+
+def _say(url: str, outcome: str, line: str) -> None:
+    """Print a publish's outcome to stderr only when it differs from the last one for this topic: a caller
+    retrying through a night-long outage (lead/stall.py) would otherwise write the same line every try. The
+    first success says nothing; a success after a failure says the line once."""
+    with _SAID_LOCK:
+        before = _SAID.get(url)
+        if before == outcome or (before is None and outcome == "accepted"):
+            _SAID[url] = outcome
+            return
+        _SAID[url] = outcome
+    print(line, file=sys.stderr)
 
 
 class NtfySink:
@@ -130,13 +149,19 @@ class NtfySink:
         )
         try:
             with urllib.request.urlopen(request, timeout=SINK_TIMEOUT_SECONDS) as response:
-                return 200 <= response.status < 300
+                accepted = 200 <= response.status < 300
+            if accepted:
+                _say(self.url, "accepted", "tldrack: ntfy accepts notifications again")
+            else:
+                _say(self.url, f"status {response.status}", f"tldrack: ntfy answered {response.status}")
+            return accepted
         except urllib.error.HTTPError as err:
             # 429 here is ntfy's daily cap, which our own budget should have
             # prevented reaching — say so rather than logging a bare number.
             self.last_refusal = err.code
             hint = " (ntfy rate limit — check the daily budget)" if err.code == 429 else ""
-            print(f"tldrack: ntfy refused the notification: {err.code}{hint}", file=sys.stderr)
+            _say(self.url, f"refused {err.code}", f"tldrack: ntfy refused the notification: {err.code}{hint}")
         except (urllib.error.URLError, OSError, ValueError) as err:
-            print(f"tldrack: could not reach ntfy ({err}) — notification dropped", file=sys.stderr)
+            cause = type(getattr(err, "reason", err)).__name__
+            _say(self.url, f"unreachable {cause}", f"tldrack: could not reach ntfy ({err}) — notification dropped")
         return False
