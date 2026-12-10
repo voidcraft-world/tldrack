@@ -19,6 +19,7 @@ import {
     parse_lead_state,
     post_decision,
     run_progress,
+    stalled_title,
     waiting_decisions,
     with_decision_secret,
     type Decision,
@@ -399,5 +400,31 @@ describe('the snapshot row fields', () => {
         assert.deepEqual(with_lead.lead, { runs: [run()] });
         const without = build_rack_payload({ rows: [row], focused: 'lead-1', reachable: true, max_sessions: 20 });
         assert.equal('lead' in without, false);
+    });
+});
+
+describe('LEAD STALLED on a lead row', () => {
+    const stalled = {
+        since: 1_000, opened_at: 1_300, events: 3, reason: 'a draft is in the input box', paged: 'sent' as const,
+        page_error: null,
+    };
+
+    test('a stalled lead row keeps its stall through the snapshot parse; an older bridge sends none', () => {
+        const row = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0, stalled } });
+        assert.deepEqual(row?.lead?.stalled, stalled);
+        const older = parse_session_row({ session: 'lead-one', state: 'free', lead: { run: 'R1', open_decisions: 0 } });
+        assert.equal(older?.lead?.stalled, undefined);
+        assert.equal(older?.lead?.run, 'R1');
+    });
+
+    test('the tooltip says how many, how long, why, and what the page did', () => {
+        assert.equal(
+            stalled_title(stalled, 1_000 + 7 * 60 + 5),
+            'This lead has not heard 3 events for 7m: a draft is in the input box. Your phone was paged.',
+        );
+        assert.equal(
+            stalled_title({ ...stalled, events: 1, paged: 'retrying', page_error: 'transport' }, 1_000),
+            'This lead has not heard 1 event for 0m: a draft is in the input box. Paging your phone failed, retrying (transport).',
+        );
     });
 });

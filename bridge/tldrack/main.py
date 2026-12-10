@@ -88,6 +88,7 @@ from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
 from tldrack import plan_ask
 from tldrack.lead import plan_link
+from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
@@ -149,6 +150,7 @@ from tldrack import doctor as doctor_mod
 from tldrack import update as update_mod
 from tldrack.codex_closing import read_codex_turn
 from tldrack.codex_rollout import codex_uses_auto_review
+from tldrack.sinks import PRIORITY_HIGH
 from tldrack.notify import (
     EVENT_DOORS,
     NOTIFY_DAILY_BUDGET,
@@ -2259,6 +2261,8 @@ def build_status_handler(
             gate=SubscriptionGate(profiles),
             run_root=rack_db.path.parent / "runs",
             models=LeadModels(),
+            # LEAD STALLED's threshold: lead/stall.py `STALL_ENV`, five minutes unless the operator says otherwise.
+            stall_seconds=lead_stall.environ_threshold(lambda message: click.echo(message, err=True)),
             bridge=LeadBridge(
                 rows=lambda: snapshot_payload().get("sessions") or [],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
@@ -2274,6 +2278,7 @@ def build_status_handler(
                 worktree=lambda: capability("worktree"),
                 closing=transcripts.closing_text,
                 notify=lambda title, body: notifier.send_event(title, body),
+                page=lambda title, body: notifier.send_event(title, body, tags="rotating_light", priority=PRIORITY_HIGH),
                 git=run_git,
                 gh=run_gh,
                 start_dir=start_dir,

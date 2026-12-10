@@ -201,6 +201,30 @@ def wake_line(run_id: str, events: list[Mapping[str, Any]]) -> str:
 # ── lead status ─────────────────────────────────────────────────────────────
 
 
+#: What `overdue_line` says of the operator's page, per lead/stall.py `paged` state.
+_PAGED = {
+    "sent": "the operator was paged",
+    "due": "the operator is about to be paged",
+    "retrying": "paging the operator failed ({error}), retrying",
+    "off": "the operator's phone pushes are off ({error})",
+}
+
+
+def overdue_line(wake: Mapping[str, Any], stalled: Mapping[str, Any] | None) -> str:
+    """The `wake:` line of `lead status`: the oldest event this lead had not heard, its age and why its wake had not
+    landed (lead/stall.py `outstanding`), and LEAD STALLED with the page when an episode is open."""
+    n = wake["events"]
+    oldest = " ".join(str(part) for part in (wake.get("step_id"), wake["kind"]) if part)
+    line = (
+        f"wake: {n} event{'s' if n != 1 else ''} you had not heard, the oldest {_age(wake['age'])} ({oldest}):"
+        f" {wake['reason']}. This status shows them under NEW SINCE."
+    )
+    if stalled:
+        paged = _PAGED.get(str(stalled.get("paged")), "the operator is about to be paged")
+        line += f" LEAD STALLED on the operator's rack: {paged.format(error=stalled.get('page_error') or 'off')}."
+    return line
+
+
 def _when(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
 
@@ -281,6 +305,8 @@ def status_text(
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
     merge: str = "manual",
+    wake: Mapping[str, Any] | None = None,
+    stalled: Mapping[str, Any] | None = None,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -306,6 +332,8 @@ def status_text(
         else ""
     )
     lines.append(f"caps: {worker_live}/{run['parallel_max']} workers live{over} · {run['spawns']}/{run['spawn_cap']} spawns")
+    if wake:
+        lines.append(overdue_line(wake, stalled))
     lines += ["", "STEPS"] + (step_lines or ["  (none yet: `tldrack lead step add`)"])
     if any(s.get("worker_session") for s in steps):
         lines.append(WORKER_NAMES)

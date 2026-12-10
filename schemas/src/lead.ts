@@ -76,6 +76,45 @@ export const decision_schema = z.object({
 });
 export type Decision = z.infer<typeof decision_schema>;
 
+/**
+ * The oldest event a run's lead has not heard, and why its wake has not landed (`/lead/state` run `wake`).
+ * Owned by `bridge/tldrack/lead/stall.py` `outstanding` — see the note there.
+ */
+export const lead_wake_schema = z.object({
+    event: z.number().int(),
+    kind: z.string().max(40),
+    step_id: z.string().max(40).nullable(),
+    /** How many events the lead has not heard. */
+    events: z.number().int().min(1),
+    /** Epoch seconds: when the oldest of them happened. */
+    since: z.number(),
+    age: z.number().min(0),
+    /** The bridge's own words for why the wake has not landed (a typist hold, no lead, mid-turn …). */
+    reason: z.string().max(400),
+    /** False until the typist has tried the wake line at least once. */
+    tried: z.boolean(),
+});
+export type LeadWake = z.infer<typeof lead_wake_schema>;
+
+/** The operator's page for a stall: owned by `bridge/tldrack/lead/stall.py` `paged`. */
+export const LEAD_STALL_PAGES = ['due', 'sent', 'retrying', 'off'] as const;
+
+/**
+ * An open LEAD STALLED episode: a wake overdue past the bridge's threshold, until the lead has heard every event.
+ * On a `/snapshot` lead row (`lead.stalled`) and a `/lead/state` run (`stalled`). Owned by
+ * `bridge/tldrack/lead/stall.py` `row_view` — see the note there.
+ */
+export const lead_stalled_schema = z.object({
+    /** Epoch seconds the stall's clock started: the oldest unheard event, or when the lead last ended a turn. */
+    since: z.number(),
+    opened_at: z.number(),
+    events: z.number().int().min(1),
+    reason: z.string().max(400),
+    paged: z.enum(LEAD_STALL_PAGES).catch('due'),
+    page_error: z.string().max(200).nullable(),
+});
+export type LeadStalled = z.infer<typeof lead_stalled_schema>;
+
 const lead_run_fields = z.object({
     id: z.string().min(1).max(40),
     title: z.string().max(200),
@@ -95,6 +134,10 @@ const lead_run_fields = z.object({
     worker_model: z.string().max(80).nullable().optional(),
     /** Open and deferred decisions of this run, newest first. */
     decisions: z.array(decision_schema).max(64),
+    /** Null when the lead has heard everything. Absent on an older bridge. */
+    wake: lead_wake_schema.nullable().optional().catch(null),
+    /** Null while no LEAD STALLED episode is open. Absent on an older bridge. */
+    stalled: lead_stalled_schema.nullable().optional().catch(null),
 });
 export const lead_run_schema = z.preprocess(renamed_lead_fields, lead_run_fields);
 export type LeadRun = z.infer<typeof lead_run_fields>;
@@ -174,6 +217,9 @@ export const decision_answer_response_schema = z.object({
 export const session_lead_schema = z.object({
     run: z.string().min(1).max(40).nullable(),
     open_decisions: z.number().int().min(0),
+    /** LEAD STALLED, or null. Absent on an older bridge, which reads as never stalled; one this page cannot read
+     *  is null, never a reason to drop the whole lead row. */
+    stalled: lead_stalled_schema.nullable().optional().catch(null),
 });
 export type SessionLead = z.infer<typeof session_lead_schema>;
 export const session_worker_schema = z.object({

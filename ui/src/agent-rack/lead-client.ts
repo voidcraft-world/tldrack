@@ -26,6 +26,7 @@ import {
     type LeadModels,
     type LeadRun,
     type LeadState,
+    type LeadStalled,
     type SessionLead,
 } from '@tldrack/schemas/lead.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
@@ -108,6 +109,26 @@ export function open_decisions(run: LeadRun): Decision[] {
 export function waiting_decisions(state: LeadState | undefined | null, lead: SessionLead | undefined | null): number {
     const run = led_run(state, lead);
     return run ? open_decisions(run).length : 0;
+}
+
+/** What the operator's page for a stall did, in the words the row's tooltip uses (`lead/stall.py` `paged`). */
+const STALL_PAGES: Readonly<Record<LeadStalled['paged'], string>> = {
+    due: 'your phone is about to be paged',
+    sent: 'your phone was paged',
+    retrying: 'paging your phone failed, retrying',
+    off: 'phone pushes are off',
+};
+
+/**
+ * The LEAD STALLED tag's tooltip: how many events the lead has not heard, for how long, why its wake has not
+ * landed and what the page did. `now_s` is epoch seconds. The rule that opens a stall: owned by
+ * `bridge/tldrack/lead/stall.py` — see the note there.
+ */
+export function stalled_title(stalled: LeadStalled, now_s: number): string {
+    const minutes = Math.max(0, Math.floor((now_s - stalled.since) / 60));
+    const events = `${stalled.events} event${stalled.events === 1 ? '' : 's'}`;
+    const page = STALL_PAGES[stalled.paged] + (stalled.page_error ? ` (${stalled.page_error})` : '');
+    return `This lead has not heard ${events} for ${minutes}m: ${stalled.reason}. ${page[0].toUpperCase()}${page.slice(1)}.`;
 }
 
 export function deferred_count(run: LeadRun): number {

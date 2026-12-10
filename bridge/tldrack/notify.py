@@ -830,9 +830,12 @@ class NotifyDaemon:
         self._pushed("test", (), "tldrack test", sent)
         return sent
 
-    def send_event(self, title: str, body: str, tags: str | None = None, door: str | None = None) -> tuple[bool, str]:
+    def send_event(
+        self, title: str, body: str, tags: str | None = None, door: str | None = None, *, priority: int = PRIORITY_DEFAULT
+    ) -> tuple[bool, str]:
         """Publish a one-off event a LOCAL TOOL reports finished (`POST /notify/send`:
-        a batch caller's step, a long run). `(sent, reason)`; never raises. `door` names where a
+        a batch caller's step, a long run), or the bridge's own (a LEAD's overdue wake, at
+        `PRIORITY_HIGH`: lead/stall.py). `(sent, reason)`; never raises. `door` names where a
         tap lands (`EVENT_DOORS`); an unknown name is refused before anything is spent.
 
         Not the agent policy above: an event happens once, so there is no grace,
@@ -860,7 +863,7 @@ class NotifyDaemon:
             sent = sink.publish(
                 title=_event_text(title, EVENT_TITLE_MAX),
                 body=_event_text(body, EVENT_BODY_MAX),
-                priority=PRIORITY_DEFAULT,
+                priority=priority,
                 click=EVENT_DOORS[door] if door is not None else config.click,
                 tags=tags if tags and EVENT_TAGS_RE.fullmatch(tags) else "checkered_flag",
             )

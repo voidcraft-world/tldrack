@@ -1,0 +1,235 @@
+"""An overdue wake: what `lead status` says about it, the rack's LEAD STALLED row, and the one push to the operator.
+
+A wake that never lands stops a run as surely as a crash, and says nothing: the lead sits free, its events wait
+in the store, and the operator's rack shows a calm row (LEAD plan "Keep a LEAD run moving overnight", step 1.5).
+This module turns that silence into three things, from one fact: the run's OLDEST event the lead has not heard
+(`lead_events` neither woken nor shown by `lead status`; lead/runs.py § EVENTS).
+
+1. SHOW. `outstanding` names that event, how long it has waited and WHY its wake has not landed, from the
+   first tick on, before the typist has tried anything. `lead status` prints it (computed before the status
+   read marks the events shown), and `/lead/state` serves it per run as `wake`.
+2. LEAD STALLED. Past the threshold (`DEFAULT_STALL_SECONDS`, five minutes; `TLDRACK_LEAD_STALL_MINUTES` changes
+   it) an EPISODE opens: the lead row carries `stalled` on `/snapshot` and the rack draws LEAD STALLED. The clock
+   runs only while the wake is deliverable: a lead mid-turn (busy, background, on a prompt) hears its wake when
+   the turn ends, so it restarts the clock (`free_since`), and a long turn is never a stall. A run with no live
+   lead counts: overnight, nobody resuming it is the stall.
+3. ONE PUSH. An episode pages the operator once, through the configured ntfy channel, as a pointer (a session
+   name, a run id, a count, an age, and the bridge's own hold text: never an event's words). A transient failure
+   (the transport, a raising sink, the daily budget) is recorded on the episode and retried with backoff,
+   `RETRY_FIRST_SECONDS` doubling to `RETRY_MAX_SECONDS`; phone pushes switched off or never configured are
+   recorded as `off` and looked at again every `OFF_RECHECK_SECONDS`, so turning them on still pages an open
+   episode. A rack page on screen does NOT hold the push, unlike notify.py's property 2: the case this exists
+   for is a run stalled overnight in front of a screen nobody is reading, and an episode is one push however long.
+
+An episode closes on CONFIRMED handling only: every outstanding event woken by a wake line the typist proved
+sent, or shown by `lead status`. A lead that merely turns busy keeps the row stalled until it has heard. The
+next overdue wake is a fresh episode and a fresh push.
+
+The episode is persisted (`StallBook`, one JSON file beside the run folders), so a bridge restart neither pages
+twice for one episode nor forgets one that was mid-retry. The decisions are pure functions over plain dicts, so
+every rule is a test with a fake clock (tests/test_lead_watcher.py).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from tldrack.atomic_store import atomic_write
+
+DEFAULT_STALL_SECONDS = 5 * 60.0
+#: The operator's knob for the threshold, in minutes (a fraction is fine: `0.5`).
+STALL_ENV = "TLDRACK_LEAD_STALL_MINUTES"
+RETRY_FIRST_SECONDS = 30.0
+RETRY_MAX_SECONDS = 15 * 60.0
+OFF_RECHECK_SECONDS = 10 * 60.0
+#: notify.py `NotifyDaemon.send_event` reasons that mean nobody is configured to hear: not a failure, looked at again.
+OFF_REASONS = ("unconfigured", "disabled", "no-sink")
+#: The push's title, and the words the rack's row says.
+STALLED = "LEAD STALLED"
+
+# Why a wake has not landed, when the typist's own hold does not say (pane_typist.py § SUBMITTED owns the holds).
+NO_LEAD = "no live session leads this run"
+MID_TURN = "the lead is mid-turn: its wake waits for the turn to end"
+NOT_QUEUED = "no wake line is queued yet"
+NOT_TRIED = "queued, not tried yet"
+AWAITING_RECEIPT = "typed and entered, waiting for its receipt"
+
+
+def stall_seconds(environ: Mapping[str, str]) -> tuple[float, str | None]:
+    """The threshold, and a warning when the operator's value could not be used (the default stands then)."""
+    raw = environ.get(STALL_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_STALL_SECONDS, None
+    try:
+        minutes = float(raw)
+    except ValueError:
+        minutes = -1.0
+    if not 0 < minutes <= 24 * 60:
+        return DEFAULT_STALL_SECONDS, f"{STALL_ENV}={raw!r} is not a number of minutes in (0, 1440]: using 5"
+    return minutes * 60.0, None
+
+
+def why_unheard(line: Mapping[str, Any] | None, lead: Mapping[str, Any] | None, turn_states: Iterable[str]) -> str:
+    """Why the wake carrying the oldest unheard event has not landed. Pure. `line` is its typist row (with the
+    flush's in-memory `hold` when it is still pending), None when no line carries it."""
+    if lead is None:
+        return NO_LEAD
+    if line is not None:
+        hold = line.get("hold") or line.get("last_hold")
+        if hold:
+            return str(hold)
+        if line.get("typed_at"):
+            return AWAITING_RECEIPT
+    if lead.get("state") in tuple(turn_states):
+        return MID_TURN
+    return NOT_QUEUED if line is None else NOT_TRIED
+
+
+def outstanding(unheard: Sequence[Mapping[str, Any]], *, reason: str, tried: bool, now: float) -> dict | None:
+    """The run's oldest unheard event, how long it has waited and why: None when the lead has heard everything."""
+    if not unheard:
+        return None
+    oldest = min(unheard, key=lambda e: (e["at"], e["id"]))
+    return {
+        "event": oldest["id"],
+        "kind": oldest["kind"],
+        "step_id": oldest.get("step_id"),
+        "events": len(unheard),
+        "since": oldest["at"],
+        "age": max(0.0, now - oldest["at"]),
+        "reason": reason,
+        "tried": tried,
+    }
+
+
+def advance(
+    record: Mapping[str, Any] | None, wake: Mapping[str, Any] | None, *, in_turn: bool, now: float, threshold: float
+) -> tuple[dict | None, str | None]:
+    """One tick of a run's episode: (the new record, `opened` | `closed` | None). Pure.
+
+    `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer; `in_turn` says the
+    lead is mid-turn. A record with nothing in it is None, so a quiet run costs the book nothing."""
+    record = dict(record or {})
+    episode = record.get("episode")
+    if wake is None:
+        return None, "closed" if episode else None
+    free_since = None if in_turn else (record.get("free_since") or now)
+    if episode is None and not in_turn:
+        clock = max(float(wake["since"]), float(free_since or now))
+        if now - clock >= threshold:
+            episode = {
+                "opened_at": now,
+                "since": clock,
+                "event": wake["event"],
+                "page": {"state": "due", "attempts": 0, "next_try": now, "sent_at": None, "error": None},
+            }
+            return {"free_since": free_since, "episode": episode}, "opened"
+    if free_since is None and episode is None:
+        return None, None
+    return {"free_since": free_since, "episode": episode}, None
+
+
+def page_due(episode: Mapping[str, Any] | None, now: float) -> bool:
+    """Is this episode's push owed now: never sent, and its next try has come?"""
+    if not episode:
+        return False
+    page = episode.get("page") or {}
+    return page.get("state") != "sent" and now >= float(page.get("next_try") or 0.0)
+
+
+def paged(page: Mapping[str, Any], sent: bool, reason: str, now: float) -> dict:
+    """The page record after one try. Pure: a send, an `off` channel, or a failure and its backoff."""
+    attempts = int(page.get("attempts") or 0)
+    if sent:
+        return {"state": "sent", "attempts": attempts + 1, "next_try": None, "sent_at": now, "error": None}
+    if reason in OFF_REASONS:
+        return {**page, "state": "off", "next_try": now + OFF_RECHECK_SECONDS, "error": reason}
+    attempts += 1
+    wait = min(RETRY_FIRST_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
+    return {"state": "retrying", "attempts": attempts, "next_try": now + wait, "sent_at": None, "error": reason}
+
+
+def push_text(session: str | None, run_id: str, wake: Mapping[str, Any], now: float) -> tuple[str, str]:
+    """The push: pointers only (notify.py § WHAT MAY GO IN A MESSAGE). The reason is the bridge's own words."""
+    minutes = int((now - float(wake["since"])) // 60)
+    n = wake["events"]
+    who = session or "no lead session"
+    return STALLED, f"{who} ({run_id}): {n} event{'s' if n != 1 else ''} unheard {minutes}m: {wake['reason']}"
+
+
+def row_view(episode: Mapping[str, Any] | None, wake: Mapping[str, Any] | None) -> dict | None:
+    """The `/snapshot` lead row's `stalled` and `/lead/state`'s: None while no episode is open."""
+    if not episode or wake is None:
+        return None
+    page = episode.get("page") or {}
+    return {
+        "since": episode["since"],
+        "opened_at": episode["opened_at"],
+        "events": wake["events"],
+        "reason": wake["reason"],
+        "paged": page.get("state") or "due",
+        "page_error": page.get("error"),
+    }
+
+
+class StallBook:
+    """Each open run's episode record, persisted so a restart neither pages twice nor forgets a retry.
+
+    `path` None keeps it in memory only. A file that cannot be read starts empty: the worst that costs is one
+    repeated push for an episode that was open, never a missed one."""
+
+    def __init__(self, path: Path | None, *, log: Callable[[str], None] = print) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._records: dict[str, dict] = {}
+        if path is not None and path.exists():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("runs"), dict):
+                    self._records = {k: v for k, v in loaded["runs"].items() if isinstance(v, dict)}
+            except (OSError, ValueError) as err:
+                log(f"lead stall: {path.name} unreadable ({err}): starting empty")
+
+    def get(self, run_id: str) -> dict | None:
+        with self._lock:
+            record = self._records.get(run_id)
+            return json.loads(json.dumps(record)) if record is not None else None
+
+    def put(self, run_id: str, record: Mapping[str, Any] | None) -> None:
+        with self._lock:
+            before = self._records.get(run_id)
+            if record is None:
+                self._records.pop(run_id, None)
+            else:
+                self._records[run_id] = dict(record)
+            if self._records.get(run_id) != before:
+                self._persist_locked()
+
+    def keep_only(self, run_ids: Iterable[str]) -> None:
+        """Forget every run not named: an ended run's episode ends with it."""
+        keep = set(run_ids)
+        with self._lock:
+            gone = [k for k in self._records if k not in keep]
+            for key in gone:
+                del self._records[key]
+            if gone:
+                self._persist_locked()
+
+    def _persist_locked(self) -> None:
+        if self._path is None:
+            return
+        text = json.dumps({"version": 1, "runs": self._records}, indent=1, sort_keys=True)
+        atomic_write(self._path, text, "the LEAD stall episodes")
+
+
+def environ_threshold(log: Callable[[str], None] = print) -> float:
+    """`stall_seconds` of this process's environment, its warning logged once."""
+    seconds, warning = stall_seconds(os.environ)
+    if warning:
+        log(f"lead stall: {warning}")
+    return seconds

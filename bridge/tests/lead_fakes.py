@@ -218,6 +218,11 @@ class FakeBridge:
         self.git = FakeGit()
         self.gh = FakeGh()
         self.pushes: list[tuple[str, str]] = []
+        # The operator's page channel (lead/stall.py): every try, and what each answers, oldest first; with none
+        # left, `page_default`. `(False, "unconfigured")` is a bridge with no phone pushes set up.
+        self.pages: list[tuple[str, str]] = []
+        self.page_answers: list[tuple[bool, str]] = []
+        self.page_default: tuple[bool, str] = (True, "sent")
         self.names = SessionNameStore(root / "names.json")
         self.summaries = [
             {"id": "a", "kind": "claude", "cli_found": True, "usage": None},
@@ -277,6 +282,7 @@ class FakeBridge:
             worktree=lambda: self.worktree,
             closing=lambda s: self.closings.get(s, f"closing words of {s}"),
             notify=lambda t, b: self.pushes.append((t, b)),
+            page=self.page,
             git=self.git,
             gh=self.gh,
             start_dir="/repo",
@@ -285,6 +291,10 @@ class FakeBridge:
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
         )
+
+    def page(self, title, body):
+        self.pages.append((title, body))
+        return self.page_answers.pop(0) if self.page_answers else self.page_default
 
     def press_enter(self, session):
         self.enters.append(session)

@@ -141,7 +141,7 @@ import PlanCard from './PlanCard.vue';
 import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
-import { led_run, open_decisions, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
+import { led_run, open_decisions, stalled_title, type Decision, type DecisionRequest, type LeadRun } from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import {
     card_press,
@@ -2439,6 +2439,11 @@ onUnmounted(() => {
                         <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
                         </span>
+                        <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
+                             bridge/tldrack/lead/stall.py — see the note there. -->
+                        <span v-if="row.lead?.stalled" class="fui-tag fui-tag--warn" role="status"
+                            :title="stalled_title(row.lead.stalled, now_s)"
+                            :aria-label="stalled_title(row.lead.stalled, now_s)">LEAD STALLED</span>
                         <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
 
                         <!-- Inline rename. `.stop` on click and keydown is load-bearing:
