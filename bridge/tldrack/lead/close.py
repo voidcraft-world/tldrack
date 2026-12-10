@@ -22,18 +22,59 @@ clean HEAD is that PR's head: nothing in the tree is newer than what merged. Bot
 bridge's (the group's PR index, `git rev-parse`), never the worker's word. The close record says
 `delivered: "by hand"`, and `lead status` prints it, so the run's report does not read as a normal
 publication. The same proof lets a step already `abandoned` for this reason be closed after all.
+
+── MERGE EVIDENCE ────────────────────────────────────────────────────────────
+A pushed claim says the work is published, not that it landed. On a LEAD run under AUTO-MERGE a `lead merge`
+was refused (a blocked base), the lead closed the step on its green, OPEN PR anyway, the worker was killed and
+the plan ticked the step done: the plan said "landed" about a PR nobody had merged. So two rules:
+
+1. Under AUTO-MERGE a change step closes only when its own PR is VERIFIED merged (`merge_guard`): the PR the
+   task group recorded for the step's branch, whose head branch, base and head commit GitHub confirms
+   (`verify_merge`: the head is the commit the close verified, the claim or the by-hand head), in state
+   MERGED. A merge the bridge made (`lead merge`) is that proof already, stored on the step. An open PR, a
+   closed unmerged one, another branch's PR, another head, or a gh that cannot say all refuse, and the worker
+   lives on to fix it. One override: `lead close --open-pr` passes the OPEN refusal alone, after GitHub
+   confirmed the PR is the step's own and open (the lead needs the worker's slot while the PR waits on the
+   operator). Under MANUAL-MERGE the close is as before: the operator merges later.
+2. In either mode a change step earns its plan tick only from proof (`merge_proof`), never from `closed`. A
+   step closed before its merge is verified again later (service.py `_settle_merges`, on the watcher's tick
+   and on `lead status`) once the PR merges, and the proof lands on the step then; `lead/plan_link.py` ticks
+   on it. A report step still ticks on its saved report.
+
+The proof is the step's `merged` record, the column `lead merge` already wrote, so a merge verified at the
+close or after it reads exactly like one the bridge made (runs.py `merged_overlay`). A close record from
+before this rule that says `delivered: "by hand"` is proof too: its PR was seen merged at the tree's HEAD.
+Every other historical close waits for verification, so a restart never ticks an unproven step.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tldrack.lead.runs import AUTO_MERGE, kind_token
+
 GIT_TIMEOUT = 20
 #: The state words /snapshot serves; only `free` lets a session be closed.
 CLOSABLE_STATE = "free"
+_SHA = re.compile(r"[0-9a-f]{40}")
+#: What `gh pr view --json` must say for `verify_merge` (§ MERGE EVIDENCE).
+PROOF_FIELDS = "number,url,state,headRefName,headRefOid,baseRefName,mergeCommit"
+#: `verify_merge`'s verdicts. Only MERGED is proof; OPEN is the one `--open-pr` passes.
+MERGED, OPEN = "merged", "open"
+#: A verdict that is not proof → the close's refusal code under AUTO-MERGE.
+MERGE_REFUSALS = {
+    OPEN: "pr_open",
+    "closed": "pr_closed",
+    "not_the_steps": "not_the_steps",
+    "not_the_claim": "not_the_claim",
+    "no_pr": "no_pr",
+    "unknown": "merge_unknown",
+}
 
 
 @dataclass
@@ -63,6 +104,14 @@ class CloseFacts:
     #: commit (None: could not tell). § DELIVERED BY HAND.
     merged_head: str | None = None
     head_at_merge: bool | None = None
+    #: § MERGE EVIDENCE: the run's merge setting, the step's own PR, `verify_merge`'s verdict (None: not asked) and its why, the
+    #: proof it found, and whether the lead passed `--open-pr`.
+    merge_mode: str | None = None
+    pr_url: str | None = None
+    merge_check: str | None = None
+    merge_why: str = ""
+    merge_proof: dict | None = None
+    open_pr_override: bool = False
 
 
 def decide_close(f: CloseFacts) -> tuple[str | None, str]:
@@ -94,7 +143,7 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
             return "git_error", "could not read the worktree's HEAD"
         if not f.head_at_merge:
             return "unmerged_commits", "the worktree's HEAD is not the commit its merged PR carried"
-        return None, "closed"
+        return merge_guard(f)
     if not f.claim_head:
         return "no_claim", "the worker has not reported ready with a tested commit, and its branch has no merged PR"
     if f.claim_published is None or f.head_published is None:
@@ -103,7 +152,98 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
         return "claim_unpublished", "the claimed commit is not on the pushed branch or PR head"
     if not f.head_published:
         return "unpublished_commits", "the worktree has commits after the claim that are not pushed"
-    return None, "closed"
+    return merge_guard(f)
+
+
+def merge_guard(f: CloseFacts) -> tuple[str | None, str]:
+    """The last row for a change step (§ MERGE EVIDENCE, rule 1). Pure."""
+    if f.merge_mode != AUTO_MERGE or f.merge_check == MERGED:
+        return None, "closed"
+    if f.merge_check == OPEN and f.open_pr_override:
+        return None, "closed"
+    code = MERGE_REFUSALS.get(f.merge_check or "unknown", "merge_unknown")
+    why = f.merge_why or "the bridge could not verify its pull request"
+    if f.merge_check == OPEN:
+        why += (
+            ". AUTO-MERGE closes a change once its PR merged: `tldrack lead merge` it (a refusal names what blocks it), "
+            "or, to free the worker while the PR waits on the operator, `tldrack lead close --open-pr`"
+        )
+    return code, f"AUTO-MERGE: {why}"
+
+
+def open_pr_used(f: CloseFacts) -> bool:
+    """Did this close pass on `--open-pr` alone (§ MERGE EVIDENCE)? Pure."""
+    return f.merge_mode == AUTO_MERGE and f.merge_check == OPEN and f.open_pr_override
+
+
+def read_pr(text: str) -> dict | None:
+    """`gh pr view --json PROOF_FIELDS` → what `verify_merge` reads, or None for any other answer. Pure."""
+    try:
+        view = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(view, dict) or not isinstance(view.get("number"), int):
+        return None
+    head = view.get("headRefOid")
+    commit = view.get("mergeCommit")
+    oid = commit.get("oid") if isinstance(commit, dict) else None
+    return {
+        "number": view["number"],
+        "url": view.get("url") if isinstance(view.get("url"), str) else None,
+        "state": str(view.get("state") or "").upper(),
+        "branch": str(view.get("headRefName") or ""),
+        "base": str(view.get("baseRefName") or ""),
+        "head": head if isinstance(head, str) and _SHA.fullmatch(head) else "",
+        "commit": oid if isinstance(oid, str) and _SHA.fullmatch(oid) else None,
+    }
+
+
+def verify_merge(pr: Mapping | None, *, branch: str, base: str, head: str, gh_error: str = "") -> tuple[str, str]:
+    """(verdict, why) for the step's own PR as GitHub reads it (§ MERGE EVIDENCE). `head` is the commit the
+    close verified: the PR must have merged exactly that. Only `MERGED` is proof. Pure."""
+    if pr is None:
+        return "unknown", f"gh could not read its PR: {gh_error or 'no answer'}"
+    number = pr["number"]
+    if pr["branch"] != branch or pr["base"] != base:
+        return "not_the_steps", f"PR {number} merges {pr['branch']} into {pr['base']}, not this step's {branch} into {base}"
+    if pr["state"] == "OPEN":
+        return OPEN, f"PR {number} is open, not merged"
+    if pr["state"] == "CLOSED":
+        return "closed", f"PR {number} was closed without merging"
+    if pr["state"] != "MERGED":
+        return "unknown", f"GitHub says PR {number} is {pr['state'] or 'in no state'}"
+    if pr["head"] != head:
+        return (
+            "not_the_claim",
+            f"PR {number} merged {pr['head'][:12] or 'an unknown head'}, not the commit this close verified ({head[:12]})",
+        )
+    return MERGED, f"PR {number} merged"
+
+
+def merge_proof(step: Mapping) -> dict | None:
+    """The proof a stored change step's PR merged, or None (§ MERGE EVIDENCE, rule 2): its `merged` record, or a
+    by-hand close record from before the rule. None for a report step: its saved report is what it delivers. Pure."""
+    if kind_token(step.get("kind")) != "change":
+        return None
+    record = step.get("merged")
+    if isinstance(record, Mapping) and _SHA.fullmatch(str(record.get("head") or "")):
+        return {key: record.get(key) for key in ("pr", "url", "head", "commit", "at")} | {"by": record.get("by") or "lead merge"}
+    closed = step.get("close_facts")
+    if (
+        isinstance(closed, Mapping)
+        and "merge" not in closed
+        and closed.get("delivered") == BY_HAND
+        and _SHA.fullmatch(str(closed.get("merged_head") or ""))
+    ):
+        return {
+            "pr": None,
+            "url": closed.get("pr"),
+            "head": closed["merged_head"],
+            "commit": None,
+            "at": closed.get("at"),
+            "by": BY_HAND,
+        }
+    return None
 
 
 def delivery(f: CloseFacts) -> str:

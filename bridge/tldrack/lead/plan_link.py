@@ -13,12 +13,15 @@ THE PLAN HEARS IT FROM THE RUN, NOT FROM THE WORKER. `reconcile` reads the run's
 holds them and moves the plan to match:
 
 - a step with a worker on it (spawning to published) claims its plan step for that worker;
-- a **closed** step marks its plan step done, with the PR as the proof;
+- a **closed** report step marks its plan step done; a closed **change** step only once its own PR is
+  verified merged (`merge_proof`, which `/lead/state` serves), with that PR as the proof. A change closed on
+  an open PR is said and left, and ticks on the pass after the bridge sees it merge
+  (`lead/close.py` § MERGE EVIDENCE owns the rule);
 - an abandoned step gives back the claim its worker held.
 
 `lead/close.py` verifies a close against the pushed branch or the merged PR, so "done" in a plan a
 LEAD runs means verified, which a worker's own tick could not. That is why `led_step` exists: `tldrack
-plan done` on a step a run delivers is refused, and the close ticks it instead.
+plan done` on a step a run delivers is refused, and the verified merge ticks it instead.
 
 It is one idempotent pass and not a hook on each verb: the lead's CLI runs it after `status`,
 `spawn`, `close` and `abandon`, and a pass that found nothing to do writes nothing. A crash between
@@ -35,6 +38,8 @@ import re
 from collections.abc import Callable, Mapping
 
 from tldrack import plan_doc
+from tldrack.lead.close import merge_proof
+from tldrack.lead.runs import kind_token
 from tldrack.plan_doc import PlanError
 
 #: A worker is on the step, or its work is waiting on the lead.
@@ -81,13 +86,27 @@ def picked_plan(payload: dict, get_plan: Callable[[object], dict | None] | None)
     return True
 
 
+def proof_of(run_step: Mapping) -> str | None:
+    """What earns a closed run step its plan tick, as the done note, or None (module note). A report step: its
+    saved report, named by the PR, branch or step. A change step: its verified merge alone. Reads a step as
+    `/lead/state` serves it (`merge_proof`) or as the store holds it."""
+    if kind_token(run_step.get("kind")) == "report":
+        return str(run_step.get("pr_url") or run_step.get("branch") or f"run step {run_step.get('step_id')}")
+    proof = run_step["merge_proof"] if "merge_proof" in run_step else merge_proof(run_step)
+    if not isinstance(proof, Mapping):
+        return None
+    return str(proof.get("url") or run_step.get("pr_url") or run_step.get("branch") or f"run step {run_step.get('step_id')}")
+
+
 def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
-    """The run step that delivers `plan_step_id` and is not finished, or None: a tick by hand is then fine."""
+    """The run step that delivers `plan_step_id` and has not earned its tick, or None: a tick by hand is then
+    fine. A change closed before its PR merged is still led: its merge ticks it, never a hand."""
     return next(
         (
             step
             for step in run_steps
-            if step.get("state") not in ("closed", "abandoned") and plan_step_of(step, plan) == plan_step_id
+            if plan_step_of(step, plan) == plan_step_id
+            and (step.get("state") not in ("closed", "abandoned") or (step.get("state") == "closed" and proof_of(step) is None))
         ),
         None,
     )
@@ -109,9 +128,14 @@ def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> 
                     f"plan: {plan_step_id} not ticked (the plan dropped it: `tldrack plan reopen {plan_step_id}` to record the work)"
                 )
             elif state == "closed" and step["state"] != "done":
-                proof = run_step.get("pr_url") or run_step.get("branch") or f"run step {run_step.get('step_id')}"
-                plan_doc.mark_done(plan, plan_step_id, str(proof), today)
-                said.append(f"plan: {plan_step_id} done · {proof}")
+                proof = proof_of(run_step)
+                if proof is None:
+                    said.append(
+                        f"plan: {plan_step_id} not ticked ({run_step.get('step_id')} is closed; its PR is not verified merged yet)"
+                    )
+                else:
+                    plan_doc.mark_done(plan, plan_step_id, proof, today)
+                    said.append(f"plan: {plan_step_id} done · {proof}")
             elif state in ACTIVE and step["state"] in ("todo", "doing"):
                 by = str(worker or f"run step {run_step.get('step_id')}")
                 if plan_doc.claim(plan, plan_step_id, by, now, force=True):
