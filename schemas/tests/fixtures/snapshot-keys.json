@@ -193,7 +193,8 @@
       "/inbox/defer",
       "/inbox/dismiss",
       "/lead/nudge",
-      "/session-pause"
+      "/session-pause",
+      "/lead/scope"
     ]
   }
 }

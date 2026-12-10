@@ -79,6 +79,40 @@ def merge_line(merge: str) -> str:
     )
 
 
+def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None) -> str:
+    """The operator's boundary for a run as a lead reads it (lead/runs.py § THE OPERATOR'S BOUNDARY): what it
+    allows and who said it. `asked`: the open inbox question that will set or change it."""
+    pending = f"; the operator is asked in {asked}" if asked else ""
+    if scope is None:
+        return (
+            "not recorded (this run started before the bridge kept one): spawn the steps it holds, register no new "
+            f"one until the operator answers{pending or ': the bridge asks them'}"
+        )
+    by = str(scope.get("by") or "")
+    if scope.get("how") == "default":
+        said = "the default at start: no boundary was named"
+    elif scope.get("how") == "dismissed":
+        said = f"the operator dismissed {by}"
+    else:
+        said = "said at start" if by == "start" else f"the operator's answer to {by}"
+    kind = scope.get("kind")
+    if kind == "wave":
+        what = f"through wave {scope.get('wave')}: plan steps {', '.join(scope.get('plan_steps') or ()) or 'none'}, nothing later"
+    elif kind == "registered":
+        what = f"no more steps: finish {', '.join(scope.get('steps') or ()) or 'nothing'}, register none"
+    else:
+        what = "the whole plan"
+    return f"{what} ({said}){pending}"
+
+
+def scope_line(scope: Mapping[str, Any] | None, asked: str | None = None) -> str:
+    """The sentence every lead prompt carries about its run's boundary, so an adopted lead never schedules past it."""
+    return (
+        f"Scope: {scope_words(scope, asked)}. Never spawn or add a step past it; the bridge refuses one, and "
+        f'`{CLI} scope --ask "why"` asks the operator to move it.'
+    )
+
+
 ROLE = (
     f"You are a LEAD on the tldrack agent rack ({SKILL}). You never edit code: every piece of "
     f"work goes to a worker session you spawn, each in its own worktree, as many side by side as the "
@@ -87,17 +121,29 @@ ROLE = (
 )
 
 
-def launch_prompt(resume_run: str | None, plan_path: str | None = None) -> str:
+#: How a lead says the operator's boundary when it starts a run (lead/runs.py § THE OPERATOR'S BOUNDARY).
+START_SCOPE = (
+    'Add `--through-wave N` when the operator bounded the run ("phase 1 only", "through wave 2"), '
+    "`--whole-plan` when they said the whole plan."
+)
+
+
+def launch_prompt(resume_run: str | None, plan_path: str | None = None, scope: str | None = None) -> str:
     """A lead's first line. `plan_path` is a plan the operator picked on the PLANS page: the lead starts
     on it instead of asking for one. The handler takes that path from its own mirror, never the request, and
-    `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here."""
+    `verb_launch` holds it to the allow-list for a path in a prompt (plan_ask.py) before it reaches here.
+    `scope`: a resumed run's boundary (`scope_words`), so the new lead hears it before it acts."""
     if resume_run:
-        return f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}: read {SKILL}, then run `{CLI} status`.'
+        bound = f" Its scope: {scope}." if scope else ""
+        return (
+            f'<rack-wake run="{resume_run}" n="0"/> Resume LEAD run {resume_run}:{bound} read {SKILL}, then run `{CLI} status`.'
+        )
     opening = f'<rack-wake launch="lead"/> You are a LEAD: read {SKILL} and follow it. Run `{CLI} status` first'
     if plan_path:
         return (
             f"{opening}. The operator picked the plan, so do not ask for one: start a run on {plan_path} "
-            f"(`{CLI} start --plan '{plan_path}' --title '<short title>'`), then add the steps `tldrack plan next` lists."
+            f"(`{CLI} start --plan '{plan_path}' --title '<short title>'`; {START_SCOPE}), then add the steps "
+            "`tldrack plan next` lists."
         )
     return f"{opening}, then ask the operator for the plan."
 
@@ -125,9 +171,10 @@ def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | Non
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
 
 
-def lead_context(run_id: str | None, merge: str = "manual") -> str:
+def lead_context(run_id: str | None, merge: str = "manual", scope: str | None = None) -> str:
+    """A lead's every prompt: its role, its run, its merge setting and, leading a run, that run's `scope_line`."""
     where = f"You lead run {run_id}." if run_id else "You lead no run yet: `tldrack lead start --plan <file>`."
-    return f"{ROLE} {where} {merge_line(merge)}"
+    return " ".join(part for part in (ROLE, where, merge_line(merge), scope) if part)
 
 
 def worker_context(run_id: str, step_id: str) -> str:
@@ -189,6 +236,12 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
         return f"worker cap {d.get('from')} → {d.get('to')}"
+    if kind == "scope":
+        return f"the operator set this run's scope: {scope_words(d.get('scope'))}"
+    if kind == "scope_unclear":
+        return f'{d.get("decision")} named no boundary ("{d.get("answer")}"): the scope is unchanged, asked again when needed'
+    if kind == "scope_asked":
+        return f"asked the operator for this run's scope: {d.get('decision')}"
     return f"{step or ''} {kind}".strip()
 
 
@@ -281,6 +334,7 @@ def status_text(
     queued: Iterable[Mapping[str, Any]] = (),
     question_shown: int = 600,
     merge: str = "manual",
+    scope_asked: str | None = None,
 ) -> str:
     lines = [ROLE, ""]
     if run is None:
@@ -288,7 +342,7 @@ def status_text(
         lines.append(f"merge: {merge} · {merge_line(merge)}")
         lines.append(
             f'Start one: `{CLI} start --plan <file> --title "…"` (or `--plan -` with the plan on stdin),'
-            f" then `{CLI} step add …` per step."
+            f" then `{CLI} step add …` per step. {START_SCOPE}"
         )
         orphans = list(orphans)
         if orphans:
@@ -298,6 +352,7 @@ def status_text(
     lines.append(f"RUN {run['id']} · {run['title']} · plan {run.get('plan_path')} (sha {str(run.get('plan_sha256'))[:12]})")
     lines.append(f"base: {run.get('base', 'main')}")
     lines.append(f"merge: {merge} · {merge_line(merge)}")
+    lines.append(f"scope: {scope_words(run.get('scope'), scope_asked)}")
     if repo:
         lines.append(f"repo: {repo}")
     over = (
@@ -348,7 +403,7 @@ def status_text(
     if not actions:
         lines.append("  nothing: end your turn. The bridge wakes you when something happens.")
     for a in actions:
-        if a.get("line"):  # a `wait`: what waits on the operator, not a verb of yours (runs.py `next_actions`)
+        if a.get("line"):  # a `wait` or a `hold`: not a verb of yours (runs.py `next_actions`)
             lines.append(f"  {a['line']}")
             continue
         target = a.get("question") or a.get("step") or ""

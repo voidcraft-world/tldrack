@@ -4,10 +4,14 @@ a contradicted assumption reopening work, and routing that waits instead of down
 import sqlite3
 
 import pytest
-from lead_fakes import build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import OpenGate, build, worker_appears, launch_and_start, ok, publish
 
-from tldrack import rack_db
-from tldrack.lead.runs import LeadError, deps_met, kind_token, next_actions, spawn_cap
+from tldrack import plan_doc, rack_db
+from tldrack.inbox import Inbox
+from tldrack.lead.runs import LeadError, LeadRuns, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
+from tldrack.lead.service import LeadService
+from tldrack.pane_typist import PaneTypist
+from tldrack.rack_db import RackDb
 
 
 def test_a_lead_must_be_launched_as_one(tmp_path):
@@ -223,3 +227,256 @@ def test_a_worktree_plugin_that_cannot_start_auto_is_a_restart_not_a_default_mod
     status, body = service.handle("spawn", {"step": "S1"}, lead)
     assert status == 503 and "restart the bridge" in body["error"]
     assert fake.worktree.creates == [], "nothing was created in the default mode"
+
+
+# ── the operator's boundary (lead/runs.py § THE OPERATOR'S BOUNDARY) ─────────────────────────────────────────
+
+
+def wave_plan() -> str:
+    """A tldrack plan's data as `lead start` sends it. Waves: 1.1 1.2 │ 2.1 2.2 (parallel, the bounded run's last) │
+    3.1 │ 4.1."""
+    plan = plan_doc.empty_plan("Waves")
+    template = plan["steps"][0]
+    shape = {"1.1": [], "1.2": [], "2.1": ["1.1"], "2.2": ["1.2"], "3.1": ["2.1", "2.2"], "4.1": ["3.1"]}
+    plan["steps"] = [{**template, "id": sid, "title": f"Step {sid}", "after": after} for sid, after in shape.items()]
+    return plan_doc.dumps(plan_doc.checked(plan))
+
+
+def start_on_plan(service, fake, **scope) -> tuple[str, str]:
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    body = ok(service.handle("start", {"title": "T", "plan_text": wave_plan(), "plan_path": "/plans/w.plan.html", **scope}, lead))
+    return lead, body["run"]
+
+
+def add(service, lead, step_id: str, plan_step: str | None = None):
+    item = {"id": step_id, "title": f"step {step_id}", "brief": "do it", **({"plan_step": plan_step} if plan_step else {})}
+    return service.handle("step", item, lead)
+
+
+def restarted(tmp_path, fake, clock) -> LeadService:
+    """The bridge restarted: new stores over the same rack.sqlite, and the same world (tmux outlives the bridge)."""
+    db = RackDb(tmp_path / "rack.sqlite")
+    typist = PaneTypist(
+        db, capture=lambda s: fake.panes.get(s), clock=clock, send=lambda s, cli, text: fake.typed.append((s, text))
+    )
+    return LeadService(
+        runs=LeadRuns(db, clock=clock),
+        inbox=Inbox(db, clock=clock),
+        typist=typist,
+        gate=OpenGate(),
+        bridge=fake.bridge(),
+        run_root=tmp_path / "runs",
+        routing_table=dict,
+        clock=clock,
+    )
+
+
+def test_a_bounded_run_keeps_its_wave_across_a_restart_and_an_adoption(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=2, parallel=4)
+    scope = service.runs.run(run_id)["scope"]
+    assert scope["kind"] == "wave" and scope["wave"] == 2 and scope["by"] == "start"
+    assert scope["plan_steps"] == ["1.1", "1.2", "2.1", "2.2"], "resolved against the plan's dependency depths"
+    for step_id, plan_step in (("S1", "1.1"), ("S2", "1.2"), ("S3", "2.1"), ("S4", "2.2")):
+        ok(add(service, lead, step_id, plan_step))
+    status, body = add(service, lead, "S5", "3.1")
+    assert status == 403 and "3.1 is wave 3" in body["error"] and "through wave 2" in body["error"]
+    status, body = service.handle("step", {"id": "S6", "title": "3.1 · the next wave", "brief": "b"}, lead)
+    assert status == 403, "the title join counts as naming the plan step"
+    status, body = add(service, lead, "S7")
+    assert status == 403 and "delivers no plan step" in body["error"], "a bounded run takes only the plan's steps"
+
+    # The lead dies, the bridge restarts, and a fresh lead adopts the run.
+    fake.drop(lead)
+    service = restarted(tmp_path, fake, clock)
+    fresh = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    adopted = ok(service.handle("adopt", {"run": run_id}, fresh))
+    assert adopted["scope"]["wave"] == 2
+    assert "Scope: through wave 2: plan steps 1.1, 1.2, 2.1, 2.2, nothing later (said at start)" in adopted["text"]
+    text = ok(service.handle("status", {}, fresh))["text"]
+    assert "scope: through wave 2" in text
+    assert "through wave 2" in service.hook_prompt(fresh), "every prompt restates it"
+    assert service.state_view()["runs"][0]["scope"]["wave"] == 2
+
+    # Both sides of the boundary: the final wave's parallel steps spawn side by side; the next wave is refused.
+    nxt = [(a["verb"], a["step"]) for a in ok(service.handle("status", {}, fresh))["next"]]
+    assert ("spawn", "S3") in nxt and ("spawn", "S4") in nxt
+    ok(service.handle("spawn", {"step": "S3"}, fresh))
+    ok(service.handle("spawn", {"step": "S4"}, fresh))
+    status, body = add(service, fresh, "S5", "3.1")
+    assert status == 403 and "past the operator's boundary" in body["error"]
+    status, body = add(service, fresh, "S5", "4.1")
+    assert status == 403 and "4.1 is wave 4" in body["error"]
+
+
+def test_whole_plan_said_or_by_default_takes_any_step(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, whole_plan=True)
+    ok(add(service, lead, "S1", "4.1"))
+    ok(add(service, lead, "S2"))  # a step the plan does not name: a fix, a follow-on
+    assert "scope: the whole plan (said at start)" in ok(service.handle("status", {}, lead))["text"]
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+
+
+def test_a_start_with_no_boundary_records_the_default_and_a_markdown_plan_has_no_waves(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    scope = service.runs.run(run_id)["scope"]
+    assert scope == {"kind": "plan", "by": "start", "at": scope["at"], "how": "default"}
+    assert "the whole plan (the default at start: no boundary was named)" in ok(service.handle("status", {}, lead))["text"]
+    fresh = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    status, body = service.handle("start", {"title": "T", "plan_text": "# prose", "through_wave": 1}, fresh)
+    assert status == 400 and "only a tldrack plan has waves" in body["error"]
+    status, body = service.handle("start", {"title": "T", "plan_text": wave_plan(), "through_wave": 5}, fresh)
+    assert status == 400 and "waves are 1–4" in body["error"]
+    status, body = service.handle("start", {"title": "T", "plan_text": wave_plan(), "through_wave": 2, "whole_plan": True}, fresh)
+    assert status == 400
+
+
+def make_historical(service, run_id: str) -> None:
+    """The run as a bridge before V8 left it: no scope, no waves."""
+    with service.runs.db.write() as conn:
+        conn.execute("UPDATE lead_runs SET scope = NULL, plan_waves = NULL WHERE id = ?", (run_id,))
+
+
+def test_a_historical_run_is_unrecorded_until_the_operator_answers_and_then_it_binds(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake)
+    for step_id, plan_step in (("S1", "1.1"), ("S2", "2.1"), ("S3", "3.1")):
+        ok(add(service, lead, step_id, plan_step))
+    make_historical(service, run_id)
+    fake.drop(lead)
+    service = restarted(tmp_path, fake, clock)
+
+    fresh = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    adopted = ok(service.handle("adopt", {"run": run_id}, fresh))
+    assert adopted["scope"] is None and "not recorded" in adopted["text"]
+    [question] = service.inbox.open_rows(run_id)
+    assert question["title"] == f"How far may LEAD run {run_id} go?"
+    assert question["options"] == ["Whole plan", "Through wave 3", "No more steps"], "from the deepest wave the run reaches"
+    assert question["assumption"] == "No more steps" and not question["blocking"]
+    assert service.runs.run(run_id)["plan_waves"]["4.1"] == 4, "read once off the run's frozen plan copy"
+    assert question["key"] in adopted["text"]
+
+    status_text = ok(service.handle("status", {}, fresh))["text"]
+    assert "scope: not recorded" in status_text and question["key"] in status_text
+    assert len(service.inbox.open_rows(run_id)) == 1, "asked once"
+    status, body = add(service, fresh, "S4", "1.2")
+    assert status == 409 and question["key"] in body["error"], "no new step while unrecorded"
+    ok(service.handle("spawn", {"step": "S1"}, fresh))  # the steps it holds still spawn
+
+    # The operator bounds it below a step already registered: that step is refused from now on, follow-up too.
+    service.inbox.answer(question["key"], "text", "through wave 2")
+    scope = service.runs.run(run_id)["scope"]
+    assert scope["kind"] == "wave" and scope["wave"] == 2 and scope["by"] == question["key"]
+    view = ok(service.handle("status", {}, fresh))
+    assert "the operator set this run's scope: through wave 2" in view["text"]
+    assert [a for a in view["next"] if a["step"] == "S3"][0]["verb"] == "hold"
+    assert not any(a["verb"].startswith("spawn") and a["step"] == "S3" for a in view["next"])
+    status, body = service.handle("spawn", {"step": "S3"}, fresh)
+    assert status == 403 and "3.1 is wave 3" in body["error"]
+    service.runs.update_step(run_id, "S3", state="reopened")
+    status, body = service.handle("spawn", {"step": "S3", "follow_up": True}, fresh)
+    assert status == 403, "a follow-up is a spawn too"
+    ok(add(service, fresh, "S4", "1.2"))
+    ok(service.handle("spawn", {"step": "S2"}, fresh))
+    ok(service.handle("abandon", {"step": "S3", "reason": "past the boundary"}, fresh))
+
+
+def test_a_resumed_lead_hears_the_scope_in_its_first_line(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=1)
+    fake.drop(lead)
+    ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))
+    assert "Its scope: through wave 1: plan steps 1.1, 1.2" in fake.spawned[-1]["prompt"]
+
+
+def test_a_resumed_historical_run_is_asked_for_at_the_launch(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake)
+    make_historical(service, run_id)
+    fake.drop(lead)
+    ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))
+    assert "Its scope: not recorded" in fake.spawned[-1]["prompt"]
+    [question] = service.inbox.open_rows(run_id)
+    assert question["session"] == fake.spawned[-1]["name"], "asked as the new lead"
+
+
+@pytest.mark.parametrize(
+    "verb, answer, kind",
+    [
+        ("option", "Whole plan", "plan"),
+        ("option", "No more steps", "registered"),
+        ("keep", None, "registered"),
+        ("text", "wave 1", "wave"),
+        ("text", "2", "wave"),
+        ("dismiss", "you decide", "plan"),
+    ],
+)
+def test_every_answer_to_the_scope_question_sets_the_scope(tmp_path, verb, answer, kind):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake)
+    ok(add(service, lead, "S1", "1.1"))
+    make_historical(service, run_id)
+    ok(service.handle("status", {}, lead))
+    [question] = service.inbox.open_rows(run_id)
+    if verb == "dismiss":
+        service.inbox.dismiss(question["key"], answer)
+    else:
+        service.inbox.answer(question["key"], verb, answer)
+    scope = service.runs.run(run_id)["scope"]
+    assert scope["kind"] == kind and scope["by"] == question["key"]
+    if kind == "registered":
+        assert scope["steps"] == ["S1"]
+        status, body = add(service, lead, "S2", "1.2")
+        assert status == 403 and "no more steps" in body["error"]
+        ok(service.handle("spawn", {"step": "S1"}, lead))
+    assert service.runs.unwoken(run_id)[-1]["kind"] == "scope", "the lead is woken to read it"
+    if verb == "dismiss":
+        assert "the operator dismissed" in ok(service.handle("status", {}, lead))["text"]
+
+
+def test_an_answer_that_names_no_boundary_changes_nothing_and_is_asked_again(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake)
+    make_historical(service, run_id)
+    ok(service.handle("status", {}, lead))
+    [first] = service.inbox.open_rows(run_id)
+    service.inbox.answer(first["key"], "text", "see how it goes")
+    assert service.runs.run(run_id)["scope"] is None
+    assert service.runs.unwoken(run_id)[-1]["kind"] == "scope_unclear"
+    ok(service.handle("status", {}, lead))
+    [second] = service.inbox.open_rows(run_id)
+    assert second["key"] != first["key"] and f"Asked before as {first['key']}" in second["detail"]
+    service.inbox.answer(second["key"], "text", "Through wave 9")  # past the plan's last wave: no boundary either
+    assert service.runs.run(run_id)["scope"] is None
+
+
+def test_a_lead_asks_to_move_the_boundary_and_only_the_answer_moves_it(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=1)
+    shown = ok(service.handle("scope", {}, lead))
+    assert shown["asked"] is None and "through wave 1" in shown["text"]
+    assert service.handle("scope", {"ask": "  "}, lead)[0] == 400
+    asked = ok(service.handle("scope", {"ask": "wave 2 is two small steps"}, lead))
+    question = service.inbox.get(asked["asked"])
+    assert (
+        question["title"] == f"Move LEAD run {run_id}'s boundary?"
+        and "The lead asks: wave 2 is two small steps" in question["detail"]
+    )
+    assert question["assumption"] == "Through wave 1", "KEEP keeps the boundary it has"
+    assert ok(service.handle("scope", {"ask": "again"}, lead))["asked"] == asked["asked"], "one open question"
+    assert add(service, lead, "S1", "2.1")[0] == 403, "asking moves nothing"
+    service.inbox.answer(asked["asked"], "option", "Through wave 2")
+    ok(add(service, lead, "S1", "2.1"))
+
+
+def test_scope_words_and_options_are_pure():
+    waves = {"1.1": 1, "2.1": 2, "3.1": 3, "4.1": 4, "5.1": 5, "6.1": 6, "7.1": 7}
+    assert scope_options(waves, []) == ["Whole plan", *(f"Through wave {n}" for n in range(1, 5)), "No more steps"]
+    assert scope_options(waves, [3, 1]) == ["Whole plan", *(f"Through wave {n}" for n in range(3, 7)), "No more steps"]
+    assert scope_options({}, []) == ["Whole plan", "No more steps"]
+    for typed in ("Through wave 3", "through  WAVE 3", "wave3", "3"):
+        assert scope_answer(typed, by="D-1", at=0.0, waves=waves, registered=())["plan_steps"] == ["1.1", "2.1", "3.1"]
+    assert scope_answer("wave 3", by="D-1", at=0.0, waves={}, registered=()) is None, "no waves: no wave boundary"
+    assert scope_answer("soon", by="D-1", at=0.0, waves=waves, registered=()) is None

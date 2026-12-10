@@ -39,6 +39,30 @@ prompt hook (brief.py `merge_line`), printed by `lead status` and read by NEXT.
   (`merged_overlay`), so the steps after it are spawnable at once, not on the plugin's next PR poll.
 - `merged` is a change step's merge proof, whoever merged it, and under AUTO-MERGE the close waits for it: owned
   by lead/close.py § MERGE EVIDENCE — see the note there.
+
+── THE OPERATOR'S BOUNDARY ───────────────────────────────────────────────────
+How far a run may go is the operator's call, said once when they hand the plan over: the whole plan, or
+through a named wave ("do phase 1 and stop"). It lived only in the lead's conversation, so a lead that was
+compacted, replaced or adopted lost it and scheduled the rest of the plan. So it is stored on the run
+(`lead_runs.scope`, rack_db.py V8), restated wherever a lead reads its run, and enforced here, in the store:
+
+- `plan`: the whole plan. The lead may also add steps the plan does not name (a fix, a follow-on).
+- `wave`: through wave N, resolved at the moment it is set against the plan's dependency depths
+  (plan_doc.py `waves`, frozen with it as `plan_waves`) into the plan steps it authorizes. A run step must
+  deliver one of those (`plan_step`, else its title: lead/plan_link.py `plan_step_of`) to be registered or
+  spawned, follow-ups included. A step that delivers no plan step is outside it.
+- `registered`: no more steps. The run finishes the steps it holds and registers none.
+- None: unrecorded. A run started before V8 never said, and a guess would be the bug this fixes. Its
+  registered steps still spawn (its lead registered them while it knew), a new one is refused, and the bridge
+  asks the operator in the inbox (service.py `_ask_scope`) once. Their answer sets the scope; a dismissal
+  hands the call back to the lead, which is the whole plan. Until then the question's assumption, "No more
+  steps", is what the store enforces, so KEEP means exactly that.
+
+`lead start` sets it (`--whole-plan`, the default when the operator named none, or `--through-wave N`). After
+that only the operator moves it, through an answer to the run's scope question; a lead that needs more asks
+with `lead scope --ask`. Resolved once and frozen, because the operator authorized that set of steps: a
+dependency added to the plan later never moves a step across the line. The words people read: brief.py
+`scope_words`.
 """
 
 from __future__ import annotations
@@ -55,6 +79,7 @@ from typing import Any
 
 from tldrack.inbox import InboxError, flat
 from tldrack.lead.watcher import brief_typed
+from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
 from tldrack.rack_db import RackDb
 
@@ -122,6 +147,8 @@ WAKING = frozenset(
         "failed",
         "never_started",
         "undelivered",
+        "scope",
+        "scope_unclear",
     }
 )
 
@@ -172,6 +199,132 @@ def deps_met(step: Mapping[str, Any], steps: Mapping[str, Mapping[str, Any]], me
         if other["kind"] == "report" and other["state"] != "closed":
             return False
     return True
+
+
+# ── the operator's boundary (§ THE OPERATOR'S BOUNDARY) ──────────────────────
+
+SCOPE_PLAN, SCOPE_WAVE, SCOPE_REGISTERED = "plan", "wave", "registered"
+SCOPE_KINDS = (SCOPE_PLAN, SCOPE_WAVE, SCOPE_REGISTERED)
+#: The scope question's two fixed options, and its assumption: what the store enforces until it is answered.
+WHOLE_PLAN, NO_MORE_STEPS = "Whole plan", "No more steps"
+#: A wave option is "Through wave N"; the inbox takes at most six options, two of them fixed.
+WAVE_OPTIONS = 4
+_WAVE_ANSWER = re.compile(r"^(?:through\s+)?(?:wave\s*)?(\d{1,3})$")
+
+
+def plan_waves_of(plan_text: str) -> dict[str, int]:
+    """Each plan step's wave, when `plan_text` is a tldrack plan's data (what `lead start` sends for one), else {}:
+    a Markdown or prose plan has no dependency depths, so no wave can bound it."""
+    try:
+        loaded = plan_doc.checked(json.loads(plan_text))
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return plan_doc.waves(loaded)
+
+
+def make_scope(
+    kind: str,
+    *,
+    by: str,
+    at: float,
+    waves: Mapping[str, int],
+    wave: object = None,
+    registered: Iterable[str] = (),
+    how: str | None = None,
+) -> dict:
+    """A scope record, resolved now: `{kind, by, at}`, plus `wave` and the `plan_steps` it authorizes for a
+    bounded run, or the `steps` a `registered` run keeps. `by` is `start` or the inbox key that set it."""
+    record: dict[str, Any] = {"kind": kind, "by": by, "at": at, **({"how": how} if how else {})}
+    if kind == SCOPE_WAVE:
+        if not waves:
+            raise LeadError("only a tldrack plan has waves: this run's plan bounds by --whole-plan alone")
+        top = max(waves.values())
+        if isinstance(wave, bool) or not isinstance(wave, int) or not 1 <= wave <= top:
+            raise LeadError(f"the plan's waves are 1–{top}")
+        record.update(wave=wave, plan_steps=sorted((sid for sid, w in waves.items() if w <= wave), key=_plan_order(waves)))
+    elif kind == SCOPE_REGISTERED:
+        record["steps"] = list(registered)
+    elif kind != SCOPE_PLAN:
+        raise LeadError(f"scope is one of {', '.join(SCOPE_KINDS)}")
+    return record
+
+
+def _plan_order(waves: Mapping[str, int]) -> Callable[[str], tuple]:
+    order = {sid: i for i, sid in enumerate(waves)}
+    return lambda sid: (waves[sid], order[sid])
+
+
+def scope_label(scope: Mapping[str, Any] | None) -> str:
+    """A scope in the scope question's own words: the option that keeps it (an unrecorded one: no more steps)."""
+    kind = (scope or {}).get("kind")
+    if kind == SCOPE_PLAN:
+        return WHOLE_PLAN
+    if kind == SCOPE_WAVE:
+        return f"Through wave {scope['wave']}"  # type: ignore[index]
+    return NO_MORE_STEPS
+
+
+def scope_answer(answer: object, *, by: str, at: float, waves: Mapping[str, int], registered: Iterable[str]) -> dict | None:
+    """The scope an operator's answer to the scope question names, or None when it names none: an option's
+    words, or typed text such as `through wave 2`, `wave 2` or `2`."""
+    text = " ".join(str(answer or "").casefold().split())
+    if text == WHOLE_PLAN.casefold():
+        return make_scope(SCOPE_PLAN, by=by, at=at, waves=waves)
+    if text == NO_MORE_STEPS.casefold():
+        return make_scope(SCOPE_REGISTERED, by=by, at=at, waves=waves, registered=registered)
+    match = _WAVE_ANSWER.fullmatch(text)
+    if match is None:
+        return None
+    try:
+        return make_scope(SCOPE_WAVE, by=by, at=at, waves=waves, wave=int(match.group(1)))
+    except LeadError:
+        return None
+
+
+def scope_options(waves: Mapping[str, int], registered_waves: Iterable[int]) -> list[str]:
+    """The scope question's buttons: the whole plan, up to `WAVE_OPTIONS` waves from the deepest one the run
+    already reaches, and no more steps. The last wave is the whole plan, so it is not offered twice."""
+    top = max(waves.values(), default=0)
+    start = max([1, *registered_waves])
+    bounded = [f"Through wave {n}" for n in range(start, top)][:WAVE_OPTIONS]
+    return [WHOLE_PLAN, *bounded, NO_MORE_STEPS]
+
+
+def plan_step_in(step: Mapping[str, Any], waves: Mapping[str, int]) -> str | None:
+    """The plan step a run step (or a step about to be added) delivers, among the plan's frozen steps."""
+    from tldrack.lead.plan_link import plan_step_of  # plan_link reads this module's kinds: imported at use
+
+    return plan_step_of(step, {"steps": [{"id": sid} for sid in waves]})
+
+
+def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bool = False) -> str | None:
+    """Why `step` is past the run's boundary, or None when the operator's scope allows it (§ THE OPERATOR'S
+    BOUNDARY). `adding`: the step is being registered, which an unrecorded or `registered` scope refuses."""
+    scope = run.get("scope")
+    if scope is None:
+        return "the operator's boundary for this run is not recorded" if adding else None
+    kind = scope.get("kind")
+    if kind == SCOPE_REGISTERED:
+        if adding or step.get("step_id") not in scope.get("steps", ()):
+            return "the operator said no more steps"
+        return None
+    if kind != SCOPE_WAVE:
+        return None
+    waves = run.get("plan_waves") or {}
+    target = plan_step_in(step, waves)
+    if target is None:
+        return f"it delivers no plan step, and the operator's boundary is through wave {scope['wave']}"
+    if target not in scope.get("plan_steps", ()):
+        return f"plan step {target} is wave {waves[target]}, past the operator's boundary (through wave {scope['wave']})"
+    return None
+
+
+def _run_row(r: sqlite3.Row) -> dict:
+    out = dict(r)
+    for key in ("scope", "plan_waves"):
+        if isinstance(out.get(key), str):
+            out[key] = json.loads(out[key])
+    return out
 
 
 def _row(r: sqlite3.Row) -> dict:
@@ -262,7 +415,11 @@ class LeadRuns:
         worker_model: str | None = None,
         repo: str | None = None,
         base: str = "main",
+        through_wave: object = None,
+        whole_plan: bool = False,
     ) -> dict:
+        """A new run. Its boundary (§ THE OPERATOR'S BOUNDARY) is `through_wave`, or the whole plan: said with
+        `whole_plan`, else recorded as the default because the operator named none."""
         name = flat(title, 200)
         if not name:
             raise LeadError("a run needs a title")
@@ -271,6 +428,13 @@ class LeadRuns:
         if isinstance(parallel_max, bool) or not isinstance(parallel_max, int) or not 1 <= parallel_max <= MAX_PARALLEL:
             raise LeadError(f"parallel must be 1–{MAX_PARALLEL}")
         now = self._clock()
+        waves = plan_waves_of(plan_text)
+        if through_wave is not None and whole_plan:
+            raise LeadError("say one boundary: --whole-plan or --through-wave N")
+        if through_wave is not None:
+            scope = make_scope(SCOPE_WAVE, by="start", at=now, waves=waves, wave=through_wave)
+        else:
+            scope = make_scope(SCOPE_PLAN, by="start", at=now, waves=waves, how=None if whole_plan else "default")
         with self.db.write() as conn:
             busy = conn.execute(
                 "SELECT id FROM lead_runs WHERE state = 'open' AND lead_identity = ?", (lead_identity,)
@@ -287,8 +451,8 @@ class LeadRuns:
             digest = hashlib.sha256(plan_text.encode()).hexdigest()
             conn.execute(
                 "INSERT INTO lead_runs (id, title, plan_path, plan_sha256, lead_identity, lead_session, profile, "
-                "parallel_max, spawn_cap, state, created_at, lead_model, worker_model, repo, base) "
-                "VALUES (?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?)",
+                "parallel_max, spawn_cap, state, created_at, lead_model, worker_model, repo, base, scope, plan_waves) "
+                "VALUES (?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?,?,?)",
                 (
                     run_id,
                     name,
@@ -304,9 +468,16 @@ class LeadRuns:
                     worker_model,
                     repo,
                     base,
+                    json.dumps(scope),
+                    json.dumps(waves),
                 ),
             )
-            started = {"plan": plan_path or str(copy), "sha256": digest[:12], **({"repo": repo} if repo else {})}
+            started = {
+                "plan": plan_path or str(copy),
+                "sha256": digest[:12],
+                "scope": scope,
+                **({"repo": repo} if repo else {}),
+            }
             self._event(conn, run_id, "started", None, started)
         return self.run(run_id)
 
@@ -315,17 +486,17 @@ class LeadRuns:
             row = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             raise LeadError("no such run", 404)
-        return dict(row)
+        return _run_row(row)
 
     def runs(self, *, open_only: bool = True) -> list[dict]:
         sql = "SELECT * FROM lead_runs" + (" WHERE state = 'open'" if open_only else "") + " ORDER BY created_at DESC"
         with self.db.read() as conn:
-            return [dict(r) for r in conn.execute(sql)]
+            return [_run_row(r) for r in conn.execute(sql)]
 
     def run_for_lead(self, identity: str) -> dict | None:
         with self.db.read() as conn:
             row = conn.execute("SELECT * FROM lead_runs WHERE state = 'open' AND lead_identity = ?", (identity,)).fetchone()
-        return dict(row) if row is not None else None
+        return _run_row(row) if row is not None else None
 
     def set_cap(self, run_id: str, parallel_max: object) -> dict:
         """Change a run's live-worker cap. Lowering it below the number of live workers kills nobody: it only holds
@@ -340,6 +511,20 @@ class LeadRuns:
                 conn.execute("UPDATE lead_runs SET parallel_max = ? WHERE id = ?", (parallel_max, run_id))
                 self._event(conn, run_id, "cap", None, {"from": row["parallel_max"], "to": parallel_max})
         return self.run(run_id)
+
+    def note_plan_waves(self, run_id: str, waves: Mapping[str, int]) -> dict:
+        """A run started before V8 learns its plan's waves once, from its own frozen copy (service.py `_plan_waves`)."""
+        with self.db.write() as conn:
+            conn.execute(
+                "UPDATE lead_runs SET plan_waves = ? WHERE id = ? AND plan_waves IS NULL", (json.dumps(dict(waves)), run_id)
+            )
+        return self.run(run_id)
+
+    def note_scope_asked(self, run_id: str, key: str) -> None:
+        """The inbox question whose answer sets this run's scope (§ THE OPERATOR'S BOUNDARY)."""
+        with self.db.write() as conn:
+            conn.execute("UPDATE lead_runs SET scope_asked = ? WHERE id = ?", (key, run_id))
+            self._event(conn, run_id, "scope_asked", None, {"decision": key})
 
     def set_run(self, run_id: str, **fields: Any) -> None:
         allowed = {"lead_session", "group_id", "start_sha", "profile", "lead_identity"}
@@ -412,6 +597,9 @@ class LeadRuns:
             missing = [d for d in deps if d not in known]
             if missing:
                 raise LeadError(f"after names unknown steps: {', '.join(missing)} (add them first)")
+            why = scope_refusal(_run_row(run), {"step_id": step_id, "title": name, "plan_step": plan_step}, adding=True)
+            if why is not None:
+                raise LeadError(f"{step_id} is not registered: {why}", 403)
             conn.execute(
                 "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state, plan_step) "
                 "VALUES (?,?,?,?,?,?,?,?, 'pending', ?)",
@@ -634,6 +822,9 @@ class LeadRuns:
         run_id = decision.get("run_id")
         if decision.get("source") != "lead" or not run_id:
             return None
+        run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+        if run is not None and run["scope_asked"] == decision["key"]:
+            return self._on_scope_decision(conn, _run_row(run), decision, verb)
         steps = list(decision.get("steps") or ())
         detail = {
             "decision": decision["key"],
@@ -658,6 +849,33 @@ class LeadRuns:
         else:
             self._event(conn, run_id, "held", None, detail)  # the assumption held: recorded, no wake
         return {"reopened": reopened}
+
+    def _on_scope_decision(
+        self, conn: sqlite3.Connection, run: Mapping[str, Any], decision: Mapping[str, Any], verb: str
+    ) -> dict:
+        """The operator answered the run's scope question (§ THE OPERATOR'S BOUNDARY): their answer becomes the
+        scope, a dismissal the whole plan. An answer that names no boundary changes nothing and wakes the lead;
+        the question is asked again, quoting it, the next time the run needs one."""
+        key, run_id = decision["key"], run["id"]
+        waves, now = run.get("plan_waves") or {}, self._clock()
+        scope: dict | None
+        if verb == "dismiss":
+            scope = make_scope(SCOPE_PLAN, by=key, at=now, waves=waves, how="dismissed")
+        else:
+            registered = [r[0] for r in conn.execute("SELECT step_id FROM lead_steps WHERE run_id = ? ORDER BY ord", (run_id,))]
+            scope = scope_answer(decision.get("answer"), by=key, at=now, waves=waves, registered=registered)
+        if scope is None:
+            self._event(conn, run_id, "scope_unclear", None, {"decision": key, "answer": decision.get("answer")})
+            return {"reopened": []}
+        conn.execute("UPDATE lead_runs SET scope = ? WHERE id = ?", (json.dumps(scope), run_id))
+        self._event(conn, run_id, "scope", None, {"decision": key, "scope": scope})
+        return {"reopened": [], "scope": scope}
+
+
+def scope_hold(step_id: str, why: str) -> dict:
+    """NEXT's line for a step past the operator's boundary: no spawn of the lead's, and the two ways out."""
+    line = f'{step_id}: not yours to spawn, {why}. `tldrack lead abandon {step_id}`, or `tldrack lead scope --ask "…"`'
+    return {"verb": "hold", "step": step_id, "why": "past the operator's boundary", "line": line}
 
 
 def merged_overlay(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Mapping]) -> dict[str, dict]:
@@ -727,8 +945,10 @@ def next_actions(
     `live` maps a step id to its worker's live snapshot row (absent or None: no live worker); `workers`
     maps a branch to its task-group worker. `merge` is the run's merge setting (§ THE MERGE SETTING): under
     AUTO-MERGE a reviewed, green PR is merged before its step closes; under MANUAL-MERGE it closes as before,
-    and a `wait` line names each PR that waits on the operator. Every verb this suggests is re-checked by its route."""
+    and a `wait` line names each PR that waits on the operator. A spawn past the operator's boundary is never
+    suggested: a `hold` line says why (§ THE OPERATOR'S BOUNDARY). Every verb this suggests is re-checked by its route."""
     by_id = {s["step_id"]: s for s in steps}
+    past = {s["step_id"]: why for s in steps if (why := scope_refusal(run, s)) is not None}
     merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
     actions: list[dict] = []
     for q in questions:
@@ -747,6 +967,15 @@ def next_actions(
         sid, state = s["step_id"], s["state"]
         worker = workers.get(s.get("branch") or "") or {}
         row = live.get(sid)
+        # No worker of its own is running and its next move would be a spawn, which is refused: hold it instead.
+        if (
+            sid in past
+            and row is None
+            and (state in ("pending", "failed", "reopened") or (state == "working" and s.get("worker_lineage")))
+        ):
+            if sid not in parked:
+                actions.append(scope_hold(sid, past[sid]))
+            continue
         if state in ("pending", "failed"):
             if sid in parked:
                 continue
@@ -767,7 +996,10 @@ def next_actions(
                     actions.append({"verb": "close", "step": sid, "why": "its PR merged"})
             elif ci == "failing":
                 verb = "tell" if row is not None else "spawn --follow-up"
-                actions.append({"verb": verb, "step": sid, "why": "CI is failing on its PR"})
+                held = verb != "tell" and sid in past
+                actions.append(
+                    scope_hold(sid, past[sid]) if held else {"verb": verb, "step": sid, "why": "CI is failing on its PR"}
+                )
             elif ci == CI_NOT_STARTED:
                 actions.append(not_started_hold(sid, worker))
             elif ci in ("passing", "none") and free:
