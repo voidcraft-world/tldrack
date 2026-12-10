@@ -18,7 +18,7 @@ from tldrack.lead import cli as lead_cli
 from tldrack.lead import keys
 from tldrack.lead.service import REKEY_GRANT_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
-from tldrack.mission_cli import BridgeRefusal, MissingRoute
+from tldrack.mission_cli import BridgeRefused, MissingRoute
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
@@ -517,7 +517,7 @@ class Wire:
             self.service, verb, body, body.get("session"), headers.get(keys.KEY_HEADER), at(session) if session else None
         )
         if status >= 400:
-            raise BridgeRefusal(answer["error"], status, answer.get("code"))
+            raise BridgeRefused(answer["error"], status, answer)
         return answer
 
     def paths(self):
@@ -624,14 +624,22 @@ def test_a_shell_whose_state_directory_differs_keeps_the_key_it_was_given(cli, m
     assert stat.S_IMODE(keys.key_file(shell["dir"], conversation).stat().st_mode) == 0o600
 
 
-def test_a_new_cli_on_an_old_bridge_works_as_before(monkeypatch):
+OLD_WHOAMI = {
+    "no LEAD routes": MissingRoute("this bridge has no LEAD routes yet"),
+    # A bridge with `/lead/<verb>` but no `whoami`: a 404 that says `ok`, which mission_cli.py reads as a refusal.
+    "no whoami verb": BridgeRefused("no lead verb 'whoami'", 404, {"ok": False, "error": "no lead verb 'whoami'"}),
+}
+
+
+@pytest.mark.parametrize("bridge_age", OLD_WHOAMI)
+def test_a_new_cli_on_an_old_bridge_works_as_before(monkeypatch, bridge_age):
     """(5) The CLI changes on pull, the bridge on restart: no bind round trip, and `own_run` by the pane."""
     calls = []
 
     def old_bridge(path, body=None, **_kwargs):
         calls.append(path)
         if path == "/lead/whoami":
-            raise MissingRoute("this bridge has no LEAD routes yet")
+            raise OLD_WHOAMI[bridge_age]
         if path == "/lead/state":
             return {"runs": [{"id": "R1", "lead_session": "lead-one", "steps": []}]}
         return {"ok": True, "text": "status"}
@@ -642,6 +650,19 @@ def test_a_new_cli_on_an_old_bridge_works_as_before(monkeypatch):
     assert lead_cli.own_run()["id"] == "R1"
     lead_cli.post("status")
     assert "/lead/bind" not in calls
+
+
+def test_a_refused_whoami_is_never_taken_for_an_old_bridge(monkeypatch):
+    refusal = BridgeRefused("needs the lead's key", 403, {"ok": False, "error": "needs the lead's key", "code": "x"})
+
+    def bridge(path, body=None, **_kwargs):
+        raise refusal if path == "/lead/whoami" else AssertionError(f"no fallback: {path}")
+
+    monkeypatch.setattr(lead_cli, "bridge_call", bridge)
+    in_pane(monkeypatch, "lead-one")
+    monkeypatch.setattr(lead_cli, "own_lineage", lambda: None)
+    with pytest.raises(BridgeRefused):
+        lead_cli.own_run()
 
 
 def test_a_key_is_never_printed_typed_or_logged(cli, monkeypatch, capsys):

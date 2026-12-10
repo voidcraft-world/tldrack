@@ -26,8 +26,8 @@ from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, T
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.runs import DEFAULT_PARALLEL, MAX_BRIEF, MAX_PARALLEL
-from tldrack.mission_cli import call as bridge_call
-from tldrack.mission_cli import BridgeRefusal, MissingRoute, own_lineage, own_session, require_session
+from tldrack.mission_cli import BridgeRefused, MissingRoute, call as bridge_call
+from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
 from tldrack.plan_doc import PlanError
@@ -56,7 +56,7 @@ def lead_call(path: str, body: dict, **kwargs) -> dict:
     payload = {**({"session": session} if session else {}), "binds": True, **body}
     try:
         return bridge_call(path, payload, headers=key_header(own_key(own_lineage())), **kwargs)
-    except BridgeRefusal as refused:
+    except BridgeRefused as refused:
         if refused.code != NO_KEY or session is None:
             raise
         try:
@@ -64,6 +64,13 @@ def lead_call(path: str, body: dict, **kwargs) -> dict:
         except click.ClickException:
             raise refused from None
     return bridge_call(path, payload, headers=key_header(bound), **kwargs)
+
+
+def verb_unknown(err: BridgeRefused) -> bool:
+    """A bridge that has `/lead/<verb>` but not this verb answers 404 with `ok` (so mission_cli.py reads it as a
+    refusal, not a missing route) and the sentence `no lead verb '…'` (lead/service.py `handle`)."""
+    error = err.body.get("error")
+    return err.status == 404 and isinstance(error, str) and error.startswith("no lead verb")
 
 
 def key_header(key: str | None) -> dict | None:
@@ -204,7 +211,10 @@ def own_run() -> dict | None:
     lead's key (`lead whoami`), so it is the same run in tmux or out of it."""
     try:
         run_id = post("whoami").get("run")
-    except MissingRoute:  # a bridge from before lead keys: the run its pane leads, as it was found then
+    except (MissingRoute, BridgeRefused) as err:
+        if isinstance(err, BridgeRefused) and not verb_unknown(err):
+            raise
+        # A bridge from before lead keys: the run its pane leads, as it was found then.
         session = require_session()
         runs = bridge_call("/lead/state", missing=MISSING).get("runs") or []
         return next((run for run in runs if run.get("lead_session") == session), None)
@@ -398,9 +408,26 @@ def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
 @click.option("--supersede", is_flag=True, help="Drop your earlier tells still waiting for this worker: this one replaces them.")
 def tell(step_id: str, text: str, source: str | None, question: str | None, supersede: bool) -> None:
     """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's.
-    The answer says whether it was typed or waits, and why; a tell that waits 20 minutes is dropped and you
-    are told, never typed late."""
-    show(post("tell", {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}))
+    The answer is a receipt: its T-id and an outcome, delivered, queued or refused, with why; a refused
+    tell prints the same answer and exits 1. A tell that waits 20 minutes is dropped and you are told,
+    never typed late; `lead receipt T-…` says what became of one."""
+    body = {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}
+    try:
+        result = post("tell", body)
+    except BridgeRefused as err:
+        if "outcome" not in err.body:
+            raise  # refused before it was a tell (not this run's lead): no receipt
+        show(err.body)  # the same answer a tell that went prints, receipt and all, and then the exit says so
+        raise
+    show(result)
+
+
+@lead.command()
+@click.argument("tell_id")
+@click.option("--json", "as_json", is_flag=True)
+def receipt(tell_id: str, as_json: bool) -> None:
+    """What one of your tells answered (T-…), and what has become of it since."""
+    show(post("receipt", {"tell": tell_id}), as_json=as_json)
 
 
 @lead.command()

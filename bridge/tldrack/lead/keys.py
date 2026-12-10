@@ -105,6 +105,7 @@ LEAD_VERBS = frozenset(
         "step",
         "spawn",
         "tell",
+        "receipt",
         "drop",
         "question",
         "escalate",

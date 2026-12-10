@@ -57,16 +57,8 @@ def own_lineage() -> str | None:
     return found if isinstance(found, str) else None
 
 
-class BridgeRefusal(click.ClickException):
-    """The bridge answered with an error: its sentence, its HTTP `status` and its `code`, when it named one."""
-
-    def __init__(self, message: str, status: int, code: str | None = None) -> None:
-        super().__init__(message)
-        self.status, self.code = status, code
-
-
 class MissingRoute(click.ClickException):
-    """A 404: the bridge predates the route (the only thing a 404 here ever means)."""
+    """A bare 404: the bridge predates the route (`route_answered` says which 404 that is)."""
 
 
 def require_session() -> str:
@@ -74,6 +66,26 @@ def require_session() -> str:
     if session is None:
         raise click.ClickException("not inside a tmux session: run this from the agent's pane")
     return session
+
+
+class BridgeRefused(click.ClickException):
+    """The bridge answered and refused: the sentence an agent reads, and the whole answer, for a verb
+    whose refusal is a result too (`lead tell`'s receipt, lead/tells.py)."""
+
+    def __init__(self, message: str, status: int, body: dict) -> None:
+        super().__init__(message)
+        self.status = status
+        self.body = body
+        code = body.get("code")
+        #: The refusal's machine word, when it named one (a lead's `no_key`: lead/keys.py).
+        self.code: str | None = code if isinstance(code, str) else None
+
+
+def route_answered(body: Mapping[str, Any]) -> bool:
+    """Did the route itself answer this 404? A bridge without the route answers with the core's
+    `{"error": "unknown path …"}` and nothing else; a route that refuses (a LEAD verb's unknown step, a
+    tell's receipt) always says `ok`, and a tell its `outcome`. Only the bare one means: restart."""
+    return "ok" in body or "outcome" in body
 
 
 def call(
@@ -98,19 +110,15 @@ def call(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as err:
-        if err.code == 404:  # 404 only ever means this: the bridge predates the route
-            raise MissingRoute(missing) from err
         try:
-            answer = json.loads(err.read())
+            body = json.loads(err.read())
         except ValueError:
-            answer = None
-        answer = answer if isinstance(answer, dict) else {}
-        message, code = answer.get("error"), answer.get("code")
-        raise BridgeRefusal(
-            message if isinstance(message, str) and message else f"bridge answered {err.code}",
-            err.code,
-            code if isinstance(code, str) else None,
-        ) from err
+            body = None
+        body = body if isinstance(body, dict) else {}
+        if err.code == 404 and not route_answered(body):
+            raise MissingRoute(missing) from err  # the bridge predates the route
+        message = body.get("error") if isinstance(body.get("error"), str) else None
+        raise BridgeRefused(message or f"bridge answered {err.code}", err.code, body) from err
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
         raise click.ClickException(f"bridge not reachable: {err}") from err
 
