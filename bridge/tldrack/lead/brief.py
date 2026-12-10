@@ -423,8 +423,11 @@ def question_text(question: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def brief_text(run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[Mapping[str, Any]]) -> str:
-    """`lead brief`: the worker's whole brief, read from the store on demand."""
+def brief_text(
+    run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[Mapping[str, Any]], plan_notes: list[str] | None = None
+) -> str:
+    """`lead brief`: the worker's whole brief, read from the store on demand. `plan_notes` are the plan step's
+    notes the stored brief lacks: owned by `lead/plan_link.py` (`notes_to_add`) — see the note there."""
     lines = [
         f"LEAD run {run['id']} · {run['title']} · your step {step['step_id']} ({step['kind']}): {step['title']}",
         f"Plan: {run.get('plan_path')}",
@@ -432,6 +435,10 @@ def brief_text(run: Mapping[str, Any], step: Mapping[str, Any], resolved: list[M
         step["brief"],
         "",
     ]
+    if plan_notes:
+        lines.append("Notes added to the plan since this step was registered:")
+        lines += [f"  {note}" for note in plan_notes]
+        lines.append("")
     answered = [d for d in resolved if d["state"] == "answered" and (not d["steps"] or step["step_id"] in d["steps"])]
     if answered:
         lines.append("Operator decisions that bind you:")

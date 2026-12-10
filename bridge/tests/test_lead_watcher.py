@@ -15,7 +15,7 @@ import pytest
 
 from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
 
-from tldrack.lead.watcher import NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
+from tldrack.lead.watcher import IDLE_SETTLE_SECONDS, NEVER_STARTED_SECONDS, SPAWN_GRACE_SECONDS, worker_facts, observe
 from tldrack.pane_typist import TYPED_UNSEEN, UNSUBMITTED, PaneTypist, plain
 
 ID = "11111111-1111-4111-8111-111111111111"
@@ -95,14 +95,11 @@ def test_events_fire_on_transitions_only():
 def test_stopped_and_gone():
     busy = facts("busy", stage="implement")
     free = facts("free", stage="implement")
-    assert [k for k, _ in run_observe(step(observed=busy), free)[1]] == ["stopped"]
-    assert (
-        run_observe(
-            step(observed=busy),
-            free,
-        )[1]
-        and not observe(step(observed=busy), free, run_identity=ID, now=1, spawned_at=0, create_error=None, open_question=True)[1]
-    ), "a worker that asked and ended its turn did what it was told"
+    idle, events = walk([(100.0, busy), (105.0, free), (105.0 + IDLE_SETTLE_SECONDS, free)])
+    assert [k for k, _ in events] == ["stopped"], "once free has held the settle (§ LIVE CHILDREN)"
+    assert not walk_asked([(100.0, busy), (105.0, free), (9999.0, free)])[1], (
+        "a worker that asked and ended its turn did what it was told"
+    )
     gone = worker_facts(None, {"stage": "implement"})
     assert [k for k, _ in run_observe(step(observed=free), gone)[1]] == ["gone"]
 
@@ -232,7 +229,7 @@ def test_a_started_worker_raises_no_alarm_after_a_restart_forgets_prompted():
     assert s["observed"]["started"] is True
     # A restarted bridge knows neither `prompted` nor `fresh`: the persisted `started` holds.
     _, after = walk([(9999.0, row_facts())], s)
-    assert after == []
+    assert "never_started" not in [k for k, _ in after]
 
 
 def test_a_started_worker_raises_no_alarm_across_a_service_restart(tmp_path):
@@ -703,3 +700,182 @@ def test_a_real_titled_pane_takes_its_wake_once_with_a_hook_receipt(tmp_path, tm
         clock.now += 60
         service.tick()
     assert len(receipts.read_text().splitlines()) == 1, "one submission, never a second"
+
+
+# ── live children: a worker waiting on a background job is working (watcher.py § LIVE CHILDREN) ──
+
+
+def walk_asked(timeline, s=None):
+    """`walk`, with the step's question to its lead open the whole time."""
+    s = s or step()
+    seen = []
+    for now, f in timeline:
+        updates, events = observe(s, f, run_identity=ID, now=now, spawned_at=0.0, create_error=None, open_question=True)
+        s = {**s, **updates}
+        seen += events
+    return s, seen
+
+
+def kinds(events):
+    return [k for k, _ in events]
+
+
+def test_a_worker_waiting_on_background_children_never_stops_until_the_last_one_ends():
+    """busy → free with two live children, one completes, the bridge restarts, the last completes: one
+    `stopped`, and only once the worker has read free for the settle after Claude took the result."""
+    v = "validate"
+    s, events = walk(
+        [
+            (100.0, facts("busy", stage=v)),  # the turn launches two test runs
+            (105.0, facts("free", stage=v)),  # a Stop's `free` before the arbiter's upgrade
+            (110.0, facts("background", stage=v)),  # two children
+            (115.0, facts("free", stage=v)),  # the runner restarts one between two reads
+            (120.0, facts("background", stage=v)),  # one child finished, one still live
+            (300.0, facts("background", stage=v)),
+            (305.0, facts("unknown", stage=v)),  # a bridge restart: the new StatusStore knows nothing yet
+            (310.0, facts("free", stage=v)),  # its first verdict, before the first counted tick
+            (315.0, facts("background", stage=v)),
+            (900.0, facts("background", stage=v)),
+        ]
+    )
+    assert events == [], "a worker waiting on a live background test produces zero stopped wakes"
+    assert s["observed"]["active"] is True
+    # The last child ends; Claude takes its result in a turn of its own, then goes quiet.
+    s, events = walk(
+        [
+            (905.0, facts("free", stage=v)),
+            (908.0, facts("busy", stage=v)),
+            (915.0, facts("free", stage=v)),
+            (915.0 + IDLE_SETTLE_SECONDS - 1, facts("free", stage=v)),
+        ],
+        s,
+    )
+    assert events == [], "free shorter than the settle is not idle"
+    s, events = walk([(915.0 + IDLE_SETTLE_SECONDS, facts("free", stage=v))], s)
+    assert kinds(events) == ["stopped"]
+    _, events = walk([(9999.0, facts("free", stage=v))], s)
+    assert events == [], "once"
+
+
+def test_a_genuinely_stopped_worker_still_wakes_its_lead_once():
+    s, events = walk(
+        [
+            (100.0, facts("busy", stage="implement")),
+            (105.0, facts("free", stage="implement")),
+            (200.0, facts("free", stage="implement")),
+        ]
+    )
+    assert kinds(events) == ["stopped"] and s["observed"]["active"] is False
+    # Back to work, and quiet again: a new latch, a new `stopped`.
+    _, events = walk(
+        [
+            (300.0, facts("busy", stage="implement")),
+            (305.0, facts("free", stage="implement")),
+            (400.0, facts("free", stage="implement")),
+        ],
+        s,
+    )
+    assert kinds(events) == ["stopped"]
+
+
+def test_a_prompt_on_screen_restarts_the_wait():
+    """A permission prompt is not idle: `attention` after a free sample never lets the settle run out."""
+    _, events = walk(
+        [
+            (100.0, facts("background")),
+            (105.0, facts("free")),
+            (110.0, facts("attention")),
+            (105.0 + IDLE_SETTLE_SECONDS + 1, facts("attention")),
+        ]
+    )
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"stage": "ready", "head": "a" * 40},  # it reported ready
+        {"stage": "blocked", "note": "needs a key"},  # it reported blocked
+    ],
+)
+def test_a_worker_that_reported_after_its_children_ended_is_not_stopped(last):
+    s, events = walk(
+        [
+            (100.0, facts("busy", stage="validate")),
+            (105.0, facts("background", stage="validate")),
+            (150.0, facts("busy", **last)),
+            (155.0, facts("free", **last)),
+            (9999.0, facts("free", **last)),
+        ]
+    )
+    assert "stopped" not in kinds(events)
+    assert s["observed"]["active"] is False, "the report consumed the latch"
+
+
+def test_a_worker_with_an_open_question_after_its_children_ended_is_not_stopped():
+    s, events = walk_asked(
+        [
+            (100.0, facts("busy", stage="validate")),
+            (105.0, facts("background", stage="validate")),
+            (150.0, facts("free", stage="validate")),
+            (9999.0, facts("free", stage="validate")),
+        ]
+    )
+    assert events == [] and s["observed"]["active"] is False, "the question consumed the latch"
+
+
+def test_a_progress_stage_is_not_a_report():
+    _, events = walk(
+        [
+            (100.0, facts("busy", stage="research")),
+            (105.0, facts("free", stage="validate")),
+            (200.0, facts("free", stage="validate")),
+        ]
+    )
+    assert kinds(events) == ["stopped"]
+
+
+def test_the_latch_is_the_workers_lineage_not_the_name():
+    """A respawn under the same session name never inherits the last worker's latch."""
+    s, _ = walk([(100.0, facts("background"))])
+    other = "33333333-3333-4333-8333-333333333333"
+    stranger_row = {"live": True, "state": "free", "lineage": {"id": other, "parent_id": ID}}
+    s = {**s, "worker_lineage": other}
+    s, events = walk([(105.0, worker_facts(stranger_row, {})), (9999.0, worker_facts(stranger_row, {}))], s)
+    assert events == [] and s["observed"]["active"] is False
+
+
+def test_an_observed_row_from_before_the_latch_still_stops():
+    """A step whose `observed` an older bridge wrote has no `active`: its busy row latches as before."""
+    old = {k: v for k, v in facts("busy", stage="implement").items()}
+    _, events = walk([(100.0, facts("free", stage="implement")), (200.0, facts("free", stage="implement"))], step(observed=old))
+    assert kinds(events) == ["stopped"]
+
+
+def test_a_worker_on_a_background_test_wakes_its_lead_once_across_a_service_restart(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    row = next(r for r in fake.rows if r["session"] == session)
+
+    def tick(svc, state, seconds=5.0):
+        row["state"] = state
+        clock.now += seconds
+        svc.tick()
+
+    def stops(svc):
+        return [e for e in svc.runs.history(run_id, 500) if e["kind"] == "stopped"]
+
+    for state in ("busy", "free", "background", "free", "background"):
+        tick(service, state)
+    rebuilt, _, _ = build(tmp_path, clock)  # same rack.sqlite, a new service: nothing in memory
+    rebuilt.bridge = service.bridge
+    tick(rebuilt, "unknown")
+    tick(rebuilt, "free")
+    tick(rebuilt, "background", seconds=600.0)
+    assert stops(rebuilt) == [], "zero stopped wakes while a background test runs"
+    tick(rebuilt, "free")
+    tick(rebuilt, "free", seconds=IDLE_SETTLE_SECONDS)
+    tick(rebuilt, "free", seconds=600.0)
+    assert len(stops(rebuilt)) == 1

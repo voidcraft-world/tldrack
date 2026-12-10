@@ -52,7 +52,7 @@ from tldrack.attention import running_descendants
 from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
-from tldrack.lead import brief
+from tldrack.lead import brief, plan_link
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
@@ -269,6 +269,9 @@ class Bridge:
     capture: Callable[[str], str | None] = capture_pane
     press_enter: Callable[[str], bool] | None = None
     sleep: Callable[[float], None] = time.sleep
+    # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
+    # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
+    plan_for_path: Callable[[object], dict | None] = lambda path: None
 
 
 class LeadService:
@@ -2106,7 +2109,9 @@ class LeadService:
 
     def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
-        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]))}
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
+        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]), notes)}
 
     def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())

@@ -233,6 +233,24 @@ def test_a_path_in_a_linked_worktree_means_the_main_checkouts_copy(tmp_path, rac
     assert (tree / "docs" / "plan.html").read_text(encoding="utf-8") == page
 
 
+def test_a_note_from_a_worktree_lands_in_the_main_copy_once_and_is_pushed(tmp_path, rack):
+    main, tree = linked_tree(tmp_path)
+    page = plan_page.new_page(copy.deepcopy(VECTORS["base"]))
+    for root in (main, tree):
+        (root / "docs").mkdir()
+        (root / "docs" / "plan.html").write_text(page, encoding="utf-8")
+    first = run("note", "2.2", "Keep the old default for a release", "--plan", tree / "docs" / "plan.html")
+    assert first.exit_code == 0 and first.output.startswith("noted on 2.2 in " + str(main.resolve()))
+    again = run("note", "2.2", "Keep the old default for a release", "--plan", main / "docs" / "plan.html")
+    assert again.exit_code == 0 and again.output.startswith("already noted on 2.2")
+    written = on_disk(main / "docs" / "plan.html")
+    assert written["steps"][3]["notes"] == "Keep the old default for a release"
+    assert (tree / "docs" / "plan.html").read_text(encoding="utf-8") == page
+    assert rack.pushes()[0]["plan"] == written and rack.pushes()[0]["path"] == str(main.resolve() / "docs" / "plan.html")
+    refused = run("note", "1.1", "too late", "--plan", main / "docs" / "plan.html")
+    assert refused.exit_code == 1 and "1.1 is done" in refused.output
+
+
 def test_a_file_only_the_worktree_has_stays_there(tmp_path):
     _main, tree = linked_tree(tmp_path)
     (tree / "new.html").write_text("x", encoding="utf-8")
