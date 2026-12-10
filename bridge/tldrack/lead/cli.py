@@ -268,6 +268,26 @@ def from_plan_step(
     return title or f"{step['id']} · {step['title']}"[:200], read_text(brief_file) if brief_file else brief, deps
 
 
+def push_plan() -> None:
+    """Tell the bridge the plan as its file says now, before a worker starts: `lead brief` serves the notes a
+    step gained after it was registered from the bridge's copy (lead/plan_link.py § A NOTE ADDED AFTER THE
+    STEP WAS REGISTERED), and a note written while the bridge was down never reached it. Best effort and quiet."""
+    try:
+        path = mine()
+    except click.ClickException:
+        return
+    if not path:
+        return
+    try:
+        with plan_file.locked(Path(path)):
+            page = plan_file.read_page(Path(path))
+        loaded = plan_doc.checked(plan_doc.read_island(page))
+    except PlanError as err:
+        click.echo(f"plan not pushed before the spawn: {err}", err=True)
+        return
+    tell_rack(Path(path), loaded, page)
+
+
 def reconcile_plan() -> None:
     """Make the plan say what the run did, after a verb that may have moved the run (lead/plan_link.py).
     Best effort and quiet: a run with no tldrack plan, or a bridge without the routes, is nothing to say."""
@@ -446,6 +466,7 @@ def step_add(
 )
 def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
     """Start a worker session for a step: its own worktree, routed profile, parent = you."""
+    push_plan()
     show(post("spawn", {"step": step_id, "follow_up": follow_up, **({"respawn": True} if respawn else {})}))
     reconcile_plan()
 

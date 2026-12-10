@@ -636,3 +636,16 @@ def test_settled_state_leaves_a_busy_index_a_prompt_and_an_unknown_row_alone():
     assert settled_state("attention", entry("free", 100.0), shells_probe(0, calls)) == "attention"
     assert settled_state("free", entry("attention", 100.0), shells_probe(0, calls)) == "free"
     assert calls == []
+
+
+def test_an_unread_process_table_is_no_count_and_writes_nothing_for_an_idle_entry():
+    """Rule 7: zero children read from no table at all would turn a background row free for a tick."""
+    store = StatusStore()
+    store.set("vc-2", "background", None)
+    wall = store.versions()["vc-2"]["wall_at"]
+    processes = FakeProcesses(None)
+    log = []
+    arbiter = arbiter_for(store, {"vc-2": entry("free", wall + 1)}, wall + 1 + HOLD_SECONDS, log, processes)
+    assert arbiter.tick() == [] and store.get("vc-2")["state"] == "background"
+    processes.text = ""  # a table that reads, and holds no child: now it is free
+    assert arbiter.tick() == [("vc-2", "free")]

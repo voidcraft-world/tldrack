@@ -14,6 +14,24 @@ Who may call what (`Caller`: the session the CLI's pane names, resolved by main.
   operator's answers are inbox.py's, behind decision_secret.py.
 An agent shell runs as the same user (decision_secret.py owns that caveat). The guard that matters is that
 every verb is re-checked against the stored state.
+
+── A LONG TELL IS A FILE ─────────────────────────────────────────────────────
+A tell is typed as ONE line (pane_typist.py `one_line`): its line breaks become spaces, and past
+`LINE_MAX` it is cut with `…`. A review note is paragraphs, a list, a code block, often thousands of
+characters, so typed it arrived flattened and without its end, and nothing said so (LEAD plan "Keep a
+LEAD run moving overnight", step 2.4). So a tell is measured as the worker would read it, the WHOLE
+marked line, marker and `from=` included (brief.py `tell_line`): one that reaches the pane exactly as
+written (`pane_typist.typed_intact`) is typed; any other, by one character too, goes as a file.
+
+That file holds the lead's text byte for byte as UTF-8, nothing added, under the run's own private
+folder, `<run_root>/<run>/tells/<sha256[:16]>.md` (`plan_ask.keep_exact`: a folder only this account
+enters, a file only it reads, replaced atomically and read back). The typed line is `brief.NOTE_TELL`:
+the size, the path single-quoted and held to the prompt allow-list (`plan_ask.path_for_prompt`), the
+digest, and the text's first words. The line is what is queued, so a restart types it like any other,
+and the file is on disk before the line exists. A text that cannot be kept, or a folder a prompt
+cannot name, refuses the tell with its receipt; it never falls back to typing a cut copy. The tell's
+answer and its receipt carry `note` {path, sha256} (`brief.note_of`), so both say how it went.
+The files stay with the run's other records and go only with them (CLAUDE.md: cleanup is pressed, never scheduled).
 """
 
 from __future__ import annotations
@@ -34,7 +52,7 @@ from tldrack.attention import running_descendants
 from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
-from tldrack.lead import brief
+from tldrack.lead import brief, plan_link
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
@@ -103,9 +121,22 @@ from tldrack.pane_typist import (
     plain,
     still_drafted,
     submit,
+    typed_intact,
 )
 
 BODY_MAX = 600 * 1024
+#: The longest tell, in characters: the route's body cap, at the six bytes JSON may spend on one (§ A LONG TELL).
+TELL_MAX = 100_000
+#: How much of a refused tell its receipt's row keeps: its start, then its length (`refused_copy`).
+REFUSED_COPY_CHARS = 500
+
+
+def refused_copy(text: str) -> str:
+    """What a refused tell's queue row keeps of its text: a refused tell was never sent, so the row is a record of
+    what was refused, never a second copy of a note up to the body cap. Its start, and its length when cut."""
+    return text if len(text) <= REFUSED_COPY_CHARS else f"{text[:REFUSED_COPY_CHARS]}… ({len(text)} characters)"
+
+
 #: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
 #: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
 HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
@@ -247,6 +278,9 @@ class Bridge:
     capture: Callable[[str], str | None] = capture_pane
     press_enter: Callable[[str], bool] | None = None
     sleep: Callable[[float], None] = time.sleep
+    # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
+    # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
+    plan_for_path: Callable[[object], dict | None] = lambda path: None
 
 
 class LeadService:
@@ -1308,20 +1342,31 @@ class LeadService:
         live = self._live()
         _, run = self._lead(caller, live)
         step_id = str(payload.get("step") or "")
-        raw = " ".join(str(payload.get("text") or "").split())
+        text = payload.get("text")
+        raw: str = text if isinstance(text, str) else ""  # as written (§ A LONG TELL IS A FILE)
+        # JSON can carry half a surrogate pair, which neither a file nor the database can write: refused, and the
+        # refusal's own row keeps a copy that can be written.
+        unwritable = raw != raw.encode("utf-8", "replace").decode("utf-8")
+        if unwritable:
+            raw = raw.encode("utf-8", "replace").decode("utf-8")
         source = payload.get("from") if isinstance(payload.get("from"), str) else None
         qid = payload.get("question") if isinstance(payload.get("question"), str) and payload.get("question") else None
         step: dict | None = None
         try:
             step = self.runs.step(run["id"], step_id)
-            if not raw:
+            if not raw.strip():
                 raise LeadError("tell needs text")
+            if unwritable:
+                raise LeadError("a tell must be text: this one holds a character UTF-8 cannot write")
+            if len(raw) > TELL_MAX:
+                raise LeadError(f"a tell is at most {TELL_MAX} characters, and this is {len(raw)}: send a summary", 413)
             worker = self._worker_row(step, live)
             if worker is None:
                 raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+            line = self._tell_line(run, step["step_id"], raw, source)
         except LeadError as err:
             refused = self.tells.refuse(
-                run["id"], step_id, (step or {}).get("worker_session"), raw, err, question=qid, source=source
+                run["id"], step_id, (step or {}).get("worker_session"), refused_copy(raw), err, question=qid, source=source
             )
             return refused.status, refused_body(refused)
         # Past here the tell is queued or refused by `accept` alone: nothing after it may write a second receipt.
@@ -1330,13 +1375,13 @@ class LeadService:
                 queued_id, superseded = self.tells.accept(
                     run,
                     step,
-                    brief.tell_line(run, step["step_id"], raw, source),
+                    line,
                     self._identity(worker),
                     question=qid,
                     resolution=raw,
                     source=source,
                     supersede=bool(payload.get("supersede")),
-                    raw=raw,
+                    raw=refused_copy(raw),
                 )
             except TellRefused as err:
                 return err.status, refused_body(err)
@@ -1352,6 +1397,32 @@ class LeadService:
             self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
         return self._told(receipt, superseded, ahead)
 
+    def _tell_line(self, run: Mapping, step_id: str, text: str, source: str | None) -> str:
+        """The line a tell is queued as: the tell itself when it is typed intact, else the line naming the file it
+        is kept in (module note § A LONG TELL IS A FILE). A LeadError when it can be neither."""
+        typed = brief.tell_line(run, step_id, text, source)
+        if typed is not None:
+            return typed
+        data = text.encode("utf-8")  # `verb_tell` refused a text UTF-8 cannot write
+        try:
+            kept = plan_ask.keep_exact(self.run_root / run["id"] / "tells", data, "this long tell")
+            path = plan_ask.path_for_prompt(
+                str(kept), plan_ask.PATH_MAX, "the folder the rack keeps a long tell in", absolute=True
+            )
+        except PlanError as err:
+            raise LeadError(f"{err}; it was not sent, nor a cut copy of it", 503) from err
+        note = {
+            "path": path,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "chars": len(text),
+            "lines": len(text.splitlines()) or 1,
+            "gist": plan_ask.gist(text),
+        }
+        line = brief.note_line(run, step_id, note, source)
+        if not typed_intact(line) or brief.note_of(line) is None:
+            raise LeadError("the line naming this long tell's file would not type intact; it was not sent", 503)
+        return line
+
     @staticmethod
     def _told(receipt: Mapping[str, Any], superseded: int, ahead: int) -> tuple[int, dict]:
         """A tell's answer: its receipt's `id`, `outcome` and `reason`, and the fields a lead read before
@@ -1364,6 +1435,7 @@ class LeadService:
             "delivered": outcome == DELIVERED,
             "outcome": outcome,
             **({"reason": receipt["reason"]} if receipt.get("reason") else {}),
+            **({"note": receipt["note"]} if receipt.get("note") else {}),
             **({"superseded": superseded} if superseded else {}),
         }
         if outcome == QUEUED:
@@ -2220,7 +2292,9 @@ class LeadService:
 
     def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
-        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]))}
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
+        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]), notes)}
 
     def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())

@@ -50,6 +50,10 @@ _ISLAND = re.compile(re.escape(ISLAND_OPEN) + r"(.*?)" + re.escape(ISLAND_CLOSE)
 
 #: The largest plan block a file may carry, and the bridge will take.
 MAX_PLAN_BYTES = 512 * 1024
+#: A step's notes, as `validate` caps them: `add_note` refuses past it rather than cut what is already said.
+MAX_NOTES = 2000
+#: How a brief opens a step's notes. `lead/plan_link.py` `notes_to_add` reads a stored brief by it.
+NOTES_LEAD = "Notes: "
 
 
 class PlanError(ValueError):
@@ -253,7 +257,7 @@ _STEP = _record(
         "change": _text(0, 6000),
         "test": _text(0, 6000),
         "done_when": _text(0, 2000),
-        "notes": _text(0, 2000),
+        "notes": _text(0, MAX_NOTES),
         "claim": _or_null(_record({"by": _text(1, 120), "at": _text(0, 40)}, {})),
         "done": _or_null(_record({"at": _text(0, 40), "note": _text(0, 400)}, {})),
     },
@@ -480,7 +484,38 @@ def drop(plan: dict, step_id: str, reason: str) -> None:
     step["state"] = "dropped"
     step.pop("claim", None)
     said = f"Dropped: {' '.join(reason.split())}"
-    step["notes"] = f"{step['notes']}\n{said}"[:2000] if step.get("notes") else said[:2000]
+    step["notes"] = f"{step['notes']}\n{said}"[:MAX_NOTES] if step.get("notes") else said[:MAX_NOTES]
+
+
+def note_lines(notes: object) -> list[str]:
+    """A step's notes as its lines, blank ones dropped: one line per note `add_note` appended."""
+    return [line.strip() for line in str(notes or "").splitlines() if line.strip()]
+
+
+def add_note(plan: dict, step_id: str, text: str) -> bool:
+    """Append one note to a step a later session is still to run, as one line under what it already says.
+
+    A note is for the session that runs the step next, so a done or dropped step takes none: nobody would
+    read it. Whitespace folds to one line, which is what lets a reader see each note whole (`note_lines`)
+    and lets `lead/plan_link.py` serve a registered step exactly the notes its stored brief lacks. The
+    same note twice is said once (a retried `tldrack plan note`): False, and nothing changes. Past
+    `MAX_NOTES` it refuses, because cutting would drop a note someone already relies on."""
+    step = step_of(plan, step_id)
+    if step["state"] in SETTLED:
+        raise PlanError(f"{step_id} is {step['state']}: a note is for a step a session is still to run")
+    said = " ".join(text.split())
+    if not said:
+        raise PlanError("a note needs words")
+    if said in note_lines(step.get("notes")):
+        return False
+    notes = f"{step['notes']}\n{said}" if step.get("notes") else said
+    if len(notes) > MAX_NOTES:
+        raise PlanError(
+            f"{step_id}'s notes would be {len(notes)} characters, over {MAX_NOTES}: shorten this note, or move "
+            "what the notes say into the step's change or test"
+        )
+    step["notes"] = notes
+    return True
 
 
 def reopen(plan: dict, step_id: str) -> None:
@@ -590,9 +625,11 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     ]
     if step.get("files"):
         lines += ["", "Files:", *(f"  {path}" for path in step["files"])]
-    for key, title in (("change", "Change"), ("test", "Test"), ("done_when", "Done when"), ("notes", "Notes")):
+    for key, title in (("change", "Change"), ("test", "Test"), ("done_when", "Done when")):
         if step.get(key):
             lines += ["", f"{title}: {step[key]}"]
+    if step.get("notes"):
+        lines += ["", NOTES_LEAD + step["notes"]]
     if plan.get("rules") and rules:
         lines += ["", "## Rules for every step", plan["rules"]]
     elif plan.get("rules"):

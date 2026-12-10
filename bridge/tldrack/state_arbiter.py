@@ -19,7 +19,7 @@ That one rule covers every measured leak with no per-case branches: Esc
 (attention → busy), the early prompt (busy → attention ~5 s before the
 Notification hook), and an out-of-order Stop (free → busy).
 
-Three refinements make room for `background` (the turn is over, work still runs):
+Four refinements make room for `background` (the turn is over, work still runs):
 
 4. **The settle zone.** When both the stored state and the index's verdict mean
    "the turn is over" (`free` / `background`), the verdict wins regardless of
@@ -48,6 +48,13 @@ Three refinements make room for `background` (the turn is over, work still runs)
      a release that changes the wrapper would otherwise turn every real job into
      an unbacked one. Until some session on that version shows a job, its
      `shell` is believed as before.
+
+7. **An unread process table.** An index idle is `free` or `background` only by
+   its work-child count (rule 4). A tick whose process table could not be read
+   has no count, and writes nothing for an idle entry: reading that as zero
+   turned a background row `free` for a tick, which is a `stopped` wake to a
+   LEAD whose worker is waiting on a background test (lead/watcher.py § LIVE
+   CHILDREN). The stored state stands until a tick that can count.
 
 Writes are compare-and-set on the store's `seq` (`StatusStore.correct`), so a
 hook arriving between this read and this write is never overwritten. A
@@ -342,6 +349,8 @@ class StateArbiter:
         versions = self._store.versions()
         written: list[tuple[str, str]] = []
         for session, entry in sorted(index.items()):
+            if read is None and entry.state == "free":
+                continue  # rule 7: no count is not a zero
             current = versions.get(session)
             state = decide_correction(current, entry, now, work.get(session, 0), session in unbacked)
             if state is not None and self._write(session, current, state, message_for(entry, state)):

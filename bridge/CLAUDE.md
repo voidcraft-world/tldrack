@@ -19,7 +19,7 @@ tldrack profiles [--install-hooks ID]      # the launch profiles, and each one's
 tldrack notify [--init] [--test]           # phone push: state, make a topic, send a test
 tldrack permissions | next-step [--mode off|shadow|live] | decisions import|status
 tldrack mission … | lead … | ledger ingest|status|export|search|audience
-tldrack plan guide|new|check|draw|status|next|brief|claim|done|drop|reopen|sync|import   # a plan file; works with no bridge
+tldrack plan guide|new|check|draw|status|next|brief|claim|done|drop|note|reopen|sync|import   # a plan file; works with no bridge
 tldrack laya install|status|--help        # every word after `laya` goes to the checkout's plugins/laya/cli.py
 ```
 
