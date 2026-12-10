@@ -71,7 +71,7 @@ describe('what the window says of itself', () => {
             run('R1', { decisions: [decision('a', { blocking: true, assumption: null }), decision('b')] }),
             run('R2', { decisions: [decision('c')] }),
         ] }, []);
-        assert.deepEqual(decision_counts(groups), { waiting: 3, blocking: 1 });
+        assert.deepEqual(decision_counts(groups), { waiting: 3, blocking: 1, held: 0 });
         assert.equal(decisions_title(groups), 'Decisions · 3 waiting · 1 blocking');
         assert.equal(decisions_title(groups.slice(1)), 'Decisions · 1 waiting');
         assert.equal(decisions_title([]), 'Decisions · nothing waiting');
@@ -96,5 +96,22 @@ describe('the door to the window', () => {
         assert.match(window_page, /post_decision\(base_url, request\)/);
         assert.equal(/\bfetch\(/.test(window_page), false, 'every request goes through a client that owns its route');
         assert.equal(window_page.includes('X-VC-Decision-Secret'), false);
+    });
+});
+
+describe('a held run on the DECISIONS window (bridge/tldrack/lead/runs.py § A HELD RUN)', () => {
+    const hold = { at: 1, by: 'lead-R2', reason: 'operator: stop', waiting: { events: 1, questions: 0, blocking: 0, decisions: 0 } };
+
+    test('is its own entry with nothing else waiting, wherever its lead session went, and counted in the title', () => {
+        const groups = decision_groups({ runs: [
+            run('R1', { decisions: [decision('a')] }),
+            run('R2', { hold, lead_live: false, lead_session: 'lead-long-gone' }),
+            run('R3', { hold, state: 'ended' }),
+            run('R4'),
+        ] }, []);
+        assert.deepEqual(groups.map((group) => [group.run.id, group.hold?.reason ?? null]), [['R1', null], ['R2', 'operator: stop']]);
+        assert.deepEqual(decision_counts(groups), { waiting: 1, blocking: 0, held: 1 });
+        assert.equal(decisions_title(groups), 'Decisions · 1 waiting · 1 held');
+        assert.equal(decisions_title(groups.slice(1)), 'Decisions · 1 held');
     });
 });

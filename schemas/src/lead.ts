@@ -120,13 +120,20 @@ export type LeadStalled = z.infer<typeof lead_stalled_schema>;
  * On a `/snapshot` lead row (`lead.hold`) and a `/lead/state` run (`hold`). Owned by
  * `bridge/tldrack/lead/runs.py` § A HELD RUN (`hold_view`) — see the note there.
  */
+/** The bridge's cut for a hold's reason, in code points: `bridge/tldrack/lead/runs.py` `MAX_HOLD_REASON`. */
+export const MAX_HOLD_REASON = 400;
+
 export const lead_hold_schema = z.object({
     /** Epoch seconds the hold was set. */
     at: z.number(),
     /** The lead session that set it, on the operator's word. */
     by: z.string().max(200).nullable(),
-    /** The operator's words, as the lead relayed them. */
-    reason: z.string().max(400),
+    /**
+     * The operator's words, as the lead relayed them. The bridge cuts them at 400 CODE POINTS (runs.py
+     * `MAX_HOLD_REASON`, Python's `len`), so this bound counts the same unit: zod's `.max` counts UTF-16 units, and
+     * a reason of astral characters (an emoji is two) would fail it, read as null and drop the HELD tag silently.
+     */
+    reason: z.string().refine((text) => [...text].length <= MAX_HOLD_REASON, `at most ${MAX_HOLD_REASON} characters`),
     waiting: z.object({
         /** Events the lead has not heard: they wait for the resume. */
         events: z.number().int().min(0),

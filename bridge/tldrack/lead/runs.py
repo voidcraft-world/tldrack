@@ -116,8 +116,9 @@ hold as it is: a run held before its lead's host died is still held under the le
 - Honoured ahead of everything else: `next_actions` answers one `held` line and nothing else, so no spawn, merge,
   close, answer or end is suggested; and the store refuses the three verbs that advance a run, `spawn` (inside
   `note_spawn`'s claim), `end` (inside `end`) and `merge` (service.py `verb_merge`, read again right before the
-  `gh pr merge` is sent). A respawn reads it again right before it kills the worker it replaces, under the same lock
-  `lead hold` commits under, so a hold never leaves a worker killed with no successor.
+  `gh pr merge` is sent). A respawn reads it again right before it kills the worker it replaces, and claims the
+  step for the successor in that same block, under the lock `lead hold` commits under, so a hold never leaves a
+  worker killed with no successor.
 - Every other verb still works, because none of them advances the run past where the operator stopped it, and the
   operator may still speak through the lead while it is held:
   - `close`: verifies and finishes work that is already done; it starts nothing, and a worker that finished
@@ -145,7 +146,11 @@ hold as it is: a run held before its lead's host died is still held under the le
   nobody asked for is on the record in the run's own history, quoted. The lead skill names the verb.
 - The operator sees it: the lead's rack row carries `hold` (`hold_view`) and the rack draws HELD with its age and a
   count of what waits behind it (unheard events, worker questions and how many block, open decisions), on the same
-  rows as LEAD STALLED. A forgotten hold must never read as a quiet, healthy run.
+  rows as LEAD STALLED: the live lead's row, and for a run no live session leads, its lead's ended row and ↺ rows
+  (`/lead/state`'s `hold`, keyed by `lead_session`). Those rows age out (the ended list is capped, the closed list
+  too), so the run's own entry draws it as well: the DECISIONS page lists every held run, with nothing else
+  waiting or not, wherever its lead session went (`ui/src/decisions/decisions-model.ts`), and counts them in its
+  title. A forgotten hold must never read as a quiet, healthy run.
 - A hold never moves the boundary: the resumed run continues within the scope it had (§ THE OPERATOR'S BOUNDARY).
 - Both verbs are the lead's, by its key, on its own run only (lead/keys.py `LEAD_VERBS`): the operator holds a run by
   telling its lead, as they bound it. There is no pane button yet. One would be an operator verb behind the decision

@@ -61,6 +61,13 @@ describe('a held LEAD run', () => {
         assert.equal(lead_run_schema.parse({ ...run, hold }).hold?.waiting.blocking, 1);
     });
 
+    it('reads a reason the bridge cut at 400 code points, astral ones included', () => {
+        const emoji = '\u{1F6D1}'.repeat(400); // 400 code points, 800 UTF-16 units
+        assert.equal(session_lead_schema.parse({ run: 'R1', open_decisions: 0, hold: { ...hold, reason: emoji } }).hold?.reason, emoji);
+        const over = '\u{1F6D1}'.repeat(401);
+        assert.equal(session_lead_schema.parse({ run: 'R1', open_decisions: 0, hold: { ...hold, reason: over } }).hold, null);
+    });
+
     it('reads an older bridge as never held, and keeps the row when a hold cannot be read', () => {
         assert.equal(session_lead_schema.parse({ run: null, open_decisions: 0 }).hold, undefined);
         assert.equal(lead_run_schema.parse(run).hold, undefined);

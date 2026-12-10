@@ -37,6 +37,7 @@ The files stay with the run's other records and go only with them (CLAUDE.md: cl
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -1622,9 +1623,8 @@ class LeadService:
         if step["kind"] == "change" and not run.get("group_id"):
             run = self._ensure_group(run, base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
-        if respawn:
-            self._kill_unstarted(run, step, live, "respawn", spawning=True)
-        self.runs.note_spawn(
+        claim = functools.partial(
+            self.runs.note_spawn,
             run["id"],
             step["step_id"],
             expect=(step["state"],),
@@ -1633,6 +1633,10 @@ class LeadService:
             profile=profile,
             follow_up=follow_up,
         )
+        if respawn:
+            self._kill_unstarted(run, step, live, "respawn", spawning=True, claim=claim)
+        else:
+            claim()
         if step["kind"] == "change" and branch not in workers:
             # `start_sha` is the commit this branch is cut from, so the PR's published-base check holds
             # it to the run’s base at spawn, which may advance after group creation.
@@ -2572,12 +2576,22 @@ class LeadService:
         if why:
             raise LeadError(f"{step['step_id']}'s worker ({step['worker_session']}) is live and {why}: no {verb} of it", 409)
 
-    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str, *, spawning: bool = False) -> str:
+    def _kill_unstarted(
+        self,
+        run: Mapping,
+        step: Mapping,
+        live: Mapping[str, dict],
+        verb: str,
+        *,
+        spawning: bool = False,
+        claim: Callable[[], object] | None = None,
+    ) -> str:
         """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
         check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay.
         `spawning`: a respawn, which re-reads the operator's boundary and hold just before the kill, so a scope narrowed
-        or a hold set since `verb_spawn` checked leaves the worker alive rather than killed with no successor. Both reads
-        are under `_typing`, which `lead hold` commits under too, so no hold lands between this read and the kill."""
+        or a hold set since `verb_spawn` checked leaves the worker alive rather than killed with no successor. `claim`:
+        the respawn's `note_spawn`, taken right after the kill. The hold read, the kill and the claim are one `_typing`
+        block, which `lead hold` commits under too, so no hold lands anywhere between the read and the claim."""
         session = step["worker_session"]
         self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
         with self._typing:  # no flush is mid-submit while this holds
@@ -2601,6 +2615,8 @@ class LeadService:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
             # The pane is gone: a line typed into it goes too (`typed_too`), or it waits a day and holds the next brief.
             self.typist.drop_pending(session, f"its worker was killed by {verb}, never started", typed_too=True)
+            if claim is not None:
+                claim()
         self.runs.event(run["id"], "killed_unstarted", step["step_id"], {"session": session, "verb": verb})
         return session
 

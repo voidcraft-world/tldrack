@@ -13,7 +13,17 @@ from test_lead_unstarted import unstarted
 from tldrack import plan_doc, rack_db
 from tldrack.lead import brief
 from tldrack.lead import cli as lead_cli
-from tldrack.lead.runs import LeadError, LeadRuns, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
+from tldrack.lead.runs import (
+    MAX_HOLD_REASON,
+    LeadError,
+    LeadRuns,
+    deps_met,
+    kind_token,
+    next_actions,
+    scope_answer,
+    scope_options,
+    spawn_cap,
+)
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.service import LeadService
 
@@ -848,3 +858,33 @@ def test_what_a_hold_still_allows(tmp_path):
     assert service.runs.step(run_id, "S4")["state"] == "pending" and key and asked["asked"]
     assert [a["verb"] for a in ok(service.handle("status", {}, lead))["next"]] == ["held"], "still held, still one line"
     assert service.handle("spawn", {"step": "S4"}, lead)[0] == 409
+
+
+def test_a_hold_pressed_during_a_respawns_kill_waits_for_its_successor_to_be_claimed(tmp_path):
+    service, fake, _clock, lead, run_id, sessions = unstarted(tmp_path)
+    kill = service.bridge.kill
+    holding: list[threading.Thread] = []
+
+    def held_mid_kill(session):  # the operator's hold arrives between the kill and the claim
+        answer = kill(session)
+        thread = threading.Thread(target=lambda: service.handle("hold", {"reason": "operator: stop"}, lead))
+        thread.start()
+        holding.append(thread)
+        thread.join(0.3)
+        assert thread.is_alive(), "the hold waits for the respawn's block: it cannot land between kill and claim"
+        return answer
+
+    service.bridge.kill = held_mid_kill
+    ok(service.handle("spawn", {"step": "S1", "respawn": True}, lead))
+    holding[0].join(5)
+    step = service.runs.step(run_id, "S1")
+    assert step["attempts"] == 2 and fake.killed == [sessions["S1"]], "the successor was claimed before the hold"
+    assert service.runs.run(run_id)["hold"]["reason"] == "operator: stop", "and the hold landed right after"
+
+
+def test_a_hold_reason_is_cut_in_code_points_the_schema_reads(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("hold", {"reason": "\U0001f6d1" * 500}, lead))
+    reason = service.runs.run(run_id)["hold"]["reason"]
+    assert len(reason) == MAX_HOLD_REASON and reason.endswith("…"), "schemas/src/lead.ts reads 400 code points"

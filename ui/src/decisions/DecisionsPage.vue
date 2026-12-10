@@ -5,7 +5,8 @@
  *
  * WHY A WINDOW. The rack draws a lead's decisions on the opened row's card: one lead at a time, in a
  * pane a few hundred pixels wide. That is the right place to notice a decision and a poor place to
- * read six hundred characters and choose. Here every run with something waiting is listed, a detail
+ * read six hundred characters and choose. Here every run with something waiting is listed (a held run
+ * too: it waits for the operator's own prompt, and here it is drawn wherever its lead went), a detail
  * is never cut, and the type is a reading size on any monitor. The card is the rack's own component
  * (`agent-rack/LeadDecisionsCard.vue`, `reader`), so a verb means here exactly what it means there.
  *
@@ -21,6 +22,9 @@ import LeadDecisionsCard from '../agent-rack/LeadDecisionsCard.vue';
 import {
     decision_notice,
     fetch_lead_state,
+    held_label,
+    held_title,
+    hold_blocks,
     post_decision,
     type DecisionRequest,
     type LeadState,
@@ -38,6 +42,8 @@ const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const page = (name: string): string => new URL(name, window.location.href).href;
 
 const lead = ref<LeadState | null>(null);
+/** The clock a HELD tag's age reads: moved on every poll. */
+const now_s = ref(Date.now() / 1000);
 const sessions = ref<DecisionSessionRow[]>([]);
 /** The first poll came back, with or without an answer: until then the page claims nothing. */
 const asked = ref(false);
@@ -65,6 +71,7 @@ async function poll(): Promise<void> {
     reachable.value = next_lead !== null;
     if (next_lead) lead.value = next_lead;
     if (next_sessions) sessions.value = next_sessions;
+    now_s.value = Date.now() / 1000;
     asked.value = true;
 }
 
@@ -114,6 +121,8 @@ async function decide(request: DecisionRequest): Promise<void> {
             <span v-if="counts.waiting > 0" class="fui-tag">{{ counts.waiting }} waiting</span>
             <span v-if="counts.blocking > 0" class="fui-tag fui-tag--warn"
                 title="A blocking decision keeps its steps parked until you answer">{{ counts.blocking }} blocking</span>
+            <span v-if="counts.held > 0" class="fui-tag"
+                title="A held run waits for your own prompt to its lead: only your words lift a hold">{{ counts.held }} held</span>
             <span class="decisions__grow"></span>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
         </header>
@@ -135,8 +144,13 @@ async function decide(request: DecisionRequest): Promise<void> {
                     <b>{{ group.lead ?? 'No lead session' }}</b>
                     <span v-if="!group.run.lead_live" class="fui-tag"
                         title="No live session leads this run: an answer is recorded, and the run takes it up when a lead resumes it">LEAD NOT RUNNING</span>
+                    <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
+                         § A HELD RUN — see the note there. Here on the run's own entry, wherever its lead went. -->
+                    <span v-if="group.hold" :class="['fui-tag', { 'fui-tag--warn': hold_blocks(group.hold) }]" role="status"
+                        :title="held_title(group.hold, now_s)" :aria-label="held_title(group.hold, now_s)">{{ held_label(group.hold, now_s) }}</span>
                 </p>
-                <LeadDecisionsCard reader :run="group.run" :decisions="group.decisions" :frozen="frozen" @decide="decide" />
+                <LeadDecisionsCard reader v-if="group.decisions.length > 0" :run="group.run" :decisions="group.decisions"
+                    :frozen="frozen" @decide="decide" />
             </section>
         </main>
     </div>
