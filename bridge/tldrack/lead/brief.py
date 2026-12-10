@@ -82,7 +82,7 @@ def merge_line(merge: str) -> str:
 def scope_words(scope: Mapping[str, Any] | None, asked: str | None = None, outside: Iterable[str] = ()) -> str:
     """The operator's boundary for a run as a lead reads it (lead/runs.py § THE OPERATOR'S BOUNDARY): what it
     allows and who said it. `asked`: the open inbox question that will set or change it. `outside`: under a wave
-    scope, the run steps that deliver no plan step (runs.py `outside_plan`)."""
+    scope, the run steps allowed outside the plan (runs.py `outside_steps`)."""
     pending = f"; the operator is asked in {asked}" if asked else ""
     beyond = list(outside)
     if beyond:
@@ -286,7 +286,7 @@ def step_line(
     waiting: Mapping[str, Any] | None = None,
     label: str | None = None,
     brief_hold: str | None = None,
-    outside_plan: bool = False,
+    outside_plan: str | None = None,
 ) -> str:
     """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
     (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
@@ -320,7 +320,7 @@ def step_line(
     if step["after"]:
         bits.append(f"after {', '.join(step['after'])}")
     if outside_plan:
-        bits.append("outside the plan")
+        bits.append(f"outside the plan: {outside_plan}")
     if parked_by:
         bits.append(f"PARKED by {', '.join(parked_by)}")
     if waiting:

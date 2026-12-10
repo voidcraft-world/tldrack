@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 from lead_fakes import OpenGate, build, worker_appears, launch_and_start, ok, publish
+from test_lead_unstarted import unstarted
 
 from tldrack import plan_doc, rack_db
 from tldrack.inbox import Inbox
@@ -285,16 +286,18 @@ def test_a_bounded_run_keeps_its_wave_across_a_restart_and_an_adoption(tmp_path)
     assert status == 403 and "3.1 is wave 3" in body["error"] and "through wave 2" in body["error"]
     status, body = service.handle("step", {"id": "S6", "title": "3.1 · the next wave", "brief": "b"}, lead)
     assert status == 403, "the title join counts as naming the plan step"
-    ok(add(service, lead, "S7"))  # a repair: it delivers no plan step, so the wave does not bound it
+    status, body = add(service, lead, "S7")
+    assert status == 403 and "--outside-plan" in body["error"], "outside the plan is said, never a fallthrough"
+    ok(service.handle("step", {"id": "S7", "title": "fix CI", "brief": "b", "outside_plan": "CI is red on main"}, lead))
     text = ok(service.handle("status", {}, lead))["text"]
     assert "· 1 step outside the plan (S7)" in text
-    assert [line for line in text.splitlines() if line.startswith("S7 ")][0].endswith("outside the plan")
+    assert [line for line in text.splitlines() if line.startswith("S7 ")][0].endswith("outside the plan: CI is red on main")
     assert {s["step_id"]: s["outside_plan"] for s in service.state_view()["runs"][0]["steps"]} == {
-        "S1": False,
-        "S2": False,
-        "S3": False,
-        "S4": False,
-        "S7": True,
+        "S1": None,
+        "S2": None,
+        "S3": None,
+        "S4": None,
+        "S7": "CI is red on main",
     }
 
     # The lead dies, the bridge restarts, and a fresh lead adopts the run.
@@ -509,8 +512,8 @@ def test_a_dismissal_or_keep_never_widens_a_recorded_scope(tmp_path):
     assert "the scope is unchanged" in ok(service.handle("status", {}, lead))["text"]
 
 
-def test_a_repair_step_with_no_plan_step_runs_inside_the_wave_on_a_historical_and_a_fresh_run(tmp_path):
-    # Historical: the repair was registered before any scope was recorded, and a plan step waits on it.
+def test_a_repair_registered_before_the_scope_runs_and_what_waits_on_it_spawns_once_it_merges(tmp_path):
+    """The deadlock case: a step with no plan step, registered before any wave was recorded, with a plan step after it."""
     service, fake, _ = build(tmp_path)
     lead, run_id = start_on_plan(service, fake)
     ok(add(service, lead, "R1"))
@@ -519,19 +522,45 @@ def test_a_repair_step_with_no_plan_step_runs_inside_the_wave_on_a_historical_an
     ok(service.handle("status", {}, lead))
     [question] = service.inbox.open_rows(run_id)
     service.inbox.answer(question["key"], "option", "Through wave 2")
+    assert service.runs.run(run_id)["scope"]["before"] == ["R1"]
     view = ok(service.handle("status", {}, lead))
     assert ("spawn", "R1") in [(a["verb"], a["step"]) for a in view["next"]], "never held: nothing would ever start"
-    assert "1 step outside the plan (R1)" in view["text"]
+    assert "1 step outside the plan (R1)" in view["text"] and "outside the plan: registered before the scope" in view["text"]
     ok(service.handle("spawn", {"step": "R1"}, lead))
     service.runs.update_step(run_id, "R1", state="reopened")
     ok(service.handle("spawn", {"step": "R1", "follow_up": True}, lead))
+    assert service.handle("spawn", {"step": "S1"}, lead)[0] == 409, "S1 waits for the repair's merge"
+    fake.worktree.worker(service.runs.step(run_id, "R1")["branch"]).update(pr_state="merged")
+    assert ("spawn", "S1") in [(a["verb"], a["step"]) for a in ok(service.handle("status", {}, lead))["next"]]
+    ok(service.handle("spawn", {"step": "S1"}, lead))
 
-    # Fresh and bounded: a repair registers and spawns; a plan step past the wave still does not.
-    service, fake, _ = build(tmp_path / "fresh")
-    lead, run_id = start_on_plan(service, fake, through_wave=1)
-    ok(add(service, lead, "R1"))
+
+def test_outside_the_plan_is_said_and_a_step_added_to_the_plan_later_is_past_the_wave(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=2)
+    # The plan is edited after the run froze its copy: 3.2 joins it. Named by flag or by title, it is refused.
+    status, body = add(service, lead, "S1", "3.2")
+    assert status == 403 and "3.2 is not in the plan this run froze" in body["error"]
+    status, body = service.handle("step", {"id": "S1", "title": "3.2 · auth", "brief": "b"}, lead)
+    assert status == 403 and "its title names 3.2" in body["error"]
+    status, body = service.handle("step", {"id": "S1", "title": "3.2 · auth", "brief": "b", "outside_plan": "x"}, lead)
+    assert status == 403 and "its title names 3.2" in body["error"], "the flag cannot launder a plan id"
+    status, body = service.handle("step", {"id": "S1", "title": "Step 4.1: auth", "brief": "b"}, lead)
+    assert status == 403 and "--outside-plan" in body["error"], "a title the id pattern cannot read is no plan step"
+    # The flag: said, stored, and only for work the plan does not name.
+    assert service.handle("step", {"id": "S1", "title": "t", "brief": "b", "outside_plan": "  "}, lead)[0] == 400
+    assert (
+        service.handle("step", {"id": "S1", "title": "t", "brief": "b", "plan_step": "2.1", "outside_plan": "r"}, lead)[0] == 400
+    )
+    status, body = service.handle("step", {"id": "S1", "title": "2.1 · x", "brief": "b", "outside_plan": "r"}, lead)
+    assert status == 403 and "delivers plan step 2.1" in body["error"]
+    ok(service.handle("step", {"id": "R1", "title": "Fix the flaky test", "brief": "b", "outside_plan": "main is red"}, lead))
+    assert service.runs.step(run_id, "R1")["outside_plan"] == "main is red"
     ok(service.handle("spawn", {"step": "R1"}, lead))
-    assert add(service, lead, "S2", "2.1")[0] == 403
+    # Under the whole plan, a step with no plan step needs no flag.
+    service, fake, _ = build(tmp_path / "whole")
+    lead, run_id = start_on_plan(service, fake, whole_plan=True)
+    ok(add(service, lead, "R1"))
 
 
 def test_only_a_question_the_bridge_opened_is_the_scope_question(tmp_path):
@@ -580,3 +609,19 @@ def test_the_claim_rechecks_the_scope_and_a_repeated_ask_says_its_reason_was_not
     assert again["asked"] == first["asked"]
     assert f"{first['asked']} is already open, so your reason was not recorded" in again["text"]
     assert "and urgent" not in service.inbox.get(first["asked"])["detail"]
+
+
+def test_a_respawn_reads_the_scope_again_before_it_kills_the_worker(tmp_path):
+    service, fake, _clock, lead, run_id, sessions = unstarted(tmp_path)
+    looked = service.bridge.capture
+
+    def narrowed_meanwhile(session):  # the operator's answer lands while the respawn checks the pane
+        with service.runs.db.write() as conn:
+            conn.execute("UPDATE lead_runs SET scope = ? WHERE id = ?", (json.dumps({"kind": "registered", "steps": []}), run_id))
+        return looked(session)
+
+    service.bridge.capture = narrowed_meanwhile
+    status, body = service.handle("spawn", {"step": "S1", "respawn": True}, lead)
+    assert status == 403 and "its worker lives" in body["error"]
+    assert fake.killed == [] and any(r["session"] == sessions["S1"] for r in fake.rows), "no kill without a successor"
+    assert service.runs.step(run_id, "S1")["attempts"] == 1

@@ -191,13 +191,14 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
-#: The operator's boundary for a run, the plan's waves it was resolved against, and the inbox question that asks
-#: for it: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the note there. A run started before these columns has
+#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
+#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the note there. A run started before these columns has
 #: NULL `scope`, read as unrecorded, never guessed.
 _SCHEMA_V8 = """
 ALTER TABLE lead_runs ADD COLUMN scope TEXT;
 ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
 ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
+ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
 """
 
 MIGRATIONS: tuple[str, ...] = (

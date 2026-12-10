@@ -306,9 +306,24 @@ def step() -> None:
 )
 @click.option("--lane", type=click.Choice(["claude", "codex", "any"]), default="claude", show_default=True)
 @click.option("--after", multiple=True, help="A step that must land first (repeat).")
+@click.option(
+    "--outside-plan",
+    "outside_plan",
+    help="Why this step is work the plan does not name (a repair, a follow-on). A run bounded to a wave registers a "
+    "step with no --plan-step only with it (lead/runs.py § THE OPERATOR'S BOUNDARY).",
+)
 def step_add(
-    step_id: str, title: str | None, brief_file: str | None, plan_step: str | None, kind: str, lane: str, after: tuple[str, ...]
+    step_id: str,
+    title: str | None,
+    brief_file: str | None,
+    plan_step: str | None,
+    kind: str,
+    lane: str,
+    after: tuple[str, ...],
+    outside_plan: str | None,
 ) -> None:
+    if plan_step and outside_plan is not None:
+        raise click.UsageError("a step that delivers --plan-step is not outside the plan: give one or the other")
     if plan_step:
         name, brief, deps = from_plan_step(plan_step, title, brief_file, after)
     elif title and brief_file:
@@ -316,6 +331,8 @@ def step_add(
     else:
         raise click.UsageError("give --title and --brief-file, or --plan-step for a step of the run's tldrack plan")
     body = {"id": step_id, "title": name, "brief": brief, "kind": kind, "lane": lane, "after": deps}
+    if outside_plan is not None:
+        body["outside_plan"] = outside_plan
     show(post("step", {**body, "plan_step": plan_step} if plan_step else body))
 
 

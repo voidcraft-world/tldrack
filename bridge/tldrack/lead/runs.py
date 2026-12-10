@@ -50,10 +50,16 @@ compacted, replaced or adopted lost it and scheduled the rest of the plan. So it
 - `wave`: through wave N, resolved at the moment it is set against the plan's dependency depths
   (plan_doc.py `waves`, frozen with it as `plan_waves`) into the plan steps it authorizes. A run step that
   delivers a plan step (`plan_step`, else its title: lead/plan_link.py `plan_step_of`) must deliver one of
-  those to be registered or spawned, follow-ups included. A step that delivers NO plan step (a repair, a
-  follow-on) is allowed and shown as outside the plan (`outside_plan`): refusing it would deadlock a run
-  inside its own wave, since what waits on a repair could never start, and would only punish honest
-  labelling, because a title that opens with a plan step id passes.
+  those to be registered or spawned, follow-ups included. Work the plan does not name (a repair, a follow-on)
+  is outside the plan, and that is an explicit, recorded choice, never a fallthrough: a fallthrough let a
+  step added to the plan AFTER the run froze its copy register as "no plan step" and escape the wave. So:
+  - a `--plan-step`, or a title that opens with an id shaped like the plan's ids (`plan_id_claim`), that is
+    not in the frozen plan is refused: it names later work the operator never authorized;
+  - a step that delivers no plan step registers only with `--outside-plan "why"`, stored on the step
+    (`lead_steps.outside_plan`) and shown wherever the run is read (`outside_steps`);
+  - a step already registered with no plan step when an answer set the wave (`before` on the scope) stays
+    spawnable. Refusing it would deadlock the run inside its own wave: what waits on that repair could
+    never start.
 - `registered`: no more steps. The run finishes the steps it holds and registers none.
 - None: unrecorded. A run started before the `scope` column existed never said, and a guess would be the bug this fixes. Its
   registered steps still spawn (its lead registered them while it knew), a new one is refused, and the bridge
@@ -308,9 +314,24 @@ def plan_step_in(step: Mapping[str, Any], waves: Mapping[str, int]) -> str | Non
     return plan_step_of(step, {"steps": [{"id": sid} for sid in waves]})
 
 
+def _shape(token: str) -> str:
+    return re.sub(r"[A-Za-z]+", "a", re.sub(r"\d+", "9", token))
+
+
+def plan_id_claim(title: object, waves: Mapping[str, int]) -> str | None:
+    """The id a title opens with when it is shaped like the plan's own step ids (`3.2` beside `1.1`, `24.2`), whether
+    or not the plan holds it, else None. A word such as `Fix` or a run step id such as `S7` claims no plan step."""
+    from tldrack.lead.plan_link import leading_tokens  # plan_link reads this module's kinds: imported at use
+
+    shapes = {_shape(sid) for sid in waves}
+    tokens = leading_tokens(title)
+    return next((t for t in tokens[1:] if re.search(r"\d", t) and _shape(t) in shapes), None)
+
+
 def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bool = False) -> str | None:
     """Why `step` is past the run's boundary, or None when the operator's scope allows it (§ THE OPERATOR'S
-    BOUNDARY). `adding`: the step is being registered, which an unrecorded or `registered` scope refuses."""
+    BOUNDARY). `adding`: the step is being registered, which an unrecorded or `registered` scope refuses, and
+    which under a wave holds a step to naming a plan step of the frozen plan or saying why it is outside it."""
     scope = run.get("scope")
     if scope is None:
         return "the operator's boundary for this run is not recorded" if adding else None
@@ -322,21 +343,43 @@ def scope_refusal(run: Mapping[str, Any], step: Mapping[str, Any], *, adding: bo
     if kind != SCOPE_WAVE:
         return None
     waves = run.get("plan_waves") or {}
-    target = plan_step_in(step, waves)
+    target, reason = plan_step_in(step, waves), step.get("outside_plan")
+    named = step.get("plan_step")
+    if adding and named is not None and named not in waves:
+        return f"plan step {named} is not in the plan this run froze, so it is past the operator's boundary"
     if target is None:
-        return None  # outside the plan, which the wave does not bound (`outside_plan`)
+        claim = plan_id_claim(step.get("title"), waves)
+        if adding and claim is not None:
+            return f"its title names {claim}, which is not in the plan this run froze, so it is past the operator's boundary"
+        if reason or (not adding and step.get("step_id") in scope.get("before", ())):
+            return None  # outside the plan, said so (`outside_steps`)
+        return (
+            "it delivers no plan step of the plan this run froze: name one with --plan-step, or, for work the plan "
+            'does not name, add it with --outside-plan "why"'
+        )
+    if adding and reason:
+        return f"it delivers plan step {target}, so it is not outside the plan: drop --outside-plan"
     if target not in scope.get("plan_steps", ()):
         return f"plan step {target} is wave {waves[target]}, past the operator's boundary (through wave {scope['wave']})"
     return None
 
 
-def outside_plan(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) -> list[str]:
-    """Under a wave scope, the run steps that deliver no plan step: allowed, and shown as outside the plan."""
+#: What `outside_steps` says of a step that was registered with no plan step before the wave was set.
+REGISTERED_BEFORE = "registered before the scope was recorded"
+
+
+def outside_steps(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Under a wave scope, each run step allowed outside the plan, with why: its `--outside-plan` reason, or
+    `REGISTERED_BEFORE`. In step order."""
     scope = run.get("scope") or {}
     if scope.get("kind") != SCOPE_WAVE:
-        return []
-    waves = run.get("plan_waves") or {}
-    return [s["step_id"] for s in steps if plan_step_in(s, waves) is None]
+        return {}
+    waves, before = run.get("plan_waves") or {}, set(scope.get("before", ()))
+    out: dict[str, str] = {}
+    for s in steps:
+        if plan_step_in(s, waves) is None and (s.get("outside_plan") or s["step_id"] in before):
+            out[s["step_id"]] = s.get("outside_plan") or REGISTERED_BEFORE
+    return out
 
 
 def _run_row(r: sqlite3.Row) -> dict:
@@ -587,6 +630,7 @@ class LeadRuns:
         lane: object = "claude",
         after: Iterable[str] = (),
         plan_step: object = None,
+        outside_plan: object = None,
     ) -> dict:
         if not isinstance(step_id, str) or not STEP_ID_RE.fullmatch(step_id):
             raise LeadError("a step id is a short token such as S1")
@@ -605,6 +649,12 @@ class LeadRuns:
         # The plan step this step delivers (lead/plan_link.py). Shape only: the bridge does not hold the plan file.
         if plan_step is not None and (not isinstance(plan_step, str) or not PLAN_ID.fullmatch(plan_step)):
             raise LeadError("a plan step is an id from the plan, such as 24.2")
+        # Why this step is work the plan does not name (§ THE OPERATOR'S BOUNDARY), or None.
+        outside = flat(outside_plan, 200) or None
+        if outside_plan is not None and outside is None:
+            raise LeadError('say why the step is outside the plan: --outside-plan "…"')
+        if outside is not None and plan_step is not None:
+            raise LeadError("a step that names --plan-step is not outside the plan: give one or the other")
         with self.db.write() as conn:
             run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
             if run is None or run["state"] != "open":
@@ -617,13 +667,14 @@ class LeadRuns:
             missing = [d for d in deps if d not in known]
             if missing:
                 raise LeadError(f"after names unknown steps: {', '.join(missing)} (add them first)")
-            why = scope_refusal(_run_row(run), {"step_id": step_id, "title": name, "plan_step": plan_step}, adding=True)
+            candidate = {"step_id": step_id, "title": name, "plan_step": plan_step, "outside_plan": outside}
+            why = scope_refusal(_run_row(run), candidate, adding=True)
             if why is not None:
                 raise LeadError(f"{step_id} is not registered: {why}", 403)
             conn.execute(
-                "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state, plan_step) "
-                "VALUES (?,?,?,?,?,?,?,?, 'pending', ?)",
-                (run_id, step_id, len(known), name, text, kind, lane, json.dumps(deps), plan_step),
+                "INSERT INTO lead_steps (run_id, step_id, ord, title, brief, kind, lane, after, state, plan_step, "
+                "outside_plan) VALUES (?,?,?,?,?,?,?,?, 'pending', ?, ?)",
+                (run_id, step_id, len(known), name, text, kind, lane, json.dumps(deps), plan_step, outside),
             )
             conn.execute("UPDATE lead_runs SET spawn_cap = ? WHERE id = ?", (spawn_cap(len(known) + 1), run_id))
         return self.step(run_id, step_id)
@@ -889,7 +940,8 @@ class LeadRuns:
         if held and current is not None:
             self._event(conn, run_id, "scope_kept", None, {"decision": key, "verb": verb, "scope": current})
             return {"reopened": []}
-        registered = [r[0] for r in conn.execute("SELECT step_id FROM lead_steps WHERE run_id = ? ORDER BY ord", (run_id,))]
+        rows = [_row(r) for r in conn.execute("SELECT * FROM lead_steps WHERE run_id = ? ORDER BY ord", (run_id,))]
+        registered = [r["step_id"] for r in rows]
         scope: dict | None
         if held:
             how = "dismissed" if verb == "dismiss" else None
@@ -899,6 +951,9 @@ class LeadRuns:
         if scope is None:
             self._event(conn, run_id, "scope_unclear", None, {"decision": key, "answer": decision.get("answer")})
             return {"reopened": []}
+        if scope["kind"] == SCOPE_WAVE:
+            # Registered with no plan step and no reason, before any wave said one was needed: still spawnable.
+            scope["before"] = [r["step_id"] for r in rows if plan_step_in(r, waves) is None and not r.get("outside_plan")]
         conn.execute("UPDATE lead_runs SET scope = ? WHERE id = ?", (json.dumps(scope), run_id))
         self._event(conn, run_id, "scope", None, {"decision": key, "scope": scope})
         return {"reopened": [], "scope": scope}

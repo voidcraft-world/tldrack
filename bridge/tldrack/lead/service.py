@@ -73,7 +73,7 @@ from tldrack.lead.runs import (
     deps_met,
     merged_overlay,
     next_actions,
-    outside_plan,
+    outside_steps,
     plan_step_in,
     plan_waves_of,
     SCOPE_SOURCE,
@@ -600,7 +600,7 @@ class LeadService:
         worker_rows = {s["step_id"]: self._worker_row(s, live) for s in steps}
         waiting = self._waiting()
         brief_holds = self._brief_holds()
-        outside = outside_plan(run, steps)
+        outside = outside_steps(run, steps)
         lines = [
             brief.step_line(
                 s,
@@ -610,7 +610,7 @@ class LeadService:
                 waiting=waiting.get(s.get("worker_session") or ""),
                 brief_hold=brief_holds.get(s.get("worker_session") or ""),
                 label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
-                outside_plan=s["step_id"] in outside,
+                outside_plan=outside.get(s["step_id"]),
             )
             for s in steps
         ]
@@ -754,6 +754,7 @@ class LeadService:
                 lane=item.get("lane", "claude"),
                 after=item.get("after") or (),
                 plan_step=item.get("plan_step"),
+                outside_plan=item.get("outside_plan"),
             )
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
@@ -837,7 +838,7 @@ class LeadService:
             run = self._ensure_group(run, base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
         if respawn:
-            self._kill_unstarted(run, step, live, "respawn")
+            self._kill_unstarted(run, step, live, "respawn", spawning=True)
         self.runs.note_spawn(
             run["id"],
             step["step_id"],
@@ -1515,9 +1516,11 @@ class LeadService:
         if why:
             raise LeadError(f"{step['step_id']}'s worker ({step['worker_session']}) is live and {why}: no {verb} of it", 409)
 
-    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str) -> str:
+    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str, *, spawning: bool = False) -> str:
         """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
-        check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay."""
+        check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay.
+        `spawning`: a respawn, which re-reads the operator's boundary just before the kill, so a scope narrowed
+        since `verb_spawn` checked it leaves the worker alive rather than killed with no successor."""
         session = step["worker_session"]
         self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
         with self._typing:  # no flush is mid-submit while this holds
@@ -1528,6 +1531,10 @@ class LeadService:
             if why is None and WORKING_MARKER in plain(self.bridge.capture(session) or "").lower():
                 why = "its pane draws a running turn"
             self._refuse_unless_unstarted(step, why, verb)
+            if spawning:
+                past = scope_refusal(self.runs.run(run["id"]), self.runs.step(run["id"], step["step_id"]))
+                if past is not None:
+                    raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {past}", 403)
             status, body = self.bridge.kill(session)
             if status >= 400:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
@@ -1640,7 +1647,7 @@ class LeadService:
         return key if found is not None and found["state"] == "open" and found["source"] == SCOPE_SOURCE else None
 
     def _outside(self, run: Mapping) -> list[str]:
-        return outside_plan(run, self.runs.steps(run["id"]))
+        return list(outside_steps(run, self.runs.steps(run["id"])))
 
     def _plan_waves(self, run: Mapping) -> dict:
         """`run` with its plan's waves known: a run with no `plan_waves` reads them once off its own frozen plan copy,
@@ -1778,7 +1785,7 @@ class LeadService:
             parked = self.inbox.parked_steps(run["id"])
             run_steps = self.runs.steps(run["id"])
             # Under a wave scope, the steps that deliver no plan step (runs.py § THE OPERATOR'S BOUNDARY).
-            outside = outside_plan(run, run_steps)
+            outside = outside_steps(run, run_steps)
             for s in run_steps:
                 w = workers.get(s.get("branch") or "") or {}
                 steps.append(
@@ -1800,7 +1807,8 @@ class LeadService:
                         "plan_step": s.get("plan_step"),
                         # What the plan's tick reads (lead/close.py § MERGE EVIDENCE): null until its PR is verified merged.
                         "merge_proof": merge_proof(s),
-                        "outside_plan": s["step_id"] in outside,
+                        # Why it is work outside the plan under a wave scope, else null.
+                        "outside_plan": outside.get(s["step_id"]),
                     }
                 )
             lead = self._lead_row(run, live)
