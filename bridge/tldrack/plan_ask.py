@@ -28,10 +28,16 @@ door here carries ONE line: `send-keys -l` types a newline as Enter (`pane_typis
 prompt is one bounded line (`main.spawn_prompt_error`). So NEW PLAN takes up to `ABOUT_MAX` characters,
 line breaks and all, and only a request that is one short typeable line (`ABOUT_LINE_MAX`) is written
 into the line itself. Anything else is kept whole and word for word in `<state>/plan-asks/<hash>.md`
-(`keep_brief`), and the line names that file, with the request's first words (`_gist`) so the operator
+(`keep_brief`), and the line names that file, with the request's first words (`gist`) so the operator
 knows the draft and the rack can label the session. It is `error_fix.py`'s shape: the keyboard gets
 fixed text and a path the BRIDGE made, never the page's text. The file is named by its content, so the
 same request asked twice is one file, and one older than `BRIEF_KEEP_SECONDS` goes at the next write.
+
+`keep_exact` is the one writer of such a file, and a LEAD's long `lead tell` uses it too (lead/service.py
+§ A LONG TELL IS A FILE). It keeps the bytes it is given and nothing else, in a folder only this account
+can enter, as a file only this account can read; it replaces the file atomically, reads it back, and
+RAISES when any of that fails. A line that names a file the rack could not keep would point the agent at
+nothing, or at an older file under the same name, so a failure is a refusal, never a warning.
 
 A PATH IN A PROMPT IS A PATH IN A SHELL. The agent that reads the line will run the command in it, so a
 path written into a prompt is held to an allow-list (`path_for_prompt`): letters, digits, spaces and
@@ -51,12 +57,13 @@ step plan converts it anyway (`lead/cli.py`).
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
 
 from tldrack import paths
-from tldrack.atomic_store import atomic_write
 from tldrack.plan_doc import PlanError
 
 KINDS = ("new", "import")
@@ -69,7 +76,8 @@ GIST_MAX = 120
 BODY_MAX_BYTES = 6 * ABOUT_MAX + 4096
 BRIEFS_DIRNAME = "plan-asks"
 BRIEF_KEEP_SECONDS = 30 * 24 * 3600
-#: With the template around it twice, a path this long still fits one typed line (`pane_typist.LINE_MAX`).
+#: With the template around it twice, a path this long still fits one typed line (`pane_typist.LINE_MAX`); a
+#: long tell's pointer names one once (lead/service.py § A LONG TELL IS A FILE).
 PATH_MAX = 512
 #: Beside letters and digits, the only characters a path written into a prompt may hold (module note).
 _PATH_SAFE = frozenset(" ._/+@%,=~-")
@@ -118,26 +126,54 @@ def _typed(text: str) -> str | None:
     return flat if "\n" not in text and len(flat) <= ABOUT_LINE_MAX and flat.isprintable() else None
 
 
-def _gist(text: str) -> str:
-    """The start of a long request's first line, as the line quotes it: typeable characters only."""
-    first = " ".join(text.strip().split("\n", 1)[0].split())
-    kept = "".join(char for char in first if char.isprintable())
-    return kept if len(kept) <= GIST_MAX else kept[: GIST_MAX - 1].rstrip() + "…"
+def gist(text: str, limit: int = GIST_MAX) -> str:
+    """The start of a long text's first line that has words, as a typed line quotes it: typeable characters only."""
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    kept = "".join(char for char in " ".join(first.split()) if char.isprintable())
+    return kept if len(kept) <= limit else kept[: limit - 1].rstrip() + "…"
 
 
 def briefs_dir() -> Path:
     return paths.state_file(BRIEFS_DIRNAME)
 
 
+def keep_exact(directory: Path, data: bytes, what: str) -> Path:
+    """Keep `data` byte for byte in `directory`, named by its content, and answer the file's path; a PlanError
+    naming `what` when it cannot be kept, or does not read back the same (module note § A LONG REQUEST)."""
+    path = directory / f"{hashlib.sha256(data).hexdigest()[:16]}.md"
+    temp: str | None = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        directory.chmod(0o700)  # also a folder made before this rule, or by a wider umask
+        fd, temp = tempfile.mkstemp(dir=directory, prefix=".keep-", suffix=".tmp")  # 0600
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+        temp = None
+        if path.read_bytes() != data:
+            raise OSError(f"{path.name} did not read back the same")
+    except OSError as err:
+        raise PlanError(f"the rack could not keep {what} as a file: {err.strerror or err}") from err
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+    return path
+
+
 def keep_brief(text: str, directory: Path | None = None) -> Path:
     """Keep a long request as a file and answer its path (module note § A LONG REQUEST)."""
     directory = directory or briefs_dir()
-    path = directory / f"{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}.md"
-    atomic_write(path, text + "\n", "plan request")
-    if not path.is_file():
+    try:
+        path = keep_exact(directory, (text + "\n").encode("utf-8"), "that request")
+    except PlanError as err:
         raise PlanError(
             f"the rack could not keep that request as a file: make it one line of at most {ABOUT_LINE_MAX} characters"
-        )
+        ) from err
     cutoff = time.time() - BRIEF_KEEP_SECONDS
     for other in directory.glob("*.md"):
         try:
@@ -172,7 +208,7 @@ def request_text(kind: object, *, about: object = None, path: object = None) -> 
         if typed is not None:
             return NEW.format(about=typed.rstrip("."))
         brief = path_for_prompt(str(keep_brief(text)), PATH_MAX, "the folder the rack keeps a long request in", absolute=True)
-        return NEW_FROM_BRIEF.format(path=brief, gist=_gist(text))
+        return NEW_FROM_BRIEF.format(path=brief, gist=gist(text))
     if kind == "import":
         return IMPORT.format(path=path_for_prompt(path, PATH_MAX, "the plan document's path"))
     raise PlanError(f"kind must be one of {', '.join(KINDS)}")
