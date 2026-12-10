@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from tldrack.lead.watcher import brief_typed
+from tldrack.pane_typist import typed_intact
 
 
 SKILL_ENV = "TLDRACK_LEAD_SKILL"
@@ -120,9 +122,39 @@ def worker_prompt(run: Mapping[str, Any], step: Mapping[str, Any]) -> str:
     )
 
 
-def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str:
+def _marked(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str:
     cite = f' from="{source}"' if source else ""
     return f'<lead-message from="{run.get("lead_session") or "lead"}" run="{run["id"]}" step="{step_id}"{cite}/> {text}'
+
+
+def tell_line(run: Mapping[str, Any], step_id: str, text: str, source: str | None) -> str | None:
+    """A tell as its worker reads it, the WHOLE marked line measured, or None when that line would not reach
+    the pane exactly as written and the tell goes as a file (lead/service.py § A LONG TELL IS A FILE)."""
+    line = _marked(run, step_id, text, source)
+    return line if typed_intact(line) else None
+
+
+#: The line that names a long tell's file (lead/service.py § A LONG TELL IS A FILE). The quote it begins with
+#: comes last, so nothing it holds can be read as the path; `note_of` reads the path and digest back.
+NOTE_TELL = (
+    "Your lead's message is too long to type ({chars} characters, {lines} lines), so the rack kept it whole and "
+    "word for word in a file: '{path}' (sha256 {sha256}). Read all of it before you act on any of it. It begins: {gist}"
+)
+_NOTE_OF = re.compile(
+    r"<lead-message [^>]*/> Your lead's message is too long to type \(\d+ characters, \d+ lines\), so the rack kept "
+    r"it whole and word for word in a file: '(?P<path>/[^']+)' \(sha256 (?P<sha256>[0-9a-f]{64})\)\. "
+)
+
+
+def note_line(run: Mapping[str, Any], step_id: str, note: Mapping[str, Any], source: str | None) -> str:
+    """The typed line for a tell kept as a file: `note` is {path, sha256, chars, lines, gist}."""
+    return _marked(run, step_id, NOTE_TELL.format(**note), source)
+
+
+def note_of(line: str | None) -> dict | None:
+    """The file a typed tell line names, as {path, sha256}, or None for a tell typed whole."""
+    found = _NOTE_OF.match(line or "")
+    return {"path": found["path"], "sha256": found["sha256"]} if found else None
 
 
 def lead_context(run_id: str | None, merge: str = "manual") -> str:

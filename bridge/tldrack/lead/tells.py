@@ -44,6 +44,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from tldrack.lead.brief import note_of
 from tldrack.lead.runs import LeadError
 from tldrack.pane_typist import PaneTypist
 
@@ -228,7 +229,7 @@ class Tells:
         queued or dropped, with `dropped` naming why). None when no tell of `run_id` has that id."""
         with self.typist.db.read() as conn:
             row = conn.execute(
-                "SELECT t.*, q.delivered_at, q.dropped, q.session, q.typed_at, q.receipt AS proof, q.last_hold "
+                "SELECT t.*, q.delivered_at, q.dropped, q.session, q.typed_at, q.receipt AS proof, q.last_hold, q.text "
                 "FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
                 "WHERE t.id = ?",
                 (item_id,),
@@ -252,6 +253,8 @@ class Tells:
             # What proved it sent (pane_typist.py `RECEIPTS`): the typist's own record, never a second copy.
             "proof": row["proof"],
             "dropped": row["dropped"],
+            # A long tell went as a file the line names (lead/service.py § A LONG TELL IS A FILE): which one.
+            "note": note_of(row["text"]) if row["outcome"] != REFUSED else None,
         }
 
 
@@ -279,6 +282,8 @@ def receipt_text(receipt: Mapping[str, Any]) -> str:
     if receipt["outcome"] != REFUSED:
         why = receipt["dropped"] if receipt["now"] == "dropped" else f"by {receipt['proof']}" if receipt.get("proof") else None
         line += f"; now {receipt['now']}" + (f" ({why})" if why else "")
+    if receipt.get("note"):
+        line += f"; kept as a file: '{receipt['note']['path']}'"
     if receipt.get("question"):
         line += f"; answers {receipt['question']}"
     return line
