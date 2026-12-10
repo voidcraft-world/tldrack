@@ -283,6 +283,18 @@ def done(step_id: str, note: str, plan_arg: str | None) -> None:
 
 @plan.command()
 @click.argument("step_id")
+@click.argument("text")
+@plan_option
+def note(step_id: str, text: str, plan_arg: str | None) -> None:
+    """Append a durable note to a step a later session runs: its brief carries it, also a brief a LEAD
+    registered before the note (lead/plan_link.py `notes_to_add`). One line; the same note twice is said once."""
+    path = resolve(plan_arg)
+    _plan, added = changed(path, lambda loaded: plan_doc.add_note(loaded, step_id, text), restamp=True)
+    click.echo(f"{'noted on' if added else 'already noted on'} {step_id} in {path}")
+
+
+@plan.command()
+@click.argument("step_id")
 @click.option("--reason", required=True, help="Why the plan no longer owes it.")
 @plan_option
 def drop(step_id: str, reason: str, plan_arg: str | None) -> None:

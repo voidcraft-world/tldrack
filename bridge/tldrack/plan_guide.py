@@ -68,6 +68,8 @@ RUNNING A PLAN
     tldrack plan claim 1.2           this session holds the step (doing)
     tldrack plan done 1.2 "PR #7"    done, with its proof. Refused while a step it follows is not done
     tldrack plan drop 1.2 --reason … the plan no longer owes it
+    tldrack plan note 1.2 "…"        one line for whoever runs the step later; its brief carries it,
+                                     also a brief a LEAD registered before the note
     tldrack plan reopen 1.2          back to todo
     tldrack plan sync                after a hand edit: tell the rack
 

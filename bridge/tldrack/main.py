@@ -2300,6 +2300,7 @@ def build_status_handler(
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
+                plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
         )
