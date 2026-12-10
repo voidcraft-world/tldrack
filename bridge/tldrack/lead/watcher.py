@@ -24,6 +24,24 @@ The typist's own word is the second witness: a brief it typed and still holds in
 (`BRIEF_TYPED_HOLDS`) `NEVER_STARTED_SECONDS` after the worker appeared fires the event whatever
 `started` says, with the hold in its detail, because only that hold says what is wrong. Either way
 the event fires once per spawn.
+
+── LIVE CHILDREN ──────────────────────────────────────────────────────────────
+`stopped` says a worker ended its work without a report or a question. A worker that ended its TURN
+with a test running in the background has not, and its row says so: `background` is the bridge's
+word for a turn that is over with work children or background agents still live (agent_index.py
+§ BACKGROUND WORK), so it counts as working here exactly as `busy` does. What the row cannot promise
+is that every sample says it: a Stop hook can land before the arbiter's upgrade, a test runner can
+restart its child between two reads, and Claude starts a turn of its own a moment after a job
+reports back. A `stopped` on such a sample wakes the lead to chase a worker that is still working.
+
+So the watcher keeps a latch, persisted with the other facts and scoped to the worker's lineage (a
+respawn or a stranger on the name never inherits it). It is set while the row is working. It is
+consumed once the row has read `free` for `IDLE_SETTLE_SECONDS` without a break: any other sample
+(working, a prompt, `unknown` after a bridge restart) starts the wait again. Then `stopped` fires, once, only if the step is still a working one,
+no question is open, and the worker made no report (`REPORT_STAGES`) since the latch was set
+(`active_stage`, its stage then). A report or a question consumes the latch silently: the worker did
+what it was told. The arbiter's half, never reading an unread process table as zero children:
+state_arbiter.py rule 7.
 """
 
 from __future__ import annotations
@@ -41,6 +59,10 @@ WORKING = ("busy", "background")
 TURN_STATES = ("busy", "background", "attention")
 #: Alive, idle and never started this long after first seen: the lead is told (the module's note).
 NEVER_STARTED_SECONDS = 120.0
+#: Stages that are a report to the lead; `research`, `implement` and `validate` are progress only.
+REPORT_STAGES = ("ready", "blocked", "failed")
+#: A latched worker reads idle this long, without a break, before `stopped` (§ LIVE CHILDREN): two ticks.
+IDLE_SETTLE_SECONDS = 10.0
 #: The typist's holds for a line it typed that has not left the input (pane_typist.py § SUBMITTED).
 BRIEF_TYPED_HOLDS = (UNSUBMITTED, TYPED_UNSEEN)
 
@@ -133,18 +155,16 @@ def observe(
     if facts["pr_state"] == "merged" and prev.get("pr_state") != "merged":
         events.append(("merged", {"pr": facts["pr_url"]}))
 
-    prev_live, prev_state = prev.get("worker_live"), prev.get("worker_state")
+    prev_live = prev.get("worker_live")
     if prev_live and not live and state not in ("closed", "abandoned"):
         events.append(("gone", {}))
-    elif (
-        live
-        and prev_state in WORKING
-        and facts["worker_state"] == "free"
-        and state in ("working", "reopened")
-        and stage == prev_stage
-        and not open_question
-    ):
-        events.append(("stopped", {}))
+    latch = _latch(prev, facts, live, now)
+    if latch["settled"]:
+        reported = stage in REPORT_STAGES and stage != latch["active_stage"]
+        if state in ("working", "reopened") and not reported and not open_question:
+            events.append(("stopped", {}))
+        latch.update(active=False, active_stage=None)
+    del latch["settled"]
 
     turn_shown = facts["worker_state"] in TURN_STATES or bool(facts.get("prompted"))
     started = bool(prev.get("started")) or (live and turn_shown) or stage not in (None, "queued")
@@ -161,7 +181,35 @@ def observe(
     ):
         never_started = True
         events.append(("never_started", {"hold": facts["brief_hold"]} if typed else {}))
-    observed = {**facts, "worker_live": live, "started": started, "seen_at": seen_at, "never_started": never_started}
+    observed = {
+        **facts,
+        **latch,
+        "worker_live": live,
+        "started": started,
+        "seen_at": seen_at,
+        "never_started": never_started,
+    }
     if observed != dict(prev):
         updates["observed"] = observed
     return updates, events
+
+
+def _latch(prev: Mapping[str, Any], facts: Mapping[str, Any], live: bool, now: float) -> dict:
+    """§ LIVE CHILDREN: this tick's `active`, `active_stage` and `idle_since`, and whether the worker
+    has `settled` (read `free` `IDLE_SETTLE_SECONDS` while latched). Pure.
+
+    An `observed` written before the latch existed has no `active`: a working row there latches, as
+    the old busy → free rule read it."""
+    if not live:
+        return {"active": False, "active_stage": None, "idle_since": None, "settled": False}
+    if prev.get("worker_lineage") == facts["worker_lineage"]:
+        active = bool(prev.get("active", prev.get("worker_state") in WORKING))
+        active_stage = prev.get("active_stage", prev.get("stage")) if active else None
+        idle_since = prev.get("idle_since")
+    else:
+        active, active_stage, idle_since = False, None, None
+    if facts["worker_state"] in WORKING:
+        return {"active": True, "active_stage": active_stage if active else facts["stage"], "idle_since": None, "settled": False}
+    idle_since = (idle_since or now) if facts["worker_state"] == "free" else None
+    settled = active and idle_since is not None and now - idle_since >= IDLE_SETTLE_SECONDS
+    return {"active": active, "active_stage": active_stage, "idle_since": idle_since, "settled": settled}
