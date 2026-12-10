@@ -191,10 +191,60 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
-#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
-#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the note there. A run started before these columns has
-#: NULL `scope`, read as unrecorded, never guessed.
+#: A typed line's durable trail (`typed_at` the keys went in, `entered_at` an Enter followed a sighting, `receipt` what
+#: proved it sent, `last_hold` / `held_at` why it last waited and since when): owned by pane_typist.py § SUBMITTED —
+#: see the note there. And which wake line covers a lead event (`wake_id`, a `typed_queue` id): owned by
+#: lead/service.py § THE WAKE — see the note there. NULL everywhere for a row written before V8, which reads as it
+#: did then.
 _SCHEMA_V8 = """
+ALTER TABLE typed_queue ADD COLUMN typed_at REAL;
+ALTER TABLE typed_queue ADD COLUMN entered_at REAL;
+ALTER TABLE typed_queue ADD COLUMN receipt TEXT;
+ALTER TABLE typed_queue ADD COLUMN last_hold TEXT;
+ALTER TABLE typed_queue ADD COLUMN held_at REAL;
+ALTER TABLE lead_events ADD COLUMN wake_id INTEGER;
+"""
+
+#: Every `lead tell` a lead was allowed to make, refused ones too, keyed by its `typed_queue` id (the T-id): what the
+#: tell answered, why, and the worker question it resolved until its line was dropped. Owned by lead/tells.py — see
+#: the note there.
+_SCHEMA_V9 = """
+CREATE TABLE lead_tells (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    question TEXT,
+    question_settled INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    superseded INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX lead_tells_run ON lead_tells(run_id);
+CREATE INDEX lead_tells_settled ON lead_tells(question_settled);
+"""
+
+#: A lead's key, as its SHA-256 only, with the conversation it was issued to: owned by lead/keys.py — see the note
+#: there. A lead launched before the `lead_keys` table existed has no row; its CLI gets one through a verified
+#: rebind (`lead bind`).
+_SCHEMA_V10 = """
+CREATE TABLE lead_keys (
+    identity TEXT PRIMARY KEY,
+    digest TEXT NOT NULL UNIQUE,
+    conversation TEXT,
+    generation INTEGER NOT NULL,
+    issued_at REAL NOT NULL,
+    revoked_at REAL,
+    why TEXT
+);
+CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
+"""
+
+#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
+#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the
+#: note there. A run started before these columns has NULL `scope`, read as unrecorded, never guessed.
+_SCHEMA_V11 = """
 ALTER TABLE lead_runs ADD COLUMN scope TEXT;
 ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
 ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
@@ -210,6 +260,9 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V6,
     _SCHEMA_V7,
     _SCHEMA_V8,
+    _SCHEMA_V9,
+    _SCHEMA_V10,
+    _SCHEMA_V11,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

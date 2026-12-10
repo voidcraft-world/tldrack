@@ -5,16 +5,14 @@ import json
 import sqlite3
 
 import pytest
-from lead_fakes import OpenGate, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import build, worker_appears, launch_and_start, ok, publish
 from test_lead_unstarted import unstarted
 
 from tldrack import plan_doc, rack_db
-from tldrack.inbox import Inbox
 from tldrack.lead import brief
-from tldrack.lead.runs import LeadError, LeadRuns, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
+from tldrack.lead.runs import LeadError, deps_met, kind_token, next_actions, scope_answer, scope_options, spawn_cap
+from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.service import LeadService
-from tldrack.pane_typist import PaneTypist
-from tldrack.rack_db import RackDb
 
 
 def test_a_lead_must_be_launched_as_one(tmp_path):
@@ -257,21 +255,11 @@ def add(service, lead, step_id: str, plan_step: str | None = None):
 
 
 def restarted(tmp_path, fake, clock) -> LeadService:
-    """The bridge restarted: new stores over the same rack.sqlite, and the same world (tmux outlives the bridge)."""
-    db = RackDb(tmp_path / "rack.sqlite")
-    typist = PaneTypist(
-        db, capture=lambda s: fake.panes.get(s), clock=clock, send=lambda s, cli, text: fake.typed.append((s, text))
-    )
-    return LeadService(
-        runs=LeadRuns(db, clock=clock),
-        inbox=Inbox(db, clock=clock),
-        typist=typist,
-        gate=OpenGate(),
-        bridge=fake.bridge(),
-        run_root=tmp_path / "runs",
-        routing_table=dict,
-        clock=clock,
-    )
+    """The bridge restarted: new stores over the same rack.sqlite and key directory, and the same world (tmux, and
+    every conversation in it, outlives the bridge)."""
+    rebuilt, _, _ = build(tmp_path, clock)
+    rebuilt.bridge, rebuilt.fake = fake.bridge(), fake
+    return rebuilt
 
 
 def test_a_bounded_run_keeps_its_wave_across_a_restart_and_an_adoption(tmp_path):
@@ -646,3 +634,15 @@ def test_a_step_naming_a_later_plan_step_is_not_grandfathered_when_the_wave_is_s
     ok(service.handle("spawn", {"step": "R1"}, lead))
     holds = {a["step"] for a in ok(service.handle("status", {}, lead))["next"] if a["verb"] == "hold"}
     assert holds == {"S1", "S2", "S3"}
+
+
+def test_lead_scope_is_a_keyed_verb_and_a_pane_name_never_reaches_it(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=1)
+    assert "scope" in KEYED_VERBS
+    status, body = LeadService.handle(service, "scope", {"ask": "wave 2 please"}, lead, None, (f"%{lead}", lead))
+    assert status == 403, body
+    assert service.inbox.open_rows(run_id) == [], "nothing asked for a pane-name-only claim"
+    status, body = LeadService.handle(service, "scope", {}, lead, None, None)
+    assert status == 403, body
+    assert "through wave 1" in ok(service.handle("scope", {}, lead))["text"], "with its key it answers"

@@ -173,6 +173,7 @@
       "/lead/step",
       "/lead/spawn",
       "/lead/tell",
+      "/lead/receipt",
       "/lead/drop",
       "/lead/question",
       "/lead/escalate",
@@ -194,6 +195,9 @@
       "/inbox/dismiss",
       "/lead/nudge",
       "/session-pause",
+      "/lead/whoami",
+      "/lead/bind",
+      "/lead/rekey",
       "/lead/scope"
     ]
   }

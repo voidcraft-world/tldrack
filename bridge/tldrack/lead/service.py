@@ -6,16 +6,19 @@ reach it only through the `Bridge` callables, so a test builds one with fakes an
 run — spawn, ready, close, an answer that reopens, a lead killed and resumed — with no tmux, git or
 network (tests/test_lead_*.py).
 
-Who may call what (the caller is the session the CLI runs in, resolved from its pane by main.py):
-- a LEAD verb must come from the live session that wears the run's lead identity;
+Who may call what (`Caller`: the session the CLI's pane names, resolved by main.py, and the lead key it sent):
+- a LEAD verb must carry the current key of the run's lead identity, wherever the lead's conversation runs; a
+  pane name alone is no lead's authority (lead/keys.py owns why, and how a key is issued, rotated and revoked);
 - a WORKER verb must come from the live session recorded as that step's worker (name and lineage);
-- the operator's verbs are not here: they are inbox.py's, behind decision_secret.py.
-Labels, not credentials: an agent shell runs as the same user (decision_secret.py owns that
-caveat). The guard that matters is that every verb is re-checked against the stored state.
+- the operator's verbs (`launch`, `models`, `merge-mode`) refuse any call that carries a lead key, and the
+  operator's answers are inbox.py's, behind decision_secret.py.
+An agent shell runs as the same user (decision_secret.py owns that caveat). The guard that matters is that
+every verb is re-checked against the stored state.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -32,6 +35,9 @@ from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
+from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
+from tldrack.lead.keys import ADOPTED, LeadKeys
+from tldrack.lead.keys import conversation_ok, new_conversation
 from tldrack.lead.close import (
     MERGED,
     PROOF_FIELDS,
@@ -82,6 +88,7 @@ from tldrack.lead.runs import (
     scope_refusal,
 )
 from tldrack.lead.subscription import SubscriptionGate
+from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, Tells, TellRefused, receipt_text, refused_body, tell_id
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
@@ -110,10 +117,14 @@ LEAD_VERBS = (
     "launch",
     "models",
     "status",
+    "whoami",
+    "bind",
+    "rekey",
     "start",
     "step",
     "spawn",
     "tell",
+    "receipt",
     "drop",
     "question",
     "escalate",
@@ -150,7 +161,53 @@ GIT_TIMEOUT = 30
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
 WAITING_SHOWN_SECONDS = 60.0
+#: The typist's queue kind of a lead's wake line, and how long its events may go unheard while the lead is between
+#: turns before that is said (§ THE WAKE).
+WAKE_KIND = "wake"
+WAKE_ALERT_SECONDS = 15 * 60.0
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
+
+
+#: Why a lead's key was revoked at `lead end` (lead/keys.py § WHEN IT CHANGES).
+ENDED = "the run ended"
+#: How long after a lead's pane was last refused for want of a key its pane shows REKEY.
+REKEY_SHOWN_SECONDS = 3600.0
+#: How long the operator's REKEY lets that pane bind with no evidence, or a CLI from before keys act from it.
+#: Short, because an old CLI never binds: the grant, not a bind, has to end its pane-name authority.
+REKEY_GRANT_SECONDS = 900.0
+#: How many conversations a pane's relay named are kept per pane: the evidence a rebind reads (`note_heard`).
+HEARD_MAX = 8
+#: Where every refusal a rebind cannot fix points the lead (lead/keys.py § WHEN IT CHANGES, the operator's REKEY).
+REKEY_HINT = (
+    "the operator presses REKEY on this lead's pane (top left, beside the merge setting), then any `tldrack lead` call binds"
+)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a `POST /lead/<verb>` came from (main.py reads every field off the request):
+    - `session`: the session it names, its pane first and the body's `session` second: a hint for a lead, a
+      worker's whole identity (as before keys);
+    - `key`: the lead key it presented, a lead's whole authority (lead/keys.py owns why);
+    - `pane`, `pane_id`: the session its `X-VC-Pane` resolved to, and that pane, and nothing else: what a
+      rebind and an operator's grant read, never the body's word."""
+
+    session: str | None = None
+    key: str | None = None
+    pane: str | None = None
+    pane_id: str | None = None
+    #: The CLI says it binds a key when asked (`binds: true` in the body): an operator's grant then asks it to
+    #: bind rather than letting its pane act, which is only for a CLI from before keys (`_granted`).
+    binds: bool = False
+
+
+class KeylessError(LeadError):
+    """A LEAD verb with no current key: a 403 whose `code` (`NO_KEY`) tells the CLI a rebind may fix it."""
+
+    code = NO_KEY
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, 403)
 
 
 @dataclass
@@ -203,8 +260,11 @@ class LeadService:
         routing_table: Callable[[], dict] = routing.load_routing,
         clock: Callable[[], float] = time.time,
         models: LeadModels | None = None,
+        keys: LeadKeys,
     ) -> None:
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
+        self.keys = keys
+        self._tells: Tells | None = None
         self.run_root = run_root
         self._routing = routing_table
         self._clock = clock
@@ -212,6 +272,10 @@ class LeadService:
         self.models = models
         self._roles: dict[str, tuple] = {}
         self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
+        # (session, pane id) → the conversations that pane's own relay named, newest last: a rebind's evidence.
+        self._heard: dict[tuple[str, str], list[str]] = {}
+        self._grants: dict[str, tuple[str, float]] = {}  # lead identity → (the session REKEY granted, when)
+        self._refused: dict[str, float] = {}  # lead identity → when its pane was last refused for want of a key
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
@@ -220,11 +284,19 @@ class LeadService:
         self._lock = threading.Lock()
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
+        self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
 
     # ── identity ──────────────────────────────────────────────────────────────
+
+    @property
+    def tells(self) -> Tells:
+        """The tell receipts (lead/tells.py), over whichever typist this service types through now."""
+        if self._tells is None or self._tells.typist is not self.typist:
+            self._tells = Tells(self.typist, self._clock)
+        return self._tells
 
     def _live(self) -> dict[str, dict]:
         return {r["session"]: r for r in self.bridge.rows() if r.get("live") and isinstance(r.get("session"), str)}
@@ -241,25 +313,159 @@ class LeadService:
             raise LeadError(f"'{caller}' is not a live rack session with a lineage stamp", 403)
         return row
 
-    def _lead(self, caller: str | None, live: Mapping[str, dict]) -> tuple[dict, dict]:
-        row = self._caller(caller, live)
-        run = self.runs.run_for_lead(self._identity(row))
-        if run is None:
-            raise LeadError(f"'{caller}' leads no open run (`tldrack lead start` or `adopt`)", 409)
-        if run["lead_session"] != caller:
-            self.runs.set_run(run["id"], lead_session=caller)
-            run = self.runs.run(run["id"])
-        return row, run
+    def key_identity(self, key: object) -> str | None:
+        """The lead identity a presented key speaks for, or None. main.py asks it for `/plan/mine`."""
+        return self.keys.identity_for(key)
 
-    def _worker(self, caller: str | None, live: Mapping[str, dict]) -> tuple[dict, dict, dict]:
-        row = self._caller(caller, live)
-        step = self.runs.worker_step(caller, self._identity(row))
+    def _key_identity(self, caller: Caller, live: Mapping[str, dict]) -> str:
+        """The lead identity a LEAD verb acts for: the caller's key, never its pane (lead/keys.py owns why). The
+        one exception is the operator's: a pane its REKEY granted, while it waits for a key (`_granted`)."""
+        identity = self.keys.identity_for(caller.key)
+        if identity is not None and self._ended_since_issued(identity):
+            self.keys.revoke(identity, ENDED)  # `verb_end` stopped between the end and the revoke
+            identity = None
+        if identity is None:
+            granted = self._granted(caller, live)
+            if granted is not None:
+                return granted
+            pane_identity = self._identity(live.get(caller.pane or ""))
+            if pane_identity in self.runs.lead_identities():
+                self._refused[str(pane_identity)] = self._clock()
+            raise KeylessError(self._keyless(caller, live))
+        # Redundant on purpose: a key presented from the pane of ANOTHER agent of the rack (a worker, another
+        # lead) is a leaked key, whatever it verifies as. A pane of no role (a host the conversation moved to,
+        # a plain shell) is fine: that is the move the key exists for.
+        row = live.get(caller.session or "")
+        other = self._identity(row)
+        if other is not None and other != identity and (other in self.runs.lead_identities() or self._worker_lineage(other)):
+            if self._unfinished_adoption(identity, other):
+                raise KeylessError(f"'{caller.session}' never finished adopting that run: its CLI binds this lead's own key back")
+            raise LeadError(f"'{caller.session}' is another agent of the rack: a lead's key speaks only for its own lead", 403)
+        return identity
+
+    def _unfinished_adoption(self, key_identity: str, pane_identity: str) -> bool:
+        """The key an adoption issued to this pane's conversation, while the pane still wears the identity it was
+        adopted FROM: the restamp after the issue never happened (`verb_adopt`)."""
+        conversation = (self.keys.record(key_identity) or {}).get("conversation")
+        return self.keys.taken_over_from(conversation) == pane_identity
+
+    def _keyless(self, caller: Caller, live: Mapping[str, dict]) -> str:
+        if caller.key is not None:
+            return (
+                "this lead key is not current: the run was resumed or adopted by another session, or the run ended. "
+                f"From the lead's own rack pane the CLI binds a current one by itself; if that is refused, {REKEY_HINT}"
+            )
+        if self._identity(live.get(caller.pane or "")) in self.runs.lead_identities():
+            return (
+                f"'{caller.pane}' is a lead with no key for this conversation: the CLI binds one by itself from its "
+                f"pane. When it cannot (Claude names no conversation, the hooks never named it, a CLI from before "
+                f"lead keys), {REKEY_HINT}"
+            )
+        return (
+            "a LEAD verb needs the lead's key, which `tldrack lead` reads for the lead's own conversation: "
+            f"a session or pane name alone is no lead's authority. A lead locked out of its run: {REKEY_HINT}"
+        )
+
+    def _ended_since_issued(self, identity: str) -> bool:
+        """Did this identity's run end after its key was issued, with no run open since? Then the key is dead."""
+        if self.runs.run_for_lead(identity) is not None:
+            return False
+        issued = (self.keys.record(identity) or {}).get("issued_at")
+        return issued is not None and any(
+            r["lead_identity"] == identity and r["state"] != "open" and (r.get("ended_at") or 0) > issued
+            for r in self.runs.runs(open_only=False)
+        )
+
+    def _granted(self, caller: Caller, live: Mapping[str, dict]) -> str | None:
+        """The identity the operator's REKEY granted to the caller's PANE (never a body's session), while that
+        pane still wears it (lead/keys.py § WHEN IT CHANGES)."""
+        if caller.pane is None or caller.binds:
+            return None
+        identity = self._identity(live.get(caller.pane))
+        return identity if identity is not None and self._grant(identity) == caller.pane else None
+
+    def _grant(self, identity: str) -> str | None:
+        """The session the operator's REKEY granted this identity, while the grant lasts (`REKEY_GRANT_SECONDS`)."""
+        with self._lock:
+            grant = self._grants.get(identity)
+            if grant is not None and self._clock() - grant[1] >= REKEY_GRANT_SECONDS:
+                del self._grants[identity]
+                grant = None
+        return grant[0] if grant is not None else None
+
+    def _forget_heard(self, conversation: object) -> None:
+        """A conversation rotated away from a key is no pane's evidence any more (`note_heard`)."""
+        if not conversation_ok(conversation):
+            return
+        named = str(conversation).lower()
+        with self._lock:
+            for heard in self._heard.values():
+                if named in heard:
+                    heard.remove(named)
+
+    def _forget_gone(self, live: Mapping[str, dict]) -> None:
+        """A killed pane's relay is no evidence for the next agent to wear its name (`note_heard`)."""
+        with self._lock:
+            for key in [key for key in self._heard if key[0] not in live]:
+                del self._heard[key]
+
+    def _issue(self, identity: str, conversation: str | None, why: str, **kwargs: Any) -> tuple[int, str]:
+        """`LeadKeys.issue`, and the conversation it rotated away stops being any pane's evidence."""
+        before = (self.keys.record(identity) or {}).get("conversation")
+        issued = self.keys.issue(identity, conversation, why, **kwargs)
+        if before and before != (conversation or "").lower():
+            self._forget_heard(before)
+        return issued
+
+    def note_heard(self, session: str, pane_id: str, conversation: object) -> None:
+        """A hook whose session was resolved from its pane named this conversation (main.py `/hook`). Only that
+        path calls this: it is a rebind's evidence, and a `?session=` hook is anyone's word."""
+        if not conversation_ok(conversation) or not pane_id or len(pane_id) > 64:
+            return
+        named = str(conversation).lower()
+        with self._lock:
+            heard = self._heard.setdefault((session, pane_id), [])
+            if heard and heard[-1] == named:
+                return
+            if named in heard:
+                heard.remove(named)
+            heard.append(named)
+            del heard[:-HEARD_MAX]
+
+    def _worker_lineage(self, identity: str) -> bool:
+        return any(
+            s.get("worker_lineage") == identity and s["state"] not in FINAL
+            for run in self.runs.runs()
+            for s in self.runs.steps(run["id"])
+        )
+
+    def _lead(self, caller: Caller, live: Mapping[str, dict]) -> tuple[dict | None, dict]:
+        """The lead's live row (None while its conversation runs outside the rack) and its open run."""
+        identity = self._key_identity(caller, live)
+        run = self.runs.run_for_lead(identity)
+        if run is None:
+            raise LeadError("this lead leads no open run (`tldrack lead start` or `adopt`)", 409)
+        return self._seen_lead(run, live), self.runs.run(run["id"])
+
+    def _seen_lead(self, run: Mapping, live: Mapping[str, dict]) -> dict | None:
+        """The run's lead row, found by its identity: `lead_session` follows it when the lead's session changed."""
+        row = self._lead_row(run, live)
+        if row is not None and run["lead_session"] != row["session"]:
+            self.runs.set_run(run["id"], lead_session=row["session"])
+        return row
+
+    def _worker(self, caller: Caller, live: Mapping[str, dict]) -> tuple[dict, dict, dict]:
+        row = self._caller(caller.session, live)
+        step = self.runs.worker_step(caller.session, self._identity(row))
         if step is None:
-            raise LeadError(f"'{caller}' is not a worker on an open LEAD run", 403)
+            raise LeadError(f"'{caller.session}' is not a worker on an open LEAD run", 403)
         return row, self.runs.run(step["run_id"]), step
 
+    def _identity_row(self, identity: str, live: Mapping[str, dict]) -> dict | None:
+        return next((r for r in live.values() if self._identity(r) == identity), None)
+
     def _lead_row(self, run: Mapping, live: Mapping[str, dict]) -> dict | None:
-        return next((r for r in live.values() if self._identity(r) == run["lead_identity"]), None)
+        return self._identity_row(run["lead_identity"], live)
 
     # ── the worktree plugin ───────────────────────────────────────────────────
 
@@ -430,14 +636,29 @@ class LeadService:
 
     # ── dispatch ──────────────────────────────────────────────────────────────
 
-    def handle(self, verb: str, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def handle(
+        self,
+        verb: str,
+        payload: Mapping[str, Any],
+        caller: str | None,
+        key: str | None = None,
+        pane: tuple[str, str] | None = None,
+    ) -> tuple[int, dict]:
+        """One verb. `caller` is the session the request names (its pane first, the body second), `key` the lead
+        key it carried, `pane` its `(X-VC-Pane, the session that pane resolved to)` or None. main.py reads all
+        three off the request (`Caller` owns what each may decide; lead/keys.py which verbs a key reaches)."""
         handler = getattr(self, f"verb_{verb.replace('-', '_')}", None)
         if handler is None:
             return 404, {"ok": False, "error": f"no lead verb '{verb}'"}
         try:
-            status, body = handler(payload, caller)
+            if key is not None and verb not in KEYED_VERBS:
+                whose = "the operator's" if verb in OPERATOR_VERBS else "a worker's" if verb != BIND_VERB else "the pane's"
+                raise LeadError(f"'{verb}' is {whose} verb: a lead's key never reaches it", 403)
+            who = Caller(caller, key, pane[1] if pane else None, pane[0] if pane else None, payload.get("binds") is True)
+            status, body = handler(payload, who)
         except InboxError as err:
-            return err.status, {"ok": False, "error": str(err)}
+            code = getattr(err, "code", None)
+            return err.status, {"ok": False, "error": str(err), **({"code": code} if isinstance(code, str) else {})}
         self.bridge.on_change()
         return status, body
 
@@ -446,11 +667,11 @@ class LeadService:
     def _pair(self) -> dict:
         return self.models.pair() if self.models is not None else dict(NO_PAIR)
 
-    def verb_models(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_models(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`POST /lead/models {model?, worker_model?}` — the operator's standing pair (lead/models.py).
         Refused from a rack pane: an agent does not pick its own worker's model. A label, like every
         caller check here (see the module docstring)."""
-        if caller is not None:
+        if caller.session is not None:
             raise LeadError("the LEAD model pair is the operator's: set it from the rack UI's LEAD row", 403)
         if self.models is None:
             raise LeadError("this bridge keeps no LEAD model pair", 503)
@@ -460,7 +681,7 @@ class LeadService:
             raise LeadError(str(err)) from err
         return 200, {"ok": True, **pair}
 
-    def verb_launch(self, payload: Mapping[str, Any], _caller: str | None) -> tuple[int, dict]:
+    def verb_launch(self, payload: Mapping[str, Any], _caller: Caller) -> tuple[int, dict]:
         """`POST /lead/launch {profile, resume?, model?, worker_model?}` — a new LEAD (or a fresh one
         for a run whose lead is gone). Always a Claude subscription, decided 2026-11-04
         (like AUTO, a LEAD may run on any Claude subscription). The model pair: a
@@ -512,8 +733,17 @@ class LeadService:
         # A resumed run's boundary rides in the new lead's first line; an unrecorded one is asked for below.
         scope = brief.scope_words(run.get("scope"), self._scope_question(run)) if run is not None else None
         first = brief.launch_prompt(run["id"] if run else None, plan_path, scope)
-        status, body = self.bridge.spawn(name, profile, first, lineage, **models)
+        # The lead's key, bound to the conversation this launch names, is on disk before Claude starts, so its
+        # first command finds it (lead/keys.py). A RESUME re-issues the run's identity: whatever conversation held
+        # the run's key before (a lead resumed in another host) loses it here.
+        conversation = new_conversation()
+        try:
+            self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
+        except KeyWriteError as err:
+            raise LeadError(f"{err}: no lead was started", 503) from err
+        status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models)
         if status >= 400:
+            self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
         self.runs.note_lead(lineage["id"], name, profile)
         if run is not None:
@@ -531,15 +761,18 @@ class LeadService:
 
     # ── the lead's verbs ──────────────────────────────────────────────────────
 
-    def verb_status(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_status(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
-        row = self._caller(caller, live)
-        run = self.runs.run_for_lead(self._identity(row))
+        identity = self._key_identity(caller, live)
+        run = self.runs.run_for_lead(identity)
+        if run is not None:
+            self._seen_lead(run, live)
+            run = self.runs.run(run["id"])
         if run is None:
             orphans = [r for r in self.runs.runs() if self._lead_row(r, live) is None]
             text = brief.status_text(
                 None,
-                merge=self.runs.merge_mode(self._identity(row)),
+                merge=self.runs.merge_mode(identity),
                 steps=[],
                 step_lines=[],
                 questions=[],
@@ -676,12 +909,122 @@ class LeadService:
             return None  # the name came back on another agent
         return row
 
-    def verb_start(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_whoami(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead whoami`: the run this key leads and the lead's rack session, if one is live. Reads only, so the
+        CLI can find its own run from anywhere (`lead/cli.py` `own_run`) without `status`, which takes the news."""
         live = self._live()
-        row = self._caller(caller, live)
-        identity = self._identity(row)
+        run = self.runs.run_for_lead(self._key_identity(caller, live))
+        row = self._seen_lead(run, live) if run is not None else None
+        return 200, {
+            "ok": True,
+            "run": run["id"] if run else None,
+            "title": run["title"] if run else None,
+            "session": row["session"] if row else None,
+        }
+
+    def verb_bind(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead bind`, the rebind (lead/keys.py § WHEN IT CHANGES): a key for the lead whose pane asks. The pane
+        is the one its `X-VC-Pane` resolved to; the conversation must be one that pane's own relay named before,
+        unless the operator's REKEY granted this pane. Answers with the token, which the CLI stores in its own
+        directory, and nothing else ever does. Also how an ended lead with a live pane starts or adopts again."""
+        if caller.pane is None or caller.pane_id is None:
+            raise LeadError("bind from the lead's own rack pane: its pane is the proof, never a session's name", 403)
+        live = self._live()
+        row = self._caller(caller.pane, live)
+        identity = str(self._identity(row))
+        session = row["session"]
         if identity not in self.runs.lead_identities():
-            raise LeadError(f"'{caller}' was not launched as a LEAD (rack: an account chip, then LEAD)", 403)
+            raise LeadError(f"'{session}' was not launched as a LEAD: only a lead's own pane binds a lead key", 403)
+        conversation = payload.get("conversation")
+        if conversation is not None and not conversation_ok(conversation):
+            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
+        granted = self._grant(identity) == session
+        if not granted:
+            if conversation is None:
+                self._refused[identity] = self._clock()
+                raise LeadError(f"this shell names no conversation ($CLAUDE_CODE_SESSION_ID): {REKEY_HINT}", 409)
+            with self._lock:
+                heard = list(self._heard.get((session, caller.pane_id), ()))
+            if str(conversation).lower() not in heard:
+                self._refused[identity] = self._clock()
+                raise LeadError(
+                    f"this pane's hooks never named that conversation, so nothing proves it runs here. Send the "
+                    f"lead one prompt (its hooks report it; `tldrack hooks` checks they are installed). Else: {REKEY_HINT}",
+                    403,
+                )
+        try:
+            generation, token = self._issue(
+                identity,
+                conversation if isinstance(conversation, str) else None,
+                "operator rebind" if granted else "rebind",
+                slot=identity,
+            )
+        except KeyHeldError as err:
+            if self.keys.taken_over_from(conversation) != identity:
+                # Never REKEY's to fix, so nothing is recorded as refused: this shell names ANOTHER lead's
+                # conversation, and binding it would hand that lead this one's token (lead/keys.py `issue`).
+                raise LeadError(f"{err}: bind from this lead's own shell, never another lead's", 409) from err
+            # This pane's own conversation, taken by an adoption whose restamp never happened (`verb_adopt`):
+            # the run's key held it for no pane, so taking it back costs that run nothing a new adopt cannot redo.
+            try:
+                generation, token = self._issue(identity, str(conversation), "adoption undone", take_over=True)
+            except KeyWriteError as write_err:
+                raise LeadError(str(write_err), 503) from write_err
+        except KeyWriteError as err:
+            raise LeadError(str(err), 503) from err
+        self._grants.pop(identity, None)
+        self._refused.pop(identity, None)
+        run = self.runs.run_for_lead(identity)
+        if run is not None:
+            self.runs.event(
+                run["id"],
+                "rebound",
+                None,
+                {"session": session, "generation": generation, "by": "operator" if granted else "pane"},
+            )
+        return 200, {
+            "ok": True,
+            "run": run["id"] if run else None,
+            # The one answer that carries a key (lead/keys.py § WHAT IT IS NOT): the CLI writes it and prints none.
+            "key": token,
+            **({"conversation": conversation} if isinstance(conversation, str) else {"slot": identity}),
+            "text": f"{session}: its `tldrack lead` calls carry a lead key now"
+            + (", in tmux or not" if isinstance(conversation, str) else ", from this pane"),
+        }
+
+    def verb_rekey(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/rekey {lead: <session>}` — the operator's REKEY on a lead's pane (behind the decision secret
+        and a browser origin: main.py `OPERATOR_LEAD_VERBS`). Grants that pane its next bind with no conversation
+        evidence, and, until a key is bound, the LEAD verbs of a CLI from before keys (lead/keys.py)."""
+        if caller.session is not None or caller.pane is not None:
+            raise LeadError("REKEY is the operator's: the button on the lead's pane", 403)
+        session = payload.get("lead")
+        if not isinstance(session, str) or not NAME_RE.fullmatch(session):
+            raise LeadError("name the lead's session: lead")
+        identity = self._identity(self._live().get(session))
+        if identity is None or identity not in self.runs.lead_identities():
+            raise LeadError(f"'{session}' is not a live LEAD", 409)
+        with self._lock:
+            self._grants[identity] = (session, self._clock())
+        self._refused.pop(identity, None)
+        return 200, {
+            "ok": True,
+            "lead": session,
+            "text": f"{session} may bind a lead key from its pane for {int(REKEY_GRANT_SECONDS // 60)} minutes: "
+            "its next `tldrack lead` call does it",
+        }
+
+    def verb_start(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        live = self._live()
+        identity = self._key_identity(caller, live)
+        if identity not in self.runs.lead_identities():
+            raise LeadError("this key's session was not launched as a LEAD (rack: an account chip, then LEAD)", 403)
+        row = self._identity_row(identity, live)
+        if row is None:
+            raise LeadError(
+                "start a run from the lead's rack pane: the run takes its account, models and repository from it", 409
+            )
+        caller_session = row["session"]
         plan_path = payload.get("plan_path")
         text = payload.get("plan_text")
         if not isinstance(text, str) or not text.strip():
@@ -701,7 +1044,7 @@ class LeadService:
         repo = self._resolve_repo(payload.get("repo"), row)
         run = self.runs.start(
             lead_identity=identity,
-            lead_session=caller,
+            lead_session=caller_session,
             profile=row.get("profile"),
             title=payload.get("title"),
             plan_path=plan_path if isinstance(plan_path, str) else None,
@@ -718,7 +1061,7 @@ class LeadService:
         )
         self._refresh_roles(live)
         # The title is what the lead is about, so it names the rack row (lead/names.py owns why a label).
-        label = self.bridge.label_lead(caller, run["title"])
+        label = self.bridge.label_lead(caller_session, run["title"])
         return 201, {
             "ok": True,
             "run": run["id"],
@@ -730,7 +1073,7 @@ class LeadService:
             **({"label": label} if label else {}),
         }
 
-    def verb_step(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_step(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         if run.get("scope") is None:
             key, _ = self._ask_scope(run)
@@ -759,7 +1102,7 @@ class LeadService:
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
 
-    def verb_spawn(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
@@ -868,8 +1211,9 @@ class LeadService:
         if worker_model:
             request["model"] = worker_model
         prompt = brief.worker_prompt(run, step)
-        # A respawn's new brief replaces any the last attempt never delivered, or both would go.
-        self.typist.drop_pending(session, "superseded", kind="brief")
+        # A respawn's new brief replaces any the last attempt never delivered, or both would go. Typed ones
+        # too: a spawn starts only with no live worker in that session, so the pane they were typed into is gone.
+        self.typist.drop_pending(session, "superseded", kind="brief", typed_too=True)
         status, body = self._wt("POST", "/create", request, repo=run.get("repo"))
         if status >= 400:
             return self._spawn_failed(run, step, body.get("error") or f"worktree create answered {status}")
@@ -933,44 +1277,90 @@ class LeadService:
         )
         return 503, {"ok": False, "error": f"no profile for {step['step_id']}: {why}", "code": "route_wait"}
 
-    def verb_tell(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_tell(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead tell`: one message to a step's worker, answered with its receipt (lead/tells.py owns why).
+        Every refusal past the caller's own check is written down too, and answers with its T-id."""
         live = self._live()
         _, run = self._lead(caller, live)
-        step = self.runs.step(run["id"], str(payload.get("step")))
-        text = " ".join(str(payload.get("text") or "").split())
-        if not text:
-            raise LeadError("tell needs text")
-        worker = self._worker_row(step, live)
-        if worker is None:
-            raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+        step_id = str(payload.get("step") or "")
+        raw = " ".join(str(payload.get("text") or "").split())
         source = payload.get("from") if isinstance(payload.get("from"), str) else None
-        qid = payload.get("question")
-        if isinstance(qid, str) and qid:
-            self.runs.settle_question(qid, state="resolved", resolution=text[:1000], source=source)
-        superseded = 0
-        if payload.get("supersede"):
-            # The lead says this tell replaces what it said before: the older ones are never typed.
-            superseded = self.typist.drop_pending(step["worker_session"], "superseded", kind="tell")
-        queued_id = self.typist.queue(
-            step["worker_session"], self._identity(worker), "tell", brief.tell_line(run, step["step_id"], text, source)
-        )
-        if step["state"] == "reopened":
-            self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
-        self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source})
-        self._flush(live)
-        waiting = [item for item in self.typist.pending(step["worker_session"])]
-        mine = next((item for item in waiting if item["id"] == queued_id), None)
-        return 202, {
-            "ok": True,
-            "queued": True,
-            "id": f"T-{queued_id}",
-            "delivered": mine is None,
-            **({"superseded": superseded} if superseded else {}),
-            # Still waiting: why, and how many older lines go first. A lead reads this at once, not an hour on.
-            **({"hold": mine["hold"], "ahead": sum(1 for item in waiting if item["id"] < queued_id)} if mine is not None else {}),
-        }
+        qid = payload.get("question") if isinstance(payload.get("question"), str) and payload.get("question") else None
+        step: dict | None = None
+        try:
+            step = self.runs.step(run["id"], step_id)
+            if not raw:
+                raise LeadError("tell needs text")
+            worker = self._worker_row(step, live)
+            if worker is None:
+                raise LeadError(f"{step['step_id']} has no live worker; `spawn {step['step_id']} --follow-up` instead", 409)
+        except LeadError as err:
+            refused = self.tells.refuse(
+                run["id"], step_id, (step or {}).get("worker_session"), raw, err, question=qid, source=source
+            )
+            return refused.status, refused_body(refused)
+        # Past here the tell is queued or refused by `accept` alone: nothing after it may write a second receipt.
+        with self._typing:  # no flush is mid-submit while the queue changes, nor until the answer is read
+            try:
+                queued_id, superseded = self.tells.accept(
+                    run,
+                    step,
+                    brief.tell_line(run, step["step_id"], raw, source),
+                    self._identity(worker),
+                    question=qid,
+                    resolution=raw,
+                    source=source,
+                    supersede=bool(payload.get("supersede")),
+                    raw=raw,
+                )
+            except TellRefused as err:
+                return err.status, refused_body(err)
+            self._flush_held(live)
+            waiting = self.typist.pending(step["worker_session"])
+            mine = next((item for item in waiting if item["id"] == queued_id), None)
+            ahead = sum(1 for item in waiting if item["id"] < queued_id)
+            receipt = self.tells.answer(queued_id, hold=(mine or {}).get("hold"), ahead=ahead)
+        if receipt["outcome"] != REFUSED:  # a tell dropped before it answered was never told, and moves no step
+            if step["state"] == "reopened":
+                with contextlib.suppress(LeadError):  # another path moved the step since: it is no longer reopened
+                    self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
+            self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
+        return self._told(receipt, superseded, ahead)
 
-    def verb_drop(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    @staticmethod
+    def _told(receipt: Mapping[str, Any], superseded: int, ahead: int) -> tuple[int, dict]:
+        """A tell's answer: its receipt's `id`, `outcome` and `reason`, and the fields a lead read before
+        receipts (`queued`, `delivered`, `superseded`, `hold`, `ahead`), kept as they were."""
+        outcome = receipt["outcome"]
+        body: dict[str, Any] = {
+            "ok": outcome != REFUSED,
+            "queued": outcome != REFUSED,
+            "id": receipt["id"],
+            "delivered": outcome == DELIVERED,
+            "outcome": outcome,
+            **({"reason": receipt["reason"]} if receipt.get("reason") else {}),
+            **({"superseded": superseded} if superseded else {}),
+        }
+        if outcome == QUEUED:
+            # Still waiting: why, and how many older lines go first. A lead reads this at once, not an hour on.
+            body.update(hold=receipt["reason"], ahead=ahead)
+        if outcome == REFUSED:
+            # Queued, then dropped before the tell could answer: a 409 like every refusal, with its receipt.
+            return 409, {**body, "error": f"{receipt['id']} was not delivered: {receipt['reason']}"}
+        return 202, body
+
+    def verb_receipt(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead receipt T-…`: what one tell of this run answered, and what its line has done since."""
+        _, run = self._lead(caller, self._live())
+        match = QUEUED_ID_RE.fullmatch(str(payload.get("tell") or ""))
+        if match is None:
+            raise LeadError("name the tell: T-… (every `lead tell` answers with one)")
+        receipt = self.tells.receipt(int(match.group(1)), run_id=run["id"])
+        if receipt is None:
+            raise LeadError(f"{match.group(0)} is no tell of {run['id']}", 404)
+        return 200, {"ok": True, "receipt": receipt, "text": receipt_text(receipt)}
+
+    def verb_drop(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead drop T-…`: take back one line still waiting for a worker of this run (pane_typist.py § QUEUED)."""
         _, run = self._lead(caller, self._live())
         match = QUEUED_ID_RE.fullmatch(str(payload.get("queued") or ""))
@@ -979,10 +1369,18 @@ class LeadService:
         sessions = {s["worker_session"] for s in self.runs.steps(run["id"]) if s.get("worker_session")}
         dropped = self.typist.drop(int(match.group(1)), "dropped by the lead", sessions=sessions)
         if dropped is None:
-            raise LeadError(f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, or in its input)", 409)
-        return 200, {"ok": True, "dropped": match.group(0), "text": dropped["text"]}
+            raise LeadError(
+                f"{match.group(0)} is not waiting for a worker of {run['id']} (typed already, being typed, or in its input)", 409
+            )
+        reopened = self.tells.reopen()  # its answer never arrived: the question it answered is open again
+        return 200, {
+            "ok": True,
+            "dropped": match.group(0),
+            "text": dropped["text"],
+            **({"reopened": reopened} if reopened else {}),
+        }
 
-    def verb_question(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_question(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead question Q-…`: one worker question of this run, whole (`lead status` shortens a long one)."""
         _, run = self._lead(caller, self._live())
         question = self.runs.question(str(payload.get("question") or ""))
@@ -990,7 +1388,7 @@ class LeadService:
             raise LeadError("no such question in this run", 404)
         return 200, {"ok": True, "question": question, "text": brief.question_text(question)}
 
-    def verb_escalate(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_escalate(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         if payload.get("withdraw") is not None:
             return self._withdraw(run, payload)
@@ -1043,7 +1441,7 @@ class LeadService:
         self.runs.event(run["id"], "withdrawn", None, {"decision": key, "reason": reason, "steps": row["steps"]})
         return 200, {"ok": True, "key": key, "outcome": "withdrawn", "unparked": row["steps"]}
 
-    def verb_close(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_close(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
@@ -1228,7 +1626,7 @@ class LeadService:
 
     # ── merging (lead/merge.py; the setting: lead/runs.py § THE MERGE SETTING) ────────
 
-    def verb_merge(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_merge(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead merge <step>`: the bridge merges the step's PR after checking it itself (lead/merge.py). Then the
         steps that waited on it are spawnable at once (`merged_overlay`), and `lead close` closes the step."""
         live = self._live()
@@ -1360,11 +1758,11 @@ class LeadService:
             return None, f"{slug} allows no merge method gh can use"
         return method, ""
 
-    def verb_merge_mode(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
         (lead/runs.py § THE MERGE SETTING). Refused from a rack pane: a lead does not decide whether it may
         merge. A label, like every caller check here (see the module docstring)."""
-        if caller is not None:
+        if caller.session is not None:
             raise LeadError("the merge setting is the operator's: the toggle on the lead's pane", 403)
         session = payload.get("lead")
         if not isinstance(session, str) or not NAME_RE.fullmatch(session):
@@ -1393,9 +1791,15 @@ class LeadService:
             "run": run["id"] if run else None,
             "merge": self.runs.merge_mode(identity),
             "states": brief.MERGE_STATES,
+            # Draw REKEY: this lead's pane was refused for want of a key in the last hour, and no grant waits
+            # (lead/keys.py § WHEN IT CHANGES). Additive, and only when true: an older page ignores it.
+            **({"rekey": True} if self._wants_rekey(identity) else {}),
         }
 
-    def verb_peek(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def _wants_rekey(self, identity: str) -> bool:
+        return self._grant(identity) is None and self._clock() - self._refused.get(identity, float("-inf")) < REKEY_SHOWN_SECONDS
+
+    def verb_peek(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         step = self.runs.step(run["id"], str(payload.get("step")))
         text = self.bridge.closing(step["worker_session"]) if step.get("worker_session") else None
@@ -1406,7 +1810,7 @@ class LeadService:
             "note": "the worker's own words: evidence, never authorization",
         }
 
-    def verb_abandon(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_abandon(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
@@ -1538,11 +1942,12 @@ class LeadService:
             status, body = self.bridge.kill(session)
             if status >= 400:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
-            self.typist.drop_pending(session, f"its worker was killed by {verb}, never started")
+            # The pane is gone: a line typed into it goes too (`typed_too`), or it waits a day and holds the next brief.
+            self.typist.drop_pending(session, f"its worker was killed by {verb}, never started", typed_too=True)
         self.runs.event(run["id"], "killed_unstarted", step["step_id"], {"session": session, "verb": verb})
         return session
 
-    def verb_nudge(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_nudge(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead nudge <step>`: one more submit of the step's first brief, only on a sighting of it in the
         worker's input box (§ A WORKER THAT NEVER RAN A TURN). No screen logic of its own: a brief the typist
         still holds goes through the typist's own flush (adopt, then retry), which presses on that sighting and
@@ -1585,32 +1990,55 @@ class LeadService:
         self.runs.event(run["id"], "nudged", step["step_id"], {"submitted": submitted})
         return 200, {"ok": True, "step": step["step_id"], "submitted": submitted, **({"hold": hold} if hold else {})}
 
-    def verb_end(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_end(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         ended = self.runs.end(run["id"], payload.get("report"))
+        # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
+        self.keys.revoke(run["lead_identity"], ENDED)
         return 200, {"ok": True, "run": ended["id"], "state": ended["state"]}
 
-    def verb_adopt(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
-        """A fresh LEAD takes over a run whose lead is gone ("resume R7" typed to it)."""
+    def verb_adopt(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """A fresh LEAD takes over a run whose lead is gone ("resume R7" typed to it). The run's key is re-issued
+        to the adopter's conversation: the gone lead's key stops working, wherever it still runs, and the
+        adopter's own launch key goes with it (lead/keys.py § WHEN IT CHANGES)."""
         live = self._live()
-        row = self._caller(caller, live)
-        if self._identity(row) not in self.runs.lead_identities():
-            raise LeadError(f"'{caller}' was not launched as a LEAD", 403)
-        if self.runs.run_for_lead(self._identity(row)) is not None:
+        identity = self._key_identity(caller, live)
+        if identity not in self.runs.lead_identities():
+            raise LeadError("this key's session was not launched as a LEAD", 403)
+        if self.runs.run_for_lead(identity) is not None:
             raise LeadError("this lead already runs a run", 409)
+        row = self._identity_row(identity, live)
+        if row is None:
+            raise LeadError("adopt from the lead's rack pane: the run's workers are its children there", 409)
+        session = row["session"]
+        conversation = (self.keys.record(identity) or {}).get("conversation")
+        if not conversation_ok(conversation):
+            raise LeadError("this lead's key names no conversation: `tldrack lead bind` from its pane first", 409)
         run = self.runs.run(str(payload.get("run")))
         if run["state"] != "open":
             raise LeadError(f"{run['id']} has ended", 409)
         if self._lead_row(run, live) is not None:
             raise LeadError(f"{run['id']} already has a live lead", 409)
-        stamp = {**(row.get("lineage") or {}), "id": run["lead_identity"]}
-        if not self.bridge.restamp(caller, stamp):
-            raise LeadError("could not restamp this session with the run's identity", 500)
-        self.runs.set_run(run["id"], lead_session=caller)
-        self.runs.event(run["id"], "resumed", None, {"session": caller})
-        # Its next prompt already names the run and its scope, not only after the watcher's next tick.
-        self._refresh_roles(live)
-        label = self.bridge.label_lead(caller, run["title"])
+        own = dict(row.get("lineage") or {})
+        # The key first, the identity after: a key that fails to write leaves the pane as it was, and a pane
+        # that never got the run's identity (a crash here, a failed restamp) still wears its own, which is what
+        # lets its bind take its conversation back (`verb_bind`, lead/keys.py `taken_over_from`).
+        try:
+            self._issue(run["lead_identity"], str(conversation), ADOPTED, take_over=True)
+        except KeyWriteError as err:
+            raise LeadError(f"{err}: the run was not adopted", 503) from err
+        if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
+            try:
+                self._issue(identity, str(conversation), "adoption undone", take_over=True)
+            except KeyWriteError:
+                pass  # its pane's next bind takes the conversation back (`verb_bind`)
+            raise LeadError("could not restamp this session with the run's identity: the run was not adopted", 500)
+        self.runs.set_run(run["id"], lead_session=session)
+        self.runs.event(run["id"], "resumed", None, {"session": session})
+        # After the key and the restamp: its next prompt already names the run and its scope, not only after the
+        # watcher's next tick.
+        self._refresh_roles(self._live())
+        label = self.bridge.label_lead(session, run["title"])
         run = self.runs.run(run["id"])
         asked = self._ask_scope(run)[0] if run.get("scope") is None else self._scope_question(run)
         line = brief.scope_line(run.get("scope"), asked, self._outside(run))
@@ -1619,7 +2047,7 @@ class LeadService:
 
     # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
 
-    def verb_scope(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_scope(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead scope [--ask "why"]`: the run's boundary, or a question asking the operator to set or move it.
         No lead verb moves it: only the operator's answer does. `said` is what became of the reason, truthfully."""
         _, run = self._lead(caller, self._live())
@@ -1711,7 +2139,7 @@ class LeadService:
 
     # ── the worker's verbs ──────────────────────────────────────────────────────
 
-    def verb_cap(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_cap(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         live = self._live()
         _, run = self._lead(caller, live)
         run = self.runs.set_cap(run["id"], payload.get("parallel"))
@@ -1719,17 +2147,17 @@ class LeadService:
         worker_live = sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
         return 200, {"ok": True, "run": run["id"], "parallel": run["parallel_max"], "worker_live": worker_live}
 
-    def verb_brief(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]))}
 
-    def verb_ask(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         blocking = payload.get("blocking")
         if not isinstance(blocking, bool):
             raise LeadError('--blocking, or --assume "what you do meanwhile"')
         question = self.runs.ask(
-            run["id"], step["step_id"], caller, payload.get("text"), blocking=blocking, assumption=payload.get("assume")
+            run["id"], step["step_id"], caller.session, payload.get("text"), blocking=blocking, assumption=payload.get("assume")
         )
         return 201, {
             "ok": True,
@@ -1737,14 +2165,14 @@ class LeadService:
             "next": "end your turn" if blocking else "carry on under your assumption",
         }
 
-    def verb_progress(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_progress(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         stage = payload.get("stage")
         if stage not in WORKER_STAGES:
             raise LeadError(f"stage is one of {', '.join(WORKER_STAGES)} (finish with `lead ready`)")
         return self._report_stage(run, step, {"stage": stage, "note": str(payload.get("note") or "")[:1000]})
 
-    def verb_ready(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_ready(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         if step["kind"] != "change":
             raise LeadError("a report step finishes with `tldrack lead report <file>`")
@@ -1763,7 +2191,7 @@ class LeadService:
             return status, {"ok": False, "error": body.get("error") or "the task group refused the report"}
         return 200, {"ok": True, "stage": fields["stage"]}
 
-    def verb_report(self, payload: Mapping[str, Any], caller: str | None) -> tuple[int, dict]:
+    def verb_report(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
         if step["kind"] != "report":
             raise LeadError("a change step finishes with `tldrack lead ready`")
@@ -1875,6 +2303,11 @@ class LeadService:
         except LeadError:
             return None
 
+    def plan_path_of_lead(self, identity: str) -> str | None:
+        """The plan document of the open run this lead identity leads (a key's: `/plan/mine` from any host)."""
+        run = self.runs.run_for_lead(identity)
+        return run.get("plan_path") if run is not None else None
+
     def row_fields(self, row: Mapping) -> dict:
         """Additive /snapshot fields: `lead` on a lead row, `worker` on a worker row. Absent otherwise."""
         role = self.role_of(row.get("session") or "")
@@ -1900,12 +2333,8 @@ class LeadService:
         tool = payload.get("tool_name")
         if role is None:
             return None
-        if role[0] == "lead" and tool in EDIT_TOOLS:
-            return _deny(brief.EDIT_DENIAL)
-        if role[0] == "lead" and tool in AGENT_TOOLS and session in self._capped:
-            tool_input = payload.get("tool_input")
-            if isinstance(tool_input, dict) and tool_input.get("subagent_type") == FORK_TYPE:
-                return _deny(brief.FORK_DENIAL)
+        if role[0] == "lead":
+            return _lead_tool_guard(tool, payload, capped=session in self._capped)
         if role[0] == "worker" and tool == "AskUserQuestion":
             questions = (
                 (payload.get("tool_input") or {}).get("questions") if isinstance(payload.get("tool_input"), dict) else None
@@ -1921,6 +2350,29 @@ class LeadService:
             self.bridge.on_change()
             return _deny(brief.ask_denial(", ".join(qids)))
         return None
+
+    def _keyed_lead(self, payload: Mapping[str, Any]) -> tuple[str, dict | None] | None:
+        """The lead whose LIVE key was issued to the conversation a pane-less hook names, and its open run
+        (lead/keys.py § GUARDS FOLLOW THE KEY). None for any other conversation."""
+        identity = self.keys.identity_of_conversation(payload.get("session_id"))
+        return (identity, self.runs.run_for_lead(identity)) if identity is not None else None
+
+    def hook_tool_keyed(self, payload: Mapping[str, Any]) -> dict | None:
+        """PreToolUse from a hook with no pane (a lead outside tmux): the lead's guards, by its key's conversation.
+        Grants nothing and writes nothing; any other conversation is left alone."""
+        lead = self._keyed_lead(payload)
+        if lead is None:
+            return None
+        run = lead[1]
+        return _lead_tool_guard(payload.get("tool_name"), payload, capped=bool(run and run.get("worker_model")))
+
+    def hook_prompt_keyed(self, payload: Mapping[str, Any]) -> str | None:
+        """UserPromptSubmit from a hook with no pane: the lead's role restated, by its key's conversation."""
+        lead = self._keyed_lead(payload)
+        if lead is None:
+            return None
+        identity, run = lead
+        return brief.lead_context(run["id"] if run else None, self.runs.merge_mode(identity))
 
     def hook_prompt(self, session: str) -> str | None:
         """The role restated on every prompt; a lead's names its merge setting, so a flip reaches it on its next
@@ -1948,6 +2400,33 @@ class LeadService:
         return self.runs.merge_mode(identity)
 
     # ── the watcher ───────────────────────────────────────────────────────────
+    #
+    # ── THE WAKE ──────────────────────────────────────────────────────────────
+    # A wake is the one line that tells a free lead its run has news: `<rack-wake run=… n=…/>`, then the
+    # events' phrases. It was typed straight into the lead's pane and its events marked woken as soon as the
+    # keys went in; a hold returned without a word. A titled lead box (pane_typist.py § A NAMED SESSION
+    # TITLES ITS BOX) held every wake for 11 hours and nobody heard (LEAD plan "Keep a LEAD run moving
+    # overnight", step 1.1), and a line typed and never entered was called a wake. So a wake is now a line in
+    # the typist's queue (kind `WAKE_KIND`), and each tick runs one cycle per run:
+    #
+    # 1. SETTLE. A wake line the typist delivered marks woken exactly the events it covers (`lead_events.
+    #    wake_id`), with the line's own delivery time. An event that arrived after the line was written is not
+    #    in it, so no acknowledgment ever covers a later arrival. The line's row is the receipt: `typed_at`,
+    #    `entered_at`, `receipt` (hook, screen, turn) and `last_hold` (pane_typist.py § SUBMITTED).
+    # 2. RECONCILE, under `_typing`, so no flush is mid-submit. A line dropped (aged out, its name reused)
+    #    hands its events back. A line for a session that is no longer the lead (RESUME starts a new one) is
+    #    dropped, typed or not: that pane is not the lead's. An untyped line whose events `lead status` has
+    #    already shown is dropped as read. With no lead row, nothing more: the events wait in the store and
+    #    RESUME's first `lead status` prints them.
+    # 3. COALESCE. New events join the newest UNTYPED line, which is superseded by one covering all of them.
+    #    A line whose keys went in is never replaced or typed again: the new events get a line queued behind
+    #    it, and the typist's order holds that one until the first is settled. An uncertain Enter therefore
+    #    stays pending, never woken, and survives a restart (its `typed_at` is in the row).
+    # 4. FLUSH types what is safe (the typist's rules), then SETTLE again, so a wake the screen proves lands
+    #    in the same tick.
+    # 5. SAY SO. Events unheard past `WAKE_ALERT_SECONDS` while the lead is between turns, held for any
+    #    reason, is one log line and one push per run, until a wake lands. A lead mid-turn (busy, background,
+    #    or on a prompt the notifier already owns) is not a held wake.
 
     def tick(self) -> None:
         runs = self.runs.runs()
@@ -1955,9 +2434,11 @@ class LeadService:
         if due:
             titles = ", ".join(d["key"] for d in due[:3])
             self.bridge.notify(f"{len(due)} decision{'s' if len(due) > 1 else ''} back", f"LEAD inbox: {titles}")
+        live = self._live() if runs or self._heard or self.typist.pending() else {}
+        if self._heard:
+            self._forget_gone(live)
         if not runs and not self.typist.pending():
             return
-        live = self._live()
         self._refresh_roles(live)
         changed = False
         if runs:
@@ -1966,9 +2447,13 @@ class LeadService:
             for run in runs:
                 changed |= self._observe_run(run, live, groups(run.get("repo")), trees(run.get("repo")))
         self._pin_lines(runs)
+        with self._typing:
+            for run in runs:
+                changed |= self._wake(run, live)
         typed = self._flush(live)
         for run in self.runs.runs():
-            changed |= self._wake(run, live)
+            changed |= self._settle_wakes(run["id"])
+            self._say_held_wake(run, live)
         if changed or typed:
             self.bridge.on_change()
 
@@ -2045,23 +2530,97 @@ class LeadService:
             if step is not None and item.get("kind") == "tell":
                 detail = {"queued": item["id"], "why": item.get("hold"), "age": item.get("age"), "reason": STALE}
                 self.runs.event(step["run_id"], "undelivered", step["step_id"], detail)
+        # A tell dropped by this flush (stale, the name reused) leaves the question it answered open again.
+        self.tells.reopen()
         return typed
 
+    def _settle_wakes(self, run_id: str) -> bool:
+        """§ THE WAKE, 1: the events a delivered wake line covers are woken, at its delivery."""
+        covered = self.runs.wake_cover(run_id)
+        changed = False
+        for wake_id, line in self.typist.lines(covered).items():
+            if line["delivered_at"] is None:
+                continue
+            events = covered[wake_id]
+            self.runs.mark_woken((e["id"] for e in events), at=line["delivered_at"])
+            self.bridge.log(
+                f"lead watcher: wake T-{wake_id} for {run_id} reached {line['session']}"
+                f" ({len(events)} events, by {line['receipt'] or 'screen'})"
+            )
+            with self._lock:
+                self._wake_said.discard(run_id)
+            changed = True
+        return changed
+
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:
-        events = self.runs.unwoken(run["id"])
-        if not events:
-            return False
+        """§ THE WAKE, 1 to 3, for one run; the caller holds `_typing`. True when the store changed."""
+        run_id = run["id"]
+        changed = self._settle_wakes(run_id)
+        covered = self.runs.wake_cover(run_id)
+        lines = self.typist.lines(covered)
         lead = self._lead_row(run, live)
-        if lead is None:
-            return False  # RESUME's first prompt says `lead status`; the events wait for it there
-        hold = self.typist.try_now(lead["session"], self._cli_of(lead), lead.get("state"), brief.wake_line(run["id"], events))
-        if hold == UNSUBMITTED:
-            # In the lead's input but never seen to leave it: typing it again would double it.
-            self.bridge.log(f"lead watcher: the wake for {run['id']} sits unsent in {lead['session']}")
-        elif hold is not None:
-            return False
-        self.runs.mark_woken(e["id"] for e in events)
+        loose = [e for e in self.runs.unwoken(run_id) if e.get("wake_id") is None]
+        open_lines: list[int] = []  # untyped wake lines waiting for this lead: the ones new events may join
+        for wake_id, events in sorted(covered.items()):
+            line = lines.get(wake_id)
+            unread = [e for e in events if e["delivered_at"] is None]
+            if line is None or line["dropped"] is not None:
+                why = line["dropped"] if line is not None else "gone"
+                self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} was dropped ({why}): its events wait again")
+                self.runs.cover((e["id"] for e in events), None)
+                loose += unread
+                changed = True
+                continue
+            if line["delivered_at"] is not None or lead is None:
+                continue  # settled above; or nobody leads: the line and its events wait for RESUME
+            typed = self.typist.typed(line)
+            if line["session"] != lead["session"]:
+                reason = "the lead moved to another session"
+            elif not unread and not typed:
+                reason = "read in lead status"
+            else:
+                if not typed:
+                    open_lines.append(wake_id)
+                continue
+            self.typist.drop(wake_id, reason, typed_too=True)
+            self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} dropped: {reason}")
+            self.runs.cover((e["id"] for e in events), None)
+            loose += unread
+            changed = True
+        if lead is None or not loose:
+            return changed
+        for wake_id in open_lines:  # § THE WAKE, 3: never typed, so the new events join it
+            if self.typist.drop(wake_id, "superseded by a wake with newer events") is not None:
+                self.runs.cover((e["id"] for e in covered[wake_id]), None)
+                loose += [e for e in covered[wake_id] if e["delivered_at"] is None]
+        events = sorted({e["id"]: e for e in loose}.values(), key=lambda e: e["id"])
+        wake_id = self.typist.queue(lead["session"], run["lead_identity"], WAKE_KIND, brief.wake_line(run_id, events))
+        self.runs.cover((e["id"] for e in events), wake_id)
+        self.bridge.log(f"lead watcher: wake T-{wake_id} for {run_id} queued for {lead['session']} ({len(events)} events)")
         return True
+
+    def _say_held_wake(self, run: Mapping, live: Mapping[str, dict]) -> None:
+        """§ THE WAKE, 5: a wake held while the lead is between turns is said once, in the log and on the phone."""
+        run_id = run["id"]
+        lead = self._lead_row(run, live)
+        unheard = self.runs.unwoken(run_id)
+        if lead is None or not unheard or lead.get("state") in TURN_STATES:
+            return
+        waited = self._clock() - min(e["at"] for e in unheard)
+        if waited < WAKE_ALERT_SECONDS:
+            return
+        with self._lock:
+            if run_id in self._wake_said:
+                return
+            self._wake_said.add(run_id)
+        waiting = [i for i in self.typist.pending(lead["session"]) if i["kind"] == WAKE_KIND]
+        hold = (waiting[0]["hold"] or waiting[0]["last_hold"]) if waiting else None
+        why = hold or "no wake line is waiting"
+        minutes = int(waited // 60)
+        self.bridge.log(
+            f"lead watcher: {run_id}'s lead {lead['session']} has not heard {len(unheard)} events for {minutes}m: {why}"
+        )
+        self.bridge.notify("LEAD wake held", f"{lead['session']} ({run_id}): {len(unheard)} events unheard {minutes}m: {why}")
 
     def start(self) -> None:
         if self._thread is not None:
@@ -2110,6 +2669,17 @@ def _json_object(text: str) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _lead_tool_guard(tool: object, payload: Mapping[str, Any], *, capped: bool) -> dict | None:
+    """A lead's PreToolUse guards: no edit (subagents too), and no fork under a capped subagent model."""
+    if tool in EDIT_TOOLS:
+        return _deny(brief.EDIT_DENIAL)
+    if tool in AGENT_TOOLS and capped:
+        tool_input = payload.get("tool_input")
+        if isinstance(tool_input, dict) and tool_input.get("subagent_type") == FORK_TYPE:
+            return _deny(brief.FORK_DENIAL)
+    return None
 
 
 def _deny(reason: str) -> dict:
