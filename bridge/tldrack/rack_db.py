@@ -258,13 +258,25 @@ ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
 ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
 """
 
+#: A lead harness's checkpoint in its run's `lead_events`: the newest event a background `lead wait` handed to it
+#: (`cursor`), when (`acked_at`), and whether the lead has been seen awake since (`awake_due`). Owned by
+#: lead/service.py § THE BACKGROUND WAIT — see the note there. A run with no row has handed nothing off yet.
+_SCHEMA_V13 = """
+CREATE TABLE lead_waits (
+    run_id TEXT PRIMARY KEY,
+    cursor INTEGER NOT NULL,
+    acked_at REAL NOT NULL,
+    awake_due INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 #: A queued line bound behind another (`after`, the `typed_queue` id it follows: a worker's brief, for a tell sent while
 #: its worker spawns) and one its lead asked to keep until delivered (`keep`, past the stale and age limits): owned by
 #: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it
 #: did. And when a step's current spawn attempt began (`spawned_at`, written by `note_spawn`), so the spawn's grace and
 #: the brief a tell binds to are read off the step's own record, never a bounded scan of a long run's events
 #: (lead/service.py § A TELL WHILE ITS WORKER SPAWNS); a step spawned before this rung takes its last `spawned` event.
-_SCHEMA_V13 = """
+_SCHEMA_V14 = """
 ALTER TABLE typed_queue ADD COLUMN after INTEGER;
 ALTER TABLE typed_queue ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE lead_steps ADD COLUMN spawned_at REAL;
@@ -288,6 +300,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V11,
     _SCHEMA_V12,
     _SCHEMA_V13,
+    _SCHEMA_V14,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

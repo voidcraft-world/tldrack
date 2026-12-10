@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import click
@@ -27,7 +29,7 @@ from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.merge import MERGE_CLI_TIMEOUT
 from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
-from tldrack.mission_cli import BridgeRefused, MissingRoute, call as bridge_call
+from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
@@ -36,6 +38,13 @@ from tldrack.plan_import import import_markdown
 
 MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridge)"
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
+#: `lead wait`: how long one request may block in the bridge (it holds at most `WAIT_SLICE_MAX`), the margin the
+#: socket gets beyond that, and the backoff between asks while the bridge is away (lead/service.py § THE BACKGROUND
+#: WAIT, 4). `sleep` is the module's, so a test waits for nothing.
+WAIT_SLICE = 25.0
+WAIT_MARGIN = 15.0
+WAIT_BACKOFF = (1.0, 15.0)
+sleep = time.sleep
 
 
 def post(verb: str, body: dict | None = None, *, timeout: float = TIMEOUT) -> dict:
@@ -49,16 +58,17 @@ def post(verb: str, body: dict | None = None, *, timeout: float = TIMEOUT) -> di
 def lead_call(path: str, body: dict, **kwargs) -> dict:
     """A call that speaks for this lead: its key in `KEY_HEADER`, its pane's session when there is one.
 
-    The verb goes first, with whatever key this shell has. Only when the bridge answers `no_key` from a pane
-    does the CLI bind (lead/keys.py § WHEN IT CHANGES) and ask once more: so a bridge from before lead keys,
-    which never answers that, costs no extra round trip, and a refused bind leaves the verb's own answer,
-    which names the operator's REKEY."""
+    The verb goes first, with whatever key this shell has. Only when the bridge answers `no_key` to a shell
+    that has something to bind with (a pane, or outside one the conversation Claude names: `bind_call`) does
+    the CLI bind (lead/keys.py § WHEN IT CHANGES) and ask once more: so a bridge from before lead keys, which
+    never answers that, costs no extra round trip, and a refused bind leaves the verb's own answer, which
+    names the operator's REKEY."""
     session = own_session()
     payload = {**({"session": session} if session else {}), "binds": True, **body}
     try:
         return bridge_call(path, payload, headers=key_header(own_key(own_lineage())), **kwargs)
     except BridgeRefused as refused:
-        if refused.code != NO_KEY or session is None:
+        if refused.code != NO_KEY or (session is None and own_conversation() is None):
             raise
         try:
             bound = bind_call()
@@ -78,13 +88,28 @@ def key_header(key: str | None) -> dict | None:
     return {KEY_HEADER: key} if key else None
 
 
-def bind_call() -> str:
-    """Bind a lead key from this pane and keep it in THIS shell's key directory (the bridge's may differ): under
-    the conversation Claude names, else under the pane's lineage. Returns the key; never prints it."""
+def own_conversation() -> str | None:
+    """The conversation Claude Code names in this shell, or None."""
     conversation = os.environ.get(CONVERSATION_ENV)
+    return conversation if conversation_ok(conversation) else None
+
+
+def bind_call() -> str:
+    """Bind a lead key and keep it in THIS shell's key directory (the bridge's may differ): under the conversation
+    Claude names, else under the pane's lineage. Returns the key; never prints it.
+
+    From this pane, or, in a shell with no pane, for the conversation Claude names: the bridge finds the pane
+    that parked it in Claude's background host (lead/keys.py § A PARKED LEAD). The CLI sends what it has and
+    proves neither."""
+    session, conversation = own_session(), own_conversation()
+    if session is None and conversation is None:
+        raise click.ClickException(
+            f"nothing to bind with: this shell is in no tmux pane and names no conversation (${CONVERSATION_ENV}). "
+            "Run this from the lead's pane"
+        )
     answer = bridge_call(
         f"/lead/{BIND_VERB}",
-        {"session": require_session(), **({"conversation": conversation} if conversation_ok(conversation) else {})},
+        {**({"session": session} if session else {}), **({"conversation": conversation} if conversation else {})},
         missing=MISSING,
         timeout=TIMEOUT,
     )
@@ -644,6 +669,62 @@ def adopt(run_id: str) -> None:
 
 
 @lead.command()
+@click.option(
+    "--after",
+    type=click.IntRange(0),
+    help="The cursor the last wait printed: only news after it. Default: the run's own checkpoint.",
+)
+@click.option(
+    "--timeout", type=click.FloatRange(0), default=0, show_default=True, help="Give up after this many seconds (0: never)."
+)
+@click.option("--json", "as_json", is_flag=True, help="The event and its cursor as JSON.")
+def wait(after: int | None, timeout: float, as_json: bool) -> None:
+    """Your wake when no pane can be typed into: run it as a BACKGROUND task, one at a time. It returns at
+    once with any news after the cursor, else blocks until some arrives, prints that one event and the
+    cursor to re-arm from, and exits: the exit is the wake. Then `lead status`, act on NEXT, and arm the
+    next one. It never marks news read; `lead status` does (lead/service.py § THE BACKGROUND WAIT)."""
+    waiter = secrets.token_urlsafe(12)
+    deadline = time.monotonic() + timeout if timeout else None
+    backoff = WAIT_BACKOFF[0]
+    body: dict = {"waiter": waiter, "first": True, "slice": WAIT_SLICE, **({"after": after} if after is not None else {})}
+    while True:
+        try:
+            answer = lead_call("/lead/wait", body, missing=MISSING, timeout=WAIT_SLICE + WAIT_MARGIN)
+        except (BridgeUnreachable, BridgeRefused) as err:
+            if isinstance(err, BridgeRefused) and verb_unknown(err):
+                raise click.ClickException("this bridge has no `lead wait` yet: the operator restarts it") from err
+            if isinstance(err, BridgeRefused) and err.status < 500:
+                raise  # refused for good: no key (the run was resumed elsewhere), a bad cursor
+            if deadline is not None and time.monotonic() >= deadline:
+                raise
+            sleep(backoff)  # the bridge is away (a restart): the checkpoint and the run wait in its store
+            backoff = min(backoff * 2, WAIT_BACKOFF[1])
+            continue
+        backoff = WAIT_BACKOFF[0]
+        body["first"] = False  # every later ask is this wait reconnecting, not the lead acting (§ 6)
+        if answer.get("event") is not None:
+            show(answer, as_json=as_json)
+            sys.stdout.flush()
+            try:  # the handoff: the checkpoint moves past this event. Lost, the next wait hands it over again.
+                lead_call("/lead/wait", {"ack": answer["cursor"]}, missing=MISSING, timeout=TIMEOUT)
+            except click.ClickException as err:
+                click.echo(
+                    f"(the bridge did not record this handoff: {err.message}. Re-arm with --after {answer['cursor']})", err=True
+                )
+            return
+        if answer.get("superseded") or answer.get("run") is None:
+            show(answer, as_json=as_json)
+            return
+        if deadline is not None and time.monotonic() >= deadline:
+            text = f"no news for {int(timeout)}s: re-arm `tldrack lead wait` as a background task"
+            show(
+                {"ok": True, "run": answer.get("run"), "event": None, "cursor": answer.get("cursor"), "text": text},
+                as_json=as_json,
+            )
+            return
+
+
+@lead.command()
 @click.option("--json", "as_json", is_flag=True)
 def whoami(as_json: bool) -> None:
     """The run this lead's key leads, and its rack session if one is live. Reads only."""
@@ -658,8 +739,9 @@ def whoami(as_json: bool) -> None:
 
 @lead.command()
 def bind() -> None:
-    """Get a lead key, from the lead's own rack pane. Every lead verb does this by itself when the bridge
-    asks for one; this says why when the bridge refuses (lead/keys.py § WHEN IT CHANGES)."""
+    """Get a lead key: from the lead's own rack pane, or for a lead Claude moved to its background host.
+    Every lead verb does this by itself when the bridge asks for one; this says why when the bridge refuses
+    (lead/keys.py § WHEN IT CHANGES)."""
     bind_call()
     click.echo("bound: this lead's `tldrack lead` calls carry its key now")
 

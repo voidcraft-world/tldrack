@@ -15,10 +15,11 @@ from lead_fakes import FakeBridge, OpenGate, build, worker_appears, launch_and_s
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
-from tldrack.lead import keys
-from tldrack.lead.service import REKEY_GRANT_SECONDS, LeadService
+from tldrack.lead import keys, stall
+from tldrack.lead.service import REKEY_GRANT_SECONDS, WAIT_ARMED_SECONDS, WAIT_GRACE_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
-from tldrack.mission_cli import BridgeRefused, MissingRoute
+from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute
+from tldrack.mission_cli import call as mission_call
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
@@ -493,6 +494,74 @@ def test_rekey_needs_a_live_lead(tmp_path):
     assert raw(service, "rekey", {"lead": "nobody"}, None, None, None)[0] == 409
 
 
+# ── a parked lead: Claude moved the conversation to its background host, a new id and no pane ───────────────
+
+
+def test_a_parked_lead_binds_with_no_pane_from_the_park_claude_recorded(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    launch_key, parked = service.key_in(lead), fake.park(lead)
+
+    status, body = raw(service, "status", {"binds": True}, None, None, None)
+    assert status == 403 and body["code"] == keys.NO_KEY and "background host" in body["error"], body
+    body = ok(raw(service, "bind", {"conversation": parked.upper()}, None, None, None))
+    assert service.keys.record(service.runs.run(run_id)["lead_identity"])["conversation"] == parked
+    assert body["key"] not in body["text"] and "in tmux or not" in body["text"]
+    assert ok(raw(service, "status", {}, None, body["key"]))["run"] == run_id
+    assert service.keys.identity_for(launch_key) is None, "the pane's earlier conversation lost the key"
+    rebound = [e for e in service.runs.history(run_id, 50) if e["kind"] == "rebound"]
+    assert [e["detail"]["by"] for e in rebound] == ["park"]
+
+
+def test_a_bind_with_no_pane_needs_a_park_of_a_live_leads_pane(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key, stranger = service.key_in(lead), "8" * 8 + "-8888-4888-8888-" + "8" * 12
+
+    for payload in ({}, {"conversation": stranger}, {"session": lead, "conversation": fake.conversations[lead]}):
+        status, body = raw(service, "bind", payload, payload.get("session"), None, None)
+        assert status == 403 and "own rack pane" in body["error"], (payload, body)
+
+    fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
+    status, body = raw(service, "bind", {"conversation": fake.park("vc-7")}, None, None, None)
+    assert status == 403 and "not launched as a LEAD" in body["error"], "a park of any other pane binds nothing"
+
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    assert raw(service, "bind", {"conversation": fake.park(worker)}, None, None, None)[0] == 403, "nor a worker's"
+
+    parked = fake.park(lead)
+    fake.drop(lead)
+    status, body = raw(service, "bind", {"conversation": parked}, None, None, None)
+    assert status == 403 and "not a live rack session" in body["error"], "the pane that parked it is gone"
+    assert service.keys.identity_for(key) is not None, "and no refusal touched the live key"
+
+
+def test_a_park_never_takes_another_leads_conversation(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead_a, _ = launch_and_start(service, fake, steps=("S1",))
+    lead_b = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    b_key = service.key_in(lead_b)
+    fake.parked[fake.conversations[lead_b]] = (lead_a, f"%{lead_a}")  # an index that ties B's conversation to A
+    status, body = raw(service, "bind", {"conversation": fake.conversations[lead_b]}, None, None, None)
+    assert status == 409 and "another lead" in body["error"], body
+    assert service.keys.identity_for(b_key) is not None
+
+
+def test_a_parked_lead_keeps_its_guards_before_it_binds(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    parked = fake.park(lead)
+    denied = service.hook_tool_keyed({"session_id": parked, "tool_name": "Edit"})
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert service.hook_tool_keyed({"session_id": parked, "tool_name": "Bash"}) is None
+    assert run_id in service.hook_prompt_keyed({"session_id": parked})
+    fake.row("vc-7", "77777777-7777-4777-8777-777777777777")
+    other = fake.park("vc-7")
+    assert service.hook_tool_keyed({"session_id": other, "tool_name": "Edit"}) is None, "a park of no lead's pane"
+    assert service.hook_prompt_keyed({"session_id": other}) is None
+
+
 # ── the CLI: `tldrack lead` finds or binds the key by itself, in tmux or not ───────────────────────────────
 
 
@@ -575,6 +644,37 @@ def test_the_cli_binds_a_legacy_lead_by_itself_from_its_pane(cli, monkeypatch):
     assert keys.KEY_HEADER in wire.calls[2][2]
     run_cli("status")
     assert wire.paths().count("/lead/bind") == 1, "the key is on disk now"
+
+
+def test_the_cli_binds_a_parked_lead_by_itself_with_no_pane(cli, monkeypatch):
+    """Claude's background host: no `$TMUX_PANE`, and a conversation id no key file is named by."""
+    service, fake, wire, shell = cli
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    parked = fake.park(lead)
+    monkeypatch.setenv(keys.CONVERSATION_ENV, parked)
+    result = run_cli("status")
+    assert result.exit_code == 0 and run_id in result.output, result.output
+    assert wire.paths()[:3] == ["/lead/status", "/lead/bind", "/lead/status"]
+    assert wire.calls[1][1] == {"conversation": parked}, "it names its conversation and no session"
+    assert keys.read_key(shell["dir"], parked) is not None
+    run_cli("status")
+    assert wire.paths().count("/lead/bind") == 1, "the key is on disk now"
+
+
+def test_a_shell_with_no_pane_and_no_park_is_told_what_a_bind_needs(cli, monkeypatch):
+    service, fake, wire, _ = cli
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and "/lead/bind" not in wire.paths(), "no pane, no conversation: nothing to send"
+    monkeypatch.setenv(keys.CONVERSATION_ENV, "8" * 8 + "-8888-4888-8888-" + "8" * 12)
+    result = CliRunner().invoke(lead_cli.lead, ["status"])
+    assert result.exit_code == 1 and wire.paths().count("/lead/bind") == 1
+    assert "background host" in result.output and "REKEY" in result.output, "the verb's own answer, not the bind's"
+    result = CliRunner().invoke(lead_cli.lead, ["bind"])
+    assert result.exit_code == 1 and "session index" in result.output, "`lead bind` says why"
+    monkeypatch.delenv(keys.CONVERSATION_ENV)
+    result = CliRunner().invoke(lead_cli.lead, ["bind"])
+    assert result.exit_code == 1 and "nothing to bind with" in result.output
 
 
 def test_a_shell_with_no_conversation_id_binds_after_rekey(cli, monkeypatch):
@@ -851,3 +951,672 @@ def test_rekey_is_the_operators_behind_the_decision_secret(bridge):
     assert status == 200 and lead in body["text"]
     status, body = call(port, "POST", "/lead/bind", {}, {"X-VC-Pane": "%1"})
     assert status == 200 and body["slot"] and service.keys.identity_for(body["key"]) is not None
+
+
+# ── the background wait (lead/service.py § THE BACKGROUND WAIT): a lead's wake that needs no pane ────────────
+
+
+def headless(tmp_path, steps=("S1", "S2")):
+    """A lead whose conversation moved to a host with no pane: pane typing is unavailable, only its key works."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=steps)
+    key = service.key_in(lead)
+    fake.drop(lead)
+    return service, fake, clock, run_id, key
+
+
+def wait(service, key, waiter="waiter-one", **body):
+    """One `lead wait` request as main.py hands it over; `slice` 0 reads what is committed and never blocks."""
+    return raw(service, "wait", {"waiter": waiter, "slice": 0, **body}, None, key)
+
+
+def news(service, run_id, kind="ready", step="S1"):
+    """A synthetic event of the run: what the watcher writes when a worker reports."""
+    service.runs.event(run_id, kind, step, {})
+    return service.runs.history(run_id, 1)[-1]["id"]
+
+
+def new_since(text):
+    return text.split("NEW SINCE YOUR LAST STATUS", 1)[1].split("\n\nNEXT", 1)[0] if "NEW SINCE" in text else ""
+
+
+def test_a_wait_reads_what_landed_before_it_was_armed(tmp_path):
+    service, fake, _, run_id, key = headless(tmp_path)
+    first = news(service, run_id)
+    body = ok(wait(service, key, first=True))
+    assert body["cursor"] == first and body["event"]["kind"] == "ready" and body["event"]["step_id"] == "S1"
+    assert body["text"].startswith(f'<rack-wake run="{run_id}" n="1" cursor="{first}"/> S1 ready')
+    assert f"tldrack lead wait --after {first}" in body["text"], "the line names the cursor to re-arm from"
+    assert fake.typed == [], "no pane: nothing was typed"
+    assert "S1 ready" in new_since(ok(raw(service, "status", {}, None, key))["text"]), "the wait never took the news"
+
+
+def test_a_wait_wakes_on_an_event_written_while_it_blocks(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    answers = []
+    blocked = threading.Thread(target=lambda: answers.append(wait(service, key, first=True, slice=10)))
+    blocked.start()
+    threading.Event().wait(0.3)
+    assert blocked.is_alive(), "nothing new: it blocks"
+    landed = news(service, run_id, "asked", "S2")
+    blocked.join(5)
+    assert not blocked.is_alive(), "the event ended the wait well inside its slice"
+    assert ok(answers[0])["cursor"] == landed and answers[0][1]["event"]["kind"] == "asked"
+
+
+def test_a_slice_with_no_news_answers_empty_and_keeps_the_waiter_armed(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    body = ok(wait(service, key, first=True, slice=0.2))
+    assert body["event"] is None and body["cursor"] == 0
+    assert service.wait_view(run_id)["armed"], "between two asks of one wait, it is still armed"
+    assert "background `tldrack lead wait` is armed" in ok(raw(service, "status", {}, None, key))["text"]
+
+
+def test_two_successive_waits_hand_over_two_events_in_order_and_leave_new_since_to_status(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    a, b = news(service, run_id, "ready", "S1"), news(service, run_id, "ready", "S2")
+    one = ok(wait(service, key, "waiter-one", first=True))
+    assert one["cursor"] == a
+    ok(raw(service, "wait", {"ack": a}, None, key))  # the CLI, once it printed it
+    assert not service.wait_view(run_id)["armed"], "the wait that handed off is over"
+    two = ok(wait(service, key, "waiter-two", first=True))
+    assert two["cursor"] == b, "the checkpoint moved past the first: the second wait hands over the next"
+    ok(raw(service, "wait", {"ack": b}, None, key))
+    assert ok(wait(service, key, "waiter-three", first=True))["event"] is None, "nothing is handed over twice"
+    text = new_since(ok(raw(service, "status", {}, None, key))["text"])
+    assert text.index("S1 ready") < text.index("S2 ready"), "status still lists both, in order"
+    assert new_since(ok(raw(service, "status", {}, None, key))["text"]) == "", "and only once"
+
+
+def test_an_event_between_two_waits_is_read_before_the_next_one_blocks(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    a = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": a}, None, key))
+    b = news(service, run_id, "blocked", "S2")  # nothing is armed now
+    started = threading.Event()
+    answers = []
+
+    def rearm():
+        started.set()
+        answers.append(wait(service, key, "waiter-two", first=True, slice=10))
+
+    thread = threading.Thread(target=rearm)
+    thread.start()
+    thread.join(5)
+    assert started.is_set() and not thread.is_alive(), "it returned at once: the event was already committed"
+    assert ok(answers[0])["cursor"] == b
+
+
+def test_the_checkpoint_survives_a_bridge_restart_and_a_waiter_reconnects(tmp_path):
+    service, _, clock, run_id, key = headless(tmp_path)
+    a = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": a}, None, key))
+    b = news(service, run_id, "ready", "S2")
+    restarted, _, _ = build(tmp_path, clock)  # a new bridge on the same rack.sqlite and key directory
+    assert restarted.runs.wait_cursor(run_id) == a
+    body = ok(wait(restarted, key, "waiter-two", first=False))  # an older wait reconnecting
+    assert body["cursor"] == b, "after the restart it starts from the stored checkpoint"
+
+
+def test_a_lost_ack_hands_the_same_event_over_again_and_acks_are_idempotent(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    a, b = news(service, run_id), news(service, run_id, "ready", "S2")
+    assert ok(wait(service, key, "waiter-one", first=True))["cursor"] == a
+    assert ok(wait(service, key, "waiter-one"))["cursor"] == a, "no ack: the same id again, never a gap"
+    assert ok(wait(service, key, "waiter-two", first=True))["cursor"] == b, "a was waiter-one's wake: the next news"
+    for _ in range(2):
+        assert ok(raw(service, "wait", {"ack": b}, None, key))["acked"] == b
+    assert ok(raw(service, "wait", {"ack": a}, None, key))["acked"] == b, "an older ack never moves the checkpoint back"
+    assert ok(wait(service, key, "waiter-three", first=True, after=a))["event"] is None, "a stale --after replays nothing"
+    status, body = raw(service, "wait", {"ack": b + 99}, None, key)
+    assert status == 400 and "no event" in body["error"]
+    status, body = wait(service, key, "waiter-four", first=True, after=True)
+    assert status == 400
+
+
+def test_a_re_arm_with_after_acks_the_cursor_it_names(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    a, b = news(service, run_id), news(service, run_id, "ready", "S2")
+    ok(wait(service, key, "waiter-one", first=True))  # handed off; the CLI's ack never arrived
+    assert ok(wait(service, key, "waiter-two", first=True, after=a))["cursor"] == b
+    assert service.runs.wait_cursor(run_id) == a
+
+
+def test_another_runs_events_never_reach_this_wait(tmp_path):
+    service, fake, _, run_id, key = headless(tmp_path, steps=("S1",))
+    other_lead, other_run = launch_and_start(service, fake, steps=("S1",))
+    other = news(service, other_run)
+    assert ok(wait(service, key, first=True))["event"] is None
+    status, _ = raw(service, "wait", {"ack": other}, None, key)
+    assert status == 400, "an ack names an event of the waiter's own run"
+    assert ok(wait(service, service.key_in(other_lead), "waiter-other", first=True))["cursor"] == other
+
+
+def test_the_newest_wait_wins_and_an_older_one_is_told_so(tmp_path):
+    service, _, clock, run_id, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-old", first=True))
+    ok(wait(service, key, "waiter-new", first=True))
+    gone = ok(wait(service, key, "waiter-old"))
+    assert gone["superseded"] and "Nothing to do" in gone["text"]
+    assert ok(wait(service, key, "waiter-old", first=True))["superseded"], "a replaced waiter never takes the run back"
+    news(service, run_id)
+    assert ok(wait(service, key, "waiter-new"))["event"]["kind"] == "ready"
+
+
+def test_after_a_restart_a_reconnect_takes_the_run_only_from_a_silent_waiter(tmp_path):
+    service, _, clock, _, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-new", first=True))
+    assert ok(wait(service, key, "waiter-reconnect"))["superseded"], "a fresh waiter is armed: the reconnect yields"
+    clock.now += WAIT_ARMED_SECONDS
+    ok(wait(service, key, "waiter-late"))
+    assert "superseded" not in ok(wait(service, key, "waiter-late")), "the armed one went silent: a reconnect takes over"
+
+
+def test_a_wait_ends_when_its_key_moves_or_its_run_ends(tmp_path):
+    service, fake, _, run_id, key = headless(tmp_path, steps=("S1",))
+
+    def blocked_wait(with_key, waiter):
+        answers = []
+        thread = threading.Thread(target=lambda: answers.append(wait(service, with_key, waiter, first=True, slice=10)))
+        thread.start()
+        threading.Event().wait(0.2)
+        return thread, answers
+
+    thread, answers = blocked_wait(key, "waiter-one")
+    ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))  # the run was resumed elsewhere
+    thread.join(5)
+    assert not thread.is_alive()
+    status, body = answers[0]
+    assert status == 403 and body["code"] == keys.NO_KEY, "the old conversation's wait loses its authority"
+
+    new_key = service.key_in(fake.spawned[-1]["name"])
+    thread, answers = blocked_wait(new_key, "waiter-two")
+    ok(raw(service, "abandon", {"step": "S1", "reason": "r"}, None, new_key))
+    ok(raw(service, "end", {"report": "done"}, None, new_key))
+    thread.join(5)
+    assert not thread.is_alive()
+    body = ok(answers[0])
+    assert body["run"] is None and "no open run" in body["text"], "a wait in flight at the end says so and stops"
+
+
+def test_a_wait_skips_news_the_lead_already_has(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    shown = news(service, run_id)
+    ok(raw(service, "status", {}, None, key))
+    woken = news(service, run_id, "ready", "S2")
+    service.runs.mark_woken([woken])  # a pane line carried it and was proved sent
+    assert ok(wait(service, key, first=True))["event"] is None, (shown, woken)
+
+
+def test_the_lead_acting_after_a_handoff_is_the_receipt_the_pane_path_reads(tmp_path):
+    """Pane typing works here too: before the lead is seen awake its pane still gets the wake; after, never."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key = service.key_in(lead)
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "busy"  # mid-turn: the pane path holds
+    a = news(service, run_id)
+    ok(wait(service, key, first=True))
+    ok(raw(service, "wait", {"ack": a}, None, key))
+    assert service.runs.unwoken(run_id), "a handoff alone proves nothing: the event is still the pane's to wake"
+    ok(raw(service, "whoami", {}, None, key))  # the harness woke it: it acts
+    assert not service.runs.unwoken(run_id), "now it was heard"
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "free"
+    fake.typed.clear()
+    service.tick()
+    assert fake.typed == [], "the pane is not woken for what the wait already brought"
+    assert "S1 ready" in new_since(ok(raw(service, "status", {}, None, key))["text"]), "NEW SINCE stays status's"
+
+
+def test_arming_the_next_wait_is_the_lead_acting_but_a_reconnect_is_not(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    a = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": a}, None, key))
+    ok(wait(service, key, "waiter-one"))
+    assert service.runs.unwoken(run_id), "a reconnect of the same wait is no proof"
+    ok(wait(service, key, "waiter-two", first=True))
+    assert not service.runs.unwoken(run_id)
+
+
+def test_events_a_wake_line_carries_stay_that_lines_to_settle(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    key = service.key_in(lead)
+    next(r for r in fake.rows if r["session"] == lead)["state"] = "busy"  # the wake line is queued, held
+    a = news(service, run_id)
+    service.tick()
+    assert service.runs.wake_cover(run_id), "a wake line covers it"
+    ok(wait(service, key, first=True))
+    ok(raw(service, "wait", {"ack": a}, None, key))
+    ok(raw(service, "whoami", {}, None, key))
+    assert service.runs.unwoken(run_id), "the line's own receipt, or status, settles it: never the wait"
+
+
+def test_status_says_whether_a_wait_is_armed(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    body = ok(raw(service, "status", {}, None, key))
+    assert body["wait"] == {"armed": False, "cursor": 0}
+    assert "no background wait is armed" in body["text"] and "tldrack lead wait` as a background task" in body["text"]
+    ok(wait(service, key, first=True))
+    assert ok(raw(service, "status", {}, None, key))["wait"]["armed"]
+
+
+def test_the_resume_prompt_and_every_lead_prompt_say_to_arm_one_wait(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    fake.drop(lead)
+    ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))
+    prompt = fake.spawned[-1]["prompt"]
+    assert "tldrack lead wait` as a background task (one at a time)" in prompt
+    assert "keep `tldrack lead wait` as a background task" in service.hook_prompt(fake.spawned[-1]["name"])
+
+
+# ── `tldrack lead wait`: the background task itself ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def waits(cli, monkeypatch):
+    """The CLI fixture with a short slice and no real sleeping."""
+    service, fake, wire, shell = cli
+    monkeypatch.setattr(lead_cli, "WAIT_SLICE", 0.05)
+    slept = []
+    monkeypatch.setattr(lead_cli, "sleep", slept.append)
+    return service, fake, wire, slept
+
+
+def test_done_when_a_resumed_lead_handles_two_events_through_background_completion(waits, monkeypatch):
+    """The done-when: a resumed lead outside tmux, no pane to type into, two worker reports in a row. Each one
+    ends a background `lead wait`, which is the lead's wake: it reads `lead status` once per wake, acts, and
+    arms the next wait. It never asks `lead status` without a wake first."""
+    service, fake, wire, _ = waits
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    for sid in ("S1", "S2"):
+        ok(service.handle("spawn", {"step": sid}, lead))
+        worker_appears(service, fake, lead, sid, run_id)
+    ok(service.handle("status", {}, lead))
+    fake.drop(lead)
+    resumed = ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))["session"]
+    fake.drop(resumed)  # its conversation runs in a background host: no pane
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[resumed])
+    fake.typed.clear()
+    assert "wait: no background wait is armed" in run_cli("status").output, "the resumed lead reads, then arms"
+    wire.calls.clear()
+
+    reports = iter(["S1", "S2"])
+
+    def a_worker_reports_mid_wait(path, body=None, **kwargs):
+        """A worker reports while the wait blocks: after its first empty slice, never before it was armed."""
+        answer = wire(path, body, **kwargs)
+        if path == "/lead/wait" and answer.get("event") is None and "ack" not in (body or {}):
+            publish(fake, service.runs.step(run_id, next(reports))["branch"])
+            service.tick()
+        return answer
+
+    monkeypatch.setattr(lead_cli, "bridge_call", a_worker_reports_mid_wait)
+    wakes = []
+    for _ in range(2):
+        woke = run_cli("wait")  # the background task; its exit re-invokes the lead
+        assert woke.exit_code == 0 and "<rack-wake" in woke.output, woke.output
+        wakes.append(woke.output)
+        handled = run_cli("status")  # the lead, re-invoked, handles the wake
+        assert "NEW SINCE YOUR LAST STATUS" in handled.output, handled.output
+    assert "S1 ready" in wakes[0] and "S2 ready" in wakes[1], wakes
+
+    verbs = [
+        path.rsplit("/", 1)[1] + ("-ack" if "ack" in body else "") for path, body, _ in wire.calls if path.startswith("/lead/")
+    ]
+    for at_, verb in enumerate(verbs):
+        if verb == "status":
+            assert verbs[at_ - 1] == "wait-ack", f"every status follows a wake, never a poll: {verbs}"
+    assert verbs.count("status") == 2 and verbs.count("wait-ack") == 2
+    assert fake.typed == [], "no pane was typed into"
+    assert service.runs.unwoken(run_id) == [], "both wakes were heard, by status and by the lead acting"
+
+
+def test_the_cli_rides_out_a_bridge_restart_on_one_waiter(waits, monkeypatch):
+    service, fake, wire, slept = waits
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
+    fake.drop(lead)
+    outages = [BridgeUnreachable("bridge not reachable: refused"), BridgeRefused("starting", 503, {"ok": False})]
+    asked = []
+
+    def restarting(path, body=None, **kwargs):
+        """The first ask blocks a slice with no news; the bridge then goes away for two asks and comes back
+        with the run's news waiting in its store."""
+        if path == "/lead/wait" and "ack" not in (body or {}):
+            asked.append(dict(body or {}))
+            if len(asked) in (2, 3):
+                raise outages[len(asked) - 2]
+            if len(asked) == 4:
+                news(service, run_id)
+        return wire(path, body, **kwargs)
+
+    monkeypatch.setattr(lead_cli, "bridge_call", restarting)
+    result = run_cli("wait")
+    assert result.exit_code == 0 and "S1 ready" in result.output, result.output
+    assert len(asked) == 4 and len({body["waiter"] for body in asked}) == 1, "one waiter across the reconnects"
+    assert [body["first"] for body in asked] == [True, False, False, False], "only the lead's own arming is first"
+    assert slept == [1.0, 2.0], "it backs off while the bridge is away"
+    assert service.runs.wait_cursor(run_id) == service.runs.history(run_id, 1)[-1]["id"]
+
+
+def test_the_cli_stops_on_a_refusal_and_on_a_superseded_wait(waits, monkeypatch):
+    service, fake, wire, slept = waits
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
+    fake.drop(lead)
+    ok(service.handle("launch", {"profile": "a", "resume": run_id}, None))  # this conversation's key is gone
+    result = CliRunner().invoke(lead_cli.lead, ["wait"])
+    assert result.exit_code == 1 and "lead's key" in result.output and slept == [], "refused for good: no retry"
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[fake.spawned[-1]["name"]])
+    real = lead_cli.bridge_call
+    monkeypatch.setattr(
+        lead_cli,
+        "bridge_call",
+        lambda path, body=None, **kw: (
+            {"ok": True, "run": run_id, "superseded": True, "text": "newer"} if path == "/lead/wait" else real(path, body, **kw)
+        ),
+    )
+    result = run_cli("wait")
+    assert result.exit_code == 0 and result.output.strip() == "newer"
+
+
+def test_the_cli_gives_up_at_its_timeout_with_a_line_to_re_arm(waits, monkeypatch):
+    service, fake, _, _ = waits
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
+    result = run_cli("wait", "--timeout", "0.1")
+    assert result.exit_code == 0 and "no news for 0s: re-arm" in result.output
+
+
+def test_an_unreachable_bridge_is_its_own_refusal(monkeypatch):
+    monkeypatch.setenv("TLDRACK_STATUS_PORT", "1")  # nothing listens on port 1
+    with pytest.raises(BridgeUnreachable):
+        mission_call("/lead/wait", {}, timeout=1)
+
+
+# ── one event, one wake (lead/service.py § THE BACKGROUND WAIT, 7): a lead in its pane with a wait armed ─────
+
+
+def in_rack(tmp_path):
+    """A lead in its own rack pane, free, with its background wait armed: both wake paths are live."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    key = service.key_in(lead)
+    ok(raw(service, "status", {}, None, key))
+    assert ok(wait(service, key, "waiter-one", first=True))["event"] is None  # armed, blocking in the background
+    fake.typed.clear()
+    return service, fake, clock, lead, run_id, key
+
+
+def pane_wakes(fake):
+    return [line for _, line in fake.typed if line.startswith("<rack-wake")]
+
+
+def lead_row(fake, lead):
+    return next(r for r in fake.rows if r["session"] == lead)
+
+
+def test_an_armed_wait_and_the_pane_wake_the_lead_once_per_event(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    handoffs = []
+    for step_id in ("S1", "S2"):
+        landed = news(service, run_id, "ready", step_id)
+        service.tick()  # the watcher ticks before the wait reads: the armed wait has it
+        body = ok(wait(service, key, "waiter-one" if step_id == "S1" else "waiter-after-S1"))
+        handoffs.append(body["cursor"])
+        ok(raw(service, "wait", {"ack": landed}, None, key))
+        service.tick()
+        ok(raw(service, "status", {}, None, key))  # the harness re-invoked the lead: it handles the wake
+        ok(wait(service, key, f"waiter-after-{step_id}", first=True))  # and re-arms before it ends its turn
+        for _ in range(4):
+            clock.now += 20
+            assert ok(wait(service, key, f"waiter-after-{step_id}"))["event"] is None  # its next ask, a slice later
+            service.tick()
+    assert len(handoffs) == 2 and pane_wakes(fake) == [], "two events, two wakes, all through the wait"
+
+
+def test_a_lead_that_never_acts_after_a_handoff_gets_the_pane_wake_after_the_grace(tmp_path):
+    service, fake, clock, _, run_id, key = in_rack(tmp_path)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-two", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    clock.now += WAIT_GRACE_SECONDS - 1
+    service.tick()
+    assert pane_wakes(fake) == [], "inside the grace the wait's handoff is the wake"
+    clock.now += 2
+    service.tick()
+    service.tick()
+    assert len(pane_wakes(fake)) == 1 and "S1 ready" in pane_wakes(fake)[0], "the harness never woke it: the pane does, once"
+
+
+def test_a_lead_mid_turn_after_a_handoff_keeps_the_pane_quiet(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    lead_row(fake, lead)["state"] = "busy"  # it is working through something long, with no lead verb
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-two", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    for _ in range(10):
+        clock.now += 60
+        service.tick()
+    lead_row(fake, lead)["state"] = "free"  # the turn ends; its harness re-invokes it with the wait's exit
+    service.tick()
+    assert pane_wakes(fake) == [], "the grace runs from the lead's last turn, not from the handoff"
+
+
+def test_a_pane_line_not_yet_typed_gives_its_events_to_the_wait(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    service._waiters.pop(run_id)  # no wait armed when the event lands
+    lead_row(fake, lead)["state"] = "busy"
+    landed = news(service, run_id)
+    service.tick()
+    assert service.runs.wake_cover(run_id), "the pane path queued a line, held while the lead works"
+    ok(wait(service, key, "waiter-two", first=True))  # the lead arms its wait: the event goes with it
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    lead_row(fake, lead)["state"] = "free"
+    service.tick()
+    assert pane_wakes(fake) == [] and not service.runs.wake_cover(run_id), "the untyped line was dropped"
+    (line,) = service.typist.lines([1]).values() if service.typist.lines([1]) else [None]
+    assert line is None or line["dropped"] == "handed to the lead's background wait"
+
+
+def test_the_wait_passes_over_an_event_a_pane_line_just_typed(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    service._waiters.pop(run_id)
+    lead_row(fake, lead)["state"] = "busy"
+    news(service, run_id)
+    service.tick()
+    (wake_id,) = service.runs.wake_cover(run_id)
+    with service.runs.db.write() as conn:  # its keys went in; its Enter is not proved yet
+        conn.execute("UPDATE typed_queue SET typed_at = ? WHERE id = ?", (clock.now, wake_id))
+    assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "that line is the lead's wake for it"
+    clock.now += WAIT_GRACE_SECONDS
+    assert ok(wait(service, key, "waiter-three", first=True))["event"]["kind"] == "ready", "an unproved line stops counting"
+
+
+# ── review of PR 213: who may wait, adoption mid-wait, the handoff race, the slice ─────────────────────────
+
+
+def test_a_wait_needs_the_leads_key_never_a_pane_or_a_workers_shell(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    asks = {"waiter": "waiter-one", "slice": 0, "first": True}
+    for session, pane in ((None, None), (lead, at(lead)), (lead, None), (worker, at(worker))):
+        status, body = raw(service, "wait", asks, session, None, pane)
+        assert status == 403 and body["code"] == keys.NO_KEY, (session, pane, body)
+    status, body = raw(service, "wait", asks, worker, service.key_in(lead), at(worker))
+    assert status == 403 and "another agent of the rack" in body["error"], "a lead's key from a worker's shell"
+    assert not service.wait_view(run_id)["armed"], "no refused ask armed anything"
+
+
+def test_an_adoption_mid_wait_ends_the_gone_leads_wait_and_the_adopter_waits_from_the_checkpoint(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    old_key = service.key_in(lead)
+    a = news(service, run_id)
+    ok(wait(service, old_key, "waiter-old", first=True))
+    ok(raw(service, "wait", {"ack": a}, None, old_key))
+    fake.drop(lead)
+    answers = []
+    thread = threading.Thread(target=lambda: answers.append(wait(service, old_key, "waiter-old-2", first=True, slice=10)))
+    thread.start()
+    threading.Event().wait(0.2)
+    adopter = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    ok(raw(service, "adopt", {"run": run_id}, adopter, service.key_in(adopter), at(adopter)))
+    b = news(service, run_id, "ready", "S2")  # wakes the blocked wait: its key is no longer current
+    thread.join(5)
+    assert not thread.is_alive() and answers[0][0] == 403 and answers[0][1]["code"] == keys.NO_KEY
+    body = ok(wait(service, service.key_in(adopter), "waiter-adopter", first=True))
+    assert body["cursor"] == b, "the adopter starts from the run's checkpoint: nothing handed twice, nothing lost"
+
+
+def test_a_wait_armed_mid_answer_never_makes_two_waiters_hand_over_one_event(tmp_path, monkeypatch):
+    service, _, _, run_id, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-old", first=True))
+    landed = news(service, run_id)
+    read = service.runs.next_wake
+
+    def a_newer_wait_arms_between_the_read_and_the_answer(run, cursor):
+        event = read(run, cursor)
+        monkeypatch.setattr(service.runs, "next_wake", read)
+        assert service._arm(run_id, "waiter-new", True)
+        return event
+
+    monkeypatch.setattr(service.runs, "next_wake", a_newer_wait_arms_between_the_read_and_the_answer)
+    old = ok(wait(service, key, "waiter-old"))
+    new = ok(wait(service, key, "waiter-new"))
+    assert old.get("superseded") and "event" not in old, "the older wait answers nothing"
+    assert new["cursor"] == landed, "the newer one hands it over: exactly one handoff"
+
+
+def test_an_event_one_wait_handed_over_is_not_handed_by_the_next_until_its_grace_ends(tmp_path):
+    service, _, clock, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    assert ok(wait(service, key, "waiter-one", first=True))["cursor"] == landed  # its ack is not in yet
+    assert ok(wait(service, key, "waiter-one", first=False))["cursor"] == landed, (
+        "the same waiter asking again (its answer was lost on the way) gets it again"
+    )
+    assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "the first one's exit is the wake"
+    clock.now += WAIT_GRACE_SECONDS
+    assert ok(wait(service, key, "waiter-three", first=True))["cursor"] == landed, "an ack that never came: handed again"
+
+
+@pytest.mark.parametrize("slice_", [float("nan"), float("inf"), float("-inf"), -1, "5", True, None])
+def test_a_slice_is_a_finite_number_of_seconds(tmp_path, slice_):
+    service, _, _, run_id, key = headless(tmp_path)
+    status, body = raw(service, "wait", {"waiter": "waiter-one", "slice": slice_, "first": True}, None, key)
+    assert status == 400 and "finite number" in body["error"], body
+    assert not service.wait_view(run_id)["armed"]
+
+
+def test_a_slice_past_the_cap_is_held_to_it(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    assert ok(wait(service, key, "waiter-one", first=True, slice=1e9))["cursor"] == landed
+
+
+def test_a_lead_acting_on_the_operators_grant_is_heard_too(tmp_path):
+    """A lead on a REKEY pane grant has no key: its pane's verbs still count as the lead acting."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    rekey(service, lead)
+    landed = news(service, run_id)
+    asks = {"waiter": "waiter-one", "slice": 0, "first": True}
+    assert ok(raw(service, "wait", asks, lead, None, at(lead)))["cursor"] == landed
+    ok(raw(service, "wait", {"ack": landed}, lead, None, at(lead)))
+    assert service.runs.awake_due(run_id)
+    ok(raw(service, "whoami", {}, lead, None, at(lead)))
+    assert not service.runs.awake_due(run_id) and service.runs.unwoken(run_id) == []
+
+
+def test_arming_the_next_wait_tells_the_page_when_it_settles_a_handoff(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    changes = []
+    service.bridge.on_change = lambda: changes.append(1)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    changes.clear()
+    ok(wait(service, key, "waiter-two", first=True))
+    assert changes and service.runs.unwoken(run_id) == [], "the events it heard changed what the page shows"
+
+
+# ── the stall clock (§ THE BACKGROUND WAIT, 8; lead/stall.py): a lead its wait serves is not overdue ─────────
+
+
+def tick_for(service, clock, seconds, *, every=60, working=None):
+    """The watcher ticking `seconds` on; `working` is a lead harness relaying a tool call each tick."""
+    for _ in range(int(seconds // every)):
+        clock.now += every
+        if working is not None:
+            working()
+        service.tick()
+
+
+def stalled(service):
+    (run,) = service.state_view()["runs"]
+    return run["stalled"]
+
+
+def test_a_lead_only_its_wait_serves_is_never_stalled_by_a_long_turn(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    conversation = next(iter(fake.conversations.values()))
+    tool_call = lambda: service.hook_tool_keyed({"session_id": conversation, "tool_name": "Bash"})  # noqa: E731
+    first = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": first}, None, key))
+    ok(raw(service, "status", {}, None, key))  # awake: its turn starts
+    news(service, run_id, "ready", "S2")  # lands mid-turn: no wait is armed until the turn ends
+    tick_for(service, clock, 3 * service.stall_seconds, working=tool_call)
+    assert stalled(service) is None and fake.pages == [], "a lead working its turn is not overdue"
+    assert "background wait" in service.state_view()["runs"][0]["wake"]["reason"]
+
+    # The turn ends: the next wait hands the news over, and the lead acting on it is the receipt.
+    second = ok(wait(service, key, "waiter-two", first=True))["cursor"]
+    ok(raw(service, "wait", {"ack": second}, None, key))
+    tick_for(service, clock, 60)
+    ok(raw(service, "status", {}, None, key))
+    tick_for(service, clock, 3 * service.stall_seconds)
+    assert stalled(service) is None and fake.pages == [] and service.runs.unwoken(run_id) == []
+
+
+def test_a_lead_whose_harness_never_comes_back_after_its_handoff_still_stalls_and_pages(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))  # handed over; the harness never re-invokes the lead
+    tick_for(service, clock, WAIT_GRACE_SECONDS + service.stall_seconds - 60)
+    assert stalled(service) is None, "the grace, then a full threshold of deliverable time"
+    tick_for(service, clock, 120)
+    episode = stalled(service)
+    assert episode is not None and episode["reason"] == stall.NO_LEAD and len(fake.pages) == 1
+    tick_for(service, clock, 30 * 60)
+    assert len(fake.pages) == 1, "one page per episode"
+
+
+def test_an_armed_wait_holds_the_clock_until_its_harness_stops_asking(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-one", first=True))  # armed, with nothing to hand over yet
+    service.runs.event(run_id, "ready", "S1", {})
+    service._waiters[run_id] = ("waiter-one", clock.now)  # its harness asked a moment ago, mid-slice
+    service.tick()
+    assert service.state_view()["runs"][0]["wake"]["reason"] == stall.WAIT_HOLDS
+    tick_for(service, clock, WAIT_GRACE_SECONDS + service.stall_seconds + 120)  # the harness died: nobody asks
+    assert stalled(service) is not None and len(fake.pages) == 1
+
+
+def test_deliverable_is_one_predicate_over_the_turn_and_the_wait():
+    turns = ("busy", "background", "attention")
+    assert stall.deliverable(None, False, turns), "no lead and no wait: nobody will hear it"
+    assert not stall.deliverable(None, True, turns)
+    assert stall.deliverable({"state": "free"}, False, turns)
+    assert not stall.deliverable({"state": "busy"}, False, turns)
+    assert not stall.deliverable({"state": "free"}, True, turns)
+    assert stall.why_unheard(None, None, turns, True) == stall.WAIT_HOLDS
+    assert stall.why_unheard(None, None, turns) == stall.NO_LEAD
