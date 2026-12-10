@@ -1890,3 +1890,93 @@ def test_deliverable_is_one_predicate_over_the_turn_and_the_wait():
     assert not stall.deliverable({"state": "free"}, True, turns)
     assert stall.why_unheard(None, None, turns, True) == stall.WAIT_HOLDS
     assert stall.why_unheard(None, None, turns) == stall.NO_LEAD
+
+
+# ── a held run's wait (lead/service.py § THE BACKGROUND WAIT, 9; lead/runs.py § A HELD RUN) ──────────────────
+
+
+def test_a_held_runs_wait_says_held_hands_over_nothing_and_the_resume_is_its_one_wake(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    assert ok(wait(service, key, first=True))["event"] is None  # armed, nothing yet
+    before = news(service, run_id, "ready", "S1")
+    ok(raw(service, "hold", {"reason": "operator: stop for the night"}, None, key))
+
+    told = ok(wait(service, key, first=True))
+    assert told["event"] is None and told["held"]["reason"] == "operator: stop for the night"
+    assert told["text"].startswith(f"HELD: {run_id} is held since") and "hands over nothing" in told["text"]
+    news(service, run_id, "asked", "S2")  # a worker keeps working through the night
+    keeps_asking = lambda: ok(wait(service, key))  # noqa: E731 - the CLI's reconnects, one slice each
+    tick_for(service, clock, 8 * 3600, working=keeps_asking)
+    slice_ = ok(wait(service, key))
+    assert slice_["event"] is None and slice_["held"], "every slice says held, and hands nothing over"
+    assert stalled(service) is None and fake.pages == [] and fake.typed == [], "no wake, no stall, no page"
+    assert service.state_view()["runs"][0]["wake"]["reason"] == stall.HELD, "held, not 'the wait has it'"
+    assert [e["kind"] for e in service.runs.unwoken(run_id)] == ["ready", "asked"], "the news waits, unheard"
+
+    ok(raw(service, "resume", {"operator_said": "go on"}, None, key))
+    handed = ok(wait(service, key))
+    assert handed["event"]["kind"] == "hold_lifted" and "held" not in handed, "the resume ends the wait: one wake"
+    assert handed["event"]["id"] > before and 'the operator said "go on"' in handed["text"]
+    ok(raw(service, "wait", {"ack": handed["cursor"]}, None, key))
+    text = new_since(ok(raw(service, "status", {}, None, key))["text"])
+    assert "S1 ready" in text and "S2" in text and "the hold was lifted" in text, "status carries all that waited"
+    assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "and nothing is handed over twice"
+
+
+def test_the_stall_clock_starts_at_the_resume_even_with_a_wait_armed_all_through_the_hold(tmp_path):
+    service, fake, clock, run_id, key = headless(tmp_path)
+    ok(wait(service, key, first=True))
+    news(service, run_id)
+    ok(raw(service, "hold", {"reason": "operator: pause"}, None, key))
+    tick_for(service, clock, 6 * 3600, working=lambda: ok(wait(service, key)))
+    ok(raw(service, "resume", {"operator_said": "resume"}, None, key))
+    handed = ok(wait(service, key))
+    ok(raw(service, "wait", {"ack": handed["cursor"]}, None, key))  # handed over; the harness never comes back
+    tick_for(service, clock, WAIT_GRACE_SECONDS + service.stall_seconds - 60)
+    assert stalled(service) is None, "the six held hours are not stall time: the clock starts at the resume"
+    tick_for(service, clock, 120)
+    assert stalled(service) is not None and len(fake.pages) == 1
+
+
+def test_a_hold_landing_between_a_waits_read_and_its_handoff_hands_nothing_over(tmp_path, monkeypatch):
+    service, _, _, run_id, key = headless(tmp_path)
+    ok(wait(service, key, first=True))
+    news(service, run_id)
+    read = service.runs.next_wake
+
+    def held_meanwhile(run, cursor):
+        event = read(run, cursor)
+        monkeypatch.setattr(service.runs, "next_wake", read)
+        service.runs.hold(run_id, by=None, reason="operator: stop")
+        return event
+
+    monkeypatch.setattr(service.runs, "next_wake", held_meanwhile)
+    body = ok(wait(service, key))
+    assert body["event"] is None and body["held"], "the claim read the hold: the event waits for the resume"
+    assert service.runs.wait_cursor(run_id) == 0 and len(service.runs.unwoken(run_id)) == 1
+
+
+def test_a_held_lead_in_its_pane_with_a_wait_armed_hears_nothing_until_one_wake_at_the_resume(tmp_path):
+    service, fake, clock, lead, run_id, key = in_rack(tmp_path)
+    ok(raw(service, "hold", {"reason": "operator: stop"}, None, key))
+    news(service, run_id)
+    tick_for(service, clock, 3600, working=lambda: ok(wait(service, key)))
+    assert pane_wakes(fake) == [], "neither path wakes a held lead"
+    ok(raw(service, "resume", {"operator_said": "go"}, None, key))
+    service.tick()
+    handed = ok(wait(service, key))
+    ok(raw(service, "wait", {"ack": handed["cursor"]}, None, key))
+    service.tick()
+    ok(raw(service, "status", {}, None, key))
+    tick_for(service, clock, 600)
+    assert handed["event"] is not None and pane_wakes(fake) == [], "the wait's exit was the one wake"
+
+
+def test_the_cli_says_a_held_wait_is_held_and_keeps_blocking(waits, monkeypatch):
+    service, fake, _, _ = waits
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("hold", {"reason": "operator: stop"}, lead))
+    monkeypatch.setenv(keys.CONVERSATION_ENV, fake.conversations[lead])
+    result = run_cli("wait", "--timeout", "0.3")
+    assert result.exit_code == 0 and "hands over nothing while it is held" in result.output
+    assert "no news for 0s" in result.output and "<rack-wake" not in result.output, "no event, no wake"

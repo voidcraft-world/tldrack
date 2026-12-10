@@ -133,8 +133,9 @@ hold as it is: a run held before its lead's host died is still held under the le
   and its events and questions land in the store as ever; the operator's inbox answers still apply (`on_decision`).
   `lead status` shows all of it, under the held NEXT.
 - The wake is suspended, not lost (service.py § THE WAKE, 0): no wake line is queued for a held run and an untyped
-  one is taken back, and no LEAD STALLED episode opens (an open one closes): nobody is late for a run the operator
-  stopped. The events wait unwoken. `hold_lifted` WAKES, so the resume rearms from what is pending: one wake
+  one is taken back, the background `lead wait` hands over nothing and keeps blocking (service.py § THE
+  BACKGROUND WAIT, 9), and no LEAD STALLED episode opens (an open one closes): nobody is late for a run the
+  operator stopped. The events wait unwoken. `hold_lifted` WAKES, so the resume rearms from what is pending: one wake
   covers it and every event that waited, unless the resuming lead reads `lead status` first, and the stall
   clock starts at the resume, never at an event that waited out the hold.
 - Only the operator lifts it, and the store keeps their words. A compacted or adopted lead that reads NEXT must not
@@ -1140,6 +1141,15 @@ class LeadRuns:
             ).fetchone()
         return _row(row) if row is not None else None
 
+    def last_lift(self, run_id: str) -> dict | None:
+        """The run's newest `hold_lifted` event, None when no hold was ever lifted (§ A HELD RUN). An event that
+        waited out a hold is news from that moment on (service.py § THE BACKGROUND WAIT, 9). Reads only."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM lead_events WHERE run_id = ? AND kind = 'hold_lifted' ORDER BY id DESC LIMIT 1", (run_id,)
+            ).fetchone()
+        return _row(row) if row is not None else None
+
     def wait_cursor(self, run_id: str) -> int:
         """The run's harness checkpoint: the newest event a background wait handed off. 0 before the first."""
         with self.db.read() as conn:
@@ -1303,7 +1313,8 @@ def held_refusal(hold: Mapping[str, Any]) -> str:
 #: It names no command that ends the hold: only the operator's own prompt does (§ A HELD RUN).
 HELD_TAIL = (
     "Held: wait for the operator's own prompt; only their words lift it. No spawn, merge or end meanwhile. "
-    "End your turn: no wake comes while it is held."
+    "End your turn with your background wait armed: it hands over nothing while the run is held, and the resume "
+    "is your next wake."
 )
 
 

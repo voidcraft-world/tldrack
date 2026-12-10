@@ -311,7 +311,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "hold":
         return f"the run was held: {json.dumps(d.get('reason'), ensure_ascii=False)}"
     if kind == "hold_lifted":
-        return f"the hold was lifted ({json.dumps(d.get('reason'), ensure_ascii=False)}): NEXT is yours again"
+        said = json.dumps(d.get("operator_said"), ensure_ascii=False)
+        return f"the hold was lifted, the operator said {said}: NEXT is yours again"
     return f"{step or ''} {kind}".strip()
 
 
@@ -331,6 +332,14 @@ def wait_line(run_id: str, event: Mapping[str, Any]) -> str:
     return (
         f'<rack-wake run="{run_id}" n="1" cursor="{event["id"]}"/> {_event_phrase(event)}. Run `{CLI} status`, act on '
         f"its NEXT, then re-arm: `{CLI} wait --after {event['id']}` as a background task."
+    )
+
+
+def wait_held(run_id: str, hold: Mapping[str, Any]) -> str:
+    """A held run's wait (lead/service.py § THE BACKGROUND WAIT, 9): it hands over nothing and keeps blocking."""
+    return (
+        f"HELD: {run_id} is {hold_words(hold)}. This wait hands over nothing while it is held and ends at the "
+        "operator's resume: leave it running."
     )
 
 

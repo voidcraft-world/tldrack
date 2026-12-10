@@ -698,6 +698,7 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
     waiter = secrets.token_urlsafe(12)
     deadline = time.monotonic() + timeout if timeout else None
     backoff = WAIT_BACKOFF[0]
+    told_held = False
     body: dict = {"waiter": waiter, "first": True, "slice": WAIT_SLICE, **({"after": after} if after is not None else {})}
     while True:
         try:
@@ -727,8 +728,15 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
         if answer.get("superseded") or answer.get("run") is None:
             show(answer, as_json=as_json)
             return
+        if answer.get("held") and not told_held:  # said once; the wait keeps blocking (§ THE BACKGROUND WAIT, 9)
+            click.echo(answer["text"], err=True)
+            told_held = True
+        elif not answer.get("held"):
+            told_held = False
         if deadline is not None and time.monotonic() >= deadline:
             text = f"no news for {int(timeout)}s: re-arm `tldrack lead wait` as a background task"
+            if answer.get("held"):
+                text = f"{answer['text']} (no news for {int(timeout)}s: re-arm `tldrack lead wait` as a background task)"
             show(
                 {"ok": True, "run": answer.get("run"), "event": None, "cursor": answer.get("cursor"), "text": text},
                 as_json=as_json,

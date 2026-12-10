@@ -1115,6 +1115,15 @@ class LeadService:
     #    whose turn no pane shows, while its harness keeps acting by key (a verb, or a tool call or prompt its
     #    pane-less hooks relay) within the grace, since that lead is mid-turn and re-arms when the turn ends. A
     #    harness that never comes back stops all three, so its run stalls and pages once the grace is over.
+    # 9. A HELD RUN (runs.py § A HELD RUN). A held run's wait hands over nothing: its events stay unwoken, for
+    #    the one wake at the resume. It says held (`held` and its text, at once on the lead's own arm, then on
+    #    every slice) and keeps blocking, because its exit would be a wake; it is the resume's wake, since
+    #    `hold_lifted` is news. `_claim` reads the hold under `_lock`, which `lead hold` commits under, so a wait
+    #    that read an event just before the hold landed cannot hand it over after. Its being armed changes no stall
+    #    clock: a held run has none (§ THE WAKE, 0), and the resume starts one afresh. At the resume the wait hands
+    #    over `hold_lifted` itself, newer than every event that waited (`_resume_wake`), so its handoff covers them
+    #    all; and 7's grace for an armed wait counts from the resume for such an event (runs.py `last_lift`), or
+    #    the pane path would take each one at the resume and wake the lead a second time.
 
     def verb_wait(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead wait`: block until this lead's run has news, then answer with one event (§ THE BACKGROUND WAIT).
@@ -1148,9 +1157,14 @@ class LeadService:
             self.bridge.on_change()
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
         deadline = time.monotonic() + min(float(slice_), WAIT_SLICE_MAX)
+        if first and run.get("hold"):  # § 9: said at once, so the lead knows why it hears nothing
+            return 200, self._held_wait(run_id, run["hold"], cursor)
         while True:
-            event = self._next_for_wait(run_id, cursor)
+            hold = self.runs.run(run_id).get("hold")
+            event = None if hold else self._resume_wake(run_id, self._next_for_wait(run_id, cursor))
             claim = self._claim(run_id, waiter, event) if event is not None else None
+            if claim == "held":  # held since the look above (§ 9): it waits for the resume
+                event, hold = None, self.runs.run(run_id).get("hold")
             if claim == "superseded":
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
             if claim == "taken":
@@ -1166,6 +1180,8 @@ class LeadService:
                 }
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if hold:
+                    return 200, self._held_wait(run_id, hold, cursor)
                 return 200, {"ok": True, "run": run_id, "event": None, "cursor": cursor}
             with self.runs.arrived:
                 self.runs.arrived.wait(min(remaining, WAIT_POLL_SECONDS))
@@ -1179,17 +1195,42 @@ class LeadService:
             if not self._arm(run_id, waiter, False):
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
 
+    def _resume_wake(self, run_id: str, event: dict | None) -> dict | None:
+        """§ THE BACKGROUND WAIT, 9: an event that waited out a hold is handed over as the resume, `hold_lifted`,
+        which is newer than all of them: one wake for the lot, and `lead status` lists each. Any other: itself."""
+        if event is None or event["kind"] == "hold_lifted":
+            return event
+        lift = self.runs.last_lift(run_id)
+        if lift is None or lift["id"] < event["id"] or lift["delivered_at"] is not None or lift["woken_at"] is not None:
+            return event
+        return lift
+
+    @staticmethod
+    def _held_wait(run_id: str, hold: Mapping, cursor: int) -> dict:
+        """A held run's wait answer (§ THE BACKGROUND WAIT, 9): no event, so the CLI keeps blocking, and why."""
+        return {
+            "ok": True,
+            "run": run_id,
+            "event": None,
+            "cursor": cursor,
+            "held": dict(hold),
+            "text": brief.wait_held(run_id, hold),
+        }
+
     def _claim(self, run_id: str, waiter: str, event: Mapping) -> str:
         """§ THE BACKGROUND WAIT, 5, at the moment of the handoff: ONE check and ONE record under the lock, so a newer
         wait arming between this waiter's last look and its answer cannot make two of them hand over one event.
         `superseded`: a newer wait is armed, this one answers nothing. `taken`: another waiter of this lead was
         handed this event within `WAIT_GRACE_SECONDS` (its exit is the wake; its lost ack is re-delivered only
-        after that). `handed`: this waiter has it, and is no longer armed."""
+        after that). `held`: the run was held since the caller looked (§ 9), and nothing is handed over.
+        `handed`: this waiter has it, and is no longer armed."""
         now = self._clock()
         with self._lock:
             current = self._waiters.get(run_id)
             if current is None or current[0] != waiter:
                 return "superseded"
+            if self.runs.run(run_id).get("hold"):
+                return "held"
             handed = self._handed.get(run_id)
             if handed is not None and handed[2] != waiter and event["id"] <= handed[0] and now - handed[1] < WAIT_GRACE_SECONDS:
                 return "taken"
@@ -1222,6 +1263,7 @@ class LeadService:
             current = self._waiters.get(run_id)
             armed = current is not None and now - current[1] < WAIT_ARMED_SECONDS
             handed_id, handed_at, _ = self._handed.get(run_id, (0, 0.0, ""))
+        lifted = float((self.runs.last_lift(run_id) or {}).get("at") or 0.0)  # § 9: news from the resume on
         record = self.runs.wait_record(run_id)
         if record is not None and record["awake_due"] and int(record["cursor"]) >= handed_id:
             handed_id, handed_at = int(record["cursor"]), max(handed_at, float(record["acked_at"]))
@@ -1229,7 +1271,7 @@ class LeadService:
         def held(event: Mapping) -> bool:
             if event["id"] <= handed_id:
                 return now - max(handed_at, turn) < WAIT_GRACE_SECONDS
-            return armed and now - max(float(event["at"]), turn) < WAIT_GRACE_SECONDS
+            return armed and now - max(float(event["at"]), turn, lifted) < WAIT_GRACE_SECONDS
 
         return held
 
@@ -2681,7 +2723,8 @@ class LeadService:
         row, run = self._lead(caller, live)
         by = row["session"] if row is not None else run.get("lead_session")
         with self._typing:  # no flush types a wake line between the commit and the take-back (§ THE WAKE, 0)
-            held = self.runs.hold(run["id"], by=by, reason=payload.get("reason"))
+            with self._lock:  # and no background wait hands an event over across it (§ THE BACKGROUND WAIT, 9)
+                held = self.runs.hold(run["id"], by=by, reason=payload.get("reason"))
             self._wake(held, live)
         if self._watch_stall(held, live) | self._watch_hold(held):
             self.bridge.on_change()

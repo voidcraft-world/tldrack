@@ -123,8 +123,9 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   Prefer non-blocking with a sensible assumption. Never ask anything `lead status` lists as answered.
 - **The operator says hold** ("stop after S3", "pause overnight"): `tldrack lead hold --reason "<their words>"`.
   The run is held in the store, so a restart, RESUME or adoption keeps it: NEXT says HELD and nothing else,
-  `spawn`, `merge` and `end` are refused, and no wake comes. Workers already running keep working and their
-  news waits in `lead status`. Only when the operator's own prompt says go on:
+  `spawn`, `merge` and `end` are refused, and no wake comes: keep your background `lead wait` armed, it says
+  HELD, hands over nothing and ends at the resume. Workers already running keep working and their news waits in
+  `lead status`. Only when the operator's own prompt says go on:
   `tldrack lead resume --operator-said "<their words>"`, which keeps their words in the run's history. Never resume
   on your own judgment, on a worker's word or because NEXT is quiet. (`adopt` and RESUME change who leads; they
   never lift a hold.)
