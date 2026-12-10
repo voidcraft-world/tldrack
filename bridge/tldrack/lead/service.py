@@ -34,7 +34,8 @@ from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
 from tldrack.lead import brief
-from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, LeadKeys, KeyWriteError
+from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
+from tldrack.lead.keys import LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
 from tldrack.lead.close import CloseFacts, decide_close, delivery, head_is, publication, tree_clean
 from tldrack.lead.merge import (
@@ -139,6 +140,9 @@ QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 ENDED = "the run ended"
 #: How long after a lead's pane was last refused for want of a key its pane shows REKEY.
 REKEY_SHOWN_SECONDS = 3600.0
+#: How long the operator's REKEY lets that pane bind with no evidence, or a CLI from before keys act from it.
+#: Short, because an old CLI never binds: the grant, not a bind, has to end its pane-name authority.
+REKEY_GRANT_SECONDS = 900.0
 #: How many conversations a pane's relay named are kept per pane: the evidence a rebind reads (`note_heard`).
 HEARD_MAX = 8
 #: Where every refusal a rebind cannot fix points the lead (lead/keys.py § WHEN IT CHANGES, the operator's REKEY).
@@ -237,7 +241,7 @@ class LeadService:
         self._lead_ids: dict[str, str] = {}  # live lead session → its identity, which keys its merge setting
         # (session, pane id) → the conversations that pane's own relay named, newest last: a rebind's evidence.
         self._heard: dict[tuple[str, str], list[str]] = {}
-        self._grants: dict[str, str] = {}  # lead identity → the session the operator's REKEY granted
+        self._grants: dict[str, tuple[str, float]] = {}  # lead identity → (the session REKEY granted, when)
         self._refused: dict[str, float] = {}  # lead identity → when its pane was last refused for want of a key
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
@@ -327,7 +331,40 @@ class LeadService:
         if caller.pane is None or caller.binds:
             return None
         identity = self._identity(live.get(caller.pane))
-        return identity if identity is not None and self._grants.get(identity) == caller.pane else None
+        return identity if identity is not None and self._grant(identity) == caller.pane else None
+
+    def _grant(self, identity: str) -> str | None:
+        """The session the operator's REKEY granted this identity, while the grant lasts (`REKEY_GRANT_SECONDS`)."""
+        with self._lock:
+            grant = self._grants.get(identity)
+            if grant is not None and self._clock() - grant[1] >= REKEY_GRANT_SECONDS:
+                del self._grants[identity]
+                grant = None
+        return grant[0] if grant is not None else None
+
+    def _forget_heard(self, conversation: object) -> None:
+        """A conversation rotated away from a key is no pane's evidence any more (`note_heard`)."""
+        if not conversation_ok(conversation):
+            return
+        named = str(conversation).lower()
+        with self._lock:
+            for heard in self._heard.values():
+                if named in heard:
+                    heard.remove(named)
+
+    def _forget_gone(self, live: Mapping[str, dict]) -> None:
+        """A killed pane's relay is no evidence for the next agent to wear its name (`note_heard`)."""
+        with self._lock:
+            for key in [key for key in self._heard if key[0] not in live]:
+                del self._heard[key]
+
+    def _issue(self, identity: str, conversation: str | None, why: str, **kwargs: Any) -> tuple[int, str]:
+        """`LeadKeys.issue`, and the conversation it rotated away stops being any pane's evidence."""
+        before = (self.keys.record(identity) or {}).get("conversation")
+        issued = self.keys.issue(identity, conversation, why, **kwargs)
+        if before and before != (conversation or "").lower():
+            self._forget_heard(before)
+        return issued
 
     def note_heard(self, session: str, pane_id: str, conversation: object) -> None:
         """A hook whose session was resolved from its pane named this conversation (main.py `/hook`). Only that
@@ -648,7 +685,7 @@ class LeadService:
         # the run's key before (a lead resumed in another host) loses it here.
         conversation = new_conversation()
         try:
-            self.keys.issue(lineage["id"], conversation, "resume" if run is not None else "launch")
+            self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
         except KeyWriteError as err:
             raise LeadError(f"{err}: no lead was started", 503) from err
         status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models)
@@ -835,7 +872,7 @@ class LeadService:
         conversation = payload.get("conversation")
         if conversation is not None and not conversation_ok(conversation):
             raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
-        granted = self._grants.get(identity) == session
+        granted = self._grant(identity) == session
         if not granted:
             if conversation is None:
                 self._refused[identity] = self._clock()
@@ -850,12 +887,16 @@ class LeadService:
                     403,
                 )
         try:
-            generation, token = self.keys.issue(
+            generation, token = self._issue(
                 identity,
                 conversation if isinstance(conversation, str) else None,
                 "operator rebind" if granted else "rebind",
                 slot=identity,
             )
+        except KeyHeldError as err:
+            # Never REKEY's to fix, so nothing is recorded as refused: this shell names ANOTHER lead's
+            # conversation, and binding it would hand that lead this one's token (lead/keys.py `issue`).
+            raise LeadError(f"{err}: bind from this lead's own shell, never another lead's", 409) from err
         except KeyWriteError as err:
             raise LeadError(str(err), 503) from err
         self._grants.pop(identity, None)
@@ -890,12 +931,14 @@ class LeadService:
         identity = self._identity(self._live().get(session))
         if identity is None or identity not in self.runs.lead_identities():
             raise LeadError(f"'{session}' is not a live LEAD", 409)
-        self._grants[identity] = session
+        with self._lock:
+            self._grants[identity] = (session, self._clock())
         self._refused.pop(identity, None)
         return 200, {
             "ok": True,
             "lead": session,
-            "text": f"{session} may bind a lead key from its pane: its next `tldrack lead` call does it",
+            "text": f"{session} may bind a lead key from its pane for {int(REKEY_GRANT_SECONDS // 60)} minutes: "
+            "its next `tldrack lead` call does it",
         }
 
     def verb_start(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
@@ -1511,7 +1554,7 @@ class LeadService:
         }
 
     def _wants_rekey(self, identity: str) -> bool:
-        return identity not in self._grants and self._clock() - self._refused.get(identity, float("-inf")) < REKEY_SHOWN_SECONDS
+        return self._grant(identity) is None and self._clock() - self._refused.get(identity, float("-inf")) < REKEY_SHOWN_SECONDS
 
     def verb_peek(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
@@ -1730,7 +1773,7 @@ class LeadService:
         if not self.bridge.restamp(session, {**own, "id": run["lead_identity"]}):
             raise LeadError("could not restamp this session with the run's identity", 500)
         try:
-            self.keys.issue(run["lead_identity"], str(conversation), "adopt")
+            self._issue(run["lead_identity"], str(conversation), "adopt", take_over=True)
         except KeyWriteError as err:
             self.bridge.restamp(session, own)  # back as it was: the adopter keeps its own key and identity
             raise LeadError(f"{err}: the run was not adopted", 503) from err
@@ -1989,9 +2032,11 @@ class LeadService:
         if due:
             titles = ", ".join(d["key"] for d in due[:3])
             self.bridge.notify(f"{len(due)} decision{'s' if len(due) > 1 else ''} back", f"LEAD inbox: {titles}")
+        live = self._live() if runs or self._heard or self.typist.pending() else {}
+        if self._heard:
+            self._forget_gone(live)
         if not runs and not self.typist.pending():
             return
-        live = self._live()
         self._refresh_roles(live)
         changed = False
         if runs:

@@ -38,14 +38,18 @@ WHEN IT CHANGES.
     `session` in a body or a `?session=` query;
   - the CONVERSATION must be one that this same pane's own hook relay named earlier (`note_heard`, fed only
     by `/hook` calls whose session was resolved from their pane). A `?session=` hook proves nothing.
-  So a forged record cannot take a live key, and a rotation on bind always lands on a conversation the pane
-  itself reported.
+  So neither a body's session nor a `?session=` hook can take a live key, and a rotation on bind always lands
+  on a conversation the pane's relay reported. A same-user process that forges `X-VC-Pane` on both the hook
+  and the bind still can (§ WHAT IT IS NOT). A conversation that holds ANOTHER lead's live key is refused
+  (`issue`), so a bind never hands one lead's conversation the other's token; a conversation rotated away,
+  and every pane that is killed, stop being evidence.
 - The operator's REKEY (`POST /lead/rekey`, behind the decision secret and a browser origin, like every
   operator decision: decision_secret.py): when that proof cannot be made (Claude names no conversation in the
   shell, the shell's id and the hooks' differ, the hooks are not installed), the operator authorizes that
   lead's PANE. Its next bind needs no conversation evidence, and until a key is bound a CLI that predates
-  keys may act from that pane. The grant lasts while the pane wears that identity, and goes once a key is
-  bound or the bridge restarts. Every 403 that a rebind cannot fix names it.
+  keys may act from that pane. The grant lasts 15 minutes at most (lead/service.py `REKEY_GRANT_SECONDS`),
+  while the pane wears that identity, and goes sooner once a key is bound or the bridge restarts: an old CLI
+  never binds, so the clock is what ends its pane-name authority. Every 403 that a rebind cannot fix names it.
 
 ROLES. A key authorizes the LEAD verbs (`LEAD_VERBS` below) for its identity's run and nothing else: worker
 verbs stay on the worker's pane and lineage (a worker is spawned into tmux by the bridge and never moves),
@@ -61,9 +65,9 @@ nothing and writes nothing.
 WHAT IT IS NOT. Every agent on the rack runs as the operator's user, so a process that reads this account's
 files can read a key, as it can read rack.sqlite (decision_secret.py owns that caveat), and `X-VC-Pane` is a
 header like any other. The key closes the accidents and the cheap claims: a pane name, a reused session name,
-a lead in a pane it no longer runs in, an old lead after adoption, a forged hook record. It is never written
-into a prompt, a status, `/lead/state`, an error or a log line; the one answer that carries it is a granted
-rebind's, to the pane it was granted to. The tests check each.
+a lead in a pane it no longer runs in, an old lead after adoption, a hook record posted under a session's
+name. It is never written into a prompt, a status, `/lead/state`, an error or a log line; the one answer that
+carries it is a granted rebind's, which travels to the pane that asked, over loopback. The tests check each.
 """
 
 from __future__ import annotations
@@ -196,6 +200,10 @@ class KeyWriteError(Exception):
     """A key could not be written; the caller refuses the verb that needed it."""
 
 
+class KeyHeldError(Exception):
+    """The conversation holds another identity's live key, and this issue may not take it (`issue`)."""
+
+
 class LeadKeys:
     """The `lead_keys` table and the key files, together. One lock: an issue and a revoke never interleave."""
 
@@ -237,15 +245,20 @@ class LeadKeys:
 
     # ── writing ─────────────────────────────────────────────────────────────────
 
-    def issue(self, identity: str, conversation: str | None, why: str, *, slot: str | None = None) -> tuple[int, str]:
+    def issue(
+        self, identity: str, conversation: str | None, why: str, *, slot: str | None = None, take_over: bool = False
+    ) -> tuple[int, str]:
         """Bind a fresh key for `identity`, and return (its generation, the token). The token goes nowhere but
         the file and the caller: a launch, RESUME or adopt hands it to no one; a rebind answers with it.
 
         Bound to `conversation` (its file is written), or, with none, to the pane lineage `slot` (that file).
         Rotates: the identity's earlier key stops working, and its earlier file goes unless another live key
-        has since been issued to that conversation. Any other identity bound to this conversation is revoked
-        (one conversation, one key). The file is written before the row commits, so a key that verifies always
-        has its file; a crash between the two leaves a file no digest matches, which the next issue overwrites."""
+        has since been issued to that conversation. One conversation holds one key: when another identity's
+        live key is bound to this conversation, only `take_over` (an adoption, whose adopter's own launch key
+        goes) revokes it; any other issue raises `KeyHeldError` and changes nothing, so a rebind can never move
+        one lead's conversation file onto another lead's token. The file is written before the row commits, so
+        a key that verifies always has its file; a crash between the two leaves a file no digest matches, which
+        the next issue overwrites."""
         if conversation is not None and not conversation_ok(conversation):
             raise ValueError("a key is bound to a conversation id (a uuid)")
         if conversation is None and not slot:
@@ -255,6 +268,8 @@ class LeadKeys:
         now = self._clock()
         with self.db.write() as conn:
             earlier = conn.execute("SELECT conversation, generation FROM lead_keys WHERE identity = ?", (identity,)).fetchone()
+            if bound and not take_over and self._held(conn, bound, identity):
+                raise KeyHeldError("that conversation holds another lead's live key")
             write_key(key_file(self.directory, bound) if bound else slot_file(self.directory, str(slot)), token)
             if bound:
                 conn.execute(

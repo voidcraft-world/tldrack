@@ -16,7 +16,7 @@ from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import keys
-from tldrack.lead.service import LeadService
+from tldrack.lead.service import REKEY_GRANT_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.mission_cli import BridgeRefusal, MissingRoute
 from tldrack.models import SessionModelStore
@@ -276,12 +276,73 @@ def test_a_lead_launched_before_keys_gets_one_through_a_verified_rebind(tmp_path
     assert [e["kind"] for e in service.runs.history(run_id, 50)].count("rebound") == 1
 
 
-def test_a_forged_record_cannot_take_a_live_key(tmp_path):
+def test_a_conversation_the_pane_never_reported_cannot_take_a_live_key(tmp_path):
     service, fake, _ = build(tmp_path)
     lead, _ = launch_and_start(service, fake, steps=("S1",))
-    key, forged = service.key_in(lead), "1" * 8 + "-1111-4111-8111-" + "1" * 12
-    status, _ = raw(service, "bind", {"conversation": forged}, lead, None, at(lead))
+    key, other = service.key_in(lead), "1" * 8 + "-1111-4111-8111-" + "1" * 12
+    status, _ = raw(service, "bind", {"conversation": other}, lead, None, at(lead))
     assert status == 403 and service.key_in(lead) == key and service.keys.identity_for(key) is not None
+
+
+@pytest.mark.parametrize("how", ["operator's grant", "the pane's own relay"])
+def test_a_bind_never_takes_another_leads_conversation(tmp_path, how):
+    """Lead A's pane names lead B's conversation (under a REKEY grant any conversation passes the evidence
+    check): refused, and B keeps its key, in tmux and out of it."""
+    service, fake, _ = build(tmp_path)
+    lead_a, run_a = launch_and_start(service, fake, steps=("S1",))
+    lead_b, run_b = launch_and_start(service, fake, steps=("S1",))
+    b_conversation, b_key = fake.conversations[lead_b], service.key_in(lead_b)
+    if how == "operator's grant":
+        rekey(service, lead_a)
+    else:
+        service.note_heard(lead_a, f"%{lead_a}", b_conversation)
+    status, body = raw(service, "bind", {"conversation": b_conversation}, lead_a, None, at(lead_a))
+    assert status == 409 and "another lead's live key" in body["error"] and "key" not in body, body
+
+    assert keys.read_key(service.keys.directory, b_conversation) == b_key, "B's file still holds B's token"
+    assert service.keys.identity_for(b_key) == service.runs.run(run_b)["lead_identity"]
+    assert ok(raw(service, "status", {}, lead_b, b_key, at(lead_b)))["run"] == run_b, "B in tmux"
+    assert ok(raw(service, "whoami", {}, None, b_key))["run"] == run_b, "B outside tmux, on its own run"
+    assert ok(raw(service, "whoami", {}, None, service.key_in(lead_a)))["run"] == run_a, "A keeps its own"
+
+
+def test_a_conversation_rotated_away_is_no_evidence_any_more(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, _ = launch_and_start(service, fake, steps=("S1",))
+    first, second = fake.conversations[lead], "4" * 8 + "-4444-4444-8444-" + "4" * 12
+    service.note_heard(lead, f"%{lead}", first)
+    service.note_heard(lead, f"%{lead}", second)
+    ok(raw(service, "bind", {"conversation": second}, lead, None, at(lead)))
+    status, body = raw(service, "bind", {"conversation": first}, lead, None, at(lead))
+    assert status == 403 and "never named" in body["error"], "the id it rotated away from proves nothing now"
+
+
+def test_a_killed_panes_relay_is_no_evidence_for_the_next_one(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    conversation = fake.conversations[lead]
+    legacy(service, fake, lead)
+    service.note_heard(lead, f"%{lead}", conversation)
+    fake.drop(lead)
+    service.tick()
+    fake.row(lead, service.runs.run(run_id)["lead_identity"])  # the name and identity back, the relay not
+    status, body = raw(service, "bind", {"conversation": conversation}, lead, None, at(lead))
+    assert status == 403 and "never named" in body["error"]
+
+
+def test_the_operators_grant_runs_out(tmp_path):
+    """An old CLI never binds, so the clock ends the pane-name authority REKEY gave it."""
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    rekey(service, lead)
+    assert ok(raw(service, "status", {}, lead, None, at(lead)))["run"] == run_id
+    clock.now += REKEY_GRANT_SECONDS
+    status, body = raw(service, "status", {}, lead, None, at(lead))
+    assert status == 403 and body["code"] == keys.NO_KEY
+    assert service.merge_view(lead)["rekey"] is True, "the pane offers REKEY again"
+    status, _ = raw(service, "bind", {}, lead, None, at(lead))
+    assert status == 409, "nor does the spent grant bind"
 
 
 def test_an_ended_lead_whose_pane_is_live_binds_a_new_key_and_starts_again(tmp_path):
@@ -313,8 +374,11 @@ def test_a_key_left_live_by_a_stopped_end_dies_on_its_next_use(tmp_path):
 def test_a_reissue_keeps_the_file_another_lead_now_holds(tmp_path):
     service, _, _ = build(tmp_path)
     one, two = "1" * 8 + "-1111-4111-8111-" + "1" * 12, "2" * 8 + "-2222-4222-8222-" + "2" * 12
-    service.keys.issue("A", one, "launch")
-    _, b_token = service.keys.issue("B", one, "adopt")  # one conversation, one key: A's goes
+    _, a_token = service.keys.issue("A", one, "launch")
+    with pytest.raises(keys.KeyHeldError):
+        service.keys.issue("B", one, "rebind")  # only an adoption takes a conversation another key holds
+    assert keys.read_key(service.keys.directory, one) == a_token and service.keys.record("B") is None
+    _, b_token = service.keys.issue("B", one, "adopt", take_over=True)  # one conversation, one key: A's goes
     service.keys.issue("A", two, "rebind")
     assert keys.read_key(service.keys.directory, one) == b_token, "B's file stays"
     service.keys.revoke("A", "test")
