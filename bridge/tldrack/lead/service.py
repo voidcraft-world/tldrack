@@ -42,8 +42,12 @@ behind the attempt's brief (`after`, pane_typist.py § BOUND AND KEPT), unpinned
 it only once the watcher has proven the worker, a live row whose parent is the run's lead (`_bind_lines`).
 
 - The attempt is the brief this spawn queued: the newest brief of the worker's session, queued since the
-  step's last `spawned` event (`_spawn_brief`). A spawn and a tell never interleave (`_spawns`), so a tell
-  never lands between a spawn's start and its brief, where it would bind to the last attempt's.
+  step's `spawned_at` (`_spawn_brief`), read off the step's own record and never a bounded scan of a long
+  run's events. A spawn and a tell to the SAME step never interleave (`_spawns`, one lock per step), so a
+  tell never lands between a spawn's start and its brief, where it would bind to the last attempt's; a tell
+  to any other step never waits. The wait is bounded (`TELL_WAIT_SECONDS`) inside the CLI's timeout, so a
+  tell the CLI reported failed is never queued after all, and the caller's key is checked again under the
+  lock, so a key revoked during the wait is refused.
 - The pin reads its proof in the transaction that pins (`_bind_lines`): a new spawn clears the step's
   `worker_lineage` first, so its brief and tells can never be pinned to the worker it replaced.
 - Every way an attempt ends records why its tells never arrived, on their receipts: a new spawn of the step
@@ -54,7 +58,9 @@ it only once the watcher has proven the worker, a live row whose parent is the r
 - `lead tell --keep-until-delivered` keeps a tell past the 20-minute stale limit and the day-long age
   limit: a review note for a worker busy all night still reaches it at its first safe moment. It is still
   dropped, superseded or taken back like any tell, and never reaches another agent wearing the name; and a
-  kept tell whose step closes is dropped then (`STEP_ENDED`), because no clock will.
+  kept tell whose step closes is dropped then (`STEP_ENDED`), because no clock will. Since nothing clears
+  them by itself, a step holds at most `KEPT_MAX` waiting kept tells (lead/tells.py); one more is refused
+  with its own receipt, and `--supersede` or `lead drop` makes room.
 """
 
 from __future__ import annotations
@@ -158,6 +164,8 @@ from tldrack.pane_typist import (
 )
 
 BODY_MAX = 600 * 1024
+#: The longest a tell waits for its step's spawn to queue the brief it follows, well inside the CLI's own timeout.
+TELL_WAIT_SECONDS = 20.0
 #: Why a waiting line never reached its worker, when the worker's spawn attempt ended (§ A TELL WHILE ITS WORKER SPAWNS).
 REPLACED = "its worker was replaced by a new spawn"
 SPAWN_FAILED = "its worker's spawn failed"
@@ -358,9 +366,9 @@ class LeadService:
         self._lock = threading.Lock()
         # Held by every flush of the typist and by what must not race one (§ A WORKER THAT NEVER RAN A TURN).
         self._typing = threading.Lock()
-        # Held by a spawn from its claim to its brief, and by a tell: neither lands inside the other (§ A TELL WHILE
-        # ITS WORKER SPAWNS). Taken before `_typing`, never after it.
-        self._spawns = threading.Lock()
+        # (run, step) → the lock a spawn of that step holds from its claim to its brief, and a tell to it takes:
+        # neither lands inside the other (§ A TELL WHILE ITS WORKER SPAWNS). Taken before `_typing`, never after it.
+        self._spawns: dict[tuple[str, str], threading.Lock] = {}
         self._wake_said: set[str] = set()  # runs whose held wake was said, until a wake lands (§ THE WAKE, 5)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -1204,8 +1212,16 @@ class LeadService:
             return f"{worker_live} workers are live (cap {run['parallel_max']}); close one first"
         return None
 
+    def _step_lock(self, caller: Caller, payload: Mapping[str, Any]) -> threading.Lock:
+        """The lock of the step `payload` names, in the caller's run (§ A TELL WHILE ITS WORKER SPAWNS): one per
+        step, so only a tell to the step being spawned waits for its brief. The caller is checked again once it is
+        held, so a key rotated or revoked during the wait is refused."""
+        _, run = self._lead(caller, self._live())
+        with self._lock:
+            return self._spawns.setdefault((run["id"], str(payload.get("step") or "")), threading.Lock())
+
     def verb_spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        with self._spawns:  # a tell waits for the brief it would follow (§ A TELL WHILE ITS WORKER SPAWNS)
+        with self._step_lock(caller, payload):  # a tell to this step waits for the brief it would follow
             return self._spawn(payload, caller)
 
     def _spawn(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
@@ -1395,10 +1411,26 @@ class LeadService:
         """`lead tell`: one message to a step's worker, answered with its receipt (lead/tells.py owns why).
         Every refusal past the caller's own check is written down too, and answers with its T-id. A step still
         spawning gets it behind its brief (§ A TELL WHILE ITS WORKER SPAWNS)."""
-        live = self._live()
-        _, run = self._lead(caller, live)
-        with self._spawns:
-            return self._tell(run, payload, self._live())
+        lock = self._step_lock(caller, payload)
+        if not lock.acquire(timeout=TELL_WAIT_SECONDS):
+            # Never past the CLI's own timeout: a tell it reports failed and the bridge queued anyway is sent twice.
+            _, run = self._lead(caller, self._live())
+            text = payload.get("text")
+            err = LeadError(
+                f"{payload.get('step')} is still starting its worker after {TELL_WAIT_SECONDS:.0f} s: nothing was queued; "
+                "tell it again in a moment",
+                503,
+            )
+            refused = self.tells.refuse(
+                run["id"], str(payload.get("step") or ""), None, refused_copy(text if isinstance(text, str) else ""), err
+            )
+            return refused.status, refused_body(refused)
+        try:
+            live = self._live()
+            _, run = self._lead(caller, live)  # again, under the lock: the wait may have outlived its key
+            return self._tell(run, payload, live)
+        finally:
+            lock.release()
 
     def _tell(self, run: Mapping[str, Any], payload: Mapping[str, Any], live: Mapping[str, dict]) -> tuple[int, dict]:
         step_id = str(payload.get("step") or "")
@@ -1465,10 +1497,9 @@ class LeadService:
     def _spawn_brief(self, run: Mapping, step: Mapping) -> int:
         """The T-id of the brief a spawning step's attempt queued, which a tell to it follows (§ A TELL WHILE ITS
         WORKER SPAWNS); a LeadError when that attempt has none a tell could follow."""
-        sid = step["step_id"]
-        spawned = [e["at"] for e in self.runs.history(run["id"], 400) if e["kind"] == "spawned" and e["step_id"] == sid]
+        sid, spawned_at = step["step_id"], step.get("spawned_at")
         line = self.typist.last_line(step["worker_session"], FIRST_BRIEF_KIND)
-        if line is None or (spawned and line["queued_at"] < spawned[-1]):
+        if line is None or (spawned_at is not None and line["queued_at"] < spawned_at):
             raise LeadError(f"{sid} is spawning and its brief is not queued: `lead status`, then `spawn {sid}` again", 409)
         if line["dropped"] is not None:
             raise LeadError(
@@ -2700,7 +2731,6 @@ class LeadService:
         workers = self._workers(run, groups)
         changed = self._settle_merges(run, workers)
         open_q = {q["step_id"] for q in self.runs.questions(run["id"])}
-        spawned = {e["step_id"]: e["at"] for e in self.runs.history(run["id"], 200) if e["kind"] == "spawned"}
         brief_holds = self._brief_holds()
         for step in self.runs.steps(run["id"]):
             if step["state"] in FINAL or step["state"] == "pending":
@@ -2718,7 +2748,7 @@ class LeadService:
                 facts,
                 run_identity=run["lead_identity"],
                 now=self._clock(),
-                spawned_at=spawned.get(step["step_id"]),
+                spawned_at=step.get("spawned_at"),  # the step's own record, however long the run (rack_db.py)
                 create_error=error,
                 open_question=step["step_id"] in open_q,
             )
@@ -2761,10 +2791,8 @@ class LeadService:
             elif session not in unpinned:
                 continue
             elif step["state"] == "failed":
-                failed = [
-                    e for e in self.runs.history(step["run_id"], 400) if e["kind"] == "failed" and e["step_id"] == step["step_id"]
-                ]
-                error = (failed[-1]["detail"] or {}).get("error") if failed else None
+                failed = self.runs.last_event(step["run_id"], step["step_id"], "failed")
+                error = (failed["detail"] or {}).get("error") if failed else None
                 self._drop_for(step, session, f"{SPAWN_FAILED}: {error}" if error else SPAWN_FAILED, unpinned_only=True)
             else:
                 with self.typist.transaction() as conn:

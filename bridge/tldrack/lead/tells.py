@@ -53,6 +53,9 @@ OUTCOMES = (DELIVERED, QUEUED, REFUSED)
 SUPERSEDED = "superseded"
 STEP_ID_MAX = 64
 TELL_KIND = "tell"
+#: The kept tells (lead/service.py § A TELL WHILE ITS WORKER SPAWNS) one worker may have waiting at once: no age
+#: limit clears them, so the lead does, with `--supersede` or `lead drop`.
+KEPT_MAX = 3
 #: The receipts whose tell resolved a question and whose line was dropped since (`reopen`).
 ANSWERS_DROPPED = (
     "SELECT t.id, t.question FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
@@ -151,6 +154,8 @@ class Tells:
                     self._reopen(conn)
                 if question:
                     self._check_question(conn, run["id"], question)
+                if keep:
+                    self._check_kept(conn, session)
                 item_id = self.typist.queue(session, lineage, TELL_KIND, line, after=after, keep=keep, conn=conn)
                 self._record(
                     conn,
@@ -175,6 +180,20 @@ class Tells:
         except LeadError as err:
             raise self.refuse(run["id"], step["step_id"], session, raw, err, question=question, source=source) from err
         return item_id, superseded
+
+    @staticmethod
+    def _check_kept(conn: sqlite3.Connection, session: str) -> None:
+        waiting = conn.execute(
+            "SELECT COUNT(*) FROM typed_queue WHERE session = ? AND kind = ? AND keep = 1 AND delivered_at IS NULL "
+            "AND dropped IS NULL",
+            (session, TELL_KIND),
+        ).fetchone()[0]
+        if waiting >= KEPT_MAX:
+            raise LeadError(
+                f"this worker already has {waiting} kept tells waiting (at most {KEPT_MAX}): `--supersede` them, "
+                "`lead drop` one, or send this one without --keep-until-delivered",
+                429,
+            )
 
     @staticmethod
     def _check_question(conn: sqlite3.Connection, run_id: str, qid: str) -> None:

@@ -260,10 +260,18 @@ ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
 
 #: A queued line bound behind another (`after`, the `typed_queue` id it follows: a worker's brief, for a tell sent while
 #: its worker spawns) and one its lead asked to keep until delivered (`keep`, past the stale and age limits): owned by
-#: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it did.
+#: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it
+#: did. And when a step's current spawn attempt began (`spawned_at`, written by `note_spawn`), so the spawn's grace and
+#: the brief a tell binds to are read off the step's own record, never a bounded scan of a long run's events
+#: (lead/service.py § A TELL WHILE ITS WORKER SPAWNS); a step spawned before this rung takes its last `spawned` event.
 _SCHEMA_V13 = """
 ALTER TABLE typed_queue ADD COLUMN after INTEGER;
 ALTER TABLE typed_queue ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lead_steps ADD COLUMN spawned_at REAL;
+UPDATE lead_steps SET spawned_at = (
+    SELECT MAX(e.at) FROM lead_events e
+    WHERE e.run_id = lead_steps.run_id AND e.step_id = lead_steps.step_id AND e.kind = 'spawned'
+);
 """
 
 MIGRATIONS: tuple[str, ...] = (

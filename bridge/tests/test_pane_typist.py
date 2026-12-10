@@ -959,6 +959,40 @@ def test_after_a_restart_our_line_in_the_box_is_entered_once_and_never_retyped(t
     assert log[0] == f"typist: wt-c T-{item} adopted from the input box"
 
 
+@pytest.mark.parametrize("keep", [True, False], ids=["kept", "bound"])
+def test_after_a_restart_a_bound_tell_typed_and_unrecorded_is_entered_once_after_its_brief(tmp_path, keep):
+    """The old bridge typed a tell bound behind its brief (§ BOUND AND KEPT), and restarted before it wrote
+    `typed_at`. The new one finds it in the box by its own text: entered once, never typed again, and a kept one
+    still a day later."""
+    pane = Pane()
+    now = [1_900_000_000.0]
+
+    def typist_at(log=None):
+        return PaneTypist(
+            RackDb(tmp_path / "rack.sqlite"),
+            capture=pane.capture,
+            run=pane.run,
+            sleep=lambda s: None,
+            clock=lambda: now[0],
+            log=(log.append if log is not None else None),
+        )
+
+    before = typist_at()
+    brief = before.queue("wt-c", None, "brief", "<lead-message/> brief")
+    note = before.queue("wt-c", None, "tell", S3_LINE, after=brief, keep=keep)
+    before.pin("wt-c", "id-c")
+    before._settle(brief, "delivered_at", now[0], receipt="hook")  # the brief arrived; then the note's keys went in
+    pane.screen = drafted_box(S3_LINE)
+    if keep:
+        now[0] += 25 * 3600  # past both age limits: a kept line still is not dropped
+    log: list[str] = []
+    after = typist_at(log)
+    assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [note]
+    assert pane.typed == [] and pane.enters == 1, "entered on the sighting, never typed again"
+    assert log[0] == f"typist: wt-c T-{note} adopted from the input box"
+    assert after.flush(_rows(), lambda row: "claude") == [] and pane.enters == 1 and after.pending() == []
+
+
 @pytest.mark.parametrize(
     "cli, screen",
     [
