@@ -340,3 +340,43 @@ def test_a_refusal_with_no_receipt_is_only_the_sentence(monkeypatch):
     answering(monkeypatch, 403, {"ok": False, "error": "'x' leads no open run"})
     result = CliRunner().invoke(lead_cli.lead, ["tell", "S1", "use 410"])
     assert result.exit_code == 1 and result.stdout == "" and "leads no open run" in result.stderr
+
+
+# ── beside the wake (lead/service.py § THE WAKE) ──────────────────────────────
+
+
+def test_tells_and_ticks_at_once_neither_deadlock_nor_starve_the_leads_wake(rack):
+    """The tick holds `_typing` around the wake and the flush; a tell holds it around its queue and its
+    answer; both take the typist's claim lock inside it. Run both at once: each finishes, every tell
+    has its receipt, and the wake reaches the lead while the worker's tells wait behind a draft."""
+    service, fake, lead, run_id, worker = rack
+    fake.panes[worker] = DRAFT
+    service.runs.event(run_id, "blocked", "S1", {"why": "a test"})
+    answers: list = []
+    errors: list = []
+
+    def tells():
+        try:
+            for n in range(15):
+                answers.append(told(service, lead, {"step": "S1", "text": f"note {n}"}))
+        except Exception as err:  # noqa: BLE001 - surfaced by the assert below
+            errors.append(err)
+
+    def ticks():
+        try:
+            for _ in range(15):
+                service.tick()
+        except Exception as err:  # noqa: BLE001 - surfaced by the assert below
+            errors.append(err)
+
+    threads = [threading.Thread(target=tells), threading.Thread(target=ticks)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads), "deadlocked"
+    assert errors == [] and len(answers) == 15
+    assert all(body["outcome"] == QUEUED for _, body in answers)
+    service.tick()
+    assert any(session == lead and "<rack-wake" in text for session, text in fake.typed), "the wake went"
+    assert not any("note " in text for _, text in fake.typed), "the tells still wait behind the draft"

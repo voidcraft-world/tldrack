@@ -191,10 +191,24 @@ ALTER TABLE lead_sessions ADD COLUMN merge_set_at REAL;
 ALTER TABLE lead_steps ADD COLUMN merged TEXT;
 """
 
+#: A typed line's durable trail (`typed_at` the keys went in, `entered_at` an Enter followed a sighting, `receipt` what
+#: proved it sent, `last_hold` / `held_at` why it last waited and since when): owned by pane_typist.py § SUBMITTED —
+#: see the note there. And which wake line covers a lead event (`wake_id`, a `typed_queue` id): owned by
+#: lead/service.py § THE WAKE — see the note there. NULL everywhere for a row written before V8, which reads as it
+#: did then.
+_SCHEMA_V8 = """
+ALTER TABLE typed_queue ADD COLUMN typed_at REAL;
+ALTER TABLE typed_queue ADD COLUMN entered_at REAL;
+ALTER TABLE typed_queue ADD COLUMN receipt TEXT;
+ALTER TABLE typed_queue ADD COLUMN last_hold TEXT;
+ALTER TABLE typed_queue ADD COLUMN held_at REAL;
+ALTER TABLE lead_events ADD COLUMN wake_id INTEGER;
+"""
+
 #: Every `lead tell` a lead was allowed to make, refused ones too, keyed by its `typed_queue` id (the T-id): what the
 #: tell answered, why, and the worker question it resolved until its line was dropped. Owned by lead/tells.py — see
 #: the note there.
-_SCHEMA_V8 = """
+_SCHEMA_V9 = """
 CREATE TABLE lead_tells (
     id INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -220,6 +234,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V6,
     _SCHEMA_V7,
     _SCHEMA_V8,
+    _SCHEMA_V9,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

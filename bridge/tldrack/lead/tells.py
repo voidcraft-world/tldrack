@@ -16,8 +16,9 @@ one of:
 A caller who leads the run gets a receipt; one who leads nothing gets a plain refusal, and nothing is
 written. The T-id is the line's `typed_queue` id (pane_typist.py § QUEUED), so `lead drop T-…`,
 `lead status` § QUEUED and this receipt all name the same thing, and a refused tell reserves one as a
-row born dropped. `lead_tells` (rack_db.py V8) keeps what the tell ANSWERED, never changed after; the
-line's row keeps what has happened to it since. `lead receipt T-…` shows both, so a tell that answered
+row born dropped. `lead_tells` (rack_db.py) keeps what the tell ANSWERED, never changed after; the
+line's own row keeps what has happened to it since, in the typist's trail (pane_typist.py § SUBMITTED:
+`typed_at`, `delivered_at` and its `receipt`, `dropped`), read from there and never copied here. `lead receipt T-…` shows both, so a tell that answered
 `queued` and went stale an hour on reads as exactly that.
 
 ── ONE TRANSACTION PER DECISION ──────────────────────────────────────────────
@@ -185,7 +186,7 @@ class Tells:
                 outcome, reason = REFUSED, f"dropped before it was typed: {line['dropped']}"
             else:
                 waiting = f"{ahead} older line(s) for this worker go first" if ahead else "waiting for the next flush"
-                outcome, reason = QUEUED, hold or line.get("hold") or waiting
+                outcome, reason = QUEUED, hold or line.get("hold") or line.get("last_hold") or waiting
             conn.execute("UPDATE lead_tells SET outcome = ?, reason = ? WHERE id = ?", (outcome, reason, item_id))
             if outcome == REFUSED:
                 self._reopen(conn)
@@ -223,7 +224,8 @@ class Tells:
         queued or dropped, with `dropped` naming why). None when no tell of `run_id` has that id."""
         with self.typist.db.read() as conn:
             row = conn.execute(
-                "SELECT t.*, q.delivered_at, q.dropped, q.session FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
+                "SELECT t.*, q.delivered_at, q.dropped, q.session, q.typed_at, q.receipt AS proof, q.last_hold "
+                "FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
                 "WHERE t.id = ?",
                 (item_id,),
             ).fetchone()
@@ -241,7 +243,10 @@ class Tells:
             "source": row["source"],
             "superseded": row["superseded"],
             "now": now,
+            "typed_at": row["typed_at"],
             "delivered_at": row["delivered_at"],
+            # What proved it sent (pane_typist.py `RECEIPTS`): the typist's own record, never a second copy.
+            "proof": row["proof"],
             "dropped": row["dropped"],
         }
 
@@ -268,7 +273,8 @@ def receipt_text(receipt: Mapping[str, Any]) -> str:
         said += f": {receipt['reason']}"
     line = f"{receipt['id']} {receipt['step_id']} {said}"
     if receipt["outcome"] != REFUSED:
-        line += f"; now {receipt['now']}" + (f" ({receipt['dropped']})" if receipt["now"] == "dropped" else "")
+        why = receipt["dropped"] if receipt["now"] == "dropped" else f"by {receipt['proof']}" if receipt.get("proof") else None
+        line += f"; now {receipt['now']}" + (f" ({why})" if why else "")
     if receipt.get("question"):
         line += f"; answers {receipt['question']}"
     return line
