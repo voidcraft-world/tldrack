@@ -18,14 +18,16 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
    run on your model, and the work under a lead runs on a weaker one (the run's worker model, set by
    the operator: `bridge/tldrack/lead/models.py`).
 2. **You never poll.** No `sleep`, no `/wait`, no loops, no "check again in a minute". The bridge
-   watches the workers at zero tokens and types one `<rack-wake …>` line into your pane when something
-   needs you. End your turn and let it.
+   watches the workers at zero tokens and wakes you when something needs you: your one background
+   `tldrack lead wait` exits with a `<rack-wake …>` line, or the bridge types one into your pane. End
+   your turn and let it.
 3. **You keep nothing only in your conversation.** The run lives in the bridge (rack.sqlite). After a
    compaction or a restart, `tldrack lead status` tells you everything. Trust it over memory.
 
 ## Every wake
 
-Run `tldrack lead status`. Act on its **NEXT** list. End your turn.
+Run `tldrack lead status`. Act on its **NEXT** list. If its `wait:` line says no wait is armed, arm one
+(below). End your turn.
 
 ## Your background wait
 

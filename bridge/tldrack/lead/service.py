@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import re
 import threading
 import time
@@ -292,7 +293,8 @@ class LeadService:
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
-        self._handed: dict[str, tuple[int, float]] = {}  # run → (the newest event a wait answered with, when)
+        # run → (the newest event a wait answered with, when, and the waiter it went to): § THE BACKGROUND WAIT, 5
+        self._handed: dict[str, tuple[int, float, str]] = {}
         self._turn_seen: dict[str, float] = {}  # run → when its lead was last seen mid-turn (§ THE BACKGROUND WAIT, 7)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -943,11 +945,15 @@ class LeadService:
     #    checkpoint, which only moves up, survives a bridge restart and is where the next wait starts when it
     #    names no `--after`. A re-arm with `--after N` acks N too. A lost ack costs at most the same event
     #    handed off again, never one lost: the cursor is a lower bound, and an id is printed with its event.
+    #    Again to the same waiter at once (its answer was lost on the way); to another only after
+    #    `WAIT_GRACE_SECONDS`, since the first one's exit was already the wake (`_claim`).
     # 4. RECONNECT. One request blocks at most `WAIT_SLICE_MAX`; the CLI asks again with the same waiter token
     #    until an event comes, and rides out a bridge restart with backoff (lead/cli.py `wait`).
     # 5. ONE WAITER. The newest wait a lead armed wins (`first`); an older one still asking is told it was
     #    superseded and exits quietly, so two background tasks never wake the lead twice for one event. After a
-    #    restart, a reconnecting waiter takes the run only if no other has asked within `WAIT_ARMED_SECONDS`.
+    #    restart, a reconnecting waiter takes the run only if no other has asked within `WAIT_ARMED_SECONDS`. The
+    #    handoff itself is one check-and-record under the lock (`_claim`), so a wait armed mid-answer cannot
+    #    make two waiters hand over one event.
     # 6. RECEIPT, ONCE THE LEAD IS AWAKE. A handoff proves only that a process printed a line. The lead acting
     #    afterwards (any keyed verb, or arming its next wait) proves it heard: then the events it was handed are
     #    woken (runs.py `lead_awake`), so the pane path types no wake for them. Events a pane line already
@@ -982,21 +988,24 @@ class LeadService:
             if after > self.runs.wait_cursor(run_id) and self.runs.wait_ack(run_id, after) is None:
                 raise LeadError(f"--after {after} is no event of {run_id}")
         slice_ = payload.get("slice", WAIT_SLICE_MAX)
-        if isinstance(slice_, bool) or not isinstance(slice_, (int, float)):
-            raise LeadError("slice is a number of seconds")
+        if isinstance(slice_, bool) or not isinstance(slice_, (int, float)) or not math.isfinite(slice_) or slice_ < 0:
+            raise LeadError(f"slice is a finite number of seconds, 0 or more (at most {WAIT_SLICE_MAX:g} are used)")
         first = payload.get("first") is True
         if not self._arm(run_id, waiter, first):
             return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
-        if first:
-            self._run_acted(run_id)  # the lead armed it in a turn of its own (§ 6)
+        if first and self._run_acted(run_id):  # the lead armed it in a turn of its own (§ 6)
+            self.bridge.on_change()
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
-        deadline = time.monotonic() + min(max(float(slice_), 0.0), WAIT_SLICE_MAX)
+        deadline = time.monotonic() + min(float(slice_), WAIT_SLICE_MAX)
         while True:
             event = self._next_for_wait(run_id, cursor)
+            claim = self._claim(run_id, waiter, event) if event is not None else None
+            if claim == "superseded":
+                return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+            if claim == "taken":
+                cursor = int(event["id"])  # another wait of this lead just handed it over: the next news is ours
+                continue
             if event is not None:
-                self._disarm(run_id, waiter)
-                with self._lock:
-                    self._handed[run_id] = (int(event["id"]), self._clock())
                 return 200, {
                     "ok": True,
                     "run": run_id,
@@ -1018,6 +1027,24 @@ class LeadService:
                 raise KeylessError(self._keyless(caller, self._live()))  # resumed or adopted elsewhere meanwhile
             if not self._arm(run_id, waiter, False):
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
+
+    def _claim(self, run_id: str, waiter: str, event: Mapping) -> str:
+        """§ THE BACKGROUND WAIT, 5, at the moment of the handoff: ONE check and ONE record under the lock, so a newer
+        wait arming between this waiter's last look and its answer cannot make two of them hand over one event.
+        `superseded`: a newer wait is armed, this one answers nothing. `taken`: another waiter of this lead was
+        handed this event within `WAIT_GRACE_SECONDS` (its exit is the wake; its lost ack is re-delivered only
+        after that). `handed`: this waiter has it, and is no longer armed."""
+        now = self._clock()
+        with self._lock:
+            current = self._waiters.get(run_id)
+            if current is None or current[0] != waiter:
+                return "superseded"
+            handed = self._handed.get(run_id)
+            if handed is not None and handed[2] != waiter and event["id"] <= handed[0] and now - handed[1] < WAIT_GRACE_SECONDS:
+                return "taken"
+            self._handed[run_id] = (int(event["id"]), now, waiter)
+            del self._waiters[run_id]
+            return "handed"
 
     def _next_for_wait(self, run_id: str, cursor: int) -> dict | None:
         """runs.py `next_wake`, passing over an event a pane line typed within `WAIT_GRACE_SECONDS` and has not
@@ -1043,7 +1070,7 @@ class LeadService:
             turn = self._turn_seen.get(run_id, 0.0)
             current = self._waiters.get(run_id)
             armed = current is not None and now - current[1] < WAIT_ARMED_SECONDS
-            handed_id, handed_at = self._handed.get(run_id, (0, 0.0))
+            handed_id, handed_at, _ = self._handed.get(run_id, (0, 0.0, ""))
         record = self.runs.wait_record(run_id)
         if record is not None and record["awake_due"] and int(record["cursor"]) >= handed_id:
             handed_id, handed_at = int(record["cursor"]), max(handed_at, float(record["acked_at"]))
@@ -1073,11 +1100,6 @@ class LeadService:
             del gone[:-SUPERSEDED_KEPT]
             return False
 
-    def _disarm(self, run_id: str, waiter: str) -> None:
-        with self._lock:
-            if self._waiters.get(run_id, ("",))[0] == waiter:
-                del self._waiters[run_id]
-
     def wait_view(self, run_id: str) -> dict:
         """Whether a background wait is armed for the run, and its checkpoint: what `lead status` prints."""
         with self._lock:
@@ -1086,19 +1108,22 @@ class LeadService:
         return {"armed": armed, "cursor": self.runs.wait_cursor(run_id)}
 
     def _lead_acted(self, caller: Caller) -> None:
-        """A keyed verb went through: its lead is awake (§ THE BACKGROUND WAIT, 6)."""
-        identity = self.keys.identity_for(caller.key) if caller.key is not None else None
+        """A LEAD verb went through: its lead is awake (§ THE BACKGROUND WAIT, 6). By its key, or by the pane the
+        operator's REKEY granted (`_granted`), which acts with no key until it binds one."""
+        identity = self.keys.identity_for(caller.key) if caller.key is not None else self._granted(caller, self._live())
         run = self.runs.run_for_lead(identity) if identity is not None else None
         if run is not None:
             self._run_acted(run["id"])
 
-    def _run_acted(self, run_id: str) -> None:
+    def _run_acted(self, run_id: str) -> bool:
+        """The events handed to this run's lead are heard (runs.py `lead_awake`). True when any were woken."""
         if not self.runs.awake_due(run_id):
-            return
+            return False
         with self._typing:  # no wake cycle is covering these events meanwhile (§ THE WAKE, 2 and 3)
             woken = self.runs.lead_awake(run_id)
         if woken:
             self.bridge.log(f"lead wait: {run_id}'s lead acted after its handoff: {len(woken)} events heard")
+        return bool(woken)
 
     def verb_bind(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead bind`, the rebind (lead/keys.py § WHEN IT CHANGES): a key for the lead whose pane asks. The pane

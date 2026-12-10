@@ -965,7 +965,8 @@ def test_a_lost_ack_hands_the_same_event_over_again_and_acks_are_idempotent(tmp_
     service, _, _, run_id, key = headless(tmp_path)
     a, b = news(service, run_id), news(service, run_id, "ready", "S2")
     assert ok(wait(service, key, "waiter-one", first=True))["cursor"] == a
-    assert ok(wait(service, key, "waiter-two", first=True))["cursor"] == a, "no ack: the same id again, never a gap"
+    assert ok(wait(service, key, "waiter-one"))["cursor"] == a, "no ack: the same id again, never a gap"
+    assert ok(wait(service, key, "waiter-two", first=True))["cursor"] == b, "a was waiter-one's wake: the next news"
     for _ in range(2):
         assert ok(raw(service, "wait", {"ack": b}, None, key))["acked"] == b
     assert ok(raw(service, "wait", {"ack": a}, None, key))["acked"] == b, "an older ack never moves the checkpoint back"
@@ -1309,7 +1310,7 @@ def test_a_lead_mid_turn_after_a_handoff_keeps_the_pane_quiet(tmp_path):
 
 def test_a_pane_line_not_yet_typed_gives_its_events_to_the_wait(tmp_path):
     service, fake, clock, lead, run_id, key = in_rack(tmp_path)
-    service._disarm(run_id, "waiter-one")  # no wait armed when the event lands
+    service._waiters.pop(run_id)  # no wait armed when the event lands
     lead_row(fake, lead)["state"] = "busy"
     landed = news(service, run_id)
     service.tick()
@@ -1325,7 +1326,7 @@ def test_a_pane_line_not_yet_typed_gives_its_events_to_the_wait(tmp_path):
 
 def test_the_wait_passes_over_an_event_a_pane_line_just_typed(tmp_path):
     service, fake, clock, lead, run_id, key = in_rack(tmp_path)
-    service._disarm(run_id, "waiter-one")
+    service._waiters.pop(run_id)
     lead_row(fake, lead)["state"] = "busy"
     news(service, run_id)
     service.tick()
@@ -1335,3 +1336,113 @@ def test_the_wait_passes_over_an_event_a_pane_line_just_typed(tmp_path):
     assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "that line is the lead's wake for it"
     clock.now += WAIT_GRACE_SECONDS
     assert ok(wait(service, key, "waiter-three", first=True))["event"]["kind"] == "ready", "an unproved line stops counting"
+
+
+# ── review of PR 213: who may wait, adoption mid-wait, the handoff race, the slice ─────────────────────────
+
+
+def test_a_wait_needs_the_leads_key_never_a_pane_or_a_workers_shell(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    asks = {"waiter": "waiter-one", "slice": 0, "first": True}
+    for session, pane in ((None, None), (lead, at(lead)), (lead, None), (worker, at(worker))):
+        status, body = raw(service, "wait", asks, session, None, pane)
+        assert status == 403 and body["code"] == keys.NO_KEY, (session, pane, body)
+    status, body = raw(service, "wait", asks, worker, service.key_in(lead), at(worker))
+    assert status == 403 and "another agent of the rack" in body["error"], "a lead's key from a worker's shell"
+    assert not service.wait_view(run_id)["armed"], "no refused ask armed anything"
+
+
+def test_an_adoption_mid_wait_ends_the_gone_leads_wait_and_the_adopter_waits_from_the_checkpoint(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1", "S2"))
+    old_key = service.key_in(lead)
+    a = news(service, run_id)
+    ok(wait(service, old_key, "waiter-old", first=True))
+    ok(raw(service, "wait", {"ack": a}, None, old_key))
+    fake.drop(lead)
+    answers = []
+    thread = threading.Thread(target=lambda: answers.append(wait(service, old_key, "waiter-old-2", first=True, slice=10)))
+    thread.start()
+    threading.Event().wait(0.2)
+    adopter = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    ok(raw(service, "adopt", {"run": run_id}, adopter, service.key_in(adopter), at(adopter)))
+    b = news(service, run_id, "ready", "S2")  # wakes the blocked wait: its key is no longer current
+    thread.join(5)
+    assert not thread.is_alive() and answers[0][0] == 403 and answers[0][1]["code"] == keys.NO_KEY
+    body = ok(wait(service, service.key_in(adopter), "waiter-adopter", first=True))
+    assert body["cursor"] == b, "the adopter starts from the run's checkpoint: nothing handed twice, nothing lost"
+
+
+def test_a_wait_armed_mid_answer_never_makes_two_waiters_hand_over_one_event(tmp_path, monkeypatch):
+    service, _, _, run_id, key = headless(tmp_path)
+    ok(wait(service, key, "waiter-old", first=True))
+    landed = news(service, run_id)
+    read = service.runs.next_wake
+
+    def a_newer_wait_arms_between_the_read_and_the_answer(run, cursor):
+        event = read(run, cursor)
+        monkeypatch.setattr(service.runs, "next_wake", read)
+        assert service._arm(run_id, "waiter-new", True)
+        return event
+
+    monkeypatch.setattr(service.runs, "next_wake", a_newer_wait_arms_between_the_read_and_the_answer)
+    old = ok(wait(service, key, "waiter-old"))
+    new = ok(wait(service, key, "waiter-new"))
+    assert old.get("superseded") and "event" not in old, "the older wait answers nothing"
+    assert new["cursor"] == landed, "the newer one hands it over: exactly one handoff"
+
+
+def test_an_event_one_wait_handed_over_is_not_handed_by_the_next_until_its_grace_ends(tmp_path):
+    service, _, clock, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    assert ok(wait(service, key, "waiter-one", first=True))["cursor"] == landed  # its ack is not in yet
+    assert ok(wait(service, key, "waiter-one", first=False))["cursor"] == landed, (
+        "the same waiter asking again (its answer was lost on the way) gets it again"
+    )
+    assert ok(wait(service, key, "waiter-two", first=True))["event"] is None, "the first one's exit is the wake"
+    clock.now += WAIT_GRACE_SECONDS
+    assert ok(wait(service, key, "waiter-three", first=True))["cursor"] == landed, "an ack that never came: handed again"
+
+
+@pytest.mark.parametrize("slice_", [float("nan"), float("inf"), float("-inf"), -1, "5", True, None])
+def test_a_slice_is_a_finite_number_of_seconds(tmp_path, slice_):
+    service, _, _, run_id, key = headless(tmp_path)
+    status, body = raw(service, "wait", {"waiter": "waiter-one", "slice": slice_, "first": True}, None, key)
+    assert status == 400 and "finite number" in body["error"], body
+    assert not service.wait_view(run_id)["armed"]
+
+
+def test_a_slice_past_the_cap_is_held_to_it(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    landed = news(service, run_id)
+    assert ok(wait(service, key, "waiter-one", first=True, slice=1e9))["cursor"] == landed
+
+
+def test_a_lead_acting_on_the_operators_grant_is_heard_too(tmp_path):
+    """A lead on a REKEY pane grant has no key: its pane's verbs still count as the lead acting."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    legacy(service, fake, lead)
+    rekey(service, lead)
+    landed = news(service, run_id)
+    asks = {"waiter": "waiter-one", "slice": 0, "first": True}
+    assert ok(raw(service, "wait", asks, lead, None, at(lead)))["cursor"] == landed
+    ok(raw(service, "wait", {"ack": landed}, lead, None, at(lead)))
+    assert service.runs.awake_due(run_id)
+    ok(raw(service, "whoami", {}, lead, None, at(lead)))
+    assert not service.runs.awake_due(run_id) and service.runs.unwoken(run_id) == []
+
+
+def test_arming_the_next_wait_tells_the_page_when_it_settles_a_handoff(tmp_path):
+    service, _, _, run_id, key = headless(tmp_path)
+    changes = []
+    service.bridge.on_change = lambda: changes.append(1)
+    landed = news(service, run_id)
+    ok(wait(service, key, "waiter-one", first=True))
+    ok(raw(service, "wait", {"ack": landed}, None, key))
+    changes.clear()
+    ok(wait(service, key, "waiter-two", first=True))
+    assert changes and service.runs.unwoken(run_id) == [], "the events it heard changed what the page shows"
