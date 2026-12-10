@@ -20,6 +20,9 @@ the lead for; `woken_at` is when a wake line covered it; `delivered_at` is when 
 A wake is typed only for events not yet woken AND not yet delivered (the lead may have read them by
 itself), so one event never costs two wakes. `wake_id` is the queued wake line that covers an event, and
 `woken_at` is set only once that line is proved sent: lead/service.py § THE WAKE owns the cycle.
+An event's `id` is also the run's cursor: ids only grow, so "after id N" is a total order a reader can resume
+from. A lead's background `lead wait` reads by it and keeps its checkpoint in `lead_waits`, and never touches
+`delivered_at`, which stays `lead status`'s alone: lead/service.py § THE BACKGROUND WAIT owns that path.
 
 ── THE MERGE SETTING ─────────────────────────────────────────────────────────
 Whether a lead merges its own steps' pull requests is the operator's call, one value per lead: `auto`
@@ -107,6 +110,7 @@ import json
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -447,6 +451,10 @@ class LeadRuns:
     def __init__(self, db: RackDb, *, clock: Callable[[], float] = time.time) -> None:
         self.db = db
         self._clock = clock
+        #: Notified on every event written: a blocked `lead wait` reads again (lead/service.py § THE BACKGROUND
+        #: WAIT). A hint only: an event written inside a longer transaction is notified before its commit, so a
+        #: waiter also reads again on its own short timeout.
+        self.arrived = threading.Condition()
 
     # ── lead sessions ─────────────────────────────────────────────────────────
 
@@ -948,10 +956,16 @@ class LeadRuns:
             "INSERT INTO lead_events (run_id, at, kind, step_id, detail, wakes) VALUES (?,?,?,?,?,?)",
             (run_id, self._clock(), kind, step_id, json.dumps(dict(detail)), int(kind in WAKING)),
         )
+        self._notify()
+
+    def _notify(self) -> None:
+        with self.arrived:
+            self.arrived.notify_all()
 
     def event(self, run_id: str, kind: str, step_id: str | None = None, detail: Mapping[str, Any] | None = None) -> None:
         with self.db.write() as conn:
             self._event(conn, run_id, kind, step_id, detail or {})
+        self._notify()  # again, now that it is committed
 
     def unwoken(self, run_id: str) -> list[dict]:
         with self.db.read() as conn:
@@ -999,6 +1013,74 @@ class LeadRuns:
             ]
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
+
+    # ── the background wait's cursor (lead/service.py § THE BACKGROUND WAIT) ──────
+
+    def next_wake(self, run_id: str, after: int) -> dict | None:
+        """The oldest event after `after` worth waking the lead for that no path has brought it yet: not shown by
+        `lead status`, not woken by a wake line the pane proved sent. Reads only."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM lead_events WHERE run_id = ? AND id > ? AND wakes = 1 AND delivered_at IS NULL "
+                "AND woken_at IS NULL ORDER BY id LIMIT 1",
+                (run_id, after),
+            ).fetchone()
+        return _row(row) if row is not None else None
+
+    def wait_cursor(self, run_id: str) -> int:
+        """The run's harness checkpoint: the newest event a background wait handed off. 0 before the first."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT cursor FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+        return int(row["cursor"]) if row is not None else 0
+
+    def wait_ack(self, run_id: str, cursor: int) -> int | None:
+        """A background wait handed event `cursor` to its harness: the checkpoint moves up to it, never down, and
+        the lead is due to be seen awake (`lead_awake`). Idempotent, so a repeated or older ack changes nothing.
+        None when `cursor` is no event of this run (nothing is stored); else the checkpoint now."""
+        with self.db.write() as conn:
+            if conn.execute("SELECT 1 FROM lead_events WHERE id = ? AND run_id = ?", (cursor, run_id)).fetchone() is None:
+                return None
+            row = conn.execute("SELECT cursor FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+            if row is not None and int(row["cursor"]) >= cursor:
+                return int(row["cursor"])
+            conn.execute(
+                "INSERT INTO lead_waits (run_id, cursor, acked_at, awake_due) VALUES (?, ?, ?, 1) "
+                "ON CONFLICT(run_id) DO UPDATE SET cursor = excluded.cursor, acked_at = excluded.acked_at, awake_due = 1",
+                (run_id, cursor, self._clock()),
+            )
+        return cursor
+
+    def wait_record(self, run_id: str) -> dict | None:
+        """The run's `lead_waits` row (`cursor`, `acked_at`, `awake_due`), or None before its first handoff."""
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def awake_due(self, run_id: str) -> bool:
+        with self.db.read() as conn:
+            row = conn.execute("SELECT awake_due FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+        return bool(row is not None and row["awake_due"])
+
+    def lead_awake(self, run_id: str) -> list[int]:
+        """The lead acted after a handoff, so the events it was handed reached it: each one up to the checkpoint
+        that no wake line carries and nothing woke or showed yet is woken now. Events a wake line covers are that
+        line's to settle (lead/service.py § THE WAKE). Returns the ids it woke."""
+        now = self._clock()
+        with self.db.write() as conn:
+            row = conn.execute("SELECT cursor, awake_due FROM lead_waits WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None or not row["awake_due"]:
+                return []
+            ids = [
+                int(r["id"])
+                for r in conn.execute(
+                    "SELECT id FROM lead_events WHERE run_id = ? AND id <= ? AND wakes = 1 AND woken_at IS NULL "
+                    "AND delivered_at IS NULL AND wake_id IS NULL",
+                    (run_id, row["cursor"]),
+                )
+            ]
+            conn.executemany("UPDATE lead_events SET woken_at = ? WHERE id = ?", [(now, i) for i in ids])
+            conn.execute("UPDATE lead_waits SET awake_due = 0 WHERE run_id = ?", (run_id,))
+        return ids
 
     def history(self, run_id: str, limit: int = 40) -> list[dict]:
         with self.db.read() as conn:

@@ -101,6 +101,7 @@ LEAD_VERBS = frozenset(
     {
         "status",
         "whoami",
+        "wait",
         "start",
         "step",
         "spawn",
