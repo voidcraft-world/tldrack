@@ -18,6 +18,7 @@ import {
     parse_lead_launch_request,
     parse_lead_state,
     post_decision,
+    leadless_stalls,
     run_progress,
     stalled_title,
     waiting_decisions,
@@ -427,4 +428,17 @@ describe('LEAD STALLED on a lead row', () => {
             'This lead has not heard 1 event for 0m: a draft is in the input box. Paging your phone failed, retrying (transport).',
         );
     });
+});
+
+test('a run no live session leads shows its stall on the session that last led it', () => {
+    const stalled = { since: 1, opened_at: 2, events: 1, reason: 'no live session leads this run', paged: 'sent' as const, page_error: null };
+    const run = (id: string, lead_session: string | null, lead_live: boolean, stall: typeof stalled | null) => ({
+        id, title: 'T', state: 'open' as const, lead_session, lead_live, profile: null, plan_path: null, created_at: 0,
+        steps: [], decisions: [], stalled: stall,
+    });
+    const view = leadless_stalls({
+        runs: [run('R1', 'lead-gone', false, stalled), run('R2', 'lead-here', true, stalled), run('R3', 'lead-calm', false, null)],
+    });
+    assert.deepEqual([...view.keys()], ['lead-gone'], 'a live lead draws its own; a calm run draws nothing');
+    assert.equal(leadless_stalls(null).size, 0);
 });

@@ -223,6 +223,9 @@ class LeadService:
         self.stall_seconds = stall_seconds
         self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
         self._stalled: dict[str, dict] = {}
+        # When the watcher last ticked: a pause far longer than a tick restarts the stall clocks (lead/stall.py
+        # `GAP_SECONDS`). None until the first tick, which is itself after a gap: the bridge was not watching.
+        self._last_tick: float | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         inbox.add_listener(runs.on_decision)
@@ -1856,9 +1859,16 @@ class LeadService:
                 changed |= self._wake(run, live)
         typed = self._flush(live)
         open_runs = self.runs.runs()
+        now = self._clock()
+        after_gap = self._last_tick is None or now - self._last_tick > stall.GAP_SECONDS
+        self._last_tick = now
         for run in open_runs:
             changed |= self._settle_wakes(run["id"])
-            changed |= self._watch_stall(run, live)
+            try:
+                changed |= self._watch_stall(run, live, after_gap=after_gap)
+            except Exception as err:  # one run's stall may never cost another run its tick
+                self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
+                self.stalls.put(run["id"], None)
         changed |= self._forget_stalls(r["id"] for r in open_runs)
         if changed or typed:
             self.bridge.on_change()
@@ -2023,7 +2033,7 @@ class LeadService:
             view = self._stalled.get(run_id)
         return dict(view) if view is not None else None
 
-    def _watch_stall(self, run: Mapping, live: Mapping[str, dict]) -> bool:
+    def _watch_stall(self, run: Mapping, live: Mapping[str, dict], *, after_gap: bool = False) -> bool:
         """§ THE WAKE, 5, for one run: open or close its episode, page the operator once. True when the row changed."""
         run_id, now = run["id"], self._clock()
         lead = self._lead_row(run, live)
@@ -2037,6 +2047,7 @@ class LeadService:
             in_turn=in_turn,
             now=now,
             threshold=self.stall_seconds,
+            after_gap=after_gap,
         )
         who = lead["session"] if lead else run.get("lead_session")
         if edge == "opened" and wake is not None:

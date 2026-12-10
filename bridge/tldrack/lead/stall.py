@@ -27,6 +27,12 @@ This module turns that silence into three things, from one fact: the run's OLDES
    A rack page on screen does NOT hold the push, unlike notify.py's property 2: the case this exists for is a run
    stalled overnight in front of a screen nobody is reading, and an episode is one push however long.
 
+The clock is the wall clock, persisted, so time the bridge could not watch would count as stall time: a Mac
+asleep for ten minutes right after a wake was typed, or a bridge that was down, would page for a wake that lands
+seconds after it wakes. So the first tick after a gap (`GAP_SECONDS`, many ticks long; the first tick of a
+bridge counts) RESTARTS the clock of every run whose episode has not opened: the threshold is measured from
+when the bridge could watch again. An episode already open stays open: it was paged for, or is being.
+
 An episode belongs to ITS OWN wake: the oldest unheard event when it opened (`event`). It closes on CONFIRMED
 handling of that event only: woken by a wake line the typist proved sent, or shown by `lead status`. A lead that
 merely turns busy keeps the row stalled until it has heard. Events that arrived later and still wait do not hold
@@ -63,6 +69,11 @@ MAX_PAGE_ATTEMPTS = 8
 OFF_REASONS = ("unconfigured", "disabled")
 #: Reasons no retry changes: ntfy refused the request (notify.py `REFUSED`), or the configured topic is not usable.
 PERMANENT_REASONS = ("rejected", "no-sink", "bad-door")
+#: A pause between two watcher ticks this long (24 ticks of lead/watcher.py `TICK_SECONDS`) is time nobody watched:
+#: a machine asleep, a bridge down, a wedged tick. The clocks restart after it.
+GAP_SECONDS = 120.0
+#: Every state a page record may hold (`paged`), for the book's check on load.
+PAGE_STATES = ("due", "sent", "retrying", "off", "failed")
 #: The push's title, and the words the rack's row says.
 STALLED = "LEAD STALLED"
 
@@ -129,16 +140,20 @@ def advance(
     in_turn: bool,
     now: float,
     threshold: float,
+    after_gap: bool = False,
 ) -> tuple[dict | None, str | None]:
     """One tick of a run's episode: (the new record, `opened` | `closed` | None). Pure.
 
     `record` is `{free_since, episode}` as the book holds it; `wake` is `outstanding`'s answer and `unheard` the ids
-    of every event the lead has not heard; `in_turn` says the lead is mid-turn. The episode closes when its own
-    event is no longer unheard, whatever came after it. A record with nothing in it is None, so a quiet run costs
-    the book nothing."""
+    of every event the lead has not heard; `in_turn` says the lead is mid-turn; `after_gap` says nobody watched
+    since the last tick, so a clock not yet an episode restarts now. The episode closes when its own event is no
+    longer unheard, whatever came after it. A record with nothing in it is None, so a quiet run costs the book
+    nothing."""
     record = dict(record or {})
     episode = record.get("episode")
     free_since = record.get("free_since")
+    if after_gap and episode is None:
+        free_since = now
     edge = None
     if episode is not None and episode.get("event") not in unheard:
         # Its own wake was handled: the stall is over, and a later wake's clock starts now.
@@ -210,6 +225,40 @@ def row_view(episode: Mapping[str, Any] | None, wake: Mapping[str, Any] | None) 
     }
 
 
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def record_problem(record: object) -> str | None:
+    """Why a stored record is not one `advance` and `paged` can read, or None. What the book holds is only what
+    this module wrote, but the file is on disk, and one record the watcher cannot read would raise on every tick."""
+    if not isinstance(record, dict):
+        return "not an object"
+    if record.get("free_since") is not None and not _number(record["free_since"]):
+        return "free_since is not a time"
+    episode = record.get("episode")
+    if episode is None:
+        return None
+    if not isinstance(episode, dict):
+        return "episode is not an object"
+    for key in ("opened_at", "since"):
+        if not _number(episode.get(key)):
+            return f"episode {key} is not a time"
+    if not isinstance(episode.get("event"), int) or isinstance(episode.get("event"), bool):
+        return "episode event is not an event id"
+    page = episode.get("page")
+    if not isinstance(page, dict) or page.get("state") not in PAGE_STATES:
+        return "episode page has no known state"
+    if not isinstance(page.get("attempts"), int):
+        return "episode page attempts is not a count"
+    for key in ("next_try", "sent_at"):
+        if page.get(key) is not None and not _number(page[key]):
+            return f"episode page {key} is not a time"
+    if page.get("error") is not None and not isinstance(page["error"], str):
+        return "episode page error is not text"
+    return None
+
+
 class StallBook:
     """Each open run's episode record, persisted so a restart neither pages twice nor forgets a retry.
 
@@ -223,8 +272,13 @@ class StallBook:
         if path is not None and path.exists():
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict) and isinstance(loaded.get("runs"), dict):
-                    self._records = {k: v for k, v in loaded["runs"].items() if isinstance(v, dict)}
+                runs = loaded.get("runs") if isinstance(loaded, dict) else None
+                for run_id, record in (runs if isinstance(runs, dict) else {}).items():
+                    why = record_problem(record)
+                    if why is None:
+                        self._records[str(run_id)] = record
+                    else:  # one bad record costs its run one repeated page at worst, never the other runs' ticks
+                        log(f"lead stall: dropped {run_id}'s record from {path.name}: {why}")
             except (OSError, ValueError) as err:
                 log(f"lead stall: {path.name} unreadable ({err}): starting empty")
 

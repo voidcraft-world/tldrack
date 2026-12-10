@@ -63,7 +63,10 @@ genuinely different rules — not duplication to be collapsed later.
 
 === WHAT MAY GO IN A MESSAGE ===
 
-Session names and counts. That is the whole list. A name is the one the rack shows: the row's
+Session names and counts, and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
+id, how many minutes it has waited, and the reason in the BRIDGE's own fixed words (a typist hold
+such as "a draft is in the input box", or "no live session leads this run"). That is the whole
+list. A name is the one the rack shows: the row's
 `label` (its auto title, a few words) when it has one, else the tmux name, because `vc-3` on a
 phone names nothing. See `sinks/ntfy.py` for why
 (short version: on hosted ntfy.sh the topic name is the only secret, so anyone
