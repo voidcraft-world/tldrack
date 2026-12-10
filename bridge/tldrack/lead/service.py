@@ -10,7 +10,7 @@ Who may call what (`Caller`: the session the CLI's pane names, resolved by main.
 - a LEAD verb must carry the current key of the run's lead identity, wherever the lead's conversation runs; a
   pane name alone is no lead's authority (lead/keys.py owns why, and how a key is issued, rotated and revoked);
 - a WORKER verb must come from the live session recorded as that step's worker (name and lineage);
-- the operator's verbs (`launch`, `models`, `merge-mode`) refuse any call that carries a lead key, and the
+- the operator's verbs (`launch`, `models`, `merge-mode`, `ceiling`, `rekey`) refuse any call that carries a lead key, and the
   operator's answers are inbox.py's, behind decision_secret.py.
 An agent shell runs as the same user (decision_secret.py owns that caveat). The guard that matters is that
 every verb is re-checked against the stored state.
@@ -34,7 +34,7 @@ from tldrack.attention import running_descendants
 from tldrack import plan_ask
 from tldrack.plan_doc import PlanError
 from tldrack.inbox import MAX_REASON, Inbox, InboxError, flat
-from tldrack.lead import brief
+from tldrack.lead import brief, plan_link
 from tldrack.lead.keys import BIND_VERB, LEAD_VERBS as KEYED_VERBS, NO_KEY, OPERATOR_VERBS, KeyHeldError, KeyWriteError
 from tldrack.lead.keys import ADOPTED, LeadKeys
 from tldrack.lead.keys import conversation_ok, new_conversation
@@ -69,6 +69,7 @@ from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
     FINAL,
+    MAX_PARALLEL,
     QUESTION_SHOWN,
     SPAWNABLE,
     LeadError,
@@ -124,6 +125,7 @@ LEAD_VERBS = (
     "close",
     "merge",
     "merge-mode",
+    "ceiling",
     "peek",
     "abandon",
     "nudge",
@@ -238,6 +240,9 @@ class Bridge:
     # The operator's page for an overdue wake (lead/stall.py): notify.py `NotifyDaemon.send_event`'s `(sent, reason)`.
     # A bridge built without it (a test) has no channel: every try reads as `unconfigured`.
     page: Callable[[str, str], tuple[bool, str]] = lambda title, body: (False, "unconfigured")
+    # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
+    # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
+    plan_for_path: Callable[[object], dict | None] = lambda path: None
 
 
 class LeadService:
@@ -773,6 +778,7 @@ class LeadService:
             text = brief.status_text(
                 None,
                 merge=self.runs.merge_mode(identity),
+                ceiling=self.runs.ceiling(identity),
                 steps=[],
                 step_lines=[],
                 questions=[],
@@ -791,6 +797,7 @@ class LeadService:
         text = brief.status_text(
             run,
             merge=view["merge"],
+            ceiling=self.runs.ceiling(run["lead_identity"]),
             steps=view["steps"],
             step_lines=view["lines"],
             questions=view["questions"],
@@ -1045,7 +1052,7 @@ class LeadService:
             plan_path=plan_path if isinstance(plan_path, str) else None,
             plan_text=text,
             run_dir=lambda run_id: self.run_root / run_id,
-            parallel_max=payload.get("parallel", 3),
+            parallel_max=payload.get("parallel"),  # None: the operator's ceiling (runs.py § THE WORKER CEILING)
             # The pair this lead was LAUNCHED with, read off its own stamps.
             lead_model=row.get("launch_model"),
             worker_model=row.get("subagent_model"),
@@ -1061,6 +1068,8 @@ class LeadService:
             "plan": run["plan_path"],
             "base": run["base"],
             "repo": run.get("repo"),
+            "parallel": run["parallel_max"],
+            **({"clamped_from": run["clamped_from"]} if run.get("clamped_from") else {}),
             **({"label": label} if label else {}),
         }
 
@@ -1733,19 +1742,24 @@ class LeadService:
             return None, f"{slug} allows no merge method gh can use"
         return method, ""
 
-    def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
-        (lead/runs.py § THE MERGE SETTING). Refused from a rack pane: a lead does not decide whether it may
-        merge. A label, like every caller check here (see the module docstring)."""
-        if caller.session is not None:
-            raise LeadError("the merge setting is the operator's: the toggle on the lead's pane", 403)
+    def _operator_lead(self, payload: Mapping[str, Any], caller: Caller, what: str) -> tuple[str, str]:
+        """(session, identity) of the live LEAD an operator setting on its pane names. Refused from a rack pane:
+        a lead does not set its own limits. A label, like every caller check here (see the module docstring);
+        the decision secret in front of the route is the friction (main.py `OPERATOR_LEAD_VERBS`)."""
+        if caller.session is not None or caller.pane is not None:
+            raise LeadError(f"{what} is the operator's: the control on the lead's pane", 403)
         session = payload.get("lead")
         if not isinstance(session, str) or not NAME_RE.fullmatch(session):
             raise LeadError("name the lead's session: lead")
-        live = self._live()
-        identity = self._identity(live.get(session))
+        identity = self._identity(self._live().get(session))
         if identity is None or identity not in self.runs.lead_identities():
             raise LeadError(f"'{session}' is not a live LEAD", 404)
+        return session, identity
+
+    def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/merge-mode {lead: <session>, merge: auto|manual}` — the operator's toggle on a lead's pane
+        (lead/runs.py § THE MERGE SETTING)."""
+        session, identity = self._operator_lead(payload, caller, "the merge setting")
         mode = self.runs.set_merge_mode(identity, session, payload.get("merge"))
         run = self.runs.run_for_lead(identity)
         if run is not None:
@@ -1753,10 +1767,22 @@ class LeadService:
         self.bridge.log(f"  lead merge setting: {session}: {mode}")
         return 200, {"ok": True, **self.merge_view(session)}
 
+    def verb_ceiling(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/ceiling {lead: <session>, parallel: 1–8}` — the operator's MAX WORKERS stepper on a lead's
+        pane (lead/runs.py § THE WORKER CEILING). Lowering it under the open run's cap lowers the cap, and the
+        lead is woken by the `cap` event; raising it reaches the lead in its next prompt hook."""
+        session, identity = self._operator_lead(payload, caller, "the worker ceiling")
+        result = self.runs.set_ceiling(identity, session, payload.get("parallel"))
+        lowered = f" (run cap {result['lowered_from']} → {result['ceiling']})" if result["lowered_from"] else ""
+        self.bridge.log(f"  lead worker ceiling: {session}: {result['ceiling']}{lowered}")
+        return 200, {"ok": True, "lowered_from": result["lowered_from"], **self.merge_view(session)}
+
     def merge_view(self, session: str) -> dict:
-        """`GET /lead/state?session=` — what the pane's toggle draws: whether `session` is a live LEAD (launched as
-        one, or leading a run), its merge setting, and the two states' words (brief.py `MERGE_STATES`)."""
-        identity = self._identity(self._live().get(session))
+        """`GET /lead/state?session=` — what the pane's controls draw: whether `session` is a live LEAD (launched as
+        one, or leading a run), its merge setting and the two states' words (brief.py `MERGE_STATES`), and its
+        worker ceiling beside the run's own cap and live workers (runs.py § THE WORKER CEILING). Additive only."""
+        live = self._live()
+        identity = self._identity(live.get(session))
         if identity is None or identity not in self.runs.lead_identities():
             return {"session": session, "lead": False}
         run = self.runs.run_for_lead(identity)
@@ -1769,6 +1795,10 @@ class LeadService:
             # Draw REKEY: this lead's pane was refused for want of a key in the last hour, and no grant waits
             # (lead/keys.py § WHEN IT CHANGES). Additive, and only when true: an older page ignores it.
             **({"rekey": True} if self._wants_rekey(identity) else {}),
+            "ceiling": self.runs.ceiling(identity),
+            "ceiling_max": MAX_PARALLEL,
+            "run_cap": run["parallel_max"] if run else None,
+            "worker_live": self._worker_live(run, live) if run else 0,
         }
 
     def _wants_rekey(self, identity: str) -> bool:
@@ -2013,13 +2043,23 @@ class LeadService:
         live = self._live()
         _, run = self._lead(caller, live)
         run = self.runs.set_cap(run["id"], payload.get("parallel"))
+        return 200, {
+            "ok": True,
+            "run": run["id"],
+            "parallel": run["parallel_max"],
+            "ceiling": self.runs.ceiling(run["lead_identity"]),
+            "worker_live": self._worker_live(run, live),
+        }
+
+    def _worker_live(self, run: Mapping, live: Mapping[str, dict]) -> int:
         steps = self.runs.steps(run["id"])
-        worker_live = sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
-        return 200, {"ok": True, "run": run["id"], "parallel": run["parallel_max"], "worker_live": worker_live}
+        return sum(1 for s in steps if self._worker_row(s, live) is not None or s["state"] == "spawning")
 
     def verb_brief(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
-        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]))}
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
+        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]), notes)}
 
     def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
@@ -2242,19 +2282,22 @@ class LeadService:
         return brief.lead_context(run["id"] if run else None, self.runs.merge_mode(identity))
 
     def hook_prompt(self, session: str) -> str | None:
-        """The role restated on every prompt; a lead's names its merge setting, so a flip reaches it on its next
-        prompt or wake (runs.py § THE MERGE SETTING)."""
+        """The role restated on every prompt; a lead's names its merge setting and worker ceiling, so a change
+        reaches it on its next prompt or wake (runs.py § THE MERGE SETTING, § THE WORKER CEILING)."""
         role = self.role_of(session)
         if role is None:
             return None
         if role[0] == "lead":
-            return brief.lead_context(role[1], self._merge_of(session))
+            identity = self._lead_id_of(session)
+            return brief.lead_context(role[1], self.runs.merge_mode(identity), self.runs.ceiling(identity))
         return brief.worker_context(role[1], role[2])
 
-    def _merge_of(self, session: str) -> str:
+    def _lead_id_of(self, session: str) -> str | None:
         with self._lock:
-            identity = self._lead_ids.get(session)
-        return self.runs.merge_mode(identity)
+            return self._lead_ids.get(session)
+
+    def _merge_of(self, session: str) -> str:
+        return self.runs.merge_mode(self._lead_id_of(session))
 
     # ── the watcher ───────────────────────────────────────────────────────────
     #

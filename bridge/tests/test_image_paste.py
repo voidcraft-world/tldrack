@@ -81,7 +81,13 @@ else if (config.checks) elements.find(e=>e.textContent === '✓ CHECKS').listene
 else if (config.opens) {
     // The terminal opens: the poll runs once, which loads a lead's merge toggle; `flip` presses it.
     for (const fn of intervals) fn();
-    setTimeout(()=>{ if (config.flip) elements.find(e=>e.attrs['aria-label'] === 'Merge setting').listeners.click(); }, 5);
+    setTimeout(()=>{
+        if (config.flip) elements.find(e=>e.attrs['aria-label'] === 'Merge setting').listeners.click();
+        // `step`: press the MAX WORKERS stepper's − or + (lead/runs.py § THE WORKER CEILING).
+        if (config.step) elements.find(e=>e.attrs['aria-label'] === (config.step < 0 ? 'Fewer workers' : 'More workers')).listeners.click();
+        // `rekey`: press REKEY, drawn only while the bridge says this lead's pane wants one (lead/keys.py).
+        if (config.rekey) elements.find(e=>e.textContent === 'REKEY').listeners.click();
+    }, 5);
 }
 else if (config.messages) {
     // Who posts: the frame that holds this page (`parent`), or any other window, from `origin`.
@@ -114,7 +120,11 @@ setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,
     checked:elements.filter(e=>e.attrs['aria-checked'] === 'true').map(e=>e.attrs['aria-label']),
     toggle:(()=>{ const t = elements.find(e=>e.attrs['aria-label'] === 'Merge setting');
         return t && {display:t.style.display, title:t.title,
-            words:t.children.filter(c=>c.textContent !== '|').map(c=>({text:c.textContent, color:c.style.color}))}; })()})), 20);
+            words:t.children.filter(c=>c.textContent !== '|').map(c=>({text:c.textContent, color:c.style.color}))}; })(),
+    stepper:(()=>{ const g = elements.find(e=>e.attrs['aria-label'] === 'Worker ceiling');
+        return g && {display:g.style.display, title:g.title, text:g.children.map(c=>c.textContent),
+            disabled:g.children.filter(c=>c.disabled).map(c=>c.attrs['aria-label'])}; })(),
+    rekey:elements.find(e=>e.textContent === 'REKEY')?.style.display ?? null})), 20);
 """
 
 
@@ -353,9 +363,12 @@ STATES = {
 }
 
 
-def lead_view(merge="manual", lead=True):
+def lead_view(merge="manual", lead=True, ceiling=None, **extra):
     # The fake bridge answers every fetch alike, so this also serves as GET /decision-secret's answer.
-    return {"session": "codex", "lead": lead, "merge": merge, "states": STATES, "secret": "s3cret"}
+    view = {"session": "codex", "lead": lead, "merge": merge, "states": STATES, "secret": "s3cret", **extra}
+    if ceiling is not None:  # an older bridge sends none
+        view.update(ceiling=ceiling, ceiling_max=8)
+    return view
 
 
 def test_a_leads_pane_draws_the_merge_toggle_with_the_current_word_bright():
@@ -412,6 +425,60 @@ def test_no_session_in_the_url_draws_no_toggle():
     result = run_paste(opens=True, url="http://localhost:7681/", reply=lead_view())
     # Never shown: it keeps the `display:none` it was created with (the fake parses no cssText).
     assert result["uploads"] == [] and result["toggle"].get("display") != "flex" and result["toggle"]["words"] == []
+
+
+def test_a_leads_pane_draws_the_max_workers_stepper_beside_the_toggle():
+    result = run_paste(opens=True, reply=lead_view(ceiling=5, run_cap=3, worker_live=2))
+    stepper = result["stepper"]
+    assert stepper["display"] == "flex" and stepper["text"] == ["MAX WORKERS", "−", "5", "+"]
+    assert "at most 5 workers" in stepper["title"] and "the lead runs 3 · 2 live" in stepper["title"]
+    assert stepper["disabled"] == []
+
+
+@pytest.mark.parametrize(("ceiling", "disabled"), [(1, ["Fewer workers"]), (8, ["More workers"])])
+def test_the_stepper_stops_at_its_bounds(ceiling, disabled):
+    assert run_paste(opens=True, reply=lead_view(ceiling=ceiling))["stepper"]["disabled"] == disabled
+
+
+def test_an_older_bridge_or_another_pane_draws_no_stepper():
+    assert run_paste(opens=True, reply=lead_view())["stepper"]["display"] == "none", "no ceiling: the toggle alone"
+    assert run_paste(opens=True, reply=lead_view(lead=False, ceiling=3))["stepper"]["display"] == "none"
+
+
+@pytest.mark.parametrize(("step", "sent"), [(-1, 3), (1, 5)])
+def test_a_step_posts_the_new_ceiling_with_the_decision_secret_and_never_types(step, sent):
+    result = run_paste(opens=True, step=step, reply=lead_view(ceiling=4))
+    assert result["uploads"][1] == {"url": "http://localhost:7792/decision-secret", "body": None}
+    assert result["uploads"][2] == {
+        "url": "http://localhost:7792/lead/ceiling",
+        "body": {"parallel": sent, "lead": "codex"},
+        "secret": "s3cret",
+    }
+    assert result["pasted"] == [] and result["typed"] == []
+
+
+def test_a_step_says_when_the_run_cap_followed_it_down():
+    # The fake bridge answers every fetch alike: this is also the POST's answer.
+    lowered = run_paste(opens=True, step=-1, reply=lead_view(ceiling=2, run_cap=2, lowered_from=3))
+    assert "MAX WORKERS 2: the run cap went 3 → 2, no worker is killed" in lowered["notices"]
+    raised = run_paste(opens=True, step=1, reply=lead_view(ceiling=6, run_cap=2, lowered_from=None))
+    assert "MAX WORKERS 6 from the lead's next wake" in raised["notices"]
+
+
+def test_rekey_shows_only_while_the_bridge_says_the_lead_wants_one():
+    assert run_paste(opens=True, reply=lead_view(rekey=True))["rekey"] == "block"
+    assert run_paste(opens=True, reply=lead_view())["rekey"] == "none"
+    assert run_paste(opens=True, reply=lead_view(lead=False, rekey=True))["rekey"] == "none", "not a lead's pane"
+
+
+def test_rekey_posts_through_the_operator_door_then_hides_and_never_types():
+    # It shares post_operator with the toggle and the stepper: the decision secret, then the grant.
+    # The fake bridge answers every fetch alike: `text` is the grant's answer.
+    result = run_paste(opens=True, rekey=True, reply=lead_view(rekey=True, text="codex may bind a lead key"))
+    assert result["uploads"][1] == {"url": "http://localhost:7792/decision-secret", "body": None}
+    assert result["uploads"][2] == {"url": "http://localhost:7792/lead/rekey", "body": {"lead": "codex"}, "secret": "s3cret"}
+    assert result["rekey"] == "none" and "codex may bind a lead key" in result["notices"]
+    assert result["pasted"] == [] and result["typed"] == []
 
 
 SKILL_BUTTONS = {"⟳ SYNC", "⇡ DEPS", "✓ CHECKS"}

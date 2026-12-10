@@ -241,6 +241,13 @@ CREATE TABLE lead_keys (
 CREATE INDEX lead_keys_conversation ON lead_keys(conversation);
 """
 
+#: A lead's worker ceiling (and when the operator last set it): owned by lead/runs.py § THE WORKER CEILING — see
+#: the note there. NULL until the operator sets one: the lead reads the last ceiling set on any lead, else 3.
+_SCHEMA_V11 = """
+ALTER TABLE lead_sessions ADD COLUMN ceiling INTEGER;
+ALTER TABLE lead_sessions ADD COLUMN ceiling_set_at REAL;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -252,6 +259,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V8,
     _SCHEMA_V9,
     _SCHEMA_V10,
+    _SCHEMA_V11,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
