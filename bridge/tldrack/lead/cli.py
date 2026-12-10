@@ -544,7 +544,8 @@ def merge(step_id: str) -> None:
     none). A refusal names what is missing. Then `lead close` the step; the steps after it can spawn at once."""
     # It waits out GitHub's passing failures, so it may take minutes (lead/merge.py § RETRYING A TRANSIENT FAILURE).
     result = post("merge", {"step": step_id}, timeout=MERGE_CLI_TIMEOUT)  # a refusal is a ClickException with its reason
-    tried = f", after {result['tries']} tries" if isinstance(result.get("tries"), int) else ""
+    retried = ", ".join(str(r) for r in result.get("retried") or [])
+    tried = f", after {result['tries']} tries: {retried}" if isinstance(result.get("tries"), int) else ""
     click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}{tried}). Next: {result['next']}")
 
 

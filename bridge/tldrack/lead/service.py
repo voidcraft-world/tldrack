@@ -76,11 +76,13 @@ from tldrack.lead.merge import (
     METHODS,
     PR_FIELDS,
     MergeFacts,
+    Retries,
     decide_merge,
     gets_checks,
     habit,
     pr_facts,
     repo_of,
+    retry_reason,
     retry_wait,
     retryable,
     transient,
@@ -1692,23 +1694,22 @@ class LeadService:
 
     def _merge(self, run: Mapping, step_id: str) -> tuple[int, dict]:
         """`verb_merge`'s tries, each from a fresh read (lead/merge.py § RETRYING A TRANSIENT FAILURE)."""
-        started = self._clock()
-        deadline = started + MERGE_DEADLINE
+        retries = Retries(started=self._clock())
+        deadline = retries.started + MERGE_DEADLINE
         sent: tuple[MergeFacts, str, str] | None = None  # (facts, method, head) of a `gh pr merge` that failed
         method: str | None = None
-        why, tries = "", 0
-        code: str | None = None  # the last try's refusal, which an exhausted answer keeps
+        code, why = None, ""  # the last try's refusal, which an exhausted answer keeps
         while True:
-            if tries:
-                wait = retry_wait(tries, deadline - self._clock())
+            if retries.tries:
+                wait = retry_wait(retries.tries, deadline - self._clock())
                 if wait is None:
                     break
-                self.bridge.log(f"lead merge {step_id}: try {tries + 1} in {wait:g}s ({why[:120]})")
+                self.bridge.log(f"lead merge {step_id}: try {retries.tries + 1} in {wait:g}s ({why[:120]})")
                 self.bridge.sleep(wait)
-            tries += 1
+            retries.tries += 1
             if sent is not None:
                 # The last `gh pr merge` failed in a way that may have landed: ask GitHub first, setting or not.
-                landed = self._landed(run, sent, step_id, tries)
+                landed = self._landed(run, sent, step_id, retries)
                 if landed is not None:
                     return landed
             step = self.runs.step(run["id"], step_id)
@@ -1718,38 +1719,39 @@ class LeadService:
             code, why = decide_merge(facts)
             if code is not None:
                 if retryable(code, why):
+                    retries.retried(retry_reason(code, why, "reading the PR"))
                     continue
-                return 409, {"ok": False, "code": code, "error": why, **_tried(tries)}
+                return 409, retries.refusal(code, why, self._clock())
             slug, number = repo_of(facts.pr_url or "") or ("", "")
             if method is None:
                 method, why = self._merge_method(run, slug)
                 if method is None:
                     if transient(why):
                         code = "gh_error"
+                        retries.retried(retry_reason(code, why, "reading how it merges"))
                         continue
-                    return 409, {"ok": False, "code": "no_method", "error": why, **_tried(tries)}
+                    return 409, retries.refusal("no_method", why, self._clock())
             claim = facts.claim_head or ""
             # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
             exit_code, out = self.bridge.gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
             if exit_code == 0:
-                return self._record_merge(run, step_id, facts, method, deadline, tries)
+                return self._record_merge(run, step_id, facts, method, deadline, retries)
             if not transient(out):
-                error = f"GitHub refused the merge of PR {number}: {out}"
-                return 502, {"ok": False, "code": "github_refused", "error": error, **_tried(tries)}
+                return 502, retries.refusal("github_refused", f"GitHub refused the merge of PR {number}: {out}", self._clock())
             sent, code, why = (facts, method, claim), "github_unavailable", f"GitHub failed while merging PR {number}: {out}"
-        spent = f"after {tries} tries over {self._clock() - started:.0f}s"
+            retries.retried(retry_reason(code, why, "merging"))
         if sent is not None:
             # The last look may have been a merge that failed: one more question settles whether it landed.
-            landed = self._landed(run, sent, step_id, tries, final=True)
+            landed = self._landed(run, sent, step_id, retries, final=True)
             if landed is not None:
                 return landed
         # Spent: the last try's own refusal (`unknown`, `gh_error`), or `github_unavailable` for a failed merge.
-        error = f"{why}. Still so {spent}: nothing merged. Run `tldrack lead merge {step_id}` again in a few minutes"
+        error = f"{why}. Nothing merged: run `tldrack lead merge {step_id}` again in a few minutes"
         status = 503 if code == "github_unavailable" else 409
-        return status, {"ok": False, "code": code, "error": error, "exhausted": True, **_tried(tries)}
+        return status, retries.refusal(code or "gh_error", error, self._clock(), exhausted=True)
 
     def _landed(
-        self, run: Mapping, sent: tuple[MergeFacts, str, str], step_id: str, tries: int, *, final: bool = False
+        self, run: Mapping, sent: tuple[MergeFacts, str, str], step_id: str, retries: Retries, *, final: bool = False
     ) -> tuple[int, dict] | None:
         """Did the `gh pr merge` that failed land after all (lead/merge.py § RETRYING A TRANSIENT FAILURE)? Its
         recorded merge when GitHub says merged at the commit sent, a refusal when merged at another head, None
@@ -1766,16 +1768,16 @@ class LeadService:
                 f"GitHub failed while merging PR {number}, and gh cannot say whether it merged ({out[:200]}): "
                 f"`tldrack lead status` shows it once GitHub answers; `tldrack lead merge {step_id}` again never merges twice"
             )
-            return 502, {"ok": False, "code": "merge_unconfirmed", "error": error, **_tried(tries)}
+            return 502, retries.refusal("merge_unconfirmed", error, self._clock())
         if pr["state"] != "MERGED":
             return None
         if pr["head_sha"] != head:
             error = f"PR {number} merged at {pr['head_sha'][:12]}, not the tested commit {head[:12]} this merge sent"
-            return 409, {"ok": False, "code": "merged", "error": error, **_tried(tries)}
-        return self._record_merge(run, step_id, facts, method, self._clock() + MERGE_DEADLINE, tries)
+            return 409, retries.refusal("merged", error, self._clock())
+        return self._record_merge(run, step_id, facts, method, self._clock() + MERGE_DEADLINE, retries)
 
     def _record_merge(
-        self, run: Mapping, step_id: str, facts: MergeFacts, method: str, deadline: float, tries: int
+        self, run: Mapping, step_id: str, facts: MergeFacts, method: str, deadline: float, retries: Retries
     ) -> tuple[int, dict]:
         """GitHub merged the step's PR at its tested commit: read the merge commit, store the merge on the step,
         and say which steps can spawn now."""
@@ -1793,13 +1795,11 @@ class LeadService:
                 break
             self.bridge.sleep(wait)
         if str(after.get("state") or "").upper() != "MERGED":
-            return 502, {
-                "ok": False,
-                "code": "not_merged",
-                "error": f"gh merged PR {number} without an error, but GitHub does not say MERGED (a merge queue?): "
-                "`lead status` shows it once it lands",
-                **_tried(tries),
-            }
+            error = (
+                f"gh merged PR {number} without an error, but GitHub does not say MERGED (a merge queue?): "
+                "`lead status` shows it once it lands"
+            )
+            return 502, retries.refusal("not_merged", error, self._clock())
         step = self.runs.step(run["id"], step_id)
         commit = (after.get("mergeCommit") or {}).get("oid") if isinstance(after.get("mergeCommit"), dict) else None
         record = {
@@ -1836,7 +1836,7 @@ class LeadService:
             "next": f"`tldrack lead close {step_id}`"
             + (f", then spawn {', '.join(spawnable)}" if spawnable else "")
             + (" (already closed)" if step["state"] == "closed" else ""),
-            **_tried(tries),
+            **retries.fields(self._clock()),
         }
 
     def merge_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> MergeFacts:
@@ -2719,11 +2719,6 @@ def _absolute(value: object) -> Path | None:
         return candidate.resolve() if candidate.is_absolute() else None
     except (OSError, RuntimeError, ValueError):
         return None
-
-
-def _tried(tries: int) -> dict:
-    """`tries` on a merge's answer once it took more than one (lead/merge.py § RETRYING A TRANSIENT FAILURE)."""
-    return {"tries": tries} if tries > 1 else {}
 
 
 def _json_object(text: str) -> dict:

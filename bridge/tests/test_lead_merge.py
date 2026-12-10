@@ -570,16 +570,22 @@ def merge(f):
 
 
 @pytest.mark.parametrize(
-    "first",
-    ["unknown", GRAPHQL, BAD_GATEWAY, "gh: TimeoutExpired"],
+    "first,reason",
+    [
+        ("unknown", "mergeable UNKNOWN"),
+        (GRAPHQL, "GraphQL internal error while reading the PR"),
+        (BAD_GATEWAY, "HTTP 502 while reading the PR"),
+        ("gh: TimeoutExpired", "gh timeout while reading the PR"),
+    ],
     ids=["mergeable UNKNOWN", "GraphQL internal error", "HTTP 502", "gh timed out"],
 )
-def test_a_passing_failure_reading_the_pr_merges_on_a_later_try(flaky, first):
+def test_a_passing_failure_reading_the_pr_merges_on_a_later_try(flaky, first, reason):
     f = flaky
     answer = view_with(f.fake, mergeable="UNKNOWN") if first == "unknown" else (1, first)
     f.gh.script[("pr", "view")] = [answer, answer]
     body = ok(merge(f))
-    assert body["pr"] == 7 and body["tries"] == 3 and f.sleeps == [2.0, 4.0]
+    assert body["pr"] == 7 and body["tries"] == 3 and f.sleeps == [2.0, 4.0] and body["waited"] == 6
+    assert body["retried"] == [f"{reason} ×2"], "the answer says what it waited out"
     assert len(f.fake.gh.merges()) == 1 and f.service.runs.step(f.run_id, "S1")["merged"]["head"] == H1
 
 
@@ -589,8 +595,10 @@ def test_github_failing_every_merge_ends_in_an_actionable_answer_within_the_dead
     f.gh.script[("pr", "merge")] = [(1, GRAPHQL)] * 20
     status, body = merge(f)
     assert status == 503 and body["code"] == "github_unavailable" and body["exhausted"] is True
-    assert body["tries"] == MERGE_ATTEMPTS and "nothing merged" in body["error"] and "lead merge S1" in body["error"]
+    assert body["tries"] == MERGE_ATTEMPTS and "Nothing merged" in body["error"] and "lead merge S1" in body["error"]
     assert "Something went wrong" in body["error"]
+    assert body["retried"] == [f"GraphQL internal error while merging ×{MERGE_ATTEMPTS}"]
+    assert f"after {MERGE_ATTEMPTS} tries over 119s; retried: GraphQL internal error while merging ×8" in body["error"]
     assert f.service._clock() - started <= MERGE_DEADLINE and sum(f.sleeps) <= MERGE_DEADLINE
     assert f.service.runs.step(f.run_id, "S1").get("merged") is None
     # Each merge after the first was sent only once GitHub had said the PR is still open.
@@ -606,6 +614,7 @@ def test_mergeable_unknown_to_the_end_keeps_its_own_refusal(flaky):
     f.gh.script[("pr", "view")] = [view_with(f.fake, mergeable="UNKNOWN")] * 20
     status, body = merge(f)
     assert status == 409 and body["code"] == "unknown" and body["exhausted"] is True and body["tries"] == MERGE_ATTEMPTS
+    assert body["retried"] == [f"mergeable UNKNOWN ×{MERGE_ATTEMPTS}"] and "retried: mergeable UNKNOWN ×8)" in body["error"]
     assert f.fake.gh.merges() == []
 
 
@@ -671,6 +680,8 @@ def test_every_guard_is_read_again_before_a_retry(flaky, meanwhile, code, first)
     f.then.append(lambda: meanwhile(f))
     status, body = merge(f)
     assert status == 409 and body["code"] == code and body["tries"] == 2
+    said = "mergeable UNKNOWN" if first == "unknown" else "HTTP 502 while merging"
+    assert body["retried"] == [said] and body["error"].endswith(f"(after 2 tries over 2s; retried: {said})")
     assert len(f.fake.gh.merges()) == (0 if first == "unknown" else 1), "nothing is sent again"
     assert f.service.runs.step(f.run_id, "S1").get("merged") is None
 
@@ -683,7 +694,7 @@ def test_a_permanent_refusal_is_never_retried(flaky, said):
     f = flaky
     f.gh.script[("pr", "merge")] = [(1, said)]
     status, body = merge(f)
-    assert status == 502 and body["code"] == "github_refused" and "tries" not in body
+    assert status == 502 and body["code"] == "github_refused" and "tries" not in body and "retried" not in body
     assert f.sleeps == [] and len(f.fake.gh.merges()) == 1
 
 
@@ -716,11 +727,18 @@ def test_the_cli_waits_as_long_as_a_merge_may_take(monkeypatch):
 
     def post(verb, body=None, *, timeout=lead_cli.TIMEOUT):
         seen.update(verb=verb, timeout=timeout)
-        return {"step": "S1", "pr": 7, "method": "merge", "next": "`tldrack lead close S1`", "tries": 3}
+        return {
+            "step": "S1",
+            "pr": 7,
+            "method": "merge",
+            "next": "`tldrack lead close S1`",
+            "tries": 3,
+            "retried": ["mergeable UNKNOWN ×2"],
+        }
 
     monkeypatch.setattr(lead_cli, "post", post)
     result = CliRunner().invoke(lead_cli.lead, ["merge", "S1"])
-    assert result.exit_code == 0 and "merged (merge, after 3 tries)" in result.output
+    assert result.exit_code == 0 and "merged (merge, after 3 tries: mergeable UNKNOWN ×2)" in result.output
     assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT}
     assert MERGE_CLI_TIMEOUT >= MERGE_DEADLINE + 2 * GH_TIMEOUT
 

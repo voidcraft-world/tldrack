@@ -54,7 +54,10 @@ worked it out, an API call answers a 5xx, a GraphQL call answers "Something went
 query", gh times out. One `lead merge` rides those out: it tries again with backoff (`BACKOFF`), never past
 `MERGE_DEADLINE` and never more than `MERGE_ATTEMPTS` times, whichever comes first (the fake clock of a test
 cannot stall it). `transient` is the list of failures worth waiting for; anything else stops at once, as a
-refusal always did.
+refusal always did. Checks that have not started are not waited for: after a push they stay so for minutes,
+past any deadline one command should hold (§ CHECKS THAT NEVER STARTED), and NEXT offers the merge again.
+Every answer after a retry says what it waited out and for how long (`Retries`: `tries`, `retried`, `waited`,
+and the same at the end of a refusal's `error`).
 
 Every try starts from nothing: the step, the merge setting, the worker, the PR, its head and its checks are
 read again and `decide_merge` runs whole, so a toggle to MANUAL-MERGE, a push, a red check or a busy worker
@@ -218,6 +221,49 @@ def retry_wait(tries: int, remaining: float) -> float | None:
     if tries >= MERGE_ATTEMPTS or remaining <= 0:
         return None
     return min(BACKOFF[min(max(tries, 1), len(BACKOFF)) - 1], remaining)
+
+
+#: Short names for what `TRANSIENT_RE` found, as a refusal lists them.
+_TRANSIENT_NAMES = {
+    "something went wrong while executing your query": "GraphQL internal error",
+    "gh: timeoutexpired": "gh timeout",
+}
+
+
+def retry_reason(code: str | None, why: str, doing: str) -> str:
+    """What one try that is retried ran into, in a few words: `mergeable UNKNOWN`, `HTTP 502 while merging`. Pure."""
+    if code == "unknown":
+        return "mergeable UNKNOWN"
+    found = TRANSIENT_RE.search(why)
+    said = found.group(0) if found else why[:60]
+    return f"{_TRANSIENT_NAMES.get(said.lower(), said)} while {doing}"
+
+
+@dataclass
+class Retries:
+    """One `lead merge`'s tries, and what each retried one ran into (§ RETRYING A TRANSIENT FAILURE). Every answer
+    after a retry says both, so a lead reading a refusal knows what was waited out and for how long."""
+
+    started: float
+    tries: int = 0
+    said: dict[str, int] = field(default_factory=dict)
+
+    def retried(self, reason: str) -> None:
+        self.said[reason] = self.said.get(reason, 0) + 1
+
+    def fields(self, now: float) -> dict:
+        """`tries`, `retried` and `waited` for an answer; nothing when the first try answered."""
+        if self.tries <= 1:
+            return {}
+        listed = [f"{reason} ×{n}" if n > 1 else reason for reason, n in self.said.items()]
+        return {"tries": self.tries, "retried": listed, "waited": round(now - self.started)}
+
+    def refusal(self, code: str, why: str, now: float, **more: object) -> dict:
+        """A refusal's body, its `error` ending in what was retried."""
+        extra = self.fields(now)
+        if extra:
+            why = f"{why} (after {extra['tries']} tries over {extra['waited']}s; retried: {', '.join(extra['retried'])})"
+        return {"ok": False, "code": code, "error": why, **more, **extra}
 
 
 def not_started_why(number: object) -> str:
