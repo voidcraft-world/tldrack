@@ -248,6 +248,16 @@ ALTER TABLE lead_sessions ADD COLUMN ceiling INTEGER;
 ALTER TABLE lead_sessions ADD COLUMN ceiling_set_at REAL;
 """
 
+#: The operator's boundary for a run, the plan's waves it was resolved against, the inbox question that asks
+#: for it, and why a step is work outside the plan: owned by lead/runs.py § THE OPERATOR'S BOUNDARY — see the
+#: note there. A run started before these columns has NULL `scope`, read as unrecorded, never guessed.
+_SCHEMA_V12 = """
+ALTER TABLE lead_runs ADD COLUMN scope TEXT;
+ALTER TABLE lead_runs ADD COLUMN plan_waves TEXT;
+ALTER TABLE lead_runs ADD COLUMN scope_asked TEXT;
+ALTER TABLE lead_steps ADD COLUMN outside_plan TEXT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -260,6 +270,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V9,
     _SCHEMA_V10,
     _SCHEMA_V11,
+    _SCHEMA_V12,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
