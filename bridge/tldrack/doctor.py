@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.profiles import resolve_cli
+from tldrack.rack_script import MIN_NODE_MAJOR, node_supported
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗", OFF: "·"}
@@ -145,6 +146,10 @@ class Facts:
     #: The system the install hints are written for (`sys.platform`): constant for the process, so a
     #: default and not a gathered fact.
     system: str = sys.platform
+    #: What `node --version` printed, or None when there is no node or it did not answer.
+    node_version: str | None = None
+    #: Whether the script runner is on for this rack (rack_script/). Off on every install until its switch.
+    script_runner_on: bool = False
 
 
 def served_worktree_repos(payload: object) -> tuple[str, ...] | None:
@@ -293,7 +298,20 @@ def optional_checks(facts: Facts) -> list[Check]:
     )
     if (repos := worktree_repos_check(facts.snapshot, facts.worktree_repos)) is not None:
         checks.append(repos)
+    checks.append(script_runner_check(facts.script_runner_on, facts.node_version, facts.system))
     return checks
+
+
+def script_runner_check(on: bool, version: str | None, system: str = sys.platform) -> Check:
+    """The experimental script runner (rack_script/) and the Node it runs scripts with. Off, a Node it
+    could not use is a fact for later and no problem; on, it is a part missing."""
+    if node_supported(version):
+        return Check("script runner", OK if on else OFF, f"{'on' if on else 'off  (experimental)'}, node {version}")
+    found = f"node {version} is too old" if version else "node not found"
+    needs = f"needs node {MIN_NODE_MAJOR} or newer: {found}"
+    if not on:
+        return Check("script runner", OFF, f"off  (experimental; {needs})")
+    return Check("script runner", WARN, needs, INSTALLS["node"].hint(system))
 
 
 def features_check(off: tuple[str, ...], error: str | None) -> Check:

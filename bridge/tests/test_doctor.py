@@ -234,3 +234,19 @@ def test_the_page_reads_the_same_checks_as_json():
     assert checks["tmux"]["fix"] == "" and checks["tmux"]["action"] is None
     done = doctor.Check("hooks claude", OK, "installed", "tldrack hooks --install", {"kind": doctor.ACTION_INSTALL_HOOKS})
     assert done.wire()["fix"] == "" and done.wire()["action"] is None
+
+
+def test_the_script_runner_is_off_and_says_which_node_it_would_use():
+    got = {check.name: check for _, checks in doctor.run_checks(facts(node_version="v26.1.0")) for check in checks}
+    runner = got["script runner"]
+    assert runner.level == OFF and "off" in runner.detail and "v26.1.0" in runner.detail and not runner.fix
+
+
+def test_a_script_runner_without_a_usable_node_is_a_fact_while_off_and_a_part_missing_once_on():
+    old = doctor.script_runner_check(False, "v18.20.0")
+    assert old.level == OFF and "too old" in old.detail and "20" in old.detail
+    assert doctor.script_runner_check(False, None).level == OFF
+    missing = doctor.script_runner_check(True, None, "darwin")
+    assert missing.level == WARN and "not found" in missing.detail and "brew install node" in missing.fix
+    assert doctor.script_runner_check(True, "v22.0.0").level == OK
+    assert doctor.verdict(doctor.run_checks(facts(node_version=None)))[0] == 0
