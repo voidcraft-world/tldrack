@@ -123,7 +123,12 @@ export interface SessionStatus {
      *  list (TodoWrite / TaskCreate / TaskUpdate — `tldrack/activity.py`).
      *  Absent on older bridges; null while the agent keeps no list. Crossed HTTP,
      *  so validate it before drawing it. */
-    tasks?: { done: number; total: number; current: string | null } | null;
+    tasks?: ProgressWire | null;
+    /** A plan's progress on this row: a LEAD's closed steps out of its run's eligible ones, or the session's
+     *  own synced checklist (the bridge picks which and adds `title`, the plan's name). Wins over `tasks`
+     *  when both are valid: `parse_row_progress` owns the choice. Absent on older bridges and plain rows;
+     *  null-or-malformed draws from `tasks` instead. */
+    plan?: ProgressWire | null;
     /** How many background jobs a `background` row is running; null when the
      *  bridge cannot count them. Absent on other rows and older bridges.
      *  Validated by `parse_session_rows`; render with `background_jobs_label`. */
@@ -229,6 +234,80 @@ export function parse_stuck(value: unknown): StuckReading | null {
     if (raw.kind !== 'repeat_failure' && raw.kind !== 'no_progress') return null;
     const whole = (n: unknown) => (typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null);
     return { kind: raw.kind, count: whole(raw.count), seconds: whole(raw.seconds) };
+}
+
+/** The `{done, total, current}` shape both progress sources share: `tasks` is
+ *  `bridge/tldrack/tasks.py::task_progress`; `plan` adds an optional `title`. */
+export interface ProgressWire {
+    done: number;
+    total: number;
+    current: string | null;
+    title?: string | null;
+}
+
+/** A row's progress chip, ready to draw: the count (`2/5`) and what it counts. */
+export interface RowProgress {
+    source: 'plan' | 'tasks';
+    done: number;
+    total: number;
+    /** The open item, first in progress else first pending; null when nothing is open. */
+    current: string | null;
+    /** The plan's name, on a `plan` source that sent one. */
+    title: string | null;
+}
+
+/** The largest list a chip counts: past it a figure is noise, not a list an agent keeps. */
+const PROGRESS_TOTAL_MAX = 10_000;
+/** The longest `current` / `title` read. The bridge clips `current` to 80 (`activity.py::clip`). */
+const PROGRESS_TEXT_MAX = 200;
+
+/** A `current` / `title` value: a printable string, or null for none; undefined when malformed. */
+function progress_text(value: unknown): string | null | undefined {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value !== 'string' || value.length > PROGRESS_TEXT_MAX || /[\x00-\x1f\x7f]/.test(value)) return undefined;
+    return value.trim() || null;
+}
+
+/** One progress source off the wire, or null when it is not one. A count needs a whole `total` of at least
+ *  one (an empty list draws no chip) and a whole `done` no larger; a `current` or `title` of the wrong shape
+ *  sinks the whole source rather than drawing a count beside a missing reason. Pure. */
+export function parse_progress(value: unknown, source: RowProgress['source']): RowProgress | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const raw = value as Record<string, unknown>;
+    const { done, total } = raw;
+    if (typeof total !== 'number' || !Number.isInteger(total) || total < 1 || total > PROGRESS_TOTAL_MAX) return null;
+    if (typeof done !== 'number' || !Number.isInteger(done) || done < 0 || done > total) return null;
+    const current = progress_text(raw.current);
+    const title = source === 'plan' ? progress_text(raw.title) : null;
+    if (current === undefined || title === undefined) return null;
+    return { source, done, total, current, title };
+}
+
+/** The progress a row's chip draws: a valid `plan`, else valid `tasks`, else none. The plan wins because it
+ *  is the operator's unit of work (a LEAD's steps, a synced checklist); the agent's own task list is the
+ *  finer grain under it. Pure. */
+export function parse_row_progress(row: { plan?: unknown; tasks?: unknown }): RowProgress | null {
+    return parse_progress(row.plan, 'plan') ?? parse_progress(row.tasks, 'tasks');
+}
+
+/** A parsed source back in its wire shape, for the row that carries it; null stays null. */
+function progress_wire(progress: RowProgress | null): ProgressWire | null {
+    if (!progress) return null;
+    const { done, total, current, title } = progress;
+    return progress.source === 'plan' ? { done, total, current, title } : { done, total, current };
+}
+
+/** The chip's text: `2/5`. */
+export function progress_label(progress: RowProgress): string {
+    return `${progress.done}/${progress.total}`;
+}
+
+/** The chip's sentence, for `title` and `aria-label`: what is open first, then the count it belongs to. */
+export function progress_title(progress: RowProgress): string {
+    const unit = progress.source === 'plan' ? 'steps' : 'tasks';
+    const of = progress.title ? ` of ${progress.title}` : '';
+    const count = `${progress.done} of ${progress.total} ${unit}${of} done`;
+    return progress.current ? `Now: ${progress.current} · ${count}` : count;
 }
 
 /** A `stop_failure` field off the wire, or null when it is not one. Pure. */
@@ -353,6 +432,9 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     if (raw.open_work_graded !== undefined) row.open_work_graded = raw.open_work_graded === true;
     if (raw.open_work_labelled !== undefined) row.open_work_labelled = raw.open_work_labelled === true;
     if (raw.stuck !== undefined) row.stuck = parse_stuck(raw.stuck);
+    // Progress crossed HTTP: a malformed source reads as none, so `parse_row_progress` falls through it.
+    if (raw.tasks !== undefined) row.tasks = progress_wire(parse_progress(raw.tasks, 'tasks'));
+    if (raw.plan !== undefined) row.plan = progress_wire(parse_progress(raw.plan, 'plan'));
     delete row.exited;
     delete row.exit_code;
     if (raw.exited === true) {

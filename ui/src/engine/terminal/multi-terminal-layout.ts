@@ -21,6 +21,9 @@ import { session_families, flatten_family, visible_families } from './session-fa
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
 import {
     background_jobs_label,
+    progress_label,
+    progress_title,
+    type RowProgress,
     type SessionActivity,
     type StopFailure,
     type StuckReading,
@@ -165,6 +168,9 @@ export interface RackSession {
      *  `rack-view.ts::session_island`. Absent in the main checkout, or where no
      *  worktree plugin listed its trees. */
     island?: SessionIsland;
+    /** The progress chip (`2/5`): a plan's steps, else the agent's own task list. Chosen and validated by
+     *  `terminal-status-logic.ts::parse_row_progress`. Absent when neither source holds a list. */
+    progress?: RowProgress;
     /** What the agent's last classified tool call was (the bridge's PreToolUse
      *  zone), for the OFFICE's screens (`agent-office-logic.ts`). The rack's own
      *  rows draw nothing from it. Absent when nothing is classified. */
@@ -218,8 +224,9 @@ export interface RowSegment {
      *  context-left reading (a column), the attention message (a second line) or
      *  the unusual model (inline only while the rack is too narrow for its MODEL
      *  column, which prints `RackRow.model` on every row).
+     *  The progress count (`2/5`) draws beside the mission mark, its open item as the title.
      *  Absent → inline detail (service readout, background jobs). */
-    role?: 'context' | 'message' | 'model';
+    role?: 'context' | 'message' | 'model' | 'progress';
 }
 
 export interface RackRow {
@@ -832,6 +839,10 @@ export function usual_model_label(sessions: readonly RackSession[]): string | nu
 function session_row_text(entry: RackSession, is_focused: boolean, usual_model: string | null): { text: string; segments: RowSegment[] } {
     const name = entry.auto_name || entry.session;
     const segments: RowSegment[] = [{ text: is_focused ? `▶ ${name}` : name, name: true }];
+    // Next to the name it measures, on live and ended rows alike: a plan's count is still true of a gone session.
+    if (entry.progress) {
+        segments.push({ text: progress_label(entry.progress), title: progress_title(entry.progress), role: 'progress' });
+    }
     // LIVE rows only. A dead row already carries DEAD_SESSION_TEXT on the
     // note line right under it, so a model label there is a second telling —
     // and the worse of the two, since it describes a session that is gone.

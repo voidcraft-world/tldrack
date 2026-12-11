@@ -37,6 +37,7 @@ import {
     UNKNOWN_MODEL_LABEL,
     format_model_label,
     parse_profile_id,
+    parse_row_progress,
     type LaunchPick,
     type PortSnapshotRow,
     type ProfileInfo,
@@ -604,6 +605,7 @@ export function to_rack_session(
     // keeps the model the bridge read for it.
     const unknown_service = is_service_session(row.session) && model_label === UNKNOWN_MODEL_LABEL;
     const profile_model = profiles?.find((p) => p.id === profile)?.model_label ?? null;
+    const progress = parse_row_progress(row);
     return {
         session: row.session,
         ...(row.auto_name ? { auto_name: row.auto_name } : {}),
@@ -652,6 +654,8 @@ export function to_rack_session(
             ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
         } } : {}),
         ...(row.stuck ? { stuck: row.stuck } : {}),
+        // A valid plan, else valid tasks: owned by `parse_row_progress`. None → no chip.
+        ...(progress ? { progress } : {}),
         ...(row.work_done === true && row.open_work !== true ? { work_done: {
             p: row.open_work_p ?? null,
             ...(row.answer_to_read === true ? { answer: true as const } : {}),

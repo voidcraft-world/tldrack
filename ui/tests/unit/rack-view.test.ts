@@ -715,3 +715,19 @@ test('build_rack_payload passes the REPO slot through, and omits it when absent'
     const payload = build_rack_payload(COMMON);
     assert.equal('repo' in payload, false, 'a payload built without an owner has no repo key');
 });
+
+test('progress rides onto the rack session from a plan, else tasks, else not at all', () => {
+    const tasks = to_rack_session(row({ session: 't', tasks: { done: 2, total: 5, current: 'Wire it' } }));
+    assert.deepEqual(tasks.progress, { source: 'tasks', done: 2, total: 5, current: 'Wire it', title: null });
+    const both = to_rack_session(row({
+        session: 'p',
+        tasks: { done: 2, total: 5, current: 'Wire it' },
+        plan: { done: 1, total: 4, current: 'Review', title: 'Plan A' },
+    }));
+    assert.equal(both.progress?.source, 'plan');
+    assert.equal(both.progress?.total, 4);
+    // Invalid totals and an empty list draw no chip.
+    assert.equal('progress' in to_rack_session(row({ session: 'x', tasks: { done: 6, total: 5, current: null } })), false);
+    assert.equal('progress' in to_rack_session(row({ session: 'e', tasks: { done: 0, total: 0, current: null } })), false);
+    assert.equal('progress' in to_rack_session(row({ session: 'n', tasks: null })), false);
+});

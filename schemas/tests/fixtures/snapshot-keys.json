@@ -82,7 +82,8 @@
     "next_step": "on a live turn-over row in the suggester's `live` mode (next_step.py)",
     "prompted": "on a live row whose conversation has run a turn (main.py § Prompted sessions)",
     "paused": "on every row of a bridge that keeps pauses (pauses.py)",
-    "paused_until": "on a paused row whose pause ends by itself (pauses.py)"
+    "paused_until": "on a paused row whose pause ends by itself (pauses.py)",
+    "plan": "on a row following a plan: a LEAD's closed steps of its active run (lead/service.py), or the session's synced checklist"
   },
   "routes": {
     "GET": [
