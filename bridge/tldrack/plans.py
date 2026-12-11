@@ -27,6 +27,9 @@ name: a rename then needs no migration, and a new session under a reused name do
 plan. A session with no lineage stamp (one the rack did not start) is not recorded; its pushes still
 land. A LEAD and its workers are tied to their plan through the run instead (`lead/plan_link.py`).
 
+A session's own Markdown checklist (`tldrack plan sync TODO.md`) is not a plan and is not kept here: owned by
+`checklists.py` — see the note there.
+
 Everything pushed is checked again on arrival (`plan_doc.validate`, the size caps): the CLI is the
 usual caller, never the only possible one.
 """

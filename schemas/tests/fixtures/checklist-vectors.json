@@ -1,0 +1,42 @@
+{
+  "_note": "A session checklist's sync body (`POST /checklist/sync`): read by bridge/tests/test_checklists.py (checklists.py `validate_sync`) and schemas/tests/plan.test.ts (`checklist_sync_schema`). Every `valid` body passes both; every `invalid` one fails both. Invented text, every one.",
+  "valid": [
+    {
+      "name": "five items, two done, one working",
+      "body": {
+        "title": "Ship the import",
+        "source": "/work/app/TODO.md",
+        "items": [
+          { "id": "c0a1b2c3", "text": "Read the old format", "state": "done" },
+          { "id": "c1b2c3d4", "text": "Write the parser", "state": "done" },
+          { "id": "c2c3d4e5", "text": "Cover the edge cases", "state": "working" },
+          { "id": "c3d4e5f6", "text": "Wire the CLI", "state": "todo" },
+          { "id": "c3d4e5f6-2", "text": "Wire the CLI", "state": "todo" }
+        ]
+      }
+    },
+    {
+      "name": "no source",
+      "body": { "title": "t", "items": [{ "id": "c1", "text": "x", "state": "todo" }] }
+    }
+  ],
+  "invalid": [
+    { "name": "no items", "body": { "title": "t", "items": [] } },
+    { "name": "no title", "body": { "items": [{ "id": "c1", "text": "x", "state": "todo" }] } },
+    { "name": "a title on two lines", "body": { "title": "a\nb", "items": [{ "id": "c1", "text": "x", "state": "todo" }] } },
+    { "name": "an unknown state", "body": { "title": "t", "items": [{ "id": "c1", "text": "x", "state": "doing" }] } },
+    { "name": "an id with capitals", "body": { "title": "t", "items": [{ "id": "C1", "text": "x", "state": "todo" }] } },
+    {
+      "name": "an id twice",
+      "body": {
+        "title": "t",
+        "items": [
+          { "id": "c1", "text": "x", "state": "todo" },
+          { "id": "c1", "text": "y", "state": "done" }
+        ]
+      }
+    },
+    { "name": "empty text", "body": { "title": "t", "items": [{ "id": "c1", "text": "", "state": "todo" }] } },
+    { "name": "an unknown item key", "body": { "title": "t", "items": [{ "id": "c1", "text": "x", "state": "todo", "by": "me" }] } }
+  ]
+}

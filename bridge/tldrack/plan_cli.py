@@ -8,6 +8,10 @@ than the route, is a line on stderr and never a failed tick: the file is the pla
 
 Which file a verb means, the lock and the write: owned by `plan_file.py`. What a plan is: owned by
 `plan_doc.py`. The format as an author reads it: `plan_guide.py`.
+
+`sync` also takes a Markdown file: the session's own checklist, parsed here and kept by the bridge, with
+`tick` and `checklist` beside it. A checklist lives only on the rack, so those verbs need a bridge. Owned by
+`checklists.py` — see the note there.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from typing import TypeVar
 
 import click
 
-from tldrack import plan_doc, plan_file, plan_page
+from tldrack import checklists, plan_doc, plan_file, plan_page
 from tldrack.mission_cli import call as bridge_call
 from tldrack.mission_cli import own_session
 from tldrack.plan_doc import PlanError
@@ -31,6 +35,8 @@ T = TypeVar("T")
 
 PLAN_ENV = "TLDRACK_PLAN"
 MISSING = "this bridge has no plan routes yet: restart it (↻ › Restart bridge)"
+CHECKLIST_MISSING = "this bridge has no checklist routes yet: restart it (↻ › Restart bridge)"
+HTML_SUFFIXES = (".html", ".htm")
 PUSH_TIMEOUT = 10
 
 plan_option = click.option(
@@ -107,7 +113,8 @@ def load(path: Path) -> dict:
 
 @click.group(name="plan")
 def plan() -> None:
-    """A tldrack plan: one HTML file that is the plan, ticked under a lock and drawn on the rack. `guide` has the format."""
+    """A tldrack plan: one HTML file that is the plan, ticked under a lock and drawn on the rack. `guide` has the format.
+    `sync FILE.md` keeps a session's own Markdown checklist instead, with `tick` and `checklist`."""
 
 
 # ── writing a plan ───────────────────────────────────────────────────────────
@@ -163,10 +170,18 @@ def draw(plan_arg: str | None) -> None:
 
 
 @plan.command()
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @plan_option
-def sync(plan_arg: str | None) -> None:
-    """Tell the rack what the file says now (after a hand edit). Changes nothing in the file."""
-    path = resolve(plan_arg)
+def sync(file: Path | None, plan_arg: str | None) -> None:
+    """Tell the rack what a file says now. Changes nothing in the file.
+
+    An HTML plan (--plan, or FILE.html): the plan, after a hand edit. A Markdown FILE: this session's own
+    checklist, its `- [ ]` / `- [~]` (working) / `- [x]` items, counted on this session's row. Sync it again
+    after each edit; a tick (`tldrack plan tick`) the file never heard of is kept."""
+    if file is not None and file.suffix.lower() not in HTML_SUFFIXES:
+        sync_checklist(file)
+        return
+    path = resolve(str(file) if file is not None else plan_arg)
     with plan_file.locked(path):
         try:
             page = plan_file.read_page(path)
@@ -178,6 +193,48 @@ def sync(plan_arg: str | None) -> None:
         raise fail(err) from err
     tell_rack(path, loaded, page, required=True)
     click.echo(f"synced {path}")
+
+
+def sync_checklist(file: Path) -> None:
+    """`sync FILE.md`: parse here, send the items (the bridge never opens the file: module note)."""
+    path = file.expanduser().resolve()
+    try:
+        parsed = checklists.parse_markdown(path.read_text(encoding="utf-8"), path.stem)
+    except (checklists.ChecklistError, OSError, UnicodeDecodeError) as err:
+        raise click.ClickException(f"cannot sync {path}: {err}") from err
+    body = {**parsed, "source": str(path)}
+    view = bridge_call("/checklist/sync", body, missing=CHECKLIST_MISSING, timeout=PUSH_TIMEOUT)["checklist"]
+    click.echo(
+        f"{checklists.checklist_text(view)}\n\nsynced {path}: this session's row reads {view['progress']['done']}/{view['progress']['total']}"
+    )
+
+
+@plan.command()
+@click.argument("item")
+@click.option("--done", "state", flag_value="done", default=True, help="Mark it done (the default).")
+@click.option("--working", "state", flag_value="working", help="Mark it the one being worked on.")
+@click.option("--todo", "state", flag_value="todo", help="Back to not started.")
+@click.option(
+    "--of", "of", help="Whose checklist: a session above this one. Default: this session's own, else the nearest above."
+)
+def tick(item: str, state: str, of: str | None) -> None:
+    """Tick one checklist item, by its id or its number (`tldrack plan checklist` lists both). The owner may,
+    and so may a session it started. The rack keeps the tick; the Markdown file is not changed."""
+    body = {"item": item, "state": state, **({"of": of} if of else {})}
+    view = bridge_call("/checklist/tick", body, missing=CHECKLIST_MISSING, timeout=PUSH_TIMEOUT)["checklist"]
+    click.echo(
+        f"{state} {view.get('ticked', item)} on {view['title']}: {view['progress']['done']}/{view['progress']['total']} done"
+    )
+
+
+@plan.command()
+@click.option(
+    "--of", "of", help="Whose checklist: a session above this one. Default: this session's own, else the nearest above."
+)
+def checklist(of: str | None) -> None:
+    """The checklist `tick` would touch: every item with its id and state."""
+    view = bridge_call("/checklist/mine", {"of": of} if of else {}, missing=CHECKLIST_MISSING)["checklist"]
+    click.echo(checklists.checklist_text(view))
 
 
 @plan.command("import")

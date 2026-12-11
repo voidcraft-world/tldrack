@@ -292,6 +292,31 @@ _SCHEMA_V15 = """
 ALTER TABLE lead_runs ADD COLUMN hold TEXT;
 """
 
+#: A session's own checklist and its items, keyed by the owner's lineage id: owned by checklists.py — see the note
+#: there. `file_state` is what the Markdown said at the last sync, so a resync keeps a tick the file never heard of.
+_SCHEMA_V16 = """
+CREATE TABLE checklists (
+    lineage TEXT PRIMARY KEY,
+    session TEXT,
+    title TEXT NOT NULL,
+    source TEXT,
+    synced_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX checklists_updated ON checklists(updated_at);
+CREATE TABLE checklist_items (
+    lineage TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL,
+    file_state TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    updated_by TEXT,
+    PRIMARY KEY (lineage, item_id)
+);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -308,6 +333,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V13,
     _SCHEMA_V14,
     _SCHEMA_V15,
+    _SCHEMA_V16,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
