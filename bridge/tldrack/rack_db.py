@@ -1,4 +1,4 @@
-"""rack.sqlite — the decision inbox and the LEAD runs, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs and shared memory, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -292,6 +292,31 @@ _SCHEMA_V15 = """
 ALTER TABLE lead_runs ADD COLUMN hold TEXT;
 """
 
+#: Shared memory: one row per scope that ever took a write, holding its revision counter (`last_rev`, never lowered
+#: and never deleted, so a key removed and made again gets a rev past every rev it had), and the records keyed by
+#: scope and key, one rev per record unique within its scope. Owned by shared_memory.py — see the note there.
+_SCHEMA_V16 = """
+CREATE TABLE memory_scopes (
+    kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    last_rev INTEGER NOT NULL CHECK (last_rev >= 0),
+    PRIMARY KEY (kind, scope_id)
+);
+CREATE TABLE memory_records (
+    kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes >= 0),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    author_lineage TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (kind, scope_id, key)
+);
+CREATE UNIQUE INDEX memory_records_rev ON memory_records(kind, scope_id, rev);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -308,6 +333,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V13,
     _SCHEMA_V14,
     _SCHEMA_V15,
+    _SCHEMA_V16,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -317,11 +343,40 @@ def resolve_rack_db_path() -> Path:
     return Path(env) if env else paths.store_dir("rack") / DB_NAME
 
 
+def _statements(script: str) -> Iterator[str]:
+    """A rung's statements, split where SQLite itself says one is complete (a `;` in a string or comment is not)."""
+    pending = ""
+    for piece in script.split(";"):
+        pending += piece + ";"
+        if sqlite3.complete_statement(pending):
+            if pending.strip(" \n\t;"):
+                yield pending
+            pending = ""
+    if pending.strip(" \n\t;"):
+        raise ValueError(f"an incomplete statement ends a migration: {pending.strip()[:60]!r}")
+
+
 def migrate(conn: sqlite3.Connection) -> None:
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for step in range(version, SCHEMA_VERSION):
-        # One transaction per rung, the version bump inside it: a rung that fails leaves the file as it was.
-        conn.executescript(f"BEGIN;\n{MIGRATIONS[step]}\nPRAGMA user_version = {step + 1};\nCOMMIT;")
+    """Every rung the file lacks, in ONE `BEGIN IMMEDIATE` transaction with the version bumps inside it.
+
+    The version is read again under the write lock: two connections opening a fresh file at once (the bridge and a
+    CLI, two processes; two RackDb objects in one) would otherwise both read 0 and both run rung 1, and the loser
+    fails on a table the winner made. The lock makes the second wait and then find nothing to do. A rung that fails
+    rolls the whole climb back, leaving the file as it was. Not `executescript`: it commits an open transaction first.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        for step in range(version, SCHEMA_VERSION):
+            for statement in _statements(MIGRATIONS[step]):
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {step + 1}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 class RackDb:
