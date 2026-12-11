@@ -28,8 +28,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 import ci_osv  # noqa: E402
 import test_workflows  # noqa: E402
 
-#: The osv workflow's `Scan every tracked lockfile` step before scripts/ci_osv.py, as it ran there. Kept as
-#: the parity reference: a revert of the switch puts exactly this back in the workflow.
+#: The osv workflow's `Scan every tracked lockfile` step before scripts/ci_osv.py, as it ran there: the parity
+#: reference. A revert of the commit that switched the workflow puts exactly this back in it.
 OLD_SCAN_BLOCK = """\
 LOCKFILES=(uv.lock poetry.lock pdm.lock Pipfile.lock pylock.toml 'requirements*.txt'
            package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock
@@ -216,7 +216,12 @@ def workflow_step(name: str) -> test_workflows.Step:
     return step
 
 
-def test_the_old_block_is_the_workflows_scan_step():
-    """Until the switch: the reference above is what the workflow runs, word for word."""
-    lines = test_workflows.run_lines(workflow_step("Scan every tracked lockfile"))
-    assert lines == [line.strip() for line in OLD_SCAN_BLOCK.splitlines()]
+def test_the_workflow_scans_through_the_script_with_the_binary_it_checked():
+    download = test_workflows.run_lines(workflow_step("osv-scanner 2.7.1, its checksum checked"))
+    assert download[0] == 'bin="$RUNNER_TEMP/osv-scanner"'
+    assert 'echo "$SHA256  $bin" | sha256sum -c -' in download, "the pinned binary is checked before it runs"
+    scan = workflow_step("Scan every tracked lockfile")
+    line = 'python3 scripts/ci_osv.py --scanner "$RUNNER_TEMP/osv-scanner"'
+    assert test_workflows.run_lines(scan) == [test_workflows.strip(line)], "the scan step runs the script and nothing else"
+    assert f"        run: {line}\n" in WORKFLOW.read_text(), "with the path the download step wrote, quoted"
+    assert "working-directory" not in scan.tree, "from the root, where `osv-scanner.toml` and every path are"

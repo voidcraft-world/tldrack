@@ -6,9 +6,7 @@
 # It also runs weekly on `main`: an advisory can be published on a day with no pull request, and GitHub's
 # own notice of a failed scheduled run is the report.
 #
-# Scanned: every file `git ls-files` lists under a lockfile name osv-scanner reads (LOCKFILES below), so a
-# new project is scanned without an edit here. Not scanned: android/gradle/libs.versions.toml, a version
-# catalogue and not a lockfile; the scanner has no extractor for it (Dependabot's gradle entry watches it).
+# What is scanned, and what is not: owned by scripts/ci_osv.py — see the note there.
 # The binary is the release's, its SHA-256 written here from the release's own SHA256SUMS.
 # Planted break: a package-lock.json under tests/fixtures/osv-planted/ pinning lodash 4.17.15, which has
 # published advisories.
@@ -43,16 +41,4 @@ jobs:
           chmod +x "$bin"
           "$bin" --version
       - name: Scan every tracked lockfile
-        run: |
-          LOCKFILES=(uv.lock poetry.lock pdm.lock Pipfile.lock pylock.toml 'requirements*.txt'
-                     package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock
-                     gradle.lockfile verification-metadata.xml Cargo.lock go.mod Gemfile.lock composer.lock)
-          specs=()
-          for name in "${LOCKFILES[@]}"; do specs+=(":(glob)$name" ":(glob)**/$name"); done
-          args=()
-          while IFS= read -r file; do
-            echo "scanning $file"
-            args+=(--lockfile "$file")
-          done < <(git ls-files -- "${specs[@]}")
-          [ "${#args[@]}" -gt 0 ] || { echo "::error::no tracked lockfile found: the scan would pass on nothing"; exit 1; }
-          "$RUNNER_TEMP/osv-scanner" scan source --config osv-scanner.toml "${args[@]}"
+        run: python3 scripts/ci_osv.py --scanner "$RUNNER_TEMP/osv-scanner"
