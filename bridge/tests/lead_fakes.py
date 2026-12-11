@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from tldrack.inbox import Inbox
+from tldrack.lead import brief
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.keys import LeadKeys, read_key
 from tldrack.lead.runs import LeadRuns
@@ -420,3 +421,94 @@ def publish(fake: FakeBridge, branch: str, head: str = H1, ci: str = "passing") 
         stage="ready", head=head, pr_url="https://github.com/o/r/pull/7", ci=ci, ci_head=head, pr_head=head, pr_state="open"
     )
     fake.git.tips[branch] = head
+
+
+# ── a pane the typist drives through its own tmux path (lead plan "Keep a LEAD run moving overnight", 1.1) ──
+
+LEAD_TITLE = "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mlead\x1b[39m \x1b[38;5;244mrun\x1b[39m \x1b[38;5;244m─"
+LEAD_RULE = "\x1b[38;5;244m────────────────"
+TITLED_LEAD_BOX = f"{LEAD_TITLE}\n\x1b[39m❯\xa0\n{LEAD_RULE}\n"
+
+
+class TitledLead:
+    """The resumed lead's pane as 1.1 measured it, its name in the box's top rule. Keys land in the box; an Enter
+    sends what the box holds, and the `UserPromptSubmit` hook that follows reaches the typist as main.py hands it
+    on (`note_prompt`): at once, or kept in `hooks` while `hook_later` is set. `deaf` drops Enters (a TUI that
+    never took one); `screen` set by a test replaces the box (a dialog, an operator's draft)."""
+
+    def __init__(self, session: str) -> None:
+        self.session = session
+        self.note_prompt = None  # the live typist's, bound by `real_typist`
+        self.draft = ""
+        self.screen: str | None = None
+        self.keys: list[str] = []
+        self.enters = 0
+        self.sent: list[str] = []
+        self.hooks: list[str] = []
+        self.hook_later = False
+        self.deaf = False
+
+    def run(self, argv: list[str]) -> bool:
+        if argv[argv.index("-t") + 1] != f"={self.session}:":
+            return True
+        if "-l" in argv:
+            self.keys.append(argv[-1])
+            self.draft += argv[-1]
+        elif argv[-1] == "Enter":
+            self.enters += 1
+            if self.screen is None and not self.deaf:
+                self.take_enter()
+        return True
+
+    def take_enter(self) -> None:
+        """The box's line is sent: by an Enter that lands now, or one the TUI was behind on."""
+        if not self.draft:
+            return
+        prompt, self.draft = self.draft, ""
+        self.sent.append(prompt)
+        self.hooks.append(prompt)
+        if not self.hook_later:
+            self.deliver()
+
+    def capture(self, session: str) -> str | None:
+        if session != self.session:
+            return None
+        return self.screen if self.screen is not None else TITLED_LEAD_BOX.replace("❯\xa0", f"❯\xa0{self.draft}")
+
+    def deliver(self) -> None:
+        while self.hooks:
+            self.note_prompt(self.session, self.hooks.pop(0))
+
+
+def real_typist(service, clock, tui: TitledLead, logs: list[str]) -> None:
+    """Swap the fakes' instant `send` for the typist's own tmux path, on the same rack.sqlite: what a bridge
+    (or a bridge after a restart) runs."""
+    service.typist = PaneTypist(
+        service.runs.db, capture=tui.capture, run=tui.run, clock=clock, sleep=lambda _s: None, log=logs.append
+    )
+    tui.note_prompt = service.typist.note_prompt
+
+
+# ── a long review note (lead/service.py § A LONG TELL IS A FILE) ─────────────────
+
+#: A review note as a lead writes one: paragraphs, a list, a code block, several scripts, indentation, a
+#: double space, and a last line with no line break after it. Exactly 3,000 characters.
+_PARTS = (
+    "Review of S7 — three findings, one blocker.\n\n",
+    "1. `verb_tell` flattens the text:  two spaces become one.\n",
+    "2. Ünïcödé survives: 日本語のメモ, русский текст, emoji 🚀✅, math ∑∫√.\n",
+    "\t3. A tab-indented line stays tab-indented.\n\n",
+    "```python\ndef f(x):\n    return x  # indentation is content\n```\n\n",
+)
+_HEAD = "".join(_PARTS)
+_LAST = "FINAL LINE: merge only after the three fixes land — ✓ end."
+NOTE = _HEAD + ("Filler paragraph, kept word for word. " * 200)[: 3000 - len(_HEAD) - len(_LAST) - 1] + "\n" + _LAST
+assert len(NOTE) == 3000 and NOTE.endswith(_LAST) and not NOTE.endswith("\n")
+
+
+def worker_reads(line: str) -> bytes:
+    """What the worker does with the line it was typed: open the one single-quoted path and read it."""
+    note = brief.note_of(line)
+    assert note is not None, line
+    with open(note["path"], "rb") as handle:
+        return handle.read()

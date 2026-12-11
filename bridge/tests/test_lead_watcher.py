@@ -13,7 +13,19 @@ from pathlib import Path
 
 import pytest
 
-from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import (
+    CLAUDE_BOX,
+    H1,
+    LEAD_RULE,
+    TITLED_LEAD_BOX,
+    TitledLead,
+    build,
+    launch_and_start,
+    ok,
+    publish,
+    real_typist,
+    worker_appears,
+)
 
 from tldrack.lead import stall
 from tldrack.lead.service import Bridge
@@ -298,74 +310,13 @@ def test_status_says_the_brief_is_typed_not_submitted_never_working_free(tmp_pat
 # session's name (tests/test_pane_typist.py § a named session titles its box owns the measured shape), and
 # `_wake` returned without a word for 11 hours. The wake is now a queued line with a receipt (lead/service.py §
 # THE WAKE); these drive it through the typist's OWN tmux path, against a pane that behaves as the resumed lead's.
+# That pane, `TitledLead`: owned by lead_fakes.py — see the note there (test_lead_overnight.py drives it too).
 
-LEAD_TITLE = "\x1b[38;5;244m────────────────\x1b[39m \x1b[38;5;244mlead\x1b[39m \x1b[38;5;244mrun\x1b[39m \x1b[38;5;244m─"
-LEAD_RULE = "\x1b[38;5;244m────────────────"
-TITLED_LEAD_BOX = f"{LEAD_TITLE}\n\x1b[39m❯\xa0\n{LEAD_RULE}\n"
 #: Claude's permission dialog where the input box was: no box, so nothing is typed and no Enter can answer it.
 APPROVAL = (
     f"{LEAD_RULE}\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n"
     " ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n"
 )
-
-
-class TitledLead:
-    """The resumed lead's pane as 1.1 measured it, its name in the box's top rule. Keys land in the box; an Enter
-    sends what the box holds, and the `UserPromptSubmit` hook that follows reaches the typist as main.py hands it
-    on (`note_prompt`): at once, or kept in `hooks` while `hook_later` is set. `deaf` drops Enters (a TUI that
-    never took one); `screen` set by a test replaces the box (a dialog, an operator's draft)."""
-
-    def __init__(self, session: str) -> None:
-        self.session = session
-        self.note_prompt = None  # the live typist's, bound by `real_typist`
-        self.draft = ""
-        self.screen: str | None = None
-        self.keys: list[str] = []
-        self.enters = 0
-        self.sent: list[str] = []
-        self.hooks: list[str] = []
-        self.hook_later = False
-        self.deaf = False
-
-    def run(self, argv: list[str]) -> bool:
-        if argv[argv.index("-t") + 1] != f"={self.session}:":
-            return True
-        if "-l" in argv:
-            self.keys.append(argv[-1])
-            self.draft += argv[-1]
-        elif argv[-1] == "Enter":
-            self.enters += 1
-            if self.screen is None and not self.deaf:
-                self.take_enter()
-        return True
-
-    def take_enter(self) -> None:
-        """The box's line is sent: by an Enter that lands now, or one the TUI was behind on."""
-        if not self.draft:
-            return
-        prompt, self.draft = self.draft, ""
-        self.sent.append(prompt)
-        self.hooks.append(prompt)
-        if not self.hook_later:
-            self.deliver()
-
-    def capture(self, session: str) -> str | None:
-        if session != self.session:
-            return None
-        return self.screen if self.screen is not None else TITLED_LEAD_BOX.replace("❯\xa0", f"❯\xa0{self.draft}")
-
-    def deliver(self) -> None:
-        while self.hooks:
-            self.note_prompt(self.session, self.hooks.pop(0))
-
-
-def real_typist(service, clock, tui: TitledLead, logs: list[str]) -> None:
-    """Swap the fakes' instant `send` for the typist's own tmux path, on the same rack.sqlite: what a bridge
-    (or a bridge after a restart) runs."""
-    service.typist = PaneTypist(
-        service.runs.db, capture=tui.capture, run=tui.run, clock=clock, sleep=lambda _s: None, log=logs.append
-    )
-    tui.note_prompt = service.typist.note_prompt
 
 
 def _titled_lead_with_a_question_and_two_ready(tmp_path, logs, *, real=True):
