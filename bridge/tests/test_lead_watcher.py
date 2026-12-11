@@ -2130,6 +2130,23 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     _minutes(service, clock, 30, each=keeps_asking)
     assert panes[lead].keys == [missed] and sink.tries == 2, "still no wake and no page"
     assert [e["kind"] for e in service.runs.unwoken(run_id)] == ["answered"], "the answer waits, unheard"
+    # Held, the lead may not advance the run: no spawn, no merge, no end. A close of a step the operator merged is
+    # still the lead's: it settles, it does not advance.
+    for verb, payload in (("spawn", {"step": "S2", "follow_up": True}), ("merge", {"step": "S1"}), ("end", {})):
+        status, body = _as_lead(service, verb, payload, key)
+        assert status == 409 and "held since" in body["error"] and "operator: hold for the night" in body["error"], body
+    assert fake.gh.merges() == [], "the held merge was never sent"
+    s2 = service.runs.step(run_id, "S2")["branch"]
+    fake.gh.open_pr(s2, number=8)["state"] = "MERGED"  # the operator merged S2 by hand overnight
+    fake.worktree.worker(s2).update(ci="passing", pr_state="merged")
+    service.tick()
+    closed = ok(_as_lead(service, "close", {"step": "S2"}, key))
+    assert closed["merged"] is True and workers["S2"] in fake.killed and service.runs.step(run_id, "S2")["merged"]
+    fake.gh.open_pr(s1)  # GitHub's view goes back to S1's open PR
+    _minutes(service, clock, int(service.stall_seconds // 60) + 5, each=keeps_asking)
+    assert panes[lead].keys == [missed] and sink.tries == 2, "past the stall threshold: no wake and no page"
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None
+    night.saw("hold", "held past the threshold: spawn, merge and end refused; S2, merged by hand, still closed")
 
     # ── the resume is ONE wake ───────────────────────────────────────────────────────────────────────────────
     ok(_as_lead(service, "resume", {"operator_said": "operator: morning, go on"}, key))
@@ -2167,13 +2184,13 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     assert ("merge", "S1") in _next(view)
     status, refused = _as_lead(service, "close", {"step": "S1"}, key)
     assert status == 409 and refused["code"] == "pr_open", refused
-    assert workers["S1"] in {r["session"] for r in fake.rows} and fake.killed == [], "the worker lives"
+    assert workers["S1"] in {r["session"] for r in fake.rows} and workers["S1"] not in fake.killed, "the worker lives"
     night.saw("close waits", "close on S1's open PR refused under AUTO-MERGE; its worker lived")
     fake.gh.refuse_merge = "Base branch was modified. Review and try the merge again."  # GitHub's passing trouble
     service.bridge.sleep = lambda _seconds: setattr(fake.gh, "refuse_merge", None)
     ok(_as_lead(service, "merge", {"step": "S1"}, key))
     assert len(fake.gh.merges()) == 2 and fake.gh.pr["state"] == "MERGED", "one refusal, one retry, one merge"
-    assert ok(_as_lead(service, "close", {"step": "S1"}, key))["merged"] is True and fake.killed == [workers["S1"]]
+    assert ok(_as_lead(service, "close", {"step": "S1"}, key))["merged"] is True and fake.killed == [workers["S2"], workers["S1"]]
     (run,) = service.state_view()["runs"]
     plan = on_disk(plan_path)
     ticked = plan_link.reconcile(plan, run["steps"], now=NOW, today=TODAY)
