@@ -13,7 +13,15 @@ from pathlib import Path
 
 import pytest
 
-from lead_fakes import CLAUDE_BOX, H1, build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import CLAUDE_BOX, H1, Clock, build, worker_appears, launch_and_start, ok, publish
+from test_lead_long_tell import NOTE, worker_reads
+from test_lead_plan import NOW, TODAY, base, note, on_disk
+
+from tldrack import plan_cli, plan_doc, plan_page
+from tldrack.lead import plan_link
+from tldrack.lead.service import WAIT_GRACE_SECONDS
+from tldrack.lead.tells import DELIVERED, QUEUED
+from tldrack.plans import PlanStore
 
 from tldrack.lead import stall
 from tldrack.lead.service import Bridge
@@ -1892,3 +1900,307 @@ def test_a_stall_record_that_breaks_a_tick_is_dropped_and_the_other_runs_tick_on
     wait(service, clock, 60 + 300)  # a clean record's clock starts at the next tick
     service.tick()
     assert len(fake.pages) == 1, "the run watches again from a clean record"
+
+
+# ── the overnight run, end to end (LEAD plan "Keep a LEAD run moving overnight": its acceptance) ──────────────
+# ONE scenario composes what the sections above (and test_lead_restart.py, test_lead_plan.py) test alone, in the
+# order a night brings it, on their own fakes: the Clock, the ntfy stand-in `_Sink` behind the real notifier,
+# FakeGh, and `TitledLead` for every pane, driven through the typist's own tmux path. The four outcomes:
+#   the resumed lead wakes · the stalled row pages the operator · close waits for merge · the worker reads every
+#   character.
+# Everything here is SIMULATED time on fakes: no Claude turn, no tmux, no network. What a real run showed is the
+# pull request's to report, never this file's.
+
+
+class _Panes:
+    """Every pane of the rack as the typist's own tmux path reaches it: a `TitledLead` per session."""
+
+    def __init__(self) -> None:
+        self.tuis: dict[str, TitledLead] = {}
+        self.typist: PaneTypist | None = None
+
+    def __getitem__(self, session: str) -> TitledLead:
+        tui = self.tuis.setdefault(session, TitledLead(session))
+        tui.note_prompt = self.typist.note_prompt  # the hook reaches the typist the bridge runs now
+        return tui
+
+    def run(self, argv: list[str]) -> bool:
+        return self[argv[argv.index("-t") + 1].removeprefix("=").removesuffix(":")].run(argv)
+
+    def capture(self, session: str) -> str | None:
+        return self[session].capture(session)
+
+
+class _Night:
+    """What the night showed, sanitized (counts, verdicts, step ids), each at the minute of simulated time it was
+    seen. Printed at the end: `pytest -s` shows it, and a failure shows it up to the failing step."""
+
+    def __init__(self, clock) -> None:
+        self.clock, self.start, self.seen = clock, clock.now, []
+
+    def saw(self, outcome: str, fact: str) -> None:
+        self.seen.append({"minute": round((self.clock.now - self.start) / 60, 1), "outcome": outcome, "fact": fact})
+
+    def text(self) -> str:
+        return json.dumps({"simulated time": self.seen}, ensure_ascii=False, indent=1)
+
+
+def _overnight_bridge(tmp_path, clock, panes: _Panes, sink: _Sink, mirror, fake=None):
+    """The bridge on the test's rack.sqlite, wired as main.py wires it: lines through the typist's tmux path, a
+    page through a notifier, plans from the mirror. With `fake`, a restart: the same machine, nothing in memory."""
+    service, _, _ = build(tmp_path, clock)
+    if fake is not None:
+        service.bridge, service.fake = fake.bridge(), fake
+    service.bridge.plan_for_path = mirror.plan_for_path
+    service.typist = panes.typist = PaneTypist(
+        service.runs.db, capture=panes.capture, run=panes.run, clock=clock, sleep=lambda _s: None
+    )
+    service.notifier = _paged_through_a_notifier(service, sink)
+    return service
+
+
+def _as_lead(service, verb, payload, key):
+    """A lead verb from Claude's background host: the lead's key, no pane, no session (lead/keys.py)."""
+    return service.handle(verb, payload, None, key, None)
+
+
+def _minutes(service, clock, minutes, *, each=None):
+    for _ in range(minutes):
+        clock.now += 60
+        if each is not None:
+            each()
+        service.tick()
+
+
+def _row(fake, session):
+    return next(r for r in fake.rows if r["session"] == session)
+
+
+def _next(view) -> set:
+    return {(a["verb"], a.get("step")) for a in view["next"]}
+
+
+QUESTION = "Drop the legacy table now, or keep it one more release?"  # only the operator can say
+ANSWER = "keep it one release"
+
+
+def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_character(tmp_path, monkeypatch):
+    clock, panes, sink = Clock(), _Panes(), _Sink(503)
+    plan_path = tmp_path / "docs" / "plan.html"
+    plan_path.parent.mkdir()
+    plan_path.write_text(plan_page.new_page(base()), encoding="utf-8")
+    mirror = PlanStore(tmp_path / "plans")
+    monkeypatch.setattr(
+        plan_cli, "bridge_call", lambda path, body=None, **_: mirror.put(body["path"], body["plan"], body["page"]) or {"ok": True}
+    )
+    monkeypatch.setattr(plan_cli, "own_session", lambda: None)
+    service = _overnight_bridge(tmp_path, clock, panes, sink, mirror)
+    fake = service.fake
+    night = _Night(clock)
+
+    # ── evening: the operator starts a LEAD on the whole plan, under AUTO-MERGE ──────────────────────────────
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    ok(service.handle("merge-mode", {"lead": lead, "merge": "auto"}, None))
+    ok(service.handle("ceiling", {"lead": lead, "parallel": 4}, None))
+    started = {"title": "T", "plan_text": "x", "plan_path": str(plan_path), "parallel": 4, "whole_plan": True}
+    run_id = ok(service.handle("start", started, lead))["run"]
+    note("Read the budget first", plan_path)  # a note for a step nobody has registered yet
+    registered = plan_doc.brief_text(on_disk(plan_path), "2.2", str(plan_path), led=True)
+    steps = [
+        {"id": "S1", "title": "Move parsing", "brief": "b", "plan_step": "2.1"},
+        {"id": "S2", "title": "A load timeline", "brief": "b"},
+        {"id": "S3", "title": "Retire the legacy table", "brief": "b"},
+        {"id": "S4", "title": "Pick the default", "brief": registered, "plan_step": "2.2"},
+    ]
+    ok(service.handle("step", {"steps": steps}, lead))
+    workers = {}
+    for sid in ("S1", "S2", "S3"):
+        ok(service.handle("spawn", {"step": sid}, lead))
+        workers[sid] = worker_appears(service, fake, lead, sid, run_id)
+    service.tick()
+    for worker in workers.values():
+        assert service.typist.last_line(worker, "brief")["receipt"] == "hook", "each brief landed, proved by its hook"
+        _row(fake, worker).update(state="busy", prompted=True)
+    ok(service.handle("status", {}, lead))
+
+    # ── the resumed lead wakes ───────────────────────────────────────────────────────────────────────────────
+    # Claude moves the lead's conversation into its background host: a new conversation and no pane. The pane
+    # stays on the rack showing the host: keys typed there land on screen, and no Enter reaches the lead.
+    launch_key, parked = service.key_in(lead), fake.park(lead)
+    panes[lead].deaf = True
+    assert service.handle("status", {}, None, None, None)[1]["code"] == "no_key"
+    key = ok(service.handle("bind", {"conversation": parked}, None, None, None))["key"]
+    assert service.keys.identity_for(launch_key) is None and ok(_as_lead(service, "status", {}, key))["run"] == run_id
+    night.saw("wakes", "the parked lead bound its key with no pane and reads its own run")
+    assert ok(_as_lead(service, "wait", {"waiter": "harness-one", "slice": 0, "first": True}, key))["event"] is None
+    s2 = service.runs.step(run_id, "S2")["branch"]
+    publish(fake, s2, ci="pending")
+    fake.worktree.worker(s2).update(pr_url="https://github.com/o/r/pull/8")
+    _row(fake, workers["S2"])["state"] = "free"
+    service.tick()
+    handed = ok(_as_lead(service, "wait", {"waiter": "harness-one", "slice": 0}, key))
+    assert (handed["event"]["kind"], handed["event"]["step_id"]) == ("ready", "S2"), handed
+    ok(_as_lead(service, "wait", {"ack": handed["cursor"]}, key))
+    ok(_as_lead(service, "status", {}, key))  # its harness re-invoked it: the lead acting is the receipt
+    assert service.runs.unwoken(run_id) == [] and panes[lead].keys == [], "heard through the wait; nothing typed"
+    night.saw("wakes", "S2 ready reached the parked lead through its background wait alone")
+
+    # ── a missed pane wake: the harness never re-arms, the row stalls and pages ──────────────────────────────
+    # Meanwhile S1's worker runs a long test in the background: its row reads background, with a transient free.
+    s1_states = iter(["background"] * 4 + ["free"] + ["background"] * 200)
+    s1_running = lambda: _row(fake, workers["S1"]).update(state=next(s1_states))  # noqa: E731
+    asked = ok(service.handle("ask", {"text": QUESTION, "blocking": True}, workers["S3"]))["question"]
+    _row(fake, workers["S3"])["state"] = "free"  # it ends its turn to wait
+    service.tick()
+    (missed,) = panes[lead].keys
+    assert missed.startswith(f'<rack-wake run="{run_id}"') and "S3 asked" in missed and QUESTION not in missed
+    (line,) = [w for w in wake_lines(service, run_id) if w["text"] == missed]
+    assert line["typed_at"] and line["entered_at"] and line["delivered_at"] is None, "typed and entered, never heard"
+    night.saw("pages", "the wake was typed into the pane and never heard: the injected miss")
+    _minutes(service, clock, int(service.stall_seconds // 60) - 1, each=s1_running)
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None, "under the threshold: quiet"
+    _minutes(service, clock, 1, each=s1_running)
+    episode = service.row_fields({"session": lead})["lead"]["stalled"]
+    assert episode["paged"] == "retrying" and sink.tries == 1, "ntfy answered 503 at the moment the stall opened"
+    night.saw("pages", "LEAD STALLED on the lead's row; ntfy refused the first page (503)")
+    sink.up = True
+    _minutes(service, clock, 1, each=s1_running)
+    assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"
+    assert sink.tries == 2 and service.notifier.state()["sent_today"] == 1
+    night.saw("pages", "the retry after its backoff paged the operator once")
+    # The operator's phone points at the lead; its harness comes back. The unproved pane line stops counting after
+    # the grace, so the re-armed wait hands the question over, and the lead acting on it ends the episode.
+    clock.now += WAIT_GRACE_SECONDS
+    heard = ok(_as_lead(service, "wait", {"waiter": "harness-two", "slice": 0, "first": True}, key))
+    assert (heard["event"]["kind"], heard["event"]["step_id"]) == ("asked", "S3"), heard
+    ok(_as_lead(service, "wait", {"ack": heard["cursor"]}, key))
+    ok(_as_lead(service, "status", {}, key))
+    _minutes(service, clock, 30, each=s1_running)
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None and service.runs.unwoken(run_id) == []
+    assert panes[lead].keys == [missed] and sink.tries == 2, "never typed twice, never paged twice"
+    night.saw("pages", "the re-armed wait handed the question over; the stall closed with one page sent")
+
+    # ── the operator-only question goes to the inbox; independent work goes on ───────────────────────────────
+    decision = ok(_as_lead(service, "escalate", {"question": asked, "blocking": True}, key))["key"]
+    owner = service.inbox.source_of(decision)
+    assert owner == {"source": "lead", "run_id": run_id, "state": "open", "steps": ["S3"]}
+    assert service.inbox.parked_steps(run_id) == {"S3"}
+    # S4 starts, and the lead's 3,000-character review note follows its brief, kept until delivered.
+    ok(_as_lead(service, "spawn", {"step": "S4"}, key))
+    told = ok(_as_lead(service, "tell", {"step": "S4", "text": NOTE, "from": "review", "keep": True}, key))
+    assert told["outcome"] == QUEUED and told["ahead"] >= 1, "bound to the spawn, behind its brief"
+    s4 = worker_appears(service, fake, lead, "S4", run_id)
+    assert panes[s4].sent and "tldrack lead brief" in panes[s4].sent[0], "the brief first"
+    _row(fake, s4).update(state="busy", prompted=True)
+    service.tick()
+    view = ok(_as_lead(service, "status", {}, key))
+    assert not {v for v in _next(view) if v[1] == "S3"}, "S3 waits on the operator: nothing is asked of it"
+    night.saw("inbox", "the question went to the inbox as this run's; S3 parked while S1, S2 and S4 worked")
+
+    # ── the operator holds the run for the night ─────────────────────────────────────────────────────────────
+    ok(_as_lead(service, "hold", {"reason": "operator: hold for the night"}, key))
+    assert ok(_as_lead(service, "wait", {"waiter": "harness-three", "slice": 0, "first": True}, key))["held"]
+    s1 = service.runs.step(run_id, "S1")["branch"]
+    _minutes(service, clock, 30, each=s1_running)
+    publish(fake, s1)  # S1's test finished green: ready with its PR
+    fake.gh.open_pr(s1)
+    _row(fake, workers["S1"])["state"] = "free"
+    keeps_asking = lambda: ok(_as_lead(service, "wait", {"waiter": "harness-three", "slice": 0}, key))  # noqa: E731
+    _minutes(service, clock, 60, each=keeps_asking)
+    assert {e["kind"] for e in service.runs.unwoken(run_id)} >= {"ready", "ci"}, "S1's news waits, unwoken"
+    view = ok(_as_lead(service, "status", {}, key))  # the lead looks: what it reads, it has heard
+    assert [a["verb"] for a in view["next"]] == ["held"] and "S1 ready" in view["text"]
+    assert panes[lead].keys == [missed] and sink.tries == 2 and service.row_fields({"session": lead})["lead"]["stalled"] is None
+    night.saw("hold", "held: S1's ready arrived, no wake was typed or handed over, no page")
+
+    # ── the bridge restarts, mid-hold ────────────────────────────────────────────────────────────────────────
+    before = _next(view)
+    service = _overnight_bridge(tmp_path, clock, panes, sink, mirror, fake)
+    view = ok(_as_lead(service, "status", {}, key))
+    assert view["run"] == run_id and _next(view) == before == {("held", None)}, "the key and the hold outlived it"
+    assert "scope: the whole plan" in view["text"]
+    assert service.inbox.source_of(decision) == owner and service.inbox.parked_steps(run_id) == {"S3"}
+    assert ok(_as_lead(service, "receipt", {"tell": told["id"]}, key))["receipt"]["now"] == QUEUED
+    assert service.runs.merge_mode(service.runs.run(run_id)["lead_identity"]) == "auto"
+    note("Keep the old default for one release", plan_path)  # the plan gains a note while the run is held
+    night.saw("restart", "after a restart: held NEXT, scope, the inbox row's owner, the parked step, the kept note")
+
+    # ── the operator answers in the inbox while the run is still held ────────────────────────────────────────
+    service.inbox.answer(decision, "text", ANSWER, via="test inbox")
+    _minutes(service, clock, 30, each=keeps_asking)
+    assert panes[lead].keys == [missed] and sink.tries == 2, "still no wake and no page"
+    assert [e["kind"] for e in service.runs.unwoken(run_id)] == ["answered"], "the answer waits, unheard"
+    # Held, the lead may not advance the run: no spawn, no merge, no end. A close of a step the operator merged is
+    # still the lead's: it settles, it does not advance.
+    for verb, payload in (("spawn", {"step": "S2", "follow_up": True}), ("merge", {"step": "S1"}), ("end", {})):
+        status, body = _as_lead(service, verb, payload, key)
+        assert status == 409 and "held since" in body["error"] and "operator: hold for the night" in body["error"], body
+    assert fake.gh.merges() == [], "the held merge was never sent"
+    s2 = service.runs.step(run_id, "S2")["branch"]
+    fake.gh.open_pr(s2, number=8)["state"] = "MERGED"  # the operator merged S2 by hand overnight
+    fake.worktree.worker(s2).update(ci="passing", pr_state="merged")
+    service.tick()
+    closed = ok(_as_lead(service, "close", {"step": "S2"}, key))
+    assert closed["merged"] is True and workers["S2"] in fake.killed and service.runs.step(run_id, "S2")["merged"]
+    fake.gh.open_pr(s1)  # GitHub's view goes back to S1's open PR
+    _minutes(service, clock, int(service.stall_seconds // 60) + 5, each=keeps_asking)
+    assert panes[lead].keys == [missed] and sink.tries == 2, "past the stall threshold: no wake and no page"
+    assert service.row_fields({"session": lead})["lead"]["stalled"] is None
+    night.saw("hold", "held past the threshold: spawn, merge and end refused; S2, merged by hand, still closed")
+
+    # ── the resume is ONE wake ───────────────────────────────────────────────────────────────────────────────
+    ok(_as_lead(service, "resume", {"operator_said": "operator: morning, go on"}, key))
+    woke = ok(_as_lead(service, "wait", {"waiter": "harness-three", "slice": 0}, key))
+    assert woke["event"]["kind"] == "hold_lifted" and "held" not in woke, woke
+    ok(_as_lead(service, "wait", {"ack": woke["cursor"]}, key))
+    view = ok(_as_lead(service, "status", {}, key))
+    since = view["text"].split("NEW SINCE YOUR LAST STATUS", 1)[1]
+    assert f"{decision} answered" in since and "the hold was lifted" in since
+    assert service.runs.unwoken(run_id) == [] and panes[lead].keys == [missed]
+    assert ok(_as_lead(service, "wait", {"waiter": "harness-four", "slice": 0, "first": True}, key))["event"] is None
+    night.saw("hold", "the resume was one wake through the wait; status carried all that waited")
+    # KNOWN GAP, pinned as it is today so the fix has to change these lines: once the operator answers a blocking
+    # escalation, the worker's question stays `escalated`, NEXT names no relay to the worker that asked, and a
+    # tell that names the question is refused as a second answer. The lead passes the answer on with a plain tell.
+    assert service.runs.question(asked)["state"] == "escalated"
+    assert not {v for v in _next(view) if v[1] == "S3"}
+    status, refused = _as_lead(service, "tell", {"step": "S3", "text": ANSWER, "question": asked}, key)
+    assert status == 409 and "already escalated" in refused["error"], refused
+    assert ok(_as_lead(service, "tell", {"step": "S3", "text": ANSWER}, key))["outcome"] == DELIVERED
+    assert panes[workers["S3"]].sent[-1].endswith(ANSWER) and service.runs.question(asked)["state"] == "escalated"
+
+    # ── the worker reads every character ─────────────────────────────────────────────────────────────────────
+    _row(fake, s4)["state"] = "free"
+    service.tick()
+    note_line = panes[s4].sent[-1]
+    assert note_line.startswith(f'<lead-message from="{lead}" run="{run_id}" step="S4" from="review"/> ')
+    assert worker_reads(note_line) == NOTE.encode("utf-8"), "the lead's bytes, final line and all"
+    assert ok(_as_lead(service, "receipt", {"tell": told["id"]}, key))["receipt"]["now"] == DELIVERED
+    brief_text = ok(service.handle("brief", {}, s4))["text"]
+    assert brief_text.count("Read the budget first") == 1 and brief_text.count("Keep the old default for one release") == 1
+    night.saw("every character", "S4 got its brief, then the kept note after hold and restart, byte for byte")
+
+    # ── close waits for merge ────────────────────────────────────────────────────────────────────────────────
+    assert ("merge", "S1") in _next(view)
+    status, refused = _as_lead(service, "close", {"step": "S1"}, key)
+    assert status == 409 and refused["code"] == "pr_open", refused
+    assert workers["S1"] in {r["session"] for r in fake.rows} and workers["S1"] not in fake.killed, "the worker lives"
+    night.saw("close waits", "close on S1's open PR refused under AUTO-MERGE; its worker lived")
+    fake.gh.refuse_merge = "Base branch was modified. Review and try the merge again."  # GitHub's passing trouble
+    service.bridge.sleep = lambda _seconds: setattr(fake.gh, "refuse_merge", None)
+    ok(_as_lead(service, "merge", {"step": "S1"}, key))
+    assert len(fake.gh.merges()) == 2 and fake.gh.pr["state"] == "MERGED", "one refusal, one retry, one merge"
+    assert ok(_as_lead(service, "close", {"step": "S1"}, key))["merged"] is True and fake.killed == [workers["S2"], workers["S1"]]
+    (run,) = service.state_view()["runs"]
+    plan = on_disk(plan_path)
+    ticked = plan_link.reconcile(plan, run["steps"], now=NOW, today=TODAY)
+    assert "plan: 2.1 done · https://github.com/o/r/pull/7" in ticked and plan_doc.step_of(plan, "2.1")["state"] == "done"
+    night.saw("close waits", "a transient merge refusal was retried; the close passed and 2.1 ticked on its proof")
+
+    # ── morning ──────────────────────────────────────────────────────────────────────────────────────────────
+    assert [e for e in service.runs.history(run_id, 500) if e["kind"] == "stopped"] == [], "no stopped wake all night"
+    assert sink.tries == 2 and service.runs.run(run_id)["scope"] == run["scope"]
+    text = night.text()
+    for private in (QUESTION, ANSWER, NOTE[:40], NOTE[-40:], "tldrack-ops-"):
+        assert private not in text
+    print(text)
