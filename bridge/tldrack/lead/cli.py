@@ -503,12 +503,21 @@ def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
 @click.option("--from", "source", help='Where the answer comes from: "plan §3", a decision key.')
 @click.option("--question", help="The worker question this answers (Q-…).")
 @click.option("--supersede", is_flag=True, help="Drop your earlier tells still waiting for this worker: this one replaces them.")
-def tell(step_id: str, text: str, source: str | None, question: str | None, supersede: bool) -> None:
+@click.option(
+    "--keep-until-delivered",
+    "keep",
+    is_flag=True,
+    help="Never drop this tell for waiting (20 minutes, or a day): it reaches the worker at its next safe moment.",
+)
+def tell(step_id: str, text: str, source: str | None, question: str | None, supersede: bool, keep: bool) -> None:
     """A message to a step's worker, typed when its pane is safe. It reads as yours, never the operator's.
     The answer is a receipt: its T-id and an outcome, delivered, queued or refused, with why; a refused
     tell prints the same answer and exits 1. A tell that waits 20 minutes is dropped and you are told,
-    never typed late; `lead receipt T-…` says what became of one."""
+    never typed late, unless you sent it --keep-until-delivered (a review note for a busy worker). A tell
+    to a step still spawning waits behind its brief; `lead receipt T-…` says what became of one."""
     body = {"step": step_id, "text": text, "from": source, "question": question, "supersede": supersede}
+    if keep:
+        body["keep"] = True
     try:
         result = post("tell", body)
     except BridgeRefused as err:

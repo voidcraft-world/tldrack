@@ -118,14 +118,17 @@ hold as it is: a run held before its lead's host died is still held under the le
   `note_spawn`'s claim), `end` (inside `end`) and `merge` (service.py `verb_merge`, read again right before the
   `gh pr merge` is sent). A respawn reads it again right before it kills the worker it replaces, and claims the
   step for the successor in that same block, under the lock `lead hold` commits under, so a hold never leaves a
-  worker killed with no successor.
+  worker killed with no successor. A spawn takes its step's own lock before that one, and `lead hold` takes no step
+  lock at all, so the order stays the one service.py § A TELL WHILE ITS WORKER SPAWNS keeps (step, `_typing`, `_lock`).
+  A refused spawn ends no attempt, so no tell bound to the step drops for it: neither service.py's `REPLACED` nor its `SPAWN_FAILED`.
 - Every other verb still works, because none of them advances the run past where the operator stopped it, and the
   operator may still speak through the lead while it is held:
   - `close`: verifies and finishes work that is already done; it starts nothing, and a worker that finished
     should not sit idle all night.
   - `abandon`: ends a step; it only ever narrows the run.
   - `step add`: registers work, under the scope as ever; registering is not starting (spawn is refused).
-  - `tell`: answers a worker in flight, or passes on the operator's words; a hold never silences a question.
+  - `tell`: answers a worker in flight, or passes on the operator's words; a hold never silences a question. A tell
+    to a step still spawning waits behind its brief as ever, and a kept one waits for as long as the hold does.
   - `escalate`: puts a decision in front of the operator, who is exactly who a held run waits on.
   - `cap`: the next spawn's room, which only matters after the resume.
   - `scope --ask`: asks the operator to move the boundary; only their answer moves it.
@@ -997,8 +1000,8 @@ class LeadRuns:
             conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
             conn.execute(
                 "UPDATE lead_steps SET state = 'spawning', branch = ?, worker_session = ?, worker_lineage = NULL, "
-                "profile = ?, attempts = attempts + 1, observed = '{}' WHERE run_id = ? AND step_id = ?",
-                (branch, session, profile, run_id, step_id),
+                "profile = ?, attempts = attempts + 1, observed = '{}', spawned_at = ? WHERE run_id = ? AND step_id = ?",
+                (branch, session, profile, self._clock(), run_id, step_id),
             )
             self._event(conn, run_id, "spawned", step_id, {"session": session, "profile": profile, "follow_up": follow_up})
         return self.step(run_id, step_id)
@@ -1132,6 +1135,15 @@ class LeadRuns:
             ]
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
+
+    def last_event(self, run_id: str, step_id: str, kind: str) -> dict | None:
+        """The newest event of `kind` for one step, however long the run's history: never a bounded scan."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM lead_events WHERE run_id = ? AND step_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+                (run_id, step_id, kind),
+            ).fetchone()
+        return _row(row) if row is not None else None
 
     # ── the background wait's cursor (lead/service.py § THE BACKGROUND WAIT) ──────
 

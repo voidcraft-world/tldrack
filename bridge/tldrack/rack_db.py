@@ -270,9 +270,25 @@ CREATE TABLE lead_waits (
 );
 """
 
+#: A queued line bound behind another (`after`, the `typed_queue` id it follows: a worker's brief, for a tell sent while
+#: its worker spawns) and one its lead asked to keep until delivered (`keep`, past the stale and age limits): owned by
+#: pane_typist.py § BOUND AND KEPT — see the note there. NULL and 0 for a row written before this rung, which reads as it
+#: did. And when a step's current spawn attempt began (`spawned_at`, written by `note_spawn`), so the spawn's grace and
+#: the brief a tell binds to are read off the step's own record, never a bounded scan of a long run's events
+#: (lead/service.py § A TELL WHILE ITS WORKER SPAWNS); a step spawned before this rung takes its last `spawned` event.
+_SCHEMA_V14 = """
+ALTER TABLE typed_queue ADD COLUMN after INTEGER;
+ALTER TABLE typed_queue ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lead_steps ADD COLUMN spawned_at REAL;
+UPDATE lead_steps SET spawned_at = (
+    SELECT MAX(e.at) FROM lead_events e
+    WHERE e.run_id = lead_steps.run_id AND e.step_id = lead_steps.step_id AND e.kind = 'spawned'
+);
+"""
+
 #: An intentional hold on a run, `{at, by, reason}` as JSON, NULL while the run is not held: owned by
 #: lead/runs.py § A HELD RUN — see the note there.
-_SCHEMA_V14 = """
+_SCHEMA_V15 = """
 ALTER TABLE lead_runs ADD COLUMN hold TEXT;
 """
 
@@ -291,6 +307,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V12,
     _SCHEMA_V13,
     _SCHEMA_V14,
+    _SCHEMA_V15,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

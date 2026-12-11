@@ -22,6 +22,8 @@ from tldrack.pane_typist import (
     DRAFT_HOLDS,
     KEYS_REFUSED,
     LINE_MAX,
+    MAX_AGE_SECONDS,
+    ORPHANED,
     STALE,
     STALE_SECONDS,
     SUBMIT_TRIES,
@@ -44,7 +46,7 @@ from tldrack.pane_typist import (
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
-from tldrack.rack_db import RackDb
+from tldrack.rack_db import MIGRATIONS, RackDb
 
 BOX = "────────────────\n❯  \n────────────────\n"
 
@@ -258,6 +260,108 @@ def test_drop_pending_by_kind_and_unpinned(tmp_path):
     assert typist.drop_pending("wt-c", "superseded", kind="brief") == 1
     assert typist.drop_pending("wt-c", "gone", unpinned_only=True) == 0
     assert [p["kind"] for p in typist.pending()] == ["tell"]
+
+
+# ── bound and kept (§ BOUND AND KEPT) ─────────────────────────────────────────
+
+
+def _bound_typist(tmp_path, panes=None):
+    """A typist on a clock the test moves, typing into Codex panes (`panes`: session → pane, idle by default)."""
+    typed: list[tuple[str, str]] = []
+    now = [1_900_000_000.0]
+    panes = panes if panes is not None else {}
+    typist = PaneTypist(
+        RackDb(tmp_path / "rack.sqlite"),
+        capture=lambda s: panes.get(s, IDLE_CODEX),
+        send=lambda s, cli, text: typed.append((s, text)),
+        clock=lambda: now[0],
+    )
+    return typist, typed, now
+
+
+def _flush(typist, rows=None):
+    return typist.flush(rows if rows is not None else _codex_rows(state="free"), lambda row: "codex")
+
+
+def test_a_line_queued_before_the_binding_rung_reads_unbound_and_unkept(tmp_path):
+    path = tmp_path / "rack.sqlite"
+    conn = sqlite3.connect(path, isolation_level=None)
+    # The rung that binds and keeps lines, found by what it does: a later rung moves it off the end.
+    (before,) = [n for n, rung in enumerate(MIGRATIONS) if "ADD COLUMN after " in rung]
+    for script in MIGRATIONS[:before]:
+        conn.executescript(script)
+    conn.execute(f"PRAGMA user_version = {before}")
+    conn.execute("INSERT INTO typed_queue (session, lineage, kind, text, queued_at) VALUES ('wt-c', 'id-c', 'tell', 'x', 0)")
+    conn.close()
+    typist = PaneTypist(RackDb(path), capture=lambda s: None, send=lambda *a: None)
+    [line] = typist.pending()
+    assert (line["after"], line["keep"]) == (None, 0)
+
+
+def test_a_bound_line_waits_unpinned_behind_the_line_it_follows_and_each_goes_once(tmp_path):
+    typist, typed, _ = _bound_typist(tmp_path)
+    brief = typist.queue("wt-c", None, "brief", "<lead-message/> brief")
+    note = typist.queue("wt-c", None, "tell", "<lead-message/> note", after=brief)
+    _flush(typist)
+    assert typed == [] and [p["hold"] for p in typist.pending()] == ["the worker is not proven yet", None]
+    assert typist.pin("wt-c", "id-c") == 2, "the line it follows and the line bound to it are pinned together"
+    for _ in range(4):
+        _flush(typist)
+    assert typed == [("wt-c", "<lead-message/> brief"), ("wt-c", "<lead-message/> note")]
+    assert typist.pending() == [] and typist.line(note)["delivered_at"] is not None
+
+
+def test_a_bound_line_on_another_session_holds_until_the_line_it_follows_arrives(tmp_path):
+    typist, typed, _ = _bound_typist(tmp_path)
+    first = typist.queue("wt-c", None, "brief", "<lead-message/> brief")
+    second = typist.queue("wt-d", "id-d", "tell", "<lead-message/> note", after=first)
+    _flush(typist, {**_codex_rows(state="free"), **_codex_rows("wt-d", "id-d", state="free")})
+    assert typed == [] and typist.line(second)["last_hold"] == f"it follows T-{first}, which has not arrived"
+
+
+def test_a_bound_line_goes_with_the_line_it_follows_and_its_owner_hears(tmp_path):
+    typist, typed, _ = _bound_typist(tmp_path)
+    brief = typist.queue("wt-c", None, "brief", "<lead-message/> brief")
+    note = typist.queue("wt-c", None, "tell", "<lead-message/> note", after=brief, keep=True)
+    typist.drop_pending("wt-c", "superseded", kind="brief")
+    typist.pin("wt-c", "id-c")
+    _flush(typist)
+    assert typed == [] and typist.pending() == [], "kept or not, a note whose brief never arrived never goes"
+    dropped = typist.line(note)["dropped"]
+    assert dropped.startswith(ORPHANED) and f"T-{brief}: superseded" in dropped
+    [heard] = typist.take_dropped()
+    assert (heard["id"], heard["reason"]) == (note, dropped)
+
+
+def test_a_kept_tell_outlives_both_age_limits_and_arrives_once_the_worker_is_free(tmp_path):
+    busy = {"wt-c": WORKING_CODEX, "wt-d": WORKING_CODEX}
+    typist, typed, now = _bound_typist(tmp_path, busy)
+    kept = typist.queue("wt-c", "id-c", "tell", "<lead-message/> kept", keep=True)
+    ordinary = typist.queue("wt-d", "id-d", "tell", "<lead-message/> ordinary")
+    rows = {**_codex_rows(state="busy"), **_codex_rows("wt-d", "id-d", state="busy")}
+    _flush(typist, rows)
+    now[0] += STALE_SECONDS["tell"] + 1
+    _flush(typist, rows)
+    assert typist.line(ordinary)["dropped"] == STALE and [d["id"] for d in typist.take_dropped()] == [ordinary]
+    now[0] += MAX_AGE_SECONDS
+    _flush(typist, rows)
+    assert [p["id"] for p in typist.pending()] == [kept], "a day busy, and the kept tell still waits"
+    busy.clear()
+    for _ in range(3):
+        _flush(typist, {**_codex_rows(state="free"), **_codex_rows("wt-d", "id-d", state="free")})
+    assert typed == [("wt-c", "<lead-message/> kept")] and typist.pending() == []
+
+
+def test_a_kept_tell_still_never_reaches_a_reused_name_and_its_owner_still_drops_it(tmp_path):
+    typist, typed, _ = _bound_typist(tmp_path)
+    reused = typist.queue("wt-c", "id-c", "tell", "<lead-message/> kept", keep=True)
+    _flush(typist, _codex_rows(lineage="someone-else", state="free"))
+    assert typed == [] and typist.line(reused)["dropped"] == "name reused"
+    taken = typist.queue("wt-c", "id-c", "tell", "<lead-message/> kept too", keep=True)
+    superseded = typist.queue("wt-c", "id-c", "tell", "<lead-message/> and this", keep=True)
+    assert typist.drop(taken, "dropped by the lead") is not None
+    assert typist.drop_pending("wt-c", "superseded", kind="tell") == 1
+    assert typist.line(superseded)["dropped"] == "superseded" and typist.pending() == []
 
 
 # ── submit confirm (§ SUBMITTED, OR IT SAYS SO) ───────────────────────────────
@@ -854,6 +958,40 @@ def test_after_a_restart_our_line_in_the_box_is_entered_once_and_never_retyped(t
     assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [item]
     assert pane.typed == [] and pane.enters == 1, "entered on the sighting, never typed again"
     assert log[0] == f"typist: wt-c T-{item} adopted from the input box"
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["kept", "bound"])
+def test_after_a_restart_a_bound_tell_typed_and_unrecorded_is_entered_once_after_its_brief(tmp_path, keep):
+    """The old bridge typed a tell bound behind its brief (§ BOUND AND KEPT), and restarted before it wrote
+    `typed_at`. The new one finds it in the box by its own text: entered once, never typed again, and a kept one
+    still a day later."""
+    pane = Pane()
+    now = [1_900_000_000.0]
+
+    def typist_at(log=None):
+        return PaneTypist(
+            RackDb(tmp_path / "rack.sqlite"),
+            capture=pane.capture,
+            run=pane.run,
+            sleep=lambda s: None,
+            clock=lambda: now[0],
+            log=(log.append if log is not None else None),
+        )
+
+    before = typist_at()
+    brief = before.queue("wt-c", None, "brief", "<lead-message/> brief")
+    note = before.queue("wt-c", None, "tell", S3_LINE, after=brief, keep=keep)
+    before.pin("wt-c", "id-c")
+    before._settle(brief, "delivered_at", now[0], receipt="hook")  # the brief arrived; then the note's keys went in
+    pane.screen = drafted_box(S3_LINE)
+    if keep:
+        now[0] += 25 * 3600  # past both age limits: a kept line still is not dropped
+    log: list[str] = []
+    after = typist_at(log)
+    assert [line["id"] for line in after.flush(_rows(), lambda row: "claude")] == [note]
+    assert pane.typed == [] and pane.enters == 1, "entered on the sighting, never typed again"
+    assert log[0] == f"typist: wt-c T-{note} adopted from the input box"
+    assert after.flush(_rows(), lambda row: "claude") == [] and pane.enters == 1 and after.pending() == []
 
 
 @pytest.mark.parametrize(
