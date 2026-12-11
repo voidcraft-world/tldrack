@@ -6,7 +6,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_create import BootstrapLayout, bootstrap_recorder, read_record
 
+from worktree import hook_trust
 from worktree import repo as repo_mod
 from worktree import store as store_mod
 from worktree.names import worktree_path_for
@@ -109,6 +111,113 @@ class TestOneRepository:
         main = git_repo(tmp_path / "legacy", branch="master")
         assert repo_mod.resolve_base_branch(RepoHooks(), main) == "master"
         assert repo_mod.resolve_base_branch(RepoHooks(), git_repo(tmp_path / "new")) == "main"
+
+
+class TestReadRepoHooksBootstrap:
+    """The legacy contract's first half: which file `read_repo_hooks` names as the
+    hook. It only names; reading the bytes is `hook_trust.py`'s."""
+
+    def hook_dir(self, tmp_path: Path) -> Path:
+        directory = tmp_path / "main checkout" / ".tldrack"
+        directory.mkdir(parents=True)
+        return directory
+
+    def test_a_plain_bash_file_with_no_shebang_is_named_under_the_given_checkout(self, tmp_path):
+        script = self.hook_dir(tmp_path) / "bootstrap.sh"
+        script.write_text(bootstrap_recorder(tmp_path / "record"))
+        script.chmod(0o644)
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap == tmp_path / "main checkout" / ".tldrack" / "bootstrap.sh"
+
+    def test_a_tldrack_directory_without_the_hook_names_none(self, tmp_path):
+        self.hook_dir(tmp_path)
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap is None
+
+    def test_a_directory_or_a_dangling_link_in_its_place_names_none(self, tmp_path):
+        (self.hook_dir(tmp_path) / "bootstrap.sh").mkdir()
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap is None
+        (tmp_path / "main checkout" / ".tldrack" / "bootstrap.sh").rmdir()
+        (tmp_path / "main checkout" / ".tldrack" / "bootstrap.sh").symlink_to(tmp_path / "nowhere.sh")
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap is None
+
+    def test_a_link_to_a_file_is_named_as_the_link(self, tmp_path):
+        target = tmp_path / "elsewhere.sh"
+        target.write_text("true\n")
+        link = self.hook_dir(tmp_path) / "bootstrap.sh"
+        link.symlink_to(target)
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap == link
+
+    def test_an_oversized_hook_is_still_named_and_reads_as_no_digest(self, tmp_path):
+        script = self.hook_dir(tmp_path) / "bootstrap.sh"
+        script.write_bytes(b"#" * hook_trust.HOOK_MAX_BYTES + b"\n")
+        hooks = read_repo_hooks(tmp_path / "main checkout")
+        assert hooks.bootstrap == script
+        assert hook_trust.status(tmp_path / "main checkout", hooks.bootstrap) == {"sha256": None, "trusted": False}
+
+    def test_a_broken_settings_file_keeps_the_hook(self, tmp_path):
+        directory = self.hook_dir(tmp_path)
+        (directory / "bootstrap.sh").write_text("true\n")
+        (directory / "worktree.json").write_text("{nope")
+        hooks = read_repo_hooks(tmp_path / "main checkout")
+        assert hooks.bootstrap == directory / "bootstrap.sh" and hooks.errors == ("worktree.json is not a JSON object",)
+
+
+class TestBootstrapIsANoteInCreateAndSync:
+    """`wt create` and `wt sync` with real git and real Bash: a failed or untrusted
+    hook is a note in the body, never a refused create or a failed sync."""
+
+    def layout(self, tmp_path: Path) -> BootstrapLayout:
+        return BootstrapLayout(
+            main=git_repo(tmp_path / "main checkout"),
+            worktree=tmp_path / "worktrees dir" / "feat-x",
+            bridge_cwd=tmp_path,
+            record=tmp_path / "the record.txt",
+        )
+
+    def test_a_failing_hook_is_a_note_on_create_and_on_sync(self, tmp_path):
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        lay.write_hook(bootstrap_recorder(lay.record, exit_code=5, stderr="no deps to link"))
+
+        code, body = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
+        assert code == 0 and body["action"] == cli.ACTION_NEW and body["bootstrap_error"] == "no deps to link"
+        assert Path(body["path"]) == lay.worktree and lay.worktree.is_dir()
+        record = read_record(lay.record)
+        assert (record["arg1"], record["arg2"]) == (str(lay.worktree), str(lay.main))
+
+        lay.record.unlink()
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(lay.main),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.test",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "more",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        code, body = cli.sync("feat/x", repo_root=lay.main)
+        assert code == 0 and body["status"] == "merged" and body["merged"] == 1
+        assert body["bootstrap_error"] == "no deps to link"
+        record = read_record(lay.record)
+        assert Path(record["arg1"]).resolve() == lay.worktree.resolve() and record["arg2"] == str(lay.main)
+
+    def test_an_untrusted_hook_is_a_note_and_never_runs(self, tmp_path):
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        lay.write_hook(bootstrap_recorder(lay.record), pin=False)
+        code, body = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
+        assert code == 0 and "not trusted yet" in body["bootstrap_error"]
+        assert read_record(lay.record) is None
 
 
 class TestKeyedState:

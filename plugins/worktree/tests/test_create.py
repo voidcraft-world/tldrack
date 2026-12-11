@@ -1,7 +1,16 @@
-"""The CREATE argv, the refusal table, and the prompt channel."""
+"""The CREATE argv, the refusal table, the prompt channel, and the bootstrap
+hook's contract as the shipping Bash route keeps it."""
 
+import os
+import shlex
+import stat
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
+from worktree import hook_trust
 from worktree.create import (
     PANE_CD_SCRIPT,
     build_checkout_command,
@@ -314,6 +323,282 @@ class TestHookTrust:
         assert hook_trust.pin(tmp_path, script, "0" * 64).startswith("the hook changed since it was shown")
         assert hook_trust.pin(tmp_path, None, "0" * 64) == "this repository has no bootstrap hook"
         assert hook_trust.status(tmp_path, script) == {"sha256": hook_trust.digest_of(b"true\n"), "trusted": False}
+
+
+# ── The legacy bootstrap contract ───────────────────────────────────────────
+# What `create.run_bootstrap` does today, recorded against the real Bash route
+# before anything replaces it. A replacement must run the same recorder on the
+# same disposable layout and produce the same record and the same note. The
+# recorder, `run_directly` and `bootstrap_layout` are imported by `test_repos.py`
+# and are meant for the next implementation's tests too: keep them pure.
+
+#: What the recorder writes for a variable the child did not get.
+UNSET = "<unset>"
+#: Printed by every recorder on stdout, which the route must swallow.
+RECORDER_STDOUT = "recorder says hello on stdout"
+
+
+def bootstrap_recorder(record: Path, *, exit_code: int = 0, stderr: str = "", tail: str = "") -> str:
+    """A `.tldrack/bootstrap.sh` body that writes what it was run with to `record`.
+
+    Bash syntax (an array, `[[ ]]`, `${!a[@]}`) and deliberately NO shebang: the
+    route names `/bin/bash` itself, so the hook needs neither a `#!` line nor an
+    executable bit. One `key=value` line each: the argument count and every
+    argument, the physical cwd, `$0` and whether it is executable, and two
+    environment markers: `PROFILE_MARK` (put in a profile env) and
+    `INHERITED_MARK` (set in the bridge's own environment). Then it prints on
+    stdout, optionally on stderr, runs `tail`, and exits `exit_code`.
+    """
+    stderr_line = f"printf '%s' {shlex.quote(stderr)} >&2\n" if stderr else ""
+    return (
+        "# a bootstrap hook: no shebang, not executable, Bash all the same\n"
+        f"record={shlex.quote(str(record))}\n"
+        'declare -a given=("$@")\n'
+        "{\n"
+        '  printf "argc=%s\\n" "${#given[@]}"\n'
+        '  for i in "${!given[@]}"; do printf "arg%s=%s\\n" "$((i + 1))" "${given[$i]}"; done\n'
+        '  printf "cwd=%s\\n" "$(pwd -P)"\n'
+        '  printf "self=%s\\n" "$0"\n'
+        '  if [[ -x "$0" ]]; then printf "self_mode=executable\\n"; else printf "self_mode=plain\\n"; fi\n'
+        f'  printf "profile=%s\\n" "${{PROFILE_MARK-{UNSET}}}"\n'
+        f'  printf "inherited=%s\\n" "${{INHERITED_MARK-{UNSET}}}"\n'
+        '} > "$record"\n'
+        f"printf '%s\\n' {shlex.quote(RECORDER_STDOUT)}\n"
+        f"{stderr_line}{tail}"
+        f"exit {exit_code}\n"
+    )
+
+
+def read_record(record: Path) -> dict[str, str] | None:
+    """The recorder's lines as a dict, or None when the hook never ran."""
+    if not record.exists():
+        return None
+    return dict(line.split("=", 1) for line in record.read_text().splitlines())
+
+
+def run_directly(
+    script: Path, worktree: Path, main: Path, *, env: dict[str, str] | None = None, cwd: Path | None = None
+) -> tuple[int, str, str]:
+    """The hook run the way the route runs it, without the route: `/bin/bash
+    <script> <worktree> <main checkout>`. For comparing an implementation's
+    record against the plain invocation on an identical layout."""
+    result = subprocess.run(
+        ["/bin/bash", str(script), str(worktree), str(main)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=cwd,
+        timeout=60,
+        check=False,
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
+@dataclass(frozen=True)
+class BootstrapLayout:
+    """A disposable main checkout, worktree and bridge cwd, every path with a space."""
+
+    main: Path
+    worktree: Path
+    bridge_cwd: Path
+    record: Path
+
+    @property
+    def script(self) -> Path:
+        return self.main / ".tldrack" / "bootstrap.sh"
+
+    def write_hook(self, body: str | bytes, *, pin: bool = True) -> Path:
+        """Write the hook as a plain `0644` file; pin its bytes unless told not to."""
+        data = body.encode() if isinstance(body, str) else body
+        self.script.parent.mkdir(parents=True, exist_ok=True)
+        self.script.write_bytes(data)
+        self.script.chmod(0o644)
+        if pin:
+            assert hook_trust.pin(self.main, self.script, hook_trust.digest_of(data)) is None
+        return self.script
+
+
+def bootstrap_layout(monkeypatch, tmp_path: Path) -> BootstrapLayout:
+    """Isolated pins, a bridge cwd the hook should inherit, and a marker in the
+    bridge's environment. The main checkout and worktree directories exist."""
+    monkeypatch.setenv("TLDRACK_WORKTREE_PATH", str(tmp_path / "pin state" / "prs.json"))
+    monkeypatch.setenv("INHERITED_MARK", "from the bridge")
+    monkeypatch.delenv("PROFILE_MARK", raising=False)
+    layout = BootstrapLayout(
+        main=tmp_path / "main checkout",
+        worktree=tmp_path / "worktrees dir" / "feat x",
+        bridge_cwd=tmp_path / "bridge cwd",
+        record=tmp_path / "records" / "run one.txt",
+    )
+    for directory in (layout.main, layout.worktree, layout.bridge_cwd, layout.record.parent):
+        directory.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(layout.bridge_cwd)
+    return layout
+
+
+class TestLegacyBootstrapContract:
+    """`run_bootstrap` with real Bash: argv, cwd, environment, streams, exit
+    status and the files it leaves, on paths that hold spaces."""
+
+    @pytest.fixture
+    def lay(self, monkeypatch, tmp_path) -> BootstrapLayout:
+        return bootstrap_layout(monkeypatch, tmp_path)
+
+    def run(self, lay: BootstrapLayout, env: dict[str, str] | None = None) -> str | None:
+        from worktree import create as create_mod
+
+        return create_mod.run_bootstrap(lay.script, lay.worktree, lay.main, env=env)
+
+    def test_the_hook_is_plain_bash_with_no_shebang_and_no_executable_bit(self, lay):
+        script = lay.write_hook(bootstrap_recorder(lay.record))
+        assert not script.read_bytes().startswith(b"#!")
+        assert not script.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        assert self.run(lay) is None
+        assert read_record(lay.record) is not None
+
+    def test_it_gets_exactly_the_worktree_then_the_main_checkout(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay) is None
+        record = read_record(lay.record)
+        assert record["argc"] == "2"
+        assert record["arg1"] == str(lay.worktree) and record["arg2"] == str(lay.main)
+
+    def test_it_inherits_the_bridges_cwd_not_the_worktree(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay) is None
+        assert read_record(lay.record)["cwd"] == str(lay.bridge_cwd.resolve())
+
+    def test_with_no_profile_it_inherits_the_bridges_environment(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay) is None
+        record = read_record(lay.record)
+        assert record["inherited"] == "from the bridge" and record["profile"] == UNSET
+
+    def test_a_profile_env_replaces_the_environment_outright(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay, env={"PROFILE_MARK": "the agent's account"}) is None
+        record = read_record(lay.record)
+        assert record["profile"] == "the agent's account" and record["inherited"] == UNSET
+
+    def test_what_runs_is_a_private_executable_copy_removed_afterwards(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay) is None
+        record = read_record(lay.record)
+        copy = Path(record["self"])
+        assert copy != lay.script and copy.name.startswith("tldrack-bootstrap-") and copy.suffix == ".sh"
+        assert record["self_mode"] == "executable"
+        assert not copy.exists()
+
+    def test_stdout_is_swallowed_and_success_is_no_note(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record, stderr="a warning on success"))
+        assert self.run(lay) is None
+
+    def test_a_failure_is_its_stripped_stderr_and_never_its_stdout_or_code(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record, exit_code=3, stderr="\n  linked nothing  \n"))
+        assert self.run(lay) == "linked nothing"
+        assert not Path(read_record(lay.record)["self"]).exists()
+
+    def test_a_failure_with_no_stderr_says_bootstrap_failed(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record, exit_code=1))
+        assert self.run(lay) == "bootstrap failed"
+
+    def test_whitespace_only_stderr_is_an_empty_note_today(self, lay):
+        # Pinned as it is: `(err or …)` sees a non-empty string, `.strip()` empties
+        # it, and the caller gets "" — falsy, so `wt` prints no bootstrap line.
+        lay.write_hook(bootstrap_recorder(lay.record, exit_code=2, stderr=" \n\t\n"))
+        assert self.run(lay) == ""
+
+    def test_stderr_is_cut_to_300_characters_after_stripping(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record, exit_code=1, stderr="   " + "x" * 299 + "yz" + "\n"))
+        assert self.run(lay) == "x" * 299 + "y"
+
+    def test_a_timeout_is_a_note_and_the_copy_is_still_removed(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        monkeypatch.setattr(create_mod, "BOOTSTRAP_TIMEOUT_SECONDS", 1)
+        lay.write_hook(bootstrap_recorder(lay.record, tail="exec sleep 30\n"))
+        assert self.run(lay) == "`/bin/bash` timed out after 1s"
+        assert not Path(read_record(lay.record)["self"]).exists()
+
+    def test_absent_means_none_and_nothing_runs(self, lay):
+        from worktree import create as create_mod
+
+        assert create_mod.run_bootstrap(None, lay.worktree, lay.main) is None
+        assert read_record(lay.record) is None
+
+    def test_a_missing_hook_is_a_note(self, lay):
+        assert self.run(lay) == "bootstrap hook missing or unreadable"
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 file")
+    def test_an_unreadable_hook_is_the_same_note_and_does_not_run(self, lay):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        lay.script.chmod(0)
+        try:
+            assert self.run(lay) == "bootstrap hook missing or unreadable"
+        finally:
+            lay.script.chmod(0o644)
+        assert read_record(lay.record) is None
+
+    def test_an_unpinned_hook_does_not_run_and_names_its_digest(self, lay):
+        body = bootstrap_recorder(lay.record)
+        lay.write_hook(body, pin=False)
+        note = self.run(lay)
+        assert note == (
+            "bootstrap hook not run: .tldrack/bootstrap.sh is not trusted yet. "
+            f"Read it, then: wt trust {hook_trust.digest_of(body.encode())}"
+        )
+        assert read_record(lay.record) is None
+
+    def test_changed_bytes_stop_it_and_the_original_bytes_run_again(self, lay):
+        original = bootstrap_recorder(lay.record)
+        lay.write_hook(original)
+        changed = original.replace("exit 0", "exit 0 # touched")
+        lay.write_hook(changed, pin=False)
+        assert self.run(lay) == (
+            "bootstrap hook not run: .tldrack/bootstrap.sh is changed since it was trusted. "
+            f"Read it, then: wt trust {hook_trust.digest_of(changed.encode())}"
+        )
+        assert read_record(lay.record) is None
+        lay.write_hook(original, pin=False)  # the pin is of bytes, not of a moment
+        assert self.run(lay) is None and read_record(lay.record) is not None
+
+    def test_a_hook_at_the_size_limit_runs_and_one_byte_more_does_not(self, lay):
+        body = bootstrap_recorder(lay.record).encode()
+        at_limit = body + b"#" * (hook_trust.HOOK_MAX_BYTES - len(body) - 1) + b"\n"
+        assert len(at_limit) == hook_trust.HOOK_MAX_BYTES
+        lay.write_hook(at_limit)
+        assert self.run(lay) is None and read_record(lay.record) is not None
+
+        lay.record.unlink()
+        lay.write_hook(at_limit + b"\n", pin=False)  # still pinned at the old bytes
+        assert self.run(lay) == "bootstrap hook missing or unreadable"
+        assert read_record(lay.record) is None
+
+    def test_replacing_the_original_after_verification_changes_nothing_that_run(self, lay):
+        # The hook rewrites its own original while it runs: the verified copy is
+        # what finishes, and the next run refuses the bytes now on disk.
+        rewrite = 'printf "touch \\"%s/should-not-exist\\"\\n" "$1" > "$2/.tldrack/bootstrap.sh"\n'
+        lay.write_hook(bootstrap_recorder(lay.record, tail=rewrite))
+        assert self.run(lay) is None
+        assert read_record(lay.record)["argc"] == "2"
+        assert "changed since it was trusted" in self.run(lay)
+        assert not (lay.worktree / "should-not-exist").exists()
+
+    def test_the_recorder_runs_directly_with_the_same_record(self, lay):
+        """Reusable outside the route: the same file, run by hand, records the same
+        facts, except `$0`, which is the original rather than a private copy."""
+        lay.write_hook(bootstrap_recorder(lay.record))
+        env = {"PROFILE_MARK": "the agent's account"}
+        assert self.run(lay, env=env) is None
+        via_route = read_record(lay.record)
+        lay.record.unlink()
+
+        code, out, err = run_directly(lay.script, lay.worktree, lay.main, env=env, cwd=lay.bridge_cwd)
+        assert (code, out, err) == (0, RECORDER_STDOUT + "\n", "")
+        direct = read_record(lay.record)
+        assert direct["self"] == str(lay.script) and direct["self_mode"] == "plain"
+        drop = ("self", "self_mode")
+        assert {k: v for k, v in direct.items() if k not in drop} == {k: v for k, v in via_route.items() if k not in drop}
 
 
 class TestAddWorktreeSparse:
