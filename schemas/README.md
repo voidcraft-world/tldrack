@@ -26,6 +26,7 @@ and on-disk rows are strict.
 | `missions` | Missions and their members |
 | `rack-metrics` | Local interaction measurements |
 | `session-lineage` | Spawn identity |
+| `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `task-groups` | Worktree task groups |
 | `topic-labels` | The NAME card's verdicts on a session's auto name |
 
