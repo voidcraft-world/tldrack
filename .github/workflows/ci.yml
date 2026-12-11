@@ -100,6 +100,12 @@ jobs:
         if: matrix.project == 'bridge'
         timeout-minutes: 5
         run: python3 "$GITHUB_WORKSPACE/scripts/ci_apt.py" run "sudo apt-get install -y --no-install-recommends zsh"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        # The script runner's tests run real Node, and under CI a missing one fails them instead of
+        # skipping (bridge/tests/test_script_runner.py).
+        if: matrix.project == 'bridge'
+        with:
+          node-version: 26
       - name: Test
         run: python3 "$GITHUB_WORKSPACE/scripts/projects.py" --run . --kind python
       - name: Types

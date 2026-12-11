@@ -10,7 +10,9 @@ from the default, which for nearly every part is what is OFF:
 A part that reaches off this machine or acts on it with no click is the other way round: off until
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
-(pull, build, restart). A build that predates `"on"` reads the file as if that key were absent.
+(pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
+only what has proved itself: `shared_memory` (the `/memory` routes; `shared_memory.py` owns what
+it is). A build that predates `"on"` reads the file as if that key were absent.
 The third kind that starts off is an EXTRA: a plugin of the checkout's own `plugins/` that the
 plugin list does not name. On a fresh clone those are coordinator and devices; beside a
 `plugins.json` of the operator's, every checkout plugin that file leaves out. It has a switch, off,
@@ -127,6 +129,7 @@ MAX_KEY = 80
 
 CODE_WATCH, PUBLIC_STATUS, LEDGER_INGEST = "code_watch", "public_status", "ledger_ingest"
 UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
+SHARED_MEMORY = "shared_memory"
 
 
 @dataclass(frozen=True)
@@ -192,6 +195,18 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "The update check's `git fetch`, then a page build and a bridge restart of a few seconds each time main moves. "
         "Sessions keep running.",
         "You press UPDATE yourself, on the Settings page.",
+        default=False,
+    ),
+    Feature(
+        SHARED_MEMORY,
+        BRIDGE,
+        "Shared memory",
+        "Experimental. Lets the rack's agents keep small notes under a key (`tldrack memory`), shared by the "
+        "whole rack, one LEAD run or one session, and shows the rack's notes in a MEMORY section.",
+        "A table in the rack's database, written only when an agent records a note. The open MEMORY section rereads every 5 s.",
+        "`/memory` refuses every read and write and stores nothing; there is no MEMORY section. Notes already "
+        "stored stay on disk for when it is back on.",
+        lite=True,
         default=False,
     ),
 )
