@@ -98,6 +98,13 @@ A session here starts with no memory. What follows is everything durable it need
   and CLEANUP and DELETE ABSORBED take two presses. A poll reads. Owner: `ui/src/agent-rack/repo-owner.ts`.
 - **A path written into a prompt is a path in a shell**: the agent reading it runs the command around
   it. Hold it to the allow-list in `bridge/tldrack/plan_ask.py` (`path_for_prompt`) and single-quote it.
+- **A finding is one command** while the operator has Shared memory switched on (off by default): `tldrack memory
+  observe "the dev rack needs npm ci in a fresh worktree"` stores it under a new key, `observations/<id>`, in the rack
+  scope, and prints that key; the operator's MEMORY section lists it with your session's name. Revising a key is
+  reread, then write: `tldrack memory get <key>` prints its rev, and `tldrack memory set <key> <json> --if-rev <rev>`
+  (`rm` the same) lands only if nobody wrote in between. A stale rev exits 3 with the current rev and writes nothing:
+  read again and decide, never re-send the old rev. Who you are is your pane, never an argument. Owner:
+  `bridge/tldrack/memory_cli.py`.
 - **On-disk data** defaults to `~/.config/tldrack`, `~/.local/state/tldrack` and
   `~/.local/share/tldrack`. A machine with older directories maps them in one `paths.json`; nothing is
   migrated.
