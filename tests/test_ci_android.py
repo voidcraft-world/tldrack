@@ -108,28 +108,27 @@ def test_the_script_gives_the_line_the_summary_and_the_verdict(tmp_path, case):
     assert summary.read_text() == f"{PRIOR}### Android unit tests\n{line} ({count} result files)\n", "appended, never rewritten"
 
 
-def legacy_body() -> str:
-    """The Python the workflow's `Every test ran` step runs today, read out of its heredoc."""
+def step(name: str) -> list[str]:
+    """One step of android.yml, its `- name:` line through the line before the next step."""
     lines = WORKFLOW.read_text().splitlines()
-    start = next(number for number, text in enumerate(lines) if text.strip() == "python3 - <<'EOF'")
-    end = next(number for number in range(start + 1, len(lines)) if lines[number].strip() == "EOF")
+    start = next(number for number, text in enumerate(lines) if text.strip() == f"- name: {name}")
     indent = len(lines[start]) - len(lines[start].lstrip())
-    return "\n".join(text[indent:] for text in lines[start + 1 : end]) + "\n"
+    end = next(
+        (n for n in range(start + 1, len(lines)) if lines[n].strip() and len(lines[n]) - len(lines[n].lstrip()) <= indent),
+        len(lines),
+    )
+    return lines[start:end]
 
 
-@pytest.mark.parametrize("case", CASES)
-def test_the_script_matches_the_workflows_heredoc(tmp_path, case):
-    """The port's proof: the same fixtures through the old body (run as the step ran it, `python3 -` from the
-    checkout's root) and the new script (from elsewhere, given the root) give the same stdout, status and
-    appended summary."""
-    files, _, _, _ = CASES[case]
-    root = plant(tmp_path / "checkout", files)
-    old_summary = summary_file(tmp_path, "old.md")
-    new_summary = summary_file(tmp_path, "new.md")
-    old = run([sys.executable, "-"], cwd=root, summary=old_summary, stdin=legacy_body())
-    new = run([sys.executable, str(SCRIPT), "--root", str(root)], cwd=tmp_path, summary=new_summary)
-    assert (new.returncode, new.stdout) == (old.returncode, old.stdout)
-    assert new_summary.read_text() == old_summary.read_text()
+def test_the_workflow_counts_with_one_command_from_the_checkouts_root():
+    """The step this script replaced: one command, after any Gradle outcome, from the workspace root (no
+    `working-directory`), so `scripts/` resolves and the default root is the checkout. No inline Python is
+    left in the workflow to drift from the script."""
+    body = [text.strip() for text in step("Every test ran") if not text.strip().startswith("#")]
+    assert "if: always()" in body, "it counts after a red test step too"
+    assert "run: python3 scripts/ci_android.py" in body
+    assert not any(text.startswith("working-directory:") for text in body)
+    assert "<<'EOF'" not in WORKFLOW.read_text() and "import xml" not in WORKFLOW.read_text()
 
 
 def test_an_unreadable_result_is_red_and_named_and_the_rest_still_counts(tmp_path):
