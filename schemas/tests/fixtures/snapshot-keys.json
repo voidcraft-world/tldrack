@@ -99,6 +99,7 @@
       "/notify",
       "/capture",
       "/wait",
+      "/wait-any",
       "/status",
       "/restorable",
       "/closed",
