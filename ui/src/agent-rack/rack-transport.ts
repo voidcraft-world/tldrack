@@ -79,6 +79,11 @@ export type RackAction =
     /** Open or close the DEVICES section. Session-less, and it crosses the transport
      *  because the document that owns the poller is the one that must stop polling. */
     | 'devices'
+    /** One press in the MEMORY section. Session-less; `value` is one of `MEMORY_ACTIONS` (open, close, the
+     *  OBSERVATIONS or ALL listing, MORE), never a toggle, and the host's owner reads it itself
+     *  (`shared-memory-client.ts` `parse_memory_action`). It crosses the transport because the document that
+     *  owns the reads is the one that must start and stop them. */
+    | 'memory'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses

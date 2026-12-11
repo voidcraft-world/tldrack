@@ -161,6 +161,8 @@ import { useUpdateStatus } from '../update/useUpdateStatus.ts';
 import { UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
 import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
+// Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
+const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
 const session_view = ref<'list' | 'graph'>('list');
 /** The ⚙ tray (font / renderer / typeface / refresh). Closed on every mount. */
 const settings_open = ref(false);
@@ -2854,6 +2856,8 @@ onUnmounted(() => {
             :focused="mission_focused" :disabled="frozen" @act="send_mission" />
 
         </div>
+        <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
+        <SharedMemoryBar v-if="payload?.memory" :memory="payload.memory" :disabled="frozen" @act="(press) => send('memory', undefined, press)" />
         <section v-if="device_rows" class="rack__devices">
             <button
                 type="button"
@@ -3338,10 +3342,11 @@ onUnmounted(() => {
    list the section would give up its own rows first. The head stays put while it scrolls. */
 .rack__devices { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .rack__devices-wait { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.55; }
-/* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS wears it
-   too, so the two sections under the list read as one band. */
+/* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS
+   and MEMORY wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
-.rack :deep(.missions__head) {
+.rack :deep(.missions__head),
+.rack :deep(.memory__head) {
     display: flex;
     justify-content: space-between;
     align-items: center;
