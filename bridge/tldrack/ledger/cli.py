@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import timezone
 from pathlib import Path
 
 import click
@@ -12,6 +13,8 @@ import click
 from tldrack.ledger.audience import CHILD_KINDS, CLASS_ORDER, measure
 from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, ingest, ledger_status, load_roots
+from tldrack.ledger.rack_calls import BRIDGE_PORTS, WINDOW_DAYS, render
+from tldrack.ledger.rack_calls import measure as measure_rack_calls
 from tldrack.ledger.store import connect, ledger_dir
 from tldrack.rack_metrics import resolve_metrics_path
 
@@ -152,6 +155,40 @@ def audience_cmd(days: float | None, metrics_path: Path | None, as_json: bool) -
     click.echo(f"FREE with children running · {free['n']} of {free['of']}  (the misses: ⚠️ shown while its own agents ran)")
     click.echo(f"HELD bg with children · {held_bg['n']} of {held_bg['of']}  (held, for the wrong reason)")
     click.echo(f"ALL with children · {every['n']} of {every['of']}")
+
+
+@ledger_group.command(name="rack-calls")
+@click.option("--days", type=float, default=WINDOW_DAYS, show_default=True, help="The window's length.")
+@click.option(
+    "--until",
+    type=click.DateTime(formats=["%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"]),
+    default=None,
+    help="The window's end (UTC); default the ledger's newest session start.",
+)
+@click.option("--port", "ports", type=int, multiple=True, help="A bridge port (repeatable); default the live and dev racks'.")
+@click.option(
+    "--sample", type=int, default=0, help="Also list N rack calls by ledger file id and tool-call id, to check by hand."
+)
+@click.option("--json", "as_json", is_flag=True)
+def rack_calls_cmd(days: float, until, ports: tuple[int, ...], sample: int, as_json: bool) -> None:
+    """How much of each cohort's context is rack call output (LEAD, worker, plain): the protocol is
+    `ledger/rack_calls.py`'s. Counts, bytes and verbs only."""
+    end = until.replace(tzinfo=timezone.utc).timestamp() if until else None
+    conn = connect(_require_dir(), readonly=True)
+    try:
+        result = measure_rack_calls(conn, days=days, until=end, ports=frozenset(ports) or BRIDGE_PORTS, sample=sample)
+    finally:
+        conn.close()
+    if as_json:
+        click.echo(json.dumps(result, indent=2))
+        return
+    for line in render(result):
+        click.echo(line)
+    for row in result.get("sample", []):
+        click.echo(
+            f"  sample · {row['cohort']:<6} file {row['file_id']:>6} · {row['call_id']} · {','.join(row['verbs'])} · "
+            f"result {row['result_bytes']} B · deferred {row['deferred_bytes']} B · mixed {row['mixed']}"
+        )
 
 
 @ledger_group.command(name="search")
