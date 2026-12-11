@@ -47,6 +47,7 @@ UNPRIMED = {
     # Legacy (step 6.8): `worker` was `crew` before 0.1.0, and the row still writes both for one release.
     "crew": "needs a LEAD run",
     "next_step": "the row's key needs the suggester's model; the envelope's is primed",
+    "plan": "needs a LEAD run or a synced checklist",
 }
 
 #: Prepended to test_standalone's RUNNER: the two inputs a sealed bridge must not read from this machine.

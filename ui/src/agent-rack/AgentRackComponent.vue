@@ -2555,6 +2555,11 @@ onUnmounted(() => {
                             <span v-if="mission_title(row.session)" class="row__mission"
                                 :title="mission_title(row.session) ?? undefined"
                                 :aria-label="mission_title(row.session) ?? undefined">◆</span>
+                            <!-- The count, beside the mission it may serve; its open item is the title.
+                                 Chosen by `terminal-status-logic.ts::parse_row_progress`. -->
+                            <span v-if="role_segment(row, 'progress')" class="row__progress" role="img"
+                                :title="role_segment(row, 'progress')!.title"
+                                :aria-label="role_segment(row, 'progress')!.title">{{ role_segment(row, 'progress')!.text }}</span>
                             <span v-if="detail_segments(row).length" class="row__text">
                                 <!-- The unusual model, inline ONLY while the rack is
                                      too narrow for the MODEL readout (`.row__model`). -->
@@ -3482,6 +3487,7 @@ onUnmounted(() => {
     .job__head { min-height: 44px; }
 }
 .row__mission { flex: 0 0 auto; color: var(--color-accent-green, #93ffd4); font-size: 10px; }
+.row__progress { flex: 0 0 auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--rack-muted); white-space: nowrap; }
 
 .row {
     grid-column: 1 / -1;

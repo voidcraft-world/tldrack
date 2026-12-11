@@ -745,3 +745,35 @@ test('with no change, the hold is the fresh list itself', () => {
     }));
     assert.deepEqual(hold_row_order(rows.map(rack_row_key), rows), rows);
 });
+
+// ── progress chip ──────────────────────────────────────────────────────────
+
+test('a row with progress carries 2/5 beside its name, the open item as its title', () => {
+    const rows = build_rack_rows(input({
+        sessions: [session({
+            session: 'vc-1', state: 'busy', model_label: 'Opus 5.5',
+            progress: { source: 'tasks', done: 2, total: 5, current: 'Wire it', title: null },
+        })],
+    }));
+    const chip = rows[0].segments?.find((s) => s.role === 'progress');
+    assert.equal(chip?.text, '2/5');
+    assert.equal(chip?.title, 'Now: Wire it · 2 of 5 tasks done');
+    assert.equal(rows[0].segments?.[1], chip, 'right after the name, where the DOM rack draws it');
+    assert.equal(rows[0].text, 'vc-1 \u00b7 2/5 \u00b7 Opus 5.5');
+});
+
+test('a row without progress has no chip', () => {
+    const rows = build_rack_rows(input({ sessions: [session({ session: 'vc-1', state: 'free', model_label: 'Opus 5.5' })] }));
+    assert.equal(rows[0].segments?.some((s) => s.role === 'progress'), false);
+    assert.equal(rows[0].text, 'vc-1 \u00b7 Opus 5.5');
+});
+
+test('a plan chip names its plan in the title', () => {
+    const rows = build_rack_rows(input({
+        sessions: [session({
+            session: 'lead-1', state: 'busy',
+            progress: { source: 'plan', done: 2, total: 5, current: null, title: 'Session progress' },
+        })],
+    }));
+    assert.equal(rows[0].segments?.find((s) => s.role === 'progress')?.title, '2 of 5 steps of Session progress done');
+});

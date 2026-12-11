@@ -86,6 +86,8 @@ const SAMPLE: Record<string, unknown> = {
     stuck: { kind: 'repeat_failure', count: 4, seconds: null },
     exited: true,
     exit_code: 3,
+    tasks: { done: 2, total: 5, current: 'Wire it' },
+    plan: { done: 1, total: 4, current: 'Draw the chip', title: 'Shelf progress' },
 };
 
 describe('the /snapshot row contract, from the page', () => {

@@ -33,6 +33,10 @@ import {
     AUTO_PROFILE_ID,
     parse_launch_pick,
     parse_session_row,
+    parse_progress,
+    parse_row_progress,
+    progress_label,
+    progress_title,
     parse_stop_failure,
     parse_session_rows,
     parse_transition_entry,
@@ -743,4 +747,72 @@ test('first-prompt label is validated without changing the session key', () => {
     for (const auto_name of [12, {}, 'x'.repeat(57), 'bad\nname', '']) {
         assert.equal(parse_session_row({ session: 'vc-1', auto_name })?.auto_name, undefined);
     }
+});
+
+// ── progress chip ──────────────────────────────────────────────────────────
+
+test('parse_row_progress reads 2/5 and its open item off the task list', () => {
+    const progress = parse_row_progress({ tasks: { done: 2, total: 5, current: 'Wire it' } });
+    assert.deepEqual(progress, { source: 'tasks', done: 2, total: 5, current: 'Wire it', title: null });
+    assert.equal(progress_label(progress!), '2/5');
+    assert.equal(progress_title(progress!), 'Now: Wire it · 2 of 5 tasks done');
+});
+
+test('parse_row_progress draws nothing without a list', () => {
+    assert.equal(parse_row_progress({}), null);
+    assert.equal(parse_row_progress({ tasks: null, plan: null }), null);
+    // An empty list is no list: no 0/0 chip.
+    assert.equal(parse_row_progress({ tasks: { done: 0, total: 0, current: null } }), null);
+});
+
+test('parse_progress refuses invalid totals and counts', () => {
+    const bad = [
+        { done: 3, total: 2, current: null },
+        { done: -1, total: 2, current: null },
+        { done: 1, total: 2.5, current: null },
+        { done: 1.5, total: 2, current: null },
+        { done: 1, total: Number.NaN, current: null },
+        { done: 1, total: '5', current: null },
+        { done: 1, total: 10_001, current: null },
+        { total: 5, current: null },
+        [2, 5],
+        'nope',
+    ];
+    for (const value of bad) assert.equal(parse_progress(value, 'tasks'), null, JSON.stringify(value));
+    // A finished list still counts: 5/5, nothing open.
+    assert.deepEqual(parse_progress({ done: 5, total: 5, current: null }, 'tasks'),
+        { source: 'tasks', done: 5, total: 5, current: null, title: null });
+});
+
+test('parse_progress sinks a source whose open item is the wrong shape', () => {
+    assert.equal(parse_progress({ done: 1, total: 2, current: 3 }, 'tasks'), null);
+    assert.equal(parse_progress({ done: 1, total: 2, current: 'a\u001b[31mb' }, 'tasks'), null);
+    assert.equal(parse_progress({ done: 1, total: 2, current: 'x'.repeat(201) }, 'tasks'), null);
+    assert.equal(parse_progress({ done: 1, total: 2, current: '' }, 'tasks')?.current, null);
+    assert.equal(parse_progress({ done: 1, total: 2 }, 'tasks')?.current, null);
+    // A title is read on a plan only.
+    assert.equal(parse_progress({ done: 1, total: 2, current: null, title: 7 }, 'plan'), null);
+    assert.equal(parse_progress({ done: 1, total: 2, current: null, title: 7 }, 'tasks')?.title, null);
+});
+
+test('parse_row_progress prefers a valid plan and falls back to valid tasks', () => {
+    const tasks = { done: 1, total: 3, current: 'Build' };
+    const plan = { done: 2, total: 5, current: 'Draw the chip', title: 'Session progress' };
+    const both = parse_row_progress({ plan, tasks });
+    assert.deepEqual(both, { source: 'plan', done: 2, total: 5, current: 'Draw the chip', title: 'Session progress' });
+    assert.equal(progress_title(both!), 'Now: Draw the chip · 2 of 5 steps of Session progress done');
+    assert.equal(parse_row_progress({ plan: { done: 9, total: 5, current: null }, tasks })?.source, 'tasks');
+    assert.equal(parse_row_progress({ plan: null, tasks })?.source, 'tasks');
+    assert.equal(progress_title(parse_row_progress({ plan: { done: 0, total: 4, current: null } })!), '0 of 4 steps done');
+});
+
+test('parse_session_row turns a malformed progress source into null and keeps a good one', () => {
+    const row = parse_session_row({
+        session: 'a', state: 'busy',
+        tasks: { done: 7, total: 5, current: 'x' },
+        plan: { done: 2, total: 5, current: 'Ship', title: 'Plan', extra: true },
+    });
+    assert.equal(row?.tasks, null);
+    assert.deepEqual(row?.plan, { done: 2, total: 5, current: 'Ship', title: 'Plan' });
+    assert.equal('plan' in (parse_session_row({ session: 'b', state: 'free' }) ?? {}), false);
 });
