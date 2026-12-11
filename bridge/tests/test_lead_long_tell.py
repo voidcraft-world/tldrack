@@ -8,7 +8,7 @@ import stat
 
 import pytest
 
-from lead_fakes import CLAUDE_BOX, NOTE, build, launch_and_start, ok, worker_appears, worker_reads
+from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, worker_appears
 
 from tldrack.lead import brief
 from tldrack.lead.service import REFUSED_COPY_CHARS, TELL_MAX
@@ -16,6 +16,20 @@ from tldrack.lead.tells import DELIVERED, QUEUED, REFUSED, receipt_text
 from tldrack.pane_typist import LINE_MAX, PaneTypist, one_line, typed_intact
 
 DRAFT = CLAUDE_BOX.replace("\n❯", "\n❯ the operator is typing", 1)
+
+#: A review note as a lead writes one: paragraphs, a list, a code block, several scripts, indentation, a
+#: double space, and a last line with no line break after it. Exactly 3,000 characters.
+_PARTS = (
+    "Review of S7 — three findings, one blocker.\n\n",
+    "1. `verb_tell` flattens the text:  two spaces become one.\n",
+    "2. Ünïcödé survives: 日本語のメモ, русский текст, emoji 🚀✅, math ∑∫√.\n",
+    "\t3. A tab-indented line stays tab-indented.\n\n",
+    "```python\ndef f(x):\n    return x  # indentation is content\n```\n\n",
+)
+_HEAD = "".join(_PARTS)
+_LAST = "FINAL LINE: merge only after the three fixes land — ✓ end."
+NOTE = _HEAD + ("Filler paragraph, kept word for word. " * 200)[: 3000 - len(_HEAD) - len(_LAST) - 1] + "\n" + _LAST
+assert len(NOTE) == 3000 and NOTE.endswith(_LAST) and not NOTE.endswith("\n")
 
 
 @pytest.fixture
@@ -31,6 +45,14 @@ def rack(tmp_path):
 
 def receipt(service, lead, tell):
     return ok(service.handle("receipt", {"tell": tell}, lead))
+
+
+def worker_reads(line: str) -> bytes:
+    """What the worker does with the line it was typed: open the one single-quoted path and read it."""
+    note = brief.note_of(line)
+    assert note is not None, line
+    with open(note["path"], "rb") as handle:
+        return handle.read()
 
 
 def marker_len(service, run_id, source=None) -> int:
