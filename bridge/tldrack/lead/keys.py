@@ -135,6 +135,8 @@ LEAD_VERBS = frozenset(
         "adopt",
         "cap",
         "scope",
+        "hold",
+        "resume",
     }
 )
 WORKER_VERBS = frozenset({"brief", "ask", "progress", "ready", "report"})

@@ -44,3 +44,35 @@ describe('an overdue LEAD wake', () => {
         assert.equal(later.stalled?.paged, 'due');
     });
 });
+
+/** The operator's hold on the wire (`bridge/tldrack/lead/runs.py` § A HELD RUN): additive, like the stall. */
+describe('a held LEAD run', () => {
+    const hold = {
+        at: 1764300000, by: 'lead-one', reason: 'operator: stop after S3',
+        waiting: { events: 2, questions: 1, blocking: 1, decisions: 0 },
+    };
+    const run = {
+        id: 'R1128-a592', title: 'Wave 2', state: 'open', lead_session: 'lead-one', lead_live: true, profile: null,
+        plan_path: null, created_at: 1764300000, steps: [], decisions: [],
+    };
+
+    it('rides the lead row and the run, with what waits behind it', () => {
+        assert.deepEqual(session_lead_schema.parse({ run: 'R1', open_decisions: 0, hold }).hold, hold);
+        assert.equal(lead_run_schema.parse({ ...run, hold }).hold?.waiting.blocking, 1);
+    });
+
+    it('reads a reason the bridge cut at 400 code points, astral ones included', () => {
+        const emoji = '\u{1F6D1}'.repeat(400); // 400 code points, 800 UTF-16 units
+        assert.equal(session_lead_schema.parse({ run: 'R1', open_decisions: 0, hold: { ...hold, reason: emoji } }).hold?.reason, emoji);
+        const over = '\u{1F6D1}'.repeat(401);
+        assert.equal(session_lead_schema.parse({ run: 'R1', open_decisions: 0, hold: { ...hold, reason: over } }).hold, null);
+    });
+
+    it('reads an older bridge as never held, and keeps the row when a hold cannot be read', () => {
+        assert.equal(session_lead_schema.parse({ run: null, open_decisions: 0 }).hold, undefined);
+        assert.equal(lead_run_schema.parse(run).hold, undefined);
+        const row = session_lead_schema.parse({ run: 'R1', open_decisions: 3, hold: { at: 'yesterday' } });
+        assert.equal(row.open_decisions, 3);
+        assert.equal(row.hold, null);
+    });
+});

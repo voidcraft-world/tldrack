@@ -286,7 +286,8 @@ def _flush(typist, rows=None):
 def test_a_line_queued_before_the_binding_rung_reads_unbound_and_unkept(tmp_path):
     path = tmp_path / "rack.sqlite"
     conn = sqlite3.connect(path, isolation_level=None)
-    before = len(MIGRATIONS) - 1  # this rung is the last
+    # The rung that binds and keeps lines, found by what it does: a later rung moves it off the end.
+    (before,) = [n for n, rung in enumerate(MIGRATIONS) if "ADD COLUMN after " in rung]
     for script in MIGRATIONS[:before]:
         conn.executescript(script)
     conn.execute(f"PRAGMA user_version = {before}")

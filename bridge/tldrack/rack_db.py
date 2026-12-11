@@ -286,6 +286,12 @@ UPDATE lead_steps SET spawned_at = (
 );
 """
 
+#: An intentional hold on a run, `{at, by, reason}` as JSON, NULL while the run is not held: owned by
+#: lead/runs.py § A HELD RUN — see the note there.
+_SCHEMA_V15 = """
+ALTER TABLE lead_runs ADD COLUMN hold TEXT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -301,6 +307,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V12,
     _SCHEMA_V13,
     _SCHEMA_V14,
+    _SCHEMA_V15,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

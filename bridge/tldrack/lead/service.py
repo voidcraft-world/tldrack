@@ -66,6 +66,7 @@ it only once the watcher has proven the worker, a live row whose parent is the r
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -136,6 +137,9 @@ from tldrack.lead.runs import (
     branch_for,
     ci_overlay,
     deps_met,
+    hold_view,
+    held_refusal,
+    hold_words,
     merged_overlay,
     next_actions,
     outside_steps,
@@ -235,6 +239,8 @@ LEAD_VERBS = (
     "ready",
     "report",
     "scope",
+    "hold",
+    "resume",
 )
 MAX_PLAN_BYTES = 256 * 1024
 EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit"})
@@ -255,6 +261,8 @@ WORKER_PERMISSION_MODE = "auto"
 WAITING_SHOWN_SECONDS = 60.0
 #: The typist's queue kind of a lead's wake line (§ THE WAKE).
 WAKE_KIND = "wake"
+#: Why an untyped wake line is taken back from a held run (§ THE WAKE, 0).
+HELD_WAKE = "the run is held"
 QUEUED_ID_RE = re.compile(r"T-(\d{1,12})")
 #: The background wait (§ THE BACKGROUND WAIT): the longest one request blocks (the CLI asks again at once, so a
 #: dead client holds a thread no longer than this), how often a blocked request reads the store again whatever it
@@ -422,6 +430,9 @@ class LeadService:
         self.stall_seconds = stall_seconds
         self.stalls = stall.StallBook(run_root / "stalls.json", log=bridge.log)
         self._stalled: dict[str, dict] = {}
+        # Each held run's `hold_view`, refreshed on every tick and at `lead hold` / `lead resume`: `/snapshot` reads it on
+        # every build without touching the store (runs.py § A HELD RUN).
+        self._held: dict[str, dict] = {}
         # When the watcher last ticked, on the wall clock and on `monotonic`: their two deltas tell the machine's
         # sleep from a slow tick (lead/stall.py `slept`). None until this bridge's first tick, which is no sleep:
         # a restart keeps the persisted clocks.
@@ -900,7 +911,8 @@ class LeadService:
                 raise LeadError(f"{err}. Start the lead without a plan and name it yourself") from err
         # A resumed run's boundary rides in the new lead's first line; an unrecorded one is asked for below.
         scope = brief.scope_words(run.get("scope"), self._scope_question(run)) if run is not None else None
-        first = brief.launch_prompt(run["id"] if run else None, plan_path, scope)
+        # A RESUME changes who leads, never the hold (runs.py § A HELD RUN): the new lead hears it in its first line.
+        first = brief.launch_prompt(run["id"] if run else None, plan_path, scope, run.get("hold") if run else None)
         # The lead's key, bound to the conversation this launch names, is on disk before Claude starts, so its
         # first command finds it (lead/keys.py). A RESUME re-issues the run's identity: whatever conversation held
         # the run's key before (a lead resumed in another host) loses it here.
@@ -991,6 +1003,7 @@ class LeadService:
             outside=view["outside"],
             wake=wake,
             stalled=self._stalled_view(run["id"]),
+            hold=run.get("hold"),
         )
         return 200, {
             "ok": True,
@@ -1007,6 +1020,7 @@ class LeadService:
             "merge": view["merge"],
             "wait": wait,
             "scope": run.get("scope"),
+            "hold": run.get("hold"),
             "wake": wake,
         }
 
@@ -1154,6 +1168,15 @@ class LeadService:
     #    whose turn no pane shows, while its harness keeps acting by key (a verb, or a tool call or prompt its
     #    pane-less hooks relay) within the grace, since that lead is mid-turn and re-arms when the turn ends. A
     #    harness that never comes back stops all three, so its run stalls and pages once the grace is over.
+    # 9. A HELD RUN (runs.py § A HELD RUN). A held run's wait hands over nothing: its events stay unwoken, for
+    #    the one wake at the resume. It says held (`held` and its text, at once on the lead's own arm, then on
+    #    every slice) and keeps blocking, because its exit would be a wake; it is the resume's wake, since
+    #    `hold_lifted` is news. `_claim` reads the hold under `_lock`, which `lead hold` commits under, so a wait
+    #    that read an event just before the hold landed cannot hand it over after. Its being armed changes no stall
+    #    clock: a held run has none (§ THE WAKE, 0), and the resume starts one afresh. At the resume the wait hands
+    #    over `hold_lifted` itself, newer than every event that waited (`_resume_wake`), so its handoff covers them
+    #    all; and 7's grace for an armed wait counts from the resume for such an event (runs.py `last_lift`), or
+    #    the pane path would take each one at the resume and wake the lead a second time.
 
     def verb_wait(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead wait`: block until this lead's run has news, then answer with one event (§ THE BACKGROUND WAIT).
@@ -1187,9 +1210,14 @@ class LeadService:
             self.bridge.on_change()
         cursor = max(after or 0, self.runs.wait_cursor(run_id))
         deadline = time.monotonic() + min(float(slice_), WAIT_SLICE_MAX)
+        if first and run.get("hold"):  # § 9: said at once, so the lead knows why it hears nothing
+            return 200, self._held_wait(run_id, run["hold"], cursor)
         while True:
-            event = self._next_for_wait(run_id, cursor)
+            hold = self.runs.run(run_id).get("hold")
+            event = None if hold else self._resume_wake(run_id, self._next_for_wait(run_id, cursor))
             claim = self._claim(run_id, waiter, event) if event is not None else None
+            if claim == "held":  # held since the look above (§ 9): it waits for the resume
+                event, hold = None, self.runs.run(run_id).get("hold")
             if claim == "superseded":
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
             if claim == "taken":
@@ -1205,6 +1233,8 @@ class LeadService:
                 }
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if hold:
+                    return 200, self._held_wait(run_id, hold, cursor)
                 return 200, {"ok": True, "run": run_id, "event": None, "cursor": cursor}
             with self.runs.arrived:
                 self.runs.arrived.wait(min(remaining, WAIT_POLL_SECONDS))
@@ -1218,17 +1248,42 @@ class LeadService:
             if not self._arm(run_id, waiter, False):
                 return 200, {"ok": True, "run": run_id, "superseded": True, "text": brief.wait_superseded(run_id)}
 
+    def _resume_wake(self, run_id: str, event: dict | None) -> dict | None:
+        """§ THE BACKGROUND WAIT, 9: an event that waited out a hold is handed over as the resume, `hold_lifted`,
+        which is newer than all of them: one wake for the lot, and `lead status` lists each. Any other: itself."""
+        if event is None or event["kind"] == "hold_lifted":
+            return event
+        lift = self.runs.last_lift(run_id)
+        if lift is None or lift["id"] < event["id"] or lift["delivered_at"] is not None or lift["woken_at"] is not None:
+            return event
+        return lift
+
+    @staticmethod
+    def _held_wait(run_id: str, hold: Mapping, cursor: int) -> dict:
+        """A held run's wait answer (§ THE BACKGROUND WAIT, 9): no event, so the CLI keeps blocking, and why."""
+        return {
+            "ok": True,
+            "run": run_id,
+            "event": None,
+            "cursor": cursor,
+            "held": dict(hold),
+            "text": brief.wait_held(run_id, hold),
+        }
+
     def _claim(self, run_id: str, waiter: str, event: Mapping) -> str:
         """§ THE BACKGROUND WAIT, 5, at the moment of the handoff: ONE check and ONE record under the lock, so a newer
         wait arming between this waiter's last look and its answer cannot make two of them hand over one event.
         `superseded`: a newer wait is armed, this one answers nothing. `taken`: another waiter of this lead was
         handed this event within `WAIT_GRACE_SECONDS` (its exit is the wake; its lost ack is re-delivered only
-        after that). `handed`: this waiter has it, and is no longer armed."""
+        after that). `held`: the run was held since the caller looked (§ 9), and nothing is handed over.
+        `handed`: this waiter has it, and is no longer armed."""
         now = self._clock()
         with self._lock:
             current = self._waiters.get(run_id)
             if current is None or current[0] != waiter:
                 return "superseded"
+            if self.runs.run(run_id).get("hold"):
+                return "held"
             handed = self._handed.get(run_id)
             if handed is not None and handed[2] != waiter and event["id"] <= handed[0] and now - handed[1] < WAIT_GRACE_SECONDS:
                 return "taken"
@@ -1261,6 +1316,7 @@ class LeadService:
             current = self._waiters.get(run_id)
             armed = current is not None and now - current[1] < WAIT_ARMED_SECONDS
             handed_id, handed_at, _ = self._handed.get(run_id, (0, 0.0, ""))
+        lifted = float((self.runs.last_lift(run_id) or {}).get("at") or 0.0)  # § 9: news from the resume on
         record = self.runs.wait_record(run_id)
         if record is not None and record["awake_due"] and int(record["cursor"]) >= handed_id:
             handed_id, handed_at = int(record["cursor"]), max(handed_at, float(record["acked_at"]))
@@ -1268,7 +1324,7 @@ class LeadService:
         def held(event: Mapping) -> bool:
             if event["id"] <= handed_id:
                 return now - max(handed_at, turn) < WAIT_GRACE_SECONDS
-            return armed and now - max(float(event["at"]), turn) < WAIT_GRACE_SECONDS
+            return armed and now - max(float(event["at"]), turn, lifted) < WAIT_GRACE_SECONDS
 
         return held
 
@@ -1572,6 +1628,10 @@ class LeadService:
             raise LeadError(f"{step['step_id']} already has work: use `spawn {step['step_id']} --follow-up`", 409)
         if mode == "fresh" and follow_up:
             follow_up = False
+        if run.get("hold"):
+            # First, so a held run's spawn is refused before any other check (runs.py § A HELD RUN). A respawn reads the
+            # hold again right before its kill (`_kill_unstarted`), and `note_spawn` once more inside its claim.
+            raise LeadError(f"{step['step_id']} is not spawned: {held_refusal(run['hold'])}", 409)
         why = scope_refusal(run, step)
         if why is not None:
             # The boundary refuses first, and the cap is said with it: a lead that asks the operator to move the
@@ -1634,9 +1694,8 @@ class LeadService:
         if step["kind"] == "change" and not run.get("group_id"):
             run = self._ensure_group(run, base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
-        if respawn:
-            self._kill_unstarted(run, step, live, "respawn", spawning=True)
-        self.runs.note_spawn(
+        claim = functools.partial(
+            self.runs.note_spawn,
             run["id"],
             step["step_id"],
             expect=(step["state"],),
@@ -1645,6 +1704,10 @@ class LeadService:
             profile=profile,
             follow_up=follow_up,
         )
+        if respawn:
+            self._kill_unstarted(run, step, live, "respawn", spawning=True, claim=claim)
+        else:
+            claim()
         # Tells still waiting for this session were meant for the worker this spawn replaces: they never arrive, and
         # their receipts say so. Typed ones too: a spawn starts only with no live worker there (§ A TELL WHILE ITS
         # WORKER SPAWNS).
@@ -2176,6 +2239,8 @@ class LeadService:
         at once (`merged_overlay`), and `lead close` closes the step."""
         _, run = self._lead(caller, self._live())
         step_id = self.runs.step(run["id"], str(payload.get("step")))["step_id"]
+        if run.get("hold"):  # runs.py § A HELD RUN; read again right before the merge is sent (`_merge`)
+            return 409, {"ok": False, "code": "held", "error": f"nothing is merged: {held_refusal(run['hold'])}"}
         key = (run["id"], step_id)
         with self._merging_lock:
             if key in self._merging:
@@ -2275,6 +2340,9 @@ class LeadService:
             claim = facts.claim_head or ""
             if not merge_fits(self._clock(), end):
                 return out_of_time(f"to merge PR {number} and record it")
+            hold = self.runs.run(run["id"]).get("hold")
+            if hold:  # a `lead hold` that landed while this read the PR or waited to retry (runs.py § A HELD RUN)
+                return refuse(409, "held", f"PR {number} is not merged: {held_refusal(hold)}")
             # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
             exit_code, out = self._gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
             if exit_code == 0:
@@ -2631,11 +2699,23 @@ class LeadService:
         if why:
             raise LeadError(f"{step['step_id']}'s worker ({step['worker_session']}) is live and {why}: no {verb} of it", 409)
 
-    def _kill_unstarted(self, run: Mapping, step: Mapping, live: Mapping[str, dict], verb: str, *, spawning: bool = False) -> str:
+    def _kill_unstarted(
+        self,
+        run: Mapping,
+        step: Mapping,
+        live: Mapping[str, dict],
+        verb: str,
+        *,
+        spawning: bool = False,
+        claim: Callable[[], object] | None = None,
+    ) -> str:
         """Kill this step's live worker when `_unstarted_refusal` finds nothing, else refuse naming the failing
         check. Returns the session killed. Its waiting lines go with it; its worktree and branch stay.
-        `spawning`: a respawn, which re-reads the operator's boundary just before the kill, so a scope narrowed
-        since `verb_spawn` checked it leaves the worker alive rather than killed with no successor."""
+        `spawning`: a respawn, which re-reads the operator's boundary and hold just before the kill, so a scope narrowed
+        or a hold set since `verb_spawn` checked leaves the worker alive rather than killed with no successor. `claim`:
+        the respawn's `note_spawn`, taken right after the kill. The hold read, the kill and the claim are one `_typing`
+        block, which `lead hold` commits under too, so no hold lands anywhere between the read and the claim. A respawn
+        holds its step's lock around all of it, taken before `_typing` (§ A TELL WHILE ITS WORKER SPAWNS)."""
         session = step["worker_session"]
         self._refuse_unless_unstarted(step, self._unstarted_refusal(run, step, live), verb)
         with self._typing:  # no flush is mid-submit while this holds
@@ -2647,7 +2727,11 @@ class LeadService:
                 why = "its pane draws a running turn"
             self._refuse_unless_unstarted(step, why, verb)
             if spawning:
-                past = scope_refusal(self.runs.run(run["id"]), self.runs.step(run["id"], step["step_id"]))
+                now_run = self.runs.run(run["id"])
+                if now_run.get("hold"):
+                    why = held_refusal(now_run["hold"])
+                    raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {why}", 409)
+                past = scope_refusal(now_run, self.runs.step(run["id"], step["step_id"]))
                 if past is not None:
                     raise LeadError(f"{step['step_id']} is not respawned and its worker lives: {past}", 403)
             status, body = self.bridge.kill(session)
@@ -2655,6 +2739,8 @@ class LeadService:
                 raise LeadError(f"the kill failed: {body.get('error') or status}", 500)
             # The pane is gone: a line typed into it goes too (`typed_too`), or it waits a day and holds the next brief.
             self.typist.drop_pending(session, f"its worker was killed by {verb}, never started", typed_too=True)
+            if claim is not None:
+                claim()
         self.runs.event(run["id"], "killed_unstarted", step["step_id"], {"session": session, "verb": verb})
         return session
 
@@ -2762,15 +2848,89 @@ class LeadService:
         run = self.runs.run(run["id"])
         asked, failed = self._ask_scope_after(run) if run.get("scope") is None else (self._scope_question(run), None)
         line = brief.scope_line(run.get("scope"), asked, self._outside(run))
-        text = f"You lead {run['id']} · {run['title']} now. {line}{f' {failed}.' if failed else ''} Run `{brief.CLI} status`."
+        # An adoption changes who leads, never the hold (runs.py § A HELD RUN): the adopter hears it first thing.
+        held = f" {brief.hold_line(run['hold'])}" if run.get("hold") else ""
+        text = (
+            f"You lead {run['id']} · {run['title']} now. {line}{held}{f' {failed}.' if failed else ''} Run `{brief.CLI} status`."
+        )
         return 200, {
             "ok": True,
             "run": run["id"],
             "scope": run.get("scope"),
+            "hold": run.get("hold"),
             "text": text,
             **({"scope_ask_failed": failed} if failed else {}),
             **({"label": label} if label else {}),
         }
+
+    # ── a held run (runs.py § A HELD RUN) ───────────────────────────────────────
+
+    def verb_hold(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead hold --reason "…"`: the operator said stop here. Stored on the run, so a compacted, restarted or
+        adopting lead reads it; and the wake and LEAD STALLED stand down at once, not on the next tick."""
+        live = self._live()
+        row, run = self._lead(caller, live)
+        by = row["session"] if row is not None else run.get("lead_session")
+        with self._typing:  # no flush types a wake line between the commit and the take-back (§ THE WAKE, 0)
+            with self._lock:  # and no background wait hands an event over across it (§ THE BACKGROUND WAIT, 9)
+                held = self.runs.hold(run["id"], by=by, reason=payload.get("reason"))
+            self._wake(held, live)
+        if self._watch_stall(held, live) | self._watch_hold(held):
+            self.bridge.on_change()
+        steps = self.runs.steps(run["id"])
+        moving = [s["step_id"] for s in steps if s["state"] == "spawning" or self._worker_row(s, live) is not None]
+        still = f" {', '.join(moving)} keep working and their events wait for you." if moving else ""
+        text = f"{run['id']} is {hold_words(held['hold'])}.{still} {brief.HELD_TAIL}"
+        return 200, {"ok": True, "run": run["id"], "hold": held["hold"], "in_flight": moving, "text": text}
+
+    def verb_resume(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`lead resume --operator-said "…"`: the operator's own prompt lifted the hold, and their words are kept on
+        `hold_lifted`. Not RESUME or `adopt`, which change who leads a run. The run continues within the scope it had;
+        what waited rides the one wake `hold_lifted` rearms."""
+        live = self._live()
+        _, run = self._lead(caller, live)
+        said = payload.get("operator_said")
+        resumed = self.runs.lift_hold(run["id"], by=run.get("lead_session"), operator_said=said)
+        if self._watch_hold(resumed):
+            self.bridge.on_change()
+        line = brief.scope_line(resumed.get("scope"), self._scope_question(resumed), self._outside(resumed))
+        waited = resumed["waiting"]
+        news = f" {waited} event{'s' if waited != 1 else ''} waited out the hold." if waited else ""
+        text = (
+            f"{run['id']} resumed: it was {hold_words(resumed['lifted'])}.{news} {line} "
+            f"Run `{brief.CLI} status`: its NEXT is yours again."
+        )
+        return 200, {"ok": True, "run": run["id"], "lifted": resumed["lifted"], "scope": resumed.get("scope"), "text": text}
+
+    def _hold_view(self, run: Mapping) -> dict | None:
+        """`hold_view` of a held run, counted from the store now; None for a run that is not held."""
+        hold = run.get("hold")
+        if not hold:
+            return None
+        questions = self.runs.questions(run["id"])
+        return hold_view(
+            hold,
+            events=len(self.runs.unwoken(run["id"])),
+            questions=len(questions),
+            blocking=sum(1 for q in questions if q["blocking"]),
+            decisions=len(self.inbox.open_rows(run["id"])),
+        )
+
+    def _watch_hold(self, run: Mapping) -> bool:
+        """Refresh the row's `hold` for one run. True when what the rack draws changed."""
+        view = self._hold_view(run)
+        with self._lock:
+            previous = self._held.get(run["id"])
+            if view is None:
+                self._held.pop(run["id"], None)
+            else:
+                self._held[run["id"]] = view
+        return view != previous
+
+    def _held_view(self, run_id: str) -> dict | None:
+        with self._lock:
+            view = self._held.get(run_id)
+        return json.loads(json.dumps(view)) if view is not None else None
 
     # ── the operator's boundary (runs.py § THE OPERATOR'S BOUNDARY) ────────────
 
@@ -3006,6 +3166,8 @@ class LeadService:
                     # The operator's boundary (runs.py § THE OPERATOR'S BOUNDARY): null while unrecorded.
                     "scope": run.get("scope"),
                     "scope_text": brief.scope_words(run.get("scope"), self._scope_question(run), outside),
+                    # The operator's hold and what waits behind it (runs.py `hold_view`), or null (§ A HELD RUN).
+                    "hold": self._hold_view(run),
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
@@ -3072,6 +3234,8 @@ class LeadService:
                     "merge": self._merge_of(row.get("session") or ""),
                     # The rack's LEAD STALLED: owned by lead/stall.py — see the note there. Null while none is open.
                     "stalled": self._stalled_view(role[1]) if role[1] else None,
+                    # The operator's hold and what waits behind it, or null: runs.py § A HELD RUN.
+                    "hold": self._held_view(role[1]) if role[1] else None,
                 }
             }
         worker = {"run": role[1], "step": role[2]}
@@ -3152,14 +3316,16 @@ class LeadService:
         return brief.worker_context(role[1], role[2])
 
     def _scope_of(self, run_id: str | None) -> str | None:
-        """A lead prompt's scope sentence, or None when it leads no run."""
+        """A lead prompt's scope sentence, and its hold's while it is held (runs.py § A HELD RUN), or None when it
+        leads no run."""
         if not run_id:
             return None
         try:
             run = self.runs.run(run_id)
         except LeadError:
             return None
-        return brief.scope_line(run.get("scope"), self._scope_question(run), self._outside(run))
+        line = brief.scope_line(run.get("scope"), self._scope_question(run), self._outside(run))
+        return f"{line} {brief.hold_line(run['hold'])}" if run.get("hold") else line
 
     def _lead_id_of(self, session: str) -> str | None:
         with self._lock:
@@ -3195,6 +3361,10 @@ class LeadService:
     #    in the same tick.
     # 5. SAY SO. An overdue wake is shown in `lead status`, drawn LEAD STALLED on the rack and paged to the operator
     #    once per episode: owned by lead/stall.py — see the note there.
+    #
+    # 0. A HELD RUN (runs.py § A HELD RUN) types no wake: 2 takes back its untyped lines, 3 queues none, and 5 opens
+    #    no episode and closes an open one. Its events wait unwoken; `hold_lifted` wakes, so the resume's one line
+    #    carries them all, and the stall clock starts at the resume.
 
     def tick(self) -> None:
         runs = self.runs.runs()
@@ -3232,6 +3402,7 @@ class LeadService:
             except Exception as err:  # one run's stall may never cost another run its tick
                 self.bridge.log(f"lead watcher: {run['id']}'s stall record dropped ({type(err).__name__}: {err})")
                 self.stalls.put(run["id"], None)
+            changed |= self._watch_hold(run)
         changed |= self._forget_stalls(r["id"] for r in open_runs)
         if changed or typed:
             self.bridge.on_change()
@@ -3379,10 +3550,15 @@ class LeadService:
     def _wake(self, run: Mapping, live: Mapping[str, dict]) -> bool:
         """§ THE WAKE, 1 to 3, for one run; the caller holds `_typing`. True when the store changed."""
         run_id = run["id"]
+        # The hold as stored NOW, not as `run` read it: a tick reads its runs, observes them (slowly), then wakes, and a
+        # `lead hold` committed in between must still type nothing. `verb_hold` commits under `_typing`, so no flush
+        # can type a line between its commit and its own `_wake` (§ THE WAKE, 0).
+        run = {**run, "hold": self.runs.run(run_id).get("hold")}
         changed = self._settle_wakes(run_id)
         covered = self.runs.wake_cover(run_id)
         lines = self.typist.lines(covered)
         lead = self._lead_row(run, live)
+        on_hold = bool(run.get("hold"))
         held = self._wait_holds(run_id, lead)
         loose = [e for e in self.runs.unwoken(run_id) if e.get("wake_id") is None]
         open_lines: list[int] = []  # untyped wake lines waiting for this lead: the ones new events may join
@@ -3403,6 +3579,8 @@ class LeadService:
                 reason = "the lead moved to another session"
             elif not unread and not typed:
                 reason = "read in lead status"
+            elif on_hold and not typed:
+                reason = HELD_WAKE
             elif not typed and all(held(e) for e in unread):
                 reason = "handed to the lead's background wait"  # § THE BACKGROUND WAIT, 7
             else:
@@ -3415,7 +3593,7 @@ class LeadService:
             loose += unread
             changed = True
         loose = [e for e in loose if not held(e)]  # the background wait's for now (§ THE BACKGROUND WAIT, 7)
-        if lead is None or not loose:
+        if lead is None or not loose or on_hold:
             return changed
         for wake_id in open_lines:  # § THE WAKE, 3: never typed, so the new events join it
             if self.typist.drop(wake_id, "superseded by a wake with newer events") is not None:
@@ -3447,7 +3625,8 @@ class LeadService:
             line = next((i for i in self.typist.pending() if i["id"] == wake_id), None)
             line = line or self.typist.lines([wake_id]).get(wake_id)
         tried = bool(line and (line.get("hold") or line.get("last_hold") or line.get("typed_at")))
-        reason = stall.why_unheard(line, lead, TURN_STATES, waiting)
+        on_hold = bool(run.get("hold")) and not (line and line.get("typed_at"))
+        reason = stall.HELD if on_hold else stall.why_unheard(line, lead, TURN_STATES, waiting)
         return stall.outstanding(unheard, reason=reason, tried=tried, now=self._clock())
 
     def _stalled_view(self, run_id: str) -> dict | None:
@@ -3458,6 +3637,14 @@ class LeadService:
     def _watch_stall(self, run: Mapping, live: Mapping[str, dict], *, after_gap: bool = False) -> bool:
         """§ THE WAKE, 5, for one run: open or close its episode, page the operator once. True when the row changed."""
         run_id, now = run["id"], self._clock()
+        if run.get("hold"):
+            # Nobody is late for a run the operator stopped (§ THE WAKE, 0). No record kept: the first tick after the
+            # resume starts the clock afresh (lead/stall.py `advance`), never at an event that waited out the hold.
+            if (self.stalls.get(run_id) or {}).get("episode") is not None:
+                self.bridge.log(f"lead watcher: {run_id} is held: its {stall.STALLED} episode is over")
+            self.stalls.put(run_id, None)
+            with self._lock:
+                return self._stalled.pop(run_id, None) is not None
         lead = self._lead_row(run, live)
         unheard = self.runs.unwoken(run_id)
         waiting = self._wait_serves(run, lead, unheard)
@@ -3511,14 +3698,17 @@ class LeadService:
         return view != previous
 
     def _forget_stalls(self, open_ids: Iterable[str]) -> bool:
-        """An ended run's episode ends with it. True when a drawn LEAD STALLED went."""
+        """An ended run's episode ends with it, and its hold view. True when a drawn LEAD STALLED or HELD went."""
         keep = set(open_ids)
         self.stalls.keep_only(keep)
         with self._lock:
             gone = [k for k in self._stalled if k not in keep]
             for key in gone:
                 del self._stalled[key]
-        return bool(gone)
+            ended = [k for k in self._held if k not in keep]
+            for key in ended:
+                del self._held[key]
+        return bool(gone or ended)
 
     def start(self) -> None:
         if self._thread is not None:

@@ -661,6 +661,27 @@ def end(report: str) -> None:
 
 
 @lead.command()
+@click.option("--reason", required=True, help="The operator's words: why the run stops here.")
+def hold(reason: str) -> None:
+    """Hold the run where it is, because the operator said so: no spawn, merge or end until their own prompt lifts it,
+    and no wake or LEAD STALLED meanwhile. Workers already running keep working (lead/runs.py § A HELD RUN)."""
+    show(post("hold", {"reason": reason}))
+
+
+@lead.command()
+@click.option(
+    "--operator-said",
+    "operator_said",
+    required=True,
+    help="The operator's own prompt that lifts the hold, quoted. Kept in the run's history.",
+)
+def resume(operator_said: str) -> None:
+    """Lift the operator's hold, only when the operator's own prompt says so: the run continues within its scope, and
+    NEXT is yours again. Never on your own judgment. Not `adopt`, which takes over a run whose lead is gone."""
+    show(post("resume", {"operator_said": operator_said}))
+
+
+@lead.command()
 @click.argument("run_id")
 def adopt(run_id: str) -> None:
     """Lead a run whose lead is gone (the operator said "resume <run>"). The run's key moves to this
@@ -686,6 +707,7 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
     waiter = secrets.token_urlsafe(12)
     deadline = time.monotonic() + timeout if timeout else None
     backoff = WAIT_BACKOFF[0]
+    told_held = False
     body: dict = {"waiter": waiter, "first": True, "slice": WAIT_SLICE, **({"after": after} if after is not None else {})}
     while True:
         try:
@@ -715,8 +737,15 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
         if answer.get("superseded") or answer.get("run") is None:
             show(answer, as_json=as_json)
             return
+        if answer.get("held") and not told_held:  # said once; the wait keeps blocking (§ THE BACKGROUND WAIT, 9)
+            click.echo(answer["text"], err=True)
+            told_held = True
+        elif not answer.get("held"):
+            told_held = False
         if deadline is not None and time.monotonic() >= deadline:
             text = f"no news for {int(timeout)}s: re-arm `tldrack lead wait` as a background task"
+            if answer.get("held"):
+                text = f"{answer['text']} (no news for {int(timeout)}s: re-arm `tldrack lead wait` as a background task)"
             show(
                 {"ok": True, "run": answer.get("run"), "event": None, "cursor": answer.get("cursor"), "text": text},
                 as_json=as_json,

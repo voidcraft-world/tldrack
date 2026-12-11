@@ -1195,6 +1195,63 @@ def test_respawn_drop_and_supersede_end_kept_tells_with_their_receipts(tmp_path)
     assert (brief["kind"], note["id"], note["after"], note["lineage"]) == ("brief", int(fresh["id"][2:]), brief["id"], None)
 
 
+def test_a_held_runs_kept_tell_stays_queued_while_the_hold_refuses_its_respawn_and_is_still_delivered(tmp_path):
+    """lead/runs.py § A HELD RUN: a hold refuses the spawn before any kill or claim, so the tells waiting for the
+    worker it would have replaced are neither REPLACED nor SPAWN_FAILED; and a tell is still a verb a hold allows."""
+    from test_lead_unstarted import unstarted
+
+    service, fake, _clock, lead, run_id, sessions = unstarted(tmp_path, steps=("S1",))
+    session = sessions["S1"]
+    fake.panes[session] = CLAUDE_BOX.replace("\n❯", "\n❯ a draft the operator is typing", 1)  # every tell waits
+    ok(service.handle("hold", {"reason": "operator: review first"}, lead))
+    kept = ok(service.handle("tell", {"step": "S1", "text": "review note", "keep": True}, lead))
+    assert kept["outcome"] == "queued", "a held run's lead still tells its workers"
+    status, body = service.handle("spawn", {"step": "S1", "respawn": True}, lead)
+    assert status == 409 and "held since" in body["error"], body
+    service.runs.lift_hold(run_id, by=lead, operator_said="go on")
+    looked = service.bridge.capture
+
+    def held_meanwhile(name):  # the hold lands after the respawn's first read, before its kill
+        if service.runs.run(run_id)["hold"] is None:
+            service.runs.hold(run_id, by=lead, reason="operator: stop again")
+        return looked(name)
+
+    service.bridge.capture = held_meanwhile
+    status, body = service.handle("spawn", {"step": "S1", "respawn": True}, lead)
+    assert status == 409 and "its worker lives" in body["error"], body
+    service.bridge.capture = looked
+    for _ in range(3):
+        service.tick()
+    assert fake.killed == [] and service.runs.step(run_id, "S1")["state"] != "failed"
+    waiting = receipt_of(service, lead, kept["id"])
+    assert waiting["now"] == "queued" and waiting["keep"] is True and undelivered(service, run_id) == []
+    fake.panes[session] = CLAUDE_BOX  # the draft goes: the tell lands, the run still held
+    for _ in range(3):
+        service.tick()
+    assert receipt_of(service, lead, kept["id"])["now"] == "delivered" and service.runs.run(run_id)["hold"]
+    assert any(text.endswith("review note") for text in told_to(fake, session))
+
+
+def test_a_tell_bound_to_a_spawn_the_hold_overtook_reaches_its_worker_after_its_brief(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = service.runs.step(run_id, "S1")["worker_session"]
+    ok(service.handle("hold", {"reason": "operator: review first"}, lead))
+    kept = ok(service.handle("tell", {"step": "S1", "text": "review note", "keep": True}, lead))
+    [brief_line, note] = service.typist.pending(session)
+    assert note["after"] == brief_line["id"] and note["lineage"] is None, "bound behind the spawn's brief, held or not"
+    clock.now += SPAWN_GRACE_SECONDS / 2
+    service.tick()
+    assert receipt_of(service, lead, kept["id"])["now"] == "queued" and undelivered(service, run_id) == []
+    worker_appears(service, fake, lead, "S1", run_id)
+    for _ in range(3):
+        service.tick()
+    first, second, *more = told_to(fake, session)
+    assert "tldrack lead brief" in first and second.endswith("review note") and more == []
+    assert service.runs.run(run_id)["hold"], "the worker in flight ran; the run is still held"
+
+
 def test_kept_tells_per_worker_are_capped_with_a_receipt_and_supersede_makes_room(tmp_path):
     from tldrack.lead.tells import KEPT_MAX
 
@@ -1233,7 +1290,8 @@ def test_the_rung_back_fills_each_steps_spawn_time_from_its_newest_spawn_on_a_da
 
     path = tmp_path / "rack.sqlite"
     conn = sqlite3.connect(path, isolation_level=None)
-    before = len(rack_db.MIGRATIONS) - 1  # this branch's rung is the last
+    # The rung that adds `spawned_at`, found by what it does: a later rung moves it off the end.
+    (before,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "ADD COLUMN spawned_at " in rung]
     for script in rack_db.MIGRATIONS[:before]:
         conn.executescript(script)
     conn.execute(f"PRAGMA user_version = {before}")

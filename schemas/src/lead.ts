@@ -115,6 +115,37 @@ export const lead_stalled_schema = z.object({
 });
 export type LeadStalled = z.infer<typeof lead_stalled_schema>;
 
+/**
+ * The operator's hold on a run, and what waits behind it, so a forgotten hold never reads as a quiet, healthy run.
+ * On a `/snapshot` lead row (`lead.hold`) and a `/lead/state` run (`hold`). Owned by
+ * `bridge/tldrack/lead/runs.py` § A HELD RUN (`hold_view`) — see the note there.
+ */
+/** The bridge's cut for a hold's reason, in code points: `bridge/tldrack/lead/runs.py` `MAX_HOLD_REASON`. */
+export const MAX_HOLD_REASON = 400;
+
+export const lead_hold_schema = z.object({
+    /** Epoch seconds the hold was set. */
+    at: z.number(),
+    /** The lead session that set it, on the operator's word. */
+    by: z.string().max(200).nullable(),
+    /**
+     * The operator's words, as the lead relayed them. The bridge cuts them at 400 CODE POINTS (runs.py
+     * `MAX_HOLD_REASON`, Python's `len`), so this bound counts the same unit: zod's `.max` counts UTF-16 units, and
+     * a reason of astral characters (an emoji is two) would fail it, read as null and drop the HELD tag silently.
+     */
+    reason: z.string().refine((text) => [...text].length <= MAX_HOLD_REASON, `at most ${MAX_HOLD_REASON} characters`),
+    waiting: z.object({
+        /** Events the lead has not heard: they wait for the resume. */
+        events: z.number().int().min(0),
+        /** Open worker questions, and how many of them block their worker. */
+        questions: z.number().int().min(0),
+        blocking: z.number().int().min(0),
+        /** Decisions open in the operator's inbox for this run. */
+        decisions: z.number().int().min(0),
+    }),
+});
+export type LeadHold = z.infer<typeof lead_hold_schema>;
+
 const lead_run_fields = z.object({
     id: z.string().min(1).max(40),
     title: z.string().max(200),
@@ -138,6 +169,8 @@ const lead_run_fields = z.object({
     wake: lead_wake_schema.nullable().optional().catch(null),
     /** Null while no LEAD STALLED episode is open. Absent on an older bridge. */
     stalled: lead_stalled_schema.nullable().optional().catch(null),
+    /** Null while the run is not held. Absent on an older bridge, which reads as never held. */
+    hold: lead_hold_schema.nullable().optional().catch(null),
 });
 export const lead_run_schema = z.preprocess(renamed_lead_fields, lead_run_fields);
 export type LeadRun = z.infer<typeof lead_run_fields>;
@@ -220,6 +253,8 @@ export const session_lead_schema = z.object({
     /** LEAD STALLED, or null. Absent on an older bridge, which reads as never stalled; one this page cannot read
      *  is null, never a reason to drop the whole lead row. */
     stalled: lead_stalled_schema.nullable().optional().catch(null),
+    /** HELD, or null. Absent on an older bridge, which reads as never held; one this page cannot read is null. */
+    hold: lead_hold_schema.nullable().optional().catch(null),
 });
 export type SessionLead = z.infer<typeof session_lead_schema>;
 export const session_worker_schema = z.object({

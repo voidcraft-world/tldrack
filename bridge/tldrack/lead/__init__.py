@@ -6,8 +6,8 @@ never polls and never keeps state only in its conversation.
 Who owns what here:
 
 - `runs.py` — runs, steps, worker questions and events in rack.sqlite, the step state machine, NEXT,
-  the reaction to an operator's answer (reopen, unpark), which commits with the answer, and a lead's
-  merge setting (§ THE MERGE SETTING).
+  the reaction to an operator's answer (reopen, unpark), which commits with the answer, a lead's
+  merge setting (§ THE MERGE SETTING), and the operator's hold on a run (§ A HELD RUN).
 - `close.py` — the verified close: the truth table a worker session must pass before the bridge
   kills it, and the one way a step published by hand still closes. Pure; the facts are gathered by the service.
 - `watcher.py` — the zero-token watcher: live facts in, events out, one wake line per batch; it also
