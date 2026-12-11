@@ -5,6 +5,7 @@ import os
 import shlex
 import stat
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -599,6 +600,168 @@ class TestLegacyBootstrapContract:
         assert direct["self"] == str(lay.script) and direct["self_mode"] == "plain"
         drop = ("self", "self_mode")
         assert {k: v for k, v in direct.items() if k not in drop} == {k: v for k, v in via_route.items() if k not in drop}
+
+
+# ── The executable bootstrap runner ─────────────────────────────────────────
+# `create.run_executable_bootstrap`, held to the legacy contract above on the
+# same layout: the recorder behind a `#!/bin/bash` line, and the same record
+# written by Python behind its own `#!`, against the Bash route's record.
+
+#: The label every executable-route note names instead of its private copy.
+EXEC_LABEL = ".tldrack/bootstrap"
+
+
+def python_recorder(record: Path, *, exit_code: int = 0, stderr: str = "", crash: bool = False) -> str:
+    """`bootstrap_recorder`'s record, written by Python behind `#!<this python>`:
+    the same keys and the same values for the same run, so the two compare."""
+    return (
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        f"record = {str(record)!r}\n"
+        "args = sys.argv[1:]\n"
+        f"lines = [f'argc={{len(args)}}'] + [f'arg{{i}}={{a}}' for i, a in enumerate(args, 1)] + [\n"
+        "    f'cwd={os.path.realpath(os.getcwd())}',\n"
+        "    f'self={sys.argv[0]}',\n"
+        "    'self_mode=' + ('executable' if os.access(sys.argv[0], os.X_OK) else 'plain'),\n"
+        f"    'profile=' + os.environ.get('PROFILE_MARK', {UNSET!r}),\n"
+        f"    'inherited=' + os.environ.get('INHERITED_MARK', {UNSET!r}),\n"
+        "]\n"
+        "with open(record, 'w') as handle:\n"
+        "    handle.write('\\n'.join(lines) + '\\n')\n"
+        f"print({RECORDER_STDOUT!r})\n"
+        f"sys.stderr.write({stderr!r})\n"
+        + ("raise RuntimeError('the hook crashed')\n" if crash else "")
+        + f"sys.exit({exit_code})\n"
+    )
+
+
+def bash_shebang_recorder(record: Path, **kwargs) -> str:
+    """The legacy recorder, made a program by its first line."""
+    return "#!/bin/bash\n" + bootstrap_recorder(record, **kwargs)
+
+
+#: A `#!` line is cut by the kernel (127 bytes on older Linux) and split at blanks.
+PYTHON_SHEBANG_OK = len(sys.executable) < 120 and not any(c.isspace() for c in sys.executable)
+RECORDERS = [
+    pytest.param(bash_shebang_recorder, id="bash-shebang"),
+    pytest.param(
+        python_recorder,
+        id="python-shebang",
+        marks=pytest.mark.skipif(not PYTHON_SHEBANG_OK, reason="this python's path cannot be a #! line"),
+    ),
+]
+
+
+class TestExecutableBootstrapRunner:
+    """The runner on its own, given bytes as `hook_trust.verified_hook` returns
+    them: argv, cwd, environment, streams and result against the Bash route."""
+
+    @pytest.fixture
+    def lay(self, monkeypatch, tmp_path) -> BootstrapLayout:
+        return bootstrap_layout(monkeypatch, tmp_path)
+
+    def run(self, lay: BootstrapLayout, body: str | bytes, env: dict[str, str] | None = None) -> str | None:
+        from worktree import create as create_mod
+
+        data = body.encode() if isinstance(body, str) else body
+        return create_mod.run_executable_bootstrap(data, lay.worktree, lay.main, env=env)
+
+    def legacy_record(self, lay: BootstrapLayout, env: dict[str, str] | None) -> dict[str, str]:
+        from worktree import create as create_mod
+
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert create_mod.run_bootstrap(lay.script, lay.worktree, lay.main, env=env) is None
+        record = read_record(lay.record)
+        lay.record.unlink()
+        return record
+
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    @pytest.mark.parametrize("env", [None, {"PROFILE_MARK": "the agent's account"}], ids=["bridge-env", "profile-env"])
+    def test_the_record_matches_the_bash_route(self, lay, recorder, env):
+        legacy = self.legacy_record(lay, env)
+        assert self.run(lay, recorder(lay.record), env=env) is None
+        record = read_record(lay.record)
+        copy = Path(record.pop("self"))
+        assert copy.name.startswith("tldrack-bootstrap-") and copy.suffix == "" and not copy.exists()
+        legacy.pop("self")
+        assert record == legacy
+        assert record["argc"] == "2" and record["arg1"] == str(lay.worktree) and record["arg2"] == str(lay.main)
+        assert record["cwd"] == str(lay.bridge_cwd.resolve()) and record["self_mode"] == "executable"
+
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    def test_stdout_is_swallowed_and_stderr_on_success_is_no_note(self, lay, recorder):
+        assert self.run(lay, recorder(lay.record, stderr="a warning on success")) is None
+
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    def test_a_failure_is_its_stripped_stderr_cut_to_300(self, lay, recorder):
+        assert self.run(lay, recorder(lay.record, exit_code=3, stderr="\n  linked nothing  \n")) == "linked nothing"
+        long = "   " + "x" * 299 + "yz" + "\n"
+        assert self.run(lay, recorder(lay.record, exit_code=1, stderr=long)) == "x" * 299 + "y"
+
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    def test_a_failure_with_no_stderr_says_bootstrap_failed(self, lay, recorder):
+        assert self.run(lay, recorder(lay.record, exit_code=1)) == "bootstrap failed"
+
+    @pytest.mark.skipif(not PYTHON_SHEBANG_OK, reason="this python's path cannot be a #! line")
+    def test_its_stderr_names_the_hook_not_the_private_copy(self, lay):
+        note = self.run(lay, python_recorder(lay.record, crash=True))
+        assert f'File "{EXEC_LABEL}"' in note and "tldrack-bootstrap-" not in note
+
+    def test_a_timeout_names_the_hook_and_the_copy_is_still_removed(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        monkeypatch.setattr(create_mod, "BOOTSTRAP_TIMEOUT_SECONDS", 1)
+        assert self.run(lay, bash_shebang_recorder(lay.record, tail="exec sleep 30\n")) == f"`{EXEC_LABEL}` timed out after 1s"
+        assert not Path(read_record(lay.record)["self"]).exists()
+
+    def test_a_missing_interpreter_is_named(self, lay):
+        note = self.run(lay, "#!/nonexistent/interpreter -x\ntrue\n")
+        assert note == f"could not run {EXEC_LABEL}: its interpreter `/nonexistent/interpreter -x` was not found"
+
+    def test_a_missing_interpreter_behind_env_is_envs_own_failure(self, lay):
+        note = self.run(lay, "#!/usr/bin/env tldrack-no-such-interpreter\ntrue\n")
+        assert "tldrack-no-such-interpreter" in note and "tldrack-bootstrap-" not in note
+
+    @pytest.mark.parametrize("body", [b"touch ran\n", b"\x7fELF\x02\x01\x01 not really a program"], ids=["text", "binary"])
+    def test_a_file_that_is_no_program_says_so_and_never_falls_back_to_a_shell(self, lay, body):
+        assert self.run(lay, body) == f"could not run {EXEC_LABEL}: it is not a program; begin it with a `#!` line"
+        assert not (lay.bridge_cwd / "ran").exists()
+
+    def test_a_refused_exec_in_a_noexec_temp_directory_is_a_note(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        def refuse(argv, *_a, **_k):
+            return -1, "", f"could not run {argv[0]} (PermissionError: [Errno 13] Permission denied: '{argv[0]}')"
+
+        monkeypatch.setattr(create_mod, "run_bounded", refuse)
+        note = self.run(lay, "#!/bin/sh\ntrue\n")
+        assert note.startswith(f"could not run {EXEC_LABEL}: executing its private copy in ") and "noexec" in note
+
+    def test_an_unknown_refusal_keeps_the_os_words_with_the_hook_named(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        def refuse(argv, *_a, **_k):
+            return -1, "", f"could not run {argv[0]} (OSError: [Errno 7] Argument list too long: '{argv[0]}')"
+
+        monkeypatch.setattr(create_mod, "run_bounded", refuse)
+        note = self.run(lay, "#!/bin/sh\ntrue\n")
+        assert note == f"could not run {EXEC_LABEL}: OSError: [Errno 7] Argument list too long: '{EXEC_LABEL}'"
+
+    def test_it_runs_exactly_the_bytes_it_is_given_with_direct_argv(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        seen = []
+
+        def look(argv, timeout, **kwargs):
+            seen.append((argv, Path(argv[0]).read_bytes(), Path(argv[0]).stat().st_mode & 0o777, timeout, kwargs))
+            return 0, "", ""
+
+        monkeypatch.setattr(create_mod, "run_bounded", look)
+        assert self.run(lay, b"#!/bin/sh\nexit 0\n", env={"A": "b"}) is None
+        ((argv, data, mode, timeout, kwargs),) = seen
+        assert argv[1:] == [str(lay.worktree), str(lay.main)] and data == b"#!/bin/sh\nexit 0\n" and mode == 0o700
+        assert timeout == create_mod.BOOTSTRAP_TIMEOUT_SECONDS and kwargs == {"env": {"A": "b"}}
+        assert not Path(argv[0]).exists()
 
 
 class TestAddWorktreeSparse:

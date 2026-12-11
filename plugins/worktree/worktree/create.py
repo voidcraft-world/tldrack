@@ -57,6 +57,7 @@ So the Enter is its own step (`submit_prompt`), and it has three rules:
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shlex
@@ -65,6 +66,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 from worktree import hook_trust
@@ -650,20 +652,73 @@ def run_bootstrap(script: Path | None, path: Path, repo_root: Path, env: dict[st
     data, note = hook_trust.verified_hook(repo_root, script)
     if data is None:
         return note
-    fd, copy = tempfile.mkstemp(prefix="tldrack-bootstrap-", suffix=".sh")
+    code, err, _copy = _run_private_copy(data, ".sh", lambda copy: ["/bin/bash", copy, str(path), str(repo_root)], env)
+    if code != 0:
+        return (err or "bootstrap failed").strip()[:300]
+    return None
+
+
+def run_executable_bootstrap(
+    data: bytes, path: Path, repo_root: Path, env: dict[str, str] | None = None, *, label: str = ".tldrack/bootstrap"
+) -> str | None:
+    """Verified bytes of an extensionless `.tldrack/bootstrap` → a note, or None.
+
+    The Bash route's contract with one difference: nothing names an interpreter.
+    The private copy is executed directly, `<copy> <worktree> <main checkout>`,
+    so the kernel reads its `#!` line (or runs it, when it is a program). Same
+    arguments, inherited cwd, profile env, swallowed stdout, bound and cleanup.
+
+    `data` must be the bytes `hook_trust.verified_hook` returned: this runs what
+    it is given. Every note names `label`, never the private copy, so the
+    operator reads which file failed; an OS refusal to execute (a missing
+    interpreter, a file that is no program, a `noexec` temp directory) is a
+    note like any failure, never an exception.
+    """
+    code, err, copy = _run_private_copy(data, "", lambda copy: [copy, str(path), str(repo_root)], env)
+    if code == 0:
+        return None
+    refused = f"could not run {copy} ("
+    if code == -1 and err.startswith(refused):
+        return _exec_refusal(label, data, err.removeprefix(refused).removesuffix(")").replace(copy, label))
+    return (err.replace(copy, label) or "bootstrap failed").strip()[:300]
+
+
+def _run_private_copy(
+    data: bytes, suffix: str, argv_for: Callable[[str], list[str]], env: dict[str, str] | None
+) -> tuple[int, str, str]:
+    """Write `data` to a private `0700` temp file, run `argv_for(copy)` bounded,
+    remove the copy whatever happened → `(code, stderr, copy)`. A write to the
+    original between the check and the run changes nothing that runs."""
+    fd, copy = tempfile.mkstemp(prefix="tldrack-bootstrap-", suffix=suffix)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.chmod(copy, 0o700)
-        code, _out, err = run_bounded(["/bin/bash", copy, str(path), str(repo_root)], BOOTSTRAP_TIMEOUT_SECONDS, env=env)
+        code, _out, err = run_bounded(argv_for(copy), BOOTSTRAP_TIMEOUT_SECONDS, env=env)
     finally:
         try:
             os.unlink(copy)
         except OSError:
             pass
-    if code != 0:
-        return (err or "bootstrap failed").strip()[:300]
-    return None
+    return code, err, copy
+
+
+def _exec_refusal(label: str, data: bytes, detail: str) -> str:
+    """An exec the kernel refused (`run_bounded`'s `Type: message`, the copy's
+    path already swapped for `label`) → a note in the operator's words. A missing
+    `#!` interpreter surfaces as ENOENT on the copy, which exists: name the
+    interpreter instead."""
+    first = data.split(b"\n", 1)[0]
+    shebang = first[2:].decode("utf-8", "backslashreplace").strip()[:120] if first.startswith(b"#!") else ""
+    if detail.startswith("FileNotFoundError") and shebang:
+        why = f"its interpreter `{shebang}` was not found"
+    elif f"[Errno {errno.ENOEXEC}]" in detail:
+        why = "it is not a program; begin it with a `#!` line"
+    elif detail.startswith("PermissionError"):
+        why = f"executing its private copy in {display_path(tempfile.gettempdir())} was refused (a noexec mount?)"
+    else:
+        why = detail
+    return f"could not run {label}: {why}"[:300]
 
 
 def spawn_session(claude_bin: str, session: str, cwd: Path, env: dict[str, str] | None = None) -> tuple[int, dict]:
