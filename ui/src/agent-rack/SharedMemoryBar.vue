@@ -1,0 +1,184 @@
+<script setup lang="ts">
+/**
+ * MEMORY, under the rack's session list: the rack scope of shared memory, newest first. It starts folded, and a
+ * folded section asks the bridge nothing. When it reads, and why a late answer is dropped: owned by
+ * `shared-memory-client.ts` — see the note there.
+ *
+ * EVERY VALUE IS TEXT. A record is whatever some session wrote, so the key, the author, the preview and the whole
+ * value are interpolated, never bound as HTML: markup in a value is shown as the characters it is.
+ */
+import { computed, ref, watch } from 'vue';
+
+import { closed_ago } from './closed-client.ts';
+// Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
+import type { MemoryAction, MemoryView } from './shared-memory-client.ts';
+
+const props = defineProps<{ memory: MemoryView; disabled?: boolean }>();
+const emit = defineEmits<{ act: [action: MemoryAction] }>();
+
+/** The rows opened to their whole value. A row keeps its place by key, so a newer rev stays open. */
+const expanded = ref<ReadonlySet<string>>(new Set());
+
+// Folding forgets what was opened; so does a listing change, which shows other keys. Two sources, compared one by
+// one: a getter that built one array would be a new value on every payload, and every poll would fold the rows.
+watch([() => props.memory.open, () => props.memory.listing], () => {
+    expanded.value = new Set();
+});
+
+const rows = computed(() => {
+    // Ages are read when the payload arrives, which is at least every poll while open.
+    const now = Date.now();
+    return props.memory.rows.map((row) => ({
+        ...row,
+        // The rack's age shorthand, as on ↺ CLOSED: `now`, `12m`, `3h`, `2d`.
+        age: closed_ago(row.updated_at, now),
+        title: `${row.key} · rev ${row.rev} · written by ${row.author} · ${new Date(row.updated_at * 1000).toLocaleString()}`,
+    }));
+});
+
+const count = computed(() => (props.memory.rows.length ? `${props.memory.rows.length}${props.memory.more ? '+' : ''}` : ''));
+
+const empty_text = computed(() =>
+    props.memory.listing === 'observations'
+        ? 'No observations yet. ALL shows every key.'
+        : 'Nothing in rack memory yet.',
+);
+
+function toggle_row(key: string): void {
+    const next = new Set(expanded.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    expanded.value = next;
+}
+</script>
+
+<template>
+    <section class="memory" @click.stop @contextmenu.stop>
+        <button
+            type="button"
+            class="memory__head"
+            :aria-expanded="memory.open"
+            :disabled="disabled"
+            :title="memory.open ? 'Hide shared memory (stops reading it)' : 'Show what the sessions on this rack recorded in shared memory'"
+            @click="emit('act', memory.open ? 'close' : 'open')"
+        >
+            <span>MEMORY<template v-if="memory.open && count"> · {{ count }}</template></span>
+            <span aria-hidden="true">{{ memory.open ? '▾' : '▸' }}</span>
+        </button>
+        <template v-if="memory.open">
+            <div class="memory__listings" role="group" aria-label="Which keys">
+                <button
+                    type="button"
+                    class="memory__listing"
+                    :aria-pressed="memory.listing === 'observations'"
+                    :disabled="disabled"
+                    title="Keys under observations/: what sessions noticed"
+                    @click="emit('act', 'observations')"
+                >OBSERVATIONS</button>
+                <button
+                    type="button"
+                    class="memory__listing"
+                    :aria-pressed="memory.listing === 'all'"
+                    :disabled="disabled"
+                    title="Every key in rack memory"
+                    @click="emit('act', 'all')"
+                >ALL KEYS</button>
+            </div>
+            <p v-if="memory.status === 'loading'" class="memory__note">reading…</p>
+            <p v-else-if="memory.status === 'missing'" class="memory__note">
+                This bridge has no shared memory route. Update it to read memory here.
+            </p>
+            <p v-else-if="memory.status === 'failed'" class="memory__note memory__note--bad" role="status">
+                Could not read memory: {{ memory.error }}. Trying again.
+            </p>
+            <p v-else-if="memory.status === 'ready' && !rows.length" class="memory__note">{{ empty_text }}</p>
+            <ul v-if="rows.length" class="memory__list">
+                <li v-for="row in rows" :key="row.key" class="memory__row">
+                    <button
+                        type="button"
+                        class="memory__summary"
+                        :aria-expanded="expanded.has(row.key)"
+                        :title="row.title"
+                        @click="toggle_row(row.key)"
+                    >
+                        <span class="memory__key">{{ row.label }}</span>
+                        <span class="memory__meta">{{ row.author }} · {{ row.age }} · r{{ row.rev }}</span>
+                        <span v-if="!expanded.has(row.key)" class="memory__preview">{{ row.preview }}</span>
+                    </button>
+                    <pre v-if="expanded.has(row.key)" class="memory__text">{{ row.text }}</pre>
+                </li>
+            </ul>
+            <button
+                v-if="memory.more"
+                type="button"
+                class="memory__more"
+                :disabled="disabled || memory.more_loading"
+                title="Read the next, older page"
+                @click="emit('act', 'more')"
+            >{{ memory.more_loading ? 'READING…' : 'MORE' }}</button>
+        </template>
+    </section>
+</template>
+
+<style scoped>
+/* Capped, with its own scroll, like DEVICES: open values can be taller than the rack. */
+.memory {
+    flex: 0 0 auto;
+    max-height: 45%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-top: 1px solid var(--rack-raised);
+    padding-top: 8px;
+}
+/* `.memory__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll under it;
+   the child combinator outranks that shared rule whichever stylesheet loads last. */
+.memory > .memory__head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
+.memory__listings { display: flex; gap: 4px; padding: 0 6px; }
+.memory__listing,
+.memory__more {
+    padding: 1px 6px;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
+    border-radius: 4px;
+    color: var(--rack-muted);
+    font: inherit;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}
+.memory__listing[aria-pressed='true'] { color: var(--rack-text); background: var(--rack-raised); }
+.memory__more { align-self: flex-start; margin: 0 6px 4px; }
+.memory__note { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.6; }
+.memory__note--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
+.memory__list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 4px; }
+.memory__summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    width: 100%;
+    padding: 2px 0;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.memory__key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-accent-green, #93ffd4); }
+.memory__meta { opacity: 0.55; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.memory__preview { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+.memory__text {
+    margin: 2px 0 4px;
+    padding: 4px 6px;
+    max-height: 240px;
+    overflow: auto;
+    background: rgba(244, 247, 255, 0.05);
+    border-radius: 4px;
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+</style>
