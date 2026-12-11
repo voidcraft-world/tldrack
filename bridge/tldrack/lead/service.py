@@ -132,6 +132,7 @@ from tldrack.lead.runs import (
     MAX_PARALLEL,
     QUESTION_SHOWN,
     SPAWNABLE,
+    STATES,
     LeadError,
     LeadRuns,
     branch_for,
@@ -403,6 +404,9 @@ class LeadService:
         self._grants: dict[str, tuple[str, float]] = {}  # lead identity → (the session REKEY granted, when)
         self._refused: dict[str, float] = {}  # lead identity → when its pane was last refused for want of a key
         self._capped: set[str] = set()  # live leads launched with a forced subagent model
+        # Open run id → its `/snapshot` `plan` chip, or None with no eligible step: `plan_progress`, folded once a
+        # refresh from the steps `_refresh_roles` already reads, so a snapshot poll never queries a step.
+        self._progress: dict[str, dict | None] = {}
         # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
         self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
         self._history_errors: dict[tuple[str, str], str] = {}  # what gh said when that read last failed
@@ -3183,6 +3187,7 @@ class LeadService:
         runs = {r["lead_identity"]: r for r in self.runs.runs()}
         roles: dict[str, tuple] = {}
         lead_ids: dict[str, str] = {}
+        progress: dict[str, dict | None] = {}
         for session, row in live.items():
             ident = self._identity(row)
             if ident in identities:
@@ -3190,7 +3195,9 @@ class LeadService:
                 roles[session] = ("lead", run["id"] if run else None)
                 lead_ids[session] = ident
         for run in runs.values():
-            for s in self.runs.steps(run["id"]):
+            steps = self.runs.steps(run["id"])
+            progress[run["id"]] = plan_progress(run, steps)
+            for s in steps:
                 if s["state"] not in FINAL and s.get("worker_session") in live:
                     row = live[s["worker_session"]]
                     if s.get("worker_lineage") in (None, self._identity(row)):
@@ -3200,6 +3207,7 @@ class LeadService:
             self._roles = roles
             self._lead_ids = lead_ids
             self._capped = capped
+            self._progress = progress
 
     def role_of(self, session: str) -> tuple | None:
         with self._lock:
@@ -3226,7 +3234,12 @@ class LeadService:
         if role is None:
             return {}
         if role[0] == "lead":
+            with self._lock:
+                progress = self._progress.get(role[1]) if role[1] else None
             return {
+                # The rack's progress chip (`2/5`): the run's closed steps of its eligible ones (`plan_progress`).
+                # Absent with no open run or no eligible step, so a plain or idle lead row reads as before.
+                **({"plan": dict(progress)} if progress is not None else {}),
                 "lead": {
                     "run": role[1],
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
@@ -3236,7 +3249,7 @@ class LeadService:
                     "stalled": self._stalled_view(role[1]) if role[1] else None,
                     # The operator's hold and what waits behind it, or null: runs.py § A HELD RUN.
                     "hold": self._held_view(role[1]) if role[1] else None,
-                }
+                },
             }
         worker = {"run": role[1], "step": role[2]}
         # Legacy (step 6.8): the key was `crew` before 0.1.0. /snapshot is additive, so it is still written, for one release.
@@ -3764,6 +3777,50 @@ def _json_object(text: str) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+#: A step being worked: what a chip's `current` names first. `pending` and `failed` wait for a spawn.
+_IN_FLIGHT = frozenset(STATES) - frozenset(FINAL) - {"pending", "failed"}
+#: The longest `current` the chip reads, clipped like an activity detail (`tasks.py::task_progress`).
+_CURRENT_MAX = 80
+#: The longest `title`: a run's title is already one line of at most this (runs.py `start`).
+_TITLE_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def plan_progress(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) -> dict | None:
+    """A LEAD row's `/snapshot` `plan` key, `{done, total, current, title?}`, or None when the run has no eligible
+    step (the chip draws no `0/0`). Pure.
+
+    THE COUNT. A step is eligible unless it was abandoned: an abandoned step is work the run let go, so it leaves
+    the count rather than holding it short of done forever. `done` is the closed ones, the steps the lead verified
+    and closed (lead/close.py); a step that is ready, published or reported is not done until that close.
+    `current` is the first step being worked, in the plan's order, else the first still waiting; null when every
+    eligible step is closed. `title` is the run's, which names the plan it follows.
+
+    THE WIRE. The rack reads this key ahead of `tasks` and drops a malformed one whole (ui
+    `terminal-status-logic.ts` `parse_progress`): `total` at least one, `done` no more than it, and each text one
+    line with no control character. So each text is flattened and clipped here, never trusted as stored."""
+    eligible = [s for s in steps if s.get("state") != "abandoned"]
+    if not eligible:
+        return None
+    open_steps = [s for s in eligible if s.get("state") != "closed"]
+    working = next((s for s in open_steps if s.get("state") in _IN_FLIGHT), None)
+    now = working or (open_steps[0] if open_steps else None)
+    out: dict[str, Any] = {
+        "done": len(eligible) - len(open_steps),
+        "total": len(eligible),
+        "current": _one_line(now.get("title"), _CURRENT_MAX) if now is not None else None,
+    }
+    if title := _one_line(run.get("title"), _TITLE_MAX):
+        out["title"] = title
+    return out
+
+
+def _one_line(value: object, limit: int) -> str | None:
+    """`value` as one printable line of at most `limit` characters, or None when nothing is left of it."""
+    text = flat(_CONTROL.sub(" ", value), limit) if isinstance(value, str) else ""
+    return text or None
 
 
 def _lead_tool_guard(tool: object, payload: Mapping[str, Any], *, capped: bool) -> dict | None:
