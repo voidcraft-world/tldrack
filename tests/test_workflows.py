@@ -162,9 +162,14 @@ def steps(text: str) -> list[Step]:
     for job, node in jobs.children.items():
         job_indent = len(lines[node.line - 1]) - len(lines[node.line - 1].lstrip())
         start = node.line
+        # The search stops at the job's end: a job with no `steps:` (one that `uses:` a workflow) never
+        # claims the next job's.
         while start < len(lines) and not re.match(r"\s+steps:\s*(#.*)?$", lines[start]):
+            raw = lines[start]
+            if raw.strip() and not raw.lstrip().startswith("#") and len(raw) - len(raw.lstrip()) <= job_indent:
+                break
             start += 1
-        if start == len(lines) or len(lines[start]) - len(lines[start].lstrip()) <= job_indent:
+        if start == len(lines) or not re.match(r"\s+steps:", lines[start]):
             continue
         steps_indent = len(lines[start]) - len(lines[start].lstrip())
         chunks: list[tuple[int, list[str]]] = []
@@ -636,6 +641,23 @@ def test_steps_reads_a_step_on_its_own():
     assert upload["if"].value == "failure()" and upload["with"].children["retention-days"].value == "7"
     assert listed(upload["with"].children["path"]) == ["output/", "${{ runner.temp }}/smoke/*.log"]
     assert read[1].line == text.splitlines().index("      - name: Evidence") + 1
+
+
+def test_steps_gives_a_job_that_calls_a_workflow_no_step_of_the_next():
+    text = (
+        "jobs:\n"
+        "  called:\n"
+        "    uses: ./.github/workflows/release-install.yml\n"
+        "    # a comment at the job's indent: not its end\n"
+        "  built:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - name: One\n"
+        "        run: true\n"
+    )
+    assert [(step.job, step.tree["name"].value) for step in steps(text)] == [("built", "One")]
+    release = [(step.job, step.tree["name"].value) for step in steps((WORKFLOWS / RELEASE).read_text()) if "name" in step.tree]
+    assert {job for job, _ in release} == {"release"}, "release.yml's install jobs call a workflow and hold no step"
 
 
 APT = """\

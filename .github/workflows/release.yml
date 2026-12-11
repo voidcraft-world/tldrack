@@ -73,17 +73,11 @@ jobs:
           TLDRACK_PURITY_WORDS_TEXT: ${{ secrets.TLDRACK_PURITY_WORDS }}
         run: python3 scripts/pack.py --version "${TAG#v}" --out "$OUT"
       - name: Publish the release
+        # Create the release, or on a re-run replace its files: owned by scripts/ci_release_assets.py — see
+        # the note there.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # A re-run of this job: replace the files, keep the release and its notes.
-            gh release upload "$TAG" "$OUT"/tldrack-*.tgz --clobber
-          else
-            flags=(--verify-tag --title "tldrack ${TAG#v}" --generate-notes)
-            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-            gh release create "$TAG" "$OUT"/tldrack-*.tgz "${flags[@]}"
-          fi
+        run: python3 scripts/ci_release_assets.py --tag="$TAG" --dir "$OUT"
       - name: The uploaded files are the checked files
         env:
           GH_TOKEN: ${{ github.token }}
