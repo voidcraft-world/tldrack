@@ -210,12 +210,16 @@ from tldrack.snapshot import (
     tail_visible,
 )
 from tldrack.wait import (
-    POLL_SECONDS as WAIT_POLL_SECONDS,
+    MAX_WAIT_SESSIONS,
     WAITABLE_STATES,
+    WaiterSlots,
+    WaitResult,
+    list_session_ids,
+    parse_session_names,
     parse_timeout_ms,
     parse_wait_states,
-    tmux_session_id,
-    wait_outcome,
+    peer_closed,
+    wait_for_any,
 )
 from tldrack.statusline_models import (
     StatuslineReadingStore,
@@ -2334,6 +2338,8 @@ def build_status_handler(
         # Sent on every response: a page here may be framed only by a page that may call it (framing.py).
         FRAME_POLICY = framing.frame_ancestors(ALLOWED_ORIGINS)
         refused_pages = page_origins.RefusedPages()
+        # Both waits' shared cap, one per handler: owned by tldrack/wait.py — see the note there.
+        WAIT_SLOTS = WaiterSlots()
 
         GET_ROUTES = {
             "/profile-availability": "_handle_get_profile_availability",
@@ -2345,7 +2351,7 @@ def build_status_handler(
             # Shells out (`ps`, `lsof`) on every call, so it also refuses a no-cors browser GET.
             "/doctor": "_route_doctor",
             "/ws": "_handle_ws_proxy",
-            # /events, /capture and /wait each cost real resources per call (an
+            # /events, /capture and both waits each cost real resources per call (an
             # SSE slot, a tmux shell-out, a held thread), so they additionally
             # refuse a no-cors browser GET — see _expensive_route_guard.
             "/events": "_route_events",
@@ -2353,6 +2359,7 @@ def build_status_handler(
             "/notify": "_handle_notify_state",
             "/capture": "_route_capture",
             "/wait": "_route_wait",
+            "/wait-any": "_route_wait_any",
             "/status": "_handle_get_status",
             "/restorable": "_handle_restorable",
             "/closed": "_handle_closed",
@@ -2612,6 +2619,10 @@ def build_status_handler(
         def _route_wait(self) -> None:
             if self._expensive_route_guard():
                 self._handle_wait(self._query())
+
+        def _route_wait_any(self) -> None:
+            if self._expensive_route_guard():
+                self._handle_wait_any(self._query())
 
         def _handle_notify_state(self) -> None:
             # Never carries the topic — see NotifyDaemon.state(). On hosted
@@ -3251,54 +3262,93 @@ def build_status_handler(
 
             Guarded like every route (do_GET checks Host then Origin) and then
             once more: read-only does not mean cheap, and this is the most
-            expensive route on the server — see _expensive_route_guard.
+            expensive route on the server — see _expensive_route_guard. It is
+            /wait-any's one-name case, and shares its slots: owned by
+            tldrack/wait.py — see the note there.
             """
             session = (query.get("session") or [""])[0]
             if not SESSION_NAME_RE.fullmatch(session):
                 self._send_json(400, {"error": "invalid session name"})
                 return
+            result = self._run_wait([session], query)
+            if result is None:
+                return
+            state = result.states[0]
+            outcome = result.outcomes[0]
+            self._send_json(
+                200,
+                {
+                    "session": session,
+                    "state": state,
+                    "matched": outcome == "matched",
+                    "replaced": outcome == "replaced",
+                    "timed_out": result.timed_out,
+                    "waited_ms": result.waited_ms,
+                },
+            )
+
+        def _handle_wait_any(self, query: dict) -> None:
+            """GET /wait-any?sessions=<a,b,…>&for=<state[,state]>[&timeout_ms=] — block until
+            ANY of up to MAX_WAIT_SESSIONS sessions reaches a wanted state, is replaced, or the
+            timeout passes.
+
+            The answer is /wait's keys for the deciding session (`session` and `state` null on
+            a timeout) plus `sessions`: every name's `state` and `outcome` in the deciding
+            poll, in the order asked. Pins, ties, replacement and timeout: owned by
+            tldrack/wait.py — see the note there.
+            """
+            names = parse_session_names((query.get("sessions") or [None])[0], SESSION_NAME_RE)
+            if names is None:
+                self._send_json(
+                    400,
+                    {"error": f"sessions= must be 1 to {MAX_WAIT_SESSIONS} comma-separated valid session names"},
+                )
+                return
+            result = self._run_wait(names, query)
+            if result is None:
+                return
+            won = result.winner
+            outcome = result.outcomes[won] if won is not None else "waiting"
+            self._send_json(
+                200,
+                {
+                    "session": names[won] if won is not None else None,
+                    "state": result.states[won] if won is not None else None,
+                    "matched": outcome == "matched",
+                    "replaced": outcome == "replaced",
+                    "timed_out": result.timed_out,
+                    "waited_ms": result.waited_ms,
+                    "sessions": [
+                        {"session": name, "state": state, "outcome": each}
+                        for name, state, each in zip(names, result.states, result.outcomes, strict=True)
+                    ],
+                },
+            )
+
+        def _run_wait(self, names: list[str], query: dict) -> WaitResult | None:
+            """Both waits' shared body: `for=`, `timeout_ms=`, a slot, the wait. None when it has
+            already answered (400 or 503) or the client hung up; a slot is given back on every exit."""
             wanted = parse_wait_states((query.get("for") or [None])[0])
             if wanted is None:
                 self._send_json(400, {"error": f"for= must be a comma-separated subset of: {', '.join(WAITABLE_STATES)}"})
-                return
+                return None
             timeout_ms = parse_timeout_ms((query.get("timeout_ms") or [None])[0])
-
-            # Pin the occupant BEFORE the first state read, so a session that is
-            # replaced mid-wait can never satisfy it (herdr's guard).
-            pinned_id = tmux_session_id(session)
-            started = time.monotonic()
-            deadline = started + timeout_ms / 1000.0
-            while True:
-                state = store.get(session)["state"]
-                outcome = wait_outcome(state, wanted, pinned_id, tmux_session_id(session))
-                waited_ms = round((time.monotonic() - started) * 1000)
-                if outcome != "waiting":
-                    self._send_json(
-                        200,
-                        {
-                            "session": session,
-                            "state": state,
-                            "matched": outcome == "matched",
-                            "replaced": outcome == "replaced",
-                            "timed_out": False,
-                            "waited_ms": waited_ms,
-                        },
-                    )
-                    return
-                if time.monotonic() >= deadline:
-                    self._send_json(
-                        200,
-                        {
-                            "session": session,
-                            "state": state,
-                            "matched": False,
-                            "replaced": False,
-                            "timed_out": True,
-                            "waited_ms": waited_ms,
-                        },
-                    )
-                    return
-                time.sleep(WAIT_POLL_SECONDS)
+            with self.WAIT_SLOTS.held() as taken:
+                if not taken:
+                    self._send_json(503, {"error": "too many waiters", "limit": self.WAIT_SLOTS.limit})
+                    return None
+                result = wait_for_any(
+                    names,
+                    wanted,
+                    timeout_ms,
+                    read_state=lambda name: store.get(name)["state"],
+                    list_ids=list_session_ids,
+                    client_gone=lambda: peer_closed(self.connection),
+                )
+            if result.gone:
+                self.close_connection = True
+                return None
+            return result
 
         def _handle_capture(self, query: dict) -> None:
             """GET /capture?session=<name>&lines=<n> — the CURRENTLY VISIBLE rows of
