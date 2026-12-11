@@ -13,6 +13,7 @@ import {
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
+import * as memory from '../src/shared-memory.ts';
 
 /**
  * A constant this package shares with a Python writer is a twin, and a twin drifts silently unless something reads
@@ -34,6 +35,20 @@ function string(source: string, name: string): string {
   const match = new RegExp(`^${name}(?::[^=\\n]+)?\\s*=\\s*"([^"]*)"`, 'm').exec(source);
   assert.ok(match, `${name} is not a string literal any more: update this pin`);
   return match[1]!;
+}
+
+/** `NAME = 16 * 1024` or `NAME = 9007199254740991`: a product of integer literals, evaluated. */
+function integer(source: string, name: string): number {
+  const match = new RegExp(`^${name}(?::[^=\\n]+)?\\s*=\\s*([\\d_]+(?:\\s*\\*\\s*[\\d_]+)*)\\s*$`, 'm').exec(source);
+  assert.ok(match, `${name} is not a product of integer literals any more: update this pin`);
+  return match[1]!.split('*').reduce((product, factor) => product * Number(factor.trim().replaceAll('_', '')), 1);
+}
+
+/** `NAME = re.compile(r"…")` → the pattern, anchored the way the TypeScript twin is (Python uses `fullmatch`). */
+function pattern(source: string, name: string): string {
+  const match = new RegExp(`^${name}\\s*=\\s*re\\.compile\\(r"([^"]+)"\\)`, 'm').exec(source);
+  assert.ok(match, `${name} is not a re.compile literal any more: update this pin`);
+  return `^${match[1]}$`;
 }
 
 describe('the Python twins', () => {
@@ -73,5 +88,30 @@ describe('the Python twins', () => {
     assert.equal(string(names, 'PREFIX'), ENV_PREFIX);
     assert.equal(string(names, 'LEGACY_PREFIX'), LEGACY_ENV_PREFIX);
     assert.equal(string(python('lab/laya_lab/lease.py'), 'LEASE_SCHEDULED_ENV'), LEASE_SCHEDULED_ENV);
+  });
+
+  it('shared memory: bridge/tldrack/shared_memory.py bounds, scopes, keys and refusals', () => {
+    const store = python('bridge/tldrack/shared_memory.py');
+    assert.equal(string(store, 'MEMORY_ROUTE'), memory.MEMORY_ROUTE);
+    assert.deepEqual(tuple(store, 'MEMORY_SCOPES'), [...memory.MEMORY_SCOPES]);
+    const bounds = {
+      MEMORY_KEY_MAX: memory.MEMORY_KEY_MAX,
+      MEMORY_VALUE_MAX_BYTES: memory.MEMORY_VALUE_MAX_BYTES,
+      MEMORY_VALUE_MAX_DEPTH: memory.MEMORY_VALUE_MAX_DEPTH,
+      MEMORY_BODY_MAX_BYTES: memory.MEMORY_BODY_MAX_BYTES,
+      MEMORY_SCOPE_MAX_KEYS: memory.MEMORY_SCOPE_MAX_KEYS,
+      MEMORY_SCOPE_MAX_BYTES: memory.MEMORY_SCOPE_MAX_BYTES,
+      MEMORY_STORE_MAX_BYTES: memory.MEMORY_STORE_MAX_BYTES,
+      MEMORY_LIST_DEFAULT: memory.MEMORY_LIST_DEFAULT,
+      MEMORY_LIST_MAX: memory.MEMORY_LIST_MAX,
+      MEMORY_REV_MAX: memory.MEMORY_REV_MAX,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(store, name), value, name);
+    assert.equal(pattern(store, 'MEMORY_KEY_RE'), memory.MEMORY_KEY_RE.source.replaceAll('\\/', '/'));
+    assert.equal(pattern(store, 'MEMORY_PREFIX_RE'), memory.MEMORY_PREFIX_RE.source.replaceAll('\\/', '/'));
+    const refusals = /^MEMORY_REFUSALS(?::[^=\n]+)?\s*=\s*(?:MappingProxyType\(\s*)?\{([^}]*)\}/m.exec(store);
+    assert.ok(refusals, 'MEMORY_REFUSALS is not a dict literal any more: update this pin');
+    const pairs = Object.fromEntries([...refusals[1]!.matchAll(/"(\w+)":\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
+    assert.deepEqual(pairs, { ...memory.MEMORY_REFUSALS });
   });
 });

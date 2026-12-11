@@ -1,4 +1,4 @@
-"""rack.sqlite — the decision inbox and the LEAD runs, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs and shared memory, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -292,6 +293,31 @@ _SCHEMA_V15 = """
 ALTER TABLE lead_runs ADD COLUMN hold TEXT;
 """
 
+#: Shared memory: one row per scope that ever took a write, holding its revision counter (`last_rev`, never lowered
+#: and never deleted, so a key removed and made again gets a rev past every rev it had), and the records keyed by
+#: scope and key, one rev per record unique within its scope. Owned by shared_memory.py — see the note there.
+_SCHEMA_V16 = """
+CREATE TABLE memory_scopes (
+    kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    last_rev INTEGER NOT NULL CHECK (last_rev >= 0),
+    PRIMARY KEY (kind, scope_id)
+);
+CREATE TABLE memory_records (
+    kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes >= 0),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    author_lineage TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (kind, scope_id, key)
+);
+CREATE UNIQUE INDEX memory_records_rev ON memory_records(kind, scope_id, rev);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -308,6 +334,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V13,
     _SCHEMA_V14,
     _SCHEMA_V15,
+    _SCHEMA_V16,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -317,11 +344,64 @@ def resolve_rack_db_path() -> Path:
     return Path(env) if env else paths.store_dir("rack") / DB_NAME
 
 
+#: Seconds a connection waits on another one's lock before it is refused.
+BUSY_TIMEOUT = 5.0
+
+
+def _wal(conn: sqlite3.Connection) -> None:
+    """Switch the file to WAL, waiting out another opener the way the busy timeout would.
+
+    On a fresh file the switch needs every other connection gone, and SQLite answers it BUSY at once rather than
+    through the busy handler: two openers of a new file (the bridge and a CLI) failed one of them with "database is
+    locked". Once the file is WAL (it stays so) the pragma is a no-op read and never waits.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT
+    delay = 0.005
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL").fetchall()
+            return
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
+def _statements(script: str) -> Iterator[str]:
+    """A rung's statements, split where SQLite itself says one is complete (a `;` in a string or comment is not)."""
+    pending = ""
+    for piece in script.split(";"):
+        pending += piece + ";"
+        if sqlite3.complete_statement(pending):
+            if pending.strip(" \n\t;"):
+                yield pending
+            pending = ""
+    if pending.strip(" \n\t;"):
+        raise ValueError(f"an incomplete statement ends a migration: {pending.strip()[:60]!r}")
+
+
 def migrate(conn: sqlite3.Connection) -> None:
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for step in range(version, SCHEMA_VERSION):
-        # One transaction per rung, the version bump inside it: a rung that fails leaves the file as it was.
-        conn.executescript(f"BEGIN;\n{MIGRATIONS[step]}\nPRAGMA user_version = {step + 1};\nCOMMIT;")
+    """Every rung the file lacks, in ONE `BEGIN IMMEDIATE` transaction with the version bumps inside it.
+
+    The version is read again under the write lock: two connections opening a fresh file at once (the bridge and a
+    CLI, two processes; two RackDb objects in one) would otherwise both read 0 and both run rung 1, and the loser
+    fails on a table the winner made. The lock makes the second wait and then find nothing to do. A rung that fails
+    rolls the whole climb back, leaving the file as it was. Not `executescript`: it commits an open transaction first.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        for step in range(version, SCHEMA_VERSION):
+            for statement in _statements(MIGRATIONS[step]):
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {step + 1}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 class RackDb:
@@ -337,9 +417,9 @@ class RackDb:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
             os.close(fd)
-        conn = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT, isolation_level=None)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
+        _wal(conn)
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._ready:
             with self._lock:
