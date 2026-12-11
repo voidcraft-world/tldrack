@@ -123,7 +123,8 @@
       "/plans",
       "/plan/page",
       "/session-images",
-      "/session-images/file"
+      "/session-images/file",
+      "/memory"
     ],
     "POST": [
       "/profile-availability",
@@ -204,7 +205,8 @@
       "/lead/ceiling",
       "/lead/wait",
       "/lead/hold",
-      "/lead/resume"
+      "/lead/resume",
+      "/memory"
     ]
   }
 }

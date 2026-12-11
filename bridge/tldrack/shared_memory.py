@@ -24,6 +24,11 @@ does not grow the total is never refused for size, so a store already over a cap
 still be shrunk by its writers.
 
 VALUES STAY ON THEIR ROUTE. Nothing here logs a value or a key; the route serves a value only on `GET /memory`.
+
+REQUESTS ARE STRICT (`read_request`, `write_request`: the twins of `parse_memory_query` and
+`memory_write_request_schema`). A parameter or a field the wire does not name is refused, never dropped: a body that
+carries an author or a scope id is asking to write as someone else, and the answer is a 400 that stores nothing. Who
+writes, and which id a scope kind means, is the route's alone (`main.py` § Shared memory), read from the caller's pane.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ import math
 import re
 import sqlite3
 import time
+from urllib.parse import parse_qs
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -379,3 +385,95 @@ def _check_rev(key: str, if_rev: int, row: sqlite3.Row | None) -> None:
     if row is None:
         raise StaleRev(f"{key} does not exist", None)
     raise StaleRev(f"{key} is at rev {rev}, not {if_rev}", _record(row))
+
+
+# ── Requests ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+#: A query's integer: plain decimal, no sign, no leading zero (the wire's `QUERY_INT_RE`).
+_QUERY_INT_RE = re.compile(r"0|[1-9][0-9]{0,15}")
+_GET_PARAMS = frozenset({"scope", "key"})
+_LIST_PARAMS = frozenset({"scope", "prefix", "limit", "before"})
+_WRITE_FIELDS = {"set": frozenset({"op", "scope", "key", "if_rev", "value"}), "rm": frozenset({"op", "scope", "key", "if_rev"})}
+
+
+@dataclass(frozen=True)
+class MemoryRead:
+    """`GET /memory`: one key (`key` set) or a page of the scope (`key` None)."""
+
+    scope: str
+    key: str | None = None
+    prefix: str = ""
+    limit: int = MEMORY_LIST_DEFAULT
+    before: int | None = None
+
+
+@dataclass(frozen=True)
+class MemoryWrite:
+    """`POST /memory`: `set` carries `value`, `rm` does not."""
+
+    op: str
+    scope: str
+    key: str
+    if_rev: int
+    value: Any = None
+
+
+def _scope_kind(kind: object) -> str:
+    if not (isinstance(kind, str) and kind in MEMORY_SCOPES):
+        raise _invalid(f"scope is one of {', '.join(MEMORY_SCOPES)}")
+    return kind
+
+
+def read_request(query: str) -> MemoryRead:
+    """A read from its query string (no `?`). Every parameter at most once; a key with a prefix, a limit or a cursor
+    matches neither request and is refused, never guessed at."""
+    try:
+        params = parse_qs(query, keep_blank_values=True, max_num_fields=len(_LIST_PARAMS) + 1)
+    except ValueError:
+        raise _invalid("a read names scope and key, or scope and at most prefix, limit and before") from None
+    if any(len(values) != 1 for values in params.values()):
+        raise _invalid("a read names each parameter once")
+    raw = {name: values[0] for name, values in params.items()}
+    names = set(raw)
+    if "scope" not in names or not (names <= _GET_PARAMS if "key" in names else names <= _LIST_PARAMS):
+        raise _invalid("a read names scope and key, or scope and at most prefix, limit and before")
+    scope = _scope_kind(raw["scope"])
+    if "key" in raw:
+        return MemoryRead(scope, key=_key(raw["key"]))
+    numbers: dict[str, int] = {}
+    for name, low, high in (("limit", 1, MEMORY_LIST_MAX), ("before", 1, MEMORY_REV_MAX)):
+        if name in raw:
+            text = raw[name]
+            if not _QUERY_INT_RE.fullmatch(text):
+                raise _invalid(f"{name} is an integer from {low} to {high}")
+            numbers[name] = _int(name, int(text), low, high)
+    return MemoryRead(
+        scope,
+        prefix=_prefix(raw.get("prefix", "")),
+        limit=numbers.get("limit", MEMORY_LIST_DEFAULT),
+        before=numbers.get("before"),
+    )
+
+
+def write_request(body: object) -> MemoryWrite:
+    """A write from its parsed JSON body. The fields of its `op` and nothing else: an author, a scope id or a session
+    name in the body is refused (module docstring § Requests are strict)."""
+    if not isinstance(body, dict):
+        raise _invalid("a write is a JSON object")
+    op = body.get("op")
+    if not (isinstance(op, str) and op in _WRITE_FIELDS):
+        raise _invalid("op is set or rm")
+    fields = _WRITE_FIELDS[op]
+    extra = sorted(name for name in body if name not in fields)
+    if extra:
+        raise _invalid(f"a {op} carries only {', '.join(sorted(fields))}: not {', '.join(map(str, extra))[:200]}")
+    missing = sorted(fields - set(body))
+    if missing:
+        raise _invalid(f"a {op} needs {', '.join(missing)}")
+    scope, key = _scope_kind(body["scope"]), _key(body["key"])
+    if op == "rm":
+        return MemoryWrite(op, scope, key, _int("if_rev", body["if_rev"], 1, MEMORY_REV_MAX))
+    issue = value_issue(body["value"])
+    if issue is not None:
+        raise _invalid(issue)
+    return MemoryWrite(op, scope, key, _int("if_rev", body["if_rev"], 0, MEMORY_REV_MAX), body["value"])
