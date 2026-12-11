@@ -1,8 +1,19 @@
-// What Node runs for `tldrack run`: import the script, take its result, write it down, exit.
+// What Node runs for `tldrack run`: load the script, take its result, write it down, exit.
 //
-// The script is an ES module. Its default export is the result: a function is called with the
-// run's context (and awaited), any other value is awaited and kept, and a module with no default
-// export returns null. The result must be JSON; `undefined` is written as null.
+// The script is one of two things, told apart by parsing, never by guessing:
+//
+//   a BODY     what an async function would hold: `return` its result. `rack`, `args` and `scratch_dir`
+//              are its parameters. Static `import` is not a body's; `await import()` is. It is wrapped
+//              into `body.mjs` beside the script, on the same line, so a stack's line numbers are the
+//              script's own.
+//   a MODULE   anything that does not parse as a body (it has `import` or `export`). Its default export
+//              is the result: a function is called with `{ rack, args, scratch_dir }` and awaited, any
+//              other value is awaited and kept, and a module with no default export returns null.
+//
+// `rack`, `args` and `scratch_dir` are globals too, for a module's top level. The rack API: rack.mjs, its
+// types rack.d.ts. Its context (the bridge's port, the pane, the run's deadline, the script's words)
+// arrives in TLDRACK_RACK_CONTEXT from cli.py and is taken out of the environment before the script
+// loads, so nothing the script starts inherits it. The result must be JSON; `undefined` is written as null.
 //
 //   node runner.mjs <script.mjs> <result.json> <error.json> <scratch dir>
 //
@@ -12,8 +23,13 @@
 // run until its deadline. Whatever the script prints goes to the CLI's logs, never to the result.
 // The envelope and the limits around this: owned by bridge/tldrack/rack_script/cli.py — see the note there.
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { create_rack } from "./rack.mjs";
+
+export const CONTEXT_ENV = "TLDRACK_RACK_CONTEXT";
 
 const [script_path, result_path, error_path, scratch_dir] = process.argv.slice(2);
 
@@ -64,8 +80,51 @@ function result_text(value) {
   return text;
 }
 
-function context() {
-  return Object.freeze({ scratch_dir });
+/** The context cli.py handed over, read once and taken out of the environment (file header). */
+function take_context() {
+  const raw = process.env[CONTEXT_ENV];
+  delete process.env[CONTEXT_ENV];
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function scope() {
+  const given = take_context();
+  const args = Object.freeze(Array.isArray(given?.args) ? given.args.map(String) : []);
+  const rack = given ? create_rack({ ...given, scratch_dir }) : null;
+  return Object.freeze({ rack, args, scratch_dir });
+}
+
+/** The script as a body: `{run}`, or `{error}` (the SyntaxError) when it does not parse as a function body. */
+async function as_body(text) {
+  const wrapper = join(dirname(script_path), "body.mjs");
+  writeFileSync(wrapper, `export default async function (rack, args, scratch_dir) {${text}\n}\n`);
+  try {
+    return { run: (await import(pathToFileURL(wrapper).href)).default };
+  } catch (thrown) {
+    if (thrown instanceof SyntaxError) return { error: thrown };
+    throw thrown;
+  }
+}
+
+async function load(given) {
+  const body = await as_body(readFileSync(script_path, "utf8"));
+  if (body.run) return body.run(given.rack, given.args, given.scratch_dir);
+  let module;
+  try {
+    module = await import(pathToFileURL(script_path).href);
+  } catch (thrown) {
+    if (thrown instanceof SyntaxError) {
+      throw new SyntaxError(`not a body (${body.error.message}) and not a module (${thrown.message})`);
+    }
+    throw thrown;
+  }
+  const exported = module.default;
+  return typeof exported === "function" ? exported(given) : exported;
 }
 
 async function main() {
@@ -75,9 +134,9 @@ async function main() {
     return;
   }
   try {
-    const module = await import(pathToFileURL(script_path).href);
-    const exported = module.default;
-    const value = typeof exported === "function" ? await exported(context()) : await exported;
+    const given = scope();
+    Object.assign(globalThis, { rack: given.rack, args: given.args, scratch_dir: given.scratch_dir });
+    const value = await load(given);
     const text = result_text(value);
     if (answered) return;
     answered = true;
