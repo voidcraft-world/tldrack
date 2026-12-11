@@ -186,7 +186,16 @@ from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import pick_launch_profile
 from tldrack.launch_directories import LaunchDirectories
-from tldrack.features import CODE_WATCH, LEDGER_INGEST, PUBLIC_STATUS, FeatureSwitches, mountable
+from tldrack.features import CODE_WATCH, LEDGER_INGEST, PUBLIC_STATUS, SHARED_MEMORY, FeatureSwitches, mountable
+from tldrack.shared_memory import (
+    MEMORY_BODY_MAX_BYTES,
+    MemoryAuthor,
+    MemoryRefused,
+    MemoryScope,
+    MemoryStore,
+    read_request as memory_read_request,
+    write_request as memory_write_request,
+)
 from tldrack.profiles import (
     AUTO_PROFILE_ID,
     PROFILE_ID_RE,
@@ -2263,6 +2272,8 @@ def build_status_handler(
 
     # The decision inbox (rung 2) stands alone; the LEAD is its first source and needs the profiles.
     decision_inbox = Inbox(rack_db) if rack_db is not None else None
+    # Shared memory lives in the same file (shared_memory.py); the `shared_memory` switch gates its routes.
+    memory_store = MemoryStore(rack_db) if rack_db is not None else None
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
@@ -2385,6 +2396,8 @@ def build_status_handler(
             # Which picture is `[Image #N]` in a session's prompts (session_images.py).
             "/session-images": "_handle_session_images",
             "/session-images/file": "_handle_session_image_file",
+            # Shared memory (shared_memory.py): one key, or a page of a scope. Values are served here and nowhere else.
+            "/memory": "_handle_get_memory",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2432,6 +2445,8 @@ def build_status_handler(
             # The PLANS page's verbs (plans.py, plan_ask.py).
             "/plan/forget": "_handle_plan_forget",
             "/plan/ask": "_handle_plan_ask",
+            # Shared memory's compare-and-set writes (shared_memory.py).
+            "/memory": "_handle_post_memory",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -2511,6 +2526,7 @@ def build_status_handler(
                 "/plans",
                 "/plan/page",
                 "/session-images",
+                "/memory",
             ):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", self.FRAME_POLICY)
@@ -4321,6 +4337,106 @@ def build_status_handler(
                 self._send_json(409, {"ok": False, "error": f"not put in {session}: {refusal}", "text": text})
                 return
             self._send_json(200, {"ok": True, "session": session, "text": text})
+
+        # ── Shared memory ───────────────────────────────────────────────────────────────────────────────────────
+        # The store and the wire own what a record is (shared_memory.py). This route owns WHO: the scope id and the
+        # author come from the caller's pane (X-VC-Pane → its session → its snapshot row's lineage, and its LEAD run
+        # from the run's roles), never from the request, which `memory_*_request` refuse when it tries to say. A pane
+        # header that names no live session is refused outright rather than read as no pane: a caller that claims a
+        # pane and cannot prove it is not the operator's page. The one pane-free door is a READ of the rack scope:
+        # the operator's MEMORY section. The experimental switch (features.py `shared_memory`) is asked on every
+        # request, so switching it off stops the next one; off, nothing is read or stored. Values never leave on a
+        # hook reply, the snapshot or a log line: nothing here echoes one.
+
+        def _memory_ready(self) -> MemoryStore | None:
+            """The store, or None once the refusal is sent: the switch is off, or the bridge has no rack database."""
+            if not switches.on(SHARED_MEMORY):
+                self._send_json(
+                    503,
+                    {
+                        "ok": False,
+                        "error": "shared memory is off: switch on Shared memory on the rack's Settings page,"
+                        f' or POST /features {{"set": {{"{SHARED_MEMORY}": true}}}}',
+                        "feature": SHARED_MEMORY,
+                    },
+                )
+                return None
+            if self._unavailable(memory_store, "shared memory store"):
+                return None
+            return memory_store
+
+        def _memory_scope(self, kind: str, *, write: bool) -> tuple[MemoryScope, MemoryAuthor | None]:
+            """The scope `kind` means for this caller, and the author a write is stamped with. Raises MemoryRefused."""
+            pane = (self.headers.get(PANE_HEADER) or "").strip()
+            if not pane:
+                if write:
+                    raise MemoryRefused("no_writer", "a write comes from a rack session's pane (X-VC-Pane)")
+                if kind != "rack":
+                    raise MemoryRefused("no_writer", f"a {kind} read comes from a rack session's pane (X-VC-Pane)")
+                return MemoryScope.rack(), None
+            resolved = self._pane_caller()
+            if resolved is None:
+                raise MemoryRefused("no_writer", "X-VC-Pane names no live session on this rack")
+            session = resolved[1]
+            row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
+            lineage = ((row or {}).get("lineage") or {}).get("id")
+            author = None
+            if write:
+                if not isinstance(lineage, str):
+                    raise MemoryRefused("no_writer", f"{session} has no lineage, so a write cannot be tied to it")
+                author = MemoryAuthor(lineage, session)
+            if kind == "rack":
+                return MemoryScope.rack(), author
+            if kind == "session":
+                if not isinstance(lineage, str):
+                    raise MemoryRefused("no_scope", f"{session} has no lineage, so it has no session scope")
+                return MemoryScope.session(lineage), author
+            role = lead_service.role_of(session) if lead_service is not None else None
+            if role is None or not role[1]:
+                raise MemoryRefused("no_scope", f"{session} is in no LEAD run, so it has no run scope")
+            return MemoryScope.run(role[1]), author
+
+        def _handle_get_memory(self) -> None:
+            """GET /memory?scope=&key= (one record, null when absent) or ?scope=[&prefix=][&limit=][&before=]
+            (a page, newest first)."""
+            store = self._memory_ready()
+            if store is None:
+                return
+            try:
+                read = memory_read_request(urlsplit(self.path).query)
+                scope, _author = self._memory_scope(read.scope, write=False)
+                if read.key is not None:
+                    record = store.get(scope, read.key)
+                    self._send_json(200, {"record": record.wire() if record is not None else None})
+                    return
+                self._send_json(200, store.list(scope, prefix=read.prefix, limit=read.limit, before=read.before).wire())
+            except MemoryRefused as refused:
+                self._send_json(refused.status, refused.reply())
+
+        def _handle_post_memory(self) -> None:
+            """POST /memory {op: set|rm, scope, key, if_rev, value?}: a compare-and-set write. A stale `if_rev` is a
+            409 carrying the record as it stands (`current`); nothing is retried on the writer's behalf."""
+            if not self._origin_allowed():
+                return
+            store = self._memory_ready()
+            if store is None:
+                return
+            body = self._read_json_object(MEMORY_BODY_MAX_BYTES)
+            if body is None:
+                return
+            try:
+                write = memory_write_request(body)
+                scope, author = self._memory_scope(write.scope, write=True)
+                if write.op == "rm":
+                    removed = store.rm(scope, write.key, if_rev=write.if_rev)
+                    self._send_json(200, {"ok": True, "scope": scope.kind, "key": write.key, "removed_rev": removed})
+                    return
+                if author is None:  # _memory_scope stamps every write; this keeps the store's own check honest
+                    raise MemoryRefused("no_writer", "a write needs its author")
+                record = store.set(scope, write.key, if_rev=write.if_rev, value=write.value, author=author)
+                self._send_json(200, {"ok": True, "record": record.wire()})
+            except MemoryRefused as refused:
+                self._send_json(refused.status, refused.reply())
 
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""
