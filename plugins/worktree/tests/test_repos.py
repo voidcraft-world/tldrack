@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from test_create import BootstrapLayout, bootstrap_recorder, read_record
+from test_create import BootstrapLayout, bash_shebang_recorder, bootstrap_recorder, read_record
 
 from worktree import hook_trust
 from worktree import repo as repo_mod
@@ -151,7 +151,14 @@ class TestReadRepoHooksBootstrap:
         script.write_bytes(b"#" * hook_trust.HOOK_MAX_BYTES + b"\n")
         hooks = read_repo_hooks(tmp_path / "main checkout")
         assert hooks.bootstrap == script
-        assert hook_trust.status(tmp_path / "main checkout", hooks.bootstrap) == {"sha256": None, "trusted": False}
+        assert hook_trust.status(tmp_path / "main checkout", hooks.bootstrap) == {
+            "sha256": None,
+            "trusted": False,
+            "hook": ".tldrack/bootstrap.sh",
+            "mode": "bash",
+            "pin": None,
+            "executable": None,
+        }
 
     def test_a_broken_settings_file_keeps_the_hook(self, tmp_path):
         directory = self.hook_dir(tmp_path)
@@ -159,6 +166,39 @@ class TestReadRepoHooksBootstrap:
         (directory / "worktree.json").write_text("{nope")
         hooks = read_repo_hooks(tmp_path / "main checkout")
         assert hooks.bootstrap == directory / "bootstrap.sh" and hooks.errors == ("worktree.json is not a JSON object",)
+
+    def test_the_extensionless_entry_is_named_when_it_is_alone(self, tmp_path):
+        script = self.hook_dir(tmp_path) / "bootstrap"
+        script.write_text("#!/bin/sh\ntrue\n")
+        hooks = read_repo_hooks(tmp_path / "main checkout")
+        assert hooks.bootstrap == script and hooks.bootstrap_ignored is None
+
+    def test_an_entry_without_its_execute_bit_is_still_named(self, tmp_path):
+        # Named, so the readout and the note can say why it will not run.
+        script = self.hook_dir(tmp_path) / "bootstrap"
+        script.write_text("#!/bin/sh\ntrue\n")
+        script.chmod(0o644)
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap == script
+
+    def test_with_both_the_legacy_hook_wins_and_the_entry_is_named_ignored(self, tmp_path):
+        directory = self.hook_dir(tmp_path)
+        (directory / "bootstrap").write_text("#!/bin/sh\ntrue\n")
+        (directory / "bootstrap.sh").write_text("true\n")
+        (directory / "worktree.json").write_text("{nope")
+        hooks = read_repo_hooks(tmp_path / "main checkout")
+        assert hooks.bootstrap == directory / "bootstrap.sh" and hooks.bootstrap_ignored == directory / "bootstrap"
+        assert hooks.errors == ("worktree.json is not a JSON object",)
+
+    def test_a_legacy_name_that_is_no_file_leaves_the_entry_selected(self, tmp_path):
+        directory = self.hook_dir(tmp_path)
+        (directory / "bootstrap.sh").mkdir()
+        (directory / "bootstrap").write_text("#!/bin/sh\ntrue\n")
+        hooks = read_repo_hooks(tmp_path / "main checkout")
+        assert hooks.bootstrap == directory / "bootstrap" and hooks.bootstrap_ignored is None
+
+    def test_an_entry_that_is_a_directory_names_none(self, tmp_path):
+        (self.hook_dir(tmp_path) / "bootstrap").mkdir()
+        assert read_repo_hooks(tmp_path / "main checkout").bootstrap is None
 
 
 class TestBootstrapIsANoteInCreateAndSync:
@@ -218,6 +258,96 @@ class TestBootstrapIsANoteInCreateAndSync:
         code, body = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
         assert code == 0 and "not trusted yet" in body["bootstrap_error"]
         assert read_record(lay.record) is None
+
+
+class TestExecutableHookInCreateAndSync:
+    """The same doors with `.tldrack/bootstrap`: `wt create`, `wt sync` and the
+    rack's create worker each select it, check its executable pin and run it."""
+
+    def layout(self, tmp_path: Path) -> BootstrapLayout:
+        return BootstrapLayout(
+            main=git_repo(tmp_path / "main checkout"),
+            worktree=tmp_path / "worktrees dir" / "feat-x",
+            bridge_cwd=tmp_path,
+            record=tmp_path / "the record.txt",
+        )
+
+    def commit(self, main: Path) -> None:
+        subprocess.run(
+            ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@example.test"]
+            + ["commit", "-q", "--allow-empty", "-m", "more"],
+            check=True,
+            capture_output=True,
+        )
+
+    def test_a_pinned_executable_runs_on_create_and_on_sync(self, tmp_path):
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        lay.write_exec_hook(bash_shebang_recorder(lay.record))
+        code, body = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
+        assert code == 0 and body["bootstrap_error"] is None
+        record = read_record(lay.record)
+        assert (record["arg1"], record["arg2"]) == (str(lay.worktree), str(lay.main))
+        assert Path(record["self"]).suffix == ""  # its own program, not `/bin/bash <copy>.sh`
+
+        lay.record.unlink()
+        self.commit(lay.main)
+        code, body = cli.sync("feat/x", repo_root=lay.main)
+        assert code == 0 and body["status"] == "merged" and body["bootstrap_error"] is None
+        assert read_record(lay.record)["arg2"] == str(lay.main)
+
+    def test_a_failing_executable_is_a_note_on_create_and_on_sync(self, tmp_path):
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        lay.write_exec_hook(bash_shebang_recorder(lay.record, exit_code=4, stderr="no deps to link"))
+        code, body = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
+        assert code == 0 and body["bootstrap_error"] == "no deps to link"
+        self.commit(lay.main)
+        code, body = cli.sync("feat/x", repo_root=lay.main)
+        assert code == 0 and body["bootstrap_error"] == "no deps to link"
+
+    def test_a_bash_pin_of_the_same_bytes_does_not_run_it_on_create(self, tmp_path):
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        body = bash_shebang_recorder(lay.record)
+        lay.write_hook(body)  # pinned under the legacy name, then renamed
+        lay.script.rename(lay.exec_script)
+        lay.exec_script.chmod(0o755)
+        code, out = cli.create("feat/x", repo_root=lay.main, root=lay.worktree.parent, base="main")
+        assert code == 0 and "trusted only to run with /bin/bash" in out["bootstrap_error"]
+        assert read_record(lay.record) is None
+
+    def test_claude_codes_worktree_create_hook_runs_it_and_prints_only_the_path(self, monkeypatch, tmp_path, capsys):
+        import io
+
+        from worktree import cli
+
+        lay = self.layout(tmp_path)
+        lay.write_exec_hook(bash_shebang_recorder(lay.record, exit_code=2, stderr="hook door note"))
+        monkeypatch.setenv("WORKTREE_ROOT", str(lay.worktree.parent.parent))
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"name": "feat-x", "cwd": str(lay.main)})))
+        assert cli.main(["hook-create"]) == 0
+        out, err = capsys.readouterr()
+        made = repo_mod.worktree_root_for(lay.main) / "feat-x"
+        assert out == cli.hook_create_output(made) + "\n" and "wt: bootstrap: hook door note" in err
+        assert read_record(lay.record)["arg1"] == str(made)
+
+    def test_the_racks_create_runs_it_under_the_profile_env(self, monkeypatch, tmp_path):
+        from worktree import create as create_mod
+        from worktree.plugin import WorktreePlugin
+
+        lay = self.layout(tmp_path)
+        lay.write_exec_hook(bash_shebang_recorder(lay.record, exit_code=6, stderr="rack note"))
+        context = Context(lay.main)
+        plugin = WorktreePlugin(context, repo_mod.repo_spec(lay.main))
+        monkeypatch.setattr(create_mod, "spawn_session", lambda *_a, **_k: (200, {"created": True}))
+        plugin._create_worker(lay.worktree, "feat/x", "wt-feat-x", "/bin/true", "")
+        record = read_record(lay.record)
+        assert (record["arg1"], record["arg2"]) == (str(lay.worktree), str(lay.main))
+        assert any("created 'feat/x'" in line and "(rack note)" in line for line in context.lines)
 
 
 class TestKeyedState:
@@ -451,6 +581,80 @@ class TestTrustingAHook:
         status, body = router.handle_post("/trust-hook", {}, {"sha256": row["bootstrap_sha256"]})
         assert status == 200 and body["trusted"] is True
         assert router.handle_get("/repos", {})[1]["repos"][0]["bootstrap_trusted"] is True
+
+    def test_repos_names_an_executable_hook_and_the_route_takes_only_its_exec_pin(self, tmp_path):
+        from worktree import hook_trust
+
+        main = git_repo(tmp_path / "app")
+        (main / ".tldrack").mkdir()
+        (main / ".tldrack" / "bootstrap").write_text("#!/bin/sh\ntrue\n")
+        (main / ".tldrack" / "bootstrap").chmod(0o755)
+        digest = hook_trust.digest_of(b"#!/bin/sh\ntrue\n")
+        router = RepoRouter(Context(main))
+        row = router.handle_get("/repos", {})[1]["repos"][0]
+        assert row["bootstrap"] is True and row["bootstrap_sha256"] == digest and row["bootstrap_trusted"] is False
+        assert row["bootstrap_hook"] == ".tldrack/bootstrap" and row["bootstrap_mode"] == "exec"
+        assert row["bootstrap_pin"] == f"exec:{digest}" and row["bootstrap_executable"] is True
+        assert "bootstrap_ignored" not in row
+
+        status, body = router.handle_post("/trust-hook", {}, {"sha256": digest})  # the bare digest is a Bash pin
+        assert status == 409 and f"exec:{digest}" in body["error"]
+        status, body = router.handle_post("/trust-hook", {}, {"sha256": row["bootstrap_pin"]})
+        assert status == 200 and body["trusted"] is True
+        assert router.handle_get("/repos", {})[1]["repos"][0]["bootstrap_trusted"] is True
+        assert hook_trust.pinned(main) == f"exec:{digest}"
+
+    def test_repos_names_the_entry_a_legacy_hook_shadows(self, tmp_path):
+        main = self.repo_with_hook(tmp_path)
+        (main / ".tldrack" / "bootstrap").write_text("#!/bin/sh\ntrue\n")
+        row = RepoRouter(Context(main)).handle_get("/repos", {})[1]["repos"][0]
+        assert row["bootstrap_hook"] == ".tldrack/bootstrap.sh" and row["bootstrap_mode"] == "bash"
+        assert row["bootstrap_pin"] == row["bootstrap_sha256"] and row["bootstrap_ignored"] == ".tldrack/bootstrap"
+
+    def test_wt_trust_shows_an_executable_hook_and_pins_it_by_its_exec_pin(self, tmp_path, capsys):
+        from worktree import cli, hook_trust
+
+        main = git_repo(tmp_path / "app")
+        (main / ".tldrack").mkdir()
+        script = main / ".tldrack" / "bootstrap"
+        script.write_text("#!/bin/sh\necho hi\n")
+        script.chmod(0o644)
+        pin = "exec:" + hook_trust.digest_of(b"#!/bin/sh\necho hi\n")
+        assert cli.main(["--cwd", str(main), "trust"]) == 0
+        out, err = capsys.readouterr()
+        assert out == pin + "\n"
+        assert ".tldrack/bootstrap — will run as its own program, by its #! line" in err and "echo hi" in err
+        assert "not executable" in err and f"NOT trusted. To run it on every new worktree: wt trust {pin}" in err
+
+        assert cli.main(["--cwd", str(main), "trust", pin.removeprefix("exec:")]) == 1
+        assert "will run with /bin/bash" in capsys.readouterr().err
+        assert cli.main(["--cwd", str(main), "trust", pin]) == 0
+        assert hook_trust.pinned(main) == pin
+        script.chmod(0o755)
+        assert cli.main(["--cwd", str(main), "trust"]) == 0
+        err = capsys.readouterr().err
+        assert "not executable" not in err and "wt: trusted." in err
+
+    def test_wt_trust_says_which_file_it_shows_and_which_it_ignores(self, tmp_path, capsys):
+        from worktree import cli
+
+        main = self.repo_with_hook(tmp_path, "echo legacy\n")
+        (main / ".tldrack" / "bootstrap").write_text("#!/bin/sh\necho new\n")
+        assert cli.main(["--cwd", str(main), "trust"]) == 0
+        err = capsys.readouterr().err
+        assert ".tldrack/bootstrap.sh — will run with /bin/bash" in err and "echo legacy" in err and "echo new" not in err
+        assert "wt: .tldrack/bootstrap is ignored while .tldrack/bootstrap.sh exists" in err
+
+    def test_wt_trust_with_no_hook_or_an_oversized_one_refuses(self, tmp_path, capsys):
+        from worktree import cli, hook_trust
+
+        main = git_repo(tmp_path / "app")
+        assert cli.main(["--cwd", str(main), "trust"]) == 1
+        assert "no .tldrack/bootstrap or .tldrack/bootstrap.sh" in capsys.readouterr().err
+        (main / ".tldrack").mkdir()
+        (main / ".tldrack" / "bootstrap").write_bytes(b"#" * (hook_trust.HOOK_MAX_BYTES + 1))
+        assert cli.main(["--cwd", str(main), "trust"]) == 1
+        assert "unreadable or larger than" in capsys.readouterr().err
 
     def test_no_hook_is_a_404(self, tmp_path):
         router = RepoRouter(Context(git_repo(tmp_path / "bare")))

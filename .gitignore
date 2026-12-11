@@ -5,6 +5,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+# coverage.py's data files (a plain `coverage run`, and its parallel `.coverage.*`)
+.coverage
+.coverage.*
 *.egg-info/
 dist/
 build/

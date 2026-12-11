@@ -244,6 +244,19 @@ class TestEveryRepository:
         ((args, kwargs),) = calls
         assert args[3] == "trunk" and kwargs["sparse_exclude"] == ("assets/big",)
 
+    def test_sync_passes_the_selected_hook_whichever_file_it_is(self, monkeypatch):
+        from worktree import sync as sync_mod
+
+        selected = Path("/tmp/wt-repo/.tldrack/bootstrap")
+        seen = []
+        monkeypatch.setattr(cli, "read_repo_hooks", lambda _r: RepoHooks(bootstrap=selected))
+        monkeypatch.setattr(cli, "branch_held_at", lambda _r, _b: str(PATH))
+        monkeypatch.setattr(
+            sync_mod, "sync_worktree", lambda path, **kw: seen.append(kw["bootstrap"]) or {"status": "up_to_date"}
+        )
+        code, _body = cli.sync(BRANCH, repo_root=REPO, base="main")
+        assert code == 0 and seen == [selected]
+
     def test_a_hook_remove_outside_any_repository_does_not_block(self, monkeypatch, capsys):
         monkeypatch.setattr(cli, "resolve_repo_root", lambda _cwd: None)
         monkeypatch.setattr("sys.stdin", _Stdin(json.dumps({"worktree_path": "/tmp/nowhere/x"})))
