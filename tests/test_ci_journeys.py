@@ -26,7 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci_journeys.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "journeys.yml"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 import ci_journeys  # noqa: E402
+import test_workflows  # noqa: E402
 
 #: The journeys workflow's `The judge's script` step before scripts/ci_journeys.py, as it ran there: the
 #: parity reference. A revert of the commit that switched the workflow puts exactly this back in it.
@@ -338,8 +340,20 @@ def test_a_mode_other_than_verdict_or_ran_is_a_usage_error(tmp_path, argv):
     assert ran.summary == b""
 
 
-def test_the_reference_is_the_workflows_step_word_for_word():
-    """Until the workflow switches, the step it runs is exactly the reference these tests hold."""
-    import textwrap
+def workflow_step(name: str) -> test_workflows.Step:
+    (step,) = [
+        step for step in test_workflows.steps(WORKFLOW.read_text()) if "name" in step.tree and step.tree["name"].value == name
+    ]
+    return step
 
-    assert textwrap.indent(OLD_JUDGE_STEP, " " * 10) in WORKFLOW.read_text()
+
+def test_both_verdict_steps_run_the_one_checked_in_judge():
+    judge, ran = workflow_step("The judge"), workflow_step("Every journey ran")
+    assert test_workflows.run_lines(judge) == ["python3 scripts/ci_journeys.py verdict"]
+    assert test_workflows.run_lines(ran) == ["python3 scripts/ci_journeys.py ran"]
+    assert judge.tree["continue-on-error"].value == "true", "report mode: the verdict keeps the job green"
+    assert "if" not in judge.tree
+    assert "continue-on-error" not in ran.tree, "what did not run is red in every mode"
+    assert ran.tree["if"].value == "always()", "it runs after a red verdict too"
+    assert "working-directory" not in judge.tree and "working-directory" not in ran.tree, "from the root"
+    assert "judge.py" not in WORKFLOW.read_text(), "nothing generates a judge any more"

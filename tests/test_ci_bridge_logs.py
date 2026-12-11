@@ -16,7 +16,6 @@ import os
 import shutil
 import subprocess
 import sys
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci_bridge_logs.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 import ci_bridge_logs  # noqa: E402
+import test_workflows  # noqa: E402
 
 #: install.yml's `The bridge's log` step before scripts/ci_bridge_logs.py, as it ran there: the parity
 #: reference. A revert of the commit that switched the workflow puts exactly this back in it.
@@ -258,11 +259,40 @@ def test_a_root_with_glob_characters_is_read_as_a_literal(tmp_path, monkeypatch,
     assert summary.read_bytes() == b"### macos: `bridge-1.log`\n```\none\n```\n"
 
 
-@pytest.mark.parametrize(
-    ("mode", "step", "workflow"), [("install", "The bridge's log", "install.yml"), ("journey", "The evidence", "journeys.yml")]
-)
-def test_the_reference_is_the_workflows_step_word_for_word(mode, step, workflow):
-    """Until the workflows switch, the loop each runs is exactly the reference these tests hold."""
+EVIDENCE_STEPS = [
+    ("install", "install.yml", "The bridge's log", "failure()"),
+    (
+        "journey",
+        "journeys.yml",
+        "The evidence",
+        "always() && (steps.judge.outcome == 'failure' || steps.ran.outcome == 'failure')",
+    ),
+]
+
+
+def workflow_step(workflow: str, name: str) -> test_workflows.Step:
     text = (WORKFLOWS / workflow).read_text()
-    assert f"- name: {step}" in text
-    assert textwrap.indent(OLD[mode], " " * 10) in text
+    (step,) = [step for step in test_workflows.steps(text) if "name" in step.tree and step.tree["name"].value == name]
+    return step
+
+
+@pytest.mark.parametrize(("mode", "workflow", "step", "condition"), EVIDENCE_STEPS)
+def test_each_evidence_step_runs_the_reporter_in_its_mode_under_its_condition(mode, workflow, step, condition):
+    found = workflow_step(workflow, step)
+    assert test_workflows.run_lines(found) == [f"python3 scripts/ci_bridge_logs.py {mode}"]
+    assert found.tree["if"].value == condition
+    assert "working-directory" not in found.tree, "from the root, where `ui/output/e2e` is"
+    assert "continue-on-error" not in found.tree
+    assert "nullglob" not in (WORKFLOWS / workflow).read_text(), "no loop of its own is left"
+
+
+@pytest.mark.parametrize(
+    ("workflow", "step"), [("install.yml", "Upload the bridge's log"), ("journeys.yml", "The screenshots and traces")]
+)
+def test_each_upload_still_fires_only_on_failure(workflow, step):
+    assert workflow_step(workflow, step).tree["if"].value == "failure()"
+
+
+def test_the_install_mode_reads_the_system_the_job_names():
+    jobs = test_workflows.outline((WORKFLOWS / "install.yml").read_text())["jobs"]
+    assert jobs.children["install"].children["env"].children["SYSTEM"].value == "${{ matrix.system }}"

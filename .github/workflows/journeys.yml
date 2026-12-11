@@ -100,117 +100,27 @@ jobs:
           set +e
           NODE_OPTIONS="$REPORTERS=$RESULTS/sanitize.xml" timeout 120 node --import ./tests/register.mjs --test tests/unit/markdown-sanitize.test.ts
           echo "$?" > "$RESULTS/sanitize.exit"
-      - name: The judge's script
-        # Written once, run twice: as the verdict (report mode, below) and as the check that every
-        # journey ran (a gate, after it). A journey that fails is a finding; a journey that did not run
-        # is a broken kind, and that is red in every mode.
-        run: |
-          cat > "$RESULTS/judge.py" <<'PY'
-          """`judge.py verdict`: the journeys that failed, into the run summary; exit 1 on any.
-          `judge.py ran`: every journey file in the tree reported, the runs exited as they reported, and
-          the sanitize test reported its cases; exit 1 otherwise. What ran and failed is the verdict's,
-          a sanitize skip included; what did not run is never forgiven."""
-          import os, sys, xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          results = Path(os.environ["RESULTS"])
-          in_tree = sorted(p.name for p in Path("ui/tests/e2e").glob("*.e2e.ts"))
-
-          def read(name):
-              """The run's test cases, the suite name per file, and its exit code (None: no exit file)."""
-              exit_file = results / f"{name}.exit"
-              code = int(exit_file.read_text().strip() or "1") if exit_file.exists() else None
-              try:
-                  root = ET.parse(results / f"{name}.xml").getroot()
-              except (OSError, ET.ParseError):
-                  return [], {}, code
-              names = {}
-              for suite in root.iter("testsuite"):
-                  for case in suite.iter("testcase"):
-                      names.setdefault(Path(case.get("file", "")).name, suite.get("name", ""))
-              return list(root.iter("testcase")), names, code
-
-          def failure_line(case):
-              failure = case.find("failure")
-              return " ".join((failure.get("message") or failure.text or "").split())[:300]
-
-          # A journey is one file: it fails when any of its steps does.
-          cases, names, code = read("journeys")
-          journeys = {}
-          for case in cases:
-              journeys.setdefault(Path(case.get("file") or case.get("name", "?")).name, []).append(case)
-          failed = sorted(f for f, steps in journeys.items() if any(s.find("failure") is not None for s in steps))
-          sanitize, _, sanitize_code = read("sanitize")
-          skipped = [c.get("name") for c in sanitize if c.find("skipped") is not None]
-          broken = [c for c in sanitize if c.find("failure") is not None]
-
-          lines, bad = [], False
-          if sys.argv[1] == "verdict":
-              lines.append(f"## Browser journeys: {len(failed)} of {len(journeys)} journeys failed")
-              lines += ["", "| journey | file | result |", "|---|---|---|"]
-              for file in sorted(journeys):
-                  lines.append(f"| {names.get(file) or '?'} | `{file}` | {'✖ failed' if file in failed else '✔ passed'} |")
-              for file in failed:
-                  for step in journeys[file]:
-                      if step.find("failure") is not None:
-                          lines.append(f"- `{file}` at **{step.get('name')}**: {failure_line(step)}")
-              lines += ["", f"## markdown-sanitize.test.ts: {len(sanitize)} tests, {len(broken)} failed, {len(skipped)} skipped"]
-              lines += [f"- failed: {c.get('name')}: {failure_line(c)}" for c in broken]
-              # It skips its browser half where it cannot launch one: here that half never ran in CI.
-              lines += [f"- skipped, so its browser half did not run: {name}" for name in skipped]
-              bad = bool(failed or broken or skipped)
-          else:
-              missing = sorted(set(in_tree) - set(journeys))
-              if missing:
-                  lines.append(f"- {len(missing)} of {len(in_tree)} journeys did not run: {', '.join(missing)} (exit {code})")
-              if code != 0 and not failed:
-                  lines.append(f"- the journeys exited {code} with no failing step reported: a timeout, or a file that did not load")
-              if not sanitize:
-                  lines.append(f"- markdown-sanitize.test.ts wrote no report (exit {sanitize_code})")
-              if sanitize and sanitize_code != 0 and not broken:
-                  lines.append(f"- markdown-sanitize.test.ts exited {sanitize_code} with no failing test reported")
-              if lines:
-                  bad = True
-                  lines.insert(0, "## Browser journeys did not all run")
-
-          text = "\n".join(lines) + "\n" if lines else ""
-          print(text or f"every journey ran: {len(journeys)} of {len(in_tree)}; the sanitize browser half ran")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write(text)
-          sys.exit(1 if bad else 0)
-          PY
       - name: The judge
         id: judge
+        # The verdict: what ran and failed. Its two modes, and why a journey that did not run is red in
+        # every mode: owned by scripts/ci_journeys.py — see the note there.
         # Report mode: this one line keeps the job green while a journey fails. Joining the gate is
         # deleting it (the header says when).
         continue-on-error: true
-        run: python3 "$RESULTS/judge.py" verdict
+        run: python3 scripts/ci_journeys.py verdict
       - name: Every journey ran
         id: ran
         if: always()
-        run: python3 "$RESULTS/judge.py" ran
+        run: python3 scripts/ci_journeys.py ran
       - name: The evidence
         if: always() && (steps.judge.outcome == 'failure' || steps.ran.outcome == 'failure')
         # Into the job log, and each bridge log's tail into the run summary. A failed journey keeps its
         # screenshots and trace under ui/output/e2e/ and its rack's root under /tmp (the harness owns
         # both). This runs on the judge's outcome, so it also covers report mode, where the upload below
         # does not fire; a rack root under /tmp is outside what rule 7 lets a job upload.
-        run: |
-          shopt -s nullglob
-          echo "::group::ui/output/e2e"
-          ls -la ui/output/e2e || true
-          echo "::endgroup::"
-          for log in /tmp/tldrack-e2e-*/state/bridge-*.log; do
-            echo "::group::$log"
-            cat "$log"
-            echo "::endgroup::"
-            {
-              echo "### \`$log\`"
-              echo '```'
-              tail -n 60 "$log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          done
+        # What it lists and reads, and how much of each log: owned by scripts/ci_bridge_logs.py — see the note
+        # there.
+        run: python3 scripts/ci_bridge_logs.py journey
       - name: The screenshots and traces
         # A failed journey's own evidence (the harness writes it under ui/output/e2e/), in the one shape the
         # layout allows. Fires today when a journey did not run, and for a failed one once journeys join the gate.
