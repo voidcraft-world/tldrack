@@ -31,7 +31,7 @@ import test_workflows  # noqa: E402
 
 STEP = "Publish the release"
 #: release.yml's `Publish the release` step before scripts/ci_release_assets.py, as it ran there: the parity
-#: reference. A revert of the commit that switches the workflow puts exactly this back in it.
+#: reference. A revert of the commit that switched the workflow puts exactly this back in it.
 OLD_PUBLISH_BLOCK = """\
 if gh release view "$TAG" >/dev/null 2>&1; then
   # A re-run of this job: replace the files, keep the release and its notes.
@@ -207,8 +207,15 @@ def workflow_step(name: str) -> test_workflows.Step:
     return step
 
 
-def test_the_old_block_is_the_workflows_publish_step():
-    """Until the switch: the reference above is what the workflow runs, word for word (the reader drops the
-    comment line)."""
-    lines = test_workflows.run_lines(workflow_step(STEP))
-    assert lines == [line.strip() for line in OLD_PUBLISH_BLOCK.splitlines() if not line.lstrip().startswith("#")]
+def test_the_workflow_publishes_through_the_script_with_the_tag_from_env():
+    publish = workflow_step(STEP)
+    line = 'python3 scripts/ci_release_assets.py --tag="$TAG" --dir "$OUT"'
+    assert test_workflows.run_lines(publish) == [test_workflows.strip(line)], "the step runs the script and nothing else"
+    assert f"        run: {line}\n" in WORKFLOW.read_text(), "the tag and the directory from env, quoted, the tag bound by `=`"
+    assert publish.tree["env"].children["GH_TOKEN"].value == "${{ github.token }}", "gh's token, set on this step only"
+    assert "working-directory" not in publish.tree, "from the checkout's root, where scripts/ is"
+    text = WORKFLOW.read_text()
+    assert "TAG: ${{ github.ref_name }}" in text, "the tag reaches the step through the job's env"
+    names = [step.tree["name"].value for step in test_workflows.steps(text) if "name" in step.tree]
+    assert names.index("Build, pack and check both packages") < names.index(STEP), "the pack writes $OUT first"
+    assert names.index(STEP) + 1 == names.index("The uploaded files are the checked files"), "then the checksum"
