@@ -24,7 +24,7 @@ Work is committed to the local main checkout and pushed later, so the local ref
 is the newest truth. `repo.resolve_base_branch` is the same default `wt create` uses.
 
 ── After a merge: bootstrap again ─────────────────────────────────────────
-A repository's `.tldrack/bootstrap.sh` must be idempotent, because a merge can
+A repository's bootstrap hook (`repo.py`) must be idempotent, because a merge can
 change what it sets up: a dependency the base grew, generated files built from
 source that are stale until something rebuilds them. The contract: **when
 `wt sync` exits 0, the worktree is merged AND bootstrapped** (a repository with

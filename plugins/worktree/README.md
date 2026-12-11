@@ -42,7 +42,7 @@ One rack serves several repositories. The operator lists them in `settings.json`
 
 | Route | Shape |
 |---|---|
-| `GET /repos` | `{repos: [{key, label, path, worktree_root, base, bootstrap, bootstrap_sha256, bootstrap_trusted, sparse_exclude, default, gh, settings_errors?}], default, skipped: [{entry, reason}]}`. Paths are `~`-collapsed. `skipped` names every configured entry that was refused: not a git checkout, the same repository twice, or two repositories with one directory name (both would use `~/worktrees/<name>`). |
+| `GET /repos` | `{repos: [{key, label, path, worktree_root, base, bootstrap, bootstrap_sha256, bootstrap_trusted, bootstrap_hook, bootstrap_mode, bootstrap_pin, bootstrap_executable, bootstrap_ignored?, sparse_exclude, default, gh, settings_errors?}], default, skipped: [{entry, reason}]}`. Paths are `~`-collapsed. `skipped` names every configured entry that was refused: not a git checkout, the same repository twice, or two repositories with one directory name (both would use `~/worktrees/<name>`). |
 
 ### What a repository decides for itself: `.tldrack/`
 
@@ -50,7 +50,8 @@ Optional, read from the main checkout by every door (the plugin, `wt`, the hooks
 
 | File | What |
 |---|---|
-| `.tldrack/bootstrap.sh <worktree> <main checkout>` | Runs after a worktree is created and after `wt sync`, **only once the operator pinned it**: it is the repository's code, and git never runs a hook a clone brings either. `wt trust` prints it and its sha256; `wt trust <sha256>` (or `POST /trust-hook {repo?, sha256}`) pins exactly those bytes, and a changed hook stops running until pinned again. Best-effort: a failure, or an unpinned hook, is a note on the row, never a refused create. Must be idempotent. Link dependency directories from the main checkout, write an env file. Absent: nothing runs. |
+| `.tldrack/bootstrap <worktree> <main checkout>` | Runs after a worktree is created and after `wt sync`, **only once the operator pinned it**: it is the repository's code, and git never runs a hook a clone brings either. An executable file, run as its own program, so its `#!` line picks the interpreter (`#!/usr/bin/env python3`, `#!/bin/bash`); without its execute bit it does not run. `wt trust` prints it, how it runs and its pin, `exec:<sha256>`; `wt trust <pin>` (or `POST /trust-hook {repo?, sha256: <pin>}`, the row's `bootstrap_pin`) pins exactly those bytes in that mode, and a changed hook stops running until pinned again. Best-effort: a failure, an OS refusal to execute it, or an unpinned hook, is a note on the row naming the file, never a refused create. Must be idempotent. Link dependency directories from the main checkout, write an env file. Absent: nothing runs. |
+| `.tldrack/bootstrap.sh <worktree> <main checkout>` | The legacy hook: the same, except it always runs with `/bin/bash`, whatever its `#!` line or mode bits, and its pin is the bare sha256. **When both files exist this one runs** and `.tldrack/bootstrap` is ignored (`bootstrap_ignored`, and `wt trust` says so), so a checkout that adds the new file changes nothing until it removes the old one. A pin binds the mode as well as the bytes: renaming identical bytes from one name to the other leaves them unpinned until read and pinned again (`hook_trust.py` owns why). |
 | `.tldrack/worktree.json` | `{"base": "<branch>", "sparse_exclude": ["<dir>", …]}`. `base` is where a new branch starts (else `main`, else the main checkout's branch). `sparse_exclude` leaves large directories out of every worktree (non-cone sparse checkout, so a directory added later is still included). |
 
 ## Session families
@@ -280,7 +281,7 @@ scripts/wt create <branch>          # git worktree add + the repository's hook �
 scripts/wt remove <branch> [--force]  # kills the session, removes the worktree, `git branch -d` if merged
 scripts/wt path <branch>            # ~/worktrees/<repo>/<slug>
 scripts/wt session <branch>         # wt-<slug>
-scripts/wt trust [<sha256>]         # show the repository's bootstrap hook and its sha256, or pin it
+scripts/wt trust [<pin>]            # show the repository's bootstrap hook, how it runs and its pin, or pin it
 scripts/wt hook-create              # WorktreeCreate hook: JSON on stdin → the path on stdout
 scripts/wt hook-remove              # WorktreeRemove hook: JSON on stdin
 ```

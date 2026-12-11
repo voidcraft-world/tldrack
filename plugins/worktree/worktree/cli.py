@@ -5,7 +5,7 @@
     python -m worktree.cli sync <branch>        # merge main in + bootstrap again → one JSON line (sync.py)
     python -m worktree.cli path <branch>        # where it lives     (names.worktree_path_for)
     python -m worktree.cli session <branch>     # its tmux session   (names.session_name_for)
-    python -m worktree.cli trust [<sha256>]     # show the repository's bootstrap hook, or pin it (hook_trust.py)
+    python -m worktree.cli trust [<pin>]        # show the repository's bootstrap hook, or pin it (hook_trust.py)
     python -m worktree.cli hook-create          # Claude Code's WorktreeCreate hook (stdin JSON)
     python -m worktree.cli hook-remove          # Claude Code's WorktreeRemove hook (stdin JSON)
 
@@ -22,7 +22,7 @@ Two callers PARSE stdout: the shell (`cd "$(wt create x)"`) and Claude Code
 (the hook envelope). So stdout carries exactly one line per invocation and every
 note, warning and bootstrap complaint goes to stderr. `sync` has no single
 answer, so its one line is a JSON object for the agent that ran it. `create.run_bootstrap`
-already swallows bootstrap.sh's own stdout for the same reason.
+already swallows the bootstrap hook's own stdout for the same reason.
 
 ── The hook contract (Claude Code docs, hooks reference, 2026-09-05) ────────
 `WorktreeCreate` stdin: `{session_id, hook_event_name, cwd, name, base_path,
@@ -439,16 +439,25 @@ def cmd_hook_remove(args: argparse.Namespace) -> int:
 
 
 def cmd_trust(args: argparse.Namespace) -> int:
-    """`wt trust`: show the hook and its sha256. `wt trust <sha256>`: pin it.
-    stdout is the digest either way; the hook itself goes to stderr to be read."""
+    """`wt trust`: show the selected hook, how it runs and its pin. `wt trust
+    <pin>`: pin it. stdout is the pin either way; the hook itself goes to stderr
+    to be read. The pin carries the mode (`hook_trust.py` owns why)."""
     repo_root = _require_repo(args.cwd)
-    script = read_repo_hooks(repo_root).bootstrap
+    hooks = read_repo_hooks(repo_root)
+    script = hooks.bootstrap
     if args.sha256 is None:
-        data = hook_trust.read_hook(script) if script is not None else None
-        if data is None:
-            _say("wt: this repository has no .tldrack/bootstrap.sh")
+        if script is None:
+            names = f"{hook_trust.HOOK_DIR}/{hook_trust.EXEC_HOOK} or {hook_trust.HOOK_DIR}/{hook_trust.LEGACY_HOOK}"
+            _say(f"wt: this repository has no {names}")
             return EXIT_REFUSED
-        digest = hook_trust.digest_of(data)
+        found = hook_trust.read_hook_file(script)  # one read: the text shown is the text the pin names
+        if found is None:
+            _say(f"wt: {hook_trust.label_of(script)} is unreadable or larger than {hook_trust.HOOK_MAX_BYTES} bytes")
+            return EXIT_REFUSED
+        data, executable = found
+        label, mode = hook_trust.label_of(script), hook_trust.mode_of(script)
+        pin = hook_trust.pin_of(mode, hook_trust.digest_of(data))
+        _say(f"wt: {label} — will {hook_trust.describe_mode(mode)}, given <worktree> <main checkout>:")
         text, escaped = hook_trust.printable(data)
         sys.stderr.write(text if text.endswith("\n") else text + "\n")
         if escaped:
@@ -456,9 +465,13 @@ def cmd_trust(args: argparse.Namespace) -> int:
                 f"wt: WARNING — {escaped} control or bidi character(s) shown escaped above; "
                 "a script that needs them to hide from a reader is not one to trust"
             )
-        trusted = hook_trust.pinned(repo_root) == digest
-        _say(f"wt: {'trusted' if trusted else 'NOT trusted'}. To run it on every new worktree: wt trust {digest}")
-        print(digest)
+        if hooks.bootstrap_ignored is not None:
+            _say(f"wt: {hook_trust.label_of(hooks.bootstrap_ignored)} is ignored while {label} exists")
+        if mode == hook_trust.MODE_EXEC and not executable:
+            _say(f"wt: {label} is not executable: it will not run until it is (chmod +x)")
+        trusted = hook_trust.pinned(repo_root) == pin
+        _say(f"wt: {'trusted' if trusted else 'NOT trusted'}. To run it on every new worktree: wt trust {pin}")
+        print(pin)
         return 0
     error = hook_trust.pin(repo_root, script, args.sha256)
     if error is not None:
@@ -499,8 +512,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("branch")
     p.set_defaults(run=cmd_session)
 
-    p = sub.add_parser("trust", help="show the repository's bootstrap hook, or pin it by its sha256")
-    p.add_argument("sha256", nargs="?")
+    p = sub.add_parser("trust", help="show the repository's bootstrap hook, or pin it by the pin it showed")
+    p.add_argument("sha256", nargs="?", metavar="pin")
     p.set_defaults(run=cmd_trust)
 
     sub.add_parser("hook-create", help="Claude Code WorktreeCreate hook (JSON on stdin)").set_defaults(run=cmd_hook_create)

@@ -18,9 +18,13 @@ else's session.
 ── The repository decides its own setup ───────────────────────────────────
 A repository may carry a `.tldrack/` directory:
 
-- `.tldrack/bootstrap.sh <worktree> <main checkout>`: best-effort setup after a
-  worktree is created (link dependencies, write an env file). Absent, nothing
-  runs; present, it runs only once the operator pinned it (`hook_trust.py`).
+- `.tldrack/bootstrap <worktree> <main checkout>`: best-effort setup after a
+  worktree is created (link dependencies, write an env file). An executable
+  file, run as its own program by its `#!` line. The legacy
+  `.tldrack/bootstrap.sh` always runs with `/bin/bash` and wins when both
+  exist, so an existing checkout keeps its behavior. Absent, nothing runs;
+  present, it runs only once the operator pinned it, mode and bytes
+  (`hook_trust.py` owns both rules).
 - `.tldrack/worktree.json`: `{"base": "<branch>", "sparse_exclude": ["<dir>", …]}`,
   both optional.
 
@@ -35,7 +39,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from worktree import hook_trust
@@ -50,8 +54,10 @@ DEFAULT_WORKTREES_HOME = Path.home() / "worktrees"
 BASE_BRANCH_ENV = "WORKTREE_BASE_BRANCH"
 DEFAULT_BASE_BRANCH = "main"
 
-HOOK_DIR = ".tldrack"
-BOOTSTRAP_HOOK = "bootstrap.sh"
+HOOK_DIR = hook_trust.HOOK_DIR
+#: The legacy Bash hook, then the executable entry: the first that is a file is the hook.
+BOOTSTRAP_HOOK = hook_trust.LEGACY_HOOK
+BOOTSTRAP_EXEC_HOOK = hook_trust.EXEC_HOOK
 SETTINGS_FILE = "worktree.json"
 
 #: The settings file is a few lines; anything bigger is not one.
@@ -71,7 +77,10 @@ class RepoHooks:
 
     base: str | None = None
     sparse_exclude: tuple[str, ...] = ()
+    #: The selected hook; its file name says how it runs (`hook_trust.mode_of`).
     bootstrap: Path | None = None
+    #: The executable entry, when the legacy hook beside it was selected instead.
+    bootstrap_ignored: Path | None = None
     #: Why a present settings file was ignored, for the `/repos` readout.
     errors: tuple[str, ...] = field(default=())
 
@@ -140,19 +149,19 @@ def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
     """The repository's `.tldrack/` as `RepoHooks`. A missing directory is the
     common case and reads as every default."""
     hook_dir = Path(main_checkout) / HOOK_DIR
-    script = hook_dir / BOOTSTRAP_HOOK
-    bootstrap = script if script.is_file() else None
+    found = [script for script in (hook_dir / BOOTSTRAP_HOOK, hook_dir / BOOTSTRAP_EXEC_HOOK) if script.is_file()]
+    hooks = RepoHooks(bootstrap=found[0] if found else None, bootstrap_ignored=found[1] if len(found) > 1 else None)
     settings = hook_dir / SETTINGS_FILE
     try:
         if not settings.is_file():
-            return RepoHooks(bootstrap=bootstrap)
+            return hooks
         if settings.stat().st_size > SETTINGS_MAX_BYTES:
-            return RepoHooks(bootstrap=bootstrap, errors=(f"{SETTINGS_FILE} is larger than {SETTINGS_MAX_BYTES} bytes",))
+            return replace(hooks, errors=(f"{SETTINGS_FILE} is larger than {SETTINGS_MAX_BYTES} bytes",))
         text = settings.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        return RepoHooks(bootstrap=bootstrap, errors=(f"{SETTINGS_FILE}: {type(exc).__name__}",))
+        return replace(hooks, errors=(f"{SETTINGS_FILE}: {type(exc).__name__}",))
     base, sparse, errors = parse_repo_settings(text)
-    return RepoHooks(base=base, sparse_exclude=sparse, bootstrap=bootstrap, errors=errors)
+    return replace(hooks, base=base, sparse_exclude=sparse, errors=errors)
 
 
 @dataclass(frozen=True)
@@ -169,8 +178,11 @@ class RepoSpec:
 
     def view(self) -> dict:
         """The `/repos` row: `~`-collapsed, never a full home path. The hook's
-        digest is what `POST /trust-hook` takes back once the operator read it."""
+        `bootstrap_pin` is what `POST /trust-hook` takes back once the operator
+        read it; `bootstrap_hook` names which file that is and `bootstrap_mode`
+        how it runs."""
         trust = hook_trust.status(self.root, self.hooks.bootstrap)
+        ignored = self.hooks.bootstrap_ignored
         return {
             "key": self.key,
             "label": self.label,
@@ -180,6 +192,11 @@ class RepoSpec:
             "bootstrap": self.hooks.bootstrap is not None,
             "bootstrap_sha256": trust["sha256"],
             "bootstrap_trusted": trust["trusted"],
+            "bootstrap_hook": trust["hook"],
+            "bootstrap_mode": trust["mode"],
+            "bootstrap_pin": trust["pin"],
+            "bootstrap_executable": trust["executable"],
+            **({"bootstrap_ignored": hook_trust.label_of(ignored)} if ignored is not None else {}),
             "sparse_exclude": list(self.hooks.sparse_exclude),
             **({"settings_errors": list(self.hooks.errors)} if self.hooks.errors else {}),
         }

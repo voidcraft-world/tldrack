@@ -633,11 +633,14 @@ def tree_present(path: Path) -> bool:
 
 
 def run_bootstrap(script: Path | None, path: Path, repo_root: Path, env: dict[str, str] | None = None) -> str | None:
-    """The repository's `.tldrack/bootstrap.sh` (`repo.py`) → a note, or None.
+    """The repository's selected bootstrap hook (`repo.py`) → a note, or None.
     No hook is the common case and is not a note.
 
-    It runs only when the operator pinned its exact bytes (`hook_trust.py` owns
-    why), and what runs is a private copy of the bytes that were checked.
+    It runs only when the operator pinned its exact bytes in its mode
+    (`hook_trust.py` owns why), and what runs is a private copy of the bytes
+    that were checked: `.tldrack/bootstrap.sh` with `/bin/bash`, whatever its
+    `#!` line, and `.tldrack/bootstrap` as its own program
+    (`run_executable_bootstrap`).
 
     Deliberately NOT fatal. A worktree whose dependencies were not linked is
     still a perfectly good place to read code and write a fix. Failing the whole
@@ -652,6 +655,8 @@ def run_bootstrap(script: Path | None, path: Path, repo_root: Path, env: dict[st
     data, note = hook_trust.verified_hook(repo_root, script)
     if data is None:
         return note
+    if hook_trust.mode_of(script) == hook_trust.MODE_EXEC:
+        return run_executable_bootstrap(data, path, repo_root, env, label=hook_trust.label_of(script))
     code, err, _copy = _run_private_copy(data, ".sh", lambda copy: ["/bin/bash", copy, str(path), str(repo_root)], env)
     if code != 0:
         return (err or "bootstrap failed").strip()[:300]
@@ -662,6 +667,7 @@ def run_executable_bootstrap(
     data: bytes, path: Path, repo_root: Path, env: dict[str, str] | None = None, *, label: str = ".tldrack/bootstrap"
 ) -> str | None:
     """Verified bytes of an extensionless `.tldrack/bootstrap` → a note, or None.
+    `run_bootstrap` calls it once `hook_trust.verified_hook` passed them.
 
     The Bash route's contract with one difference: nothing names an interpreter.
     The private copy is executed directly, `<copy> <worktree> <main checkout>`,
@@ -680,7 +686,9 @@ def run_executable_bootstrap(
     refused = f"could not run {copy} ("
     if code == -1 and err.startswith(refused):
         return _exec_refusal(label, data, err.removeprefix(refused).removesuffix(")").replace(copy, label))
-    return (err.replace(copy, label) or "bootstrap failed").strip()[:300]
+    # Unlike the Bash route (its note is pinned as it is), whitespace-only stderr
+    # is "bootstrap failed": an empty note reads as success to every caller.
+    return (err.replace(copy, label).strip() or "bootstrap failed")[:300]
 
 
 def _run_private_copy(

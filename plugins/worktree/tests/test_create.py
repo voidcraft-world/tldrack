@@ -323,7 +323,15 @@ class TestHookTrust:
         assert hook_trust.pin(tmp_path, script, "nope") == "sha256 is 64 lowercase hex characters"
         assert hook_trust.pin(tmp_path, script, "0" * 64).startswith("the hook changed since it was shown")
         assert hook_trust.pin(tmp_path, None, "0" * 64) == "this repository has no bootstrap hook"
-        assert hook_trust.status(tmp_path, script) == {"sha256": hook_trust.digest_of(b"true\n"), "trusted": False}
+        digest = hook_trust.digest_of(b"true\n")
+        assert hook_trust.status(tmp_path, script) == {
+            "sha256": digest,
+            "trusted": False,
+            "hook": ".tldrack/bootstrap.sh",
+            "mode": "bash",
+            "pin": digest,
+            "executable": False,
+        }
 
 
 # ── The legacy bootstrap contract ───────────────────────────────────────────
@@ -418,6 +426,22 @@ class BootstrapLayout:
             assert hook_trust.pin(self.main, self.script, hook_trust.digest_of(data)) is None
         return self.script
 
+    @property
+    def exec_script(self) -> Path:
+        return self.main / ".tldrack" / "bootstrap"
+
+    def write_exec_hook(self, body: str | bytes, *, pin: bool = True, mode: int = 0o755) -> Path:
+        """Write the extensionless entry (`0755` unless told otherwise); pin its
+        bytes in the executable mode unless told not to."""
+        data = body.encode() if isinstance(body, str) else body
+        self.exec_script.parent.mkdir(parents=True, exist_ok=True)
+        self.exec_script.write_bytes(data)
+        self.exec_script.chmod(mode)
+        if pin:
+            exec_pin = hook_trust.pin_of(hook_trust.MODE_EXEC, hook_trust.digest_of(data))
+            assert hook_trust.pin(self.main, self.exec_script, exec_pin) is None
+        return self.exec_script
+
 
 def bootstrap_layout(monkeypatch, tmp_path: Path) -> BootstrapLayout:
     """Isolated pins, a bridge cwd the hook should inherit, and a marker in the
@@ -439,15 +463,27 @@ def bootstrap_layout(monkeypatch, tmp_path: Path) -> BootstrapLayout:
 
 class TestLegacyBootstrapContract:
     """`run_bootstrap` with real Bash: argv, cwd, environment, streams, exit
-    status and the files it leaves, on paths that hold spaces."""
+    status and the files it leaves, on paths that hold spaces.
 
-    @pytest.fixture
-    def lay(self, monkeypatch, tmp_path) -> BootstrapLayout:
-        return bootstrap_layout(monkeypatch, tmp_path)
+    Run twice: on a checkout holding only `.tldrack/bootstrap.sh`, and on one
+    that also holds an executable `.tldrack/bootstrap`. There discovery must
+    still select the `.sh` and the new file must never run."""
+
+    @pytest.fixture(params=["alone", "beside-executable"])
+    def lay(self, request, monkeypatch, tmp_path):
+        layout = bootstrap_layout(monkeypatch, tmp_path)
+        marker = tmp_path / "the executable entry ran"
+        if request.param == "beside-executable":
+            layout.write_exec_hook(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", pin=False)
+        yield layout
+        assert not marker.exists()
 
     def run(self, lay: BootstrapLayout, env: dict[str, str] | None = None) -> str | None:
         from worktree import create as create_mod
+        from worktree.repo import read_repo_hooks
 
+        if lay.script.is_file():
+            assert read_repo_hooks(lay.main).bootstrap == lay.script
         return create_mod.run_bootstrap(lay.script, lay.worktree, lay.main, env=env)
 
     def test_the_hook_is_plain_bash_with_no_shebang_and_no_executable_bit(self, lay):
@@ -456,6 +492,13 @@ class TestLegacyBootstrapContract:
         assert not script.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         assert self.run(lay) is None
         assert read_record(lay.record) is not None
+
+    def test_a_legacy_hook_runs_with_bash_whatever_its_shebang_or_mode_bits(self, lay):
+        body = "#!/nonexistent/interpreter\n" + bootstrap_recorder(lay.record)
+        lay.write_hook(body)
+        lay.script.chmod(0o755)
+        assert self.run(lay) is None
+        assert Path(read_record(lay.record)["self"]).suffix == ".sh"
 
     def test_it_gets_exactly_the_worktree_then_the_main_checkout(self, lay):
         lay.write_hook(bootstrap_recorder(lay.record))
@@ -702,6 +745,12 @@ class TestExecutableBootstrapRunner:
     def test_a_failure_with_no_stderr_says_bootstrap_failed(self, lay, recorder):
         assert self.run(lay, recorder(lay.record, exit_code=1)) == "bootstrap failed"
 
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    def test_whitespace_only_stderr_says_bootstrap_failed_unlike_the_bash_route(self, lay, recorder):
+        # The Bash route returns "" here (pinned in the legacy contract); a new
+        # route has no checkout depending on that, so it says what happened.
+        assert self.run(lay, recorder(lay.record, exit_code=2, stderr=" \n\t\n")) == "bootstrap failed"
+
     @pytest.mark.skipif(not PYTHON_SHEBANG_OK, reason="this python's path cannot be a #! line")
     def test_its_stderr_names_the_hook_not_the_private_copy(self, lay):
         note = self.run(lay, python_recorder(lay.record, crash=True))
@@ -762,6 +811,205 @@ class TestExecutableBootstrapRunner:
         assert argv[1:] == [str(lay.worktree), str(lay.main)] and data == b"#!/bin/sh\nexit 0\n" and mode == 0o700
         assert timeout == create_mod.BOOTSTRAP_TIMEOUT_SECONDS and kwargs == {"env": {"A": "b"}}
         assert not Path(argv[0]).exists()
+
+
+class TestExecutableHookRoute:
+    """`.tldrack/bootstrap` through discovery, its mode-bound pin and
+    `run_bootstrap`: what the rack, `wt` and Claude Code's hook all call."""
+
+    @pytest.fixture
+    def lay(self, monkeypatch, tmp_path) -> BootstrapLayout:
+        return bootstrap_layout(monkeypatch, tmp_path)
+
+    def run(self, lay: BootstrapLayout, env: dict[str, str] | None = None) -> str | None:
+        from worktree import create as create_mod
+        from worktree.repo import read_repo_hooks
+
+        return create_mod.run_bootstrap(read_repo_hooks(lay.main).bootstrap, lay.worktree, lay.main, env=env)
+
+    def exec_pin(self, body: str | bytes) -> str:
+        data = body.encode() if isinstance(body, str) else body
+        return "exec:" + hook_trust.digest_of(data)
+
+    @pytest.mark.parametrize("recorder", RECORDERS)
+    def test_a_pinned_executable_runs_with_the_bash_routes_record(self, lay, recorder):
+        lay.write_hook(bootstrap_recorder(lay.record))
+        assert self.run(lay, env={"PROFILE_MARK": "p"}) is None
+        legacy = read_record(lay.record)
+        lay.script.unlink()
+        lay.record.unlink()
+
+        lay.write_exec_hook(recorder(lay.record))
+        assert self.run(lay, env={"PROFILE_MARK": "p"}) is None
+        record = read_record(lay.record)
+        copy = Path(record.pop("self"))
+        assert copy.suffix == "" and not copy.exists()
+        legacy.pop("self")
+        assert record == legacy
+
+    def test_with_both_files_the_legacy_hook_is_selected(self, lay):
+        from worktree.repo import read_repo_hooks
+
+        lay.write_exec_hook(f"#!/bin/sh\ntouch {shlex.quote(str(lay.worktree / 'exec ran'))}\n")
+        lay.write_hook(bootstrap_recorder(lay.record))  # its pin replaces the executable's
+        hooks = read_repo_hooks(lay.main)
+        assert hooks.bootstrap == lay.script and hooks.bootstrap_ignored == lay.exec_script
+        assert self.run(lay) is None
+        assert read_record(lay.record) is not None and not (lay.worktree / "exec ran").exists()
+
+    def test_without_the_execute_bit_it_does_not_run_and_says_so(self, lay):
+        body = bash_shebang_recorder(lay.record)
+        lay.write_exec_hook(body, mode=0o644)
+        assert self.run(lay) == "bootstrap hook not run: .tldrack/bootstrap is not executable (chmod +x it)"
+        assert read_record(lay.record) is None
+        lay.exec_script.chmod(0o700)  # the bit, not the bytes: the pin still holds
+        assert self.run(lay) is None and read_record(lay.record) is not None
+
+    def test_unpinned_it_names_the_exec_pin(self, lay):
+        body = bash_shebang_recorder(lay.record)
+        lay.write_exec_hook(body, pin=False)
+        assert self.run(lay) == (
+            f"bootstrap hook not run: .tldrack/bootstrap is not trusted yet. Read it, then: wt trust {self.exec_pin(body)}"
+        )
+        assert read_record(lay.record) is None
+
+    def test_changed_bytes_stop_it_until_pinned_again(self, lay):
+        original = bash_shebang_recorder(lay.record)
+        lay.write_exec_hook(original)
+        changed = original.replace("exit 0", "exit 0 # touched")
+        lay.write_exec_hook(changed, pin=False)
+        assert self.run(lay) == (
+            "bootstrap hook not run: .tldrack/bootstrap is changed since it was trusted. "
+            f"Read it, then: wt trust {self.exec_pin(changed)}"
+        )
+        assert read_record(lay.record) is None
+        lay.write_exec_hook(changed)
+        assert self.run(lay) is None and read_record(lay.record) is not None
+
+    def test_the_same_bytes_renamed_across_modes_are_not_trusted(self, lay):
+        body = bash_shebang_recorder(lay.record)
+        digest = hook_trust.digest_of(body.encode())
+        lay.write_hook(body)  # pinned as Bash, under the legacy name
+        lay.script.rename(lay.exec_script)
+        lay.exec_script.chmod(0o755)
+        assert self.run(lay) == (
+            "bootstrap hook not run: .tldrack/bootstrap is trusted only to run with /bin/bash. "
+            f"Read it, then: wt trust exec:{digest}"
+        )
+        refused = hook_trust.pin(lay.main, lay.exec_script, digest)
+        assert refused is not None and f"exec:{digest}" in refused and "no bootstrap hook" not in refused
+        assert read_record(lay.record) is None
+
+        assert hook_trust.pin(lay.main, lay.exec_script, f"exec:{digest}") is None
+        assert self.run(lay) is None and read_record(lay.record) is not None
+        lay.record.unlink()
+
+        lay.exec_script.rename(lay.script)  # and back: the executable pin is not a Bash one
+        assert self.run(lay) == (
+            "bootstrap hook not run: .tldrack/bootstrap.sh is trusted only to run as its own program, by its #! line. "
+            f"Read it, then: wt trust {digest}"
+        )
+        assert hook_trust.pin(lay.main, lay.script, f"exec:{digest}") is not None
+        assert read_record(lay.record) is None
+
+    def test_a_write_after_the_check_changes_nothing_that_runs(self, monkeypatch, lay):
+        from worktree import create as create_mod
+
+        lay.write_exec_hook(bash_shebang_recorder(lay.record))
+        real = create_mod.run_bounded
+
+        def swap_then_run(argv, *a, **k):
+            lay.exec_script.write_text("#!/bin/sh\ntouch swapped\n")
+            return real(argv, *a, **k)
+
+        monkeypatch.setattr(create_mod, "run_bounded", swap_then_run)
+        assert self.run(lay) is None and read_record(lay.record)["argc"] == "2"
+        assert not (lay.bridge_cwd / "swapped").exists()
+
+    def test_a_hook_that_rewrites_itself_mid_run_finishes_and_is_refused_next(self, lay):
+        rewrite = 'printf "#!/bin/sh\\ntouch \\"%s/should-not-exist\\"\\n" "$1" > "$2/.tldrack/bootstrap"\n'
+        lay.write_exec_hook(bash_shebang_recorder(lay.record, tail=rewrite))
+        assert self.run(lay) is None and read_record(lay.record)["argc"] == "2"
+        assert "changed since it was trusted" in self.run(lay)
+        assert not (lay.worktree / "should-not-exist").exists()
+
+    def test_os_refusals_name_the_hook(self, lay):
+        lay.write_exec_hook("#!/nonexistent/interpreter\ntrue\n")
+        assert self.run(lay) == "could not run .tldrack/bootstrap: its interpreter `/nonexistent/interpreter` was not found"
+        lay.write_exec_hook("touch ran\n")
+        assert self.run(lay) == "could not run .tldrack/bootstrap: it is not a program; begin it with a `#!` line"
+        assert not (lay.bridge_cwd / "ran").exists()
+
+    def test_status_names_the_selected_hook_and_its_pin(self, lay):
+        body = "#!/bin/sh\ntrue\n"
+        lay.write_exec_hook(body, pin=False, mode=0o644)
+        digest = hook_trust.digest_of(body.encode())
+        want = {"sha256": digest, "trusted": False, "hook": ".tldrack/bootstrap", "mode": "exec", "pin": f"exec:{digest}"}
+        assert hook_trust.status(lay.main, lay.exec_script) == {**want, "executable": False}
+        lay.write_exec_hook(body)
+        assert hook_trust.status(lay.main, lay.exec_script) == {**want, "trusted": True, "executable": True}
+
+
+class TestPinFile:
+    """Legacy pins read as they stand; an executable pin is `exec:<digest>`."""
+
+    def test_a_legacy_pin_file_is_read_without_migration(self, monkeypatch, tmp_path):
+        import json
+
+        lay = bootstrap_layout(monkeypatch, tmp_path)
+        body = bootstrap_recorder(lay.record)
+        lay.write_hook(body, pin=False)
+        digest = hook_trust.digest_of(body.encode())
+        key = str(lay.main.resolve())
+        hook_trust.trust_path().parent.mkdir(parents=True, exist_ok=True)
+        before = json.dumps({"version": 1, "pins": {key: digest, "/elsewhere": "not a pin", "/other": "exec:" + "a" * 64}})
+        hook_trust.trust_path().write_text(before)
+        from worktree import create as create_mod
+
+        assert create_mod.run_bootstrap(lay.script, lay.worktree, lay.main) is None
+        assert read_record(lay.record) is not None
+        assert hook_trust.pins() == {key: digest, "/other": "exec:" + "a" * 64}
+        assert hook_trust.trust_path().read_text() == before  # reading never rewrites it
+
+    def test_pin_round_trip(self):
+        digest = "b" * 64
+        assert hook_trust.pin_of("bash", digest) == digest and hook_trust.parse_pin(digest) == ("bash", digest)
+        assert hook_trust.pin_of("exec", digest) == f"exec:{digest}"
+        assert hook_trust.parse_pin(f"exec:{digest}") == ("exec", digest)
+        for bad in (None, 3, "", "exec:", "exec:" + "B" * 64, "bash:" + digest, "exec:exec:" + digest):
+            assert hook_trust.parse_pin(bad) is None
+
+    def test_a_read_error_reads_as_none(self, monkeypatch, tmp_path):
+        script = tmp_path / "bootstrap"
+        script.write_text("#!/bin/sh\n")
+
+        class Broken:
+            def __init__(self, *_a, **_k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self, _n):
+                raise OSError(5, "Input/output error")
+
+        monkeypatch.setattr(hook_trust.os, "fdopen", Broken)
+        assert hook_trust.read_hook_file(script) is None
+
+    def test_a_hook_that_grows_past_the_limit_after_its_stat_reads_as_none(self, monkeypatch, tmp_path):
+        script = tmp_path / "bootstrap"
+        script.write_bytes(b"#" * (hook_trust.HOOK_MAX_BYTES + 1))
+        real = os.fstat
+        monkeypatch.setattr(hook_trust.os, "fstat", lambda fd: os.stat_result((*real(fd)[:6], 10, *real(fd)[7:])))
+        assert hook_trust.read_hook_file(script) is None
+
+    def test_a_fifo_in_the_hooks_place_reads_as_none_without_hanging(self, tmp_path):
+        fifo = tmp_path / "bootstrap"
+        os.mkfifo(fifo)
+        assert hook_trust.read_hook_file(fifo) is None
 
 
 class TestAddWorktreeSparse:
