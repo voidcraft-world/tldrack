@@ -1,0 +1,100 @@
+{
+  "about": "Two agents share one rack scope: create, a create/create race, update, a stale delete, a delete, a stale write after deletion, recreation and a paged list. Each step is what one pane sends and what the bridge answers; replayed in order on an empty scope, every status and reply must match. Owner: schemas/src/shared-memory.ts. Sessions and values are invented.",
+  "authors": {
+    "rs-dev-a": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" },
+    "rs-dev-b": { "lineage": "b0b0b0b0-0000-4000-8000-00000000000b", "name": "rs-dev-b" }
+  },
+  "steps": [
+    {
+      "note": "A creates a key: if_rev 0",
+      "pane": "rs-dev-a",
+      "post": { "op": "set", "scope": "rack", "key": "notes/build-cache", "if_rev": 0, "value": { "path": "ui/node_modules/.vite", "safe_to_clear": true } },
+      "status": 200,
+      "reply": { "ok": true, "record": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "safe_to_clear": true }, "rev": 1, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000000 } }
+    },
+    {
+      "note": "B races the same create and loses: the 409 carries A's record",
+      "pane": "rs-dev-b",
+      "post": { "op": "set", "scope": "rack", "key": "notes/build-cache", "if_rev": 0, "value": { "path": "elsewhere" } },
+      "status": 409,
+      "reply": { "ok": false, "code": "stale_rev", "error": "notes/build-cache is at rev 1, not 0", "current": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "safe_to_clear": true }, "rev": 1, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000000 } }
+    },
+    {
+      "note": "B records an unrelated observation of its own",
+      "pane": "rs-dev-b",
+      "post": { "op": "set", "scope": "rack", "key": "observations/k3f9q2", "if_rev": 0, "value": "the e2e harness needs xvfb on Linux" },
+      "status": 200,
+      "reply": { "ok": true, "record": { "scope": "rack", "key": "observations/k3f9q2", "value": "the e2e harness needs xvfb on Linux", "rev": 2, "author": { "lineage": "b0b0b0b0-0000-4000-8000-00000000000b", "name": "rs-dev-b" }, "updated_at": 1797000005 } }
+    },
+    {
+      "note": "B reads the shared key at rev 1",
+      "pane": "rs-dev-b",
+      "get": "scope=rack&key=notes%2Fbuild-cache",
+      "status": 200,
+      "reply": { "record": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "safe_to_clear": true }, "rev": 1, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000000 } }
+    },
+    {
+      "note": "A updates from rev 1",
+      "pane": "rs-dev-a",
+      "post": { "op": "set", "scope": "rack", "key": "notes/build-cache", "if_rev": 1, "value": { "path": "ui/node_modules/.vite", "safe_to_clear": false } },
+      "status": 200,
+      "reply": { "ok": true, "record": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "safe_to_clear": false }, "rev": 3, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000010 } }
+    },
+    {
+      "note": "B deletes from the rev 1 it read: stale, and the 409 shows A's update",
+      "pane": "rs-dev-b",
+      "post": { "op": "rm", "scope": "rack", "key": "notes/build-cache", "if_rev": 1 },
+      "status": 409,
+      "reply": { "ok": false, "code": "stale_rev", "error": "notes/build-cache is at rev 3, not 1", "current": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "safe_to_clear": false }, "rev": 3, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000010 } }
+    },
+    {
+      "note": "B rereads the conflict's rev and deletes from it",
+      "pane": "rs-dev-b",
+      "post": { "op": "rm", "scope": "rack", "key": "notes/build-cache", "if_rev": 3 },
+      "status": 200,
+      "reply": { "ok": true, "scope": "rack", "key": "notes/build-cache", "removed_rev": 3 }
+    },
+    {
+      "note": "A writes from rev 3, which no longer exists: current is null",
+      "pane": "rs-dev-a",
+      "post": { "op": "set", "scope": "rack", "key": "notes/build-cache", "if_rev": 3, "value": { "path": "ui/node_modules/.vite" } },
+      "status": 409,
+      "reply": { "ok": false, "code": "stale_rev", "error": "notes/build-cache does not exist", "current": null }
+    },
+    {
+      "note": "A recreates the key: it gets a rev past every rev the key had, so rev 1 and 3 stay stale",
+      "pane": "rs-dev-a",
+      "post": { "op": "set", "scope": "rack", "key": "notes/build-cache", "if_rev": 0, "value": { "path": "ui/node_modules/.vite", "recreated": true } },
+      "status": 200,
+      "reply": { "ok": true, "record": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "recreated": true }, "rev": 4, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000020 } }
+    },
+    {
+      "note": "B's delete from the old rev 1 still fails after recreation",
+      "pane": "rs-dev-b",
+      "post": { "op": "rm", "scope": "rack", "key": "notes/build-cache", "if_rev": 1 },
+      "status": 409,
+      "reply": { "ok": false, "code": "stale_rev", "error": "notes/build-cache is at rev 4, not 1", "current": { "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "recreated": true }, "rev": 4, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000020 } }
+    },
+    {
+      "note": "A lists the scope one record a page, newest first",
+      "pane": "rs-dev-a",
+      "get": "scope=rack&limit=1",
+      "status": 200,
+      "reply": { "records": [{ "scope": "rack", "key": "notes/build-cache", "value": { "path": "ui/node_modules/.vite", "recreated": true }, "rev": 4, "author": { "lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "name": "rs-dev-a" }, "updated_at": 1797000020 }], "next_before": 4 }
+    },
+    {
+      "note": "…and the next page from the cursor reaches the end",
+      "pane": "rs-dev-a",
+      "get": "scope=rack&limit=1&before=4",
+      "status": 200,
+      "reply": { "records": [{ "scope": "rack", "key": "observations/k3f9q2", "value": "the e2e harness needs xvfb on Linux", "rev": 2, "author": { "lineage": "b0b0b0b0-0000-4000-8000-00000000000b", "name": "rs-dev-b" }, "updated_at": 1797000005 }], "next_before": null }
+    },
+    {
+      "note": "A prefix lists only the observations",
+      "pane": "rs-dev-b",
+      "get": "scope=rack&prefix=observations%2F",
+      "status": 200,
+      "reply": { "records": [{ "scope": "rack", "key": "observations/k3f9q2", "value": "the e2e harness needs xvfb on Linux", "rev": 2, "author": { "lineage": "b0b0b0b0-0000-4000-8000-00000000000b", "name": "rs-dev-b" }, "updated_at": 1797000005 }], "next_before": null }
+    }
+  ]
+}

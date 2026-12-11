@@ -23,6 +23,7 @@ const LEAVES = [
   'rack-metrics',
   'resource-lease',
   'session-lineage',
+  'shared-memory',
   'task-groups',
   'topic-labels',
 ];
