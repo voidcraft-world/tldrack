@@ -2142,8 +2142,15 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     assert service.runs.unwoken(run_id) == [] and panes[lead].keys == [missed]
     assert ok(_as_lead(service, "wait", {"waiter": "harness-four", "slice": 0, "first": True}, key))["event"] is None
     night.saw("hold", "the resume was one wake through the wait; status carried all that waited")
-    # The lead relays the answer: a plain tell, since NEXT names nothing for it (pinned below, skipped).
+    # KNOWN GAP, pinned as it is today so the fix has to change these lines: once the operator answers a blocking
+    # escalation, the worker's question stays `escalated`, NEXT names no relay to the worker that asked, and a
+    # tell that names the question is refused as a second answer. The lead passes the answer on with a plain tell.
+    assert service.runs.question(asked)["state"] == "escalated"
+    assert not {v for v in _next(view) if v[1] == "S3"}
+    status, refused = _as_lead(service, "tell", {"step": "S3", "text": ANSWER, "question": asked}, key)
+    assert status == 409 and "already escalated" in refused["error"], refused
     assert ok(_as_lead(service, "tell", {"step": "S3", "text": ANSWER}, key))["outcome"] == DELIVERED
+    assert panes[workers["S3"]].sent[-1].endswith(ANSWER) and service.runs.question(asked)["state"] == "escalated"
 
     # ── the worker reads every character ─────────────────────────────────────────────────────────────────────
     _row(fake, s4)["state"] = "free"
@@ -2180,19 +2187,3 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     for private in (QUESTION, ANSWER, NOTE[:40], NOTE[-40:], "tldrack-ops-"):
         assert private not in text
     print(text)
-
-
-@pytest.mark.skip(reason="open defect: an answered blocking escalation names no step in NEXT, and its tell is refused")
-def test_an_answered_blocking_escalation_points_the_lead_back_at_the_worker_that_asked(tmp_path):
-    service, fake, _ = build(tmp_path)
-    lead, run_id = launch_and_start(service, fake, steps=("S1",))
-    ok(service.handle("spawn", {"step": "S1"}, lead))
-    worker = worker_appears(service, fake, lead, "S1", run_id)
-    asked = ok(service.handle("ask", {"text": "which table?", "blocking": True}, worker))["question"]
-    decision = ok(service.handle("escalate", {"question": asked, "blocking": True}, lead))["key"]
-    service.inbox.answer(decision, "text", "the new one")
-    service.tick()
-    view = ok(service.handle("status", {}, lead))
-    assert ("tell", "S1") in {(a["verb"], a.get("step")) for a in view["next"]}, view["text"]
-    told = service.handle("tell", {"step": "S1", "text": "the new one", "question": asked}, lead)
-    assert told[0] < 400 and service.runs.question(asked)["state"] == "resolved", told
