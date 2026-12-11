@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -343,6 +344,30 @@ def resolve_rack_db_path() -> Path:
     return Path(env) if env else paths.store_dir("rack") / DB_NAME
 
 
+#: Seconds a connection waits on another one's lock before it is refused.
+BUSY_TIMEOUT = 5.0
+
+
+def _wal(conn: sqlite3.Connection) -> None:
+    """Switch the file to WAL, waiting out another opener the way the busy timeout would.
+
+    On a fresh file the switch needs every other connection gone, and SQLite answers it BUSY at once rather than
+    through the busy handler: two openers of a new file (the bridge and a CLI) failed one of them with "database is
+    locked". Once the file is WAL (it stays so) the pragma is a no-op read and never waits.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT
+    delay = 0.005
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL").fetchall()
+            return
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
 def _statements(script: str) -> Iterator[str]:
     """A rung's statements, split where SQLite itself says one is complete (a `;` in a string or comment is not)."""
     pending = ""
@@ -392,9 +417,9 @@ class RackDb:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
             os.close(fd)
-        conn = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT, isolation_level=None)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
+        _wal(conn)
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._ready:
             with self._lock:

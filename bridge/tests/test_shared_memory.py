@@ -544,7 +544,7 @@ def test_the_database_itself_refuses_two_records_at_one_rev(path, store):
 def test_independent_openers_of_a_fresh_file_climb_the_ladder_once(path):
     """Two processes (here, RackDb objects with their own locks) opening a fresh file at once: one climbs, the
     others wait on its write lock and find nothing left to do."""
-    openers = [RackDb(path) for _ in range(8)]
+    openers = [RackDb(path) for _ in range(16)]
     gate = threading.Barrier(len(openers))
     errors: list[BaseException] = []
 
