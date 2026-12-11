@@ -124,6 +124,7 @@
       "/plan/page",
       "/session-images",
       "/session-images/file",
+      "/memory",
       "/script-runs"
     ],
     "POST": [
@@ -206,6 +207,7 @@
       "/lead/wait",
       "/lead/hold",
       "/lead/resume",
+      "/memory",
       "/script-runs/start",
       "/script-runs/end"
     ]
