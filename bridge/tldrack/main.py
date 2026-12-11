@@ -86,6 +86,9 @@ from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, 
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
+from tldrack.rack_script import node_version
+from tldrack.rack_script.cli import run_command as script_run_command
+from tldrack.rack_script.script_runs import BODY_MAX_BYTES as SCRIPT_RUN_BODY_MAX, ScriptRuns
 from tldrack import plan_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
@@ -1072,7 +1075,11 @@ def build_status_handler(
     features: FeatureSwitches | None = None,
     updater: update_mod.Updater | None = None,
     plans: PlanStore | None = None,
+    script_runs: ScriptRuns | None = None,
 ) -> type[BridgeHandler]:
+    # `script_runs` (rack_script/script_runs.py) is the script runner's access and its recent runs. Absent, a
+    # store with the runner off: the routes answer and refuse, as on every install until the switch.
+    runs: ScriptRuns = script_runs if script_runs is not None else ScriptRuns()
     # `plans` (plans.py) is the mirror of every plan the CLI pushed; absent, the plan routes answer 503,
     # so a test-built handler never writes the operator's state directory.
     # `features` (features.py) is what the operator switched off on the Settings page. Absent, it is
@@ -2385,6 +2392,8 @@ def build_status_handler(
             # Which picture is `[Image #N]` in a session's prompts (session_images.py).
             "/session-images": "_handle_session_images",
             "/session-images/file": "_handle_session_image_file",
+            # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
+            "/script-runs": "_handle_script_runs",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2436,6 +2445,9 @@ def build_status_handler(
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
             **{f"/inbox/{verb}": "_handle_inbox_verb" for verb in ("answer", "defer", "dismiss")},
+            # `tldrack run` asks to start and says how it ended (rack_script/script_runs.py).
+            "/script-runs/start": "_handle_script_run_verb",
+            "/script-runs/end": "_handle_script_run_verb",
         }
 
         def snapshot_payload(self) -> dict:
@@ -4802,6 +4814,27 @@ def build_status_handler(
             finally:
                 broker.unregister(handle)
 
+        def _handle_script_runs(self) -> None:
+            """GET /script-runs[?limit=N]: the recent runs, newest first. Owned by rack_script/script_runs.py."""
+            raw = (self._query().get("limit") or [None])[0]
+            limit: object = None
+            if raw is not None:
+                limit = int(raw) if raw.isdigit() else -1
+            status, body = runs.recent(limit)
+            self._send_json(status, body)
+
+        def _handle_script_run_verb(self) -> None:
+            """POST /script-runs/start | end, from `tldrack run` in an agent's pane (rack_script/script_runs.py)."""
+            if not self._origin_allowed():
+                return
+            payload = self._read_json_object(SCRIPT_RUN_BODY_MAX)
+            if payload is None:
+                return
+            caller = self._pane_caller()
+            verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
+            status, body = runs.start(caller, payload) if verb == "start" else runs.end(caller, payload)
+            self._send_json(status, body)
+
         def _handle_activity(self) -> None:
             """GET /activity?limit=N — recent transition entries, newest first,
             for seeding the ticker (live updates ride the SSE stream)."""
@@ -4898,6 +4931,8 @@ def start_status_server(
         signal_worker=True,
         rack_db=RackDb(rack_path),
         plans=PlanStore(),
+        # Off: the rack-wide switch and the per-session opt-in replace its access (plan step 4.3.1).
+        script_runs=ScriptRuns(),
         settings=settings,
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,
@@ -5951,8 +5986,9 @@ def doctor_facts(
     if switches is None and source is not None:
         # No bridge handed its store over: read the file, and offer the same plugins a start would.
         switches = FeatureSwitches(plugins=(path.name for path in source.dirs))
+    tools = doctor_mod.find_tools()
     return doctor_mod.Facts(
-        tools=doctor_mod.find_tools(),
+        tools=tools,
         paths=described,
         settings=parts,
         profiles=profiles,
@@ -5967,6 +6003,7 @@ def doctor_facts(
         features_off=tuple(switches.off_keys()) if switches is not None else (),
         features_error=switches.error if switches is not None else None,
         worktree_repos=worktree_repos,
+        node_version=node_version(tools.get("node")),
     )
 
 
@@ -6154,6 +6191,7 @@ main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)
 main.add_command(ledger_group)
+main.add_command(script_run_command)
 
 
 def install_hooks_for(registry: ProfileRegistry, install_id: str, status_port: int) -> bool:
