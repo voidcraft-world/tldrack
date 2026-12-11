@@ -53,6 +53,9 @@ OUTCOMES = (DELIVERED, QUEUED, REFUSED)
 SUPERSEDED = "superseded"
 STEP_ID_MAX = 64
 TELL_KIND = "tell"
+#: The kept tells (lead/service.py § A TELL WHILE ITS WORKER SPAWNS) one worker may have waiting at once: no age
+#: limit clears them, so the lead does, with `--supersede` or `lead drop`.
+KEPT_MAX = 3
 #: The receipts whose tell resolved a question and whose line was dropped since (`reopen`).
 ANSWERS_DROPPED = (
     "SELECT t.id, t.question FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
@@ -132,9 +135,13 @@ class Tells:
         source: str | None,
         supersede: bool,
         raw: str,
+        after: int | None = None,
+        keep: bool = False,
     ) -> tuple[int, int]:
         """Queue one tell (§ ONE TRANSACTION PER DECISION): its id and how many earlier tells it
-        superseded. A refusal raises `TellRefused` with nothing changed but its own receipt."""
+        superseded. A refusal raises `TellRefused` with nothing changed but its own receipt. `after` and
+        `keep`: a tell bound behind its worker's brief, and one kept until delivered (pane_typist.py
+        § BOUND AND KEPT); `lineage` is None for a bound one, which its worker's proof pins."""
         session = step["worker_session"]
         try:
             with self.typist.transaction() as conn:
@@ -147,7 +154,9 @@ class Tells:
                     self._reopen(conn)
                 if question:
                     self._check_question(conn, run["id"], question)
-                item_id = self.typist.queue(session, lineage, TELL_KIND, line, conn=conn)
+                if keep:
+                    self._check_kept(conn, session)
+                item_id = self.typist.queue(session, lineage, TELL_KIND, line, after=after, keep=keep, conn=conn)
                 self._record(
                     conn,
                     item_id,
@@ -171,6 +180,20 @@ class Tells:
         except LeadError as err:
             raise self.refuse(run["id"], step["step_id"], session, raw, err, question=question, source=source) from err
         return item_id, superseded
+
+    @staticmethod
+    def _check_kept(conn: sqlite3.Connection, session: str) -> None:
+        waiting = conn.execute(
+            "SELECT COUNT(*) FROM typed_queue WHERE session = ? AND kind = ? AND keep = 1 AND delivered_at IS NULL "
+            "AND dropped IS NULL",
+            (session, TELL_KIND),
+        ).fetchone()[0]
+        if waiting >= KEPT_MAX:
+            raise LeadError(
+                f"this worker already has {waiting} kept tells waiting (at most {KEPT_MAX}): `--supersede` them, "
+                "`lead drop` one, or send this one without --keep-until-delivered",
+                429,
+            )
 
     @staticmethod
     def _check_question(conn: sqlite3.Connection, run_id: str, qid: str) -> None:
@@ -229,7 +252,7 @@ class Tells:
         queued or dropped, with `dropped` naming why). None when no tell of `run_id` has that id."""
         with self.typist.db.read() as conn:
             row = conn.execute(
-                "SELECT t.*, q.delivered_at, q.dropped, q.session, q.typed_at, q.receipt AS proof, q.last_hold, q.text "
+                "SELECT t.*, q.delivered_at, q.dropped, q.session, q.typed_at, q.receipt AS proof, q.last_hold, q.keep, q.text "
                 "FROM lead_tells t JOIN typed_queue q ON q.id = t.id "
                 "WHERE t.id = ?",
                 (item_id,),
@@ -253,6 +276,9 @@ class Tells:
             # What proved it sent (pane_typist.py `RECEIPTS`): the typist's own record, never a second copy.
             "proof": row["proof"],
             "dropped": row["dropped"],
+            # Kept until delivered (pane_typist.py § BOUND AND KEPT), and why it waits now: the typist's own trail.
+            "keep": bool(row["keep"]),
+            "hold": row["last_hold"] if now == QUEUED else None,
             # A long tell went as a file the line names (lead/service.py § A LONG TELL IS A FILE): which one.
             "note": note_of(row["text"]) if row["outcome"] != REFUSED else None,
         }
@@ -282,6 +308,8 @@ def receipt_text(receipt: Mapping[str, Any]) -> str:
     if receipt["outcome"] != REFUSED:
         why = receipt["dropped"] if receipt["now"] == "dropped" else f"by {receipt['proof']}" if receipt.get("proof") else None
         line += f"; now {receipt['now']}" + (f" ({why})" if why else "")
+        if receipt.get("keep") and receipt["now"] == QUEUED:
+            line += f"; kept until delivered, waiting: {receipt.get('hold') or 'not tried yet'}"
     if receipt.get("note"):
         line += f"; kept as a file: '{receipt['note']['path']}'"
     if receipt.get("question"):

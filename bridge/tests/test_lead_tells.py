@@ -343,6 +343,15 @@ def test_a_refusal_with_no_receipt_is_only_the_sentence(monkeypatch):
     assert result.exit_code == 1 and result.stdout == "" and "leads no open run" in result.stderr
 
 
+def test_keep_until_delivered_is_sent_only_when_asked(monkeypatch):
+    sent: list[dict] = []
+    monkeypatch.setattr(lead_cli, "post", lambda verb, body: sent.append(body) or {"ok": True, "id": "T-1", "outcome": QUEUED})
+    runner = CliRunner()
+    assert runner.invoke(lead_cli.lead, ["tell", "S1", "a note", "--keep-until-delivered"]).exit_code == 0
+    assert runner.invoke(lead_cli.lead, ["tell", "S1", "a note"]).exit_code == 0
+    assert sent[0]["keep"] is True and "keep" not in sent[1]
+
+
 # ── beside the wake (lead/service.py § THE WAKE) ──────────────────────────────
 
 

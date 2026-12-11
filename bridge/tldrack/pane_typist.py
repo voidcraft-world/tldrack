@@ -70,6 +70,22 @@ the input (`UNSUBMITTED`) is never dropped for age: the worker can see it. A bri
 limit: it is the worker's whole task, and nothing replaces it. The owner can also drop one waiting
 line itself (`drop`).
 
+── BOUND AND KEPT ────────────────────────────────────────────────────────────
+A lead's review note often follows a worker's brief within seconds, before the worker exists: refused
+there, it was lost until the lead tried again by hand (LEAD plan "Keep a LEAD run moving overnight", step
+2.5). So a line may be queued BOUND behind another (`after`, its id): it goes only once that line is
+delivered, and is dropped the moment that line is dropped (`ORPHANED`, handed to its owner like a stale
+one), because a tell that followed a brief that never arrived would reach a worker that never got its
+task. The binding is in the row, so a restart keeps it. A bound line waits unpinned like the brief it
+follows, and is pinned with it (`pin`), by its owner, once the owner has proven the worker: a line never
+reaches an agent its owner did not prove.
+
+A line its owner asks to KEEP (`keep`) is never dropped for age, the stale limit or `MAX_AGE_SECONDS`
+alike: a note that must reach a worker busy for a day still reaches it, at its next safe moment. Every
+other way a line ends still ends it: its owner's drop (`drop`, `drop_pending`), a supersession, the name
+reused by another agent, the line it follows dropped. Its owner drops it, too, when nobody it was meant
+for can appear any more (lead/service.py `_bind_lines`), because no clock will.
+
 Its id is the line's name for good (`T-<id>`): `lead drop` takes one by it, and lead/tells.py keys a
 tell's receipt on it, so a refused tell reserves one too (`refuse`), as a row born dropped that no
 flush ever lists. A drop never takes a line a flush is typing right now, and takes one already in the
@@ -144,6 +160,8 @@ WORKING_MARKER = "esc to interrupt"
 #: The queued kind that may go on `unknown` (§ WHEN IT IS SAFE).
 FIRST_BRIEF_KIND = "brief"
 UNKNOWN_STATES = (None, "", "unknown")
+#: Why a bound line went when the line it follows was dropped (§ BOUND AND KEPT).
+ORPHANED = "the line it follows was dropped"
 #: Row states a hook only reports once a turn has run.
 TURN_STATES = ("busy", "background", "attention")
 #: Submit confirm (`submit`, § SUBMITTED): the pause between looks at the pane, the looks one line
@@ -837,20 +855,40 @@ class PaneTypist:
                 self._receipts.pop(i, None)
 
     def _insert(
-        self, conn: sqlite3.Connection, session: str, lineage: str | None, kind: str, text: str, dropped: str | None
+        self,
+        conn: sqlite3.Connection,
+        session: str,
+        lineage: str | None,
+        kind: str,
+        text: str,
+        dropped: str | None,
+        *,
+        after: int | None = None,
+        keep: bool = False,
     ) -> int:
         cur = conn.execute(
-            "INSERT INTO typed_queue (session, lineage, kind, text, queued_at, dropped) VALUES (?,?,?,?,?,?)",
-            (session, lineage, kind, one_line(text), self._clock(), dropped),
+            "INSERT INTO typed_queue (session, lineage, kind, text, queued_at, dropped, after, keep) VALUES (?,?,?,?,?,?,?,?)",
+            (session, lineage, kind, one_line(text), self._clock(), dropped, after, int(keep)),
         )
         return int(cur.lastrowid)
 
-    def queue(self, session: str, lineage: str | None, kind: str, text: str, *, conn: sqlite3.Connection | None = None) -> int:
-        """`lineage` None queues the line unpinned: it waits for `pin` (§ QUEUED)."""
+    def queue(
+        self,
+        session: str,
+        lineage: str | None,
+        kind: str,
+        text: str,
+        *,
+        after: int | None = None,
+        keep: bool = False,
+        conn: sqlite3.Connection | None = None,
+    ) -> int:
+        """`lineage` None queues the line unpinned: it waits for `pin` (§ QUEUED). `after` binds it behind that
+        line, and `keep` exempts it from every age limit (§ BOUND AND KEPT)."""
         if conn is not None:
-            return self._insert(conn, session, lineage, kind, text, None)
+            return self._insert(conn, session, lineage, kind, text, None, after=after, keep=keep)
         with self.db.write() as own:
-            return self._insert(own, session, lineage, kind, text, None)
+            return self._insert(own, session, lineage, kind, text, None, after=after, keep=keep)
 
     def refuse(self, session: str, kind: str, text: str, reason: str, *, conn: sqlite3.Connection | None = None) -> int:
         """An id for a line refused before it was queued (§ QUEUED): a row born dropped, never listed."""
@@ -871,15 +909,28 @@ class PaneTypist:
         with self._holds_lock:
             return {**dict(row), "hold": self._holds.get(item_id)}
 
-    def pin(self, session: str, lineage: str) -> int:
-        """Pin every waiting unpinned line for `session` to the agent its owner has proven is the one."""
-        with self.db.write() as conn:
-            cur = conn.execute(
-                "UPDATE typed_queue SET lineage = ? WHERE session = ? AND lineage IS NULL "
-                "AND delivered_at IS NULL AND dropped IS NULL",
-                (lineage, session),
-            )
-            return int(cur.rowcount)
+    def pin(self, session: str, lineage: str, *, conn: sqlite3.Connection | None = None) -> int:
+        """Pin every waiting unpinned line for `session` to the agent its owner has proven is the one. `conn`: the
+        owner's transaction, in which it read that proof, so no new spawn lands between the proof and the pin."""
+        if conn is None:
+            with self.db.write() as own:
+                return self.pin(session, lineage, conn=own)
+        cur = conn.execute(
+            "UPDATE typed_queue SET lineage = ? WHERE session = ? AND lineage IS NULL AND delivered_at IS NULL AND dropped IS NULL",
+            (lineage, session),
+        )
+        return int(cur.rowcount)
+
+    def last_line(self, session: str, kind: str, *, conn: sqlite3.Connection | None = None) -> dict | None:
+        """The newest line of `kind` ever queued for `session`, whatever became of it: a spawn's brief, which a line
+        bound to that spawn follows (§ BOUND AND KEPT)."""
+        sql = "SELECT * FROM typed_queue WHERE session = ? AND kind = ? ORDER BY id DESC LIMIT 1"
+        if conn is not None:
+            row = conn.execute(sql, (session, kind)).fetchone()
+        else:
+            with self.db.read() as own:
+                row = own.execute(sql, (session, kind)).fetchone()
+        return dict(row) if row is not None else None
 
     def drop_pending(
         self,
@@ -894,10 +945,23 @@ class PaneTypist:
         """Drop the waiting lines for `session` (of one `kind`, or only the unpinned ones), except one a
         flush is typing or one in the input, this bridge's or one before a restart (`typed_at`, § QUEUED).
         `typed_too`, as `drop`'s: the owner knows the pane is gone, so a typed line goes too. `conn` is a
-        `transaction`'s; what this typist remembers of the dropped lines goes only once it commits."""
+        `transaction`'s; what this typist remembers of the dropped lines goes only once it commits. How many went."""
+        return len(self.drop_waiting(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=conn))
+
+    def drop_waiting(
+        self,
+        session: str,
+        reason: str,
+        *,
+        kind: str | None = None,
+        unpinned_only: bool = False,
+        typed_too: bool = False,
+        conn: sqlite3.Connection | None = None,
+    ) -> list[int]:
+        """`drop_pending`, answering the ids it dropped, so their owner can say which ones went."""
         if conn is None:
             with self.transaction() as own:
-                return self.drop_pending(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=own)
+                return self.drop_waiting(session, reason, kind=kind, unpinned_only=unpinned_only, typed_too=typed_too, conn=own)
         sql = "SELECT id FROM typed_queue WHERE session = ? AND delivered_at IS NULL AND dropped IS NULL"
         if not typed_too:
             sql += " AND typed_at IS NULL"
@@ -912,7 +976,7 @@ class PaneTypist:
         ids = [row["id"] for row in conn.execute(sql, args) if row["id"] not in busy]
         conn.executemany("UPDATE typed_queue SET dropped = ? WHERE id = ?", [(reason, i) for i in ids])
         self._on_commit.append(lambda: self._forget(ids))
-        return len(ids)
+        return ids
 
     def drop(self, item_id: int, reason: str, *, sessions: set[str] | None = None, typed_too: bool = False) -> dict | None:
         """Drop ONE waiting line by its id, when it is for one of `sessions` (None: any). The line, or
@@ -952,8 +1016,8 @@ class PaneTypist:
             return {int(r["id"]): dict(r) for r in rows}
 
     def take_dropped(self) -> list[dict]:
-        """The lines `flush` dropped as stale since the last call, each with the `hold` that kept it
-        waiting. Handed over once: the owner tells whoever queued them."""
+        """The lines `flush` dropped as stale or orphaned since the last call, each with the `hold` that kept it
+        waiting and the `reason` it went. Handed over once: the owner tells whoever queued them."""
         with self._holds_lock:
             taken, self._dropped = self._dropped, []
         return taken
@@ -1036,7 +1100,9 @@ class PaneTypist:
         now = self._clock()
         typed: list[dict] = []
         done_sessions: set[str] = set()  # typed to, or held, this pass
-        for item in self.pending():
+        waiting = self.pending()
+        follows = self.lines(item["after"] for item in waiting if item["after"] is not None)  # § BOUND AND KEPT
+        for item in waiting:
             session = item["session"]
             if session in done_sessions:
                 continue
@@ -1050,22 +1116,31 @@ class PaneTypist:
                     self._pressed.add(item["id"])
                 in_input = item["id"] in self._unsubmitted
                 last_hold = self._holds.get(item["id"])
-            if age > MAX_AGE_SECONDS:
+            first = follows.get(item["after"]) if item["after"] is not None else None
+            if item["after"] is not None and (first is None or first["dropped"] is not None):
+                drop = f"{ORPHANED} (T-{item['after']}: {(first or {}).get('dropped') or 'gone'})"
+            elif item["keep"]:
+                pass  # kept until delivered: no age limit ends it (§ BOUND AND KEPT)
+            elif age > MAX_AGE_SECONDS:
                 drop = "expired"
             elif age > STALE_SECONDS.get(item["kind"], MAX_AGE_SECONDS) and not in_input:
                 drop = STALE
-            elif row is not None and item["lineage"] and ((row.get("lineage") or {}).get("id") != item["lineage"]):
+            if drop is None and row is not None and item["lineage"] and ((row.get("lineage") or {}).get("id") != item["lineage"]):
                 drop = "name reused"
             if drop is not None:
-                if self._settle(item["id"], "dropped", drop):
+                settled = self._settle(item["id"], "dropped", drop)
+                if settled:
                     self._log(session, item["id"], f"dropped: {drop}")
-                if drop == STALE:
+                if drop == STALE or (settled and drop.startswith(ORPHANED)):
                     with self._holds_lock:
-                        self._dropped.append({**item, "hold": last_hold, "age": age})
+                        self._dropped.append({**item, "hold": last_hold, "age": age, "reason": drop})
                 continue
             done_sessions.add(session)
             if not item["lineage"]:
                 self._held(session, item["id"], "the worker is not proven yet")
+                continue
+            if first is not None and first["delivered_at"] is None:
+                self._held(session, item["id"], f"it follows T-{item['after']}, which has not arrived")
                 continue
             if row is None or not row.get("live"):
                 self._held(session, item["id"], "the session is not live")

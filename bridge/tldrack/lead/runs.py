@@ -878,8 +878,8 @@ class LeadRuns:
             conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
             conn.execute(
                 "UPDATE lead_steps SET state = 'spawning', branch = ?, worker_session = ?, worker_lineage = NULL, "
-                "profile = ?, attempts = attempts + 1, observed = '{}' WHERE run_id = ? AND step_id = ?",
-                (branch, session, profile, run_id, step_id),
+                "profile = ?, attempts = attempts + 1, observed = '{}', spawned_at = ? WHERE run_id = ? AND step_id = ?",
+                (branch, session, profile, self._clock(), run_id, step_id),
             )
             self._event(conn, run_id, "spawned", step_id, {"session": session, "profile": profile, "follow_up": follow_up})
         return self.step(run_id, step_id)
@@ -1013,6 +1013,15 @@ class LeadRuns:
             ]
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
+
+    def last_event(self, run_id: str, step_id: str, kind: str) -> dict | None:
+        """The newest event of `kind` for one step, however long the run's history: never a bounded scan."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM lead_events WHERE run_id = ? AND step_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+                (run_id, step_id, kind),
+            ).fetchone()
+        return _row(row) if row is not None else None
 
     # ── the background wait's cursor (lead/service.py § THE BACKGROUND WAIT) ──────
 
