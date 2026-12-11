@@ -18,7 +18,7 @@ tldrack kill [--with-tmux]                 # stop the bridge; tmux sessions surv
 tldrack profiles [--install-hooks ID]      # the launch profiles, and each one's CLI / hooks / auth
 tldrack notify [--init] [--test]           # phone push: state, make a topic, send a test
 tldrack permissions | next-step [--mode off|shadow|live] | decisions import|status
-tldrack mission … | lead … | ledger ingest|status|export|search|audience
+tldrack mission … | lead … | ledger ingest|status|export|search|audience|rack-calls
 tldrack plan guide|new|check|draw|status|next|brief|claim|done|drop|note|reopen|sync|import   # a plan file; works with no bridge
 tldrack laya install|status|--help        # every word after `laya` goes to the checkout's plugins/laya/cli.py
 ```
@@ -309,6 +309,7 @@ Tests: `tests/test_plan_doc.py`, `test_plan_page.py`, `test_plan_import.py`, `te
   - `GET /ledger/status`, `POST /ledger/ingest`; `GET /ledger/search`, `/ledger/conversation`, `/ledger/threads` serve indexed text with no-store responses behind the expensive-route guard (`ledger/reader.py`; `tests/test_history_reader.py`). A search is a literal substring; the full-text index only narrows what it runs over (`fts_phrase`).
   - `GET /ledger/rack-search?q=…&s=<session>…` is the rack search box's chat half: which named live sessions said every term, across the ledger and the live transcript tail (`ledger/rack_search.py`).
   - Each ingest links every `laya` verdict to the turn it judged (`ledger/laya_links.py`).
+  - `tldrack ledger rack-calls` measures how much of each cohort's context (LEAD, worker, plain) is rack call output: the baseline a script runner is judged against. Counts, bytes and verbs only. The protocol: owned by `ledger/rack_calls.py` — see the note there.
   - **Who a judged turn was for**, the operator or another agent (a LEAD's worker answering its lead), is one rule over those links: owned by `ledger/addressee.py` — see the note there. The `laya` plugin reads it through the context's `turn_addressees` and leaves the agents' turns off the REVIEW deck.
 - `record_transition` and the notifier's sends also append to an activity log (`activity_log.py`, pointers only), so dwell time outlives the ring buffer.
 
