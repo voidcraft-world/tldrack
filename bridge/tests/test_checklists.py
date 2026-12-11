@@ -236,7 +236,10 @@ def bridge(tmp_path, monkeypatch):
         "plain": row(None),
         "a-lead": row({"id": GRANDCHILD}),
     }
+    # Nothing here reads this Mac's real tmux: an unstubbed `list-clients` ran on every /snapshot, against the
+    # operator's server and with no timeout, and a busy rack failed the snapshot polls below.
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
     (tmp_path / ".claude-a").mkdir()
     registry = ProfileRegistry(
         [Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True)],
