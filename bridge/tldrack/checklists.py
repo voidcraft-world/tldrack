@@ -4,7 +4,7 @@ WHY. A plan (`plan_doc.py`) is a LEAD-sized thing: phases, waves, steps a run de
 something smaller, a list of what this one conversation still owes, and the operator wants the same `2/5` on
 its row. So `tldrack plan sync TODO.md` reads the file IN THE CLI (`parse_markdown`, here, so the bridge
 never opens a path an agent named: the rule `plans.py` states) and sends its items. The bridge keeps them in
-`rack.sqlite` (`rack_db.py` V16), never in the plan mirror: a checklist is not a plan, has no page, and is
+`rack.sqlite` (`rack_db.py` V17), never in the plan mirror: a checklist is not a plan, has no page, and is
 not on the PLANS page.
 
 OWNED BY A LINEAGE. A checklist belongs to the session that synced it, by its lineage id

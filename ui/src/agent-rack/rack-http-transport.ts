@@ -57,6 +57,7 @@ import {
     read_devices_open,
     write_devices_open,
 } from './devices-client.ts';
+import type { MemoryOwner } from './shared-memory-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { parse_pause_value, set_pause } from './pause-client.ts';
@@ -213,6 +214,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
+    /** The MEMORY section, loaded off the first paint: its gates and its loading are owned by `shared-memory-client.ts` — see the note there. */
+    let memory: MemoryOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -318,6 +321,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // Absent where the bridge says it mounts no `worktree` plugin: the owner would have no
             // harbor to read, and an absent slot grows no REPO button (`RackPayload.repo`).
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
+            memory: memory?.view(),
         });
     }
 
@@ -581,6 +585,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 void (devices_open ? devices : devices_vitals).tick();
                 return;
             }
+            if (action === 'memory') {
+                memory?.act(value);
+                return;
+            }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
             if (session_less_owners.some((owner) => owner.handle_action(action, value))) return;
             if (action === 'connect') {
@@ -698,6 +706,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices.stop();
             devices_vitals.stop();
             devices_history.stop();
+            memory?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -723,6 +732,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     devices.start();
     devices_vitals.start();
     devices_history.start();
+    void import('./shared-memory-client.ts').then((module) => {
+        if (disposed) return;
+        memory = module.create_memory_owner({ base_url: url, on_change: emit });
+    });
     missions.start();
     lead.start();
     plans.start();

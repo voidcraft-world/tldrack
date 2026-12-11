@@ -519,6 +519,12 @@ export interface RackPayload {
      * (`agent-rack/repo-owner.ts`; the `'repo'` action), and `repo-payload.ts` owns its shape.
      */
     repo?: RepoSlot;
+    /**
+     * The MEMORY section: the rack scope of shared memory. Present only while the bridge's `shared_memory` switch
+     * is on; absent (switch off, or a bridge that does not know it) grows no section. `open: false` is the folded
+     * head, which holds no rows. The host owns it (`agent-rack/shared-memory-client.ts`; the `'memory'` action).
+     */
+    memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -787,6 +793,8 @@ export interface RackViewInput {
     plans?: PlansState;
     /** Omit where the host has no REPO owner — see `RackPayload.repo`. */
     repo?: RepoSlot;
+    /** Omit while the switch is not on — see `RackPayload.memory`. */
+    memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
 }
 
 /**
@@ -1020,6 +1028,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.lead !== undefined) payload.lead = input.lead;
     if (input.plans !== undefined) payload.plans = input.plans;
     if (input.repo !== undefined) payload.repo = input.repo;
+    if (input.memory !== undefined) payload.memory = input.memory;
     return payload;
 }
 

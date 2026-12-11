@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
 import threading
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -17,7 +18,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from tldrack import checklists, mission_cli, plan_cli, plan_page
+from tldrack import checklists, mission_cli, plan_cli, plan_page, rack_db
 from tldrack import main as main_module
 from tldrack.checklists import MAX_CHECKLISTS, ChecklistError, ChecklistStore
 from tldrack.icons import SessionIconStore
@@ -173,6 +174,27 @@ def test_the_table_is_capped_and_drops_the_least_recently_changed(tmp_path, monk
     assert set(store_at(tmp_path).summaries()) == set(owners[2:]) and MAX_CHECKLISTS > 3
 
 
+def test_a_v16_file_climbs_to_v17_in_place_and_keeps_what_it_held(tmp_path):
+    """The checklist rung under `migrate`'s one-transaction climb, statement by statement (rack_db.py)."""
+    path = tmp_path / "rack.sqlite"
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.execute("BEGIN IMMEDIATE")
+    for rung in rack_db.MIGRATIONS[:16]:
+        for statement in rack_db._statements(rung):
+            conn.execute(statement)
+    conn.execute("PRAGMA user_version = 16")
+    conn.execute("INSERT INTO memory_scopes (kind, scope_id, last_rev) VALUES ('rack', 'r', 1)")
+    conn.execute("COMMIT")
+    conn.close()
+    assert rack_db.SCHEMA_VERSION == 17
+    store = ChecklistStore(RackDb(path), clock=Clock())
+    assert store.sync(OWNER, "rs-dev-a", parsed())["progress"]["done"] == 2
+    with RackDb(path).read() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert conn.execute("SELECT last_rev FROM memory_scopes WHERE scope_id = 'r'").fetchone()[0] == 1
+    assert len(list(rack_db._statements(rack_db.MIGRATIONS[16]))) == 3
+
+
 # ── who may tick ────────────────────────────────────────────────────────────
 
 PARENTS = {OWNER: None, CHILD: OWNER, GRANDCHILD: CHILD, STRANGER: None}
@@ -215,9 +237,6 @@ def bridge(tmp_path, monkeypatch):
         "a-lead": row({"id": GRANDCHILD}),
     }
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
-    # A LEAD's run progress on `a-lead` (lead/service.py writes it): it must win over that session's checklist.
-    lead_plan = {"done": 1, "total": 4, "current": "S2 · the worker", "title": "A planned feature"}
-    monkeypatch.setattr(LeadService, "row_fields", lambda self, row: {"plan": lead_plan} if row["session"] == "a-lead" else {})
     (tmp_path / ".claude-a").mkdir()
     registry = ProfileRegistry(
         [Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True)],
@@ -240,9 +259,15 @@ def bridge(tmp_path, monkeypatch):
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield httpd.server_address[1]
+    bridge_port = httpd.server_address[1]
+    bridge_port_and_lead[bridge_port] = handler.lead
+    yield bridge_port
     httpd.shutdown()
     httpd.server_close()
+
+
+#: Each fixture bridge's own LeadService (`StatusHandler.lead`), by port, for the test that runs a real LEAD.
+bridge_port_and_lead: dict[int, LeadService] = {}
 
 
 def call(port, path, body=None, pane=None, origin=None):
@@ -313,9 +338,27 @@ def test_a_bad_sync_is_a_400_and_mine_lists_the_ids(bridge):
     assert status == 200 and [item["id"] for item in answer["checklist"]["items"]] == [item["id"] for item in parsed()["items"]]
 
 
-def test_an_active_lead_progress_wins_over_its_own_checklist(bridge):
+def test_an_active_lead_progress_wins_over_its_own_checklist(bridge, tmp_path):
+    """A real run in the handler's own rack.sqlite, folded by its own LeadService (`plan_progress`, step 1.2.1)."""
     status, _ = call(bridge, "/checklist/sync", parsed(), pane="%5")
-    assert status == 200 and rows(bridge)["a-lead"]["plan"]["title"] == "A planned feature"
+    assert status == 200 and rows(bridge)["a-lead"]["plan"]["title"] == "Ship the import", "no run yet: its checklist"
+    lead = bridge_port_and_lead[bridge]
+    lead.runs.note_lead(GRANDCHILD, "a-lead", None)
+    run = lead.runs.start(
+        lead_identity=GRANDCHILD,
+        lead_session="a-lead",
+        profile=None,
+        title="A planned feature",
+        plan_path=None,
+        plan_text="S1 to S4, one change each",
+        run_dir=lambda run_id: tmp_path / "runs" / run_id,
+    )
+    for number in range(1, 5):
+        lead.runs.add_step(run["id"], step_id=f"S{number}", title=f"step S{number}", brief="do it")
+    lead.runs.update_step(run["id"], "S1", state="closed")
+    lead.tick()
+    assert rows(bridge)["a-lead"]["plan"] == {"done": 1, "total": 4, "current": "step S2", "title": "A planned feature"}
+    assert rows(bridge)["rs-dev-a"].get("plan") is None, "nobody else's row moved"
 
 
 def test_a_bridge_with_no_rack_db_answers_503(tmp_path):
