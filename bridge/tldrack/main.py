@@ -83,6 +83,7 @@ from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
+from tldrack.memory_cli import memory as memory_group
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
@@ -6303,6 +6304,7 @@ def decisions_status() -> None:
 
 
 main.add_command(mission_group)
+main.add_command(memory_group)
 main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)
