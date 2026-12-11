@@ -55,48 +55,8 @@ jobs:
           # A fork's pull request cannot write security events; every other run uploads.
           upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
       - name: Fail on what GitHub's CodeQL check fails on
-        # The rule: owned by this file's header. A result suppressed in the source is CodeQL's own decision
-        # and does not count; a severity that does not read as a number fails, never passes unread.
+        # The rule: owned by this file's header. How a SARIF file is read against it: owned by
+        # scripts/ci_codeql.py — see the note there.
         env:
           SARIF_DIR: ${{ runner.temp }}/codeql-sarif
-        run: |
-          python3 - <<'PY'
-          import json, os, pathlib, sys
-          HIGH = 7.0  # GitHub's "high" starts here (CVSS bands)
-          def escaped(text, prop=False):
-              # A workflow command's own escapes, so a message can never end the annotation early.
-              text = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              return text.replace(":", "%3A").replace(",", "%2C") if prop else text
-          files = sorted(pathlib.Path(os.environ["SARIF_DIR"]).glob("*.sarif"))
-          if not files:
-              sys.exit("::error::the analysis wrote no SARIF: nothing was judged")
-          failing = 0
-          for path in files:
-              for run in json.loads(path.read_text())["runs"]:
-                  rules = {}
-                  for component in [run["tool"]["driver"], *run["tool"].get("extensions", [])]:
-                      for rule in component.get("rules", []):
-                          rules[rule["id"]] = rule
-                  for result in run.get("results", []):
-                      if result.get("suppressions"):
-                          continue
-                      rule_id = result.get("ruleId") or result.get("rule", {}).get("id")
-                      rule = rules.get(rule_id, {})
-                      level = result.get("level") or rule.get("defaultConfiguration", {}).get("level", "warning")
-                      severity = rule.get("properties", {}).get("security-severity")
-                      try:
-                          high = severity is not None and float(severity) >= HIGH
-                      except (TypeError, ValueError):
-                          high, severity = True, f"{severity!r}, unreadable"
-                      if level != "error" and not high:
-                          continue
-                      failing += 1
-                      location = result["locations"][0]["physicalLocation"]
-                      file = location["artifactLocation"]["uri"]
-                      line = location.get("region", {}).get("startLine", 1)
-                      why = f"level {level}" + (f", security severity {severity}" if severity is not None else "")
-                      message = f"{rule_id} ({why}): {result['message']['text']}"
-                      print(f"::error file={escaped(file, True)},line={line}::{escaped(message)}")
-          print(f"{failing} result(s) at level error or security severity {HIGH}+ in {len(files)} SARIF file(s)")
-          sys.exit(1 if failing else 0)
-          PY
+        run: python3 scripts/ci_codeql.py "$SARIF_DIR"

@@ -3,7 +3,7 @@ per failing result, and is the route codeql.yml's heredoc took before it, line f
 
     uvx --from pytest==9.2.0 pytest -q tests/test_ci_codeql.py
 
-`REFERENCE` is that heredoc, verbatim, as codeql.yml ran it before the judge was checked in. Every fixture runs
+`REFERENCE` is that heredoc, verbatim, as codeql.yml ran it until the judge replaced it. Every fixture runs
 through both, each in its own process on the same folder, and their stdout, stderr and exit status must be
 equal byte for byte; each fixture also names the status it must end in, so a change that broke both alike
 still fails. Nothing here touches the network or a real analysis: the SARIF files are written per case into
@@ -270,8 +270,11 @@ def test_an_unreadable_severity_says_so(tmp_path, capsys):
     assert "py/s (level note, security severity 'high', unreadable): a finding" in capsys.readouterr().out
 
 
-def test_the_reference_is_the_workflows_heredoc():
-    # Until the workflow calls the judge, the oracle must be exactly what it runs.
+def test_the_workflow_gates_on_the_checked_in_judge_over_the_analysis_output():
+    # The gate's last step: the judge, on the folder the analyze step wrote, and no embedded Python left.
     text = WORKFLOW.read_text(encoding="utf-8")
-    body = text.split("python3 - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
-    assert "\n".join(line.removeprefix("          ") for line in body.splitlines()) + "\n" == REFERENCE
+    step = text.split("- name: Fail on what GitHub's CodeQL check fails on\n", 1)[1]
+    assert '\n        run: python3 scripts/ci_codeql.py "$SARIF_DIR"\n' in step
+    output = text.split("\n          output: ", 1)[1].split("\n", 1)[0]
+    assert f"\n          SARIF_DIR: {output}\n" in step
+    assert "python3 -" not in text and "<<" not in text
