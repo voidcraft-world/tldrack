@@ -129,7 +129,8 @@
       "/script-runs",
       "/script-runs/access",
       "/script-runs/trace",
-      "/script-runs/source"
+      "/script-runs/source",
+      "/ledger/trial-arms"
     ],
     "POST": [
       "/profile-availability",
