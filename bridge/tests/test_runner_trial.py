@@ -34,6 +34,8 @@ from tldrack.restore import plan_restore, restore_argv
 from tldrack.session_records import SessionRecordStore
 from tldrack.snapshot import TMUX_FIELD_SEP, PaneSessionCache, parse_tmux_panes
 from dev_page import DEV_SETTINGS
+from test_run_trace import event as trace_event
+from test_run_trace import post as trace_body
 
 # Invented, every one.
 LINEAGE_A = "0a1b2c3d-4e5f-4a60-8b71-9c8d7e6f5a40"
@@ -224,6 +226,41 @@ def test_switching_the_rack_off_refuses_the_opted_in_session_both_ways_and_reads
     switch(rack, True)
     assert RUNNER_PROMPT in prompt_context(rack, "%1")
     assert access(rack, "%1")[0] == 200
+
+
+def trace_post(h, pane: str, body: dict) -> tuple[int, dict]:
+    raw = json.dumps(body).encode()
+    h.path = "/script-runs/trace"
+    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw)), "X-VC-Pane": pane}
+    h.rfile = io.BytesIO(raw)
+    h._handle_script_run_verb()
+    return h.recorded.status, h.recorded.body
+
+
+def run_read(h, route: str, run_id: str) -> tuple[int, dict]:
+    h.path = f"{route}?run={run_id}"
+    h.headers = {}
+    h._handle_script_run_read()
+    return h.recorded.status, h.recorded.body
+
+
+def test_switching_the_rack_off_refuses_the_trace_routes_and_keeps_no_trace(rack):
+    """PR 241's three routes ride the same switch: with it off, a trace post is refused and not kept,
+    and the trace and source reads refuse; switched back on, only what was posted while on is there."""
+    status, body = start(rack, "%1")
+    assert status == 201, body
+    run_id = body["run"]["id"]
+    assert trace_post(rack, "%1", trace_body(run_id, [trace_event(1)]))[0] == 200
+    switch(rack, False)
+    status, body = trace_post(rack, "%1", trace_body(run_id, [trace_event(1), trace_event(2)]))
+    assert (status, body["code"]) == (403, RUNNER_OFF)
+    for route in ("/script-runs/trace", "/script-runs/source"):
+        status, body = run_read(rack, route, run_id)
+        assert (status, body["code"]) == (403, RUNNER_OFF), route
+        assert "run" not in body
+    switch(rack, True)
+    status, body = run_read(rack, "/script-runs/trace", run_id)
+    assert status == 200 and body["run"]["trace"]["totals"]["calls"] == 1, "the post made while off was not kept"
 
 
 def test_the_snapshot_serves_the_opt_in_only_while_the_switch_is_on_and_the_record_keeps_it(rack, monkeypatch):

@@ -12,11 +12,15 @@ THE PARTS, each owning its own why:
 - `runner.mjs`: what Node runs. It loads the script (a body or a module) and writes its result or its error.
 - `rack.mjs`: the `rack` a script holds, the typed rack API; every call goes through its one `call`, held
   to a closed table of routes. `rack.d.ts` is its types, and what `tldrack run --api` prints.
+- `trace.mjs`: the run trace, recorded inside the runner: one event per API call (names, sizes, times,
+  never a value), posted to the bridge while the run goes, so a long wait shows while it waits.
 - `lead_relay.py`: for a LEAD's run, the socket its LEAD reads and tells go through, so the lead's key stays
   in the CLI and never reaches the script.
 - `script_runs.py`: the bridge's half. One access decision (`RunnerAccess`), and a ring of recent
-  runs holding metadata only: who ran, how long, which outcome, how many bytes. Never a value, a
-  log line or a path.
+  runs holding metadata only: who ran, how long, which outcome, how many bytes, the script's path and
+  hash, and each run's trace. Never a value or a log line. The script's text is read back only from
+  the run's own copy, on its own explicit read.
+- `run_trace.py`: what a trace is on the bridge, and the shape that keeps every value out of it.
 
 What both halves need to agree on lives here: the Node a run needs.
 """

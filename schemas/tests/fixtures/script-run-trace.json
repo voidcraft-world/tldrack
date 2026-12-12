@@ -1,0 +1,507 @@
+{
+  "note": "The wire of the script runner's recent runs, one run's trace and its source (bridge/tldrack/rack_script/script_runs.py, run_trace.py). Invented runs; bridge/tests/test_script_trace.py holds the bridge's live replies to these keys.",
+  "list": {
+    "ok": true,
+    "runs": [
+      {
+        "id": "sr-4c1e9a0b7d22",
+        "session": "rs-dev-a",
+        "source": "file",
+        "script_bytes": 412,
+        "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+        "script_path": "/srv/rack/scripts/poll.mjs",
+        "timeout_s": 100,
+        "started_at": 1781200000.25,
+        "ended_at": null,
+        "outcome": null,
+        "seconds": null,
+        "exit_code": null,
+        "signal": null,
+        "result_bytes": null,
+        "stdout_bytes": null,
+        "stderr_bytes": null,
+        "context_bytes": null,
+        "elapsed_s": 12.5,
+        "deadline_at": 1781200100.25,
+        "trace": {
+          "totals": {
+            "calls": 4,
+            "errors": 0,
+            "intermediate_bytes": 1310,
+            "sessions": 2,
+            "keys_read": 1,
+            "keys_written": 1,
+            "by_group": {
+              "session": 2,
+              "memory": 2
+            }
+          },
+          "events": 3,
+          "dropped": 0,
+          "current": {
+            "seq": 4,
+            "group": "session",
+            "verb": "wait_any",
+            "target": {
+              "sessions": [
+                "rs-dev-a",
+                "rs-dev-b"
+              ]
+            },
+            "start_ms": 41,
+            "since_at": 1781200000.291
+          },
+          "in_flight": 1,
+          "died_in": null,
+          "final": false
+        }
+      },
+      {
+        "id": "sr-0d9e8f7a6b5c",
+        "session": "rs-dev-a",
+        "source": "stdin",
+        "script_bytes": 412,
+        "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+        "script_path": null,
+        "timeout_s": 3,
+        "started_at": 1781199940.0,
+        "ended_at": 1781199950.5,
+        "outcome": "timeout",
+        "seconds": 3.0,
+        "exit_code": null,
+        "signal": "SIGTERM",
+        "result_bytes": null,
+        "stdout_bytes": 0,
+        "stderr_bytes": 0,
+        "context_bytes": 331,
+        "elapsed_s": 3.0,
+        "deadline_at": 1781199943.0,
+        "trace": {
+          "totals": {
+            "calls": 2,
+            "errors": 1,
+            "intermediate_bytes": 77,
+            "sessions": 1,
+            "keys_read": 0,
+            "keys_written": 0,
+            "by_group": {
+              "session": 2
+            }
+          },
+          "events": 2,
+          "dropped": 0,
+          "current": null,
+          "in_flight": 0,
+          "died_in": {
+            "seq": 2,
+            "group": "session",
+            "verb": "sessions",
+            "target": null,
+            "start_ms": 9,
+            "since_at": 1781199940.109
+          },
+          "final": true
+        }
+      },
+      {
+        "id": "sr-1a2b3c4d5e6f",
+        "session": "rs-dev-a",
+        "source": "stdin",
+        "script_bytes": 412,
+        "script_sha256": null,
+        "script_path": null,
+        "timeout_s": 100,
+        "started_at": 1781199899.0,
+        "ended_at": 1781199900.0,
+        "outcome": "ok",
+        "seconds": 0.4,
+        "exit_code": 0,
+        "signal": null,
+        "result_bytes": 2,
+        "stdout_bytes": 0,
+        "stderr_bytes": 0,
+        "context_bytes": null,
+        "elapsed_s": 0.4,
+        "deadline_at": 1781199999.0,
+        "trace": null
+      }
+    ],
+    "max": 50
+  },
+  "trace": {
+    "ok": true,
+    "run": {
+      "id": "sr-4c1e9a0b7d22",
+      "session": "rs-dev-a",
+      "source": "file",
+      "script_bytes": 412,
+      "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+      "script_path": "/srv/rack/scripts/poll.mjs",
+      "timeout_s": 100,
+      "started_at": 1781200000.25,
+      "ended_at": null,
+      "outcome": null,
+      "seconds": null,
+      "exit_code": null,
+      "signal": null,
+      "result_bytes": null,
+      "stdout_bytes": null,
+      "stderr_bytes": null,
+      "context_bytes": null,
+      "elapsed_s": 12.5,
+      "deadline_at": 1781200100.25,
+      "trace": {
+        "totals": {
+          "calls": 4,
+          "errors": 0,
+          "intermediate_bytes": 1310,
+          "sessions": 2,
+          "keys_read": 1,
+          "keys_written": 1,
+          "by_group": {
+            "session": 2,
+            "memory": 2
+          }
+        },
+        "events": 3,
+        "dropped": 0,
+        "current": {
+          "seq": 4,
+          "group": "session",
+          "verb": "wait_any",
+          "target": {
+            "sessions": [
+              "rs-dev-a",
+              "rs-dev-b"
+            ]
+          },
+          "start_ms": 41,
+          "since_at": 1781200000.291
+        },
+        "in_flight": 1,
+        "died_in": null,
+        "final": false
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "group": "session",
+        "verb": "status",
+        "target": {
+          "session": "rs-dev-a"
+        },
+        "start_ms": 2,
+        "ms": 4,
+        "bytes": 77,
+        "outcome": "ok"
+      },
+      {
+        "seq": 2,
+        "group": "memory",
+        "verb": "get",
+        "target": {
+          "scope": "rack",
+          "key": "claims/rs-dev-b"
+        },
+        "start_ms": 7,
+        "ms": 3,
+        "bytes": 4,
+        "outcome": "ok"
+      },
+      {
+        "seq": 3,
+        "group": "memory",
+        "verb": "set",
+        "target": {
+          "scope": "rack",
+          "key": "claims/rs-dev-b"
+        },
+        "start_ms": 11,
+        "ms": 5,
+        "bytes": 1229,
+        "outcome": "ok",
+        "rev": 7
+      }
+    ]
+  },
+  "trace_ended": {
+    "ok": true,
+    "run": {
+      "id": "sr-0d9e8f7a6b5c",
+      "session": "rs-dev-a",
+      "source": "stdin",
+      "script_bytes": 412,
+      "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+      "script_path": null,
+      "timeout_s": 3,
+      "started_at": 1781199940.0,
+      "ended_at": 1781199950.5,
+      "outcome": "timeout",
+      "seconds": 3.0,
+      "exit_code": null,
+      "signal": "SIGTERM",
+      "result_bytes": null,
+      "stdout_bytes": 0,
+      "stderr_bytes": 0,
+      "context_bytes": 331,
+      "elapsed_s": 3.0,
+      "deadline_at": 1781199943.0,
+      "trace": {
+        "totals": {
+          "calls": 2,
+          "errors": 1,
+          "intermediate_bytes": 77,
+          "sessions": 1,
+          "keys_read": 0,
+          "keys_written": 0,
+          "by_group": {
+            "session": 2
+          }
+        },
+        "events": 2,
+        "dropped": 0,
+        "current": null,
+        "in_flight": 0,
+        "died_in": {
+          "seq": 2,
+          "group": "session",
+          "verb": "sessions",
+          "target": null,
+          "start_ms": 9,
+          "since_at": 1781199940.109
+        },
+        "final": true
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "group": "session",
+        "verb": "status",
+        "target": {
+          "session": "rs-dev-a"
+        },
+        "start_ms": 3,
+        "ms": 4,
+        "bytes": 77,
+        "outcome": "ok"
+      },
+      {
+        "seq": 2,
+        "group": "session",
+        "verb": "sessions",
+        "target": null,
+        "start_ms": 9,
+        "ms": 2950,
+        "bytes": 0,
+        "outcome": "cut"
+      }
+    ]
+  },
+  "trace_refused": {
+    "ok": true,
+    "run": {
+      "id": "sr-0d9e8f7a6b5c",
+      "session": "rs-dev-a",
+      "source": "stdin",
+      "script_bytes": 412,
+      "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+      "script_path": null,
+      "timeout_s": 3,
+      "started_at": 1781199940.0,
+      "ended_at": 1781199950.5,
+      "outcome": "timeout",
+      "seconds": 3.0,
+      "exit_code": null,
+      "signal": "SIGTERM",
+      "result_bytes": null,
+      "stdout_bytes": 0,
+      "stderr_bytes": 0,
+      "context_bytes": 331,
+      "elapsed_s": 3.0,
+      "deadline_at": 1781199943.0,
+      "trace": {
+        "totals": {
+          "calls": 2,
+          "errors": 1,
+          "intermediate_bytes": 77,
+          "sessions": 1,
+          "keys_read": 0,
+          "keys_written": 0,
+          "by_group": {
+            "session": 2
+          }
+        },
+        "events": 2,
+        "dropped": 0,
+        "current": null,
+        "in_flight": 0,
+        "died_in": {
+          "seq": 2,
+          "group": "lead",
+          "verb": "state",
+          "target": null,
+          "start_ms": 6,
+          "since_at": 1781199940.006
+        },
+        "final": true
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "group": "session",
+        "verb": "status",
+        "target": {
+          "session": "rs-dev-a"
+        },
+        "start_ms": 1,
+        "ms": 3,
+        "bytes": 77,
+        "outcome": "ok"
+      },
+      {
+        "seq": 2,
+        "group": "lead",
+        "verb": "state",
+        "target": null,
+        "start_ms": 6,
+        "ms": 0,
+        "bytes": 0,
+        "outcome": "refused",
+        "code": "not_lead"
+      },
+      {
+        "seq": 3,
+        "group": "plugin",
+        "verb": "get",
+        "target": {
+          "plugin": "worktree",
+          "path": "state"
+        },
+        "start_ms": 8,
+        "ms": 15001,
+        "bytes": 0,
+        "outcome": "timeout",
+        "code": "timeout"
+      },
+      {
+        "seq": 4,
+        "group": "mission",
+        "verb": "status",
+        "target": {
+          "mission": "m-1"
+        },
+        "start_ms": 9,
+        "ms": 2,
+        "bytes": 31,
+        "outcome": "refused",
+        "code": "refused",
+        "status": 404
+      }
+    ]
+  },
+  "source": {
+    "ok": true,
+    "run": "sr-4c1e9a0b7d22",
+    "source": "file",
+    "script_path": "/srv/rack/scripts/poll.mjs",
+    "script_sha256": "9f2c5b0e7a1d4c3b8e6f0a2d5c7b9e1f3a4d6c8b0e2f4a6c8d0e2f4a6b8c0d2e",
+    "bytes": 412,
+    "truncated": false,
+    "text": "const a = await rack.status(\"rs-dev-a\");\nreturn a.state;\n"
+  },
+  "refusals": [
+    {
+      "ok": false,
+      "code": "runner_off",
+      "error": "the script runner is off for this rack"
+    },
+    {
+      "ok": false,
+      "code": "source_gone",
+      "error": "sr-4c1e9a0b7d22's copy of its script is gone from this machine"
+    },
+    {
+      "ok": false,
+      "code": "source_changed",
+      "error": "sr-4c1e9a0b7d22's copy of its script is not what it ran"
+    },
+    {
+      "ok": false,
+      "error": "no run sr-4c1e9a0b7d22 in the recent runs"
+    }
+  ],
+  "post": {
+    "run": "sr-4c1e9a0b7d22",
+    "t0_ms": 1781200000250,
+    "events": [
+      {
+        "seq": 1,
+        "group": "session",
+        "verb": "status",
+        "target": {
+          "session": "rs-dev-a"
+        },
+        "start_ms": 2,
+        "ms": 4,
+        "bytes": 77,
+        "outcome": "ok"
+      },
+      {
+        "seq": 2,
+        "group": "memory",
+        "verb": "get",
+        "target": {
+          "scope": "rack",
+          "key": "claims/rs-dev-b"
+        },
+        "start_ms": 7,
+        "ms": 3,
+        "bytes": 4,
+        "outcome": "ok"
+      },
+      {
+        "seq": 3,
+        "group": "memory",
+        "verb": "set",
+        "target": {
+          "scope": "rack",
+          "key": "claims/rs-dev-b"
+        },
+        "start_ms": 11,
+        "ms": 5,
+        "bytes": 1229,
+        "outcome": "ok",
+        "rev": 7
+      }
+    ],
+    "current": {
+      "seq": 4,
+      "group": "session",
+      "verb": "wait_any",
+      "target": {
+        "sessions": [
+          "rs-dev-a",
+          "rs-dev-b"
+        ]
+      },
+      "start_ms": 41
+    },
+    "in_flight": 1,
+    "dropped": 0,
+    "totals": {
+      "calls": 4,
+      "errors": 0,
+      "intermediate_bytes": 1310,
+      "sessions": 2,
+      "keys_read": 1,
+      "keys_written": 1,
+      "by_group": {
+        "session": 2,
+        "memory": 2
+      }
+    }
+  }
+}

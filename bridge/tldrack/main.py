@@ -89,6 +89,7 @@ from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
 from tldrack.rack_script import node_version
 from tldrack.rack_script.cli import run_command as script_run_command
+from tldrack.rack_script.run_trace import TRACE_BODY_MAX_BYTES as SCRIPT_TRACE_BODY_MAX
 from tldrack.rack_script.script_runs import BODY_MAX_BYTES as SCRIPT_RUN_BODY_MAX, ScriptRuns
 from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF, RunnerSwitch, kind_refusal as runner_kind_refusal
 from tldrack import plan_ask
@@ -2457,6 +2458,9 @@ def build_status_handler(
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
             "/script-runs/access": "_handle_script_run_access",
+            # One run's trace, and the script it ran: explicit reads, behind the same switch.
+            "/script-runs/trace": "_handle_script_run_read",
+            "/script-runs/source": "_handle_script_run_read",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2517,6 +2521,8 @@ def build_status_handler(
             # `tldrack run` asks to start and says how it ended (rack_script/script_runs.py).
             "/script-runs/start": "_handle_script_run_verb",
             "/script-runs/end": "_handle_script_run_verb",
+            # The runner reporting what the script's rack calls did (rack_script/run_trace.py).
+            "/script-runs/trace": "_handle_script_run_verb",
         }
 
         def snapshot_payload(self) -> dict:
@@ -2593,6 +2599,9 @@ def build_status_handler(
                 "/plan/page",
                 "/session-images",
                 "/memory",
+                "/script-runs",
+                "/script-runs/trace",
+                "/script-runs/source",
             ):
                 self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", self.FRAME_POLICY)
@@ -5130,16 +5139,31 @@ def build_status_handler(
             status, body = runs.allowed(self._pane_caller())
             self._send_json(status, body)
 
+        def _handle_script_run_read(self) -> None:
+            """GET /script-runs/trace | source?run=<id>: one run's trace, or the script it ran. Owned by
+            rack_script/script_runs.py. The source is the operator's code, so another site's request that
+            states no Origin is refused here too, as the picture routes do (`_image_session`)."""
+            site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if self.headers.get("Origin") is None and site in ("cross-site", "same-site"):
+                self._send_json(403, {"ok": False, "error": "another site's request is not allowed on this route"})
+                return
+            run_id = (self._query().get("run") or [""])[0]
+            read = runs.trace if urlsplit(self.path).path.endswith("/trace") else runs.source
+            status, body = read(run_id)
+            self._send_json(status, body)
+
         def _handle_script_run_verb(self) -> None:
-            """POST /script-runs/start | end, from `tldrack run` in an agent's pane (rack_script/script_runs.py)."""
+            """POST /script-runs/start | end | trace, from `tldrack run` and its runner in an agent's pane
+            (rack_script/script_runs.py)."""
             if not self._origin_allowed():
                 return
-            payload = self._read_json_object(SCRIPT_RUN_BODY_MAX)
+            verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
+            payload = self._read_json_object(SCRIPT_TRACE_BODY_MAX if verb == "trace" else SCRIPT_RUN_BODY_MAX)
             if payload is None:
                 return
             caller = self._pane_caller()
-            verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
-            status, body = runs.start(caller, payload) if verb == "start" else runs.end(caller, payload)
+            act = {"start": runs.start, "end": runs.end, "trace": runs.trace_post}[verb]
+            status, body = act(caller, payload)
             self._send_json(status, body)
 
         def _handle_activity(self) -> None:
