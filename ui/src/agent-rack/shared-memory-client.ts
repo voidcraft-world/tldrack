@@ -6,13 +6,8 @@
  * TWO GATES, BOTH BEFORE ANY REQUEST.
  *
  *   the switch  Shared memory is an experimental part the operator switches on (`bridge/tldrack/features.py`,
- *               key `shared_memory`). The page reads it from `GET /features`, the row the Settings page draws,
- *               and gives the answer `settings/features-client.ts` `parse_features` gives for that key (a test
- *               holds the two together); it reads the one row itself so this lazy chunk does not drag the
- *               Settings page's schema and request chain into the rack's preload list. Off, or a bridge that
- *               does not know the key (older, or from before the switch existed), grows no section and sends
- *               no memory request. A failed read keeps the last answer: a bridge that hiccups does not fold an
- *               open section.
+ *               key `shared_memory`), read from `GET /features`: owned by `feature-switch.ts` — see the note
+ *               there. Off, or a bridge that does not know the key, grows no section and sends no memory request.
  *   the head    The section starts collapsed on every page load. Collapsed, hidden, or switched off, the browser
  *               sends nothing; open, it reads the first page at once and again every MEMORY_BROWSER_POLL_MS.
  *
@@ -53,8 +48,8 @@ import {
     type MemoryValue,
 } from '@tldrack/schemas/shared-memory.ts';
 
+import { FEATURE_SWITCH_POLL_MS, create_feature_switch, feature_switch_on, type FeatureSwitch } from './feature-switch.ts';
 import { watch_page_return } from './page-return.ts';
-import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
 /** The switch's key in `GET /features`. */
@@ -63,11 +58,8 @@ export const SHARED_MEMORY_FEATURE = 'shared_memory';
 /** Where the operator's own findings live: OBSERVATIONS shows these, ALL every key. */
 export const OBSERVATIONS_PREFIX = 'observations/';
 
-/**
- * How soon the rack notices the switch moved on the Settings page. Coming back to the rack rereads it at once
- * (`page-return.ts`), which is how a switch flipped in another tab usually arrives; this is the backstop.
- */
-export const MEMORY_SWITCH_POLL_MS = 30_000;
+/** How soon the rack notices the switch moved: `feature-switch.ts` owns the pace. */
+export const MEMORY_SWITCH_POLL_MS = FEATURE_SWITCH_POLL_MS;
 
 /** Loopback answers in milliseconds; a phone over a tailnet gets the status poll's budget. */
 const MEMORY_TIMEOUT_MS = 2500;
@@ -80,18 +72,9 @@ const ERROR_CHARS = 200;
 
 // ── the switch ───────────────────────────────────────────────────────────────
 
-/** A `/features` body whose envelope holds a row list, or null: an answer that is not one keeps the last. */
-function features_body(body: unknown): { features: unknown[] } | null {
-    const rows = typeof body === 'object' && body !== null ? (body as { features?: unknown }).features : undefined;
-    return Array.isArray(rows) ? { features: rows } : null;
-}
-
-/** Is shared memory on? Only a row that says so: off, absent (a bridge that does not know the key) or no list is no. */
+/** Is shared memory on? `feature-switch.ts` owns the reading. */
 export function memory_switch_on(body: unknown): boolean {
-    const row = features_body(body)?.features.find(
-        (candidate) => typeof candidate === 'object' && candidate !== null && (candidate as { key?: unknown }).key === SHARED_MEMORY_FEATURE,
-    );
-    return (row as { on?: unknown } | undefined)?.on === true;
+    return feature_switch_on(body, SHARED_MEMORY_FEATURE);
 }
 
 export interface MemorySwitchDeps extends PollerIoDeps {
@@ -102,20 +85,11 @@ export interface MemorySwitchDeps extends PollerIoDeps {
     poll_interval_ms?: number;
 }
 
-export type MemorySwitch = PluginPoller<boolean>;
+export type MemorySwitch = FeatureSwitch;
 
-/** `GET /features`, read down to the one answer the rack needs. A failed read keeps the last answer (file header). */
+/** The `shared_memory` switch (`feature-switch.ts`). */
 export function create_memory_switch(deps: MemorySwitchDeps): MemorySwitch {
-    const poller: MemorySwitch = create_plugin_poller<boolean>({
-        ...deps,
-        fetch: async (do_fetch) => {
-            const view = await fetch_plugin_state(deps.base_url, '/features', features_body, do_fetch);
-            return view === null ? poller.state() : memory_switch_on(view);
-        },
-        signature: (on) => (on === true ? 'on' : 'off'),
-        poll_interval_ms: deps.poll_interval_ms ?? MEMORY_SWITCH_POLL_MS,
-    });
-    return poller;
+    return create_feature_switch({ ...deps, key: SHARED_MEMORY_FEATURE, poll_interval_ms: deps.poll_interval_ms ?? MEMORY_SWITCH_POLL_MS });
 }
 
 // ── one page ─────────────────────────────────────────────────────────────────

@@ -90,6 +90,7 @@ from tldrack.repo_cli import repo as repo_group
 from tldrack.rack_script import node_version
 from tldrack.rack_script.cli import run_command as script_run_command
 from tldrack.rack_script.script_runs import BODY_MAX_BYTES as SCRIPT_RUN_BODY_MAX, ScriptRuns
+from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF, RunnerSwitch, kind_refusal as runner_kind_refusal
 from tldrack import plan_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
@@ -192,7 +193,15 @@ from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import pick_launch_profile
 from tldrack.launch_directories import LaunchDirectories
-from tldrack.features import CODE_WATCH, LEDGER_INGEST, PUBLIC_STATUS, SHARED_MEMORY, FeatureSwitches, mountable
+from tldrack.features import (
+    CODE_WATCH,
+    LEDGER_INGEST,
+    PUBLIC_STATUS,
+    SCRIPT_RUNNER,
+    SHARED_MEMORY,
+    FeatureSwitches,
+    mountable,
+)
 from tldrack.shared_memory import (
     MEMORY_BODY_MAX_BYTES,
     MemoryAuthor,
@@ -206,6 +215,7 @@ from tldrack.profiles import (
     AUTO_PROFILE_ID,
     PROFILE_ID_RE,
     PROMPT_KINDS,
+    RUNNER_KINDS,
     ProfileRegistry,
     auth_status,
     claude_relay_transport,
@@ -1089,14 +1099,25 @@ def build_status_handler(
     plans: PlanStore | None = None,
     script_runs: ScriptRuns | None = None,
 ) -> type[BridgeHandler]:
-    # `script_runs` (rack_script/script_runs.py) is the script runner's access and its recent runs. Absent, a
-    # store with the runner off: the routes answer and refuse, as on every install until the switch.
-    runs: ScriptRuns = script_runs if script_runs is not None else ScriptRuns()
     # `plans` (plans.py) is the mirror of every plan the CLI pushed; absent, the plan routes answer 503,
     # so a test-built handler never writes the operator's state directory.
     # `features` (features.py) is what the operator switched off on the Settings page. Absent, it is
     # read from the config role, which a test's own empty directories make "everything on".
     switches: FeatureSwitches = features if features is not None else FeatureSwitches()
+    # `script_runs` (rack_script/script_runs.py) is the script runner's access and its recent runs. Absent, the
+    # production access: the rack's `script_runner` switch, then the session's own opt-in, both read at every
+    # ask (rack_script/trial.py). A test's own empty config directory makes that switch off.
+    runs: ScriptRuns = (
+        script_runs
+        if script_runs is not None
+        else ScriptRuns(
+            RunnerSwitch(
+                lambda: switches.on(SCRIPT_RUNNER),
+                profiles.kind_of if profiles is not None else (lambda _profile: None),
+                hinted_profile=lambda session: store.get(session).get("profile"),
+            )
+        )
+    )
     # `updater` (update.py) is the checkout's self-update; absent, `/update` answers 503, so a
     # test-built handler never runs git or npm in the tree the tests run from.
     # `settings` (settings.py) is what the operator turned on; absent, every optional part is off and
@@ -1465,6 +1486,11 @@ def build_status_handler(
                 file_close(name, record, "gone")
                 session_ended(name, live=live_names)
             restorable = sum(plan.ok for plan in restore_plans(live_names, check_transcript=False))
+        # A row's `runner_trial` fed the records above, which keep the opt-in for when the switch is back on;
+        # while the rack's switch is off nothing of the runner is served (rack_script/trial.py).
+        if not runs.access.rack_on():
+            for row in sessions:
+                row.pop("runner_trial", None)
         reopenable = len(closed_plans(check_transcript=False)) if closed is not None else 0
         profile_summaries = (
             profiles.summary(
@@ -2142,19 +2168,26 @@ def build_status_handler(
         permission_mode: object = None,
         cwd: str | None = None,
         session_id: str | None = None,
+        runner_trial: bool = False,
     ) -> tuple[int, dict]:
         """Start a NEW tmux session on a resolved profile. POST /spawn and the LEAD launch share it.
         `lineage_for` runs only after the name is known to be free (it may stamp a legacy parent).
         `session_id`: the conversation id a Claude launch starts with (`--session-id`), the LEAD launch's only:
         its key is bound to that conversation before the agent exists (lead/keys.py owns why).
         `model` / `subagent_model`: owned by profiles.py § LAUNCH MODELS — see the note there.
-        `permission_mode`: owned by profiles.py (`PERMISSION_ARGS`) — see the note there."""
+        `permission_mode`: owned by profiles.py (`PERMISSION_ARGS`) — see the note there.
+        `runner_trial`: the operator's explicit opt-in to the script runner trial, refused while the rack's
+        switch is off and on a kind outside the trial: owned by rack_script/trial.py — see the note there."""
         profile = profiles.get(profile_id) if profiles is not None else None
         if profile is None or profiles is None:
             return 400, {"ok": False, "error": f"unknown profile '{profile_id}'"}
         refused = profiles.launch_refusal(profile_id)
         if refused:
             return 400, {"ok": False, "error": refused}
+        if runner_trial and not runs.access.rack_on():
+            return 400, {"ok": False, "error": SPAWN_RUNNER_OFF}
+        if runner_trial and (why := runner_kind_refusal(profile.kind)) is not None:
+            return 400, {"ok": False, "error": why}
         if prompt is not None:
             prompt_error = spawn_prompt_error(prompt, profile.kind)
             if prompt_error:
@@ -2210,6 +2243,7 @@ def build_status_handler(
                     model=model,
                     subagent_model=subagent_model,
                     permission_mode=permission_mode,
+                    runner_trial=runner_trial,
                 ),
                 capture_output=True,
                 text=True,
@@ -2239,6 +2273,8 @@ def build_status_handler(
             body["subagent_model"] = subagent_model
         if permission_mode:
             body["permission_mode"] = permission_mode
+        if runner_trial:
+            body["runner_trial"] = True
         if prompt:
             note_prompt(name, prompt)
             body["prompt"] = True
@@ -2419,6 +2455,8 @@ def build_status_handler(
             "/memory": "_handle_get_memory",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
+            # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
+            "/script-runs/access": "_handle_script_run_access",
         }
         POST_ROUTES = {
             "/profile-availability": "_handle_save_profile_availability",
@@ -2748,6 +2786,11 @@ def build_status_handler(
             approval. Refused (400) where the profile cannot start in it; the
             body echoes it when it was applied.
 
+            Optional `"runner_trial"` (a boolean, default false): the operator's
+            opt-in to the script runner trial for this one session (rack_script/trial.py).
+            Refused (400) while the rack's switch is off and on any kind but Claude;
+            AUTO then picks among Claude accounts only. Echoed when applied.
+
             201 created · 400 bad body, name, profile or prompt · 409 the name is taken
             · 503 no CLI for that profile (or a bridge built without profiles)
             · 500 tmux failed. 404 keeps its one meaning: a bridge too old to
@@ -2773,17 +2816,23 @@ def build_status_handler(
             if profiles is None:
                 self._send_json(503, {"ok": False, "error": "this bridge has no launch profiles"})
                 return
+            runner_trial = payload.get("runner_trial", False)
+            if not isinstance(runner_trial, bool):
+                self._send_json(400, {"ok": False, "error": "runner_trial must be true or false"})
+                return
+            # Said before AUTO picks anything: with the switch off there is no trial to launch into.
+            if runner_trial and not runs.access.rack_on():
+                self._send_json(400, {"ok": False, "error": SPAWN_RUNNER_OFF})
+                return
             auto = profile_id == AUTO_PROFILE_ID
             if auto:
                 # The freest account, picked now (launch_pick.py). The stamp,
                 # the echo and the log all name the REAL profile. A first prompt
                 # rules out the accounts whose CLI cannot take one.
                 asked = (payload.get("model"), payload.get("subagent_model"), payload.get("permission_mode"))
-                profile_id = (
-                    profiles.pick_launch(*asked)
-                    if payload.get("prompt") is None
-                    else profiles.pick_launch(*asked, kinds=PROMPT_KINDS)
-                )
+                # The trial runs on its own kinds alone (rack_script/trial.py), which all take a prompt.
+                kinds = RUNNER_KINDS if runner_trial else (None if payload.get("prompt") is None else PROMPT_KINDS)
+                profile_id = profiles.pick_launch(*asked) if kinds is None else profiles.pick_launch(*asked, kinds=kinds)
                 if profile_id is None:
                     self._send_json(503, {"ok": False, "error": "no launchable agent profile for auto"})
                     return
@@ -2806,6 +2855,7 @@ def build_status_handler(
                 model=payload.get("model"),
                 subagent_model=payload.get("subagent_model"),
                 permission_mode=payload.get("permission_mode"),
+                runner_trial=runner_trial,
             )
             self._send_json(status, body)
 
@@ -3173,9 +3223,8 @@ def build_status_handler(
                 if work_trees is not None:  # and where it worked (work_trees.py)
                     work_trees.forget(name)
             try:
-                argv = restore_argv(plan, profiles)
-                if lineage:
-                    argv += lineage_args(name, lineage)
+                # The remembered lineage, and the trial opt-in bound to it (restore.py), in the one spawn.
+                argv = restore_argv(plan, profiles, lineage or None)
                 result = subprocess.run(argv, capture_output=True, text=True, timeout=SPAWN_TIMEOUT_SECONDS, check=False)
             except subprocess.TimeoutExpired:
                 return "tmux new-session timed out"
@@ -4810,6 +4859,10 @@ def build_status_handler(
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
                 if lead_service is not None and answerable:  # the role survives /compact (lead/brief.py)
                     hook_contexts.append(lead_service.hook_prompt(session))
+                # The script runner, named only to a session the access says yes to, on the one relay whose
+                # answer reaches the agent (rack_script/trial.py § What an opted-in session hears).
+                if answerable and pane_resolved and not antigravity and runs.access.session_on(session):
+                    hook_contexts.append(RUNNER_PROMPT)
             elif event == "PreToolUse" and missions is not None:
                 hook_contexts.append(missions.context_for_tool(session, answerable=answerable))
             hook_output = prompt_hook_output("\n\n".join(filter(None, hook_contexts)) or None, event)
@@ -5072,6 +5125,11 @@ def build_status_handler(
             status, body = runs.recent(limit)
             self._send_json(status, body)
 
+        def _handle_script_run_access(self) -> None:
+            """GET /script-runs/access: the start's yes or no for the calling pane (rack_script/script_runs.py)."""
+            status, body = runs.allowed(self._pane_caller())
+            self._send_json(status, body)
+
         def _handle_script_run_verb(self) -> None:
             """POST /script-runs/start | end, from `tldrack run` in an agent's pane (rack_script/script_runs.py)."""
             if not self._origin_allowed():
@@ -5180,8 +5238,6 @@ def start_status_server(
         signal_worker=True,
         rack_db=RackDb(rack_path),
         plans=PlanStore(),
-        # Off: the rack-wide switch and the per-session opt-in replace its access (plan step 4.3.1).
-        script_runs=ScriptRuns(),
         settings=settings,
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,
@@ -6253,6 +6309,7 @@ def doctor_facts(
         features_error=switches.error if switches is not None else None,
         worktree_repos=worktree_repos,
         node_version=node_version(tools.get("node")),
+        script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
     )
 
 

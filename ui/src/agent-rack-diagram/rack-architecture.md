@@ -225,6 +225,30 @@ flowchart TD
     bar -->|"GET /memory?scope=rack, no pane<br/>only while open and on screen, every 5 s"| route
 ```
 
+## Script runner
+
+An experimental way for an agent to make several rack calls in one Node script and keep only what they add up
+to. Off until the operator switches it on, and then only for a Claude session launched into the trial: both are
+asked at every prompt and every run, so switching the rack off refuses an opted-in session at once.
+
+```mermaid
+flowchart TD
+    switch["Settings: Script runner<br/>features.json, off by default"]
+    launch["LAUNCH fork › RUNNER<br/>Claude only, drawn only while on"]
+    spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
+    access["RunnerSwitch (bridge)<br/>switch, then the pane's own opt-in<br/>a rename keeps it, a reused name never has it"]
+    prompt["UserPromptSubmit answer<br/>names tldrack run, to that session only"]
+    cli["tldrack run · --api<br/>Node in the agent's own shell"]
+    runs["/script-runs (bridge)<br/>metadata only: who, outcome, bytes"]
+    recent["Rack RECENT RUNS<br/>no request at all while off"]
+    switch --> access
+    launch --> spawn --> access
+    access -->|"yes"| prompt
+    cli -->|"GET /script-runs/access, then POST start · end"| runs
+    runs --> access
+    recent -->|"GET /features, then GET /script-runs while on"| runs
+```
+
 ## Lead
 
 A LEAD runs a planned feature through worker sessions and never does the work itself. The

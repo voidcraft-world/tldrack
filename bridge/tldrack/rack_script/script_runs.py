@@ -13,11 +13,13 @@ guards every route has:
   stderr_bytes}` records how it ended. Only the pane that started a run ends it (a rename keeps the
   pane, so it keeps the run); a second end is a **409**, an unknown run a **404**.
 - `GET /script-runs[?limit=N]` is the ring, newest first, behind the rack's switch.
+- `GET /script-runs/access` is the start's yes or no and nothing else, asked by `tldrack run` before
+  it prints the API (`--api`) or reads a script: **200** `{ok, session}`, or the start's own 403.
 
-ONE DOOR, AND IT IS SHUT. `RunnerAccess` is the only thing asked whether the runner is on, and the
-only one production builds is `RunnerOff`: the routes exist, so their paths are pinned like every
-other, and they refuse. The rack-wide switch and the per-session opt-in replace `RunnerOff` with an
-access of their own (plan step 4.3.1); nothing else here changes when they do. A run that ENDS
+ONE DOOR. `RunnerAccess` is the only thing asked whether the runner is on. Production builds
+`trial.RunnerSwitch`: the rack's `script_runner` switch, then the asking session's own opt-in, both
+read at every ask (`trial.py` owns why each, and why the opt-in is bound to lineage). A store built
+with no access is `RunnerOff`, so a test-built handler refuses like a fresh install. A run that ENDS
 after the switch went off is still recorded: the end finishes a record, it runs nothing.
 
 METADATA ONLY. A record is counts, times and a closed outcome word. No script text, no result, no
@@ -141,15 +143,24 @@ class ScriptRuns:
 
     # ── the routes' three answers: (status, body) ───────────────────────────────────────────
 
-    def start(self, caller: tuple[str, str] | None, body: Mapping[str, Any]) -> tuple[int, dict]:
-        """`caller` is `(pane, session)` as the bridge resolved it, or None."""
+    def allowed(self, caller: tuple[str, str] | None) -> tuple[int, dict]:
+        """May `caller` (`(pane, session)` as the bridge resolved it, or None) run a script now? The
+        start's first answer, and `GET /script-runs/access`'s whole one: 200 `{ok, session}` or a refusal."""
         if not self.access.rack_on():
             return refusal(403, RUNNER_OFF, "the script runner is off for this rack")
         if caller is None:
             return refusal(403, NO_PANE, "run scripts from an agent's pane: the bridge could not tell which session asks")
-        pane, session = caller
+        session = caller[1]
         if not self.access.session_on(session):
-            return refusal(403, SESSION_OFF, f"the script runner is off for {session}")
+            return refusal(403, SESSION_OFF, f"the script runner is off for {session}: it was not launched into the trial")
+        return 200, {"ok": True, "session": session}
+
+    def start(self, caller: tuple[str, str] | None, body: Mapping[str, Any]) -> tuple[int, dict]:
+        """`caller` is `(pane, session)` as the bridge resolved it, or None."""
+        status, answer = self.allowed(caller)
+        if status != 200 or caller is None:
+            return status, answer
+        pane, session = caller
         if set(body) - START_KEYS:
             return bad(f"unknown fields: {', '.join(sorted(set(body) - START_KEYS))}")
         timeout = body.get("timeout_s")

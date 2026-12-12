@@ -48,7 +48,7 @@ test('section id: hash-safe slug', () => {
 test('the shipped diagram: every tab, each with a diagram', () => {
     const sections = split_rack_diagram(DIAGRAM);
     assert.deepEqual(sections.map((s) => s.id), ['topology', 'status-pipeline', 'launch', 'close-and-reopen', 'parent-task-groups',
-        'missions', 'shared-memory', 'lead', 'plans', 'session-ledger', 'safety']);
+        'missions', 'shared-memory', 'script-runner', 'lead', 'plans', 'session-ledger', 'safety']);
     for (const section of sections) {
         assert.equal(section.id, section_id(section.title), `${section.id} is not its title's slug`);
         assert.ok(section.lead.length > 0, `${section.id} has no lead sentence`);

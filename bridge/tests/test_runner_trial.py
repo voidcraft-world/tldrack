@@ -1,0 +1,435 @@
+"""The script runner trial: the rack's switch and one session's opt-in (rack_script/trial.py).
+
+Done when only the opted-in, eligible session learns of the runner and uses it, and switching the rack
+off refuses both. Each case reads what the agent would: the `UserPromptSubmit` answer (what it learns),
+`GET /script-runs/access` and `POST /script-runs/start` (what `tldrack run` and `--api` are told), and
+what a spawn, a snapshot, a record and a restore carry. No tmux runs: the stamps a live session wears are
+a table the test owns, read through `trial.read_stamps`, the one tmux read production makes.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+import tldrack.main as main_module
+from tldrack.features import SCRIPT_RUNNER, FeatureSwitches
+from tldrack.icons import SessionIconStore
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.profiles import RUNNER_TRIAL_OPTION, Profile, ProfileRegistry, runner_trial_args
+from tldrack.rack_script import trial
+from tldrack.rack_script.cli import RACK_TYPES
+from tldrack.rack_script.script_runs import NO_PANE, RUNNER_OFF, SESSION_OFF
+from tldrack.rack_script.trial import RUNNER_PROMPT
+from tldrack.restore import plan_restore, restore_argv
+from tldrack.session_records import SessionRecordStore
+from tldrack.snapshot import TMUX_FIELD_SEP, PaneSessionCache, parse_tmux_panes
+from dev_page import DEV_SETTINGS
+
+# Invented, every one.
+LINEAGE_A = "0a1b2c3d-4e5f-4a60-8b71-9c8d7e6f5a40"
+LINEAGE_B = "1b2c3d4e-5f60-4b71-8c82-ad9e8f7a6b51"
+LINEAGE_C = "2c3d4e5f-6071-4c82-9d93-bea09f8b7c62"
+PANES = {"%1": "rs-dev-a", "%2": "rs-dev-b", "%3": "rs-dev-c"}
+START = {"timeout_s": 30, "source": "stdin", "script_bytes": 12}
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.status: int | None = None
+        self.body: dict | None = None
+
+
+@pytest.fixture
+def stamps(monkeypatch):
+    """session → (lineage, opt-in stamp, profile): what `read_stamps` would find on a live tmux session.
+    `reads` counts the asks, so a test can say none was made."""
+    table: dict[str, tuple[dict | None, str, str]] = {
+        # The arm in the trial: stamped at launch with its own lineage.
+        "rs-dev-a": ({"id": LINEAGE_A}, LINEAGE_A, "claude-a"),
+        # The other arm: a Claude session launched without the opt-in. No stamp at all.
+        "rs-dev-b": ({"id": LINEAGE_B}, "", "claude-a"),
+    }
+    reads: list[str] = []
+
+    def read(session: str):
+        reads.append(session)
+        return table.get(session)
+
+    monkeypatch.setattr(trial, "read_stamps", read)
+    return table, reads
+
+
+@pytest.fixture
+def rack(tmp_path, stamps):
+    """A handler with the production access (the switch, then the stamps), its switch ON."""
+    (tmp_path / ".claude-a").mkdir()
+    registry = ProfileRegistry(
+        [
+            Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True),
+            Profile("codex", "CX", "codex", str(tmp_path / ".codex"), False),
+            Profile("shell", "SH", "shell", None, False),
+        ],
+        "claude-a",
+        home=tmp_path,
+        source="file",
+        which=lambda name: f"/usr/bin/{name}",
+    )
+    switches = FeatureSwitches(tmp_path / "features.json")
+    switches.save({"set": {SCRIPT_RUNNER: True}})
+    store = StatusStore()
+    records = SessionRecordStore(tmp_path / "records.json")
+    cls = build_status_handler(
+        store=store,
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1234, "status_port": 7682, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        start_dir=str(tmp_path),
+        profiles=registry,
+        records=records,
+        pane_sessions=PaneSessionCache(read=lambda: dict(PANES)),
+        settings=DEV_SETTINGS,
+        features=switches,
+    )
+    h = object.__new__(cls)
+    rec = Recorder()
+
+    def _send_json(status, body):
+        rec.status, rec.body = status, body
+
+    h._send_json = _send_json
+    h.recorded = rec
+    h.headers = {"Origin": "http://127.0.0.1:5173"}
+    h.path = "/"
+    h.switches, h.store, h.records, h.registry, h.tmp = switches, store, records, registry, tmp_path
+    h.stamps, h.reads = stamps
+    return h
+
+
+def switch(h, on: bool) -> None:
+    h.switches.save({"set": {SCRIPT_RUNNER: on}})
+
+
+def prompt_context(h, pane: str) -> str:
+    """What the agent in `pane` is told on its next prompt (the http relay's answer)."""
+    raw = json.dumps({"prompt": "go", "session_id": "6f1c2a3b-0000-4000-8000-1234567890ab"}).encode()
+    h.path = "/hook?event=UserPromptSubmit"
+    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw)), "X-VC-Pane": pane}
+    h.rfile = io.BytesIO(raw)
+    h._handle_hook()
+    assert h.recorded.status == 200, h.recorded.body
+    return ((h.recorded.body or {}).get("hookSpecificOutput") or {}).get("additionalContext") or ""
+
+
+def access(h, pane: str | None) -> tuple[int, dict]:
+    """What `tldrack run` and `tldrack run --api` are told before they print or run anything."""
+    h.path = "/script-runs/access"
+    h.headers = {"X-VC-Pane": pane} if pane else {}
+    h._handle_script_run_access()
+    return h.recorded.status, h.recorded.body
+
+
+def start(h, pane: str) -> tuple[int, dict]:
+    raw = json.dumps(START).encode()
+    h.path = "/script-runs/start"
+    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw)), "X-VC-Pane": pane}
+    h.rfile = io.BytesIO(raw)
+    h._handle_script_run_verb()
+    return h.recorded.status, h.recorded.body
+
+
+def spawn(h, monkeypatch, body: dict) -> tuple[int, dict, list[list[str]]]:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    raw = json.dumps(body).encode()
+    h.path = "/spawn"
+    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+    h.rfile = io.BytesIO(raw)
+    h._handle_spawn()
+    return h.recorded.status, h.recorded.body, calls
+
+
+def option(argv: list[str], name: str) -> str | None:
+    """The value a spawn's one tmux invocation sets for option `name`, or None."""
+    for i, word in enumerate(argv):
+        if word == name and argv[i - 1].startswith("="):
+            return argv[i + 1]
+    return None
+
+
+# ── two opposite arms ───────────────────────────────────────────────────────
+
+
+def test_only_the_opted_in_session_learns_of_the_runner_and_may_use_it(rack):
+    assert RUNNER_PROMPT in prompt_context(rack, "%1")
+    assert RUNNER_PROMPT not in prompt_context(rack, "%2")
+    assert access(rack, "%1") == (200, {"ok": True, "session": "rs-dev-a"})
+    status, body = access(rack, "%2")
+    assert (status, body["code"]) == (403, SESSION_OFF) and "rs-dev-b" in body["error"]
+    status, body = start(rack, "%1")
+    assert status == 201 and body["run"]["session"] == "rs-dev-a"
+    status, body = start(rack, "%2")
+    assert (status, body["code"]) == (403, SESSION_OFF)
+
+
+def test_a_missing_stamp_and_a_stamp_for_another_lineage_are_both_off(rack):
+    # rs-dev-b has no stamp. rs-dev-c wears one copied from rs-dev-a: it names a lineage that is not its own.
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, LINEAGE_A, "claude-a")
+    for pane in ("%2", "%3"):
+        assert RUNNER_PROMPT not in prompt_context(rack, pane)
+        assert access(rack, pane)[1]["code"] == SESSION_OFF
+    # A pane the bridge does not hold is no session at all.
+    assert access(rack, "%99")[1]["code"] == NO_PANE
+    assert access(rack, None)[1]["code"] == NO_PANE
+
+
+def test_a_session_that_tmux_cannot_read_is_off(rack):
+    rack.stamps.pop("rs-dev-a")  # gone between the pane lookup and the stamp read
+    assert RUNNER_PROMPT not in prompt_context(rack, "%1")
+    assert access(rack, "%1")[1]["code"] == SESSION_OFF
+
+
+# ── switching the rack off ──────────────────────────────────────────────────
+
+
+def test_switching_the_rack_off_refuses_the_opted_in_session_both_ways_and_reads_nothing(rack, monkeypatch):
+    switch(rack, False)
+    rack.reads.clear()
+    assert RUNNER_PROMPT not in prompt_context(rack, "%1")
+    for answer in (access(rack, "%1"), start(rack, "%1")):
+        assert (answer[0], answer[1]["code"]) == (403, RUNNER_OFF)
+    assert rack.reads == [], "with the switch off no session's stamps are read"
+    # No new opt-in while off.
+    for profile in ("claude-a", "auto"):  # AUTO too: refused before anything is picked
+        status, body, calls = spawn(rack, monkeypatch, {"name": "rs-dev-d", "profile": profile, "runner_trial": True})
+        assert status == 400 and "off for this rack" in body["error"] and calls == []
+    # And back on, the same session is in the trial again: its opt-in was kept, not spent.
+    switch(rack, True)
+    assert RUNNER_PROMPT in prompt_context(rack, "%1")
+    assert access(rack, "%1")[0] == 200
+
+
+def test_the_snapshot_serves_the_opt_in_only_while_the_switch_is_on_and_the_record_keeps_it(rack, monkeypatch):
+    panes = {
+        "rs-dev-a": {"title": None, "attached": False, "cwd": str(rack.tmp), "profile": "claude-a"}
+        | {"lineage": {"id": LINEAGE_A}, "runner_trial": True},
+        "rs-dev-b": {"title": None, "attached": False, "cwd": str(rack.tmp), "profile": "claude-a"}
+        | {"lineage": {"id": LINEAGE_B}},
+    }
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: panes)
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    rows = {row["session"]: row for row in rack.snapshot_payload()["sessions"]}
+    assert rows["rs-dev-a"].get("runner_trial") is True and "runner_trial" not in rows["rs-dev-b"]
+    switch(rack, False)
+    rows = {row["session"]: row for row in rack.snapshot_payload()["sessions"]}
+    assert all("runner_trial" not in row for row in rows.values()), "nothing of the runner is served while off"
+    # The opt-in is the operator's, kept for when the switch is back on, and bound to the lineage.
+    assert rack.records.get("rs-dev-a")["runner_trial"] == LINEAGE_A
+    assert rack.records.get("rs-dev-b")["runner_trial"] is None
+
+
+# ── the launch ──────────────────────────────────────────────────────────────
+
+
+def test_a_spawn_opts_in_only_when_asked_and_binds_the_stamp_to_its_own_lineage(rack, monkeypatch):
+    status, body, (argv,) = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": "claude-a", "runner_trial": True})
+    assert status == 201 and body["runner_trial"] is True
+    lineage = json.loads(option(argv, "@vc_lineage"))
+    assert option(argv, RUNNER_TRIAL_OPTION) == lineage["id"], "the opt-in names the lineage this same spawn stamps"
+    status, body, (argv,) = spawn(rack, monkeypatch, {"name": "rs-dev-b", "profile": "claude-a"})
+    assert status == 201 and "runner_trial" not in body
+    assert option(argv, RUNNER_TRIAL_OPTION) is None, "no opt-in is ever a default"
+    status, body, (argv,) = spawn(rack, monkeypatch, {"name": "rs-dev-c", "profile": "claude-a", "runner_trial": False})
+    assert status == 201 and option(argv, RUNNER_TRIAL_OPTION) is None
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None, {}])
+def test_a_spawn_takes_the_opt_in_as_a_boolean_only(rack, monkeypatch, value):
+    status, body, calls = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": "claude-a", "runner_trial": value})
+    assert status == 400 and "runner_trial" in body["error"] and calls == []
+
+
+@pytest.mark.parametrize("profile", ["codex", "shell"])
+def test_an_unsupported_provider_cannot_opt_in(rack, monkeypatch, profile):
+    status, body, calls = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": profile, "runner_trial": True})
+    assert status == 400 and "Claude sessions only" in body["error"] and calls == []
+    with pytest.raises(ValueError, match="Claude sessions only"):
+        rack.registry.spawn_argv(profile, "rs-dev-a", str(rack.tmp), runner_trial=True)
+
+
+def test_auto_with_the_opt_in_picks_among_claude_accounts_only(rack, monkeypatch):
+    asked: list[object] = []
+
+    def pick(*args, kinds=None):
+        asked.append(kinds)
+        return "claude-a"
+
+    monkeypatch.setattr(rack.registry, "pick_launch", pick)
+    status, body, _calls = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": "auto", "runner_trial": True})
+    assert status == 201 and body["profile"] == "claude-a" and asked == [("claude",)]
+
+
+def test_an_unsupported_provider_with_a_bound_stamp_is_still_off(rack):
+    # A stamp written by hand onto a Codex session, bound to its own lineage: the kind still refuses.
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, LINEAGE_C, "codex")
+    assert RUNNER_PROMPT not in prompt_context(rack, "%3")
+    assert access(rack, "%3")[1]["code"] == SESSION_OFF
+    # A Claude stamp whose pane now runs a Codex transcript: the transcript's account beats the stamp.
+    rack.store.set("rs-dev-a", "free", None, profile="codex")
+    assert access(rack, "%1")[1]["code"] == SESSION_OFF
+
+
+# ── rename, name reuse ──────────────────────────────────────────────────────
+
+
+def test_the_opt_in_follows_the_session_through_a_rename_and_never_to_a_reused_name(tmp_path):
+    records = SessionRecordStore(tmp_path / "records.json")
+    row = {"session": "rs-dev-a", "live": True, "cwd": str(tmp_path), "profile": "claude-a"}
+    records.observe_live([{**row, "lineage": {"id": LINEAGE_A}, "runner_trial": True}], lambda _p: "claude")
+    assert records.rename("rs-dev-a", "rs-dev-renamed")
+    assert records.get("rs-dev-renamed")["runner_trial"] == LINEAGE_A
+    # Read back from disk: the field is persisted, and an older file (no field) reads as none.
+    assert SessionRecordStore(tmp_path / "records.json").get("rs-dev-renamed")["runner_trial"] == LINEAGE_A
+    # A new session under the old name: its own lineage, no stamp. Nothing carries over.
+    records.forget("rs-dev-a")
+    records.observe_live(
+        [{**row, "session": "rs-dev-a", "lineage": {"id": LINEAGE_B}}, {**row, "session": "rs-dev-renamed"}],
+        lambda _p: "claude",
+    )
+    assert records.get("rs-dev-a")["runner_trial"] is None
+
+
+def test_the_pane_parse_marks_the_opt_in_only_when_it_names_the_panes_own_lineage():
+    def line(stamp: str, lineage: str) -> str:
+        lineage_json = json.dumps({"id": lineage}, separators=(",", ":"))
+        fields = (stamp, " ", "", "", "1700000000", lineage_json, "rs-dev-a", "0", "1", "1", "/tmp", "claude-a", "t")
+        return TMUX_FIELD_SEP.join(fields)
+
+    assert parse_tmux_panes(line(LINEAGE_A, LINEAGE_A))["rs-dev-a"].get("runner_trial") is True
+    assert "runner_trial" not in parse_tmux_panes(line(LINEAGE_B, LINEAGE_A))["rs-dev-a"]
+    assert "runner_trial" not in parse_tmux_panes(line("", LINEAGE_A))["rs-dev-a"]
+    assert "runner_trial" not in parse_tmux_panes(line("not-a-uuid", LINEAGE_A))["rs-dev-a"]
+
+
+# ── restore ─────────────────────────────────────────────────────────────────
+
+
+def _record(tmp_path, **fields) -> dict:
+    return {"cwd": str(tmp_path), "profile": "claude-a", "kind": "claude", "last_seen": time.time(), **fields}
+
+
+@pytest.mark.parametrize(
+    ("fields", "replayed"),
+    [
+        ({"lineage": {"id": LINEAGE_A}, "runner_trial": LINEAGE_A}, LINEAGE_A),
+        # A record from before the field: out of the trial.
+        ({"lineage": {"id": LINEAGE_A}}, None),
+        # An opt-in bound to another lineage (the session's lineage moved since): out.
+        ({"lineage": {"id": LINEAGE_A}, "runner_trial": LINEAGE_B}, None),
+        # No lineage to bind to: out.
+        ({"runner_trial": LINEAGE_A}, None),
+    ],
+)
+def test_a_restore_replays_the_opt_in_only_under_the_lineage_it_names(rack, fields, replayed):
+    record = _record(rack.tmp, **fields)
+    plan = plan_restore("rs-dev-a", record, rack.registry, open_ids={}, now=time.time())
+    assert plan.ok and plan.runner_trial == replayed
+    argv = restore_argv(plan, rack.registry, record.get("lineage"))
+    assert option(argv, RUNNER_TRIAL_OPTION) == replayed
+    if record.get("lineage"):
+        assert json.loads(option(argv, "@vc_lineage")) == record["lineage"], "it comes back as itself"
+
+
+def test_a_restore_without_its_lineage_or_of_another_kind_comes_back_out_of_the_trial(rack):
+    record = _record(rack.tmp, lineage={"id": LINEAGE_A}, runner_trial=LINEAGE_A)
+    plan = plan_restore("rs-dev-a", record, rack.registry, open_ids={}, now=time.time())
+    assert option(restore_argv(plan, rack.registry, None), RUNNER_TRIAL_OPTION) is None
+    assert option(restore_argv(plan, rack.registry, {"id": LINEAGE_B}), RUNNER_TRIAL_OPTION) is None
+    codex = _record(rack.tmp, profile="codex", kind="codex", lineage={"id": LINEAGE_A}, runner_trial=LINEAGE_A)
+    assert plan_restore("rs-dev-a", codex, rack.registry, open_ids={}, now=time.time()).runner_trial is None
+
+
+def test_the_restore_route_brings_an_opted_in_session_back_in_the_trial(rack, monkeypatch):
+    rack.records.observe_live(
+        [
+            {"session": "rs-dev-a", "live": True, "cwd": str(rack.tmp), "profile": "claude-a"}
+            | {"lineage": {"id": LINEAGE_A}, "runner_trial": True}
+        ],
+        lambda _p: "claude",
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(main_module, "list_tmux_sessions", dict)  # the reboot
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_k: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+    raw = b"{}"
+    rack.path = "/restore"
+    rack.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+    rack.rfile = io.BytesIO(raw)
+    rack._handle_restore()
+    assert rack.recorded.body["results"] == [{"session": "rs-dev-a", "restored": True, "resumed": False}]
+    (argv,) = calls
+    assert option(argv, RUNNER_TRIAL_OPTION) == LINEAGE_A
+    assert json.loads(option(argv, "@vc_lineage")) == {"id": LINEAGE_A}
+    assert argv[-6:] == runner_trial_args("rs-dev-a", LINEAGE_A)
+
+
+# ── the switch itself ───────────────────────────────────────────────────────
+
+
+def test_a_fresh_install_has_the_runner_off_and_no_code_path_turns_it_on(tmp_path):
+    switches = FeatureSwitches(tmp_path / "features.json")
+    (row,) = [row for row in switches.view()["features"] if row["key"] == SCRIPT_RUNNER]
+    assert (row["on"], row["default"]) == (False, False)
+    assert not switches.on(SCRIPT_RUNNER)
+    # The LITE preset and "everything to its default" both leave it off.
+    assert row["lite"] is True
+
+
+# ── what the CLI decides, in its own process ────────────────────────────────
+
+
+def test_the_cli_prints_the_api_to_the_opted_in_arm_only_and_to_nobody_once_the_rack_is_off(rack, monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), type(rack))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+
+        def cli(pane: str, *args: str) -> subprocess.CompletedProcess:
+            env = {**os.environ, "TLDRACK_STATUS_PORT": str(server.server_address[1]), "TMUX_PANE": pane}
+            return subprocess.run(
+                [sys.executable, "-c", "from tldrack.main import main; main()", "run", *args],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                env=env,
+                stdin=subprocess.DEVNULL,
+            )
+
+        on = cli("%1", "--api")
+        assert on.returncode == 0 and on.stdout == RACK_TYPES.read_text(encoding="utf-8")
+        other = cli("%2", "--api")
+        assert (other.returncode, other.stdout) == (3, "") and "not launched into the trial" in other.stderr
+        switch(rack, False)
+        for pane in ("%1", "%2"):
+            off = cli(pane, "--api")
+            assert (off.returncode, off.stdout) == (3, "") and "off for this rack" in off.stderr
+        refused = cli("%1", "-")  # a run asks the same question before it reads its script
+        assert (refused.returncode, refused.stdout) == (3, "") and "off for this rack" in refused.stderr
+    finally:
+        server.shutdown()

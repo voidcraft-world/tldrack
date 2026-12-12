@@ -67,6 +67,48 @@ export function classify_spawn_status(status: number): SpawnResult {
     return 'error';
 }
 
+/** `POST /spawn`'s body as the rack sends it. `runner_trial` is the operator's opt-in to the script runner trial for
+ *  this one session (`bridge/tldrack/rack_script/trial.py`): sent only as `true`, and only from the launch fork's
+ *  RUNNER, which is drawn only while the rack's switch is on. */
+export interface SpawnRequest {
+    name: string;
+    profile: string;
+    cwd?: string;
+    runner_trial?: true;
+}
+
+/** A launch value the rack sends as JSON (`launch_new`): a launch directory, the trial opt-in, or both. */
+export interface LaunchRequest {
+    profile: string | null;
+    cwd?: string;
+    runner_trial?: true;
+}
+
+/** `value` read as a JSON launch request, or null when it is not one. A `cwd` must be absolute and one line; a
+ *  `runner_trial` must be `true`; one of the two must be there. */
+export function parse_launch_request(value: string): LaunchRequest | null {
+    let raw: unknown;
+    try {
+        raw = JSON.parse(value);
+    } catch {
+        return null;
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const candidate = raw as Record<string, unknown>;
+    if (candidate.profile !== null && typeof candidate.profile !== 'string') return null;
+    const request: LaunchRequest = { profile: candidate.profile };
+    if (candidate.cwd !== undefined) {
+        if (typeof candidate.cwd !== 'string' || !candidate.cwd.startsWith('/') || candidate.cwd.length > 4096
+            || /[\x00-\x1f\x7f]/.test(candidate.cwd)) return null;
+        request.cwd = candidate.cwd;
+    }
+    if (candidate.runner_trial !== undefined) {
+        if (candidate.runner_trial !== true) return null;
+        request.runner_trial = true;
+    }
+    return request.cwd !== undefined || request.runner_trial ? request : null;
+}
+
 export interface SpawnOutcome {
     result: SpawnResult;
     /** The bridge's own `error` line, when it sent one. */
@@ -75,7 +117,7 @@ export interface SpawnOutcome {
 
 export async function spawn_session(
     base_url: BaseUrl,
-    request: { name: string; profile: string; cwd?: string },
+    request: SpawnRequest,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args),
 ): Promise<SpawnOutcome> {
     try {
@@ -177,23 +219,18 @@ function choose_launch(
 export async function launch_new(value: string | null, hooks: LaunchNewHooks): Promise<void> {
     let profile = value;
     let cwd: string | undefined;
+    let runner_trial: true | undefined;
     if (value?.startsWith('{')) {
-        try {
-            const request: unknown = JSON.parse(value);
-            if (!request || typeof request !== 'object') throw new Error();
-            const candidate = request as Record<string, unknown>;
-            if (candidate.profile !== null && typeof candidate.profile !== 'string') throw new Error();
-            if (typeof candidate.cwd !== 'string' || !candidate.cwd.startsWith('/') || candidate.cwd.length > 4096
-                || /[\x00-\x1f\x7f]/.test(candidate.cwd)) throw new Error();
-            profile = candidate.profile;
-            cwd = candidate.cwd;
-        } catch {
-            hooks.on_failure('Invalid launch directory request');
+        const request = parse_launch_request(value);
+        if (request === null) {
+            hooks.on_failure('Invalid launch request');
             return;
         }
+        ({ profile, cwd, runner_trial } = request);
     }
     const legacy = (): void => {
-        if (cwd) hooks.on_failure('Restart the bridge to launch in this directory');
+        if (runner_trial) hooks.on_failure('Restart the bridge to launch into the script runner trial');
+        else if (cwd) hooks.on_failure('Restart the bridge to launch in this directory');
         else hooks.legacy_new();
     };
     const profiles = hooks.profiles();
@@ -209,12 +246,13 @@ export async function launch_new(value: string | null, hooks: LaunchNewHooks): P
 
     let name = next_session_name(hooks.known_sessions());
     hooks.set_pending(name, chosen.shown);
-    let outcome = await spawn_session(hooks.base_url, { name, profile: chosen.request, ...(cwd ? { cwd } : {}) }, hooks.fetch_impl);
+    const extra = { ...(cwd ? { cwd } : {}), ...(runner_trial ? { runner_trial } : {}) };
+    let outcome = await spawn_session(hooks.base_url, { name, profile: chosen.request, ...extra }, hooks.fetch_impl);
 
     if (outcome.result === 'taken') {
         name = next_session_name([...hooks.known_sessions(), name]);
         hooks.set_pending(name, chosen.shown);
-        outcome = await spawn_session(hooks.base_url, { name, profile: chosen.request, ...(cwd ? { cwd } : {}) }, hooks.fetch_impl);
+        outcome = await spawn_session(hooks.base_url, { name, profile: chosen.request, ...extra }, hooks.fetch_impl);
     }
 
     if (outcome.result === 'ok') {

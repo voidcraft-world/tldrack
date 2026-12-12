@@ -212,12 +212,49 @@ test('directory launch cannot fall back to a shell in a different project', asyn
     }
 });
 
-test('malformed directory requests do not launch a default by accident', async () => {
-    for (const value of ['{broken', '{"profile":null}', '{"profile":123,"cwd":"/tmp/project"}', '{"profile":null,"cwd":"relative"}']) {
+test('malformed launch requests do not launch a default by accident', async () => {
+    const malformed = [
+        '{broken',
+        '{"profile":null}',
+        '{"profile":123,"cwd":"/tmp/project"}',
+        '{"profile":null,"cwd":"relative"}',
+        // The trial opt-in is `true` or absent: anything else is refused whole, never read as a plain launch.
+        '{"profile":"claude-a","runner_trial":false}',
+        '{"profile":"claude-a","runner_trial":"yes"}',
+        '{"profile":"claude-a","cwd":"/tmp/project","runner_trial":1}',
+    ];
+    for (const value of malformed) {
         const { fetch_impl, bodies } = scripted([201]);
         const { hooks, events } = recording({ fetch_impl });
         await launch_new(value, hooks);
-        assert.equal(bodies.length, 0);
-        assert.deepEqual(events, ['failure:Invalid launch directory request']);
+        assert.equal(bodies.length, 0, value);
+        assert.deepEqual(events, ['failure:Invalid launch request']);
+    }
+});
+
+test('a launch into the script runner trial sends the opt-in, keeps it across the name retry, and alone or with a cwd', async () => {
+    const { fetch_impl, bodies } = scripted([409, 201]);
+    const { hooks } = recording({ fetch_impl });
+    await launch_new(JSON.stringify({ profile: 'claude-a', runner_trial: true }), hooks);
+    assert.deepEqual(bodies, [
+        { name: 'vc-2', profile: 'claude-a', runner_trial: true },
+        { name: 'vc-3', profile: 'claude-a', runner_trial: true },
+    ]);
+    const second = scripted([201]);
+    await launch_new(JSON.stringify({ profile: 'claude-a', cwd: '/tmp/project', runner_trial: true }), recording({ fetch_impl: second.fetch_impl }).hooks);
+    assert.deepEqual(second.bodies, [{ name: 'vc-2', profile: 'claude-a', cwd: '/tmp/project', runner_trial: true }]);
+    // A plain launch never carries it.
+    const plain = scripted([201]);
+    await launch_new('claude-a', recording({ fetch_impl: plain.fetch_impl }).hooks);
+    assert.equal('runner_trial' in plain.bodies[0]!, false);
+});
+
+test('a launch into the trial never falls back to a plain shell on an older bridge', async () => {
+    for (const profiles of [PROFILES, undefined]) {
+        const { fetch_impl } = scripted([404]);
+        const { hooks, events } = recording({ fetch_impl, profiles: () => profiles });
+        await launch_new(JSON.stringify({ profile: 'claude-a', runner_trial: true }), hooks);
+        assert.ok(!events.includes('legacy'));
+        assert.match(events.at(-1)!, /script runner trial/);
     }
 });

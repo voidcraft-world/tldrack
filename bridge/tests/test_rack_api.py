@@ -607,10 +607,26 @@ def test_through_the_door_a_body_gets_its_args_and_only_its_return_is_printed(mo
     assert "a log line" not in done.stdout
 
 
-def test_api_prints_the_types_and_asks_no_bridge(monkeypatch):
-    monkeypatch.setenv("TLDRACK_STATUS_PORT", "1")  # nothing listens: a call would fail
+def test_api_prints_the_types_once_the_bridge_says_this_pane_may_run(monkeypatch):
+    from test_script_runner import serve
+
+    serve(ScriptRuns(On()), monkeypatch)
     done = cli("--api")
     assert done.returncode == 0 and done.stdout == RACK_TYPES.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("bridge_up", [True, False])
+def test_api_prints_nothing_while_the_runner_is_off_or_unknown(monkeypatch, bridge_up):
+    """A session the runner is off for never learns the API from here (rack_script/trial.py)."""
+    from test_script_runner import serve
+
+    if bridge_up:
+        serve(ScriptRuns(), monkeypatch)  # no access handed over: off, as on every install
+    else:
+        monkeypatch.setenv("TLDRACK_STATUS_PORT", "1")  # nothing listens
+    done = cli("--api")
+    assert done.returncode == 3 and done.stdout == ""
+    assert ("off for this rack" if bridge_up else "not reachable") in done.stderr
 
 
 def test_the_types_describe_every_call_the_api_has():

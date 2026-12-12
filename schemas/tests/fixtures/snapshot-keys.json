@@ -60,6 +60,7 @@
     "launch_permission_mode": "on a live row launched with a permission mode",
     "launch_model": "on a live row launched with a model",
     "subagent_model": "on a live row launched with a subagent model",
+    "runner_trial": "on a live row launched into the script runner trial, bound to its lineage, while the rack's script_runner switch is on (rack_script/trial.py)",
     "created_at": "on a live row tmux gave a creation time",
     "exited": "on a live row whose pane has ended and is held open (snapshot.py TMUX_DEAD_FIELD)",
     "exit_code": "beside `exited`",
@@ -125,7 +126,8 @@
       "/session-images",
       "/session-images/file",
       "/memory",
-      "/script-runs"
+      "/script-runs",
+      "/script-runs/access"
     ],
     "POST": [
       "/profile-availability",

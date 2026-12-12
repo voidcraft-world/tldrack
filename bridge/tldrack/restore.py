@@ -24,6 +24,12 @@ or a conversation whose transcript is no longer on disk restores as a FRESH sess
 on the same profile (`resumable: false`) — still worth the click. Either way it
 comes back in the launch permission mode it was spawned in (a LEAD worker's
 `auto`) unless the operator switched it out since (`restore_mode`).
+
+A session launched into the script runner trial comes back in it only when its
+record's opt-in names the record's own lineage, and under that same lineage
+(`trial_bound`; `rack_script/trial.py` owns why). A record from before the field,
+one whose lineage moved, or one of a kind outside the trial comes back out of it.
+Whether the runner then answers is still the rack's switch, asked at each run.
 """
 
 from __future__ import annotations
@@ -34,7 +40,9 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 
 from tldrack.agent_index import IndexEntry
-from tldrack.profiles import clean_launch_model, clean_permission_mode, directory_args
+from tldrack.profiles import RUNNER_KINDS, clean_launch_model, clean_permission_mode, directory_args
+from tldrack.rack_script.trial import trial_bound
+from tldrack.session_lineage import lineage_args
 
 
 @dataclass(frozen=True)
@@ -54,6 +62,9 @@ class RestorePlan:
     #: The launch models `restore_argv` replays (`profiles.py` § LAUNCH MODELS).
     model: str | None = None
     subagent_model: str | None = None
+    #: The script runner trial's opt-in `restore_argv` replays: the lineage id it is bound to, or None
+    #: (module docstring).
+    runner_trial: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -167,6 +178,8 @@ def plan_restore(
         # The same direction as the mode above: back on the account's own model, with
         # the stamps gone so the row no longer claims a cap it does not have.
         model, subagent_model = None, None
+    bound = trial_bound(record.get("runner_trial"), record.get("lineage")) and kind in RUNNER_KINDS
+    runner_trial = record["runner_trial"] if bound else None
     if resume is not None and check_transcript:
         described = profiles.describe(spawn_profile) or {}
         if not transcript_exists(described.get("config_dir"), agent_id, kind):
@@ -183,16 +196,23 @@ def plan_restore(
         permission_mode=permission_mode,
         model=model,
         subagent_model=subagent_model,
+        runner_trial=runner_trial,
     )
 
 
-def restore_argv(plan: RestorePlan, profiles) -> list[str]:
+def restore_argv(plan: RestorePlan, profiles, lineage: dict | None = None) -> list[str]:
     """THE spawn for a restored session: `spawn_argv` (stamped, profile env,
-    `--resume=` fenced, the launch permission mode it ran in) when there is a
-    profile, a bare detached shell when not. Only for an `ok` plan — the cwd
-    is known to exist."""
+    `--resume=` fenced, the launch permission mode it ran in, the remembered
+    `lineage` and the trial opt-in bound to it) when there is a profile, a bare
+    detached shell wearing `lineage` when not. Only for an `ok` plan — the cwd
+    is known to exist. A plan in the trial with no lineage to wear comes back
+    out of it: a fresh lineage is not the one the operator opted in."""
     if plan.spawn_profile is not None:
         mode = {"permission_mode": plan.permission_mode} if plan.permission_mode else {}
         models = {key: value for key, value in (("model", plan.model), ("subagent_model", plan.subagent_model)) if value}
-        return profiles.spawn_argv(plan.spawn_profile, plan.session, plan.cwd, extra_args=plan.resume or [], **mode, **models)
-    return ["tmux", "new-session", "-d", "-s", plan.session, *directory_args(plan.cwd)]
+        trial = {"runner_trial": True} if trial_bound(plan.runner_trial, lineage) else {}
+        return profiles.spawn_argv(
+            plan.spawn_profile, plan.session, plan.cwd, extra_args=plan.resume or [], lineage=lineage, **mode, **models, **trial
+        )
+    argv = ["tmux", "new-session", "-d", "-s", plan.session, *directory_args(plan.cwd)]
+    return argv + (lineage_args(plan.session, lineage) if lineage else [])

@@ -39,9 +39,11 @@ from tldrack.profiles import (
     PERMISSION_MODE_OPTION,
     PROFILE_ID_RE,
     PROFILE_OPTION,
+    RUNNER_TRIAL_OPTION,
     SUBAGENT_MODEL_OPTION,
     clean_launch_model,
     clean_permission_mode,
+    clean_runner_trial,
 )
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
 
@@ -61,6 +63,9 @@ TMUX_DEAD_FIELD = "#{?pane_dead,#{?pane_dead_signal,S#{pane_dead_signal},D#{pane
 TMUX_MODELS_FIELD = "#{" + MODEL_OPTION + "} #{" + SUBAGENT_MODEL_OPTION + "}"
 TMUX_PANE_FORMAT = TMUX_FIELD_SEP.join(
     (
+        # The script runner trial's opt-in (`rack_script/trial.py`): the lineage id it was granted
+        # to, "" when none. Leading, like the rest.
+        "#{" + RUNNER_TRIAL_OPTION + "}",
         TMUX_MODELS_FIELD,
         # The launch permission mode `profiles.spawn_argv` stamped ("" when none),
         # so a restore brings the session back in it. Leading, like the rest.
@@ -130,12 +135,15 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
 
     One pane per session: the active pane (window_active and pane_active both "1")
     is preferred, otherwise the first pane seen for that session is kept. Titles
-    can contain the separator's neighbours, so split with maxsplit=11 (title last —
+    can contain the separator's neighbours, so split with maxsplit=12 (title last —
     any new field must be inserted BEFORE it, and this maxsplit bumped to match).
-    The format's five LEADING fields are optional to a reader: twelve fields carry
-    the launch models, the permission mode, the dead-pane field, `session_created`
-    and lineage; eleven the last four; ten the last three; nine the last two;
-    eight lineage alone.
+    The format's six LEADING fields are optional to a reader: thirteen fields carry
+    the runner trial's opt-in, the launch models, the permission mode, the dead-pane
+    field, `session_created` and lineage; twelve the last five; eleven the last four;
+    ten the last three; nine the last two; eight lineage alone.
+
+    `runner_trial: True` marks a session whose opt-in is bound to its OWN lineage
+    (`rack_script/trial.py`); a stamp naming any other lineage reads as none.
 
     `cwd` is the active pane's working directory, which is how a session maps to a
     project/worktree — nothing else in the payload identifies one. A dead pane
@@ -145,7 +153,10 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
     result: dict[str, dict] = {}
     active_locked: set[str] = set()  # sessions whose active pane we already captured
     for line in output.splitlines():
-        fields = line.split(TMUX_FIELD_SEP, 11)
+        fields = line.split(TMUX_FIELD_SEP, 12)
+        runner_trial = None
+        if len(fields) == 13:
+            runner_trial = clean_runner_trial(fields.pop(0))
         launch_model, subagent_model = None, None
         if len(fields) == 12:
             launch_model, subagent_model = parse_launch_models(fields.pop(0))
@@ -184,6 +195,8 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
         }
         if lineage is not None:
             result[session_name]["lineage"] = lineage
+            if runner_trial is not None and runner_trial == lineage["id"]:
+                result[session_name]["runner_trial"] = True
         if launch_mode is not None:
             result[session_name]["launch_permission_mode"] = launch_mode
         if launch_model is not None:
@@ -624,6 +637,10 @@ def merge_snapshot(
                 row[field] = pane[field]
         if pane is not None and pane.get("created_at") is not None:
             row["created_at"] = pane["created_at"]
+        # The script runner trial's opt-in, bound to this row's lineage (`rack_script/trial.py`). Served
+        # only while the rack's switch is on: main.py takes it off the wire otherwise.
+        if pane is not None and pane.get("runner_trial"):
+            row["runner_trial"] = True
         # A live session whose pane has ENDED: a plugin job held on screen by
         # `remain-on-exit`, so its log and exit status stay readable. Nothing runs
         # in it; the rack reads it as finished and safe to close.

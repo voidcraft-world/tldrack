@@ -16,6 +16,7 @@ from tldrack.features import (
     UPDATE_CHECK,
     LEDGER_INGEST,
     PUBLIC_STATUS,
+    SCRIPT_RUNNER,
     SHARED_MEMORY,
     FeatureSwitches,
     enable_key,
@@ -70,8 +71,8 @@ def test_no_file_runs_everything(tmp_path):
     rows = switches.view()["features"]
     assert all(row["on"] is row["default"] and not row["pending"] for row in rows)
     # Everything runs, except the two parts that reach off this machine or act on it with no click, and the
-    # experimental one.
-    assert [row["key"] for row in rows if not row["on"]] == [UPDATE_CHECK, AUTO_UPDATE, SHARED_MEMORY]
+    # experimental ones.
+    assert [row["key"] for row in rows if not row["on"]] == [UPDATE_CHECK, AUTO_UPDATE, SHARED_MEMORY, SCRIPT_RUNNER]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes
 
