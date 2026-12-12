@@ -928,3 +928,31 @@ def test_the_platforms_birth_time_stays_put_while_the_file_grows(tmp_path: Path)
     st = path.stat()
     assert time.time() - st.st_mtime < 60 and ingest_module.birth_time(st) == pytest.approx(then, abs=1)
     assert not ingest_module.settling(path, SETTLE_SECONDS)
+
+
+# ── a reading command on a ledger nothing was ingested into ─────────────────
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["export", "pairs"],
+        ["audience"],
+        ["trial-arms"],
+        ["rack-calls"],
+        ["search", "anything"],
+    ],
+)
+def test_a_reading_command_on_a_fresh_install_says_so_in_one_line_and_creates_nothing(tmp_path, monkeypatch, args):
+    """Plan 4.4.3's check: `tldrack ledger trial-arms` on a fresh install was a sqlite traceback, as was
+    every other reading command (a read-only open cannot create the file). Now one line, exit 1."""
+    from click.testing import CliRunner
+
+    from tldrack.ledger.cli import ledger_group
+
+    monkeypatch.setenv("TLDRACK_LEDGER_DIR", str(tmp_path / "ledger"))
+    result = CliRunner().invoke(ledger_group, args)
+    assert result.exit_code == 1 and result.exception is not None and isinstance(result.exception, SystemExit)
+    assert "no conversations indexed yet: run `tldrack ledger ingest` first" in result.output
+    assert "Traceback" not in result.output
+    assert not (tmp_path / "ledger" / DB_NAME).exists()

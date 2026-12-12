@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import time
 from datetime import timezone
@@ -15,7 +16,7 @@ from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, ingest, ledger_status, load_roots
 from tldrack.ledger.rack_calls import BRIDGE_PORTS, WINDOW_DAYS, render
 from tldrack.ledger.rack_calls import measure as measure_rack_calls
-from tldrack.ledger.store import connect, ledger_dir
+from tldrack.ledger.store import DB_NAME, connect, ledger_dir
 from tldrack.ledger.trial_arms import DEFAULT_SAMPLE, SAMPLES, compare
 from tldrack.ledger.trial_arms import render as render_trial
 from tldrack.rack_metrics import resolve_metrics_path
@@ -26,6 +27,15 @@ def _require_dir():
     if root is None:
         raise click.ClickException("the ledger is off: set TLDRACK_LEDGER_DIR (or the data directory, `tldrack/paths.py`)")
     return root
+
+
+def _read_ledger() -> sqlite3.Connection:
+    """A read-only connection for a reading command. A ledger nothing has been ingested into yet (a fresh
+    install) is said in one line: SQLite's read-only open cannot create the file and raises otherwise."""
+    root = _require_dir()
+    if not (root / DB_NAME).is_file():
+        raise click.ClickException("no conversations indexed yet: run `tldrack ledger ingest` first")
+    return connect(root, readonly=True)
 
 
 def _gb(n: int) -> str:
@@ -114,7 +124,7 @@ def _since(days: float | None) -> float:
 @click.option("--machine", is_flag=True, help="decisions: include the machine's (auto-review, auto-mode blocks).")
 def export_cmd(kind: str, days: float | None, machine: bool) -> None:
     """JSONL to stdout: `pairs` (turn end → what the human did next) or `decisions` (every human event)."""
-    conn = connect(_require_dir(), readonly=True)
+    conn = _read_ledger()
     try:
         rows = export_pairs(conn, _since(days)) if kind == "pairs" else export_decisions(conn, _since(days), machine)
         for row in rows:
@@ -135,7 +145,7 @@ def export_cmd(kind: str, days: float | None, machine: bool) -> None:
 @click.option("--json", "as_json", is_flag=True)
 def audience_cmd(days: float | None, metrics_path: Path | None, as_json: bool) -> None:
     """Where each ⚠️ landed (held · new · repeat · retired) against the in-process children running then."""
-    conn = connect(_require_dir(), readonly=True)
+    conn = _read_ledger()
     try:
         result = measure(conn, since=_since(days), metrics_path=metrics_path or resolve_metrics_path())
     finally:
@@ -175,7 +185,7 @@ def trial_arms_cmd(sample: str, days: float, until, as_json: bool) -> None:
     """The script runner trial, arm by arm: rack calls, returned bytes, turns, cost and runner use, with
     what is missing counted as missing. The rules: `ledger/trial_arms.py`. Counts and totals only."""
     end = until.replace(tzinfo=timezone.utc).timestamp() if until else None
-    conn = connect(_require_dir(), readonly=True)
+    conn = _read_ledger()
     try:
         result = compare(conn, sample=sample, days=days, until=end)
     finally:
@@ -204,7 +214,7 @@ def rack_calls_cmd(days: float, until, ports: tuple[int, ...], sample: int, as_j
     """How much of each cohort's context is rack call output (LEAD, worker, plain): the protocol is
     `ledger/rack_calls.py`'s. Counts, bytes and verbs only."""
     end = until.replace(tzinfo=timezone.utc).timestamp() if until else None
-    conn = connect(_require_dir(), readonly=True)
+    conn = _read_ledger()
     try:
         result = measure_rack_calls(conn, days=days, until=end, ports=frozenset(ports) or BRIDGE_PORTS, sample=sample)
     finally:
@@ -226,7 +236,7 @@ def rack_calls_cmd(days: float, until, ports: tuple[int, ...], sample: int, as_j
 @click.option("--limit", type=int, default=20)
 def search_cmd(query: str, limit: int) -> None:
     """Full-text search over every human and agent message."""
-    conn = connect(_require_dir(), readonly=True)
+    conn = _read_ledger()
     try:
         for row in search(conn, query, limit):
             stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["ts"])) if row["ts"] else "?"
