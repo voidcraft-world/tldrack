@@ -7,13 +7,19 @@
  * EVERY VALUE IS TEXT. A record is whatever some session wrote, so the key, the author, the preview and the whole
  * value are interpolated, never bound as HTML: markup in a value is shown as the characters it is.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 
 import { closed_ago } from './closed-client.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { MemoryAction, MemoryView } from './shared-memory-client.ts';
 
-const props = defineProps<{ memory: MemoryView; disabled?: boolean }>();
+const props = defineProps<{
+    memory: MemoryView;
+    disabled?: boolean;
+    /** A key another section asked to see (SCRIPT RUNS: a key a script touched). The host opens the section on ALL;
+     *  this opens the key's row once a read lists it, and scrolls to it. `at` makes a second ask for one key news. */
+    reveal?: { key: string; at: number } | null;
+}>();
 const emit = defineEmits<{ act: [action: MemoryAction] }>();
 
 /** The rows opened to their whole value. A row keeps its place by key, so a newer rev stays open. */
@@ -44,6 +50,18 @@ const empty_text = computed(() =>
         : 'Nothing in rack memory yet.',
 );
 
+/** The key asked for by `reveal`, until a read lists it. */
+const pending = ref<string | null>(null);
+const root = ref<HTMLElement | null>(null);
+watch(() => props.reveal, (reveal) => (pending.value = reveal?.key ?? null));
+watch([pending, () => props.memory.rows], async ([key]) => {
+    if (key === null || !props.memory.rows.some((row) => row.key === key)) return;
+    pending.value = null;
+    expanded.value = new Set([...expanded.value, key]);
+    await nextTick();
+    root.value?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+});
+
 function toggle_row(key: string): void {
     const next = new Set(expanded.value);
     if (next.has(key)) next.delete(key);
@@ -53,7 +71,7 @@ function toggle_row(key: string): void {
 </script>
 
 <template>
-    <section class="memory" @click.stop @contextmenu.stop>
+    <section ref="root" class="memory" @click.stop @contextmenu.stop>
         <button
             type="button"
             class="memory__head"
@@ -93,7 +111,7 @@ function toggle_row(key: string): void {
             </p>
             <p v-else-if="memory.status === 'ready' && !rows.length" class="memory__note">{{ empty_text }}</p>
             <ul v-if="rows.length" class="memory__list">
-                <li v-for="row in rows" :key="row.key" class="memory__row">
+                <li v-for="row in rows" :key="row.key" class="memory__row" :data-key="row.key">
                     <button
                         type="button"
                         class="memory__summary"
