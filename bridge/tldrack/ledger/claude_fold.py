@@ -156,6 +156,19 @@ def session_shape(path: str, meta: dict | None) -> dict[str, Any]:
     return shape
 
 
+def opens_turn(entry: dict, content: object) -> bool:
+    """Does this `user` entry open a turn in the fold below: a prompt or a slash command, not a meta
+    line, a compaction summary, a tool result, an interrupt or a command's echo? The same tests, in the
+    same order, as the user-entry branch of `fold_claude`; `ledger/rack_calls.py` counts turns with it,
+    and `tests/test_trial_arms.py` holds the two to the same count."""
+    if entry.get("isMeta") or entry.get("isVisibleInTranscriptOnly") or entry.get("isCompactSummary"):
+        return False
+    if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return False
+    text = block_text(content).strip()
+    return bool(text) and not text.startswith(INTERRUPT_PREFIX) and not text.startswith(_LOCAL_OUTPUT)
+
+
 def origin_of(entry: dict, text: str, kind: str) -> str:
     if kind in ("subagent", "workflow"):
         # A subagent's prompts come from the agent that spawned it, never from a keyboard.

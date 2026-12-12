@@ -72,7 +72,7 @@ from tldrack.ledger.addressee import AddresseeIndex
 from tldrack.ledger.cli import ledger_group
 from tldrack.ledger.ingest import discover_roots, ledger_status
 from tldrack.ledger.rack_search import LiveTails, RowBinding, rack_search
-from tldrack.ledger.reader import read_history
+from tldrack.ledger.reader import read_history, read_trial_arms
 from tldrack.ledger.scheduler import INTERVAL_SECONDS as LEDGER_INTERVAL_SECONDS, LedgerScheduler
 
 from tldrack.ledger.store import ledger_dir
@@ -90,8 +90,15 @@ from tldrack.repo_cli import repo as repo_group
 from tldrack.rack_script import node_version
 from tldrack.rack_script.cli import run_command as script_run_command
 from tldrack.rack_script.run_trace import TRACE_BODY_MAX_BYTES as SCRIPT_TRACE_BODY_MAX
-from tldrack.rack_script.script_runs import BODY_MAX_BYTES as SCRIPT_RUN_BODY_MAX, ScriptRuns
+from tldrack.rack_script.script_runs import (
+    BODY_MAX_BYTES as SCRIPT_RUN_BODY_MAX,
+    RUNNER_OFF,
+    ScriptRuns,
+    refusal as runner_refusal,
+)
+from tldrack.rack_script.trial import ARM_ON as RUNNER_ARM_ON
 from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF, RunnerSwitch, kind_refusal as runner_kind_refusal
+from tldrack.rack_script.trial_arms import TrialArmLog, resolve_arms_path
 from tldrack import plan_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
@@ -1099,7 +1106,10 @@ def build_status_handler(
     updater: update_mod.Updater | None = None,
     plans: PlanStore | None = None,
     script_runs: ScriptRuns | None = None,
+    trial_arms: TrialArmLog | None = None,
 ) -> type[BridgeHandler]:
+    # `trial_arms` (rack_script/trial_arms.py) logs which arm of the runner trial each conversation was in;
+    # absent, nothing is logged, so a test-built handler writes no arm unless it hands one over.
     # `plans` (plans.py) is the mirror of every plan the CLI pushed; absent, the plan routes answer 503,
     # so a test-built handler never writes the operator's state directory.
     # `features` (features.py) is what the operator switched off on the Settings page. Absent, it is
@@ -2443,6 +2453,7 @@ def build_status_handler(
             "/ledger/conversation": "_handle_ledger_history",
             "/ledger/threads": "_handle_ledger_history",
             "/ledger/rack-search": "_handle_rack_search",
+            "/ledger/trial-arms": "_handle_trial_arms",
             "/lead/state": "_handle_lead_state",
             "/inbox": "_handle_inbox",
             "/decision-secret": "_handle_decision_secret",
@@ -2590,6 +2601,7 @@ def build_status_handler(
                 "/ledger/conversation",
                 "/ledger/threads",
                 "/ledger/rack-search",
+                "/ledger/trial-arms",
                 "/rack-metrics",
                 "/decision-secret",
                 "/lead/state",
@@ -3905,6 +3917,19 @@ def build_status_handler(
             status, body = rack_search(ledger_dir(), self._query(), bind_rack_rows, rack_tails, account_roots)
             self._send_json(status, body)
 
+        def _handle_trial_arms(self) -> None:
+            """GET /ledger/trial-arms?sample=&days= — the script runner trial's two arms, read from the
+            ledger (ledger/trial_arms.py owns every number; reader.py the caching and the one-at-a-time).
+            Behind the rack's `script_runner` switch like every runner route: off, 403 `runner_off`, and
+            nothing is read. The same guards as the history reads: it reads whole transcripts."""
+            if not self._expensive_route_guard():
+                return
+            if not runs.access.rack_on():
+                self._send_json(*runner_refusal(403, RUNNER_OFF, "the script runner is off for this rack"))
+                return
+            status, body = read_trial_arms(ledger_dir(), self._query())
+            self._send_json(status, body)
+
         def _handle_ledger_status(self) -> None:
             """GET /ledger/status — the session ledger's counts (`ledger/ingest.py` `ledger_status`,
             counts only, never text) plus the timer's last child run. Cached `LEDGER_STATUS_TTL`: the
@@ -4869,8 +4894,12 @@ def build_status_handler(
                 if lead_service is not None and answerable:  # the role survives /compact (lead/brief.py)
                     hook_contexts.append(lead_service.hook_prompt(session))
                 # The script runner, named only to a session the access says yes to, on the one relay whose
-                # answer reaches the agent (rack_script/trial.py § What an opted-in session hears).
-                if answerable and pane_resolved and not antigravity and runs.access.session_on(session):
+                # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
+                # read here is the one logged for this conversation (rack_script/trial_arms.py).
+                arm = runs.access.arm(session) if answerable and pane_resolved and not antigravity else None
+                if arm is not None and trial_arms is not None:
+                    trial_arms.note(payload.get("session_id"), arm, session)
+                if arm == RUNNER_ARM_ON:
                     hook_contexts.append(RUNNER_PROMPT)
             elif event == "PreToolUse" and missions is not None:
                 hook_contexts.append(missions.context_for_tool(session, answerable=answerable))
@@ -5245,6 +5274,7 @@ def start_status_server(
         pauses=SessionPauseStore(resolve_pauses_path()),
         missions=seeded_missions(MissionStore(resolve_missions_path()), settings),
         costs=SessionCostStore(resolve_costs_path()),
+        trial_arms=TrialArmLog(resolve_arms_path()),
         rack_metrics=RackMetrics(resolve_metrics_path()),
         decisions=DecisionLedger(decisions_dir()),
         judge_worker=True,

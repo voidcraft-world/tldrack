@@ -66,6 +66,9 @@ class On:
     def session_on(self, session: str) -> bool:
         return self.on
 
+    def arm(self, session: str) -> str | None:
+        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
+
 
 class Rack:
     def __init__(self, port: int, runs: ScriptRuns, access: On, store: StatusStore, slow: threading.Event) -> None:

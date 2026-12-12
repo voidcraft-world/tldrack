@@ -85,7 +85,8 @@ from tldrack.ledger.codex_fold import fold_codex
 from tldrack.ledger.fold import Fold
 from tldrack.ledger.laya_links import link_laya_decisions
 from tldrack.ledger.relay import mark_relayed_prompts
-from tldrack.ledger.side_ledgers import SideLedger, parse_row, side_ledgers
+from tldrack.ledger.side_ledgers import SideLedger, fold_session_costs, parse_row, side_ledgers
+from tldrack.session_costs import resolve_costs_path
 from tldrack.ledger.store import LOCK_NAME, PROGRESS_NAME, RAW_DIRNAME, connect, ensure_private_dir
 
 #: Claude Code's default `cleanupPeriodDays`.
@@ -548,9 +549,11 @@ def ingest(
     now: Callable[[], float] = time.time,
     log: Log | None = None,
     settle_seconds: float | None = None,
+    costs: Path | None = None,
 ) -> dict[str, Any]:
     """One full pass. `only` limits it to `claude`, `codex` or `bridge`. `settle_seconds` defaults to
-    `SETTLE_SECONDS`, read at the call. Raises AlreadyRunning."""
+    `SETTLE_SECONDS`, read at the call. `costs` is the cost store's file (`session_costs.py`; default its
+    own path), folded with the side ledgers. Raises AlreadyRunning."""
     say = log or (lambda _msg: None)
     settle = SETTLE_SECONDS if settle_seconds is None else settle_seconds
     ensure_private_dir(root_dir)
@@ -638,6 +641,14 @@ def ingest(
                         totals["files_changed"] += 1
                         totals["bytes_read"] += read
                         totals["rows_inserted"] += inserted
+                # Not a log: each conversation's latest total, updated in place (side_ledgers.py).
+                try:
+                    totals["cost_rows"] = fold_session_costs(conn, costs if costs is not None else resolve_costs_path())
+                    conn.commit()
+                except sqlite3.DatabaseError as exc:
+                    conn.rollback()
+                    totals["errors"] += 1
+                    say(f"ledger · ! session costs: {type(exc).__name__}: {exc}")
             if totals["files_changed"]:
                 totals["relayed"] = mark_relayed_prompts(conn)
                 conn.commit()

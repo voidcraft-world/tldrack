@@ -59,6 +59,7 @@ import {
 } from './devices-client.ts';
 import type { MemoryOwner } from './shared-memory-client.ts';
 import type { ScriptRunsOwner } from './script-runs-client.ts';
+import type { TrialArmsOwner } from './trial-arms-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { parse_pause_value, set_pause } from './pause-client.ts';
@@ -219,6 +220,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     let memory: MemoryOwner | null = null;
     /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
     let script_runs: ScriptRunsOwner | null = null;
+    /** TRIAL, beside them, the same way: owned by `trial-arms-client.ts` — see the note there. */
+    let trial_arms: TrialArmsOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -327,6 +330,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             memory: memory?.view(),
             script_runs: script_runs?.view(),
             script_runner: script_runs?.on(),
+            trial_arms: trial_arms?.view(),
         });
     }
 
@@ -598,6 +602,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 script_runs?.act(value);
                 return;
             }
+            if (action === 'trial') {
+                trial_arms?.act(value);
+                return;
+            }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
             if (session_less_owners.some((owner) => owner.handle_action(action, value))) return;
             if (action === 'connect') {
@@ -717,6 +725,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices_history.stop();
             memory?.dispose();
             script_runs?.dispose();
+            trial_arms?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -749,6 +758,16 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     void import('./script-runs-client.ts').then((module) => {
         if (disposed) return;
         script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
+    });
+    void import('./trial-arms-client.ts').then((module) => {
+        if (disposed) return;
+        trial_arms = module.create_trial_arms_owner({
+            base_url: url,
+            on_change: emit,
+            // The page's one reading of the runner switch: owned by `script-runs-client.ts` — see the note there.
+            runner_on: () => script_runs?.on() === true,
+            on_off: () => void script_runs?.tick(),
+        });
     });
     missions.start();
     lead.start();

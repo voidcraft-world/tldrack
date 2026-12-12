@@ -121,11 +121,14 @@ def runs_root() -> Path:
 
 class RunnerAccess(Protocol):
     """Whether the runner is on: for the rack (`rack_on`, the recent-runs read), and for one session
-    (`session_on`, asked at every start). The one seam the switches plug into."""
+    (`session_on`, asked at every start), and which arm of the trial a session is in (`arm`, logged at
+    its prompt: `trial_arms.py`). The one seam the switches plug into."""
 
     def rack_on(self) -> bool: ...
 
     def session_on(self, session: str) -> bool: ...
+
+    def arm(self, session: str) -> str | None: ...
 
 
 class RunnerOff:
@@ -136,6 +139,10 @@ class RunnerOff:
 
     def session_on(self, session: str) -> bool:
         return False
+
+    def arm(self, session: str) -> str | None:
+        """In neither arm of the trial: with the runner off there is no comparison (`trial.py` § Which arm)."""
+        return None
 
 
 def timeout_error(value: object) -> str | None:

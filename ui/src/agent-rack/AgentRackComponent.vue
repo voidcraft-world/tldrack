@@ -165,6 +165,8 @@ const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph
 const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
 // The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
 const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
+// And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
+const TrialArmsBar = defineAsyncComponent(() => import('./TrialArmsBar.vue'));
 const session_view = ref<'list' | 'graph'>('list');
 /** The ⚙ tray (font / renderer / typeface / refresh). Closed on every mount. */
 const settings_open = ref(false);
@@ -2913,6 +2915,8 @@ onUnmounted(() => {
         </div>
         <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
         <SharedMemoryBar v-if="payload?.memory" :memory="payload.memory" :disabled="frozen" :reveal="memory_reveal" @act="(press) => send('memory', undefined, press)" />
+        <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
+        <TrialArmsBar v-if="payload?.trial_arms" :trial="payload.trial_arms" :disabled="frozen" @act="(press) => send('trial', undefined, press)" />
         <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
         <ScriptRunsBar
             v-if="payload?.script_runs"
@@ -3409,10 +3413,11 @@ onUnmounted(() => {
 .rack__devices { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .rack__devices-wait { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.55; }
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
+   MEMORY, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
 .rack :deep(.missions__head),
 .rack :deep(.memory__head),
+.rack :deep(.trial__head),
 .rack :deep(.script-runs__head) {
     display: flex;
     justify-content: space-between;

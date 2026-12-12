@@ -207,7 +207,9 @@ flowchart TD
 ## Shared memory
 
 Small JSON records the sessions share, off until the operator switches it on. A writer is its pane, never a
-name in the request, and every write names the revision it read, so a stale one is refused, not merged.
+name in the request, and every write names the revision it read, so a stale one is refused, not merged. Beside
+it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
+progress.
 
 ```mermaid
 flowchart TD
@@ -223,6 +225,13 @@ flowchart TD
     route --> store
     store -->|"if_rev is not the current rev"| stale --> cli
     bar -->|"GET /memory?scope=rack, no pane<br/>only while open and on screen, every 5 s"| route
+    plancli["tldrack plan sync · tick · checklist<br/>the file is read in the CLI, never by the bridge"]
+    checklists["ChecklistStore (rack.sqlite)<br/>owned by a lineage<br/>owner syncs, owner or verified child ticks"]
+    row["Rack row progress<br/>/snapshot plan: done of total"]
+    plancli -->|"POST /checklist/sync"| checklists
+    plancli -->|"POST /checklist/tick"| checklists
+    plancli -->|"POST /checklist/mine"| checklists
+    checklists -->|"summaries in memory"| row
 ```
 
 ## Script runner
@@ -251,6 +260,12 @@ flowchart TD
     trace --> access
     recent -->|"GET /features, then GET /script-runs while on"| runs
     recent -->|"GET /script-runs/trace?run= while its row is open · GET /script-runs/source?run= on SOURCE"| trace
+    arms["trial-arms.jsonl (bridge)<br/>each conversation's arm, logged once<br/>keyed by conversation id"]
+    ledger["session ledger<br/>arms + per-conversation cost<br/>folded at ingest"]
+    trial["Rack TRIAL section<br/>both arms on the baseline's rules<br/>read once when opened, only while on"]
+    prompt -->|"on or off, at the answer"| arms
+    arms --> ledger
+    trial -->|"GET /ledger/trial-arms while on"| ledger
 ```
 
 ## Lead
@@ -323,7 +338,7 @@ reads the transcripts on this machine into the bridge's data directory. Nothing 
 flowchart LR
     claude["Claude transcripts<br/>every account, subagents"]
     codex["Codex rollouts<br/>and auto-review threads"]
-    side["side ledgers<br/>permissions · Laya · rack activity · pushes"]
+    side["side ledgers<br/>permissions · Laya · rack activity · pushes<br/>trial arms · session costs"]
     timer["bridge timer, 15 min<br/>nice'd child process"]
     ingest["ledger ingest<br/>incremental, one at a time"]
     raw["raw archive<br/>zstd frames, never deleted"]

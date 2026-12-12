@@ -538,6 +538,12 @@ export interface RackPayload {
      * The host owns it (`agent-rack/script-runs-client.ts`, its `on()`).
      */
     script_runner?: true;
+    /**
+     * TRIAL: the script runner trial's two arms, from the session ledger. Present only while the runner is on (the same
+     * reading as `script_runner`); absent grows no section. `open: false` is the folded head. The host owns it
+     * (`agent-rack/trial-arms-client.ts`; the `'trial'` action).
+     */
+    trial_arms?: import('../../agent-rack/trial-arms-client.ts').TrialArmsView;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -812,6 +818,8 @@ export interface RackViewInput {
     script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
     /** Omit while the runner is off — see `RackPayload.script_runner`. */
     script_runner?: boolean;
+    /** Omit while the runner is off — see `RackPayload.trial_arms`. */
+    trial_arms?: import('../../agent-rack/trial-arms-client.ts').TrialArmsView;
 }
 
 /**
@@ -1048,6 +1056,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.memory !== undefined) payload.memory = input.memory;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;
+    if (input.trial_arms !== undefined) payload.trial_arms = input.trial_arms;
     return payload;
 }
 

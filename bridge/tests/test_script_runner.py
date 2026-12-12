@@ -55,6 +55,9 @@ class On:
     def session_on(self, session: str) -> bool:
         return True
 
+    def arm(self, session: str) -> str | None:
+        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
+
 
 def serve(runs: ScriptRuns, monkeypatch) -> int:
     handler = build_status_handler(

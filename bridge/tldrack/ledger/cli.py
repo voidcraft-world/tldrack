@@ -16,6 +16,8 @@ from tldrack.ledger.ingest import AlreadyRunning, ingest, ledger_status, load_ro
 from tldrack.ledger.rack_calls import BRIDGE_PORTS, WINDOW_DAYS, render
 from tldrack.ledger.rack_calls import measure as measure_rack_calls
 from tldrack.ledger.store import connect, ledger_dir
+from tldrack.ledger.trial_arms import DEFAULT_SAMPLE, SAMPLES, compare
+from tldrack.ledger.trial_arms import render as render_trial
 from tldrack.rack_metrics import resolve_metrics_path
 
 
@@ -155,6 +157,34 @@ def audience_cmd(days: float | None, metrics_path: Path | None, as_json: bool) -
     click.echo(f"FREE with children running · {free['n']} of {free['of']}  (the misses: ⚠️ shown while its own agents ran)")
     click.echo(f"HELD bg with children · {held_bg['n']} of {held_bg['of']}  (held, for the wrong reason)")
     click.echo(f"ALL with children · {every['n']} of {every['of']}")
+
+
+@ledger_group.command(name="trial-arms")
+@click.option(
+    "--sample", type=click.Choice(list(SAMPLES)), default=DEFAULT_SAMPLE, show_default=True, help="Which conversations."
+)
+@click.option("--days", type=click.FloatRange(1, 365), default=WINDOW_DAYS, show_default=True, help="The window's length.")
+@click.option(
+    "--until",
+    type=click.DateTime(formats=["%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"]),
+    default=None,
+    help="The window's end (UTC); default the ledger's newest session start.",
+)
+@click.option("--json", "as_json", is_flag=True)
+def trial_arms_cmd(sample: str, days: float, until, as_json: bool) -> None:
+    """The script runner trial, arm by arm: rack calls, returned bytes, turns, cost and runner use, with
+    what is missing counted as missing. The rules: `ledger/trial_arms.py`. Counts and totals only."""
+    end = until.replace(tzinfo=timezone.utc).timestamp() if until else None
+    conn = connect(_require_dir(), readonly=True)
+    try:
+        result = compare(conn, sample=sample, days=days, until=end)
+    finally:
+        conn.close()
+    if as_json:
+        click.echo(json.dumps(result, indent=2))
+        return
+    for line in render_trial(result):
+        click.echo(line)
 
 
 @ledger_group.command(name="rack-calls")

@@ -531,3 +531,57 @@ def read_history(root: Path | None, route: str, query: dict) -> tuple[int, dict]
         return 404, {"error": str(exc)}
     except (OSError, sqlite3.Error):
         return 503, {"error": LEDGER_UNAVAILABLE}
+
+
+# ── the runner trial's comparison ───────────────────────────────────────────
+
+#: One comparison at a time: it reads whole transcripts, which `ledger_read`'s two slots and its SQL
+#: deadline are not sized for. A second request while one runs is a 503 the page retries.
+_TRIAL_LOCK = threading.Lock()
+#: The last answers, by (ledger, sample, days, the newest finished ingest): a comparison changes only
+#: when an ingest finished, so a page that reopens the section between two ingests reads nothing again.
+_trial_answers: dict[tuple, dict] = {}
+TRIAL_ANSWERS_KEPT = 8
+TRIAL_BUSY = "The trial comparison is being read. Please retry."
+
+
+def read_trial_arms(root: Path | None, query: dict) -> tuple[int, dict]:
+    """`GET /ledger/trial-arms?sample=&days=`: the runner trial's two arms (`trial_arms.py` owns every
+    number). 400 for a sample outside `SAMPLES` or days outside [1, MAX_DAYS]."""
+    from tldrack.ledger.trial_arms import DEFAULT_SAMPLE, MAX_DAYS, SAMPLES, compare
+
+    sample = (query.get("sample") or [DEFAULT_SAMPLE])[0]
+    if sample not in SAMPLES:
+        return 400, {"error": f"sample must be one of {', '.join(SAMPLES)}"}
+    raw_days = (query.get("days") or [""])[0]
+    try:
+        days = float(raw_days) if raw_days else 30.0
+    except ValueError:
+        days = -1.0
+    if not 1.0 <= days <= MAX_DAYS:
+        return 400, {"error": f"days must be a number from 1 to {MAX_DAYS:g}"}
+    unready = ledger_ready(root)
+    if unready is not None:
+        return 503, {"error": unready}
+    assert root is not None
+    if not _TRIAL_LOCK.acquire(blocking=False):
+        return 503, {"error": TRIAL_BUSY}
+    try:
+        conn = connect(root, readonly=True)
+        try:
+            stamp = indexed_at(conn)
+            key = (str(root), sample, days, stamp)
+            body = _trial_answers.get(key)
+            if body is None:
+                body = compare(conn, sample=sample, days=days)
+                body["indexed_at"] = stamp
+                _trial_answers[key] = body
+                while len(_trial_answers) > TRIAL_ANSWERS_KEPT:
+                    del _trial_answers[next(iter(_trial_answers))]
+            return 200, body
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        return 503, {"error": LEDGER_UNAVAILABLE}
+    finally:
+        _TRIAL_LOCK.release()

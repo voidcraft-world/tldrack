@@ -89,6 +89,9 @@ export type RackAction =
      *  itself (`script-runs-client.ts` `parse_script_runs_action`). It crosses the transport because the document
      *  that owns the reads is the one that must start and stop them. */
     | 'script_runs'
+    /** One press in the TRIAL section. Session-less; `value` is one of the client's action words (open, close,
+     *  REFRESH, a sample), read by the host's owner itself (`trial-arms-client.ts` `parse_trial_action`). */
+    | 'trial'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses
