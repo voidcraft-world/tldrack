@@ -6,6 +6,7 @@ import os
 import pytest
 
 from tldrack.profiles import (
+    RUNNER_TRIAL_OPTION,
     MODEL_OPTION,
     SHED_ENV,
     SUBAGENT_MODEL_OPTION,
@@ -165,16 +166,17 @@ def test_a_cli_that_would_ignore_the_force_is_refused_not_trusted(tmp_path, vers
 
 
 def test_the_stamps_ride_one_leading_field_and_reach_the_row(tmp_path):
-    assert TMUX_PANE_FORMAT.startswith(TMUX_MODELS_FIELD + TMUX_FIELD_SEP)
+    # The runner trial's stamp leads (snapshot.py owns the order); the models ride the field after it.
+    assert TMUX_PANE_FORMAT.startswith("#{" + RUNNER_TRIAL_OPTION + "}" + TMUX_FIELD_SEP + TMUX_MODELS_FIELD + TMUX_FIELD_SEP)
     tail = ("", "", "1700000000", "", "lead-1", "0", "1", "1", "/repo", "a", "a title")
-    both = parse_tmux_panes(TMUX_FIELD_SEP.join(("fable opus", *tail)))["lead-1"]
+    both = parse_tmux_panes(TMUX_FIELD_SEP.join(("", "fable opus", *tail)))["lead-1"]
     assert (both["launch_model"], both["subagent_model"]) == ("fable", "opus")
-    worker = parse_tmux_panes(TMUX_FIELD_SEP.join(("opus ", *tail)))["lead-1"]
+    worker = parse_tmux_panes(TMUX_FIELD_SEP.join(("", "opus ", *tail)))["lead-1"]
     assert worker["launch_model"] == "opus" and "subagent_model" not in worker
-    capped = parse_tmux_panes(TMUX_FIELD_SEP.join((" opus", *tail)))["lead-1"]
+    capped = parse_tmux_panes(TMUX_FIELD_SEP.join(("", " opus", *tail)))["lead-1"]
     assert capped["subagent_model"] == "opus" and "launch_model" not in capped
     for unset in (" ", "", "x; y"):  # tmux prints a lone space for two unset options
-        row = parse_tmux_panes(TMUX_FIELD_SEP.join((unset, *tail)))["lead-1"]
+        row = parse_tmux_panes(TMUX_FIELD_SEP.join(("", unset, *tail)))["lead-1"]
         assert "launch_model" not in row and "subagent_model" not in row and row["title"] == "a title"
 
 
