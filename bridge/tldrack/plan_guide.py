@@ -84,6 +84,16 @@ AN EXISTING MARKDOWN PLAN
     Markdown is stale: the new file is the plan. `tldrack lead start --plan old-plan.md` does the
     same by itself.
 
+A SESSION'S OWN CHECKLIST
+    Smaller than a plan: one Markdown file of what this session still owes, its count (2/5) on the
+    session's row. Not a plan: no page, not on the PLANS page, and a LEAD's own progress wins on its row.
+    tldrack plan sync TODO.md        - [ ] to do, - [~] working, - [x] done; again after each edit
+    tldrack plan checklist           every item with its id
+    tldrack plan tick 3              done, by number or id (--working, --todo); the owner may, and so
+                                     may a session it started (--of <session> names whose list)
+    A tick lives on the rack, not in the file, and a resync keeps it until the file says something
+    new about that item.
+
 ON THE RACK
     The operator sees every plan on the PLANS page and the one a session follows as its PLAN card.
     A plan is listed from the first `tldrack plan` verb that touches it.

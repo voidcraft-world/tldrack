@@ -171,3 +171,75 @@ export const plans_state_schema = z.object({
     plans: z.array(synced_plan_schema).max(64),
 });
 export type PlansState = z.infer<typeof plans_state_schema>;
+
+/**
+ * A session's own checklist: a Markdown file of `- [ ]` items the CLI parses and syncs, owned by the session's
+ * lineage. Why it is not a plan, who may tick it and who wins on a resync: owned by
+ * `bridge/tldrack/checklists.py` — see the note there. Both validators read `tests/fixtures/checklist-vectors.json`.
+ */
+export const CHECKLIST_STATES = ['todo', 'working', 'done'] as const;
+export type ChecklistState = (typeof CHECKLIST_STATES)[number];
+export const CHECKLIST_MAX_ITEMS = 200;
+/** An item's id: a hash of its text, `-2` on a repeat (`checklists.py` `item_id`). */
+export const CHECKLIST_ITEM_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** One line: no control character, no outer space. */
+const one_line = (longest: number) =>
+    z
+        .string()
+        .min(1)
+        .max(longest)
+        .refine((value) => !/[\x00-\x1f\x7f]/.test(value) && value === value.trim(), 'one line, trimmed');
+
+export const checklist_item_schema = z.strictObject({
+    id: z.string().regex(CHECKLIST_ITEM_ID),
+    text: one_line(200),
+    state: z.enum(CHECKLIST_STATES),
+});
+export type ChecklistItem = z.infer<typeof checklist_item_schema>;
+
+/** `POST /checklist/sync`: what the CLI parsed out of the Markdown. Ids are unique. */
+export const checklist_sync_schema = z.object({
+    title: one_line(120),
+    /** The file it came from, for the reader: the bridge never opens it. */
+    source: one_line(4096).optional(),
+    items: z
+        .array(checklist_item_schema)
+        .min(1)
+        .max(CHECKLIST_MAX_ITEMS)
+        .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'an item id is there twice'),
+});
+export type ChecklistSync = z.infer<typeof checklist_sync_schema>;
+
+/** A row's `plan` value on `/snapshot`, from a checklist or a LEAD's run: the chip's wire
+ *  (`ui/src/engine/terminal/terminal-status-logic.ts` `parse_progress` validates it where it is drawn). */
+export const plan_progress_schema = z.object({
+    done: z.number().int().min(0),
+    total: z.number().int().min(1),
+    current: z.string().nullable(),
+    title: z.string().nullable().optional(),
+});
+export type PlanProgress = z.infer<typeof plan_progress_schema>;
+
+/** The `checklist` in every `/checklist/*` answer. */
+export const checklist_view_schema = z.object({
+    /** The owner's lineage id. */
+    owner: z.string().min(1).max(80),
+    /** The owner's session name at its last sync, for the reader. */
+    session: z.string().nullable(),
+    title: z.string(),
+    source: z.string().nullable(),
+    synced_at: z.number(),
+    updated_at: z.number(),
+    items: z.array(
+        z.object({
+            id: z.string().regex(CHECKLIST_ITEM_ID),
+            text: z.string(),
+            state: z.enum(CHECKLIST_STATES),
+            /** The lineage id that last set this state. */
+            updated_by: z.string().nullable(),
+        }),
+    ),
+    progress: plan_progress_schema,
+});
+export type ChecklistView = z.infer<typeof checklist_view_schema>;

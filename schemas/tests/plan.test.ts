@@ -4,7 +4,16 @@ import { describe, it } from 'node:test';
 
 import { lead_run_schema, lead_step_schema } from '../src/lead.ts';
 import { lead_launch_request_schema } from '../src/lead.ts';
-import { PLAN_ASK_ABOUT_MAX, PLAN_STEP_STATES, plan_ask_request_schema, plan_schema, plans_state_schema } from '../src/plan.ts';
+import {
+  CHECKLIST_STATES,
+  PLAN_ASK_ABOUT_MAX,
+  PLAN_STEP_STATES,
+  checklist_sync_schema,
+  checklist_view_schema,
+  plan_ask_request_schema,
+  plan_schema,
+  plans_state_schema,
+} from '../src/plan.ts';
 
 /**
  * The plan contract against the vectors the bridge's checker reads too (`bridge/tests/test_plan_doc.py`).
@@ -128,5 +137,45 @@ describe('a LEAD run that follows a plan', () => {
   it('still reads a bridge that sends neither', () => {
     assert.equal(lead_step_schema.parse(step).plan_step, undefined);
     assert.equal(lead_run_schema.parse(run).plan_key, undefined);
+  });
+});
+
+interface ChecklistCase {
+  name: string;
+  body: unknown;
+}
+const checklist_vectors = JSON.parse(
+  readFileSync(new URL('./fixtures/checklist-vectors.json', import.meta.url), 'utf8'),
+) as { valid: ChecklistCase[]; invalid: ChecklistCase[] };
+
+describe('the checklist contract', () => {
+  for (const item of checklist_vectors.valid) {
+    it(`accepts ${item.name}`, () => {
+      const parsed = checklist_sync_schema.safeParse(item.body);
+      assert.ok(parsed.success, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+    });
+  }
+
+  for (const item of checklist_vectors.invalid) {
+    it(`refuses ${item.name}`, () => {
+      assert.equal(checklist_sync_schema.safeParse(item.body).success, false);
+    });
+  }
+
+  it('names the three states an item can be in', () => {
+    assert.deepEqual([...CHECKLIST_STATES], ['todo', 'working', 'done']);
+  });
+
+  it('reads a /checklist answer with its row progress', () => {
+    const view = checklist_view_schema.parse({
+      owner: '11111111-1111-4111-8111-111111111111', session: 'rs-dev-a', title: 'Ship the import', source: '/work/app/TODO.md',
+      synced_at: 1764300000, updated_at: 1764300001,
+      items: [
+        { id: 'c0a1b2c3', text: 'Read the old format', state: 'done', updated_by: null },
+        { id: 'c1b2c3d4', text: 'Write the parser', state: 'working', updated_by: '11111111-1111-4111-8111-111111111111' },
+      ],
+      progress: { done: 1, total: 2, current: 'Write the parser', title: 'Ship the import' },
+    });
+    assert.equal(view.progress.current, 'Write the parser');
   });
 });

@@ -95,6 +95,8 @@ from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import draft_line
 from tldrack.plan_doc import PlanError
+from tldrack import checklists as checklists_mod
+from tldrack.checklists import ChecklistError, ChecklistStore
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import (
@@ -1306,6 +1308,9 @@ def build_status_handler(
     # The LEAD launch (lead/service.py), built below once spawn and kill exist; read late by the
     # snapshot (rows' `lead` / `worker`) and the hook.
     lead_service: LeadService | None = None
+    # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
+    # checklist routes answer 503 and no row grows a checklist `plan`.
+    checklists = ChecklistStore(rack_db) if rack_db is not None else None
     secret = decision_secret if decision_secret is not None else DecisionSecret()
 
     def snapshot_payload() -> dict:
@@ -1373,6 +1378,7 @@ def build_status_handler(
         # descendants still work, `open_work_seen` on a parked ⚠️, `open_work_repeat` on a ⚠️ that
         # retells an open loop; and `stuck` (stuck.py) on a busy row circling or silent.
         children = children_now(sessions)
+        checklist_rows = checklists.summaries() if checklists is not None else {}
         parked = loops.parked() if loops is not None else set()
         classes = loops.last_class() if loops is not None else {}
         graded, labelled = store.graded_open_work(), store.labelled_open_work()
@@ -1397,6 +1403,11 @@ def build_status_handler(
                 row["stuck"] = reading
             if lead_service is not None:  # `lead` on a lead row, `worker` on a worker row (lead/service.py)
                 row.update(lead_service.row_fields(row))
+            # Additive `plan` `{done, total, current, title}` from the session's own synced checklist (checklists.py),
+            # read off an in-memory summary: never a query per row. A LEAD's run progress, written above, wins.
+            owner = (row.get("lineage") or {}).get("id")
+            if not row.get("plan") and owner in checklist_rows:
+                row["plan"] = checklist_rows[owner]
         # Additive per-row `fresh: true` on a live `free` row that has not been
         # prompted yet (§ Fresh sessions). Omitted otherwise, like `stop_failure`.
         fresh = {entry["session"] for entry in store_rows if entry.get("fresh")}
@@ -2455,6 +2466,10 @@ def build_status_handler(
             # The PLANS page's verbs (plans.py, plan_ask.py).
             "/plan/forget": "_handle_plan_forget",
             "/plan/ask": "_handle_plan_ask",
+            # A session's own checklist (checklists.py; `tldrack plan sync <file.md>`, `plan tick`, `plan checklist`).
+            "/checklist/sync": "_handle_checklist_sync",
+            "/checklist/tick": "_handle_checklist_tick",
+            "/checklist/mine": "_handle_checklist_mine",
             # Shared memory's compare-and-set writes (shared_memory.py).
             "/memory": "_handle_post_memory",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
@@ -4224,6 +4239,123 @@ def build_status_handler(
             session = self._lead_caller(payload)
             row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
             return ((row or {}).get("lineage") or {}).get("id")
+
+        def _verified_lineage(self) -> str | None:
+            """The caller's lineage id as the bridge can prove it: a lead's key, else the session its pane
+            (X-VC-Pane) resolves to. Never a name the body sent, unlike `_caller_lineage`: a checklist write is
+            authorized by it (checklists.py § owned by a lineage)."""
+            keyed = self._keyed_lead()
+            if keyed is not None:
+                return keyed
+            resolved = self._pane_caller()
+            if resolved is None:
+                return None
+            row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == resolved[1]), None)
+            found = ((row or {}).get("lineage") or {}).get("id")
+            return found if isinstance(found, str) else None
+
+        def _checklist_family(self) -> tuple[dict[str, str | None], dict[str, str]]:
+            """Each live lineage id's parent, and each live session name's lineage id, off the tmux stamps."""
+            parents: dict[str, str | None] = {}
+            names: dict[str, str] = {}
+            for row in snapshot_payload().get("sessions") or []:
+                lineage = row.get("lineage") if row.get("live") else None
+                if isinstance(lineage, dict) and isinstance(lineage.get("id"), str):
+                    parents[lineage["id"]] = lineage.get("parent_id")
+                    names[row["session"]] = lineage["id"]
+            return parents, names
+
+        def _checklist_call(self) -> tuple[ChecklistStore, dict, str] | None:
+            """The guards every checklist verb shares: the store, the body, and a caller with a provable lineage."""
+            if not self._origin_allowed() or self._unavailable(checklists, "checklist store") or checklists is None:
+                return None
+            payload = self._read_json_object(checklists_mod.MAX_BODY_BYTES)
+            if payload is None:
+                return None
+            caller = self._verified_lineage()
+            if caller is None:
+                self._send_json(
+                    409,
+                    {
+                        "ok": False,
+                        "error": "the bridge cannot tell which session asks: run it in a rack session's own pane "
+                        "(one the rack started, so it carries a lineage stamp)",
+                    },
+                )
+                return None
+            return checklists, payload, caller
+
+        def _checklist_owner(self, store: ChecklistStore, payload: dict, caller: str) -> str | None:
+            """The checklist a tick or read means: the session `of` names, else the caller's own, else its nearest
+            ancestor's. Answers 404 or 403 itself and returns None when there is none the caller may touch."""
+            parents, names = self._checklist_family()
+            named = payload.get("of")
+            if named is not None:
+                owner = names.get(named) if isinstance(named, str) else None
+                if owner is None:
+                    self._send_json(404, {"ok": False, "error": f"no live rack session {named!r} with a lineage stamp"})
+                    return None
+            else:
+                owner = checklists_mod.owner_for(caller, parents, store.has)
+                if owner is None:
+                    self._send_json(
+                        404, {"ok": False, "error": "no checklist here or above: `tldrack plan sync <file.md>` makes one"}
+                    )
+                    return None
+            if not checklists_mod.authorized(caller, owner, parents):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "error": "that checklist is another session's: only its owner or a session it started may tick it",
+                    },
+                )
+                return None
+            return owner
+
+        def _handle_checklist_sync(self) -> None:
+            """POST /checklist/sync {title, items, source?}: the caller's own checklist, parsed from its Markdown by
+            the CLI. Merged with what the store holds (checklists.py § who wins on a resync)."""
+            call = self._checklist_call()
+            if call is None:
+                return
+            store, payload, caller = call
+            resolved = self._pane_caller()
+            try:
+                view = store.sync(caller, resolved[1] if resolved else None, payload)
+            except ChecklistError as err:
+                self._send_json(400, {"ok": False, "error": str(err)})
+                return
+            self._send_json(200, {"ok": True, "checklist": view})
+            notify_snapshot()
+
+        def _handle_checklist_tick(self) -> None:
+            """POST /checklist/tick {item, state?, of?}: one item to done (or `working`, `todo`), by the owner or a
+            session descended from it."""
+            call = self._checklist_call()
+            if call is None:
+                return
+            store, payload, caller = call
+            owner = self._checklist_owner(store, payload, caller)
+            if owner is None:
+                return
+            try:
+                view = store.tick(owner, payload.get("item"), payload.get("state", "done"), caller)
+            except ChecklistError as err:
+                self._send_json(400, {"ok": False, "error": str(err)})
+                return
+            self._send_json(200, {"ok": True, "checklist": view})
+            notify_snapshot()
+
+        def _handle_checklist_mine(self) -> None:
+            """POST /checklist/mine {of?}: the checklist a tick would touch, with its items and ids."""
+            call = self._checklist_call()
+            if call is None:
+                return
+            store, payload, caller = call
+            owner = self._checklist_owner(store, payload, caller)
+            if owner is not None:
+                self._send_json(200, {"ok": True, "checklist": store.get(owner)})
 
         def _plan_mirror(self) -> PlanStore | None:
             """The plan mirror, or None once it has answered 503 for a bridge built without one."""
