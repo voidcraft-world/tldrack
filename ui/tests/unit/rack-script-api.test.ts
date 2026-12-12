@@ -48,13 +48,12 @@ const EXAMPLES: Record<string, string> = {
             if (stale) await rack.memory.delete(stale.key, { if_rev: stale.rev });
         }`,
     checklist: `
-        const list = await rack.plan.set(['read the brief', { text: 'write it', state: 'working' }], { title: 'mine' });
-        const first = list.items[0];
-        if (first) await rack.plan.step(first.id);
-        await rack.plan.step('2', 'done', { of: 'rs-dev-a' });
         const mine = await rack.plan.get();
-        const plans = await rack.plan.list();
-        return { progress: mine?.progress ?? null, plans: plans !== null };`,
+        const next = mine?.items.find((item) => item.state !== 'done');
+        if (next) await rack.plan.step(next.id, 'working');
+        const theirs = await rack.plan.step('2', 'done', { of: 'rs-dev-a' });
+        const other = await rack.plan.get('rs-dev-b');
+        return { progress: mine?.progress ?? null, theirs: theirs.progress, other: other?.title ?? null };`,
     lead: `
         const workers = await rack.lead.workers();
         const stuck = workers.filter((worker) => worker.row?.stuck);
@@ -64,10 +63,11 @@ const EXAMPLES: Record<string, string> = {
         const peeked = await rack.lead.call('peek', { step: 'S1' });
         const runs = await rack.lead.state();
         return { total: workers.length, stuck: stuck.map((worker) => worker.step_id), peeked: peeked !== null, runs: runs !== null };`,
-    worker: `
-        await rack.lead.call('progress', { stage: 'implement', note: 'halfway' });
-        await rack.lead.call('ask', { text: 'which one?', assume: 'the first' });
-        return await rack.lead.call('brief');`,
+    lead_reads: `
+        const me = await rack.lead.call('whoami');
+        const receipt = await rack.lead.call('receipt', { tell: 'T-1' });
+        const question = await rack.lead.call('question', { id: 'Q-1' });
+        return { me, receipt, question };`,
     mission_plugin_scratch: `
         await rack.mission.note('found the cause: a stale cache');
         const mission = await rack.mission.status();
@@ -80,6 +80,9 @@ const REFUSED: Record<string, string> = {
     spawn_is_not_a_script_verb: `await rack.lead.call('spawn', { step: 'S9' });`,
     status_marks_news_read: `await rack.lead.call('status');`,
     a_lead_wait_is_not_a_verb: `await rack.lead.call('wait');`,
+    lead_writes_stay_in_the_cli: `await rack.lead.call('merge', { step: 'S1' });`,
+    worker_verbs_are_not_in_v1: `await rack.lead.call('ask', { text: 'q' });`,
+    no_checklist_sync_in_v1: `await rack.plan.set(['x']);`,
     no_kill: `await (rack as unknown as Rack).kill('rs-dev-a');`,
     a_write_names_its_revision: `await rack.memory.set('k', 1, { scope: 'rack' });`,
     a_wait_names_real_states: `await rack.wait('rs-dev-a', ['idle']);`,

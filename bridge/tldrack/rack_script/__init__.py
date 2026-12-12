@@ -12,6 +12,8 @@ THE PARTS, each owning its own why:
 - `runner.mjs`: what Node runs. It loads the script (a body or a module) and writes its result or its error.
 - `rack.mjs`: the `rack` a script holds, the typed rack API; every call goes through its one `call`, held
   to a closed table of routes. `rack.d.ts` is its types, and what `tldrack run --api` prints.
+- `lead_relay.py`: for a LEAD's run, the socket its LEAD reads and tells go through, so the lead's key stays
+  in the CLI and never reaches the script.
 - `script_runs.py`: the bridge's half. One access decision (`RunnerAccess`), and a ring of recent
   runs holding metadata only: who ran, how long, which outcome, how many bytes. Never a value, a
   log line or a path.

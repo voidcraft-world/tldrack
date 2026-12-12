@@ -1,4 +1,5 @@
-// The rack API of `tldrack run`, version 1. EXPERIMENTAL and off unless the operator switched it on.
+// The rack API of `tldrack run`, version 1: the one documented surface. EXPERIMENTAL and off unless the
+// operator switched it on.
 //
 // A script is a BODY (`return` its result; `rack`, `args` and `scratch_dir` are in scope; no static
 // `import`, use `await import()`) or an ES MODULE (`export default` a value, or a function that gets
@@ -29,16 +30,16 @@ interface Rack {
         set(key: string, value: RackJson, options: { scope?: MemoryScope; if_rev: number }): Promise<MemoryRecord>; // if_rev 0 creates
         delete(key: string, options: { scope?: MemoryScope; if_rev: number }): Promise<{ key: string; removed_rev: number }>;
         list(options?: { scope?: MemoryScope; prefix?: string; limit?: number; before?: number }): Promise<{ records: MemoryRecord[]; next_before: number | null }>;
-    }; // scope defaults to 'rack'; a stale if_rev throws code 'stale_rev' with `current`
+    }; // scope defaults to 'rack'; a stale if_rev throws code 'stale_rev' with `current`; switched off: code 'off'
 
     plan: {
-        set(items: (string | { text: string; state?: ChecklistState })[], options?: { title?: string }): Promise<RackChecklist>; // this session's checklist
-        step(id: string, state?: ChecklistState, options?: { of?: string }): Promise<RackChecklist>; // default 'done'
-        get(session?: string): Promise<RackChecklist | null>; // yours, or the nearest above you
-        list(): Promise<RackJson>; // the rack's plans, as the PLANS page reads them
+        // A session's own checklist (`tldrack plan sync FILE.md` makes it): yours, or the nearest above you, or `of`'s.
+        step(item: string, state?: ChecklistState, options?: { of?: string }): Promise<RackChecklist>; // id or number; default 'done'
+        get(session?: string): Promise<RackChecklist | null>;
     };
 
     lead: {
+        // Only for the session that leads a run (else code 'not_lead'). Its key stays in `tldrack run`, never here.
         state(): Promise<RackJson>; // every run; reads, consumes nothing
         workers(): Promise<RackWorker[]>; // your run's steps joined with their rows
         call(verb: LeadVerb, payload?: { [key: string]: RackJson }): Promise<RackJson>;
@@ -53,8 +54,8 @@ interface Rack {
     readonly scratch_dir: string;
 }
 
-/** Reads and tells only: `status` (it marks news read), `wait`, spawn, close, merge and the rest stay in `tldrack lead`. */
-type LeadVerb = 'whoami' | 'receipt' | 'question' | 'peek' | 'tell' | 'brief' | 'ask' | 'progress';
+/** Reads and tells only: `status` (it marks news read), `wait`, spawn, merge, close, escalate, end, hold stay in `tldrack lead`. */
+type LeadVerb = 'whoami' | 'receipt' | 'question' | 'peek' | 'tell';
 type ChecklistState = 'todo' | 'working' | 'done';
 
 interface RackProgress { done: number; total: number; current: string | null; title?: string }
@@ -92,11 +93,12 @@ interface RackWorker {
     row: RackRow | null; // null while no live session holds the step
 }
 
-/** What every refused call throws. `code`: route_missing, refused, off, stale_rev, no_key, lead_never_waits, no_time, unreachable, timeout, bad_reply, not_allowed. */
+/** What every refused call throws. `code`: route_missing, refused, off, stale_rev, not_lead, no_key, lead_never_waits, no_time, unreachable, timeout, bad_reply, not_allowed, or the bridge's own. */
 interface RackError extends Error {
     name: 'RackError';
     code: string;
     verb: string;
     status: number | null;
-    current?: MemoryRecord | null;
+    current?: MemoryRecord | null; // stale_rev: the record as it stands
+    feature?: string; // off: the switch, such as 'shared_memory'
 }

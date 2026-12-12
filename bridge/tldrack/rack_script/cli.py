@@ -19,7 +19,9 @@ path. At most `script_runs.MAX_SCRIPT_BYTES` of UTF-8; `args` at most `MAX_ARGS`
 THE RACK'S CONTEXT (`rack_context`) is resolved here, once the bridge has said yes, and handed to Node
 in `runner.CONTEXT_ENV`, never written to a file: the status port, this pane and its session, whether
 this session is a LEAD (the bridge's word, `GET /lead/state?session=`; with no answer, whether this
-shell holds a lead's key), its run, that key, and the run's deadline, which every wait is clamped to.
+shell holds a lead's key), its run, and the run's deadline, which every wait is clamped to. The lead's
+key is NOT in it: a LEAD's run serves `lead_relay.py`, which adds the key in this process, and the
+context names only that relay's socket (`lead_socket`), so a script never holds the key.
 
 LIMITS. `--timeout` is whole seconds, default 100, more than 0 and under 600
 (`script_runs.timeout_error`). Node starts in a process group of its own. At the deadline the
@@ -62,6 +64,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
@@ -73,6 +76,7 @@ import click
 from tldrack import mission_cli, paths
 from tldrack.lead.keys import own_key
 from tldrack.rack_script import MIN_NODE_MAJOR, node_supported, node_version
+from tldrack.rack_script.lead_relay import LeadRelay
 from tldrack.rack_script.script_runs import (
     DEFAULT_TIMEOUT_SECONDS,
     ERROR,
@@ -225,9 +229,10 @@ def lead_view(session: str) -> dict | None:
     return view if isinstance(view.get("lead"), bool) else None
 
 
-def rack_context(timeout_s: int, args: tuple[str, ...]) -> dict[str, Any]:
-    """What rack.mjs needs to speak for this pane (module note). Resolved after the start was allowed, so a
-    refused run makes no call of its own."""
+def rack_context(timeout_s: int, args: tuple[str, ...]) -> tuple[dict[str, Any], str | None]:
+    """What rack.mjs needs to speak for this pane (module note), and, apart from it, the lead's key when this
+    session is the lead and this shell holds one: the relay's, never the script's. Resolved after the start was
+    allowed, so a refused run makes no call of its own."""
     try:
         session, lineage = mission_cli.own_session(), mission_cli.own_lineage()
     except (OSError, subprocess.SubprocessError):  # a tmux that does not answer: a script with no session of its own
@@ -236,17 +241,18 @@ def rack_context(timeout_s: int, args: tuple[str, ...]) -> dict[str, Any]:
     view = lead_view(session) if session is not None else None
     lead = view["lead"] if view is not None else key is not None
     run = view.get("run") if view is not None and isinstance(view.get("run"), str) else None
-    return {
+    context = {
         "v": 1,
         "port": mission_cli.status_port(),
         "pane": os.environ.get("TMUX_PANE") or None,
         "session": session,
         "role": "lead" if lead else "other",
         "run": run,
-        "lead_key": key,
+        "lead_socket": None,
         "deadline_ms": int(time.time() * 1000) + timeout_s * 1000,
         "args": list(args),
     }
+    return context, key if lead else None
 
 
 def kill_group(pgid: int, sig: int) -> None:
@@ -458,8 +464,11 @@ def run_script(text: str, source: str, timeout_s: int, args: tuple[str, ...] = (
             script = directory / "script.mjs"
             script.write_text(text, encoding="utf-8")
             argv = [node, str(RUNNER), str(script), str(directory / "result.json"), str(directory / "error.json"), str(directory)]
-            env = {**os.environ, CONTEXT_ENV: json.dumps(rack_context(timeout_s, args))}
-            ended = supervise(argv, timeout_s, stdout, stderr, interrupted=lambda: stops.caught is not None, env=env)
+            context, key = rack_context(timeout_s, args)
+            with LeadRelay(key, context["port"], context["pane"]) if key else nullcontext() as relay:
+                context["lead_socket"] = relay.socket_path if relay is not None else None
+                env = {**os.environ, CONTEXT_ENV: json.dumps(context)}
+                ended = supervise(argv, timeout_s, stdout, stderr, interrupted=lambda: stops.caught is not None, env=env)
             answer = envelope(run_id, directory, ended, timeout_s, stdout, stderr)
         record = {
             "run": run_id,

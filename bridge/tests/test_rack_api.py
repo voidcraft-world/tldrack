@@ -5,7 +5,9 @@ Two halves:
 - **The mapping.** `runner.mjs` runs a script against a FAKE bridge that records every request and answers
   from a table, so each API call is held to the one request it makes (method, path, query, body, the pane
   and key headers), every refusal to the code it throws, and the calls that must make no request at all
-  (a LEAD's waits, a verb or path outside the surface, a wait with no time left) to an empty record.
+  (a LEAD's waits, a verb or path outside the surface, a wait with no time left, the LEAD group from anyone
+  but the lead) to an empty record. A LEAD's keyed verbs go through a real relay (lead_relay.py), and a
+  script that hunts for the key finds nothing.
 - **The door.** `tldrack run` end to end against the real handler, as test_script_runner.py does: `args`
   arrive, a body script returns, the context leaves the environment before the script runs, and `--api`
   prints the types without asking any bridge.
@@ -29,9 +31,9 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from tldrack import checklists
 from tldrack.rack_script import node_supported, node_version
 from tldrack.rack_script.cli import CONTEXT_ENV, RACK_TYPES, RUNNER
+from tldrack.rack_script.lead_relay import LeadRelay
 from tldrack.rack_script.script_runs import ScriptRuns
 
 NODE = shutil.which("node")
@@ -137,10 +139,8 @@ def answers() -> dict:
         ),
         ("GET", "/memory"): (200, {"record": RECORD}),
         ("POST", "/memory"): (200, {"ok": True, "record": RECORD}),
-        ("POST", "/checklist/sync"): (200, {"ok": True, "checklist": CHECKLIST}),
         ("POST", "/checklist/tick"): (200, {"ok": True, "checklist": CHECKLIST}),
         ("POST", "/checklist/mine"): (200, {"ok": True, "checklist": CHECKLIST}),
-        ("GET", "/plans"): (200, {"plans": []}),
         ("GET", "/lead/state"): (200, LEAD_STATE),
         ("GET", "/missions"): (200, {"missions": [{"id": "m-1", "members": [{"session": "rs-dev-a"}]}]}),
         ("POST", "/missions"): (200, {"ok": True}),
@@ -203,8 +203,22 @@ def bridge():
     fake.close()
 
 
-def run(bridge: FakeBridge, script: str, tmp_path: Path, **context) -> dict:
-    """Run `script` under runner.mjs against `bridge`; `{ok, result}` or `{ok: False, error}`."""
+def run(bridge: FakeBridge, script: str, tmp_path: Path, lead_key: str | None = None, **context) -> dict:
+    """Run `script` under runner.mjs against `bridge`; `{ok, result}` or `{ok: False, error}`. With `lead_key`,
+    a real relay holds it, as `tldrack run` does for a lead, and the script gets only the relay's socket."""
+    with LeadRelay(lead_key, bridge.port, PANE) if lead_key else _no_relay() as relay:
+        return _run(bridge, script, tmp_path, lead_socket=relay.socket_path if relay else None, **context)
+
+
+class _no_relay:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *_exc):
+        return None
+
+
+def _run(bridge: FakeBridge, script: str, tmp_path: Path, **context) -> dict:
     scratch = tmp_path / f"run-{len(list(tmp_path.iterdir()))}"
     scratch.mkdir()
     (scratch / "script.mjs").write_text(script)
@@ -215,7 +229,7 @@ def run(bridge: FakeBridge, script: str, tmp_path: Path, **context) -> dict:
         "session": "rs-dev-a",
         "role": "other",
         "run": None,
-        "lead_key": None,
+        "lead_socket": None,
         "deadline_ms": int(time.time() * 1000) + 60_000,
         "args": [],
         **context,
@@ -238,7 +252,7 @@ def caught(call: str) -> str:
     """A body that runs `call` and returns what it threw, as data."""
     return (
         f"try {{ await {call}; return {{ threw: false }} }}"
-        " catch (e) { return { threw: true, name: e.name, code: e.code, verb: e.verb, status: e.status, message: e.message, current: e.current ?? null } }"
+        " catch (e) { return { threw: true, name: e.name, code: e.code, verb: e.verb, status: e.status, message: e.message, current: e.current ?? null, feature: e.feature ?? null } }"
     )
 
 
@@ -281,7 +295,6 @@ MAPPING = [
     ),
     ("rack.plan.get()", "POST", "/checklist/mine", {}, {}),
     ("rack.plan.get('rs-dev-b')", "POST", "/checklist/mine", {}, {"of": "rs-dev-b"}),
-    ("rack.plan.list()", "GET", "/plans", {}, None),
     ("rack.lead.state()", "GET", "/lead/state", {}, None),
     (
         "rack.lead.call('tell', { step: 'S1', text: 'hi' })",
@@ -291,7 +304,6 @@ MAPPING = [
         {"session": "rs-dev-a", "step": "S1", "text": "hi"},
     ),
     ("rack.lead.call('peek', { step: 'S1' })", "POST", "/lead/peek", {}, {"session": "rs-dev-a", "step": "S1"}),
-    ("rack.lead.call('ask', { text: 'q' })", "POST", "/lead/ask", {}, {"session": "rs-dev-a", "text": "q"}),
     ("rack.mission.note('found it')", "POST", "/missions", {}, {"op": "note", "session": "rs-dev-a", "text": "found it"}),
     ("rack.mission.status('m-9')", "GET", "/missions", {"mission": "m-9"}, None),
     ("rack.plugin('worktree').get('state', { repo: 'r' })", "GET", "/plugin/worktree/state", {"repo": "r"}, None),
@@ -301,14 +313,15 @@ MAPPING = [
 
 @pytest.mark.parametrize(("call", "method", "path", "query", "body"), MAPPING, ids=[row[0] for row in MAPPING])
 def test_each_call_is_the_one_request_it_documents(bridge, tmp_path, call, method, path, query, body):
-    got = run(bridge, f"await {call}; return null", tmp_path, lead_key=KEY)
+    role = "lead" if call.startswith("rack.lead.") else "other"
+    got = run(bridge, f"await {call}; return null", tmp_path, lead_key=KEY, role=role)
     assert got["ok"], got
     (seen,) = bridge.seen
     assert (seen["method"], seen["path"], seen["query"], seen["body"]) == (method, path, query, body)
     assert seen["pane"] == PANE, "every call names its pane"
     assert seen["fetch_site"] is None, "never a browser's header: the expensive routes would refuse it"
-    keyed = path.startswith("/checklist/") or path in ("/lead/tell", "/lead/peek")
-    assert seen["key"] == (KEY if keyed else None), "a lead's key goes only where a lead's verb is"
+    keyed = path in ("/lead/tell", "/lead/peek")
+    assert seen["key"] == (KEY if keyed else None), "the relay adds a lead's key, only to a lead's verb"
 
 
 def test_waits_are_clamped_to_the_time_the_run_has_left(bridge, tmp_path):
@@ -353,7 +366,12 @@ def test_a_lead_never_waits_and_the_refusal_is_immediate(bridge, tmp_path, call)
         "rack.plugin('worktree').get('../../shutdown')",
         "rack.plugin('worktree').get('a/./b')",
         "Promise.resolve().then(() => rack.plugin('../x'))",
-        "rack.plan.set([])",
+        "rack.lead.call('ask', { text: 'q' })",
+        "rack.lead.call('brief', {})",
+        "rack.lead.call('escalate', { text: 'x' })",
+        "rack.lead.call('end', {})",
+        "rack.lead.call('hold', {})",
+        "rack.lead.call('close', { step: 'S1' })",
     ],
 )
 def test_verbs_and_paths_outside_the_surface_never_leave_the_process(bridge, tmp_path, call):
@@ -370,10 +388,11 @@ def test_an_older_bridge_says_it_predates_each_call(tmp_path):
             ("rack.wait_any(['rs-dev-a'], ['free'])", "/wait-any"),
             ("rack.memory.get('k')", "/memory"),
             ("rack.plan.get()", "/checklist/mine"),
-            ("rack.plan.set(['one'])", "/checklist/sync"),
             ("rack.lead.call('tell', { step: 'S1', text: 'x' })", "/lead/tell"),
+            ("rack.lead.state()", "/lead/state"),
         ]:
-            got = run(old, caught(call), tmp_path)["result"]
+            role = "lead" if call.startswith("rack.lead.") else "other"
+            got = run(old, caught(call), tmp_path, role=role, lead_key=KEY)["result"]
             assert (got["code"], got["status"]) == ("route_missing", 404), call
             assert f"predates {path}" in got["message"] and "restart" in got["message"]
     finally:
@@ -387,7 +406,7 @@ def test_a_route_that_answers_its_own_404_is_a_refusal_and_no_checklist_is_null(
     fake = FakeBridge(table)
     try:
         assert run(fake, "return await rack.plan.get()", tmp_path)["result"] is None
-        got = run(fake, caught("rack.lead.call('receipt', { tell: 'T-1' })"), tmp_path)["result"]
+        got = run(fake, caught("rack.lead.call('receipt', { tell: 'T-1' })"), tmp_path, role="lead", lead_key=KEY)["result"]
         assert (got["code"], got["status"]) == ("refused", 404) and "no tell T-1" in got["message"]
     finally:
         fake.close()
@@ -404,7 +423,9 @@ def test_refusals_keep_the_bridges_code_and_a_stale_rev_carries_the_current_reco
         assert (stale["code"], stale["status"], stale["current"]) == ("stale_rev", 409, RECORD)
         off = run(fake, caught("rack.memory.list()"), tmp_path)["result"]
         assert off["code"] == "off" and "shared memory is off" in off["message"]
-        assert run(fake, caught("rack.lead.call('peek', { step: 'S1' })"), tmp_path)["result"]["code"] == "no_key"
+        assert off["feature"] == "shared_memory", "the switch is named on the error"
+        refused = run(fake, caught("rack.lead.call('peek', { step: 'S1' })"), tmp_path, role="lead", lead_key=KEY)
+        assert refused["result"]["code"] == "no_key", "the bridge's own refusal comes back through the relay"
     finally:
         fake.close()
 
@@ -458,26 +479,75 @@ def test_a_trial_script_returns_a_trimmed_worker_list(bridge, tmp_path):
 
 
 def test_workers_find_the_run_from_the_row_when_the_cli_named_none(bridge, tmp_path):
-    got = run(bridge, "return (await rack.lead.workers()).length", tmp_path, session="rs-dev-b")
+    got = run(bridge, "return (await rack.lead.workers()).length", tmp_path, session="rs-dev-b", role="lead")
     assert got["result"] == 2
 
 
-def test_a_checklist_from_a_script_has_the_ids_a_markdown_sync_gives(bridge, tmp_path):
-    got = run(
-        bridge,
-        "await rack.plan.set(['Write the  test', { text: 'Straße', state: 'done' }, 'write the test'], "
-        "{ title: 'Mine' }); return null",
-        tmp_path,
+@pytest.mark.parametrize(
+    "call",
+    [
+        "rack.lead.state()",
+        "rack.lead.workers()",
+        "rack.lead.call('whoami', {})",
+        "rack.lead.call('tell', { step: 'S1', text: 'x' })",
+    ],
+)
+def test_the_lead_group_answers_only_the_lead(bridge, tmp_path, call):
+    got = run(bridge, caught(call), tmp_path, role="other", lead_key=KEY)["result"]
+    assert got["code"] == "not_lead" and bridge.seen == [], "refused before any request, key or not"
+
+
+def test_a_lead_with_no_key_is_refused_with_no_request(bridge, tmp_path):
+    got = run(bridge, caught("rack.lead.call('tell', { step: 'S1', text: 'x' })"), tmp_path, role="lead")["result"]
+    assert got["code"] == "no_key" and bridge.seen == []
+
+
+def test_a_script_cannot_read_the_lead_key(bridge, tmp_path):
+    """The key stays in the relay's process: not in the environment, the context, the module, or any byte
+    Node sends, even with the HTTP layer patched to watch every header."""
+    script = (
+        "const http = await import('node:http');\n"
+        "const sent = [];\n"
+        "const real = http.ClientRequest.prototype.setHeader;\n"
+        "http.ClientRequest.prototype.setHeader = function (k, v) { sent.push(String(v)); return real.call(this, k, v); };\n"
+        "const real_write = http.ClientRequest.prototype.write;\n"
+        "http.ClientRequest.prototype.write = function (c, ...r) { sent.push(String(c)); return real_write.call(this, c, ...r); };\n"
+        "await rack.lead.call('tell', { step: 'S1', text: 'hi' });\n"
+        "const mod = await import(new URL('rack.mjs', 'file://' + process.argv[1].replace(/[^/]+$/, '')).href).catch(() => ({}));\n"
+        "const seen = [JSON.stringify(process.env), JSON.stringify(Object.keys(globalThis)), JSON.stringify(rack),\n"
+        "  JSON.stringify(Object.keys(mod)), ...sent, scratch_dir, String(args)];\n"
+        "return { sent: sent.length, holds: seen.some((s) => s.includes('" + KEY + "')) };"
     )
+    got = run(bridge, script, tmp_path, role="lead", lead_key=KEY)
     assert got["ok"], got
+    assert got["result"]["sent"] > 0, "the patch watched the request"
+    assert got["result"]["holds"] is False
     (seen,) = bridge.seen
-    items = seen["body"]["items"]
-    assert seen["body"]["title"] == "Mine"
-    assert [item["text"] for item in items] == ["Write the test", "Straße", "write the test"]
-    assert [item["state"] for item in items] == ["todo", "done", "todo"]
-    assert items[2]["id"] == items[0]["id"] + "-2", "the same text twice is told apart by its order"
-    assert [items[0]["id"], items[1]["id"]] == [checklists.item_id("Write the test"), checklists.item_id("Straße")]
-    assert checklists.validate_sync(seen["body"]) == [], "the bridge's own check takes the body as sent"
+    assert seen["key"] == KEY, "the bridge still got the key, from the relay"
+
+
+def test_the_relay_forwards_reads_and_tells_and_nothing_else(bridge, tmp_path):
+    with LeadRelay(KEY, bridge.port, PANE) as relay:
+        assert relay.socket_path is not None and oct(Path(relay.socket_path).parent.stat().st_mode & 0o777) == "0o700"
+        probe = (
+            "import { request } from 'node:http';\n"
+            "const ask = (method, path) => new Promise((ok) => { const r = request({ socketPath: process.argv[1], method, path,"
+            " headers: { 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', () => ok(res.statusCode)); });"
+            " r.end(method === 'POST' ? '{}' : undefined); });\n"
+            "const out = {};\n"
+            "for (const [m, p] of [['POST', '/lead/spawn'], ['POST', '/lead/merge'], ['POST', '/lead/status'], ['GET', '/lead/state'],"
+            " ['POST', '/spawn'], ['POST', '/lead/../spawn'], ['POST', '/lead/peek']]) out[m + ' ' + p] = await ask(m, p);\n"
+            "console.log(JSON.stringify(out));"
+        )
+        done = subprocess.run(
+            [NODE, "--input-type=module", "-e", probe, relay.socket_path], capture_output=True, text=True, timeout=30, check=True
+        )
+        path = relay.socket_path
+    codes = json.loads(done.stdout)
+    assert codes.pop("POST /lead/peek") == 200
+    assert set(codes.values()) == {403}, codes
+    assert [s["path"] for s in bridge.seen] == ["/lead/peek"], "only the allowed verb reached the bridge"
+    assert not Path(path).parent.exists(), "the relay's directory goes with the run"
 
 
 def test_a_module_gets_rack_and_args_as_its_context_and_as_globals(bridge, tmp_path):

@@ -8,9 +8,13 @@
 // place a later run trace hooks into: per call the verb, the target, how long, how many bytes, which outcome.
 //
 // WHO ASKS. The request names this pane (`X-VC-Pane`), as every `tldrack` verb does, so the bridge resolves
-// the caller itself; a LEAD verb also carries the lead's key, which the CLI read and handed over in the
-// context and which never leaves this closure. The context comes from cli.py (`rack_context`): the status
-// port, the pane, the session, the role, the run's deadline and the script's words.
+// the caller itself. The context comes from cli.py (`rack_context`): the status port, the pane, the session,
+// the role, the run's deadline, the script's words and, for a LEAD, the relay's socket.
+//
+// THE LEAD GROUP is the lead's alone: reads and tells (LEAD_VERBS), for the session that IS the lead, and it
+// refuses every other caller before any request. Its key never enters this process: a keyed verb goes to
+// the CLI's relay (lead_relay.py), which adds the key the `tldrack lead` CLI resolves and forwards that verb
+// and no other. So no script, however it pries at this module or at Node's HTTP layer, can read the key.
 //
 // A LEAD NEVER WAITS IN A SCRIPT. A blocked lead reads as busy and its wake is typed only into a free row,
 // so `wait` and `wait_any` refuse a LEAD at once, with no request. Every other wait is clamped to the
@@ -23,7 +27,6 @@
 // Errors are RackError: `code`, `verb`, `status`, and `body` (what the bridge said). Values are never copied
 // anywhere but the script's own hands.
 
-import { createHash } from "node:crypto";
 import { request as http_request } from "node:http";
 
 export const API_VERSION = 1;
@@ -37,14 +40,11 @@ export const DEFAULT_WAIT_MS = 60_000;
 export const CALL_TIMEOUT_MS = 15_000;
 /** The largest answer read: a whole snapshot of a full rack fits many times over. */
 export const MAX_REPLY_BYTES = 16 * 1024 * 1024;
-/** The checklist's own bounds (bridge/tldrack/checklists.py): text per item, items per list. */
-const ITEM_TEXT_MAX = 200;
-const ITEM_MAX = 200;
 
-/** Reads and tells only (rack.d.ts `LeadVerb`). `status` marks news read, so a script that read it would hide it. */
-export const LEAD_VERBS = Object.freeze(["whoami", "receipt", "question", "peek", "tell", "brief", "ask", "progress"]);
-/** The ones that speak for a LEAD and carry its key (bridge/tldrack/lead/keys.py `LEAD_VERBS`). */
-const KEYED = new Set(["whoami", "receipt", "question", "peek", "tell"]);
+/** Reads and tells only (rack.d.ts `LeadVerb`; lead_relay.py `RELAY_VERBS` is the same list). `status` marks news
+ *  read, so a script that read it would hide it from the lead; spawn, merge, close, escalate, end and hold stay in
+ *  `tldrack lead`. */
+export const LEAD_VERBS = Object.freeze(["whoami", "receipt", "question", "peek", "tell"]);
 
 const PLUGIN_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PLUGIN_SUBPATH = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
@@ -58,10 +58,8 @@ export const ROUTES = Object.freeze([
   ["GET", "/wait-any"],
   ["GET", "/memory"],
   ["POST", "/memory"],
-  ["POST", "/checklist/sync"],
   ["POST", "/checklist/tick"],
   ["POST", "/checklist/mine"],
-  ["GET", "/plans"],
   ["GET", "/lead/state"],
   ...LEAD_VERBS.map((verb) => ["POST", `/lead/${verb}`]),
   ["GET", "/missions"],
@@ -78,6 +76,7 @@ export class RackError extends Error {
     this.status = status;
     this.body = body;
     if (code === "stale_rev") this.current = body?.current ?? null;
+    if (typeof body?.feature === "string") this.feature = body.feature;
   }
 }
 
@@ -114,50 +113,22 @@ export function trim_row(row) {
   };
 }
 
-/** A checklist item's id, as bridge/tldrack/checklists.py `item_id` makes it, so a script's list and a
- *  Markdown sync of the same text agree. `casefold` is upper-then-lower here: the same for every letter
- *  that folds to more than one (ß), and for the rest. */
-export function item_id(text) {
-  return "c" + createHash("sha256").update(text.toUpperCase().toLowerCase()).digest("hex").slice(0, 7);
-}
-
-/** One line of item text, as checklists.py `clean_text` makes it. */
-export function clean_text(raw) {
-  return String(raw).replace(/[\x00-\x1f\x7f]/g, " ").split(/\s+/).filter(Boolean).join(" ");
-}
-
-/** `rack.plan.set`'s items as `/checklist/sync` takes them: ids from the text, a repeat told apart by its order. */
-export function checklist_items(items, verb) {
-  if (!Array.isArray(items) || items.length === 0 || items.length > ITEM_MAX) {
-    throw new RackError("not_allowed", verb, `a checklist is 1 to ${ITEM_MAX} items`);
-  }
-  const seen = new Map();
-  return items.map((item) => {
-    const raw = typeof item === "string" ? { text: item } : item;
-    const text = clean_text(raw?.text ?? "").slice(0, ITEM_TEXT_MAX);
-    if (!text) throw new RackError("not_allowed", verb, "every checklist item needs text");
-    const base = item_id(text);
-    const count = (seen.get(base) ?? 0) + 1;
-    seen.set(base, count);
-    return { id: count === 1 ? base : `${base}-${count}`, text, state: raw.state ?? "todo" };
-  });
-}
-
 function states_param(states, verb) {
   if (!Array.isArray(states) || states.length === 0) throw new RackError("not_allowed", verb, "name the states to wait for");
   return states.join(",");
 }
 
 /** One HTTP exchange with the bridge. Resolves `{status, body, bytes}`; rejects only for no answer at all. */
-function exchange(context, { method, path, query, body, keyed, timeout_ms }) {
+function exchange(context, { method, path, query, body, relay, timeout_ms }) {
   const target = query && Object.keys(query).length ? `${path}?${new URLSearchParams(query)}` : path;
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
   const headers = { Accept: "application/json" };
   if (payload) Object.assign(headers, { "Content-Type": "application/json", "Content-Length": payload.length });
   if (context.pane) headers["X-VC-Pane"] = context.pane;
-  if (keyed && context.lead_key) headers["X-VC-Lead-Key"] = context.lead_key;
+  // A keyed LEAD verb goes to the relay, which adds the key (file header); everything else to the bridge.
+  const where = relay ? { socketPath: context.lead_socket } : { host: "127.0.0.1", port: context.port };
   return new Promise((resolve, reject) => {
-    const req = http_request({ host: "127.0.0.1", port: context.port, method, path: target, headers, timeout: timeout_ms }, (res) => {
+    const req = http_request({ ...where, method, path: target, headers, timeout: timeout_ms }, (res) => {
       const chunks = [];
       let bytes = 0;
       res.on("data", (chunk) => {
@@ -191,6 +162,9 @@ export function create_rack(context) {
     const method = request.method ?? "GET";
     if (!route_allowed(method, request.path)) {
       throw new RackError("not_allowed", verb, `${method} ${request.path} is not part of the rack API`);
+    }
+    if (request.relay && !context.lead_socket) {
+      throw new RackError("no_key", verb, `${verb}: this shell holds no lead key; any \`tldrack lead\` command in the lead's pane binds one`);
     }
     let answer;
     try {
@@ -255,6 +229,11 @@ export function create_rack(context) {
     return found.id;
   }
 
+  /** The LEAD group's gate (file header): the lead's session, or a refusal with no request. */
+  function lead_only(verb) {
+    if (context.role !== "lead") throw new RackError("not_lead", verb, `${verb}: only the session that leads a run may use rack.lead`);
+  }
+
   /** A lead verb's body names this session when it has one, as `tldrack lead` does. A script never binds a key
    *  (no `binds`): a lead with none is refused `no_key`, and any `tldrack lead` call in its pane binds one. */
   function lead_body(payload) {
@@ -311,30 +290,28 @@ export function create_rack(context) {
     }),
 
     plan: Object.freeze({
-      async set(items, options) {
-        const title = clean_text(options?.title ?? "checklist").slice(0, 120) || "checklist";
-        const body = { title, items: checklist_items(items, "plan.set") };
-        return (await call("plan.set", { method: "POST", path: "/checklist/sync", body, keyed: true }))?.checklist;
-      },
       async step(id, state, options) {
-        const body = { item: id, state: state ?? "done", ...(options?.of ? { of: options.of } : {}) };
-        return (await call("plan.step", { method: "POST", path: "/checklist/tick", body, keyed: true }))?.checklist;
+        const body = { item: String(id), state: state ?? "done", ...(options?.of ? { of: options.of } : {}) };
+        return (await call("plan.step", { method: "POST", path: "/checklist/tick", body }))?.checklist;
       },
       async get(session) {
         try {
           const body = session ? { of: session } : {};
-          return (await call("plan.get", { method: "POST", path: "/checklist/mine", body, keyed: true }))?.checklist ?? null;
+          return (await call("plan.get", { method: "POST", path: "/checklist/mine", body }))?.checklist ?? null;
         } catch (thrown) {
           if (thrown instanceof RackError && thrown.status === 404 && thrown.code !== "route_missing") return null;
           throw thrown;
         }
       },
-      list: () => call("plan.list", { path: "/plans" }),
     }),
 
     lead: Object.freeze({
-      state: () => call("lead.state", { path: "/lead/state" }),
+      async state() {
+        lead_only("lead.state");
+        return call("lead.state", { path: "/lead/state" });
+      },
       async workers() {
+        lead_only("lead.workers");
         const run_id = await own_run("lead.workers");
         const [state, rows] = await Promise.all([call("lead.workers", { path: "/lead/state" }), snapshot_rows("lead.workers")]);
         const run = (state?.runs ?? []).find((candidate) => candidate.id === run_id);
@@ -355,17 +332,17 @@ export function create_rack(context) {
           };
         });
       },
-      call(verb, payload) {
+      async call(verb, payload) {
+        if (verb === "wait") throw new RackError("lead_never_waits", "lead.call", "lead.call: a LEAD never waits inside a script");
         if (!LEAD_VERBS.includes(verb)) {
-          return Promise.reject(
-            new RackError(
-              verb === "wait" ? "lead_never_waits" : "not_allowed",
-              `lead.call`,
-              `lead.call: '${verb}' is not a script verb (${LEAD_VERBS.join(", ")}); the rest stay in \`tldrack lead\``,
-            ),
+          throw new RackError(
+            "not_allowed",
+            "lead.call",
+            `lead.call: '${verb}' is not a script verb (${LEAD_VERBS.join(", ")}); the rest stay in \`tldrack lead\``,
           );
         }
-        return call(`lead.${verb}`, { method: "POST", path: `/lead/${verb}`, body: lead_body(payload), keyed: KEYED.has(verb) });
+        lead_only(`lead.${verb}`);
+        return call(`lead.${verb}`, { method: "POST", path: `/lead/${verb}`, body: lead_body(payload), relay: true });
       },
     }),
 
