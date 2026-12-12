@@ -37,6 +37,12 @@ WHAT AN OPTED-IN SESSION HEARS. The runner is advertised in exactly one place: t
 `RunnerSwitch.session_on` says yes (`RUNNER_PROMPT`). `tldrack run` (and `--api`, which prints the API's
 types) asks the bridge the same question first (`GET /script-runs/access`) and runs or prints nothing on
 a no. So with the switch off no session learns of the runner, and no session in the other arm does.
+
+WHICH ARM. While the switch is on, every eligible Claude session is in one of two arms: `on` (opted in)
+or `off` (launched without the opt-in), and `RunnerSwitch.arm` says which. A session of another kind,
+or any session while the switch is off, is in neither: it is not part of the comparison. The arm each
+conversation was in when its prompt was answered is logged by `trial_arms.py`, the comparison's only
+record of who was in which arm.
 """
 
 from __future__ import annotations
@@ -46,6 +52,10 @@ from collections.abc import Callable, Mapping
 
 from tldrack.profiles import PROFILE_OPTION, RUNNER_KIND_REFUSAL, RUNNER_KINDS, RUNNER_TRIAL_OPTION, clean_runner_trial
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
+
+#: The trial's two arms (module docstring § Which arm).
+ARM_ON, ARM_OFF = "on", "off"
+ARMS = (ARM_ON, ARM_OFF)
 
 #: The one read of a live session's stamps: lineage, opt-in, profile, joined like the snapshot's fields.
 TRIAL_FIELD_SEP = "\x1f"
@@ -124,14 +134,22 @@ class RunnerSwitch:
         return bool(self._rack_on())
 
     def session_on(self, session: str) -> bool:
+        return self.arm(session) == ARM_ON
+
+    def arm(self, session: str) -> str | None:
+        """Which arm of the trial `session` is in right now: `ARM_ON` (opted in), `ARM_OFF` (an eligible
+        Claude session launched without the opt-in), or None: the switch is off, tmux cannot say, or the
+        session is of a kind the trial leaves out (module docstring § Which arm)."""
         # The switch first: off, nothing of the session is read at all.
         if not self.rack_on():
-            return False
+            return None
         stamped = (self._stamps or read_stamps)(session)
         if stamped is None:
-            return False
+            return None
         lineage, stamp, profile = stamped
-        if not trial_bound(stamp, lineage) or kind_refusal(self._kind_of(profile)) is not None:
-            return False
+        if kind_refusal(self._kind_of(profile)) is not None:
+            return None
         hinted = self._hinted_profile(session)
-        return hinted is None or kind_refusal(self._kind_of(hinted)) is None
+        if hinted is not None and kind_refusal(self._kind_of(hinted)) is not None:
+            return None
+        return ARM_ON if trial_bound(stamp, lineage) else ARM_OFF

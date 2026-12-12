@@ -190,6 +190,12 @@ class SessionCostStore:
             if changed:
                 self._persist_locked()
 
+    def conversations(self) -> dict[str, dict[str, Any]]:
+        """Every conversation the store still holds: `{usd, tmux, seen}` by conversation id, a copy. The
+        session ledger keeps these past `FORGET_SESSION_SECONDS` (`ledger/side_ledgers.py` `fold_session_costs`)."""
+        with self._lock:
+            return {sid: dict(row) for sid, row in self._sessions.items()}
+
     def _tmux_of_locked(self, sid: str) -> str | None:
         row = self._sessions.get(sid)
         return row.get("tmux") if row else None

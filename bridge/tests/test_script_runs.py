@@ -41,6 +41,9 @@ class On:
     def session_on(self, session: str) -> bool:
         return session not in self.off
 
+    def arm(self, session: str) -> str | None:
+        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
+
 
 def ended(run_id: str, outcome: str = "ok", **over) -> dict:
     return {

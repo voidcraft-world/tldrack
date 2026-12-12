@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.ledger import archive
-from tldrack.ledger.claude_fold import HEAD_BYTES, SKIP_HEADS
+from tldrack.ledger.claude_fold import HEAD_BYTES, SKIP_HEADS, opens_turn
 from tldrack.ledger.relay import rack_tag
 from tldrack.pane_typist import RACK_TAGS
 
@@ -451,6 +451,9 @@ class FileMeasure:
     calls: dict[str, Call] = field(default_factory=dict)
     prompts_lead: bool = False
     prompts_worker: bool = False
+    #: Turns opened in the main files, each entry once (`claude_fold.opens_turn`). Claude only: a Codex
+    #: rollout leaves it 0, and the runner trial that reads it is Claude only (`rack_script/trial.py`).
+    turns: int = 0
     tool_calls: int = 0
     undecodable_lines: int = 0
     #: The ledger file being read now, stamped on each call it makes.
@@ -505,6 +508,8 @@ def measure_claude(
             m.seen.add(uuid)
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
+        if prompts and entry["type"] == "user" and opens_turn(entry, content):
+            m.turns += 1
         blocks: list[Any] = content if isinstance(content, list) else [content] if isinstance(content, str) else []
         for block in blocks:
             if isinstance(block, str):
@@ -757,33 +762,17 @@ def measure(
     if end is None:
         return {"window": None, "cohorts": {}, "note": "the ledger holds no sessions"}
     start = end - days * 86400
-    rows = conn.execute(
-        """SELECT f.id, f.path, f.archive_path, f.archived_bytes, s.source, s.kind, s.session_id,
-                  s.parent_session_id, s.started_at, s.ended_at, s.first_prompt, s.cwd
-           FROM sessions s JOIN files f ON f.id = s.file_id
-           WHERE s.started_at >= ? AND s.started_at <= ?""",
-        (start, end),
-    ).fetchall()
+    rows = window_rows(conn, start, end)
     excluded = Counter(r["kind"] for r in rows if r["kind"] not in SESSION_KINDS)
     threads = _threads([r for r in rows if r["kind"] in SESSION_KINDS])
 
     cohorts: dict[str, list[Conversation]] = {name: [] for name in COHORTS}
     orphans = 0
     for files in threads:
-        conversation = Conversation(FileMeasure(), Counter(), files[0]["source"])
-        has_main = any(r["kind"] == "main" for r in files)
-        orphans += not has_main
-        for r in files:
-            src = read(r)
-            conversation.measure.file_id = r["id"]
-            reader = measure_codex if r["source"] == "codex" else measure_claude
-            reader(src.lines, ports, into=conversation.measure, prompts=r["kind"] == "main")
-            conversation.origins[src.origin] += 1
-        m = conversation.measure
-        cohort = "lead" if m.prompts_lead else "worker" if m.prompts_worker else "plain"
-        if cohort == "plain" and not m.calls:
-            continue
-        cohorts[cohort].append(conversation)
+        orphans += not any(r["kind"] == "main" for r in files)
+        conversation = measure_thread(files, ports, read)
+        if conversation.in_sample():
+            cohorts[conversation.cohort].append(conversation)
 
     result: dict[str, Any] = {
         "window": {"start": start, "end": end, "days": days},
@@ -811,6 +800,48 @@ class Conversation:
     measure: FileMeasure
     origins: Counter
     source: str
+
+    @property
+    def cohort(self) -> str:
+        """`lead`, `worker` or `plain`, by the main files' prompts (module docstring § Cohorts)."""
+        return "lead" if self.measure.prompts_lead else "worker" if self.measure.prompts_worker else "plain"
+
+    def in_sample(self) -> bool:
+        """Every lead and worker conversation; a plain one only with at least one rack call."""
+        return self.cohort != "plain" or bool(self.measure.calls)
+
+
+def window_rows(conn: sqlite3.Connection, start: float, end: float) -> list[sqlite3.Row]:
+    """Every conversation file whose session started in [start, end], with what `_threads` and `read_file` need."""
+    return conn.execute(
+        """SELECT f.id, f.path, f.archive_path, f.archived_bytes, s.source, s.kind, s.session_id,
+                  s.parent_session_id, s.started_at, s.ended_at, s.first_prompt, s.cwd
+           FROM sessions s JOIN files f ON f.id = s.file_id
+           WHERE s.started_at >= ? AND s.started_at <= ?""",
+        (start, end),
+    ).fetchall()
+
+
+def measure_thread(files: list[sqlite3.Row], ports: frozenset[int] = BRIDGE_PORTS, read=read_file) -> Conversation:
+    """One conversation (a `_threads` entry), every file read into one measure, the thread's own first."""
+    conversation = Conversation(FileMeasure(), Counter(), files[0]["source"])
+    for r in files:
+        src = read(r)
+        conversation.measure.file_id = r["id"]
+        reader = measure_codex if r["source"] == "codex" else measure_claude
+        reader(src.lines, ports, into=conversation.measure, prompts=r["kind"] == "main")
+        conversation.origins[src.origin] += 1
+    return conversation
+
+
+def threads(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
+    """The conversations among `rows`, session kinds only: `_threads`, for another protocol's reader."""
+    return _threads([r for r in rows if r["kind"] in SESSION_KINDS])
+
+
+def cohort_numbers(conversations: list[Conversation]) -> dict[str, Any]:
+    """`_cohort`'s numbers for any group of conversations, for another protocol's reader (the trial's arms)."""
+    return _cohort(conversations)
 
 
 def _threads(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:

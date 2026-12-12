@@ -30,6 +30,7 @@ from tldrack.rack_script import trial
 from tldrack.rack_script.cli import RACK_TYPES
 from tldrack.rack_script.script_runs import NO_PANE, RUNNER_OFF, SESSION_OFF
 from tldrack.rack_script.trial import RUNNER_PROMPT
+from tldrack.rack_script.trial_arms import TrialArmLog
 from tldrack.restore import plan_restore, restore_argv
 from tldrack.session_records import SessionRecordStore
 from tldrack.snapshot import TMUX_FIELD_SEP, PaneSessionCache, parse_tmux_panes
@@ -90,6 +91,8 @@ def rack(tmp_path, stamps):
     switches.save({"set": {SCRIPT_RUNNER: True}})
     store = StatusStore()
     records = SessionRecordStore(tmp_path / "records.json")
+    panes = dict(PANES)
+    pane_sessions = PaneSessionCache(read=lambda: dict(panes))
     cls = build_status_handler(
         store=store,
         icon_store=SessionIconStore(tmp_path / "icons.json"),
@@ -100,9 +103,10 @@ def rack(tmp_path, stamps):
         start_dir=str(tmp_path),
         profiles=registry,
         records=records,
-        pane_sessions=PaneSessionCache(read=lambda: dict(PANES)),
+        pane_sessions=pane_sessions,
         settings=DEV_SETTINGS,
         features=switches,
+        trial_arms=TrialArmLog(tmp_path / "trial-arms.jsonl"),
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -116,6 +120,7 @@ def rack(tmp_path, stamps):
     h.path = "/"
     h.switches, h.store, h.records, h.registry, h.tmp = switches, store, records, registry, tmp_path
     h.stamps, h.reads = stamps
+    h.panes, h.pane_sessions = panes, pane_sessions
     return h
 
 
@@ -123,9 +128,9 @@ def switch(h, on: bool) -> None:
     h.switches.save({"set": {SCRIPT_RUNNER: on}})
 
 
-def prompt_context(h, pane: str) -> str:
+def prompt_context(h, pane: str, conversation: str = "6f1c2a3b-0000-4000-8000-1234567890ab") -> str:
     """What the agent in `pane` is told on its next prompt (the http relay's answer)."""
-    raw = json.dumps({"prompt": "go", "session_id": "6f1c2a3b-0000-4000-8000-1234567890ab"}).encode()
+    raw = json.dumps({"prompt": "go", "session_id": conversation}).encode()
     h.path = "/hook?event=UserPromptSubmit"
     h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw)), "X-VC-Pane": pane}
     h.rfile = io.BytesIO(raw)
@@ -470,3 +475,72 @@ def test_the_cli_prints_the_api_to_the_opted_in_arm_only_and_to_nobody_once_the_
         assert (refused.returncode, refused.stdout) == (3, "") and "off for this rack" in refused.stderr
     finally:
         server.shutdown()
+
+
+# ── the arm each conversation was in (rack_script/trial_arms.py) ────────────
+
+
+def logged_arms(h) -> list[tuple[str, str, str | None]]:
+    path = h.tmp / "trial-arms.jsonl"
+    if not path.exists():
+        return []
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    return [(row["session_id"], row["arm"], row["tmux"]) for row in rows]
+
+
+CONV_A, CONV_B, CONV_C = "conv-arm-on-1", "conv-arm-off-1", "conv-arm-c-1"
+
+
+def test_each_conversation_is_logged_in_the_arm_its_prompt_was_answered_in(rack):
+    assert RUNNER_PROMPT in prompt_context(rack, "%1", CONV_A)
+    assert RUNNER_PROMPT not in prompt_context(rack, "%2", CONV_B)
+    prompt_context(rack, "%1", CONV_A)  # every prompt asks; a conversation is logged once
+    assert logged_arms(rack) == [(CONV_A, "on", "rs-dev-a"), (CONV_B, "off", "rs-dev-b")]
+
+
+def test_a_session_outside_the_comparison_logs_no_arm(rack):
+    # Another kind of CLI is in neither arm.
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, "", "codex")
+    prompt_context(rack, "%3", CONV_C)
+    # A pane tmux cannot read, and a conversation id that is not one.
+    rack.stamps.pop("rs-dev-a")
+    prompt_context(rack, "%1", CONV_A)
+    prompt_context(rack, "%2", "../not-an-id")
+    assert logged_arms(rack) == []
+
+
+def test_with_the_switch_off_no_arm_is_logged_and_none_is_read(rack):
+    switch(rack, False)
+    rack.reads.clear()
+    prompt_context(rack, "%1", CONV_A)
+    prompt_context(rack, "%2", CONV_B)
+    assert logged_arms(rack) == [] and rack.reads == []
+
+
+def test_a_rename_keeps_the_conversation_in_its_arm(rack):
+    prompt_context(rack, "%1", CONV_A)
+    # tmux renamed the session: its stamps move with it, the pane keeps its id, and /rename-session
+    # invalidates the pane map (snapshot.PaneSessionCache).
+    rack.stamps["rs-dev-a2"] = rack.stamps.pop("rs-dev-a")
+    rack.panes["%1"] = "rs-dev-a2"
+    rack.pane_sessions.invalidate()
+    rack.reads.clear()
+    assert RUNNER_PROMPT in prompt_context(rack, "%1", CONV_A)  # still in the trial, under the new name
+    assert rack.reads == ["rs-dev-a2"]
+    # The conversation id is the key: the same conversation is not logged again under its new name.
+    assert logged_arms(rack) == [(CONV_A, "on", "rs-dev-a")]
+
+
+def comparison(h) -> tuple[int, dict]:
+    h.path = "/ledger/trial-arms?sample=phase2"
+    h.headers = {}
+    h._handle_trial_arms()
+    return h.recorded.status, h.recorded.body
+
+
+def test_the_comparison_route_answers_only_while_the_switch_is_on(rack):
+    status, body = comparison(rack)
+    assert status == 503 and "No conversations indexed" in body["error"]  # on, and no ledger yet
+    switch(rack, False)
+    status, body = comparison(rack)
+    assert (status, body["code"]) == (403, RUNNER_OFF)

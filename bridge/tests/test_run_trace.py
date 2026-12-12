@@ -41,6 +41,9 @@ class Switch:
     def session_on(self, session: str) -> bool:
         return self.on
 
+    def arm(self, session: str) -> str | None:
+        return None if not self.rack_on() else "on" if self.session_on(session) else "off"
+
 
 def totals(calls: int = 0, **over) -> dict:
     return {

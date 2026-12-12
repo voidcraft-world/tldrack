@@ -11,6 +11,13 @@ after a rotation, a restart or a shrink inserts nothing twice (`bridge_rows` is 
 `(source, row_key)`). Paths are spelled here, not imported from a plugin (a bridge module may not
 import a plugin), so a plugin that lists these stores spells the same names.
 
+Two sources serve the runner trial's comparison (`ledger/trial_arms.py`). `trial-arms` is the bridge's
+log of which arm each conversation was in (`rack_script/trial_arms.py`), append-only like the rest.
+`session-costs` is not a log: the cost store (`session_costs.py`) keeps each conversation's latest
+running total and forgets a conversation after `KEEP_DAYS`, so `fold_session_costs` copies each
+conversation's total into one row keyed by its conversation id and updates that row in place when the
+total moves. Once the store forgets a conversation, its row keeps the last total it held.
+
 The CLIs' `history.jsonl` files are the prompt log each keeps for up-arrow recall. Claude's outlives
 its transcripts (it reaches back months while `projects/` holds 30 days), so it is the only record
 left of every prompt typed before this ledger existed.
@@ -29,11 +36,16 @@ from tldrack import paths, permission_ledger
 from tldrack.decisions import JUDGE_NAME, LEDGER_NAME, decisions_dir
 from tldrack.ledger.claude_fold import iso_epoch
 from tldrack.ledger.fold import clip
+from tldrack.rack_script.trial_arms import SIDE_LEDGER_SOURCE as TRIAL_ARMS_SOURCE
+from tldrack.rack_script.trial_arms import resolve_arms_path
+from tldrack.session_costs import SessionCostStore
 
 ROW_DATA_MAX = 64 * 1024
 ACTIVITY_LOG_ENV = "TLDRACK_ACTIVITY_LOG_PATH"
 ACTIVITY_LOG_NAME = "rack-activity.jsonl"
 LAYA_OPERATOR_LOG = "agent-open-work-operator.jsonl"
+#: One row per conversation with a reported cost, updated in place (module docstring).
+SESSION_COSTS_SOURCE = "session-costs"
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,7 @@ def side_ledgers(
     except OSError:
         activity_files = []
     out.extend(SideLedger("rack-activity", path) for path in activity_files)
+    out.append(SideLedger(TRIAL_ARMS_SOURCE, resolve_arms_path(env)))
     decisions = decisions_dir(env)
     out.append(SideLedger("decisions", decisions / LEDGER_NAME))
     out.append(SideLedger("decision-judge", decisions / JUDGE_NAME))
@@ -128,3 +141,33 @@ def parse_row(source: str, line: bytes) -> tuple[str, float | None, str | None, 
     if len(data) > ROW_DATA_MAX:
         data = json.dumps({"truncated": True, "head": clip(data, ROW_DATA_MAX - 100)})
     return key, ts, session, kind, data
+
+
+def fold_session_costs(conn: Any, costs_path: Path) -> int:
+    """Copy each conversation's running total from the cost store into `bridge_rows` (module docstring).
+    Returns how many rows were added or changed. A missing or unreadable store adds nothing."""
+    store = SessionCostStore(costs_path)
+    rows = [
+        (
+            SESSION_COSTS_SOURCE,
+            conversation,
+            row["seen"] or None,
+            conversation,
+            None,
+            json.dumps(
+                {"session_id": conversation, "usd": row["usd"], "tmux": row["tmux"]}, sort_keys=True, separators=(",", ":")
+            ),
+        )
+        for conversation, row in sorted(store.conversations().items())
+    ]
+    if not rows:
+        return 0
+    before = conn.total_changes
+    # The total only ever reflects the store's latest reading; `seen` alone moving is not a change.
+    conn.executemany(
+        "INSERT INTO bridge_rows (source, row_key, ts, session, kind, data) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (source, row_key) DO UPDATE SET ts = excluded.ts, session = excluded.session, data = excluded.data "
+        "WHERE bridge_rows.data IS NOT excluded.data",
+        rows,
+    )
+    return conn.total_changes - before
