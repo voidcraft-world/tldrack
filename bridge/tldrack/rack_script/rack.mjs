@@ -4,8 +4,11 @@
 // ONE DOOR. Every method builds a request and hands it to `call`, the only function here that reaches the
 // bridge. `call` holds the request to ROUTES, a closed table of methods and paths, before anything leaves
 // this process, so a script reaches exactly the documented surface and nothing an operator keeps for
-// themselves (spawn, kill, shutdown, settings writes, inbox answers, a plugin POST). It is also the one
-// place a later run trace hooks into: per call the verb, the target, how long, how many bytes, which outcome.
+// themselves (spawn, kill, shutdown, settings writes, inbox answers, a plugin POST).
+//
+// ONE TRACE. Every method the script holds is its inner function wrapped once in `traced` (`api` below), and
+// the inner functions call each other unwrapped: one API call is one event in the run trace, its group, verb,
+// target, time, bytes handed back and outcome, never a value. Owned by trace.mjs — see the note there.
 //
 // WHO ASKS. The request names this pane (`X-VC-Pane`), as every `tldrack` verb does, so the bridge resolves
 // the caller itself. The context comes from cli.py (`rack_context`): the status port, the pane, the session,
@@ -28,6 +31,8 @@
 // anywhere but the script's own hands.
 
 import { request as http_request } from "node:http";
+
+import { NO_TRACE, traced } from "./trace.mjs";
 
 export const API_VERSION = 1;
 /** Kept back from every wait so the script still has time to return. */
@@ -154,7 +159,7 @@ function route_answered(body) {
   return body !== null && typeof body === "object" && ("ok" in body || "outcome" in body);
 }
 
-export function create_rack(context) {
+export function create_rack(context, trace = NO_TRACE) {
   const remaining_ms = () => context.deadline_ms - Date.now() - RESERVE_MS;
 
   /** THE ONE DOOR (file header). `verb` is the API's name for the call, `request` what goes on the wire. */
@@ -212,6 +217,10 @@ export function create_rack(context) {
   }
 
   const memory_scope = (options) => options?.scope ?? "rack";
+  /** A method as the script holds it: `inner`, traced (file header). `fields` names its target from its arguments. */
+  const api = (group, verb, fields, inner) => traced(trace, group, verb, fields, inner);
+  const no_target = () => ({});
+  const one_session = (name) => ({ session: name });
 
   async function own_run(verb) {
     if (context.run) return context.run;
@@ -241,20 +250,18 @@ export function create_rack(context) {
   }
 
   const rack = {
-    me,
-    async sessions() {
-      return (await snapshot_rows("sessions")).map(trim_row);
-    },
-    status: (name) => call("status", { path: "/status", query: { session: name } }),
-    async wait(name, states, options) {
+    me: api("session", "me", no_target, me),
+    sessions: api("session", "sessions", no_target, async () => (await snapshot_rows("sessions")).map(trim_row)),
+    status: api("session", "status", one_session, (name) => call("status", { path: "/status", query: { session: name } })),
+    wait: api("session", "wait", one_session, async (name, states, options) => {
       const timeout = wait_ms("wait", options?.timeout_ms);
       return call("wait", {
         path: "/wait",
         query: { session: name, for: states_param(states, "wait"), timeout_ms: String(timeout) },
         timeout_ms: timeout + 5000,
       });
-    },
-    async wait_any(names, states, options) {
+    }),
+    wait_any: api("session", "wait_any", (names) => ({ sessions: names }), async (names, states, options) => {
       const timeout = wait_ms("wait_any", options?.timeout_ms);
       if (!Array.isArray(names) || names.length === 0) throw new RackError("not_allowed", "wait_any", "name the sessions to wait on");
       return call("wait_any", {
@@ -262,39 +269,41 @@ export function create_rack(context) {
         query: { sessions: names.join(","), for: states_param(states, "wait_any"), timeout_ms: String(timeout) },
         timeout_ms: timeout + 5000,
       });
-    },
-    capture: (name, lines) =>
+    }),
+    capture: api("session", "capture", one_session, (name, lines) =>
       call("capture", { path: "/capture", query: { session: name, ...(lines !== undefined ? { lines: String(lines) } : {}) } }),
+    ),
 
     memory: Object.freeze({
-      async get(key, options) {
+      get: api("memory", "get", (key, options) => ({ scope: memory_scope(options), key }), async (key, options) => {
         return (await call("memory.get", { path: "/memory", query: { scope: memory_scope(options), key } }))?.record ?? null;
-      },
-      async set(key, value, options) {
+      }),
+      // The value is the second argument: the target reads the key and the scope only.
+      set: api("memory", "set", (key, _value, options) => ({ scope: memory_scope(options), key }), async (key, value, options) => {
         const body = { op: "set", scope: memory_scope(options), key, if_rev: options?.if_rev, value };
         return (await call("memory.set", { method: "POST", path: "/memory", body }))?.record;
-      },
-      async delete(key, options) {
+      }),
+      delete: api("memory", "delete", (key, options) => ({ scope: memory_scope(options), key }), async (key, options) => {
         const body = { op: "rm", scope: memory_scope(options), key, if_rev: options?.if_rev };
         const answer = await call("memory.delete", { method: "POST", path: "/memory", body });
         return { key: answer?.key, removed_rev: answer?.removed_rev };
-      },
-      async list(options) {
+      }),
+      list: api("memory", "list", (options) => ({ scope: memory_scope(options), prefix: options?.prefix }), async (options) => {
         const query = { scope: memory_scope(options) };
         if (options?.prefix) query.prefix = options.prefix;
         if (options?.limit !== undefined) query.limit = String(options.limit);
         if (options?.before !== undefined) query.before = String(options.before);
         const answer = await call("memory.list", { path: "/memory", query });
         return { records: answer?.records ?? [], next_before: answer?.next_before ?? null };
-      },
+      }),
     }),
 
     plan: Object.freeze({
-      async step(id, state, options) {
+      step: api("plan", "step", (id, _state, options) => ({ item: id, of: options?.of }), async (id, state, options) => {
         const body = { item: String(id), state: state ?? "done", ...(options?.of ? { of: options.of } : {}) };
         return (await call("plan.step", { method: "POST", path: "/checklist/tick", body }))?.checklist;
-      },
-      async get(session) {
+      }),
+      get: api("plan", "get", (session) => ({ of: session }), async (session) => {
         try {
           const body = session ? { of: session } : {};
           return (await call("plan.get", { method: "POST", path: "/checklist/mine", body }))?.checklist ?? null;
@@ -302,15 +311,15 @@ export function create_rack(context) {
           if (thrown instanceof RackError && thrown.status === 404 && thrown.code !== "route_missing") return null;
           throw thrown;
         }
-      },
+      }),
     }),
 
     lead: Object.freeze({
-      async state() {
+      state: api("lead", "state", no_target, async () => {
         lead_only("lead.state");
         return call("lead.state", { path: "/lead/state" });
-      },
-      async workers() {
+      }),
+      workers: api("lead", "workers", no_target, async () => {
         lead_only("lead.workers");
         const run_id = await own_run("lead.workers");
         const [state, rows] = await Promise.all([call("lead.workers", { path: "/lead/state" }), snapshot_rows("lead.workers")]);
@@ -331,42 +340,51 @@ export function create_rack(context) {
             row: row ? trim_row(row) : null,
           };
         });
-      },
-      async call(verb, payload) {
-        if (verb === "wait") throw new RackError("lead_never_waits", "lead.call", "lead.call: a LEAD never waits inside a script");
-        if (!LEAD_VERBS.includes(verb)) {
-          throw new RackError(
-            "not_allowed",
-            "lead.call",
-            `lead.call: '${verb}' is not a script verb (${LEAD_VERBS.join(", ")}); the rest stay in \`tldrack lead\``,
-          );
-        }
-        lead_only(`lead.${verb}`);
-        return call(`lead.${verb}`, { method: "POST", path: `/lead/${verb}`, body: lead_body(payload), relay: true });
-      },
+      }),
+      // The verb is the lead verb asked for (`call` for one outside LEAD_VERBS); the target is its ids, never a body.
+      call: api(
+        "lead",
+        (verb) => (LEAD_VERBS.includes(verb) ? verb : "call"),
+        (_verb, payload) => ({ step: payload?.step, tell: payload?.tell, question: payload?.question }),
+        async (verb, payload) => {
+          if (verb === "wait") throw new RackError("lead_never_waits", "lead.call", "lead.call: a LEAD never waits inside a script");
+          if (!LEAD_VERBS.includes(verb)) {
+            throw new RackError(
+              "not_allowed",
+              "lead.call",
+              `lead.call: '${verb}' is not a script verb (${LEAD_VERBS.join(", ")}); the rest stay in \`tldrack lead\``,
+            );
+          }
+          lead_only(`lead.${verb}`);
+          return call(`lead.${verb}`, { method: "POST", path: `/lead/${verb}`, body: lead_body(payload), relay: true });
+        },
+      ),
     }),
 
     mission: Object.freeze({
-      async status(mission) {
+      status: api("mission", "status", (mission) => ({ mission }), async (mission) => {
         const ref = mission ?? (await own_mission("mission.status"));
         return call("mission.status", { path: "/missions", query: { mission: ref } });
-      },
-      async note(text) {
+      }),
+      // The note's text is a value: the target is empty.
+      note: api("mission", "note", no_target, async (text) => {
         if (!context.session) throw new RackError("refused", "mission.note", "mission.note: not inside a tmux session");
         await call("mission.note", { method: "POST", path: "/missions", body: { op: "note", session: context.session, text: String(text) } });
-      },
+      }),
     }),
 
     plugin(name) {
       if (typeof name !== "string" || !PLUGIN_NAME.test(name)) throw new RackError("not_allowed", "plugin", `plugin: ${JSON.stringify(name)} is not a plugin name`);
+      const clean_path = (subpath) => String(subpath ?? "").replace(/^\/+/, "");
       return Object.freeze({
-        get(subpath, query) {
-          const clean = String(subpath ?? "").replace(/^\/+/, "");
+        // The target is the plugin and its path; the query is never recorded.
+        get: api("plugin", "get", (subpath) => ({ plugin: name, path: clean_path(subpath) }), (subpath, query) => {
+          const clean = clean_path(subpath);
           if (!PLUGIN_SUBPATH.test(clean) || clean.split("/").some((part) => part === "." || part === "..")) {
             return Promise.reject(new RackError("not_allowed", `plugin.${name}`, `plugin: ${JSON.stringify(subpath)} is not a plugin path`));
           }
           return call(`plugin.${name}`, { path: `/plugin/${name}/${clean}`, query: query ?? undefined });
-        },
+        }),
       });
     },
 
