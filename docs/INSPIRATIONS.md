@@ -14,6 +14,13 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 | [herdr](https://github.com/herdrdev/herdr) ([herdr.dev](https://herdr.dev), Apache-2.0) | **Hooks alone leak status.** A turn interrupted with Esc stays busy, and an answered prompt stays "needs you", so the rack reads the agent's own session index as well as its hooks. Also: a terminal workspace that restores itself after a restart and gets you back to work fast. |
 | [GhosttyEXTREME](https://github.com/steventsvik/GhosttyEXTREME) by steventsvik (AGPL-3.0; ideas only) | **One overview of every agent**, and acting from it only when the agent's own prompt is on screen. A per-launch secret on status, so text an agent prints cannot fake a state. |
 
+## Rack scripts
+
+| Work | What tldrack took from it |
+|---|---|
+| [Code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp) by Anthropic (an article; ideas only) | **Intermediate results stay out of the model's context.** An agent writes code that calls its tools and returns only what it needs, so the outputs between calls are never read into the conversation. The script runner (`tldrack run`, experimental and off by default) does this for rack calls; its run directory keeps what the script read on this machine. |
+| [Code Mode](https://blog.cloudflare.com/code-mode/) by Cloudflare (an article; ideas only) | **Hand the model a typed API, not a list of tools.** A script holds `rack`, whose one documented surface is a TypeScript declaration (`tldrack run --api` prints `rack.d.ts`), and every call goes through one function held to a closed table of routes. |
+
 ## The agent canvas
 
 | Work | What tldrack took from it |

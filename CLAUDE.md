@@ -150,6 +150,7 @@ python3 scripts/speed.py --machine macos-arm64-12c   # /snapshot, /events and a 
 python3 scripts/soak.py --minutes 5           # a short soak; the weekly one is 12 hours
 python3 scripts/drift.py --help               # upstream drift: `--cli claude|codex` needs a logged-in CLI and spends one short turn; `--versions` spends nothing
 python3 scripts/weekly.py --help              # the weekly run: speed, property and soak need a Linux host (TLDRACK_REMOTE_RUN); `--install` prints the job, the operator installs it
+tldrack run --api                             # the script runner's API: experimental, off by default (Settings → FEATURES), `.claude/skills/rack-script/SKILL.md`
 npm run test:e2e                              # in ui/: the browser journeys, on a sealed rack
 ```
 
