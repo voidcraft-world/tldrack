@@ -84,6 +84,7 @@ export type RackAction =
      *  (`shared-memory-client.ts` `parse_memory_action`). It crosses the transport because the document that
      *  owns the reads is the one that must start and stop them. */
     | 'memory'
+    | 'trial'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses
