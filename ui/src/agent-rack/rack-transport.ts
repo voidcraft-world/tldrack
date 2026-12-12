@@ -84,6 +84,11 @@ export type RackAction =
      *  (`shared-memory-client.ts` `parse_memory_action`). It crosses the transport because the document that
      *  owns the reads is the one that must start and stop them. */
     | 'memory'
+    /** One press in the SCRIPT RUNS section. Session-less; `value` is one of `SCRIPT_RUNS_ACTIONS` (open, close,
+     *  MORE, a row's close, SOURCE open or close) or `row:<run id>`, never a toggle, and the host's owner reads it
+     *  itself (`script-runs-client.ts` `parse_script_runs_action`). It crosses the transport because the document
+     *  that owns the reads is the one that must start and stop them. */
+    | 'script_runs'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses

@@ -526,9 +526,10 @@ export interface RackPayload {
      */
     memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
     /**
-     * RECENT RUNS: the newest `tldrack run` scripts, metadata only. Present only while the bridge serves its ring, which
-     * is only while the operator has the script runner on; absent grows no section. The host owns it
-     * (`agent-rack/script-runs-client.ts`).
+     * SCRIPT RUNS: what each `tldrack run` script is doing, live: the head's readout, the rows of the ring and the
+     * one open row's trace and source. Present only while the operator has the runner on and the bridge serves its
+     * ring; absent grows no section. `open: false` is the folded head, which holds no rows. The host owns it
+     * (`agent-rack/script-runs-client.ts`; the `'script_runs'` action).
      */
     script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
     /**

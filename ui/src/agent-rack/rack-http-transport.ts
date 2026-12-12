@@ -217,7 +217,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     });
     /** The MEMORY section, loaded off the first paint: its gates and its loading are owned by `shared-memory-client.ts` — see the note there. */
     let memory: MemoryOwner | null = null;
-    /** RECENT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
+    /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
     let script_runs: ScriptRunsOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
@@ -592,6 +592,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             }
             if (action === 'memory') {
                 memory?.act(value);
+                return;
+            }
+            if (action === 'script_runs') {
+                script_runs?.act(value);
                 return;
             }
             // Session-less actions with their own owner (↺ CLOSED, the search box).

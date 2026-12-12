@@ -240,13 +240,13 @@ flowchart TD
     prompt["UserPromptSubmit answer<br/>names tldrack run, to that session only"]
     cli["tldrack run · --api<br/>Node in the agent's own shell"]
     runs["/script-runs (bridge)<br/>metadata only: who, outcome, bytes"]
-    recent["Rack RECENT RUNS<br/>no request at all while off"]
+    recent["Rack SCRIPT RUNS<br/>live rows, a run's timeline, its source on demand<br/>no request at all while off"]
     switch --> access
     launch --> spawn --> access
     access -->|"yes"| prompt
     cli -->|"GET /script-runs/access, then POST start · end"| runs
     runs --> access
-    recent -->|"GET /features, then GET /script-runs while on"| runs
+    recent -->|"GET /features, then GET /script-runs while on; a trace or source only while its row is open"| runs
 ```
 
 ## Lead

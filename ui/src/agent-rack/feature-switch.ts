@@ -11,7 +11,7 @@
  * of a rack section does not drag the Settings page's schema and request chain into the rack's preload list; a test
  * holds the two readings together (`tests/unit/shared-memory.test.ts`).
  *
- * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`) and RECENT RUNS with the launch's
+ * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`) and SCRIPT RUNS with the launch's
  * RUNNER choice (`script-runs-client.ts`, key `script_runner`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
