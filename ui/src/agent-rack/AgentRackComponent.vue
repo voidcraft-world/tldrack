@@ -163,7 +163,7 @@ import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
 const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
-// The same for RECENT RUNS: owned by `script-runs-client.ts` — see the note there.
+// The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
 const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
 // And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
 const TrialArmsBar = defineAsyncComponent(() => import('./TrialArmsBar.vue'));
@@ -1186,6 +1186,18 @@ const mission_sessions = computed(() => (payload.value?.sessions ?? [])
     .map((row) => ({ session: row.session, label: row.auto_name || row.session })));
 function mission_title(session: string | undefined): string | null {
     return mission_row_title(payload.value?.missions, session);
+}
+// SCRIPT RUNS names sessions by the names their rows wear, and a name it lists selects that row.
+const script_run_labels = computed<Record<string, string>>(() =>
+    Object.fromEntries((payload.value?.sessions ?? []).filter((row) => row.live).map((row) => [row.session, row.auto_name || row.session])));
+// A key a script touched, opened in MEMORY: the section opens on ALL, and the bar opens the key's row once a read lists it.
+const memory_reveal = ref<{ key: string; at: number } | null>(null);
+function reveal_memory_key(key: string): void {
+    const memory = payload.value?.memory;
+    if (!memory) return;
+    if (!memory.open) send('memory', undefined, 'open');
+    if (memory.listing !== 'all') send('memory', undefined, 'all');
+    memory_reveal.value = { key, at: Date.now() };
 }
 function send_mission(request: MissionRequest): void {
     send('mission', undefined, JSON.stringify(request));
@@ -2902,11 +2914,20 @@ onUnmounted(() => {
 
         </div>
         <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
-        <SharedMemoryBar v-if="payload?.memory" :memory="payload.memory" :disabled="frozen" @act="(press) => send('memory', undefined, press)" />
+        <SharedMemoryBar v-if="payload?.memory" :memory="payload.memory" :disabled="frozen" :reveal="memory_reveal" @act="(press) => send('memory', undefined, press)" />
         <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
         <TrialArmsBar v-if="payload?.trial_arms" :trial="payload.trial_arms" :disabled="frozen" @act="(press) => send('trial', undefined, press)" />
         <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
-        <ScriptRunsBar v-if="payload?.script_runs" :runs="payload.script_runs" />
+        <ScriptRunsBar
+            v-if="payload?.script_runs"
+            :runs="payload.script_runs"
+            :labels="script_run_labels"
+            :memory_drawn="!!payload.memory"
+            :disabled="frozen"
+            @act="(press) => send('script_runs', undefined, press)"
+            @select="(session) => send('select', session)"
+            @open_key="reveal_memory_key"
+        />
         <section v-if="device_rows" class="rack__devices">
             <button
                 type="button"
@@ -3392,7 +3413,7 @@ onUnmounted(() => {
 .rack__devices { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .rack__devices-wait { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.55; }
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY, TRIAL and RECENT RUNS wear it too, so the sections under the list read as one band. */
+   MEMORY, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
 .rack :deep(.missions__head),
 .rack :deep(.memory__head),
