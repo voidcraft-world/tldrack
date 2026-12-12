@@ -21,6 +21,7 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
    watches the workers at zero tokens and wakes you when something needs you: your one background
    `tldrack lead wait` exits with a `<rack-wake …>` line, or the bridge types one into your pane. End
    your turn and let it.
+   That holds inside a rack script too: a script's waits refuse a LEAD at once (below).
 3. **You keep nothing only in your conversation.** The run lives in the bridge (rack.sqlite). After a
    compaction or a restart, `tldrack lead status` tells you everything. Trust it over memory.
 
@@ -104,6 +105,12 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   - A tell that waits 20 minutes is dropped, never typed late, and you are woken (`S2 never got your tell`):
     say it again only if it still holds.
   Never type into a worker's pane yourself (`tmux send-keys`): that is what the typist exists to prevent.
+- **Reading many workers at once** (only when your prompt says the script runner is on for this session;
+  it is experimental and off by default): one `tldrack run` script may make your reads and tells
+  (`rack.lead.workers()`, `peek`, `receipt`, `question`, `whoami`, `tell`) and return only what you keep.
+  It never waits (`rack.wait`, `rack.wait_any` and a `wait` verb throw `lead_never_waits`), never marks news
+  read and never replaces `tldrack lead status`, your background wait or the verbs that change the run.
+  Feed it on stdin, never by writing a file. The worker sweep and every rule: `.claude/skills/rack-script/SKILL.md`.
 - **A decision you escalated is moot** (the block it described is gone): take it back, so its steps
   unpark and the operator's inbox says why: `tldrack lead escalate --withdraw D-2ab84403 --reason "PR 412 merged"`.
   Only your own run's escalations, never one the operator has answered.
