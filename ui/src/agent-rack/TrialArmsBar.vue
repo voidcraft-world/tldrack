@@ -65,18 +65,25 @@ const ROWS = [
     ]),
     row('RETURNED', 'Rack call output per conversation (estimate); its share of observed context, and the lower to upper range', (a) => [
         bytes(a.per_conversation.rack_bytes),
-        `${pct(a.share)} of context · ${bytes(a.rack_bytes.lower)}–${bytes(a.rack_bytes.upper)}`,
+        // A mixed call makes the figure a range (`rack_calls.py` § mixed); with none, lower and upper are the same.
+        `${pct(a.share)} of context${a.rack_bytes.lower === a.rack_bytes.upper ? '' : ` · ${bytes(a.rack_bytes.lower)}–${bytes(a.rack_bytes.upper)}`}`,
         false,
     ]),
     row('TURNS', 'Turns per conversation; total', (a) => [num(a.per_conversation.turns), `${a.turns} in all`, false]),
     row('COST', 'Cost per conversation with a reported cost; total, and conversations with none', (a) => [
         usd(a.per_conversation.usd),
-        `${usd(a.cost.usd)} over ${a.cost.costed}${a.cost.missing ? ` · ${a.cost.missing} MISSING` : ''}${a.cost.partial ? ` · ${a.cost.partial} partial` : ''}`,
+        [
+            a.cost.costed ? `${usd(a.cost.usd)} over ${a.cost.costed}` : 'none reported',
+            a.cost.missing ? `${a.cost.missing} MISSING` : '',
+            a.cost.partial ? `${a.cost.partial} partial` : '',
+        ]
+            .filter(Boolean)
+            .join(' · '),
         a.cost.missing + a.cost.partial > 0,
     ]),
     row('RUNNER', 'Conversations that ran `tldrack run` at least once; the calls', (a) => [
         String(a.runner.conversations),
-        `${a.runner.calls} calls`,
+        `${a.runner.calls} ${a.runner.calls === 1 ? 'call' : 'calls'}`,
         false,
     ]),
     row('NOT COUNTED', 'Outside the sample, transcripts gone, and logged conversation ids the ledger has not read or that started outside the window', (a) => {
@@ -102,7 +109,9 @@ const window_text = computed(() => {
 });
 const read_text = computed(() => {
     const at = report.value?.indexed_at;
-    return at === null || at === undefined ? 'ledger never ingested' : `ledger read ${closed_ago(at, Date.now())} ago`;
+    if (at === null || at === undefined) return 'ledger never ingested';
+    const ago = closed_ago(at, Date.now());
+    return ago === 'now' ? 'ledger ingested just now' : `ledger ingested ${ago} ago`;
 });
 </script>
 
