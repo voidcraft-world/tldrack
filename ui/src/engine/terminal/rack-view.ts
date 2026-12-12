@@ -525,6 +525,12 @@ export interface RackPayload {
      * head, which holds no rows. The host owns it (`agent-rack/shared-memory-client.ts`; the `'memory'` action).
      */
     memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
+    /**
+     * RECENT RUNS: the newest `tldrack run` scripts, metadata only. Present only while the bridge serves its ring, which
+     * is only while the operator has the script runner on; absent grows no section. The host owns it
+     * (`agent-rack/script-runs-client.ts`).
+     */
+    script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -795,6 +801,8 @@ export interface RackViewInput {
     repo?: RepoSlot;
     /** Omit while the switch is not on — see `RackPayload.memory`. */
     memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
+    /** Omit while the runner is off — see `RackPayload.script_runs`. */
+    script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
 }
 
 /**
@@ -1029,6 +1037,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.plans !== undefined) payload.plans = input.plans;
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.memory !== undefined) payload.memory = input.memory;
+    if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     return payload;
 }
 

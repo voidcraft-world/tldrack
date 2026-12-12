@@ -1,4 +1,4 @@
-"""`tldrack run FILE` (or a script on stdin): run one Node script in this shell and print one envelope.
+"""`tldrack run FILE [ARGS]...` (or a script on stdin): run one Node script in this shell and print one envelope.
 
 Experimental and off (the package docstring). The command is hidden, and it runs nothing until the
 bridge's start route says yes: a bridge that refuses, or none answering, is exit 3 with the reason
@@ -8,10 +8,20 @@ WHERE IT RUNS. Node runs here, in the agent's shell, as that shell's user, with 
 working directory: no sandbox is promised, and none is added. The bridge only records that a run
 started and how it ended (`script_runs.py`).
 
-THE SCRIPT is an ES module whose default export is the result (`runner.mjs` owns the contract).
+THE SCRIPT is a function body that returns its result, or an ES module whose default export is the
+result (`runner.mjs` owns how the two are told apart). It holds `rack`, the typed rack API
+(`rack.mjs`; `--api` prints its types, `rack.d.ts`), `args`, the words after FILE, and `scratch_dir`.
 It is copied into the run's scratch directory as `script.mjs` and run from there, so a file and a
 heredoc behave the same and the directory keeps exactly what ran. Import other files by absolute
-path. At most `script_runs.MAX_SCRIPT_BYTES` of UTF-8.
+path. At most `script_runs.MAX_SCRIPT_BYTES` of UTF-8; `args` at most `MAX_ARGS` words and
+`MAX_ARGS_BYTES` in all.
+
+THE RACK'S CONTEXT (`rack_context`) is resolved here, once the bridge has said yes, and handed to Node
+in `runner.CONTEXT_ENV`, never written to a file: the status port, this pane and its session, whether
+this session is a LEAD (the bridge's word, `GET /lead/state?session=`; with no answer, whether this
+shell holds a lead's key), its run, and the run's deadline, which every wait is clamped to. The lead's
+key is NOT in it: a LEAD's run serves `lead_relay.py`, which adds the key in this process, and the
+context names only that relay's socket (`lead_socket`), so a script never holds the key.
 
 LIMITS. `--timeout` is whole seconds, default 100, more than 0 and under 600
 (`script_runs.timeout_error`). Node starts in a process group of its own. At the deadline the
@@ -54,15 +64,19 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
 from typing import IO, Any
+from urllib.parse import urlencode
 
 import click
 
 from tldrack import mission_cli, paths
+from tldrack.lead.keys import own_key
 from tldrack.rack_script import MIN_NODE_MAJOR, node_supported, node_version
+from tldrack.rack_script.lead_relay import LeadRelay
 from tldrack.rack_script.script_runs import (
     DEFAULT_TIMEOUT_SECONDS,
     ERROR,
@@ -75,6 +89,13 @@ from tldrack.rack_script.script_runs import (
 )
 
 RUNNER = Path(__file__).with_name("runner.mjs")
+#: The rack API's types: what `--api` prints, and what the API is held to (rack.mjs).
+RACK_TYPES = Path(__file__).with_name("rack.d.ts")
+#: runner.mjs `CONTEXT_ENV`.
+CONTEXT_ENV = "TLDRACK_RACK_CONTEXT"
+#: `args`: an environment variable carries them, so they stay small.
+MAX_ARGS = 64
+MAX_ARGS_BYTES = 32 * 1024
 RUNS_DIR = "script-runs"
 RESULT_INLINE_MAX = 8 * 1024
 #: The envelope's ceiling, as printed. Its parts are capped below it; `bounded` holds it whatever escaping does.
@@ -189,6 +210,51 @@ class CappedLog:
             self._thread.join(timeout)
 
 
+def args_error(args: tuple[str, ...]) -> str | None:
+    """Why the script's words are refused, or None."""
+    if len(args) > MAX_ARGS:
+        return f"at most {MAX_ARGS} words after the script"
+    if sum(len(word.encode()) for word in args) > MAX_ARGS_BYTES:
+        return f"the words after the script are over {MAX_ARGS_BYTES} bytes"
+    return None
+
+
+def lead_view(session: str) -> dict | None:
+    """The bridge's word on whether `session` is a LEAD, and its run (`GET /lead/state?session=`); None when it
+    gave none (an older bridge, no LEAD store, no answer)."""
+    try:
+        view = mission_cli.call(f"/lead/state?{urlencode({'session': session})}", timeout=BRIDGE_TIMEOUT_SECONDS)
+    except click.ClickException:
+        return None
+    return view if isinstance(view.get("lead"), bool) else None
+
+
+def rack_context(timeout_s: int, args: tuple[str, ...]) -> tuple[dict[str, Any], str | None]:
+    """What rack.mjs needs to speak for this pane (module note), and, apart from it, the lead's key when this
+    session is the lead and this shell holds one: the relay's, never the script's. Resolved after the start was
+    allowed, so a refused run makes no call of its own."""
+    try:
+        session, lineage = mission_cli.own_session(), mission_cli.own_lineage()
+    except (OSError, subprocess.SubprocessError):  # a tmux that does not answer: a script with no session of its own
+        session, lineage = None, None
+    key = own_key(lineage)
+    view = lead_view(session) if session is not None else None
+    lead = view["lead"] if view is not None else key is not None
+    run = view.get("run") if view is not None and isinstance(view.get("run"), str) else None
+    context = {
+        "v": 1,
+        "port": mission_cli.status_port(),
+        "pane": os.environ.get("TMUX_PANE") or None,
+        "session": session,
+        "role": "lead" if lead else "other",
+        "run": run,
+        "lead_socket": None,
+        "deadline_ms": int(time.time() * 1000) + timeout_s * 1000,
+        "args": list(args),
+    }
+    return context, key if lead else None
+
+
 def kill_group(pgid: int, sig: int) -> None:
     try:
         os.killpg(pgid, sig)
@@ -229,12 +295,13 @@ def supervise(
     *,
     interrupted: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
+    env: dict[str, str] | None = None,
 ) -> Ended:
     """Run `argv` in its own process group until it exits, the deadline passes or `interrupted()`;
     then take the whole group down and say how it ended (`outcome` is ok or error by exit status)."""
     started = clock()
     child = subprocess.Popen(
-        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env
     )
     assert child.stdout is not None and child.stderr is not None
     stdout.follow(child.stdout)
@@ -364,7 +431,7 @@ class StopSignals:
             signal.signal(sig, previous)
 
 
-def run_script(text: str, source: str, timeout_s: int) -> tuple[dict[str, Any], int]:
+def run_script(text: str, source: str, timeout_s: int, args: tuple[str, ...] = ()) -> tuple[dict[str, Any], int]:
     """Ask, run, record. `(envelope, exit status)`; raises `Refused` when nothing ran."""
     node = shutil.which("node")
     version = node_version(node)
@@ -397,7 +464,11 @@ def run_script(text: str, source: str, timeout_s: int) -> tuple[dict[str, Any], 
             script = directory / "script.mjs"
             script.write_text(text, encoding="utf-8")
             argv = [node, str(RUNNER), str(script), str(directory / "result.json"), str(directory / "error.json"), str(directory)]
-            ended = supervise(argv, timeout_s, stdout, stderr, interrupted=lambda: stops.caught is not None)
+            context, key = rack_context(timeout_s, args)
+            with LeadRelay(key, context["port"], context["pane"]) if key else nullcontext() as relay:
+                context["lead_socket"] = relay.socket_path if relay is not None else None
+                env = {**os.environ, CONTEXT_ENV: json.dumps(context)}
+                ended = supervise(argv, timeout_s, stdout, stderr, interrupted=lambda: stops.caught is not None, env=env)
             answer = envelope(run_id, directory, ended, timeout_s, stdout, stderr)
         record = {
             "run": run_id,
@@ -419,6 +490,7 @@ def run_script(text: str, source: str, timeout_s: int) -> tuple[dict[str, Any], 
 
 @click.command(name="run", hidden=True)
 @click.argument("file", required=False)
+@click.argument("args", nargs=-1)
 @click.option(
     "--timeout",
     "timeout_s",
@@ -427,12 +499,20 @@ def run_script(text: str, source: str, timeout_s: int) -> tuple[dict[str, Any], 
     show_default=True,
     help="Seconds before the run's whole process group is killed; under 600.",
 )
-def run_command(file: str | None, timeout_s: int) -> None:
-    """Run one Node script (FILE, or stdin) and print one JSON envelope. Experimental, off by default."""
+@click.option("--api", "api", is_flag=True, help="Print the rack API's types (what a script holds) and run nothing.")
+def run_command(file: str | None, args: tuple[str, ...], timeout_s: int, api: bool) -> None:
+    """Run one Node script (FILE, or stdin as `-`) and print one JSON envelope. ARGS reach it as `args`; put
+    `--` before any that start with a dash. Experimental, off by default."""
+    if api:
+        click.echo(RACK_TYPES.read_text(encoding="utf-8"), nl=False)
+        return
+    why = args_error(args)
+    if why is not None:
+        raise click.BadParameter(why, param_hint="ARGS")
     why = timeout_error(timeout_s)
     if why is not None:
         raise click.BadParameter(why, param_hint="--timeout")
     text, source = read_script(file, sys.stdin.buffer)
-    answer, status = run_script(text, source, timeout_s)
+    answer, status = run_script(text, source, timeout_s, args)
     click.echo(bounded(answer))
     sys.exit(status)
