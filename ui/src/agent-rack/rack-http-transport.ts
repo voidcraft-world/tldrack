@@ -58,6 +58,7 @@ import {
     write_devices_open,
 } from './devices-client.ts';
 import type { MemoryOwner } from './shared-memory-client.ts';
+import type { ScriptRunsOwner } from './script-runs-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { parse_pause_value, set_pause } from './pause-client.ts';
@@ -216,6 +217,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     });
     /** The MEMORY section, loaded off the first paint: its gates and its loading are owned by `shared-memory-client.ts` — see the note there. */
     let memory: MemoryOwner | null = null;
+    /** RECENT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
+    let script_runs: ScriptRunsOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -322,6 +325,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // harbor to read, and an absent slot grows no REPO button (`RackPayload.repo`).
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
             memory: memory?.view(),
+            script_runs: script_runs?.view(),
         });
     }
 
@@ -707,6 +711,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices_vitals.stop();
             devices_history.stop();
             memory?.dispose();
+            script_runs?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -735,6 +740,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     void import('./shared-memory-client.ts').then((module) => {
         if (disposed) return;
         memory = module.create_memory_owner({ base_url: url, on_change: emit });
+    });
+    void import('./script-runs-client.ts').then((module) => {
+        if (disposed) return;
+        script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
     });
     missions.start();
     lead.start();

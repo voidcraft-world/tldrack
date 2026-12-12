@@ -85,7 +85,7 @@ export function route_allowed(method, path) {
   return ROUTES.some(([m, p]) => m === method && (typeof p === "string" ? p === path : p.test(path)));
 }
 
-/** A row as a script needs it: names, states and counts, never the agent's own text (rack.d.ts `Row`). */
+/** A row as a script needs it: names, states and counts, never the agent's own text (rack.d.ts `RackRow`). */
 export function trim_row(row) {
   const progress = (value) =>
     value && typeof value === "object" && Number.isInteger(value.done) && Number.isInteger(value.total)

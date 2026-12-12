@@ -12,53 +12,53 @@ declare const args: readonly string[];
 /** This run's private directory; files written here stay on this machine. */
 declare const scratch_dir: string;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type State = 'busy' | 'background' | 'attention' | 'free' | 'unknown';
-type Scope = 'rack' | 'run' | 'session';
+type RackJson = null | boolean | number | string | RackJson[] | { [key: string]: RackJson };
+type WaitState = 'busy' | 'background' | 'attention' | 'free' | 'unknown';
+type MemoryScope = 'rack' | 'run' | 'session';
 
 interface Rack {
-    me(): Promise<Row | null>; // this session's row
-    sessions(): Promise<Row[]>; // every row, trimmed
-    status(name: string): Promise<Status>;
-    wait(name: string, states: State[], options?: { timeout_ms?: number }): Promise<Waited>; // refused for a LEAD
-    wait_any(names: string[], states: State[], options?: { timeout_ms?: number }): Promise<WaitedAny>; // refused for a LEAD
+    me(): Promise<RackRow | null>; // this session's row
+    sessions(): Promise<RackRow[]>; // every row, trimmed
+    status(name: string): Promise<RackStatus>;
+    wait(name: string, states: WaitState[], options?: { timeout_ms?: number }): Promise<WaitResult>; // refused for a LEAD
+    wait_any(names: string[], states: WaitState[], options?: { timeout_ms?: number }): Promise<WaitAnyResult>; // refused for a LEAD
     capture(name: string, lines?: number): Promise<{ session: string; lines: string[]; live: boolean }>; // visible rows only
 
     memory: {
-        get(key: string, options?: { scope?: Scope }): Promise<MemoryRecord | null>;
-        set(key: string, value: Json, options: { scope?: Scope; if_rev: number }): Promise<MemoryRecord>; // if_rev 0 creates
-        delete(key: string, options: { scope?: Scope; if_rev: number }): Promise<{ key: string; removed_rev: number }>;
-        list(options?: { scope?: Scope; prefix?: string; limit?: number; before?: number }): Promise<{ records: MemoryRecord[]; next_before: number | null }>;
+        get(key: string, options?: { scope?: MemoryScope }): Promise<MemoryRecord | null>;
+        set(key: string, value: RackJson, options: { scope?: MemoryScope; if_rev: number }): Promise<MemoryRecord>; // if_rev 0 creates
+        delete(key: string, options: { scope?: MemoryScope; if_rev: number }): Promise<{ key: string; removed_rev: number }>;
+        list(options?: { scope?: MemoryScope; prefix?: string; limit?: number; before?: number }): Promise<{ records: MemoryRecord[]; next_before: number | null }>;
     }; // scope defaults to 'rack'; a stale if_rev throws code 'stale_rev' with `current`
 
     plan: {
-        set(items: (string | { text: string; state?: ItemState })[], options?: { title?: string }): Promise<Checklist>; // this session's checklist
-        step(id: string, state?: ItemState, options?: { of?: string }): Promise<Checklist>; // default 'done'
-        get(session?: string): Promise<Checklist | null>; // yours, or the nearest above you
-        list(): Promise<Json>; // the rack's plans, as the PLANS page reads them
+        set(items: (string | { text: string; state?: ChecklistState })[], options?: { title?: string }): Promise<RackChecklist>; // this session's checklist
+        step(id: string, state?: ChecklistState, options?: { of?: string }): Promise<RackChecklist>; // default 'done'
+        get(session?: string): Promise<RackChecklist | null>; // yours, or the nearest above you
+        list(): Promise<RackJson>; // the rack's plans, as the PLANS page reads them
     };
 
     lead: {
-        state(): Promise<Json>; // every run; reads, consumes nothing
-        workers(): Promise<Worker[]>; // your run's steps joined with their rows
-        call(verb: LeadVerb, payload?: { [key: string]: Json }): Promise<Json>;
+        state(): Promise<RackJson>; // every run; reads, consumes nothing
+        workers(): Promise<RackWorker[]>; // your run's steps joined with their rows
+        call(verb: LeadVerb, payload?: { [key: string]: RackJson }): Promise<RackJson>;
     };
 
     mission: {
-        status(mission?: string): Promise<Json>; // yours by default
+        status(mission?: string): Promise<RackJson>; // yours by default
         note(text: string): Promise<void>;
     };
 
-    plugin(name: string): { get(subpath: string, query?: { [key: string]: string }): Promise<Json> };
+    plugin(name: string): { get(subpath: string, query?: { [key: string]: string }): Promise<RackJson> };
     readonly scratch_dir: string;
 }
 
 /** Reads and tells only: `status` (it marks news read), `wait`, spawn, close, merge and the rest stay in `tldrack lead`. */
 type LeadVerb = 'whoami' | 'receipt' | 'question' | 'peek' | 'tell' | 'brief' | 'ask' | 'progress';
-type ItemState = 'todo' | 'working' | 'done';
+type ChecklistState = 'todo' | 'working' | 'done';
 
-interface Progress { done: number; total: number; current: string | null; title?: string }
-interface Row {
+interface RackProgress { done: number; total: number; current: string | null; title?: string }
+interface RackRow {
     name: string;
     state: string;
     live: boolean;
@@ -69,18 +69,18 @@ interface Row {
     branch: string | null;
     lineage: string | null;
     parent: string | null; // the lineage of the session that started it
-    plan: Progress | null; // a LEAD's run, or the session's own checklist
-    tasks: Progress | null;
+    plan: RackProgress | null; // a LEAD's run, or the session's own checklist
+    tasks: RackProgress | null;
     stuck: boolean;
     worker: { run: string; step: string } | null;
     lead: { run: string } | null;
 }
-interface Status { session: string; state: string; age_seconds: number | null; message: string | null }
-interface Waited { session: string | null; state: string | null; matched: boolean; replaced: boolean; timed_out: boolean; waited_ms: number }
-interface WaitedAny extends Waited { sessions: { session: string; state: string; outcome: string }[] }
-interface MemoryRecord { scope: Scope; key: string; value: Json; rev: number; author: { lineage: string; name: string }; updated_at: number }
-interface Checklist { owner: string; session: string | null; title: string; items: { id: string; text: string; state: ItemState }[]; progress: Progress }
-interface Worker {
+interface RackStatus { session: string; state: string; age_seconds: number | null; message: string | null }
+interface WaitResult { session: string | null; state: string | null; matched: boolean; replaced: boolean; timed_out: boolean; waited_ms: number }
+interface WaitAnyResult extends WaitResult { sessions: { session: string; state: string; outcome: string }[] }
+interface MemoryRecord { scope: MemoryScope; key: string; value: RackJson; rev: number; author: { lineage: string; name: string }; updated_at: number }
+interface RackChecklist { owner: string; session: string | null; title: string; items: { id: string; text: string; state: ChecklistState }[]; progress: RackProgress }
+interface RackWorker {
     step_id: string;
     title: string;
     kind: string;
@@ -89,7 +89,7 @@ interface Worker {
     branch: string | null;
     pr_url: string | null;
     ci: string | null;
-    row: Row | null; // null while no live session holds the step
+    row: RackRow | null; // null while no live session holds the step
 }
 
 /** What every refused call throws. `code`: route_missing, refused, off, stale_rev, no_key, lead_never_waits, no_time, unreachable, timeout, bad_reply, not_allowed. */
