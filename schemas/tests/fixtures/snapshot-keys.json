@@ -125,7 +125,9 @@
       "/session-images",
       "/session-images/file",
       "/memory",
-      "/script-runs"
+      "/script-runs",
+      "/script-runs/trace",
+      "/script-runs/source"
     ],
     "POST": [
       "/profile-availability",
@@ -212,7 +214,8 @@
       "/lead/resume",
       "/memory",
       "/script-runs/start",
-      "/script-runs/end"
+      "/script-runs/end",
+      "/script-runs/trace"
     ]
   }
 }

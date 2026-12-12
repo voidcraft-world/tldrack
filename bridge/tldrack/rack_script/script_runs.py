@@ -1,18 +1,26 @@
 """The bridge's half of the script runner: who may run, and a ring of the runs it was told about.
 
 The runner itself is `cli.py`, in the agent's shell; the package docstring maps the parts. The
-bridge runs nothing and reads no script. It answers three routes, each behind the Host and Origin
-guards every route has:
+bridge runs nothing. It answers six routes, each behind the Host and Origin guards every route has:
 
-- `POST /script-runs/start {timeout_s, source, script_bytes}` asks to run. The caller is its pane
+- `POST /script-runs/start {timeout_s, source, script_bytes, script_sha256?, script_path?}` asks to run. The caller is its pane
   (`X-VC-Pane`), resolved by the bridge, never a name the body sent. Allowed, the run is recorded
   and gets its id: **201** `{ok, run}`. Refused: **403** with `code` `runner_off` (the rack's switch),
   `session_off` (this session is not in the trial) or `no_pane` (not called from an agent's pane);
   **429** `busy` past `MAX_RUNNING` runs at once; **400** a body outside the contract.
 - `POST /script-runs/end {run, outcome, exit_code, signal, seconds, result_bytes, stdout_bytes,
-  stderr_bytes}` records how it ended. Only the pane that started a run ends it (a rename keeps the
-  pane, so it keeps the run); a second end is a **409**, an unknown run a **404**.
-- `GET /script-runs[?limit=N]` is the ring, newest first, behind the rack's switch.
+  stderr_bytes, context_bytes?}` records how it ended. Only the pane that started a run ends it (a
+  rename keeps the pane, so it keeps the run); a second end is a **409**, an unknown run a **404**.
+  `context_bytes` is the envelope as printed: what the run put in the agent's context.
+- `POST /script-runs/trace {run, t0_ms, events, current, in_flight, dropped, totals, final?, died_in?}`
+  is the runner reporting what the script's rack calls did, while it runs. The same pane, a run not yet
+  ended, and the rack's switch on; else **403**, **404**, **409**. The trace's contract: owned by
+  `run_trace.py` — see the note there.
+- `GET /script-runs[?limit=N]` is the ring, newest first, behind the rack's switch. Each run carries its
+  live state (`elapsed_s`, `deadline_at`) and, once the runner posted, `trace`: the totals, the call it is
+  inside now and the call it died inside, no events.
+- `GET /script-runs/trace?run=<id>` is one run as the list has it, with its events.
+- `GET /script-runs/source?run=<id>` is the script text that run ran, capped at `SOURCE_MAX_BYTES`.
 
 ONE DOOR, AND IT IS SHUT. `RunnerAccess` is the only thing asked whether the runner is on, and the
 only one production builds is `RunnerOff`: the routes exist, so their paths are pinned like every
@@ -20,9 +28,17 @@ other, and they refuse. The rack-wide switch and the per-session opt-in replace 
 access of their own (plan step 4.3.1); nothing else here changes when they do. A run that ENDS
 after the switch went off is still recorded: the end finishes a record, it runs nothing.
 
-METADATA ONLY. A record is counts, times and a closed outcome word. No script text, no result, no
-log line and no path reaches the bridge: those stay in the run's scratch directory, on the machine
-and in the account that ran it (`cli.py` § Where a run's files go).
+METADATA ONLY. A record is counts, times, closed words and names: where the script came from (its
+path, or `stdin`), its size and its SHA-256, and the trace's names, sizes and times. No result, no log
+line and no value reaches the bridge: those stay in the run's scratch directory, on the machine and in
+the account that ran it (`cli.py` § Where a run's files go).
+
+THE SOURCE STAYS WHERE IT IS. The CLI copies every script, a file or stdin, into its run's directory as
+`script.mjs`. The bridge never takes the text over the wire: the source read opens that copy under its
+own state directory (the run id names the directory; a request never names a path), refuses a link or
+anything but a regular file, and serves it only when its SHA-256 is the one the start recorded, so it
+is exactly what ran or nothing (`source_changed`, `source_gone`). It is in no list, hook reply,
+snapshot or log line: only this read, which a browser on another site cannot make either.
 
 EVERY RUN ENDS IN THE RECORD. The CLI ends every run it started: `ok`, `error`, `timeout` (killed at
 its deadline) or `killed` (the CLI itself was interrupted, and took the run's process group down
@@ -32,19 +48,27 @@ row reads as running forever. A late end still lands and replaces `lost` with wh
 
 THE RING is in memory, `RECENT_MAX` runs. It starts empty at a bridge restart, as the status store
 does; the trial's comparison reads the session ledger, never this. When it is full the oldest
-FINISHED run makes room, so a run still going is never forgotten before its end arrives.
+FINISHED run makes room, so a run still going is never forgotten before its end arrives. A run's
+trace is part of it and leaves with it.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import secrets
+import stat
 import time
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from threading import Lock
 from typing import Any, Protocol
 
 from voidcraft_world_bridge.shape import typed
+
+from tldrack import paths
+from tldrack.rack_script.run_trace import Invalid, RunTrace
 
 #: How long a run may take: the default, and the bound every timeout stays under.
 DEFAULT_TIMEOUT_SECONDS = 100
@@ -67,13 +91,30 @@ OUTCOMES = (OK, ERROR, TIMEOUT, KILLED)
 LOST = "lost"
 #: Refusal words (`code` in a refusal), which the CLI turns into its sentence and exit status.
 RUNNER_OFF, SESSION_OFF, NO_PANE, BUSY = "runner_off", "session_off", "no_pane", "busy"
+#: The source read's own refusals: the copy is gone, or it is not what the run started with.
+SOURCE_GONE, SOURCE_CHANGED = "source_gone", "source_changed"
+#: The most of a script the source read returns; past it the text is cut and `truncated` says so.
+SOURCE_MAX_BYTES = 64 * 1024
+#: The longest script path the start records, in characters.
+SCRIPT_PATH_MAX = 1024
+#: Under the state directory: one directory per run, named by its id (cli.py § Where a run's files go).
+RUNS_DIR = "script-runs"
+SCRIPT_FILE = "script.mjs"
 #: Request bodies are a handful of small fields.
 BODY_MAX_BYTES = 4096
 
 RUN_ID = re.compile(r"^sr-[0-9a-f]{12}$")
 SIGNAL_NAME = re.compile(r"^SIG[A-Z0-9]{2,10}$")
-START_KEYS = frozenset({"timeout_s", "source", "script_bytes"})
-END_KEYS = frozenset({"run", "outcome", "exit_code", "signal", "seconds", "result_bytes", "stdout_bytes", "stderr_bytes"})
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+START_KEYS = frozenset({"timeout_s", "source", "script_bytes", "script_sha256", "script_path"})
+END_KEYS = frozenset(
+    {"run", "outcome", "exit_code", "signal", "seconds", "result_bytes", "stdout_bytes", "stderr_bytes", "context_bytes"}
+)
+
+
+def runs_root() -> Path:
+    """Where every run's directory is: the CLI writes it, the source read opens it."""
+    return paths.state_dir() / RUNS_DIR
 
 
 class RunnerAccess(Protocol):
@@ -130,9 +171,11 @@ class ScriptRuns:
         clock: Callable[[], float] = time.time,
         recent_max: int = RECENT_MAX,
         max_running: int = MAX_RUNNING,
+        root: Callable[[], Path] = runs_root,
     ) -> None:
         self.access: RunnerAccess = access if access is not None else RunnerOff()
         self._clock = clock
+        self._root = root
         self._recent_max = recent_max
         self._max_running = max_running
         self._lock = Lock()
@@ -162,6 +205,14 @@ class ScriptRuns:
         script_bytes = _count(body.get("script_bytes"), MAX_SCRIPT_BYTES)
         if not script_bytes:
             return bad(f"script_bytes must be 1 to {MAX_SCRIPT_BYTES}")
+        sha256 = body.get("script_sha256")
+        if sha256 is not None and not (isinstance(sha256, str) and SHA256.fullmatch(sha256)):
+            return bad("script_sha256 must be 64 lower-case hex digits")
+        script_path = body.get("script_path")
+        if script_path is not None and not _script_path(script_path):
+            return bad(f"script_path must be an absolute path of at most {SCRIPT_PATH_MAX} characters")
+        if (script_path is None) != (source == "stdin"):
+            return bad("a file names its script_path; stdin names none")
         assert isinstance(timeout, int)  # timeout_error passed it
         now = self._clock()
         with self._lock:
@@ -173,6 +224,8 @@ class ScriptRuns:
                 "session": session,
                 "source": source,
                 "script_bytes": script_bytes,
+                "script_sha256": sha256,
+                "script_path": script_path,
                 "timeout_s": timeout,
                 "started_at": now,
                 "ended_at": None,
@@ -183,7 +236,9 @@ class ScriptRuns:
                 "result_bytes": None,
                 "stdout_bytes": None,
                 "stderr_bytes": None,
+                "context_bytes": None,
                 "_pane": pane,
+                "_trace": None,
             }
             self._make_room(now)
             self._runs.append(run)
@@ -204,7 +259,74 @@ class ScriptRuns:
             if run["outcome"] is not None:
                 return 409, {"ok": False, "error": f"{run_id} already ended", "run": self._view(run, now)}
             run.update(fields, ended_at=now)
+            if run["_trace"] is not None:
+                run["_trace"].ended(run["outcome"], OK)
             return 200, {"ok": True, "run": self._view(run, now)}
+
+    def trace_post(self, caller: tuple[str, str] | None, body: Mapping[str, Any]) -> tuple[int, dict]:
+        """The runner's report of what the script's calls did (run_trace.py). Off means no trace is kept."""
+        if not self.access.rack_on():
+            return refusal(403, RUNNER_OFF, "the script runner is off for this rack")
+        if caller is None:
+            return refusal(403, NO_PANE, "only the pane that started a run can trace it")
+        run_id = typed(body.get("run"), str, "")
+        if not RUN_ID.fullmatch(run_id):
+            return bad("run must be a run id")
+        with self._lock:
+            run = next((run for run in self._runs if run["id"] == run_id and run["_pane"] == caller[0]), None)
+            if run is None:
+                return 404, {"ok": False, "error": f"no run {run_id} started from this pane"}
+            if run["outcome"] is not None:
+                return 409, {"ok": False, "error": f"{run_id} already ended"}
+            trace = run["_trace"] if run["_trace"] is not None else RunTrace()
+            try:
+                trace.take({key: value for key, value in body.items() if key != "run"})
+            except Invalid as exc:
+                return bad(str(exc))
+            run["_trace"] = trace
+            return 200, {"ok": True}
+
+    def trace(self, run_id: object) -> tuple[int, dict]:
+        """One run as the list has it, with its events in start order."""
+
+        def read(run: dict[str, Any], now: float) -> tuple[int, dict]:
+            trace = run["_trace"]
+            return 200, {"ok": True, "run": self._view(run, now), "events": [] if trace is None else trace.events()}
+
+        return self._read_run(run_id, read)
+
+    def source(self, run_id: object) -> tuple[int, dict]:
+        """The text the run ran, from its own copy (module docstring § The source stays where it is)."""
+        found = self._read_run(
+            run_id,
+            lambda run, _now: (
+                200,
+                {"run": run["id"], "source": run["source"], "path": run["script_path"], "sha256": run["script_sha256"]},
+            ),
+        )
+        if found[0] != 200:
+            return found
+        run = found[1]
+        expected = run["sha256"]
+        if expected is None:
+            return refusal(409, SOURCE_CHANGED, f"{run['run']} recorded no hash of its script: nothing to check a copy against")
+        # Read outside the lock: a file read never holds up the ring.
+        raw = _read_copy(self._root() / run["run"] / SCRIPT_FILE)
+        if raw is None:
+            return refusal(404, SOURCE_GONE, f"{run['run']}'s copy of its script is gone from this machine")
+        if hashlib.sha256(raw).hexdigest() != expected:
+            return refusal(409, SOURCE_CHANGED, f"{run['run']}'s copy of its script is not what it ran")
+        cut = raw[:SOURCE_MAX_BYTES].decode("utf-8", "ignore")
+        return 200, {
+            "ok": True,
+            "run": run["run"],
+            "source": run["source"],
+            "script_path": run["path"],
+            "script_sha256": expected,
+            "bytes": len(raw),
+            "truncated": len(raw) > SOURCE_MAX_BYTES,
+            "text": cut,
+        }
 
     def recent(self, limit: object = None) -> tuple[int, dict]:
         if not self.access.rack_on():
@@ -218,6 +340,19 @@ class ScriptRuns:
         return 200, {"ok": True, "runs": runs, "max": self._recent_max}
 
     # ── the parts ───────────────────────────────────────────────────────────────────────────
+
+    def _read_run(self, run_id: object, read: Callable[[dict[str, Any], float], tuple[int, dict]]) -> tuple[int, dict]:
+        """`read(run, now)` under the lock for a read of one run, or the refusal: the switch, the id, the ring."""
+        if not self.access.rack_on():
+            return refusal(403, RUNNER_OFF, "the script runner is off for this rack")
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            return bad("run must be a run id")
+        now = self._clock()
+        with self._lock:
+            run = next((run for run in self._runs if run["id"] == run_id), None)
+            if run is None:
+                return 404, {"ok": False, "error": f"no run {run_id} in the recent runs"}
+            return read(run, now)
 
     @staticmethod
     def _end_fields(body: Mapping[str, Any]) -> dict[str, Any] | str:
@@ -242,7 +377,7 @@ class ScriptRuns:
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
             return f"seconds must be 0 to {MAX_SECONDS}"
         counts: dict[str, int | None] = {}
-        for key, optional in (("result_bytes", True), ("stdout_bytes", False), ("stderr_bytes", False)):
+        for key, optional in (("result_bytes", True), ("stdout_bytes", False), ("stderr_bytes", False), ("context_bytes", True)):
             value = body.get(key)
             counts[key] = None if value is None and optional else _count(value, 2**53)
             if counts[key] is None and not (value is None and optional):
@@ -263,10 +398,56 @@ class ScriptRuns:
         return LOST if now > run["started_at"] + run["timeout_s"] + LOST_GRACE_SECONDS else None
 
     def _view(self, run: Mapping[str, Any], now: float) -> dict[str, Any]:
-        return {**{key: value for key, value in run.items() if not key.startswith("_")}, "outcome": self._outcome(run, now)}
+        """A run on the wire: its fields, its outcome, and its live state (module docstring § the list)."""
+        outcome = self._outcome(run, now)
+        if run["seconds"] is not None:
+            elapsed = run["seconds"]
+        else:
+            elapsed = round(max(0.0, min(now, run["started_at"] + run["timeout_s"]) - run["started_at"]), 3)
+        trace = run["_trace"]
+        return {
+            **{key: value for key, value in run.items() if not key.startswith("_")},
+            "outcome": outcome,
+            "elapsed_s": elapsed,
+            "deadline_at": run["started_at"] + run["timeout_s"],
+            "trace": None if trace is None else trace.summary(),
+        }
 
     def _make_room(self, now: float) -> None:
         """Hold the ring under its size: the oldest finished run goes first, a running one only if nothing finished."""
         while len(self._runs) >= self._recent_max:
             finished = next((i for i, run in enumerate(self._runs) if self._outcome(run, now) is not None), 0)
             del self._runs[finished]
+
+
+def _script_path(value: object) -> bool:
+    """An absolute path, one line, of at most `SCRIPT_PATH_MAX` characters."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= SCRIPT_PATH_MAX
+        and value.startswith("/")
+        and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+    )
+
+
+def _read_copy(path: Path) -> bytes | None:
+    """The run's copy of its script, or None: never through a link, only a regular file, at most the largest script."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        chunks, size = [], 0
+        while size <= MAX_SCRIPT_BYTES:
+            chunk = os.read(handle, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(handle)

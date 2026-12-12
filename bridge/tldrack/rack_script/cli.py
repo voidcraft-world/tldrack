@@ -17,7 +17,8 @@ path. At most `script_runs.MAX_SCRIPT_BYTES` of UTF-8; `args` at most `MAX_ARGS`
 `MAX_ARGS_BYTES` in all.
 
 THE RACK'S CONTEXT (`rack_context`) is resolved here, once the bridge has said yes, and handed to Node
-in `runner.CONTEXT_ENV`, never written to a file: the status port, this pane and its session, whether
+in `runner.CONTEXT_ENV`, never written to a file: the run's id (what its trace posts name), the status
+port, this pane and its session, whether
 this session is a LEAD (the bridge's word, `GET /lead/state?session=`; with no answer, whether this
 shell holds a lead's key), its run, and the run's deadline, which every wait is clamped to. The lead's
 key is NOT in it: a LEAD's run serves `lead_relay.py`, which adds the key in this process, and the
@@ -30,6 +31,11 @@ outcome is `timeout`. When Node exits on its own, whatever it left running in it
 before the run reports, so a child the script spawned never outlives the run. (A child that leaves
 the group on purpose, with `setsid`, is beyond this reach.) SIGINT, SIGTERM or SIGHUP to this
 command does the same and reports `killed`.
+
+WHAT THE BRIDGE IS TOLD: at the start the script's size, its SHA-256 and its absolute path (none for
+stdin); at the end how it ended, its byte counts and `context_bytes`, the envelope as printed. The
+runner reports its trace on its own (`trace.mjs`). The bridge reads the source only from the run's own
+copy, and only when its hash still matches (`script_runs.py` § The source stays where it is).
 
 WHERE A RUN'S FILES GO: `<state>/script-runs/<run id>/`, readable by this account only, holding
 `script.mjs`, `stdout.log`, `stderr.log` and `result.json` or `error.json`. Each log keeps its first
@@ -55,6 +61,7 @@ A large result is never inlined: read it from `result_path` with what you need o
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -73,7 +80,7 @@ from urllib.parse import urlencode
 
 import click
 
-from tldrack import mission_cli, paths
+from tldrack import mission_cli
 from tldrack.lead.keys import own_key
 from tldrack.rack_script import MIN_NODE_MAJOR, node_supported, node_version
 from tldrack.rack_script.lead_relay import LeadRelay
@@ -85,6 +92,7 @@ from tldrack.rack_script.script_runs import (
     OK,
     RUN_ID,
     TIMEOUT,
+    runs_root,
     timeout_error,
 )
 
@@ -96,7 +104,6 @@ CONTEXT_ENV = "TLDRACK_RACK_CONTEXT"
 #: `args`: an environment variable carries them, so they stay small.
 MAX_ARGS = 64
 MAX_ARGS_BYTES = 32 * 1024
-RUNS_DIR = "script-runs"
 RESULT_INLINE_MAX = 8 * 1024
 #: The envelope's ceiling, as printed. Its parts are capped below it; `bounded` holds it whatever escaping does.
 ENVELOPE_MAX = 16 * 1024
@@ -120,10 +127,6 @@ class Refused(click.ClickException):
     """No run: the runner is off, the bridge is not there to ask, or this shell cannot run Node."""
 
     exit_code = EXIT_REFUSED
-
-
-def runs_root() -> Path:
-    return paths.state_dir() / RUNS_DIR
 
 
 def read_script(file: str | None, stdin: IO[bytes]) -> tuple[str, str]:
@@ -229,7 +232,7 @@ def lead_view(session: str) -> dict | None:
     return view if isinstance(view.get("lead"), bool) else None
 
 
-def rack_context(timeout_s: int, args: tuple[str, ...]) -> tuple[dict[str, Any], str | None]:
+def rack_context(timeout_s: int, args: tuple[str, ...], run_id: str | None = None) -> tuple[dict[str, Any], str | None]:
     """What rack.mjs needs to speak for this pane (module note), and, apart from it, the lead's key when this
     session is the lead and this shell holds one: the relay's, never the script's. Resolved after the start was
     allowed, so a refused run makes no call of its own."""
@@ -243,6 +246,7 @@ def rack_context(timeout_s: int, args: tuple[str, ...]) -> tuple[dict[str, Any],
     run = view.get("run") if view is not None and isinstance(view.get("run"), str) else None
     context = {
         "v": 1,
+        "run_id": run_id,
         "port": mission_cli.status_port(),
         "pane": os.environ.get("TMUX_PANE") or None,
         "session": session,
@@ -431,11 +435,24 @@ class StopSignals:
             signal.signal(sig, previous)
 
 
-def run_script(text: str, source: str, timeout_s: int, args: tuple[str, ...] = ()) -> tuple[dict[str, Any], int]:
-    """Ask, run, record. `(envelope, exit status)`; raises `Refused` when nothing ran."""
+def run_script(
+    text: str, source: str, timeout_s: int, args: tuple[str, ...] = (), script_path: str | None = None
+) -> tuple[dict[str, Any], int]:
+    """Ask, run, record. `(envelope, exit status)`; raises `Refused` when nothing ran. `script_path` is the
+    file's absolute path, None for stdin."""
     node = shutil.which("node")
     version = node_version(node)
-    started = bridge_call("/script-runs/start", {"timeout_s": timeout_s, "source": source, "script_bytes": len(text.encode())})
+    raw = text.encode()
+    started = bridge_call(
+        "/script-runs/start",
+        {
+            "timeout_s": timeout_s,
+            "source": source,
+            "script_bytes": len(raw),
+            "script_sha256": hashlib.sha256(raw).hexdigest(),
+            "script_path": script_path,
+        },
+    )
     run_id = (started.get("run") or {}).get("id")
     if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
         raise Refused("the bridge answered the start without a run id")
@@ -464,7 +481,7 @@ def run_script(text: str, source: str, timeout_s: int, args: tuple[str, ...] = (
             script = directory / "script.mjs"
             script.write_text(text, encoding="utf-8")
             argv = [node, str(RUNNER), str(script), str(directory / "result.json"), str(directory / "error.json"), str(directory)]
-            context, key = rack_context(timeout_s, args)
+            context, key = rack_context(timeout_s, args, run_id)
             with LeadRelay(key, context["port"], context["pane"]) if key else nullcontext() as relay:
                 context["lead_socket"] = relay.socket_path if relay is not None else None
                 env = {**os.environ, CONTEXT_ENV: json.dumps(context)}
@@ -479,6 +496,8 @@ def run_script(text: str, source: str, timeout_s: int, args: tuple[str, ...] = (
             "result_bytes": answer.get("result_bytes"),
             "stdout_bytes": stdout.total,
             "stderr_bytes": stderr.total,
+            # What enters the agent's context: the envelope as `run_command` prints it, and its newline.
+            "context_bytes": len(bounded(answer).encode()) + 1,
         }
         try:
             bridge_call("/script-runs/end", record)
@@ -513,6 +532,7 @@ def run_command(file: str | None, args: tuple[str, ...], timeout_s: int, api: bo
     if why is not None:
         raise click.BadParameter(why, param_hint="--timeout")
     text, source = read_script(file, sys.stdin.buffer)
-    answer, status = run_script(text, source, timeout_s, args)
+    script_path = os.path.abspath(file) if source == "file" and file is not None else None
+    answer, status = run_script(text, source, timeout_s, args, script_path)
     click.echo(bounded(answer))
     sys.exit(status)

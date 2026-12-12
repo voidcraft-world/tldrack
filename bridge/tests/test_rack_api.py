@@ -145,6 +145,7 @@ def answers() -> dict:
         ("GET", "/missions"): (200, {"missions": [{"id": "m-1", "members": [{"session": "rs-dev-a"}]}]}),
         ("POST", "/missions"): (200, {"ok": True}),
         ("GET", "/plugin/worktree/state"): (200, {"repos": []}),
+        ("POST", "/script-runs/trace"): (200, {"ok": True}),
         **{
             ("POST", f"/lead/{verb}"): (200, {"ok": True})
             for verb in ("whoami", "receipt", "question", "peek", "tell", "brief", "ask", "progress")
@@ -565,6 +566,69 @@ def test_a_script_that_is_neither_body_nor_module_names_both(bridge, tmp_path):
     got = run(bridge, "return 1; export default 2", tmp_path)
     assert got["error"]["name"] == "SyntaxError"
     assert "not a body" in got["error"]["message"] and "not a module" in got["error"]["message"]
+
+
+# ── the run trace: one event per API call, names only ───────────────────────
+
+TRACED = """
+await rack.me();
+await rack.plugin("worktree").get("/state", { secret: args[0] });
+try { await rack.wait("rs-dev-b", ["free"]) } catch {}
+try { await rack.lead.call("tell", { step: "S2", text: args[0] }) } catch {}
+try { await rack.lead.call("merge", {}) } catch {}
+await rack.mission.note(args[0]);
+await rack.plan.step(3, "done", { of: "rs-dev-b" });
+const listed = await rack.memory.list({ prefix: "claims/" });
+await Promise.all([rack.status("rs-dev-a"), rack.status("rs-dev-b")]);
+return listed.records.length;
+"""
+
+
+def trace_posts(bridge: FakeBridge) -> list[dict]:
+    return [seen for seen in bridge.seen if seen["path"] == "/script-runs/trace"]
+
+
+def test_every_api_call_is_one_traced_event_with_names_and_never_a_value(bridge, tmp_path):
+    secret = "canary-a1b2c3-stays-in-the-script"
+    got = run(bridge, TRACED, tmp_path, run_id="sr-0123456789ab", args=[secret], role="lead")
+    assert got["ok"], got
+    posts = trace_posts(bridge)
+    assert posts and all(post["pane"] == PANE and post["body"]["run"] == "sr-0123456789ab" for post in posts)
+    assert secret not in json.dumps(posts), "no value, body, note, query or argument reaches the trace"
+    events = sorted((event for post in posts for event in post["body"]["events"]), key=lambda event: event["seq"])
+    assert [(e["group"], e["verb"], e["target"], e["outcome"], e.get("code")) for e in events] == [
+        ("session", "me", None, "ok", None),
+        ("plugin", "get", {"plugin": "worktree", "path": "state"}, "ok", None),
+        ("session", "wait", {"session": "rs-dev-b"}, "refused", "lead_never_waits"),
+        ("lead", "tell", {"step": "S2"}, "refused", "no_key"),
+        ("lead", "call", None, "refused", "not_allowed"),
+        ("mission", "note", None, "ok", None),
+        ("plan", "step", {"item": "3", "of": "rs-dev-b"}, "ok", None),
+        ("memory", "list", {"scope": "rack", "prefix": "claims/"}, "ok", None),
+        ("session", "status", {"session": "rs-dev-a"}, "ok", None),
+        ("session", "status", {"session": "rs-dev-b"}, "ok", None),
+    ]
+    last = posts[-1]["body"]
+    assert last["final"] is True and last["died_in"] is None and last["current"] is None and last["in_flight"] == 0
+    assert last["totals"]["calls"] == 10 and last["totals"]["errors"] == 3 and last["totals"]["keys_read"] == 0
+    assert last["totals"]["by_group"] == {"session": 4, "plugin": 1, "lead": 2, "mission": 1, "plan": 1, "memory": 1}
+    assert last["totals"]["sessions"] == 2 and last["totals"]["intermediate_bytes"] == sum(e["bytes"] for e in events)
+    snapshot_calls = [seen for seen in bridge.seen if seen["path"] == "/snapshot"]
+    assert len(snapshot_calls) == 1 and events[0]["bytes"] > 0, "me() is one event however it reads"
+
+
+def test_with_no_run_id_nothing_is_traced(bridge, tmp_path):
+    assert run(bridge, 'return (await rack.status("rs-dev-a")).state;', tmp_path)["ok"]
+    assert trace_posts(bridge) == []
+
+
+def test_a_bridge_that_refuses_the_trace_stops_it_for_good(bridge, tmp_path):
+    bridge.table[("POST", "/script-runs/trace")] = (403, {"ok": False, "code": "runner_off"})
+    script = (
+        'await rack.status("rs-dev-a"); await new Promise((r) => setTimeout(r, 600)); await rack.status("rs-dev-b"); return 1;'
+    )
+    assert run(bridge, script, tmp_path, run_id="sr-0123456789ab")["ok"]
+    assert len(trace_posts(bridge)) == 1, "one refusal, then nothing more is posted"
 
 
 # ── through the door ────────────────────────────────────────────────────────

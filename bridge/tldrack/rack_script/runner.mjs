@@ -22,12 +22,17 @@
 // exits as soon as it has the answer, so a timer or a socket the script left open cannot hold the
 // run until its deadline. Whatever the script prints goes to the CLI's logs, never to the result.
 // The envelope and the limits around this: owned by bridge/tldrack/rack_script/cli.py — see the note there.
+//
+// THE RUN TRACE. Every rack call the script makes is recorded as it happens and posted to the bridge (names,
+// sizes, times, never a value). Each way out of here closes it first, naming the call the run died inside;
+// the cap on that wait and what a SIGTERM does: owned by trace.mjs — see the note there.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { create_rack } from "./rack.mjs";
+import { NO_TRACE, create_trace } from "./trace.mjs";
 
 export const CONTEXT_ENV = "TLDRACK_RACK_CONTEXT";
 
@@ -37,8 +42,12 @@ function flushed(stream) {
   return new Promise((resolve) => stream.write("", () => resolve()));
 }
 
+/** The run trace (file header); inert until `scope` has the context. */
+let trace = NO_TRACE;
+
 // Pipes are asynchronous on some systems: exiting with a write still queued would cut the log short.
-async function finish(code) {
+async function finish(code, died_in = null) {
+  await trace.close({ died_in });
   await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
   process.exit(code);
 }
@@ -60,7 +69,7 @@ function fail(thrown) {
   } catch (write_error) {
     process.stderr.write(`runner: could not write the error: ${write_error}\n`);
   }
-  void finish(1);
+  void finish(1, trace.died_in(thrown));
 }
 
 // A throw from a callback the script scheduled is the script's error too, not a crash of the runner.
@@ -95,7 +104,8 @@ function take_context() {
 function scope() {
   const given = take_context();
   const args = Object.freeze(Array.isArray(given?.args) ? given.args.map(String) : []);
-  const rack = given ? create_rack({ ...given, scratch_dir }) : null;
+  if (given) trace = create_trace(given);
+  const rack = given ? create_rack({ ...given, scratch_dir }, trace) : null;
   return Object.freeze({ rack, args, scratch_dir });
 }
 

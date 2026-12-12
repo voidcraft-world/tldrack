@@ -22,6 +22,7 @@ const LEAVES = [
   'plan',
   'rack-metrics',
   'resource-lease',
+  'script-runs',
   'session-lineage',
   'shared-memory',
   'task-groups',

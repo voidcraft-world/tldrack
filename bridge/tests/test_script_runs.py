@@ -130,6 +130,12 @@ def test_a_run_is_recorded_from_start_to_end_with_metadata_only():
         "result_bytes",
         "stdout_bytes",
         "stderr_bytes",
+        "context_bytes",
+        "script_sha256",
+        "script_path",
+        "elapsed_s",
+        "deadline_at",
+        "trace",
     }
 
 
