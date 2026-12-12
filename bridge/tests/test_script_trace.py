@@ -330,13 +330,10 @@ def test_a_script_that_makes_no_call_still_has_a_closed_empty_trace(rack):
 
 def test_with_the_runner_off_after_the_start_no_trace_is_kept_and_the_reads_refuse(rack):
     class OnlyTheStart(On):
-        def __init__(self) -> None:
-            super().__init__()
-            self.asked = 0
+        """On until the start is recorded (the CLI's access ask and the start both pass), off after."""
 
         def rack_on(self) -> bool:
-            self.asked += 1
-            return self.asked == 1
+            return not rack.runs._runs
 
     rack.runs.access = OnlyTheStart()
     got = envelope(cli(stdin='await rack.status("rs-dev-a"); return 1;'))

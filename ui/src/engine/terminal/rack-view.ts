@@ -531,6 +531,12 @@ export interface RackPayload {
      * (`agent-rack/script-runs-client.ts`).
      */
     script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
+    /**
+     * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
+     * LAUNCH fork then offers RUNNER on a Claude chip. Absent while off, or on a bridge that does not know it.
+     * The host owns it (`agent-rack/script-runs-client.ts`, its `on()`).
+     */
+    script_runner?: true;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -803,6 +809,8 @@ export interface RackViewInput {
     memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
     /** Omit while the runner is off — see `RackPayload.script_runs`. */
     script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
+    /** Omit while the runner is off — see `RackPayload.script_runner`. */
+    script_runner?: boolean;
 }
 
 /**
@@ -1038,6 +1046,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.memory !== undefined) payload.memory = input.memory;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
+    if (input.script_runner === true) payload.script_runner = true;
     return payload;
 }
 

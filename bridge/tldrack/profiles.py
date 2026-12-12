@@ -81,6 +81,28 @@ PROFILES_FILE = "profiles.json"
 #: `#{@vc_profile}` in a `list-panes -a` format resolves it for every pane.
 PROFILE_OPTION = "@vc_profile"
 
+#: The script runner trial's opt-in stamp, and the kinds that may carry it: owned by
+#: `rack_script/trial.py` — see the note there. A spawn stamps it in its one invocation
+#: (`ProfileRegistry.spawn_argv`), holding the id of the lineage it was granted to.
+RUNNER_TRIAL_OPTION = "@vc_runner_trial"
+RUNNER_KINDS = ("claude",)
+RUNNER_KIND_REFUSAL = "the script runner trial is for Claude sessions only"
+_LINEAGE_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def clean_runner_trial(value: object) -> str | None:
+    """A stored or stamped trial opt-in: a lineage id, or None. Pure: tmux options and the state
+    files are writable by anything running as the user."""
+    return value if isinstance(value, str) and _LINEAGE_ID_RE.fullmatch(value) else None
+
+
+def runner_trial_args(session: str, lineage_id: str) -> list[str]:
+    """The tmux tail that stamps the opt-in, bound to `lineage_id`."""
+    if clean_runner_trial(lineage_id) is None:
+        raise ValueError("a script runner opt-in is bound to a lineage id")
+    return [";", "set-option", "-t", f"={session}:", RUNNER_TRIAL_OPTION, lineage_id]
+
+
 #: The env var each kind reads its config dir from, and that dir's default.
 #: Antigravity has no such variable (agy keeps everything under ~/.gemini and
 #: documents no way to move it), so it runs ONE account: `parse_profile` refuses
@@ -1246,19 +1268,24 @@ class ProfileRegistry:
         permission_mode: str | None = None,
         model: str | None = None,
         subagent_model: str | None = None,
+        runner_trial: bool = False,
     ) -> list[str]:
         """`spawn_argv` for a named profile. `cli_bin` lets a plugin keep its
         own binary override (`WORKTREE_CLAUDE_BIN`); it applies to Claude only.
         Raises KeyError for an unknown profile and ValueError for a
         `permission_mode` this profile cannot start in — ask `permission_refusal`
         first and refuse with its reason. The same for `model` / `subagent_model`
-        and `model_refusal`."""
+        and `model_refusal`. `runner_trial` stamps the script runner opt-in, bound
+        to the lineage this spawn stamps (`rack_script/trial.py`); ValueError on a
+        kind outside `RUNNER_KINDS`."""
         profile = self.resolve(profile_id)
         if profile is None:
             raise KeyError(profile_id)
         refused = self.launch_refusal(profile.id)
         if refused:
             raise ValueError(refused)
+        if runner_trial and profile.kind not in RUNNER_KINDS:
+            raise ValueError(RUNNER_KIND_REFUSAL)
         binary = cli_bin if profile.kind == "claude" else None
         if profile.kind in ("claude", antigravity_hooks.KIND) and binary is None:
             binary = self.cli_path(profile.id)
@@ -1283,7 +1310,9 @@ class ProfileRegistry:
             subagent_model=subagent_model,
             shell=self.shell_path(),
         )
-        return argv + lineage_args(session, lineage or prepare_lineage())
+        stamp = lineage or prepare_lineage()
+        argv += lineage_args(session, stamp)
+        return argv + (runner_trial_args(session, stamp["id"]) if runner_trial else [])
 
     def permission_modes(self) -> list[str]:
         """The launch modes this HOST can start — the capability a client checks

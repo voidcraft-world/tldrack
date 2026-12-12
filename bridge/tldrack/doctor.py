@@ -148,7 +148,7 @@ class Facts:
     system: str = sys.platform
     #: What `node --version` printed, or None when there is no node or it did not answer.
     node_version: str | None = None
-    #: Whether the script runner is on for this rack (rack_script/). Off on every install until its switch.
+    #: Whether the script runner is on for this rack: its switch, `features.py` `script_runner`, off until switched on.
     script_runner_on: bool = False
 
 

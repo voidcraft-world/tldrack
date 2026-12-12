@@ -798,18 +798,32 @@ function chip_launchable(chip: LaunchChip): boolean {
 /** LEAD on the fork: a bridge that answers `/lead/state` can launch one (`RackPayload.lead`). */
 const lead_available = computed<boolean>(() => payload.value?.lead !== undefined);
 
-/** A lead is always a Claude subscription: AUTO, which the bridge resolves among the Claude
- *  accounts, or a Claude account's own chip. Never a Codex profile or SHELL. */
-function chip_offers_lead(chip: LaunchChip): boolean {
-    if (!lead_available.value) return false;
+/** A chip that launches Claude: AUTO while a Claude account can take it (the bridge resolves it among the Claude
+ *  accounts when the launch asks for a Claude-only place), or a Claude account's own chip. Never Codex or SHELL. */
+function chip_launches_claude(chip: LaunchChip): boolean {
     if (chip.kind === 'auto') return available_profiles.value.some((p) => p.kind === 'claude' && p.cli_found);
     const profile = chip.profile ?? profiles.value.find((p) => p.id === chip.id);
     return profile?.kind === 'claude' && profile.cli_found;
 }
 
-/** A chip forks while it has somewhere besides MAIN to offer: 🏝, LEAD, or both. */
+/** A lead is always a Claude subscription. */
+function chip_offers_lead(chip: LaunchChip): boolean {
+    return lead_available.value && chip_launches_claude(chip);
+}
+
+/** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental; who may
+ *  then run, and why the opt-in is per session: `bridge/tldrack/rack_script/trial.py`). Drawn only while the
+ *  operator has the runner on for this rack (`RackPayload.script_runner`), and only on a chip that launches Claude:
+ *  the trial is Claude only. Off, nothing of it is drawn. */
+const runner_on = computed<boolean>(() => payload.value?.script_runner === true);
+
+function chip_offers_runner(chip: LaunchChip): boolean {
+    return runner_on.value && chip_launches_claude(chip);
+}
+
+/** A chip forks while it has somewhere besides MAIN to offer: 🏝, LEAD, RUNNER, or more than one. */
 function chip_forks(chip: LaunchChip): boolean {
-    return worktrees_available.value || chip_offers_lead(chip);
+    return worktrees_available.value || chip_offers_lead(chip) || chip_offers_runner(chip);
 }
 
 function close_fork(): void {
@@ -874,6 +888,17 @@ function launch_island(chip: LaunchChip): void {
 
 /** LEAD: the bridge starts the lead and names its session; the pane focuses it once it is live
  *  (`lead-client.ts::launch_lead`). AUTO sends `"auto"`, resolved among the Claude accounts. */
+/** MAIN (or HERE), opted into the script runner trial. */
+function launch_runner(chip: LaunchChip): void {
+    close_fork();
+    if (frozen.value || !chip_offers_runner(chip)) return;
+    send('new', undefined, JSON.stringify({
+        profile: chip.id ?? AUTO_PROFILE_ID,
+        runner_trial: true,
+        ...(launch_directory.value ? { cwd: launch_directory.value.path } : {}),
+    }));
+}
+
 function launch_lead(chip: LaunchChip): void {
     close_fork();
     if (frozen.value || !repository_launch.value || !chip_offers_lead(chip)) return;
@@ -958,6 +983,7 @@ function chip_title(chip: LaunchChip): string {
     const places = [launch_directory.value?.label ?? 'MAIN (the main checkout)'];
     if (worktrees_available.value) places.push('🏝 (its own worktree)');
     if (chip_offers_lead(chip)) places.push('LEAD (it runs workers)');
+    if (chip_offers_runner(chip)) places.push('RUNNER (in the script runner trial)');
     const parts = [places.length > 1
         ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
         : `Start ${chip_what(chip)} and focus it`];
@@ -982,6 +1008,12 @@ function main_title(chip: LaunchChip): string {
 function island_title(chip: LaunchChip): string {
     if (!island_launch.value) return island_hint.value;
     return `Start ${chip_what(chip)} in its own worktree, on a new branch — its edits land there, not in main`;
+}
+
+function runner_title(chip: LaunchChip): string {
+    const who = chip.kind === 'auto' ? 'a new session on the freest Claude account' : chip_what(chip);
+    return `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial `
+        + '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.';
 }
 
 function lead_title(chip: LaunchChip): string {
@@ -2317,6 +2349,15 @@ onUnmounted(() => {
                         :title="lead_title(chip)"
                         @click="launch_lead(chip)"
                     >LEAD</button>
+                    <!-- Only while the operator has the script runner on, on a Claude chip: `chip_offers_runner`. -->
+                    <button
+                        v-if="chip_offers_runner(chip)"
+                        type="button"
+                        class="rack__fork-btn"
+                        :disabled="frozen"
+                        :title="runner_title(chip)"
+                        @click="launch_runner(chip)"
+                    >RUNNER</button>
                 </span>
             </span>
         </div>

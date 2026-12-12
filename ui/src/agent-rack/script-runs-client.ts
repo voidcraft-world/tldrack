@@ -7,26 +7,33 @@
  * outcome) and then a SCRIPT RUNS timeline replace this readout in follow-on steps. Until then it is a head and a
  * handful of rows, with no state of its own to keep.
  *
- * ONE GATE: THE BRIDGE'S OWN ANSWER. The route refuses (403 `runner_off`) while the runner is off for this rack,
- * which is every install until the operator switches it on, and a bridge from before the route answers 404. Both
- * grow no section. While off the page asks once every SCRIPT_RUNS_OFF_POLL_MS (and when it is looked at again), so
- * a switch turned on shows here within that; while on, every SCRIPT_RUNS_POLL_MS. Hidden, it asks nothing. A read
- * that fails keeps the last answer: a bridge that hiccups does not fold the section.
+ * THE SWITCH FIRST, THEN THE RING. The runner is experimental and off on every install until the operator switches
+ * it on for their own rack (`bridge/tldrack/features.py`, key `script_runner`; `rack_script/trial.py` owns who may
+ * then run). The page reads that switch from `GET /features` (`feature-switch.ts`), and asks `/script-runs` only
+ * while it says on: with the runner off the page sends ZERO `/script-runs` requests and grows no section. On, it
+ * reads the ring every SCRIPT_RUNS_POLL_MS. Hidden, it asks nothing. A ring read the bridge refuses (403, the switch
+ * went off between two reads) or does not know (404, a bridge from before the route) is no section, and rereads
+ * the switch at once. A read that fails keeps the last answer: a bridge that hiccups does not fold the section.
+ *
+ * `on()` is the page's one readable "the runner is on for this rack": the LAUNCH fork's RUNNER is drawn
+ * from it (`RackPayload.script_runner`), and so will a later SCRIPT RUNS view be.
  *
  * OFF THE FIRST PAINT: loaded by dynamic `import()` from `rack-http-transport.ts`, and its component from
  * `AgentRackComponent.vue`, for the reason `shared-memory-client.ts` gives (OFF THE FIRST PAINT there).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
+import { create_feature_switch } from './feature-switch.ts';
 import { watch_page_return } from './page-return.ts';
 import { create_plugin_poller, type PluginPoller } from './plugin-poller.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
 export const SCRIPT_RUNS_ROUTE = '/script-runs';
+/** The switch's key in `GET /features`. */
+export const SCRIPT_RUNNER_FEATURE = 'script_runner';
 /** Rows drawn. The ring holds more; the readout is the newest. */
 export const SCRIPT_RUNS_SHOWN = 5;
 export const SCRIPT_RUNS_POLL_MS = 5_000;
-export const SCRIPT_RUNS_OFF_POLL_MS = 60_000;
 const SCRIPT_RUNS_TIMEOUT_MS = 2500;
 /** The bridge's outcome words (script_runs.py `OUTCOMES`, `LOST`), and the readout's own word for a run still going. */
 export const RUN_OUTCOMES = ['ok', 'error', 'timeout', 'killed', 'lost'] as const;
@@ -110,64 +117,67 @@ export interface ScriptRunsOwnerDeps extends PollerIoDeps {
     on_change: () => void;
     /** The page is on screen. Absent: the document says (`document.hidden`). */
     visible?: () => boolean;
-    /** The clock the off-interval is read against; a test's own. */
-    now?: () => number;
 }
 
 export interface ScriptRunsOwner {
-    /** The payload's `script_runs`: undefined while the bridge does not serve the ring. */
+    /** The payload's `script_runs`: undefined while the runner is off or the bridge does not serve the ring. */
     view: () => ScriptRunsView | undefined;
+    /** The runner is on for this rack: its switch says so (file header). */
+    on: () => boolean;
     /** Ask now, whatever the interval says: the page came back. */
     tick: () => Promise<void>;
     dispose: () => void;
 }
 
+/** The switch and the ring together, started: the switch first, the ring only while it says on (file header). */
 export function create_script_runs_owner(deps: ScriptRunsOwnerDeps): ScriptRunsOwner {
     const visible = deps.visible ?? (() => !document.hidden);
-    const now = deps.now ?? Date.now;
     const { do_fetch } = poller_io(deps);
-    /** When an `off` was last asked, so the next ask waits SCRIPT_RUNS_OFF_POLL_MS (file header). */
-    let off_asked_at: number | null = null;
-    let force = false;
+    const on = (): boolean => runner_switch.state() === true;
+    const runner_switch = create_feature_switch({
+        ...deps,
+        key: SCRIPT_RUNNER_FEATURE,
+        wanted: visible,
+        on_change: () => {
+            // Switched on: read the ring now, not a poll later. Switched off: `view` is already undefined.
+            if (on()) void poller.tick();
+            deps.on_change();
+        },
+    });
     const poller: PluginPoller<ScriptRunsRead> = create_plugin_poller<ScriptRunsRead>({
         ...deps,
         fetch: async () => {
             const read = await fetch_script_runs(deps.base_url, do_fetch);
-            if (read?.kind === 'off') off_asked_at = now();
-            if (read?.kind === 'on') off_asked_at = null;
+            // The bridge says off while the page thought on: the switch moved since its last read.
+            if (read?.kind === 'off') void runner_switch.tick();
             return read ?? poller.state();
         },
         signature: (read) =>
             read?.kind === 'on'
                 ? JSON.stringify(read.view.runs.map((run) => [run.id, run.outcome, run.seconds, run.result_bytes]))
                 : 'off',
-        wanted: () => {
-            if (!visible()) return false;
-            if (force || off_asked_at === null) return true;
-            return now() - off_asked_at >= SCRIPT_RUNS_OFF_POLL_MS;
-        },
+        wanted: () => visible() && on(),
         poll_interval_ms: SCRIPT_RUNS_POLL_MS,
     });
     async function tick(): Promise<void> {
-        force = true;
-        try {
-            await poller.tick();
-        } finally {
-            force = false;
-        }
+        await runner_switch.tick();
+        await poller.tick();
     }
     const stop_return = watch_page_return((how) => {
         if (how === 'visible') void tick();
     });
+    runner_switch.start();
     poller.start();
     return {
         view: () => {
             const read = poller.state();
-            return read?.kind === 'on' ? read.view : undefined;
+            return on() && read?.kind === 'on' ? read.view : undefined;
         },
+        on,
         tick,
         dispose: () => {
             stop_return();
+            runner_switch.stop();
             poller.stop();
         },
     };

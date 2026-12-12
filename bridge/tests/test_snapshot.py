@@ -410,8 +410,8 @@ def test_parse_reads_the_full_live_format_with_the_permission_mode_leading():
     assert parsed["launch_permission_mode"] == "auto"
     assert parsed["created_at"] == 1700000000
     assert parsed["title"] == "⠹ a title"
-    # One more leading field since the launch models (tests/test_launch_models.py).
-    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 11
+    # Two more leading fields since: the launch models (tests/test_launch_models.py), then the runner trial.
+    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 12
     assert (TMUX_FIELD_SEP + "#{@vc_permission_mode}" + TMUX_FIELD_SEP) in TMUX_PANE_FORMAT
     unset = TMUX_FIELD_SEP.join(("", "", "1700000000", "", _pane("vc-1", "0", "1", "1", "x")))
     assert "launch_permission_mode" not in parse_tmux_panes(unset)["vc-1"]

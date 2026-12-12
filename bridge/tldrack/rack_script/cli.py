@@ -1,8 +1,11 @@
 """`tldrack run FILE [ARGS]...` (or a script on stdin): run one Node script in this shell and print one envelope.
 
-Experimental and off (the package docstring). The command is hidden, and it runs nothing until the
-bridge's start route says yes: a bridge that refuses, or none answering, is exit 3 with the reason
-and no Node started. Exit 0 is a run that returned a result; exit 1 a run that did not.
+Experimental and off (the package docstring). The command is hidden, and it prints and runs nothing
+until the bridge says this pane may (`GET /script-runs/access`: the rack's switch, then this
+session's own opt-in, `trial.py`): a bridge that refuses, or none answering, is exit 3 with the
+reason, no API printed and no Node started. `--api` asks the same question, so a session the runner
+is off for never learns the API from here either. Exit 0 is a run that returned a result; exit 1 a
+run that did not.
 
 WHERE IT RUNS. Node runs here, in the agent's shell, as that shell's user, with its environment and
 working directory: no sandbox is promised, and none is added. The bridge only records that a run
@@ -116,6 +119,8 @@ ERROR_STACK_MAX = 2048
 KILL_GRACE_SECONDS = 2.0
 POLL_SECONDS = 0.05
 KEEP_RUN_DIRS = 50
+#: Asked before anything is printed or run (script_runs.py `allowed`).
+ACCESS_ROUTE = "/script-runs/access"
 #: The bridge calls are quick; a run's own length is the timeout's business, not theirs.
 BRIDGE_TIMEOUT_SECONDS = 5
 EXIT_FAILED, EXIT_REFUSED = 1, 3
@@ -152,14 +157,19 @@ def read_script(file: str | None, stdin: IO[bytes]) -> tuple[str, str]:
         raise click.UsageError("the script is not UTF-8") from exc
 
 
-def bridge_call(path: str, body: dict) -> dict:
-    """One call to the bridge; every failure a `Refused` that says why."""
+def bridge_call(path: str, body: dict | None = None) -> dict:
+    """One call to the bridge (a GET without `body`); every failure a `Refused` that says why."""
     try:
         return mission_cli.call(
             path, body, missing="this bridge has no script runner: update and restart it", timeout=BRIDGE_TIMEOUT_SECONDS
         )
     except click.ClickException as exc:
         raise Refused(exc.message) from exc
+
+
+def require_access() -> None:
+    """Raise `Refused` unless the bridge says this pane may run a script now (module docstring)."""
+    bridge_call(ACCESS_ROUTE)
 
 
 def run_dir(run_id: str) -> Path:
@@ -523,6 +533,7 @@ def run_command(file: str | None, args: tuple[str, ...], timeout_s: int, api: bo
     """Run one Node script (FILE, or stdin as `-`) and print one JSON envelope. ARGS reach it as `args`; put
     `--` before any that start with a dash. Experimental, off by default."""
     if api:
+        require_access()
         click.echo(RACK_TYPES.read_text(encoding="utf-8"), nl=False)
         return
     why = args_error(args)
@@ -531,6 +542,9 @@ def run_command(file: str | None, args: tuple[str, ...], timeout_s: int, api: bo
     why = timeout_error(timeout_s)
     if why is not None:
         raise click.BadParameter(why, param_hint="--timeout")
+    # Usage mistakes are this shell's own business and need no bridge; past them, nothing is read or run
+    # until the bridge says this pane may (module docstring).
+    require_access()
     text, source = read_script(file, sys.stdin.buffer)
     script_path = os.path.abspath(file) if source == "file" and file is not None else None
     answer, status = run_script(text, source, timeout_s, args, script_path)

@@ -86,6 +86,7 @@ def tmux_state(cwd: Path, tree: Path, *, with_closing: bool) -> dict:
             "launch_model": "opus",
             "subagent_model": "haiku",
             "created_at": 1764300000,
+            "runner_trial": True,
         },
         "vc-2": {**pane, "profile": "claude-a", "lineage": {"id": CHILD_ID, "parent_id": PARENT_ID, "parent_name": "vc-1"}},
         "vc-4": {**pane, "profile": "claude-a"},
@@ -174,8 +175,11 @@ def primed_snapshot(tmp_path_factory) -> dict:
             }
         )
     )
-    # Nothing on a timer reaches past this bridge's own directories: no agent CLI, no ledger walk.
-    (roles["config"] / "features.json").write_text(json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"]}))
+    # Nothing on a timer reaches past this bridge's own directories: no agent CLI, no ledger walk. The script
+    # runner is on, so a row launched into its trial says so.
+    (roles["config"] / "features.json").write_text(
+        json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"], "on": ["script_runner"]})
+    )
     tmux_file = tmp / "tmux.json"
     tmux_file.write_text(json.dumps(tmux_state(tmp, tree, with_closing=True)))
     env = {

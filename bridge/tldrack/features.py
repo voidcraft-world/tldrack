@@ -12,7 +12,10 @@ the operator switches it on, and then listed under `"on"`. Those are `update_che
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` routes; `shared_memory.py` owns what
-it is). A build that predates `"on"` reads the file as if that key were absent.
+it is) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+session also opts in at its launch). No code path defaults either one on: the `default=False` row
+is the only place their default is said. A build that predates `"on"` reads the file as if that key
+were absent.
 The third kind that starts off is an EXTRA: a plugin of the checkout's own `plugins/` that the
 plugin list does not name. On a fresh clone those are coordinator and devices; beside a
 `plugins.json` of the operator's, every checkout plugin that file leaves out. It has a switch, off,
@@ -130,6 +133,7 @@ MAX_KEY = 80
 CODE_WATCH, PUBLIC_STATUS, LEDGER_INGEST = "code_watch", "public_status", "ledger_ingest"
 UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
+SCRIPT_RUNNER = "script_runner"
 
 
 @dataclass(frozen=True)
@@ -206,6 +210,20 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "A table in the rack's database, written only when an agent records a note. The open MEMORY section rereads every 5 s.",
         "`/memory` refuses every read and write and stores nothing; there is no MEMORY section. Notes already "
         "stored stay on disk for when it is back on.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        SCRIPT_RUNNER,
+        BRIDGE,
+        "Script runner",
+        "Experimental. A session launched into the trial (the LAUNCH fork's RUNNER, Claude only) can hand "
+        "the rack one Node script (`tldrack run`) that makes several rack calls and returns only what they add "
+        "up to, and the rack shows its recent runs.",
+        "Nothing until a trial session runs a script: then Node in that session's own shell, and a few hundred "
+        "bytes of metadata per run in the bridge's memory.",
+        "No session hears of the runner or can run one, sessions launched into the trial included; there is no "
+        "launch choice and no RECENT RUNS. Their opt-in is kept for when it is back on.",
         lite=True,
         default=False,
     ),

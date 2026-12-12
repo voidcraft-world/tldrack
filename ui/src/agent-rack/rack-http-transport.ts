@@ -326,6 +326,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
             memory: memory?.view(),
             script_runs: script_runs?.view(),
+            script_runner: script_runs?.on(),
         });
     }
 
