@@ -204,6 +204,27 @@ flowchart TD
     store -->|"GET /missions poll"| rack
 ```
 
+## Shared memory
+
+Small JSON records the sessions share, off until the operator switches it on. A writer is its pane, never a
+name in the request, and every write names the revision it read, so a stale one is refused, not merged.
+
+```mermaid
+flowchart TD
+    switch["Settings: Shared memory<br/>features.json, off by default<br/>asked on every request"]
+    cli["tldrack memory<br/>observe · get · list · set · rm<br/>an agent in its own pane"]
+    route["/memory (bridge)<br/>X-VC-Pane → session → lineage, LEAD run<br/>scope: rack · run · session"]
+    store["MemoryStore (rack.sqlite)<br/>if_rev checked in one write transaction<br/>revs never go back"]
+    stale["409 stale<br/>the current record, nothing written<br/>exit 3: reread, then decide"]
+    bar["Rack MEMORY section<br/>collapsed on load<br/>observations first, or every key"]
+    switch -->|"off: 503"| route
+    cli -->|"POST /memory set · rm, with if_rev"| route
+    cli -->|"GET /memory"| route
+    route --> store
+    store -->|"if_rev is not the current rev"| stale --> cli
+    bar -->|"GET /memory?scope=rack, no pane<br/>only while open and on screen, every 5 s"| route
+```
+
 ## Lead
 
 A LEAD runs a planned feature through worker sessions and never does the work itself. The
