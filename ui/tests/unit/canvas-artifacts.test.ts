@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artifact_viewer_url, parse_canvas_artifacts } from '../../src/agent-rack/canvas-artifacts.ts';
+import { artifact_viewer_url, parse_canvas_artifacts, read_opened_artifacts, remember_artifact } from '../../src/agent-rack/canvas-artifacts.ts';
 
 const file = {
     id: 'a'.repeat(24), revision: 'b'.repeat(64), name: 'diagram.html', path: 'output/diagram.html', bytes: 120,
@@ -31,4 +31,26 @@ test('viewer URLs stay on the selected bridge and include a revision for refresh
     assert.equal(url.searchParams.get('key'), shelf.key);
     assert.equal(url.searchParams.get('id'), file.id);
     assert.equal(url.searchParams.get('revision'), file.revision);
+});
+
+test('an open belongs to one bridge, shelf, file and revision', () => {
+    const origin = 'https://example.test';
+    const url = artifact_viewer_url(origin, shelf.key, file);
+    const opened = remember_artifact(new Set(), url);
+    const restored = read_opened_artifacts(JSON.stringify([...opened]));
+    assert.ok(restored.has(url));
+    assert.ok(!restored.has(artifact_viewer_url('https://other.test', shelf.key, file)));
+    assert.ok(!restored.has(artifact_viewer_url(origin, '8-1760000000', file)));
+    assert.ok(!restored.has(artifact_viewer_url(origin, shelf.key, { ...file, id: 'c'.repeat(24) })));
+    assert.ok(!restored.has(artifact_viewer_url(origin, shelf.key, { ...file, revision: 'd'.repeat(64) })));
+});
+
+test('history ignores damaged storage and keeps recent opens, including reopens', () => {
+    for (const raw of [null, '{', '{}', '[null, 2]']) assert.equal(read_opened_artifacts(raw).size, 0);
+    const full = read_opened_artifacts(JSON.stringify(Array.from({ length: 512 }, (_, i) => String(i))));
+    const next = remember_artifact(remember_artifact(full, '0'), '512');
+    assert.equal(next.size, 512);
+    assert.ok(next.has('0'));
+    assert.ok(!next.has('1'));
+    assert.ok(next.has('512'));
 });
