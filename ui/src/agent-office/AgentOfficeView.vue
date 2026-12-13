@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Shared office renderer. The window supplies the rack it hears on the channel; the Canvas supplies its own. */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
@@ -9,7 +9,6 @@ import { board_lines } from '../engine/terminal/office-board.ts';
 import { office_worktree_for, type OfficeAction, type OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { office_menu, office_menu_key, OFFICE_MENU_ARM_MS, type OfficeMenuItem, type OfficeMenuItemId } from './office-menu.ts';
-import AgentActivityMap from '../agent-rack/AgentActivityMap.vue';
 import IslandMark from '../agent-rack/IslandMark.vue';
 import { island_status } from '../engine/terminal/island-status.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
@@ -29,6 +28,7 @@ import { repo_value } from './repo-verbs.ts';
 import { MODE_HUE, RACK_DEAD, mode_switch, repo_notice, repo_states, repo_tip, type OfficeMode } from './repo-mode.ts';
 import RepoVerbBar from './RepoVerbBar.vue';
 
+const AgentActivityMap = defineAsyncComponent(() => import('../agent-rack/AgentActivityMap.vue'));
 const props = defineProps<{ rack: OfficeRack | null; stale?: boolean; embedded?: boolean }>();
 const emit = defineEmits<{
     (event: 'select', session: string): void;

@@ -38,7 +38,8 @@ onBeforeUnmount(() => observer?.disconnect());
 
 <template>
     <section ref="root" class="canvas-section" :aria-label="label"
-        :style="{ height: height === null ? default_height : `${height}px` }">
+        :style="{ height: height === null ? default_height : `${height}px`,
+            minHeight: default_height === 'auto' ? `${CANVAS_SECTION_LIMITS[section].min}px` : undefined }">
         <div class="canvas-section__body"><slot /></div>
         <button class="canvas-section__grip" type="button" role="separator" aria-orientation="horizontal"
             :aria-label="`Resize ${label}`" :aria-valuenow="rendered_height"

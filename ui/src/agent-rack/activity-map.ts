@@ -31,7 +31,7 @@
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { BoardSize } from './activity-map-layout.ts';
-import { draw_activity_map, truncate } from './activity-map-renderer.ts';
+import { draw_activity_map, STATIONS, truncate } from './activity-map-renderer.ts';
 
 export type StationId = 'agents' | 'browser' | 'files' | 'hooks' | 'memory' | 'model' | 'shell' | 'skills' | 'web' | 'you';
 
@@ -134,6 +134,40 @@ export function observe_activity(previous: ActivityMap | null, row: RackSession)
         board.counts = { ...board.counts, [station]: (board.counts[station] ?? 0) + 1 };
     }
     return { session: row.session, name: activity_label(row.auto_name || row.session, 80), state: row.state, active: station, signature, board, label };
+}
+
+export const ACTIVITY_LIMITS = [3, 4, 5] as const;
+export type ActivityLimit = (typeof ACTIVITY_LIMITS)[number];
+
+export function activity_limit(value: string | null): ActivityLimit {
+    return ACTIVITY_LIMITS.find(limit => String(limit) === value) ?? 3;
+}
+
+// Ties follow the first observation. The current station never displaces a ranked one.
+export function ranked_activity(map: ActivityMap, limit: ActivityLimit | 'all'): StationId[] {
+    const counts = map.board.counts;
+    const ranked = (Object.keys(counts) as StationId[]).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0));
+    if (limit === 'all') return ranked.concat((Object.keys(STATIONS) as StationId[]).filter(id => !(id in counts)));
+    const rows = ranked.slice(0, limit);
+    if (map.active && !rows.includes(map.active)) rows.push(map.active);
+    return rows;
+}
+
+/** A stale sample keeps its history but cannot claim a current tool, even in the full map. */
+export function activity_view(map: ActivityMap, stale: boolean): ActivityMap {
+    return stale ? { ...map, state: 'unknown', active: null, label: 'Waiting for fresh data' } : map;
+}
+
+/** Only file tools with a basename detail (bridge/tldrack/activity.py) add a target.
+ * Commands, prompts and search terms stay out of this view. */
+export function activity_target(agent: RackSession): string {
+    const activity = agent.activity;
+    if (agent.state !== 'busy' || !activity?.detail || !activity.tool) return '';
+    if (!/^(Read|Write|Edit|NotebookEdit)$/.test(activity.tool)) return '';
+    const prefix = activity.tool.toLowerCase() + ': ';
+    if (!activity.detail.startsWith(prefix)) return '';
+    const name = activity.detail.slice(prefix.length);
+    return /[/\\]/.test(name) ? '' : activity_label(name, 80);
 }
 
 /** Render as an image document, never executable inline markup. SMIL is removed while stale,

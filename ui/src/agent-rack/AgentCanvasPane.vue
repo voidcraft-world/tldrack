@@ -13,7 +13,6 @@
  * column) resizes it; the window owns the size, clamps it and persists it.
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import AgentActivityMap from './AgentActivityMap.vue';
 import AgentArtifactShelf from './AgentArtifactShelf.vue';
 import CanvasResizableSection from './CanvasResizableSection.vue';
 import CanvasDetailsRow from './CanvasDetailsRow.vue';
@@ -33,6 +32,7 @@ import {
     type CanvasLayout,
 } from './agent-canvas.ts';
 
+const AgentActivityMap = defineAsyncComponent(() => import('./AgentActivityMap.vue'));
 const AgentOfficeView = defineAsyncComponent(() => import('../agent-office/AgentOfficeView.vue'));
 /**
  * The office is this pane's one expensive section: its chunk carries three.js, and once mounted it
@@ -285,7 +285,7 @@ function nudge(delta: number): void {
                 </CanvasResizableSection>
             </div>
             <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"
-                default_height="clamp(280px, 75cqw, 420px)" @dragging="section_dragging">
+                :default_height="map_visible ? 'auto' : 'clamp(280px, 75cqw, 420px)'" @dragging="section_dragging">
                 <CanvasDetailsRow :map_visible="map_visible" :artifacts_visible="artifacts_visible" @dragging="section_dragging">
                     <template #map><AgentActivityMap v-if="map_visible && agent" compact :agent="agent" :stale="stale" /></template>
                     <template #artifacts>
