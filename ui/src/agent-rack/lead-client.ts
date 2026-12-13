@@ -503,6 +503,8 @@ export interface LeadLaunchRequest {
     resume?: string;
     /** LEAD THIS PLAN: the key of a mirrored plan the new lead starts on (`plan-client.ts`). */
     plan?: string;
+    /** LEAD+RUNNER: the lead starts in the script runner trial (`launch-fork.ts`). */
+    runner_trial?: true;
 }
 
 /** The `'lead'` action's JSON value, re-validated on every hop; null for anything else. */

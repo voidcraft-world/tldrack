@@ -210,7 +210,7 @@ export const lead_state_schema = z.object({
 export type LeadState = z.infer<typeof lead_state_schema>;
 
 /**
- * `POST /lead/launch {profile, resume?, model?, worker_model?}` → 201. `profile` is `"auto"` or a
+ * `POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?}` → 201. `profile` is `"auto"` or a
  * Claude profile id. `model` / `worker_model` override the standing pair for this one launch; a
  * RESUME ignores them and takes its run's.
  */
@@ -220,6 +220,9 @@ export const lead_launch_request_schema = z.object({
     /** LEAD THIS PLAN: the key of a plan the bridge mirrors (`plan.ts`). The lead starts on it instead of asking.
      *  A key, never a path: only the bridge's own mirror names the file (`lead/plan_link.py` `picked_plan`). */
     plan: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+    /** LEAD+RUNNER: the lead starts in the script runner trial, its workers never. Only ever asked, so only `true`;
+     *  a RESUME keeps its run's choice. Owned by `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL. */
+    runner_trial: z.literal(true).optional(),
     ...model_pair_fields,
 });
 export const lead_launch_response_schema = z.object({
@@ -227,6 +230,8 @@ export const lead_launch_response_schema = z.object({
     session: z.string(),
     profile: z.string(),
     run: z.string().nullable(),
+    /** Echoed when the lead was launched into the script runner trial. */
+    runner_trial: z.literal(true).optional(),
 });
 
 /** The operator's verbs. Every one carries `X-VC-Decision-Secret` (`GET /decision-secret`). */
