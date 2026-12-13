@@ -9,6 +9,7 @@ import { DIAGRAM_PAGE, EVALS_PAGE, RACK_PAGE, REVIEW_PAGE } from '../config/page
 
 export const SETTINGS_TABS = [
     { id: 'setup', label: 'SETUP', title: 'Updates, what this machine has, and the parts still to install' },
+    { id: 'models', label: 'MODELS', title: 'Choose the launch model and effort for each Claude or Codex profile' },
     { id: 'features', label: 'FEATURES', title: 'Switch off the parts of the rack that cost a CPU or a GPU' },
     { id: 'plugins', label: 'PLUGINS', title: 'What the bridge mounts: switch a plugin on or off, and see one that failed to load' },
     { id: 'appearance', label: 'APPEARANCE', title: 'The terminal’s font, renderer and theme' },

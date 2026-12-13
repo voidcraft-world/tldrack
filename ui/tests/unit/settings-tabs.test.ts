@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { DIAGRAM_PAGE, EVALS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { DEFAULT_TAB, SETTINGS_TABS, page_links, tab_for_key, tab_from_hash, tab_hash } from '../../src/settings/settings-tabs.ts';
 
-test('the page has its five tabs, in order, and opens on the first', () => {
-    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['setup', 'features', 'plugins', 'appearance', 'directories']);
+test('the page has its six tabs, in order, and opens on the first', () => {
+    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['setup', 'models', 'features', 'plugins', 'appearance', 'directories']);
     assert.equal(DEFAULT_TAB, 'setup');
     // Every tab says what it is for: the strip shows a word, and the title carries the sentence.
     assert.ok(SETTINGS_TABS.every((tab) => tab.label === tab.id.toUpperCase() && tab.title.length > 10));
@@ -25,7 +25,8 @@ test('an empty or unknown hash is the first tab, never an error', () => {
 });
 
 test('the arrow keys walk the strip and wrap; Home and End jump; any other key is not the strip’s', () => {
-    assert.equal(tab_for_key('setup', 'ArrowRight'), 'features');
+    assert.equal(tab_for_key('setup', 'ArrowRight'), 'models');
+    assert.equal(tab_for_key('models', 'ArrowRight'), 'features');
     assert.equal(tab_for_key('features', 'ArrowRight'), 'plugins');
     assert.equal(tab_for_key('plugins', 'ArrowRight'), 'appearance');
     assert.equal(tab_for_key('directories', 'ArrowRight'), 'setup');
