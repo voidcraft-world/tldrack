@@ -20,7 +20,7 @@
  *  2. **Nothing in it is working.** A busy or background turn is drawn where
  *     working rows go: a pause hides a session, never activity.
  *  3. **Nothing in it asks.** A question, a ⚠️ or an answer to read lifts the
- *     family to NEEDS YOU, because hiding an ask is how work gets lost. The
+ *     family to the top of its directory. The
  *     band's caller checks asks first (`attention_rows`); this module repeats
  *     the row-local half, so the row budget agrees.
  *

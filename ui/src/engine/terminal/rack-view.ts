@@ -44,7 +44,7 @@ import {
     type SessionActivity,
     type WorkTree,
 } from './terminal-status-logic.ts';
-import type { RackSession, SessionIsland } from './multi-terminal-layout.ts';
+import type { RackRow, RackSession, SessionIsland } from './multi-terminal-layout.ts';
 import { attach_only_arg } from './session-name.ts';
 import { longest_containing_root, path_contains, same_dir } from './path-containment.ts';
 import type { AccessNotice } from './local-network-gate.ts';
@@ -581,6 +581,14 @@ export interface RestorableView {
     rows: RestorableSession[] | null;
     /** The session a `POST /restore` is bringing back, or `'*'` for RESTORE ALL. */
     restoring?: string;
+}
+
+/** A shell can run any command. Without a launch profile, look for an agent state or a known model. */
+export function can_label(row: RackRow, profiles: readonly ProfileInfo[]): boolean {
+    if (row.kind !== 'session' || !row.session || row.dim || row.exited || is_service_session(row.session)) return false;
+    const profile = profiles.find((p) => p.id === row.profile);
+    if (profile) return profile.kind !== 'shell';
+    return row.profile !== 'shell' && ((row.state ?? 'unknown') !== 'unknown' || (!!row.model && row.model !== UNKNOWN_MODEL_LABEL));
 }
 
 /** Empty rack → the bare noun, so the header never reads as missing data. */

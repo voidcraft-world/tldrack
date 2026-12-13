@@ -62,6 +62,7 @@ describe('+ NEW makes a session', () => {
         });
         assert.equal(names.length, 1, `one press made ${names.length} rows: ${names.join(', ')}`);
         session = names[0]!;
+        assert.equal(await page.getByRole('button', { name: /Label this session/ }).count(), 0, 'a shell has no agent turns to review');
     });
 
     test('/snapshot lists exactly one live session, the row', async () => {
