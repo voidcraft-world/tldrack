@@ -672,9 +672,15 @@ function state_color(agent: OfficeAgent): string {
                         :style="{ '--fui-word': MODE_HUE[word.mode] }">{{ word.label }}</span>
                 </template>
             </button>
-            <button v-if="mode === 'repo' ? repo_layout : layout?.rooms.length" class="fui-btn office__fit" type="button"
+            <button v-if="mode === 'repo' ? repo_layout : layout?.rooms.length" class="fui-control office__fit" type="button"
                 :title="`Frame the whole ${mode === 'repo' ? 'repository' : 'office'} · wheel or pinch to zoom`"
-                @click="on_fit">FIT</button>
+                @click="on_fit">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" />
+                </svg>
+                FIT
+            </button>
         </div>
         <span v-if="stale || (rack && !rack.reachable)" :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]">{{ stale ? 'STALE' : 'BRIDGE' }}</span>
 
