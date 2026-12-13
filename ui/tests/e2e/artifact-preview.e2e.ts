@@ -64,6 +64,20 @@ describe('an artifact previews', () => {
         assert.equal(await office.getAttribute('aria-pressed'), initial);
     });
 
+    test('expand all activity categories, change the cutoff and return from the full map', async () => {
+        const map = page.getByRole('region', { name: 'Live agent activity map' });
+        await map.getByRole('button', { name: 'All 10' }).click({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await map.getByRole('listitem').count(), 10);
+        await map.getByRole('button', { name: 'Top 3' }).click();
+        await map.getByRole('button', { name: 'Full map' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Full activity map' });
+        await dialog.getByRole('img').evaluate((node) => (node as HTMLImageElement).decode());
+        await dialog.getByRole('combobox', { name: 'Top categories' }).selectOption('5');
+        await page.keyboard.press('Escape');
+        await map.getByRole('button', { name: 'All 10' }).click();
+        await map.getByRole('button', { name: 'Top 5' }).click();
+    });
+
     test('a file in the start directory, registered', async () => {
         const dir = await session_dir(SESSION);
         // Self-contained: the viewer's policy blocks every request, so the page carries all it shows.

@@ -39,13 +39,15 @@ function reset(): void { share.value = DEFAULT_MAP_SHARE; persist(); }
             @pointerdown="begin" @pointermove="move" @pointerup="end" @pointercancel="end"
             @lostpointercapture="end" @dblclick="reset"
             @keydown.left.stop.prevent="nudge(-5)" @keydown.right.stop.prevent="nudge(5)" @keydown.home.stop.prevent="reset" />
-        <div v-show="artifacts_visible" class="canvas-details__artifacts"><slot name="artifacts" /></div>
+        <div v-show="artifacts_visible" class="canvas-details__artifacts" :class="{ 'canvas-details__artifacts--paired': paired }"><slot name="artifacts" /></div>
     </div>
 </template>
 
 <style scoped>
 .canvas-details { --divider-width: 12px; display: grid; height: 100%; min-width: 0; min-height: 0; }
 .canvas-details__map, .canvas-details__artifacts { min-width: 0; min-height: 0; overflow: hidden; }
+/* In automatic height the activity list sets the row size. A long shelf scrolls beside it. */
+.canvas-details__artifacts--paired { contain: size; }
 .canvas-details__divider { position: relative; width: 100%; height: 100%; padding: 0; border: 0;
     border-inline: 1px solid var(--rack-raised); background: var(--rack-base); cursor: col-resize; touch-action: none; }
 .canvas-details__divider::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);

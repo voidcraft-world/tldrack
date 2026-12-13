@@ -7,7 +7,7 @@ import { escape_html } from '../utils/trusted-html.ts';
 import type { ActivityMap, StationId } from './activity-map.ts';
 import { activity_board_layout, type BoardSize, type BoardTile } from './activity-map-layout.ts';
 
-const STATIONS: Record<StationId, { label: string; glyph: string }> = {
+export const STATIONS: Record<StationId, { label: string; glyph: string }> = {
     you: { label: 'You', glyph: 'U' }, memory: { label: 'Memory', glyph: 'M' },
     skills: { label: 'Skills', glyph: '/' }, hooks: { label: 'Hooks', glyph: '↪' },
     model: { label: 'Model', glyph: 'AI' }, agents: { label: 'Agents', glyph: '&' },
@@ -26,7 +26,7 @@ function clip(text: string, length: number): string { return escape_html(truncat
 function number(value: number | undefined): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
-function count_text(count: number): string { return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count); }
+export function count_text(count: number): string { return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count); }
 function bracket(x: number, y: number, w: number, h: number, color: string): string {
     return `<path d="M${x} ${y + 8}v-8h8 M${x + w - 8} ${y}h8v8 M${x + w} ${y + h - 8}v8h-8 M${x + 8} ${y + h}h-8v-8" fill="none" stroke="${color}" stroke-width="1.5"/>`;
 }
@@ -50,6 +50,10 @@ function station_tile(tile: BoardTile, map: ActivityMap, accent: string): string
       <text x="${label_x}" y="${baseline}" font-size="${font}" fill="${color}">${clip(label, name_limit)}</text>
       ${count ? `<text x="${x + width - 9}" y="${y + height / 2 + Math.min(10, font) * 0.35}" font-size="${Math.min(10, font)}" fill="${MUTED}" text-anchor="end">${count_text(count)}</text>` : ''}
     </g>`;
+}
+
+export function activity_trail(map: ActivityMap, limit: number): StationId[] {
+    return map.board.trail.filter((station, i, all) => station !== all[i - 1]).slice(-limit);
 }
 
 export function draw_activity_map(map: ActivityMap, animate: boolean, size: BoardSize = { width: 720, height: 292 }): string {
@@ -79,9 +83,8 @@ export function draw_activity_map(map: ActivityMap, animate: boolean, size: Boar
     const core_font = Math.min(20, Math.max(12, core.height * 0.22));
     const core_label_y = short_core ? core.y + core.height / 2 + core_font * 0.35 : core.y + core.height * 0.54;
     const core_limit = Math.max(6, Math.floor((core.width - 30) / (core_font * 0.55)));
-    const changes = map.board.trail.filter((station, i, all) => station !== all[i - 1]);
     const trail_count = Math.max(1, Math.min(6, Math.floor((width - margin * 2 - 50) / 76)));
-    const trail = changes.slice(-trail_count);
+    const trail = activity_trail(map, trail_count);
     const trail_y = height - layout.footer / 2 + 4;
     const trail_width = (width - margin * 2 - 50) / trail_count;
     const title = map.name || map.session;

@@ -88,8 +88,11 @@ MAP hides only the map; UNDER / COLUMN / OFF controls placement. Scrollbars stay
 The handle below the office, compact row and document resizes that section's height. Heights persist
 on this device across session changes and reloads. Double-click or Home resets a section; Up/Down
 adjusts the focused handle. `ui/src/agent-rack/CanvasResizableSection.vue` owns the gesture and storage;
-`canvas-sections.ts` owns the limits. The office starts larger; the map row defaults to 280–420px as
-the column widens so its SVG can use the extra width. Existing saved heights still win.
+`canvas-sections.ts` owns the limits. The office starts larger; the activity row fits its contents by default.
+Existing saved heights still win. The three most observed categories stay visible, plus the current
+one when it falls below the cutoff. **All 10** shows every category. **Full map** opens the diagram
+and lets you set the cutoff to 3, 4 or 5 in this browser. Counts are observed changes since opening
+the view. Repeated snapshots of the same activity count once.
 
 The office draws the rack's current sessions and sends robot selections through that rack's transport.
 It pauses rendering outside the visible strip or in a hidden tab. Mouse drag orbits; the wheel,

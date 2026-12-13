@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activity_map_image, map_station, observe_activity, MAP_SAMPLE_LIMIT } from '../../src/agent-rack/activity-map.ts';
+import {
+    activity_limit, activity_map_image, activity_target, activity_view, map_station, observe_activity, ranked_activity, MAP_SAMPLE_LIMIT,
+} from '../../src/agent-rack/activity-map.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
 const row: RackSession = { session: 'agent-a', state: 'busy', live: true };
@@ -157,4 +159,51 @@ test('a long name with an emoji at the cut still draws, and so does an unpaired 
     const unnamed = observe_activity(null, { ...row, session: '\ud83d', auto_name: '' });
     assert.equal(unnamed.name, '');
     assert.ok(svg_of(activity_map_image(unnamed, 0, false)).includes('� activity'));
+});
+
+
+test('the current category gets a fourth row only when it falls outside the top three', () => {
+    let map = observe_activity(null, row);
+    for (const tool of ['Read', 'Bash', 'Read', 'Bash', 'Playwright']) {
+        map = observe_activity(map, { ...row, activity: { tool, zone: 'computer', detail: null } });
+    }
+    assert.deepEqual(ranked_activity(map, 3), ['files', 'shell', 'model', 'browser']);
+    assert.deepEqual(ranked_activity(map, 4), ['files', 'shell', 'model', 'browser']);
+    const all = ranked_activity(map, 'all');
+    assert.equal(all.length, 10);
+    assert.equal(new Set(all).size, 10);
+    assert.ok(all.includes('hooks'));
+    const changed = observe_activity(map, { ...row, activity: { tool: 'Read', zone: 'codebase', detail: null } });
+    assert.deepEqual(ranked_activity(changed, 3), ['files', 'shell', 'model']);
+    for (const state of ['done', 'attention'] as const) {
+        const waiting = observe_activity(map, { ...row, state });
+        assert.deepEqual(ranked_activity(waiting, 3), ['files', 'shell', 'model', 'you']);
+    }
+});
+
+test('short lists omit unused stations, stale data keeps observations without a current marker', () => {
+    const fresh = observe_activity(null, row);
+    assert.deepEqual(ranked_activity(fresh, 3), ['model']);
+    const stale = activity_view(fresh, true);
+    assert.equal(stale.active, null);
+    assert.equal(stale.state, 'unknown');
+    assert.equal(stale.board, fresh.board);
+    assert.ok(!svg_of(activity_map_image(stale, 0, false)).includes('data-active="true"'));
+    assert.equal(activity_view(fresh, false).active, 'model');
+    assert.deepEqual(ranked_activity(observe_activity(null, { ...row, state: 'free' }), 3), []);
+});
+
+test('the saved category limit accepts only the displayed options', () => {
+    for (const value of [null, '', '0', '3.5', '10', 'NaN', 'all']) assert.equal(activity_limit(value), 3);
+    for (const value of [3, 4, 5]) assert.equal(activity_limit(String(value)), value);
+});
+
+test('only a file tool with a matching basename adds detail to the current task', () => {
+    const target = (tool: string, detail: string) => activity_target({ ...row, activity: { tool, detail, zone: 'codebase' } });
+    assert.equal(target('Edit', 'edit: Widget.vue'), 'Widget.vue');
+    assert.equal(target('Read', 'read: dir/file'), '');
+    assert.equal(target('Read', 'bash: echo private'), '');
+    assert.equal(target('Bash', 'bash: echo private'), '');
+    assert.equal(target('Grep', 'grep: search'), '');
+    assert.equal(activity_target({ ...row, state: 'free', activity: { tool: 'Edit', detail: 'edit: last', zone: 'codebase' } }), '');
 });
