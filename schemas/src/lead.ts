@@ -163,6 +163,8 @@ const lead_run_fields = z.object({
     plan_key: z.string().max(16).nullable().optional(),
     created_at: z.number(),
     steps: z.array(lead_step_schema).max(MAX_RUN_STEPS),
+    /** Registration limit from lead/runs.py `step_limit`. Older bridges omit it. */
+    step_limit: z.number().int().positive().max(MAX_RUN_STEPS).optional().catch(undefined),
     /** The model pair this run STARTED with (see `lead_models_schema`). Absent on an older bridge. */
     lead_model: z.string().max(80).nullable().optional(),
     worker_model: z.string().max(80).nullable().optional(),

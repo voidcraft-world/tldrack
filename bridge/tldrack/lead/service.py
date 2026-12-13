@@ -3173,6 +3173,7 @@ class LeadService:
                     "repo": run.get("repo"),
                     "created_at": run["created_at"],
                     "steps": steps,
+                    "step_limit": step_limit(run, self._mirrored_steps(run)),
                     "base": run["base"],
                     "lead_model": run.get("lead_model"),
                     "worker_model": run.get("worker_model"),

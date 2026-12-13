@@ -135,7 +135,7 @@ import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
-    held_label, held_title, hold_blocks, led_run, leadless_holds, leadless_stalls, open_decisions, stalled_title, type Decision,
+    held_label, held_title, hold_blocks, led_run, leadless_holds, leadless_stalls, open_decisions, stalled_title, step_warning, type Decision,
     type DecisionRequest, type LeadHold, type LeadRun, type LeadStalled,
 } from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
@@ -1192,6 +1192,10 @@ const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() =>
     const decisions = run ? open_decisions(run) : [];
     return run && decisions.length > 0 ? { run, decisions } : null;
 });
+function step_warning_of(row: RackRow) {
+    return row.dim ? null : step_warning(payload.value?.lead, row.lead);
+}
+
 // ── LEAD STALLED ────────────────────────────────────────────────────────
 //
 // A wake overdue past the bridge's threshold: owned by bridge/tldrack/lead/stall.py — see the note there. A live
@@ -2396,6 +2400,9 @@ onUnmounted(() => {
                         <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
                         </span>
+                        <span v-if="step_warning_of(row)" class="fui-tag row__step-limit" role="status"
+                            :title="step_warning_of(row)!.title" :aria-label="step_warning_of(row)!.title"
+                        >STEP LIMIT · {{ step_warning_of(row)!.count }}</span>
                         <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
                              bridge/tldrack/lead/stall.py — see the note there. -->
                         <span v-if="stall_of(row)" class="fui-tag fui-tag--warn" role="status"
@@ -3412,6 +3419,19 @@ onUnmounted(() => {
     background: rgba(147, 255, 212, 0.08);
 }
 .row--dim { opacity: 0.55; }
+.row__main:has(.row__step-limit) .row__name { flex-basis: min(15ch, 80%); }
+.row__step-limit {
+    order: 2;
+    background: #481c25;
+    border-color: #ff6878;
+    color: #ffbdc4;
+}
+.row--session:has(.row__step-limit) {
+    outline: 1px solid #ff6878;
+    outline-offset: -1px;
+    background-color: #ff526214;
+}
+.row--focused:has(.row__step-limit) { background-color: #ff52622b; }
 /* Note lines are context, not targets — indented and never clickable. */
 .row--note { padding-left: calc(var(--rack-mark-w) + 17px + var(--rack-depth-indent)); font-size: 12.5px; opacity: 0.5; cursor: default; }
 .row--overflow, .row--empty { opacity: 0.5; font-style: italic; cursor: default; }
