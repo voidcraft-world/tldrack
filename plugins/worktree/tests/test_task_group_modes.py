@@ -10,6 +10,7 @@ import pytest
 
 from worktree import task_group_runner as runner
 from worktree.task_groups import (
+    EACH_MAX_WORKERS,
     OPEN_MAX_WORKERS,
     TaskGroupConflict,
     TaskGroups,
@@ -114,7 +115,7 @@ def test_join_adds_one_validated_worker_and_a_repeat_is_a_no_op(store):
     assert [w["branch"] for w in store.get(group["id"])["workers"]] == ["lead/s1", "lead/s5"]
 
 
-def test_join_refuses_fixed_sealed_full_and_another_groups_branch(store):
+def test_join_refuses_fixed_sealed_and_another_groups_branch(store):
     fixed = store.create(new_group({"label": "Batch", "start_sha": SHA, "workers": [{"branch": "batch/a"}]}, PARENT))
     with pytest.raises(TaskGroupConflict, match="fixed"):
         store.join(fixed["id"], {"branch": "lead/s1"})
@@ -124,7 +125,13 @@ def test_join_refuses_fixed_sealed_full_and_another_groups_branch(store):
     store.control(group["id"], "seal")
     with pytest.raises(TaskGroupConflict, match="sealed"):
         store.join(group["id"], {"branch": "lead/s1"})
-    full = run_group(store, [{"branch": f"full/s{i}"} for i in range(OPEN_MAX_WORKERS)])
+
+
+@pytest.mark.parametrize("release, limit", [("batch", OPEN_MAX_WORKERS), ("each", EACH_MAX_WORKERS)])
+def test_open_group_keeps_every_branch_up_to_its_release_limit(store, release, limit):
+    group = run_group(store, [{"branch": f"full/s{i}"} for i in range(limit - 1)], release=release)
+    full = store.join(group["id"], {"branch": "full/last"})
+    assert full["total"] == limit
     with pytest.raises(TaskGroupConflict, match="at most"):
         store.join(full["id"], {"branch": "full/one-more"})
 

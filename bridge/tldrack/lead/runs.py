@@ -224,7 +224,8 @@ MERGE_MODES = (AUTO_MERGE, MANUAL_MERGE)
 DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
 MAX_PARALLEL = 8
-MAX_STEPS = 64
+BASE_STEP_LIMIT = 64
+STEPS_PER_PLAN_STEP = 4
 MAX_BRIEF = 12000
 MAX_REPORT_BYTES = 512 * 1024
 #: A worker's question, stored whole. `lead status` prints its first `QUESTION_SHOWN` characters and
@@ -280,6 +281,13 @@ class LeadError(InboxError):
 def valid_parallel(value: object) -> TypeGuard[int]:
     """A worker cap or ceiling: an int 1–`MAX_PARALLEL`, never a bool (JSON `true` is not 1 worker)."""
     return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_PARALLEL
+
+
+def step_limit(run: Mapping[str, Any], mirrored_steps: int) -> int:
+    """Allow room for repairs and retries. A plan can grow after start, but losing the mirror must
+    never cost the run its original allowance. Only the frozen waves authorize work (§ THE OPERATOR'S BOUNDARY)."""
+    plan_size = max(len(run.get("plan_waves") or {}), mirrored_steps)
+    return max(BASE_STEP_LIMIT, STEPS_PER_PLAN_STEP * plan_size)
 
 
 def spawn_cap(step_count: int) -> int:
@@ -858,6 +866,7 @@ class LeadRuns:
         after: Iterable[str] = (),
         plan_step: object = None,
         outside_plan: object = None,
+        mirrored_steps: int = 0,
     ) -> dict:
         if not isinstance(step_id, str) or not STEP_ID_RE.fullmatch(step_id):
             raise LeadError("a step id is a short token such as S1")
@@ -889,13 +898,15 @@ class LeadRuns:
             known = {r[0] for r in conn.execute("SELECT step_id FROM lead_steps WHERE run_id = ?", (run_id,))}
             if step_id in known:
                 raise LeadError(f"{step_id} already exists in {run_id}", 409)
-            if len(known) >= MAX_STEPS:
-                raise LeadError(f"a run holds at most {MAX_STEPS} steps")
+            current = _run_row(run)
+            limit = step_limit(current, mirrored_steps)
+            if len(known) >= limit:
+                raise LeadError(f"this run holds at most {limit} steps, including closed and abandoned steps")
             missing = [d for d in deps if d not in known]
             if missing:
                 raise LeadError(f"after names unknown steps: {', '.join(missing)} (add them first)")
             candidate = {"step_id": step_id, "title": name, "plan_step": plan_step, "outside_plan": outside}
-            why = scope_refusal(_run_row(run), candidate, adding=True)
+            why = scope_refusal(current, candidate, adding=True)
             if why is not None:
                 raise LeadError(f"{step_id} is not registered: {why}", 403)
             conn.execute(

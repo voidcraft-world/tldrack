@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from tldrack.lead.runs import DEFAULT_PARALLEL, HELD_TAIL, hold_words
+from tldrack.lead.runs import BASE_STEP_LIMIT, DEFAULT_PARALLEL, HELD_TAIL, hold_words
 from tldrack.lead.watcher import brief_typed
 from tldrack.pane_typist import typed_intact
 
@@ -461,6 +461,7 @@ def status_text(
     *,
     steps: list[Mapping[str, Any]],
     step_lines: list[str],
+    step_limit: int = BASE_STEP_LIMIT,
     questions: list[Mapping[str, Any]],
     open_decisions: list[Mapping[str, Any]],
     resolved: list[Mapping[str, Any]],
@@ -509,7 +510,7 @@ def status_text(
     )
     lines.append(
         f"caps: {worker_live}/{run['parallel_max']} workers live{over} · ceiling {ceiling}"
-        f" · {run['spawns']}/{run['spawn_cap']} spawns"
+        f" · {run['spawns']}/{run['spawn_cap']} spawns · {len(steps)}/{step_limit} steps registered"
     )
     if wait is not None:
         lines.append(wait_status(wait))

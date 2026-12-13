@@ -5,7 +5,7 @@ SQLite commits precede side effects; PR jobs pin a validated commit and never sw
 files. A restart retries only interrupted publication, using GitHub's exact-head lookup.
 
 ── Two modes, each defaulting to the original batch ──────────────────────────
-`membership`: `fixed` (every lane named at create, 1–32) or `open` (0–64, grown by
+`membership`: `fixed` (every lane named at create, 1–32) or `open` (grown by
 `join`). `release`: `batch` (`releasable`) or `each` (`publishable`, `follow_up_due`).
 A stored group without the keys reads as `fixed` / `batch`, and behaves as before.
 Which caller uses which mode, and why: owned by plugins/worktree/README.md § Parent task groups — see the
@@ -64,6 +64,8 @@ MEMBERSHIPS = ("fixed", "open")
 RELEASES = ("batch", "each")
 FIXED_MAX_WORKERS = 32
 OPEN_MAX_WORKERS = 64
+#: A LEAD group keeps every change branch for the run's lifetime (bridge/tldrack/lead/runs.py `step_limit`).
+EACH_MAX_WORKERS = 800
 #: A PR the runner no longer follows (no follow-up push, no CI read).
 PR_FINISHED = ("merged", "closed")
 
@@ -190,6 +192,10 @@ def new_member(lane: object, members: list[dict]) -> dict:
     return worker
 
 
+def open_worker_limit(release: str) -> int:
+    return EACH_MAX_WORKERS if release == "each" else OPEN_MAX_WORKERS
+
+
 def new_group(body: dict, parent: dict) -> dict:
     membership = body.get("membership", "fixed")
     if membership not in MEMBERSHIPS:
@@ -200,8 +206,9 @@ def new_group(body: dict, parent: dict) -> dict:
     lanes = body.get("workers", [] if membership == "open" else None)
     if membership == "fixed" and (not isinstance(lanes, list) or not 1 <= len(lanes) <= FIXED_MAX_WORKERS):
         raise ValueError(f"workers must contain 1–{FIXED_MAX_WORKERS} fixed members")
-    if membership == "open" and (not isinstance(lanes, list) or len(lanes) > OPEN_MAX_WORKERS):
-        raise ValueError(f"an open group starts with 0–{OPEN_MAX_WORKERS} workers")
+    limit = open_worker_limit(release)
+    if membership == "open" and (not isinstance(lanes, list) or len(lanes) > limit):
+        raise ValueError(f"an open group starts with 0–{limit} workers")
     label = body.get("label")
     if not isinstance(label, str) or not 1 <= len(label.strip()) <= 120:
         raise ValueError("label must contain 1–120 characters")
@@ -446,8 +453,9 @@ class TaskGroups:
                 return summary(group)
             if group["sealed"]:
                 raise TaskGroupConflict("task group membership is sealed")
-            if len(group["workers"]) >= OPEN_MAX_WORKERS:
-                raise TaskGroupConflict(f"an open group holds at most {OPEN_MAX_WORKERS} workers")
+            limit = open_worker_limit(release_of(group))
+            if len(group["workers"]) >= limit:
+                raise TaskGroupConflict(f"an open group holds at most {limit} workers")
             worker = new_member(lane, group["workers"])
             self._refuse_claimed(db, _lane_names([worker]), own_group=group_id)
             group["workers"].append(worker)

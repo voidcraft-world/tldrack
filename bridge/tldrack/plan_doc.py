@@ -50,6 +50,7 @@ _ISLAND = re.compile(re.escape(ISLAND_OPEN) + r"(.*?)" + re.escape(ISLAND_CLOSE)
 
 #: The largest plan block a file may carry, and the bridge will take.
 MAX_PLAN_BYTES = 512 * 1024
+MAX_PLAN_STEPS = 200
 #: A step's notes, as `validate` caps them: `add_note` refuses past it rather than cut what is already said.
 MAX_NOTES = 2000
 #: How a brief opens a step's notes. `lead/plan_link.py` `notes_to_add` reads a stored brief by it.
@@ -268,7 +269,7 @@ _PLAN = _record(
         "title": _text(1, 160),
         "models": _listing(_record({"id": _MODEL}, {"label": _text(0, 40), "use": _text(0, 300)}), 1, 12, "models"),
         "phases": _listing(_record({"id": _ID, "title": _text(1, 160)}, {"delivers": _text(0, 1200)}), 1, 40, "phases"),
-        "steps": _listing(_STEP, 1, 200, "steps"),
+        "steps": _listing(_STEP, 1, MAX_PLAN_STEPS, "steps"),
     },
     {
         "summary": _text(0, 1200),
