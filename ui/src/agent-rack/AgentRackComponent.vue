@@ -119,7 +119,7 @@ import IslandGlyph from './IslandGlyph.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
 const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
-import { attention_rows, fold_sidebar_rows, is_directory_heading } from './attention-rows.ts';
+import { attention_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
@@ -227,7 +227,6 @@ function toggle_profile(profile: ProfileInfo): void {
     send('profile_pause', undefined, JSON.stringify({ profile: profile.id, paused: !profile_paused(profile) }));
 }
 const available_profiles = computed(() => profiles.value.filter((profile) => !profile_paused(profile)));
-const attention_count = computed(() => rows.value.filter(asks_now).length);
 /** The head's count: live sessions an agent can work in. A row the SERVICES band holds (a dev
  *  server, a job: `shows_service_mark`) is machinery, and counting it puts a number in the head
  *  that the summary under it (working, completed) can never add up to. */
@@ -235,9 +234,6 @@ const session_count = computed(() => rows.value.filter((row) => row.kind === 'se
     && !shows_service_mark(row.session, row.state)).length);
 const working_count = computed(() => rows.value.filter((row) => row.kind === 'session' && !row.dim
     && (row.state === 'busy' || row.state === 'background')).length);
-/** The summary says only what is not zero: a count of nothing is a line to read that tells
- *  nothing, and the headline's absence is itself the answer to "does anything need me". The
- *  line under it, or `''` when there is nothing working and nothing completed. */
 const summary_counts = computed(() => (session_stats.value === 'on'
     ? [`${working_count.value} working`, `${complete_sessions.value.length} completed`].filter((part) => !part.startsWith('0 ')).join(' · ')
     : ''));
@@ -1682,13 +1678,16 @@ watch(rows, (list) => {
 
 /** What the list renders: the live rows, in the held order while renaming. */
 const shown_rows = computed<RackRow[]>(() => {
-    const attention = attention_rows(rows.value, asks_now, session_directories.value);
+    const grouped = attention_rows(rows.value, asks_now, session_directories.value, filter_active.value ? {} : {
+        directories: directory_folds.value,
+        services: !services_open.value,
+        completed: !complete_open.value,
+        paused: !paused_open.value,
+    });
     // ★ narrows first, so FIND then searches inside the starred sessions.
-    const base = starred_only.value ? starred_rack_rows(attention) : attention;
+    const base = starred_only.value ? starred_rack_rows(grouped) : grouped;
     const visible = session_search.value.trim() ? search_rack_rows(base, session_search.value, chat_matches.value)
-        : starred_only.value ? base
-        : fold_sidebar_rows(fold_rows(attention, folded.value, asks_now), services_open.value, directory_folds.value, paused_open.value)
-            .filter((row) => complete_open.value || !row.complete || row.kind === 'cohort');
+        : starred_only.value ? base : fold_rows(base, folded.value, asks_now);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
 const pr_panel_prefix = useId();
@@ -1945,11 +1944,8 @@ onUnmounted(() => {
                 @click="send('closed')">{{ closed_button_label }}</button>
         </header>
 
-        <section v-if="payload?.reachable && (attention_count || summary_counts || weekly_profiles.length)" class="rack__attention" aria-label="Rack attention summary">
-            <div v-if="attention_count || summary_counts" class="rack__summary-copy">
-                <strong v-if="attention_count"><span>{{ attention_count }}</span> {{ attention_count === 1 ? 'session needs you' : 'sessions need you' }}</strong>
-                <p v-if="summary_counts">{{ summary_counts }}</p>
-            </div>
+        <section v-if="payload?.reachable && (summary_counts || weekly_profiles.length)" class="rack__attention" aria-label="Rack summary">
+            <p v-if="summary_counts" class="rack__summary-copy">{{ summary_counts }}</p>
             <aside v-if="weekly_profiles.length" class="rack__weekly" aria-label="Weekly allowance used by active profiles">
                 <div class="rack__weekly-label">Weekly used
                     <button class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
@@ -3419,7 +3415,7 @@ onUnmounted(() => {
 /* Note lines are context, not targets — indented and never clickable. */
 .row--note { padding-left: calc(var(--rack-mark-w) + 17px + var(--rack-depth-indent)); font-size: 12.5px; opacity: 0.5; cursor: default; }
 .row--overflow, .row--empty { opacity: 0.5; font-style: italic; cursor: default; }
-/* Attention bands are quiet labels; state marks and the summary carry urgency. */
+/* The state marks carry urgency within each directory. */
 .row--cohort {
     cursor: default;
     margin-top: 9px;
@@ -3812,7 +3808,7 @@ span.mark__open-work { cursor: default; }
 .rack__head, .rack__search, .rack__attention, .rack__create { flex-shrink: 0; }
 .rack__session-count { font-size: 12px; font-weight: 400; color: var(--rack-muted); margin-left: 8px; }
 .rack__attention { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; padding: 8px 2px 12px; }
-.rack__summary-copy { flex: 1 1 164px; min-width: 0; }
+.rack__summary-copy { flex: 1 1 164px; min-width: 0; margin: 0; color: var(--rack-muted); font-size: 12px; }
 .rack__weekly { flex: 1 1 142px; min-width: 0; max-width: 260px; }
 .rack__weekly-label { display: block; margin-bottom: 7px; color: var(--rack-muted); font-size: 11px; }
 .rack__weekly-profiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
@@ -3821,10 +3817,6 @@ span.mark__open-work { cursor: default; }
 .rack__weekly-profile b { margin-left: auto; color: var(--rack-text); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 .rack__weekly-profile--warn b { color: var(--fui-warn, #f8c146); }
 .rack__weekly-profile--out b { color: #ff7b72; }
-.rack__attention strong { display: block; font-size: 20px; line-height: 1.2; font-weight: 500; letter-spacing: -0.03em; }
-.rack__attention strong span { color: var(--fui-warn, #f8c146); }
-.rack__attention p { margin: 6px 0 0; color: var(--rack-muted); font-size: 12px; }
-.rack__attention p:first-child { margin-top: 0; }
 /* With no summary beside it the allowance has the row to itself: one line of profiles, not two.
    Each number sits against its own label there. Pushed to its cell's far edge, as in the two
    narrow columns, it lands beside the NEXT profile's label and reads as that one's. */
@@ -3840,7 +3832,7 @@ span.mark__open-work { cursor: default; }
 .rack__devices { max-height: 35%; min-height: 36px; }
 /* A directory heading starts where its rows' marks start and ends where their last column ends,
    a size above the session names it gathers. The toggle's own padding is taken back on both sides. */
-.rack .row--directory { margin-top: 0; padding: 9px 6px 4px; border-bottom: 0;
+.rack .row--directory { margin-top: 0; padding: 4px 6px; border-bottom: 0;
     color: var(--color-accent-green, #a9e2c9); font-size: 17px; font-weight: 600; }
 .row__directory-toggle { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0;
     padding: 4px 6px; margin: 0 -6px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
