@@ -243,24 +243,39 @@ function nudge(delta: number): void {
             <div class="canvas__office" :class="{ 'canvas__office--on': office_on }">
                 <div class="canvas__tools" role="group" aria-label="View controls">
                     <!-- Always in the row, so the buttons beside it never shift: with no live agent open it is off and says why. -->
-                    <button class="fui-btn canvas__view-toggle" type="button"
+                    <button class="fui-control canvas__view-toggle" type="button"
                         :disabled="!map_available"
                         :aria-pressed="map_open"
                         :title="!map_available ? 'The activity map is one live agent’s: open one in the list to see it' : office_on ? 'Show or hide the compact activity map below the 3D office' : 'Show or hide the compact activity map'"
-                        @click="toggle_map">MAP</button>
-                    <button class="fui-btn canvas__view-toggle" type="button"
+                        @click="toggle_map">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5l6-3 6 3 6-3v17l-6 3-6-3-6 3zM9 2v17M15 5v17" /></svg>
+                        MAP
+                    </button>
+                    <button class="fui-control canvas__view-toggle" type="button"
                         :aria-pressed="office_on"
                         :title="office_on ? 'Hide the 3D office' : 'Show the 3D office'"
-                        @click="toggle_office">3D view</button>
-                    <button class="fui-btn canvas__view-toggle" type="button"
+                        @click="toggle_office">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" /></svg>
+                        3D view
+                    </button>
+                    <button class="fui-control canvas__view-toggle" type="button"
                         title="Laya training: start a retrain, watch it, and read any model's results (opens a window)"
-                        @click="open_training">TRAINING</button>
-                    <button class="fui-btn canvas__view-toggle" type="button"
+                        @click="open_training">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-8" /></svg>
+                        TRAINING
+                    </button>
+                    <button class="fui-control canvas__view-toggle" type="button"
                         title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
-                        @click="open_plans">PLANS</button>
-                    <button class="fui-btn canvas__view-toggle" type="button"
+                        @click="open_plans">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4M9 2h6v5H9zM9 12h6M9 16h4" /></svg>
+                        PLANS
+                    </button>
+                    <button class="fui-control canvas__view-toggle" type="button"
                         :title="review_blocked ? 'The browser blocked the REVIEW window: allow popups for this page, then press again' : 'Laya review: grade the local model’s verdicts. Brings an open REVIEW window forward where it stands (opens a window)'"
-                        @click="open_review">REVIEW</button>
+                        @click="open_review">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM8 12l3 3 5-6" /></svg>
+                        REVIEW
+                    </button>
                 </div>
                 <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
                     @dragging="section_dragging">
@@ -329,12 +344,32 @@ function nudge(delta: number): void {
 }
 
 .canvas__office { position: relative; }
-.canvas__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; }
-.canvas__office--on .canvas__tools {
-    position: absolute; z-index: 3; top: 8px; left: 8px; right: 60px; padding: 0;
-    pointer-events: none;
+.canvas__tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+/* Share the stage only when the full row fits beside OFFICE | REPO and FIT.
+   A narrow canvas gives the buttons their own space above the scene. */
+@container (min-width: 740px) {
+    .canvas__office--on .canvas__tools {
+        position: absolute; z-index: 3; top: 8px; left: 8px; right: 230px; padding: 0;
+        pointer-events: none;
+    }
 }
-.canvas__tools button { pointer-events: auto; }
+.canvas__view-toggle { flex: none; min-height: 32px; pointer-events: auto; text-transform: uppercase; }
+.canvas__view-toggle svg {
+    width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round;
+}
+.canvas__view-toggle[aria-pressed="true"]:enabled {
+    --fui-edge: var(--color-accent-green);
+    color: var(--fui-edge);
+}
+.canvas__view-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+@container (max-width: 490px) {
+    .canvas__tools { gap: 4px; }
+    .canvas__view-toggle { padding-inline: 5px; gap: 4px; font-size: 11px; letter-spacing: .035em; }
+}
+@media (pointer: coarse) {
+    .canvas__view-toggle { min-height: 44px; }
+}
 .canvas__ask {
     display: block;
     min-width: 0;
@@ -353,13 +388,6 @@ function nudge(delta: number): void {
     --canvas-card-font: clamp(13px, 9.4px + 1cqw, 17px);
     flex: 0 0 auto;
     min-width: 0;
-}
-.canvas__view-toggle { flex: 0 0 auto; min-height: 32px; }
-.canvas__view-toggle[aria-pressed="true"] { color: var(--color-accent-green, #93ffd4); }
-.canvas__view-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
-.canvas__view-toggle:disabled[aria-pressed="true"] { color: inherit; }
-@media (pointer: coarse) {
-    .canvas__view-toggle { min-height: 44px; }
 }
 /* The cards and views share a strip; the framed reader keeps its document scroll and dialogs. */
 .canvas__content { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; scrollbar-width: none; container-type: inline-size; }
