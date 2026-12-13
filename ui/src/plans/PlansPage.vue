@@ -5,7 +5,9 @@
  * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
  * - **Lead**: LEAD THIS PLAN starts a lead that already has the plan, so it does not ask for one. It
- *   starts an agent on an account, so it takes two presses.
+ *   starts an agent on an account, so it takes two presses. While the operator has the script runner
+ *   on, LEAD+RUNNER beside it starts that same lead in the runner's trial (when it is drawn: owned by
+ *   `agent-rack/launch-fork.ts` — see the note there).
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
  *   owns the words, why this page cannot choose them, and why the two doors differ) to an agent.
  *   By default to a NEW SESSION, started in one of the saved launch directories with the request as
@@ -16,8 +18,9 @@
  *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
- * Nothing is kept in the page: three reads are polled (`/plans`, `/lead/state`, `/snapshot`), so a
- * reload shows the same; the saved directories are read when a form opens. Only the last session and
+ * Nothing is kept in the page: four reads are polled (`/plans`, `/lead/state`, `/snapshot`, and the
+ * runner's switch in `/features`), so a reload shows the same; the saved directories are read when a
+ * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
@@ -25,6 +28,8 @@ import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
+import { read_feature_switch } from '../agent-rack/feature-switch.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
 import { fetch_plans_state, post_plan_ask, post_plan_forget, type PlansState } from '../agent-rack/plan-client.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
@@ -40,6 +45,8 @@ import {
     directory_label,
     initial_directory,
     initial_target,
+    lead_plan_request,
+    offers_lead_runner,
     plan_tiles,
     type PlanSessionRow,
     type PlanTile,
@@ -65,6 +72,8 @@ const page = (name: string): string => new URL(name, window.location.href).href;
 const plans = ref<PlansState | null>(null);
 const lead = ref<LeadState | null>(null);
 const sessions = ref<PlanSessionRow[]>([]);
+/** The operator has the script runner on for this rack. A read that did not answer keeps the last one. */
+const runner_on = ref(false);
 /** False once a poll came back empty-handed: an older bridge, or none. */
 const reachable = ref(true);
 const now = ref(Date.now() / 1000);
@@ -84,15 +93,17 @@ function parse_sessions(body: unknown): PlanSessionRow[] | null {
 }
 
 async function poll(): Promise<void> {
-    const [next_plans, next_lead, next_sessions] = await Promise.all([
+    const [next_plans, next_lead, next_sessions, next_runner] = await Promise.all([
         fetch_plans_state(base_url),
         fetch_lead_state(base_url),
         fetch_plugin_state(base_url, '/snapshot', parse_sessions),
+        read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
     ]);
     reachable.value = next_plans !== null;
     if (next_plans) plans.value = next_plans;
     lead.value = next_lead;
     if (next_sessions) sessions.value = next_sessions;
+    if (next_runner !== null) runner_on.value = next_runner;
     now.value = Date.now() / 1000;
 }
 
@@ -105,6 +116,7 @@ onBeforeUnmount(() => { if (timer !== null) window.clearInterval(timer); });
 
 const tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
 const total = computed(() => tiles.value.running.length + tiles.value.finished.length);
+const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
 
@@ -216,11 +228,14 @@ async function copy_path(tile: PlanTile): Promise<void> {
     notice.value = { text: `Copied ${tile.plan.path}`, bad: false, copy: null };
 }
 
-function lead_plan(tile: PlanTile): void {
-    arm.press(`lead\u0000${tile.plan.key}`, () => {
-        void post_lead_launch(base_url, { profile: 'auto', plan: tile.plan.key }).then((result) => {
+/** LEAD THIS PLAN, or with `runner_trial` its LEAD+RUNNER. Each arms on its own, so the second press starts the
+ *  one the first press named. */
+function lead_plan(tile: PlanTile, runner_trial = false): void {
+    arm.press(`${runner_trial ? 'lead-runner' : 'lead'}\u0000${tile.plan.key}`, () => {
+        void post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial)).then((result) => {
+            const trial = runner_trial ? ' in the script runner trial' : '';
             notice.value = result.ok
-                ? { text: `Lead started: ${result.session}. It is on the rack now, and it already has this plan.`, bad: false, copy: null }
+                ? { text: `Lead started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`, bad: false, copy: null }
                 : { text: `Lead not started: ${result.error}`, bad: true, copy: null };
             void poll();
         });
@@ -238,7 +253,7 @@ function forget_plan(tile: PlanTile): void {
     });
 }
 
-const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.value === `${kind}\u0000${tile.plan.key}`;
+const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean => arm.armed.value === `${kind}\u0000${tile.plan.key}`;
 </script>
 
 <template>
@@ -341,6 +356,11 @@ const armed = (kind: 'lead' | 'forget', tile: PlanTile): boolean => arm.armed.va
                         <button type="button" class="plans__btn" :class="{ 'plans__btn--armed': armed('lead', tile) }" :disabled="!!tile.run"
                             :title="tile.run ? `LEAD run ${tile.run.id} is already on this plan` : armed('lead', tile) ? 'Press again: this starts an agent on one of your accounts' : 'Start a lead that already has this plan'"
                             @click="lead_plan(tile)">{{ tile.run ? `LEAD ${tile.run.id}` : armed('lead', tile) ? 'START A LEAD?' : 'LEAD THIS PLAN' }}</button>
+                        <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
+                        <!-- The armed label is no wider than the resting one, so arming never wraps the row under it. -->
+                        <button v-if="lead_runner && !tile.run" type="button" class="plans__btn" :class="{ 'plans__btn--armed': armed('lead-runner', tile) }"
+                            :title="armed('lead-runner', tile) ? 'Press again: this starts an agent on one of your accounts, in the script runner trial' : 'Start a lead that already has this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'"
+                            @click="lead_plan(tile, true)">{{ armed('lead-runner', tile) ? 'START IT?' : 'LEAD+RUNNER' }}</button>
                         <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">COPY PATH</button>
                         <button type="button" class="plans__btn plans__btn--quiet" :class="{ 'plans__btn--armed': armed('forget', tile) }"
                             :title="armed('forget', tile) ? 'Press again to drop it from this list' : 'Drop it from this list. The file is not touched.'"

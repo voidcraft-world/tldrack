@@ -12,6 +12,8 @@
 import type { LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
 import type { LeadRun, LeadState } from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
+import { fork_offers } from '../agent-rack/launch-fork.ts';
+import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
 import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
@@ -90,6 +92,23 @@ export function plan_tiles(
         }];
     });
     return { running: tiles.filter((tile) => !tile.finished), finished: tiles.filter((tile) => tile.finished) };
+}
+
+/**
+ * Is LEAD+RUNNER drawn beside LEAD THIS PLAN? The LAUNCH fork's own rule, asked for AUTO: a LEAD's AUTO picks among
+ * the Claude accounts only, so the chip always launches Claude. `lead` is the last `/lead/state` (null: this bridge
+ * launches no LEAD), `runner_on` the operator's switch. Owned by `agent-rack/launch-fork.ts` — see the note there.
+ */
+export function offers_lead_runner(lead: LeadState | null | undefined, runner_on: boolean): boolean {
+    return fork_offers({ lead_available: !!lead, runner_on, launches_claude: true }).lead_runner;
+}
+
+/**
+ * The body for LEAD THIS PLAN, or with `runner_trial` its LEAD+RUNNER: a lead on AUTO that starts on the plan `key`
+ * names. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm.
+ */
+export function lead_plan_request(key: string, runner_trial: boolean): LeadLaunchRequest {
+    return runner_trial ? { profile: 'auto', plan: key, runner_trial: true } : { profile: 'auto', plan: key };
 }
 
 export interface AskTarget {
