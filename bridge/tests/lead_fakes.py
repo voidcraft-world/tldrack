@@ -238,6 +238,8 @@ class FakeBridge:
         self.page_answers: list[tuple[bool, str]] = []
         self.page_default: tuple[bool, str] = (True, "sent")
         self.names = SessionNameStore(root / "names.json")
+        # The rack's `script_runner` switch, as `Bridge.runner_on` reads it: off, as every install starts.
+        self.runner_switch = False
         # Per session, the conversation it runs: what its hooks would report (session_records.py), and what
         # `$CLAUDE_CODE_SESSION_ID` says inside it. A launch names it; a test may move it (a host move).
         self.conversations: dict[str, str] = {}
@@ -270,8 +272,8 @@ class FakeBridge:
         return conversation
 
     def spawn(self, name, profile, prompt, lineage, conversation=None, **models):
-        """`models`: the `model` / `subagent_model` a launch named, stamped on the row as tmux would. `conversation`:
-        the `--session-id` a LEAD launch starts Claude with."""
+        """`models`: the `model` / `subagent_model` a launch named, stamped on the row as tmux would, and
+        `runner_trial`, recorded as asked. `conversation`: the `--session-id` a LEAD launch starts Claude with."""
         self.spawned.append({"name": name, "profile": profile, "prompt": prompt, "lineage": lineage, **models})
         if conversation is not None:
             self.conversations[name] = conversation
@@ -320,6 +322,7 @@ class FakeBridge:
             press_enter=self.press_enter,
             sleep=lambda seconds: None,
             parked_pane=lambda conversation: self.parked.get(conversation),
+            runner_on=lambda: self.runner_switch,
         )
 
     def page(self, title, body):

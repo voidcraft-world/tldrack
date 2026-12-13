@@ -110,7 +110,8 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   (`rack.lead.workers()`, `peek`, `receipt`, `question`, `whoami`, `tell`) and return only what you keep.
   It never waits (`rack.wait`, `rack.wait_any` and a `wait` verb throw `lead_never_waits`), never marks news
   read and never replaces `tldrack lead status`, your background wait or the verbs that change the run.
-  Feed it on stdin, never by writing a file. The worker sweep and every rule: `.claude/skills/rack-script/SKILL.md`.
+  Feed it on stdin, never by writing a file. Your workers are never in the trial, so never brief one to use it.
+  The worker sweep and every rule: `.claude/skills/rack-script/SKILL.md`.
 - **A decision you escalated is moot** (the block it described is gone): take it back, so its steps
   unpark and the operator's inbox says why: `tldrack lead escalate --withdraw D-2ab84403 --reason "PR 412 merged"`.
   Only your own run's escalations, never one the operator has answered.

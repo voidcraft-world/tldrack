@@ -2359,7 +2359,7 @@ def build_status_handler(
                 ranked=ranked_profiles,
                 kind_of=profiles.kind_of,
                 prepare_lineage=profiles.prepare_lineage,
-                spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None: (
+                spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None, runner_trial=False: (
                     spawn_session_now(
                         name,
                         profile_id,
@@ -2369,9 +2369,11 @@ def build_status_handler(
                         model=model,
                         subagent_model=subagent_model,
                         session_id=conversation,
+                        runner_trial=runner_trial,
                     )
                 ),
                 model_refusal=profiles.model_refusal,
+                runner_on=lambda: runs.access.rack_on(),
                 kill=lambda session: kill_session_now(session, "the LEAD's verified close"),
                 restamp=restamp_lineage,
                 worktree=lambda: capability("worktree"),

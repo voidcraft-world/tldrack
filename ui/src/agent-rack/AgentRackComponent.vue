@@ -122,6 +122,7 @@ const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirec
 import { attention_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
+import { fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
 import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
 import { PAUSE_CHOICES, pause_button_title, pause_known, pause_value } from './pause-client.ts';
@@ -786,20 +787,20 @@ function chip_launches_claude(chip: LaunchChip): boolean {
     return profile?.kind === 'claude' && profile.cli_found;
 }
 
-/** A lead is always a Claude subscription. */
-function chip_offers_lead(chip: LaunchChip): boolean {
-    return lead_available.value && chip_launches_claude(chip);
-}
-
-/** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental; who may
- *  then run, and why the opt-in is per session: `bridge/tldrack/rack_script/trial.py`). Drawn only while the
- *  operator has the runner on for this rack (`RackPayload.script_runner`), and only on a chip that launches Claude:
- *  the trial is Claude only. Off, nothing of it is drawn. */
+/** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental). */
 const runner_on = computed<boolean>(() => payload.value?.script_runner === true);
 
-function chip_offers_runner(chip: LaunchChip): boolean {
-    return runner_on.value && chip_launches_claude(chip);
+/** LEAD, RUNNER and LEAD+RUNNER: when each is drawn is owned by `launch-fork.ts` — see the note there. */
+function chip_offers(chip: LaunchChip): ForkOffers {
+    return fork_offers({
+        lead_available: lead_available.value,
+        runner_on: runner_on.value,
+        launches_claude: chip_launches_claude(chip),
+    });
 }
+const chip_offers_lead = (chip: LaunchChip): boolean => chip_offers(chip).lead;
+const chip_offers_runner = (chip: LaunchChip): boolean => chip_offers(chip).runner;
+const chip_offers_lead_runner = (chip: LaunchChip): boolean => chip_offers(chip).lead_runner;
 
 /** A chip forks while it has somewhere besides MAIN to offer: 🏝, LEAD, RUNNER, or more than one. */
 function chip_forks(chip: LaunchChip): boolean {
@@ -879,10 +880,12 @@ function launch_runner(chip: LaunchChip): void {
     }));
 }
 
-function launch_lead(chip: LaunchChip): void {
+/** LEAD, or with `runner_trial` LEAD+RUNNER: a lead in the script runner trial, its workers never. */
+function launch_lead(chip: LaunchChip, runner_trial = false): void {
     close_fork();
-    if (frozen.value || !repository_launch.value || !chip_offers_lead(chip)) return;
-    send('lead', undefined, JSON.stringify({ profile: chip.id ?? AUTO_PROFILE_ID }));
+    if (frozen.value || !repository_launch.value) return;
+    if (!(runner_trial ? chip_offers_lead_runner(chip) : chip_offers_lead(chip))) return;
+    send('lead', undefined, lead_launch_value(chip.id ?? AUTO_PROFILE_ID, runner_trial));
 }
 
 /** The chip whose fork is open wears the create accent. */
@@ -964,6 +967,7 @@ function chip_title(chip: LaunchChip): string {
     if (worktrees_available.value) places.push('🏝 (its own worktree)');
     if (chip_offers_lead(chip)) places.push('LEAD (it runs workers)');
     if (chip_offers_runner(chip)) places.push('RUNNER (in the script runner trial)');
+    if (chip_offers_lead_runner(chip)) places.push('LEAD+RUNNER (a LEAD in the trial)');
     const parts = [places.length > 1
         ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
         : `Start ${chip_what(chip)} and focus it`];
@@ -994,6 +998,12 @@ function runner_title(chip: LaunchChip): string {
     const who = chip.kind === 'auto' ? 'a new session on the freest Claude account' : chip_what(chip);
     return `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial `
         + '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.';
+}
+
+function lead_runner_title(chip: LaunchChip): string {
+    if (!repository_launch.value) return repository_hint.value;
+    return `${lead_title(chip)}. In the script runner trial (experimental): the LEAD may also hand the rack one Node `
+        + 'script (tldrack run). Its workers are not in the trial.';
 }
 
 function lead_title(chip: LaunchChip): string {
@@ -2222,6 +2232,15 @@ onUnmounted(() => {
                         :title="runner_title(chip)"
                         @click="launch_runner(chip)"
                     >RUNNER</button>
+                    <!-- Only where LEAD and RUNNER both are: `launch-fork.ts`. -->
+                    <button
+                        v-if="chip_offers_lead_runner(chip)"
+                        type="button"
+                        class="rack__fork-btn"
+                        :disabled="frozen || !repository_launch"
+                        :title="lead_runner_title(chip)"
+                        @click="launch_lead(chip, true)"
+                    >LEAD+RUNNER</button>
                 </span>
             </span>
         </div>

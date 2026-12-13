@@ -94,6 +94,113 @@ def test_adopt_lets_a_fresh_lead_take_an_orphaned_run(tmp_path):
     assert service.handle("adopt", {"run": run_id}, other)[0] == 409, "the run has a live lead again"
 
 
+# ── the script runner trial (lead/runs.py § THE SCRIPT RUNNER TRIAL) ──────────────────────────────────────
+
+
+def no_lead_left(service, fake, tmp_path) -> None:
+    """A refused launch started nothing and left no key, no lead record and no key file behind."""
+    assert fake.spawned == []
+    with service.runs.db.read() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lead_keys").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM lead_sessions").fetchone()[0] == 0
+    assert list((tmp_path / "lead-keys").glob("*")) == []
+
+
+def test_a_lead_launched_into_the_trial_is_spawned_opted_in_and_its_run_remembers_it(tmp_path):
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    body = ok(service.handle("launch", {"profile": "auto", "runner_trial": True}, None))
+    assert body["runner_trial"] is True and fake.spawned[0]["runner_trial"] is True
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, body["session"]))["run"]
+    assert service.runs.runner_trial(service.runs.run(run_id)["lead_identity"]) is True
+    plain = ok(service.handle("launch", {"profile": "auto"}, None))
+    assert "runner_trial" not in plain and "runner_trial" not in fake.spawned[1], "no opt-in is ever a default"
+    assert ok(service.handle("launch", {"profile": "auto", "runner_trial": False}, None)).get("runner_trial") is None
+
+
+def test_with_the_switch_off_a_trial_launch_is_refused_in_the_spawns_words_and_starts_nothing(tmp_path):
+    service, fake, _ = build(tmp_path)
+    status, body = service.handle("launch", {"profile": "auto", "runner_trial": True}, None)
+    assert (status, body["error"]) == (400, "the script runner is off for this rack: switch it on in Settings first")
+    no_lead_left(service, fake, tmp_path)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None, {}])
+def test_a_launch_takes_the_opt_in_as_a_boolean_only(tmp_path, value):
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    status, body = service.handle("launch", {"profile": "auto", "runner_trial": value}, None)
+    assert status == 400 and body["error"] == "runner_trial must be true or false"
+    no_lead_left(service, fake, tmp_path)
+
+
+def test_a_worker_of_a_trial_lead_is_never_opted_in(tmp_path):
+    """trial.py: an opt-in is never given by its parent. Changing this is a decision, not a side effect."""
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    lead = ok(service.handle("launch", {"profile": "auto", "runner_trial": True}, None))["session"]
+    ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))
+    ok(service.handle("step", {"steps": [{"id": "S1", "title": "step S1", "brief": "do it"}]}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    [create] = fake.worktree.creates
+    assert "runner_trial" not in create and create["parent_session"] == lead
+
+
+@pytest.mark.parametrize("trial", [True, False])
+def test_a_resume_launches_the_new_lead_in_the_arm_its_run_was_launched_in(tmp_path, trial):
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    lead = ok(service.handle("launch", {"profile": "auto", "runner_trial": trial}, None))["session"]
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))["run"]
+    identity = service.runs.run(run_id)["lead_identity"]
+    fake.drop(lead)
+    resumed = ok(service.handle("launch", {"profile": "auto", "resume": run_id}, None))
+    assert resumed.get("runner_trial", False) is trial and fake.spawned[-1].get("runner_trial", False) is trial
+    assert fake.spawned[-1]["lineage"]["id"] == identity, "stamped under the run's own identity"
+    assert service.runs.runner_trial(identity) is trial
+    # Asking for the other arm is refused, never applied: a run never changes arm.
+    fake.drop(resumed["session"])
+    status, body = service.handle("launch", {"profile": "auto", "resume": run_id, "runner_trial": not trial}, None)
+    assert status == 400 and "never changes arm" in body["error"]
+    ok(service.handle("launch", {"profile": "auto", "resume": run_id, "runner_trial": trial}, None))
+
+
+def test_a_resume_of_a_trial_run_while_the_switch_is_off_is_refused_and_keeps_the_old_key(tmp_path):
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    lead = ok(service.handle("launch", {"profile": "auto", "runner_trial": True}, None))["session"]
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))["run"]
+    old_key = service.key_in(lead)
+    fake.drop(lead)
+    fake.runner_switch = False
+    spawned = len(fake.spawned)
+    status, body = service.handle("launch", {"profile": "auto", "resume": run_id}, None)
+    assert status == 400 and body["error"].endswith("the script runner is off for this rack: switch it on in Settings first")
+    assert run_id in body["error"] and len(fake.spawned) == spawned, "no lead started outside the trial"
+    assert service.key_identity(old_key) == service.runs.run(run_id)["lead_identity"], "nothing was re-issued"
+    fake.runner_switch = True
+    assert ok(service.handle("launch", {"profile": "auto", "resume": run_id}, None))["runner_trial"] is True
+
+
+def test_an_adoption_never_carries_a_run_across_arms(tmp_path):
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    # A trial run, orphaned: a plain lead may not adopt it.
+    lead = ok(service.handle("launch", {"profile": "auto", "runner_trial": True}, None))["session"]
+    trial_run = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))["run"]
+    fake.drop(lead)
+    plain = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    status, body = service.handle("adopt", {"run": trial_run}, plain)
+    assert status == 409 and "RESUME it from the rack" in body["error"]
+    # A plain run, orphaned: a trial lead may not adopt it (its stamp is bound to the lineage adopt replaces).
+    plain_run = ok(service.handle("start", {"title": "P", "plan_text": "# plan"}, plain))["run"]
+    fake.drop(plain)
+    trial_lead = ok(service.handle("launch", {"profile": "auto", "runner_trial": True}, None))["session"]
+    status, body = service.handle("adopt", {"run": plain_run}, trial_lead)
+    assert status == 409 and f"RESUME {plain_run}" in body["error"]
+    assert service.runs.run(plain_run)["lead_session"] == plain and service.runs.run(trial_run)["lead_session"] == lead
+
+
 # ── a lead's key (lead/keys.py): the authority that follows the conversation, not the pane ─────────────────
 
 

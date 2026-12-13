@@ -217,7 +217,8 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         SCRIPT_RUNNER,
         BRIDGE,
         "Script runner",
-        "Experimental. A session launched into the trial (the LAUNCH fork's RUNNER, Claude only) can hand "
+        "Experimental. A session launched into the trial (the LAUNCH fork's RUNNER, or LEAD+RUNNER for a LEAD; "
+        "Claude only, a LEAD's workers never) can hand "
         "the rack one Node script (`tldrack run`) that makes several rack calls and returns only what they add "
         "up to, and the rack shows its recent runs.",
         "Nothing until a trial session runs a script: then Node in that session's own shell, and a few hundred "
