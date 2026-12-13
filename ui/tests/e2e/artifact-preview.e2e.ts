@@ -1,7 +1,6 @@
 /**
- * Journey: an artifact previews. A shell writes one small self-contained HTML file, with a heading
- * this run invents, in its start directory, and registers it. The shelf in the canvas pane lists
- * the file; opening it shows the viewer, and the viewer's frame holds the heading.
+ * Two HTML files share a heading unique to this run. The shelf tracks each one separately
+ * when the operator previews a file or opens it in a new tab.
  *
  * The viewer is two frames deep: the dialog's frame is the plugin's viewer page, and the file runs
  * in a sandboxed frame inside it (`plugins/agent-canvas/agent_canvas/artifact_page.py` owns why).
@@ -30,7 +29,8 @@ import {
 } from './harness.ts';
 
 const SESSION = 'journey-artifact';
-const FILE = 'journey-preview.html';
+const FILE = 'plan-v1.html';
+const SECOND = 'plan-v2.html';
 /** Fresh per run, so a page from any earlier run can never pass for this one. */
 const HEADING = `Journey heading ${randomBytes(6).toString('hex')}`;
 
@@ -78,17 +78,25 @@ describe('an artifact previews', () => {
         await map.getByRole('button', { name: 'Top 5' }).click();
     });
 
-    test('a file in the start directory, registered', async () => {
+    test('two versions in the start directory, registered', async () => {
         const dir = await session_dir(SESSION);
         // Self-contained: the viewer's policy blocks every request, so the page carries all it shows.
-        writeFileSync(join(dir, FILE), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>journey</title></head><body><h1>${HEADING}</h1></body></html>\n`);
-        const answer = await register_artifact(SESSION, join(dir, FILE));
-        assert.equal(answer.artifact.name, FILE);
+        for (const name of [FILE, SECOND]) {
+            const path = join(dir, name);
+            writeFileSync(path, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>journey</title></head><body><h1>${HEADING}</h1></body></html>\n`);
+            const answer = await register_artifact(SESSION, path);
+            assert.equal(answer.artifact.name, name);
+        }
     });
 
-    test('the shelf in the canvas pane lists the file', async () => {
+    test('the shelf highlights both files as unopened', async () => {
         const shelf = page.getByRole('region', { name: 'Generated artifacts' });
-        await shelf.getByRole('button', { name: `Preview ${FILE}`, exact: true }).waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        for (const name of [FILE, SECOND]) {
+            const button = shelf.getByRole('button', { name: `Preview ${name}`, exact: true });
+            await button.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+            assert.equal(await button.getAttribute('aria-description'), 'Unopened');
+            assert.notEqual(await button.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+        }
     });
 
     test('opening it shows the viewer', async () => {
@@ -101,6 +109,51 @@ describe('an artifact previews', () => {
     test('the viewer holds the heading', async () => {
         const output = page.frameLocator('iframe[title="Generated artifact"]').frameLocator('#preview iframe');
         await output.getByRole('heading', { level: 1, name: HEADING, exact: true }).waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+    });
+
+    test('preview and new-tab opens are remembered separately across rack tabs', async () => {
+        await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
+        const other = await open_rack();
+        await select_row(other, SESSION);
+        for (const tab of [page, other]) {
+            const first = tab.getByRole('button', { name: `Preview ${FILE}` });
+            await first.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+            assert.equal(await first.getAttribute('aria-description'), null);
+            assert.equal(await first.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+            assert.equal(await tab.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description'), 'Unopened');
+        }
+        const [viewer] = await Promise.all([
+            other.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }),
+            other.getByRole('link', { name: `Open ${SECOND} in a new tab` }).click({ timeout: UI_TIMEOUT_MS }),
+        ]);
+        await viewer.frameLocator('#preview iframe').getByRole('heading', { name: HEADING }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await viewer.close();
+        await eventually('the new-tab open clears the mark in the first rack', async () =>
+            await page.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description') === null);
+        assert.deepEqual(watch(other).problems(), []);
+        await other.close();
+    });
+
+    test('replacing the first file highlights its new revision', async () => {
+        const path = join(await session_dir(SESSION), FILE);
+        writeFileSync(path, '<!doctype html><h1>Updated</h1>');
+        await register_artifact(SESSION, path);
+        await eventually('the changed revision is unopened', async () =>
+            await page.getByRole('button', { name: `Preview ${FILE}` }).getAttribute('aria-description') === 'Unopened');
+        assert.equal(await page.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description'), null);
+    });
+
+    test('an open preview follows a live update and counts it as viewed', async () => {
+        const button = page.getByRole('button', { name: `Preview ${FILE}` });
+        await button.click({ timeout: UI_TIMEOUT_MS });
+        const output = page.frameLocator('iframe[title="Generated artifact"]').frameLocator('#preview iframe');
+        await output.getByRole('heading', { name: 'Updated' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        const path = join(await session_dir(SESSION), FILE);
+        writeFileSync(path, '<!doctype html><h1>Final</h1>');
+        await register_artifact(SESSION, path);
+        await output.getByRole('heading', { name: 'Final' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await button.getAttribute('aria-description'), null);
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

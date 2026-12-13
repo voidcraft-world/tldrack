@@ -28,3 +28,25 @@ export function artifact_viewer_url(origin: string, key: string, artifact: Canva
     url.search = new URLSearchParams({ key, id: artifact.id, revision: artifact.revision }).toString();
     return url.href;
 }
+
+/** The viewer URL identifies one bridge, session, file and content revision without the file's
+ *  name or path. Keep only recent opens across all sessions. Stored strings are compared, never followed. */
+export const OPENED_ARTIFACTS_KEY = 'tldrack:opened-artifacts';
+const MAX_OPENED = 512;
+
+export function read_opened_artifacts(raw: string | null): Set<string> {
+    try {
+        const urls: unknown = JSON.parse(raw ?? '[]');
+        if (Array.isArray(urls)) {
+            return new Set(urls.slice(-MAX_OPENED).filter((url): url is string => typeof url === 'string' && url.length <= 2048));
+        }
+    } catch { /* Ignore damaged history. */ }
+    return new Set();
+}
+
+export function remember_artifact(opened: ReadonlySet<string>, url: string): Set<string> {
+    const next = new Set(opened);
+    next.delete(url);
+    next.add(url);
+    return new Set([...next].slice(-MAX_OPENED));
+}
