@@ -1,9 +1,8 @@
 <template>
-    <section class="fui-panel st-card st-directories">
+    <section class="st-directories">
         <LaunchDirectorySettings :view="view" :disabled="bridge.down.value !== null" @save="(value) => feed.save(value)" />
         <p class="st-card__about">
-            These belong to the bridge, so every device that opens this rack sees the same directories. Worktree and LEAD launches stay
-            tied to the directory the bridge was started in.
+            Worktree and LEAD launches keep their own repository settings.
         </p>
     </section>
 </template>

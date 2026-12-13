@@ -24,7 +24,7 @@
                 type="button"
                 class="board-btn sd-btn--big"
                 :class="restart.armed.value ? 'sd-btn--armed' : 'sd-btn--primary'"
-                :disabled="flying"
+                :disabled="flying || switches.saving.value.size > 0"
                 :title="restart.tip.value"
                 @click="restart.press()"
             >
@@ -37,6 +37,19 @@
         </template>
     </section>
 
+    <p class="st-card__about">The status shows what is running. Switches choose what loads at the next restart. Idle plugins need separate permission.</p>
+    <div v-if="pending.length" class="st-sample" role="status">
+        <strong>Pending restart</strong>
+        <span v-for="item in pending" :key="item">{{ item }}</span>
+        <template v-if="discard_keys.length">
+            <span>Switches are saved now. Discard restores pending plugin switches for all devices. It leaves settings.json alone and never grants permissions.</span>
+            <button class="board-btn" type="button" :disabled="flying || switches.loading.value || switches.saving.value.size > 0"
+                @click="arm.press(DISCARD, () => void switches.write(restore))">
+                {{ arm.armed.value === DISCARD ? 'Confirm discard' : 'Discard plugin changes' }}
+            </button>
+        </template>
+        <button v-if="restart.armed.value || arm.armed.value === DISCARD" class="board-btn" type="button" @click="arm.disarm()">Cancel</button>
+    </div>
     <StatusNotes :notes="notes" />
     <div v-if="switches.problem.value?.restart" class="sd-line">
         <RestartCommand :why="RESTART_TO_LIST" />
@@ -146,7 +159,7 @@ import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { ARMED_READ_MS, armed_note } from './armed-notes.ts';
-import { PLUGINS_ABOUT } from './features-client.ts';
+import { PLUGINS_ABOUT, waits_for_restart } from './features-client.ts';
 import {
     enable_arm_key,
     enable_changes,
@@ -184,7 +197,7 @@ const BY_HAND = 'This bridge cannot restart itself. Run this in a terminal, and 
 
 const switches = use_feature_switches();
 const bridge = switches.bridge;
-/** One arm for the tab: RESTART BRIDGE, or one row's ENABLE. */
+const DISCARD = 'discard';
 const arm = useArmedAction(ARMED_READ_MS);
 
 const view = computed(() => switches.view.value);
@@ -201,6 +214,24 @@ const drawn = computed(() =>
         waits: waits_on_restart(row),
     })),
 );
+const pending = computed(() => [
+    ...(view.value?.features ?? []).filter(waits_for_restart).map(feature => feature.title + (feature.on ? ' · On' : ' · Off')),
+    ...rows.value.filter(setting_saved).map(row => row.name + ' · Enable'),
+]);
+// Pending switches differ from the bridge's startup state. A separate permission may
+// only be withdrawn when the bridge still offers its key, never inferred or granted.
+const restore = computed(() => {
+    const changes: Record<string, boolean> = {};
+    for (const row of rows.value) {
+        if (row.pending && row.feature) changes[row.id] = !row.feature.on;
+        if (setting_saved(row) && row.enable_key) changes[row.enable_key] = false;
+    }
+    return changes;
+});
+const discard_keys = computed(() => Object.keys(restore.value));
+watch(restore, () => {
+    if (arm.armed.value === DISCARD || restart.armed.value) arm.disarm();
+});
 const tally = computed(() => plugin_tally(rows.value));
 const stake = computed(() => restart_stake(view.value, rows.value));
 const reason = computed(() => restart_reason(stake.value));
@@ -254,7 +285,7 @@ watch(offered, (now) => {
     if (!now && restart.armed.value) arm.disarm();
 });
 watch(drawn, (list) => {
-    arm.retain([RESTART, ...list.filter((entry) => entry.enable !== null).map((entry) => entry.arm_key)]);
+    arm.retain([RESTART, DISCARD, ...list.filter((entry) => entry.enable !== null).map((entry) => entry.arm_key)]);
 });
 
 /** What the second press of the armed button does, as the tab's first status line. */

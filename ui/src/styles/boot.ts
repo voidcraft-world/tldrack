@@ -23,6 +23,7 @@
  * trap: an `@import` inside a scoped `<style>` block is scoped too, and silently strips the
  * shared classes (`fui-panel.css` owns the full note).
  */
+import './roboto.css';
 import './tokens.css';
 import './fui-panel.css';
 import '../config/fui-motion-flags.ts';

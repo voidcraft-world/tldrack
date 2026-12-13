@@ -18,7 +18,6 @@
  */
 // First, before any module that reads storage as it loads: owned by storage/migrate-keys.ts.
 import '../storage/migrate-keys.ts';
-import '@fontsource/roboto/latin-400.css';
 import '../styles/boot.ts';
 
 import { createApp, h, ref, type App, type VNodeChild } from 'vue';

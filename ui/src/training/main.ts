@@ -2,7 +2,6 @@
 // results it draws the subscription models from are in the bundle (`evals/results-source.ts`).
 // Import order: owned by storage/migrate-keys.ts — see the note there.
 import '../storage/migrate-keys.ts';
-import '@fontsource/roboto/latin-400.css';
 import '../styles/boot.ts';
 // The page skin, once and globally: owned by styles/native-view-board.css — see the note there.
 import '../styles/native-view-board.css';

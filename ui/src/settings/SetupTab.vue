@@ -1,10 +1,8 @@
 <template>
-    <UpdateCard />
-    <p class="st-card__about">Launch defaults have moved to <a href="#models">Models</a>.</p>
 
     <section class="fui-panel st-card" aria-labelledby="st-doctor-title">
         <div class="st-card__head">
-            <h2 id="st-doctor-title" class="fui-techtext st-card__title" :title="ABOUT">THIS MACHINE</h2>
+            <h2 id="st-doctor-title" class="fui-techtext st-card__title" :title="ABOUT">Machine health</h2>
             <span v-if="report" class="fui-tag" :class="VERDICT_CLASS[verdict_level(report)]">{{ report.verdict }}</span>
             <span v-for="count in tally" :key="count.level" :class="LEVEL_CHIPS[count.level]" :title="`${count.n} ${LEVEL_WORDS[count.level]}`">
                 {{ LEVEL_MARKS[count.level] }} {{ count.n }}
@@ -22,8 +20,12 @@
         <p v-if="!report && loading" class="lr-loading">Running the checks…</p>
         <p v-else-if="!report && !problem" class="lr-loading" title="No report yet"><span aria-hidden="true">—</span><span class="st-sr">No report yet</span></p>
 
+        <div v-if="report" class="st-picks">
+            <strong>{{ issues === 1 ? 'One check needs attention' : issues ? issues + ' checks need attention' : 'No outstanding warnings' }}</strong>
+            <button class="board-btn" :aria-expanded="show_all" @click="show_all = !show_all">{{ show_all ? 'Hide passing checks' : 'Show all checks' }}</button>
+        </div>
         <div v-if="report" class="sd-sections">
-            <section v-for="section in sections" :key="section.title" class="sd-section" :aria-label="section.title">
+            <section v-for="section in shown" :key="section.title" class="sd-section" :aria-label="section.title">
                 <h3 class="sd-label">{{ section.title }}</h3>
                 <ul class="sd-checks">
                     <li v-for="{ check, row, link, post, restarts, title } in section.rows" :key="check.name" class="sd-check" :class="`sd-check--${check.level}`" :title="row.tip">
@@ -86,6 +88,7 @@
         </div>
     </section>
 
+    <UpdateCard />
     <LayaCard />
 </template>
 
@@ -191,6 +194,11 @@ const sections = computed(() =>
     })),
 );
 const all_rows = computed(() => sections.value.flatMap((section) => section.rows));
+const show_all = ref(false);
+const issues = computed(() => all_rows.value.filter(({ check }) => check.level === 'warn' || check.level === 'fail').length);
+const shown = computed(() => show_all.value ? sections.value : sections.value.map(section => ({
+    ...section, rows: section.rows.filter(({ check }) => check.level !== 'ok'),
+})).filter(section => section.rows.length));
 /** The one filled door, by its key. */
 const primary = computed(() => primary_door(all_rows.value.map(({ check, row }) => ({ level: check.level, door: row.door }))));
 

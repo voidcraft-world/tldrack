@@ -3,7 +3,7 @@
  * re-inked for reading, its `--lr-*` tokens and its buttons), so this file adds only what a
  * settings page has that a review page does not: tabs, cards of rows, a switch, a segmented choice.
  *
- * GLOBAL, imported once by `main.ts`. Every rule starts `.nv-board.lr`, and no colour is a literal:
+ * GLOBAL, imported once by `main.ts`. Every rule starts `.nv-board.lr`, and the shared palette inherits its tokens:
  * both are owned by laya-review/laya-review.css — see the note there (two classes outrank the
  * kit's one-class rules whichever order the build links the chunks in, and a token follows the skin).
  *
@@ -13,7 +13,7 @@
 
 .nv-board.lr.st {
     container-type: inline-size;
-    max-width: 1040px;
+    max-width: 1190px;
     margin: 0 auto;
     padding: clamp(10px, 2vw, 22px);
 }
@@ -37,41 +37,6 @@
     color: var(--fui-accent);
 }
 
-/* ── Header and tabs ───────────────────────────────────────────────────────── */
-.nv-board.lr .st-head {
-    row-gap: 10px;
-}
-.nv-board.lr .st-title {
-    margin: 0;
-    font-size: 1rem;
-}
-/* The bridge's address is a readout: mono, as typed, never upper-cased. */
-.nv-board.lr .st-origin {
-    color: var(--lr-ink-2);
-    font-family: var(--fui-mono);
-    font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none;
-}
-.nv-board.lr .st-links {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.nv-board.lr .st-links .board-btn {
-    text-decoration: none;
-    white-space: nowrap;
-}
-.nv-board.lr .st-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.nv-board.lr .st-tabs .board-btn {
-    --lr-btn-h: 40px;
-    --lr-btn-pad: 6px 18px;
-    justify-content: center;
-}
 .nv-board.lr .st-panel {
     display: flex;
     flex-direction: column;
@@ -486,53 +451,6 @@
     margin-left: 1px;
 }
 
-/* ── DIRECTORIES: the rack's own form, in this page's ink ──────────────────── */
-/* The form's buttons carry `fui-btn`, which the rack draws from its own sheet. Here they take the
-   board button's look, so the one form reads as part of whichever page holds it. */
-.nv-board.lr .st-directories .directories {
-    gap: 10px;
-}
-.nv-board.lr .st-directories .directories > strong {
-    font-size: 0.95rem;
-}
-.nv-board.lr .st-directories .directories p {
-    color: var(--lr-ink-2);
-    font-size: 0.92rem;
-}
-.nv-board.lr .st-directories .directories input:not([type='radio']) {
-    min-height: 34px;
-    padding: 5px 10px;
-    border-color: var(--lr-rule);
-    border-radius: 3px;
-    background: var(--lr-well);
-    color: var(--lr-ink);
-    font-size: 0.9rem;
-}
-.nv-board.lr .st-directories .directories input[type='radio'] {
-    accent-color: var(--fui-accent);
-}
-.nv-board.lr .st-directories .fui-btn {
-    min-height: 34px;
-    padding: 6px 14px;
-    border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
-    border-radius: 3px;
-    background: var(--lr-btn);
-    color: var(--lr-ink);
-    font-family: var(--lr-sans);
-    font-size: 0.82rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    cursor: pointer;
-}
-.nv-board.lr .st-directories .fui-btn:hover:not(:disabled) {
-    border-color: var(--fui-accent);
-    background: color-mix(in srgb, var(--fui-accent) 10%, var(--lr-btn));
-}
-.nv-board.lr .st-directories .fui-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
 /* ── A finger, and a phone ─────────────────────────────────────────────────── */
 @media (pointer: coarse) {
     .nv-board.lr.st {
@@ -540,18 +458,13 @@
     }
     .nv-board.lr .st-switch,
     .nv-board.lr .st-choice span,
-    .nv-board.lr .st-select,
-    .nv-board.lr .st-directories .fui-btn {
+    .nv-board.lr .st-select {
         min-height: 44px;
     }
 }
 @container (max-width: 559px) {
     .nv-board.lr .st-row {
         grid-template-columns: minmax(0, 1fr);
-    }
-    .nv-board.lr .st-tabs .board-btn {
-        flex: 1 1 calc(50% - 6px);
-        --lr-btn-pad: 6px 8px;
     }
     .nv-board.lr .st-card {
         padding: 14px 12px;
@@ -570,4 +483,193 @@
     .nv-board.lr .st-facts dd {
         margin-bottom: 4px;
     }
+}
+
+/* The settings window uses graphite surfaces and mint for selection. Status colors still come from the review palette. */
+.nv-board.lr.st {
+    --lr-bg: #13181c;
+    --lr-panel: #22282e;
+    --lr-well: #151a1e;
+    --lr-btn: #262d33;
+    --lr-ink: #f5f7f9;
+    --lr-ink-2: #b8c4cd;
+    --lr-ink-3: #a9b6c1;
+    --lr-rule: #3d464f;
+    --lr-well-line: #424b54;
+    --lr-on-fill: #204238;
+    --st-accent: #94e9cc;
+    --fui-accent: var(--st-accent);
+    gap: 20px;
+    padding-bottom: 40px;
+}
+html:has(.nv-board.st), body:has(.nv-board.st) { background: #13181c; }
+.nv-board.lr.st :is(button, input, select, a):focus-visible { outline: 2px solid var(--st-accent); outline-offset: 3px; }
+.nv-board.lr.st :is(h1, h2, h3, p) { margin: 0; }
+.nv-board.lr.st h1 { font-size: 32px; letter-spacing: -.04em; }
+.nv-board.lr.st h3 { font-size: 17px; }
+.nv-board.lr.st .st-head, .nv-board.lr.st .st-account, .nv-board.lr.st .st-picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.nv-board.lr.st .st-origin { margin-right: auto; color: var(--lr-ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.nv-board.lr.st .st-window {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    align-items: start;
+    background: linear-gradient(to right, #161b1f 232px, #1b2025 232px);
+    border: 1px solid var(--lr-rule);
+    border-radius: 16px;
+    box-shadow: 0 16px 40px #0002;
+}
+.nv-board.lr.st .st-side {
+    padding: 22px 14px;
+    box-sizing: border-box;
+    min-width: 0;
+    position: sticky;
+    top: 0;
+    max-height: 100vh;
+    overflow: auto;
+}
+.nv-board.lr.st .st-brand, .nv-board.lr.st .st-nav button {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+}
+.nv-board.lr.st .st-brand { font-size: 20px; font-weight: 700; letter-spacing: -.04em; margin: 0 9px 22px; }
+.nv-board.lr.st .st-brand svg { width: 28px; height: 28px; fill: var(--st-accent); }
+.nv-board.lr.st .st-group {
+    display: block;
+    color: var(--lr-ink-2);
+    text-transform: uppercase;
+    font: 650 13px/1.5 var(--fui-mono);
+    letter-spacing: .065em;
+    margin: 20px 10px 7px;
+}
+.nv-board.lr.st .st-panel .st-group { color: var(--st-accent); margin: 0 0 6px; }
+.nv-board.lr.st .st-heading { font-size: 30px; line-height: 1.25; letter-spacing: -.04em; }
+.nv-board.lr.st .st-nav button {
+    width: 100%;
+    text-align: left;
+    min-height: 44px;
+    padding: 10px;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    font: 550 15px/1.35 var(--lr-sans);
+    color: var(--lr-ink-2);
+}
+.nv-board.lr.st .st-nav button:hover { background: var(--lr-panel); color: var(--lr-ink); }
+.nv-board.lr.st .st-nav button[aria-selected=true], .nv-board.lr.st .board-btn[aria-pressed=true], .nv-board.lr.st .st-badge {
+    background: var(--lr-on-fill);
+    color: var(--st-accent);
+}
+.nv-board.lr.st :is(.st-nav, .st-search) svg {
+    width: 20px;
+    height: 20px;
+    stroke-width: 1.7;
+    stroke: currentColor;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    fill: none;
+    flex: none;
+}
+.nv-board.lr.st .st-search { position: relative; display: block; }
+.nv-board.lr.st .st-search svg { position: absolute; top: 11px; left: 10px; color: var(--lr-ink-2); }
+.nv-board.lr.st :is(select, .st-search input, .st-model-fields input) {
+    max-width: 100%;
+    min-height: 41px;
+    font: 15px var(--lr-sans);
+    background: var(--lr-well);
+    border: 1px solid var(--lr-well-line);
+    border-radius: 8px;
+    padding: 8px 11px;
+    color: inherit;
+    box-sizing: border-box;
+}
+.nv-board.lr.st .st-search input { width: 100%; font-size: 14px; padding-left: 36px; }
+.nv-board.lr.st .st-search input::placeholder { color: var(--lr-ink-3); }
+.nv-board.lr.st .st-panel {
+    container-type: inline-size;
+    min-height: 635px;
+    padding: clamp(20px, 3vw, 36px);
+    border-left: 1px solid var(--lr-rule);
+    gap: 18px;
+}
+.nv-board.lr.st .sd-bar { padding: 12px 16px; }
+.nv-board.lr.st .st-card, .nv-board.lr.st .sd-bar {
+    border: 1px solid var(--lr-rule);
+    border-radius: 12px;
+    background: var(--lr-panel);
+    backdrop-filter: none;
+}
+.nv-board.lr.st .st-card__title { font: 650 17px/1.35 var(--lr-sans); text-transform: none; letter-spacing: -.02em; }
+.nv-board.lr.st .board-btn {
+    font-size: 14px;
+    font-weight: 580;
+    min-height: 36px;
+    border-radius: 8px;
+    border-color: var(--lr-well-line);
+    padding: 7px 12px;
+    text-transform: none;
+    text-decoration: none;
+    letter-spacing: normal;
+    justify-content: center;
+}
+.nv-board.lr.st .board-btn:hover:not(:disabled) { border-color: var(--fui-accent); }
+.nv-board.lr.st .board-btn .fui-corner { display: none; }
+.nv-board.lr.st .board-btn.st-primary { background: var(--st-accent); color: var(--lr-well); }
+.nv-board.lr.st .st-account, .nv-board.lr.st .st-tool { justify-content: space-between; padding: 8px 0 16px; border-bottom: 1px solid var(--lr-rule); }
+.nv-board.lr.st .st-account:last-child { border: none; padding-bottom: 4px; }
+.nv-board.lr.st .st-info { flex: 1 1 260px; overflow-wrap: anywhere; }
+.nv-board.lr.st .st-info p, .nv-board.lr.st .st-tool span, .nv-board.lr.st .st-sample small { color: var(--lr-ink-2); font-size: 14px; }
+.nv-board.lr.st .st-tool { display: grid; text-decoration: none; }
+.nv-board.lr.st .st-tool:hover strong { text-decoration: underline; }
+.nv-board.lr.st .st-badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 14px; font-weight: 600; margin-inline-start: 6px; }
+.nv-board.lr.st .st-sample, .nv-board.lr.st .st-sketch {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 10px;
+    background: var(--lr-well);
+    overflow-wrap: anywhere;
+    flex-basis: 100%;
+}
+.nv-board.lr.st .st-sample button { justify-self: start; }
+.nv-board.lr.st .st-sketch { grid-template-columns: 30% 1fr 24%; height: 140px; }
+.nv-board.lr.st .st-sketch > div {
+    display: grid;
+    place-items: center;
+    background: var(--lr-panel);
+    border: 1px solid var(--lr-well-line);
+    border-radius: 7px;
+    font-size: 14px;
+    text-align: center;
+}
+.nv-board.lr.st .st-sketch .st-canvas { background: var(--lr-on-fill); color: var(--st-accent); }
+.nv-board.lr.st .st-sketch:is(.under, .off) { grid-template-columns: 35% 1fr; }
+.nv-board.lr.st .under .st-canvas { grid-column: 1; grid-row: 2; }
+.nv-board.lr.st .under .st-term { grid-row: span 2; }
+.nv-board.lr.st .st-mobile { display: none; }
+.nv-board.lr.st .st-directories .st-card__about { margin-top: 16px; }
+.nv-board.lr.st .sd-cells { grid-template-columns: minmax(0, 1fr); }
+.nv-board.lr.st .sd-cell { padding-block: 10px; }
+.nv-board.lr.st .sd-cell__name { font-size: 15px; }
+.nv-board.lr.st .sd-cell__name::after { content: "  ›"; color: var(--lr-ink-3); }
+.nv-board.lr.st .sd-cell__name[aria-expanded=true]::after { content: "  ⌄"; }
+@media (max-width: 800px) {
+    .nv-board.lr.st .st-window { display: block; background: #1b2025; }
+    .nv-board.lr.st .st-side { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; position: static; padding: 14px; }
+    .nv-board.lr.st .st-mobile { display: block; width: 100%; min-width: 0; }
+    .nv-board.lr.st .st-nav, .nv-board.lr.st .st-brand { display: none; }
+    .nv-board.lr.st .st-nav.is-searching { display: block; grid-column: 1 / -1; }
+    .nv-board.lr.st .st-panel { padding: 18px 14px; border: none; border-top: 1px solid var(--lr-rule); min-height: 0; }
+    .nv-board.lr.st .st-origin { order: 3; width: 100%; }
+    .nv-board.lr.st .st-head { justify-content: space-between; }
+}
+@media (max-width: 520px) {
+    .nv-board.lr.st .st-side { grid-template-columns: minmax(0,1fr); }
+    .nv-board.lr.st h1, .nv-board.lr.st .st-heading { font-size: 26px; }
 }

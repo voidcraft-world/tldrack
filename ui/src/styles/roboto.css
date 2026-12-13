@@ -1,0 +1,8 @@
+/* All browsers targeted by this build read WOFF2. Ship one copy of the shared Latin face. */
+@font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 400;
+    src: url('@fontsource/roboto/files/roboto-latin-400-normal.woff2') format('woff2');
+}

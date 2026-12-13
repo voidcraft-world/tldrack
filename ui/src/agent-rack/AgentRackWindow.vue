@@ -27,6 +27,7 @@
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import { use_rack_layout } from './use-rack-layout.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
 import { create_bus_transport } from './rack-bus-transport.ts';
 import { create_http_transport } from './rack-http-transport.ts';
@@ -53,18 +54,14 @@ import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, parse_split_px } from '
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
 import {
-    CANVAS_LAYOUT_KEY,
     CANVAS_SIZE_KEY,
-    DEFAULT_CANVAS_LAYOUT,
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
     canvas_page_url,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
-    parse_canvas_layout,
     parse_canvas_sizes,
-    type CanvasLayout,
     type CanvasSizes,
 } from './agent-canvas.ts';
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
@@ -72,6 +69,7 @@ import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { held_pane_arg } from '../engine/terminal/rack-view.ts';
 import {
+    RENDER_OPTIONS_STORAGE_KEY,
     clamp_render_options,
     has_render_override,
     load_render_options,
@@ -332,11 +330,11 @@ const font_step = useTtydFontStep({
 });
 const push_font_size = font_step.push_font_size;
 
-function apply_render(next: TerminalRenderOptions): void {
+function apply_render(next: TerminalRenderOptions, persist = true): void {
     const previous = render_options.value;
     const clean = clamp_render_options(next);
     render_options.value = clean;
-    save_render_options(clean);
+    if (persist) save_render_options(clean);
 
     if (clean.font_size !== previous.font_size) push_font_size();
     // Which options are live vs load-time-only, and why a renavigate is safe:
@@ -476,10 +474,9 @@ function on_touch_change(event: MediaQueryListEvent | MediaQueryList): void {
 // It does no work here either. The framed page polls its own bridge; this
 // window only decides where the pane sits and how big it is.
 
-const canvas_layout = ref<CanvasLayout>(DEFAULT_CANVAS_LAYOUT);
+const { canvas_layout } = use_rack_layout();
 const canvas_sizes = ref<CanvasSizes>({ under_px: null, column_px: null });
 try {
-    canvas_layout.value = parse_canvas_layout(localStorage.getItem(CANVAS_LAYOUT_KEY));
     canvas_sizes.value = parse_canvas_sizes(localStorage.getItem(CANVAS_SIZE_KEY));
 } catch {
     // Site data blocked — the canvas keeps its defaults this session.
@@ -525,7 +522,6 @@ function measure_canvas(): void {
 
 function persist_canvas(): void {
     try {
-        localStorage.setItem(CANVAS_LAYOUT_KEY, canvas_layout.value);
         localStorage.setItem(CANVAS_SIZE_KEY, JSON.stringify(canvas_sizes.value));
     } catch {
         // As with the split: unremembered, still working.
@@ -538,11 +534,12 @@ function refit_canvas(): void {
     rack_rail.measure();
 }
 
-function set_canvas_layout(event: Event): void {
-    canvas_layout.value = parse_canvas_layout((event.target as HTMLSelectElement).value);
-    persist_canvas();
-    void nextTick(refit_canvas);
+watch(canvas_layout, () => void nextTick(refit_canvas));
+function sync_render(event: StorageEvent): void {
+    if (event.key === null || event.key === RENDER_OPTIONS_STORAGE_KEY) apply_render(initial_render_options(), false);
 }
+onMounted(() => window.addEventListener('storage', sync_render));
+onBeforeUnmount(() => window.removeEventListener('storage', sync_render));
 
 function on_canvas_resize(wanted_px: number | null): void {
     const key: keyof CanvasSizes = canvas_layout.value === 'column' ? 'column_px' : 'under_px';
@@ -828,6 +825,7 @@ onBeforeUnmount(() => {
                      against, so the shared component needs no change. -->
                 <div class="rack-window__rail">
                     <AgentRackComponent
+                        :settings_window="!!remote"
                         :transport="rack_transport"
                         :open_history="open_history"
                         :metrics_visible="!history_open && (!narrow || mobile_pane === 'terminal')"
@@ -839,7 +837,7 @@ onBeforeUnmount(() => {
                     >
                         <template #settings="{ open }">
                             <label v-if="!narrow" class="rack-window__placement">Canvas placement
-                                <select :value="canvas_layout" @change="set_canvas_layout">
+                                <select v-model="canvas_layout">
                                     <option value="column">Third column</option>
                                     <option value="under">Under the session list</option>
                                     <option value="off">Hidden</option>
@@ -1083,7 +1081,8 @@ onBeforeUnmount(() => {
 }
 .rack-window__dock:hover { background: rgba(147, 255, 212, 0.16); }
 .rack-window__dock:active { transform: translateY(1px); }
-.rack-window__placement { display: flex; align-items: center; gap: 8px; }
+.rack-window__placement { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rack-window__placement select { border: 1px solid #ffffff42; color: inherit; background: var(--rack-raised); font: inherit; padding: 6px 10px; border-radius: 6px; }
 
 .rack-window__body {
     display: flex;

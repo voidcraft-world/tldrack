@@ -5,16 +5,27 @@
  * THE HASH IS THE DEEP LINK. `settings.html#features` opens on FEATURES, which is how the rack
  * (or a README) points at one tab. An unknown or empty hash is the first tab, never an error.
  */
-import { DIAGRAM_PAGE, EVALS_PAGE, RACK_PAGE, REVIEW_PAGE } from '../config/pages.ts';
+import { DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, RACK_PAGE, REVIEW_PAGE } from '../config/pages.ts';
 
 export const SETTINGS_TABS = [
-    { id: 'setup', label: 'SETUP', title: 'Updates, what this machine has, and the parts still to install' },
-    { id: 'models', label: 'MODELS', title: 'Choose the launch model and effort for each Claude or Codex profile' },
-    { id: 'features', label: 'FEATURES', title: 'Switch off the parts of the rack that cost a CPU or a GPU' },
-    { id: 'plugins', label: 'PLUGINS', title: 'What the bridge mounts: switch a plugin on or off, and see one that failed to load' },
-    { id: 'appearance', label: 'APPEARANCE', title: 'The terminal’s font, renderer and theme' },
-    { id: 'directories', label: 'DIRECTORIES', title: 'Where a new agent starts' },
+    { id: 'directories', label: 'Directories', group: 'Launch', title: 'Folder paths and the default project for new sessions' },
+    { id: 'profiles', label: 'Profiles', group: 'Launch', title: 'Accounts, weekly usage, pause and resume, Auto' },
+    { id: 'models', label: 'Models', group: 'Launch', title: 'Claude and Codex model and reasoning effort defaults' },
+    { id: 'layout', label: 'Rack & canvas', group: 'This browser', title: 'List or graph view, session density, stats and canvas placement' },
+    { id: 'appearance', label: 'Terminal', group: 'This browser', title: 'Appearance, font size, typeface, renderer and theme' },
+    { id: 'setup', label: 'Setup & updates', group: 'System', title: 'Machine health, doctor, install hooks, Laya and bridge updates' },
+    { id: 'features', label: 'Features', group: 'System', title: 'Presets, Lite, 3D office quality, motion, phone pushes, metrics, next step, shared memory and script runner' },
+    { id: 'plugins', label: 'Plugins', group: 'System', title: 'Load or enable plugins, worktree, coordinator, devices, agent canvas and restart the bridge' },
+    { id: 'help', label: 'Help & tools', group: 'System', title: 'How the rack works, diagram, review, office, evals and keyboard shortcuts' },
 ] as const;
+
+export function matching_tabs(query: string) {
+    const words = query.toLowerCase().trim().split(/\s+/);
+    return SETTINGS_TABS.filter(({ label, group, title }) =>
+        words.every(word => [label, group, title].join(' ').toLowerCase().includes(word)));
+}
+
+export const LAST_TAB = 'tldrack:settings-section';
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 
@@ -34,13 +45,14 @@ export function tab_hash(id: SettingsTabId): string {
  * The tab a key moves focus to, or null when the key is not the strip's: the arrow keys wrap,
  * Home and End jump. (A tab strip takes ONE tab stop, and the arrows move inside it.)
  */
-export function tab_for_key(current: SettingsTabId, key: string): SettingsTabId | null {
-    const index = SETTINGS_TABS.findIndex((tab) => tab.id === current);
-    const count = SETTINGS_TABS.length;
-    if (key === 'ArrowRight') return SETTINGS_TABS[(index + 1) % count]!.id;
-    if (key === 'ArrowLeft') return SETTINGS_TABS[(index - 1 + count) % count]!.id;
-    if (key === 'Home') return SETTINGS_TABS[0].id;
-    if (key === 'End') return SETTINGS_TABS[count - 1]!.id;
+export function tab_for_key(current: SettingsTabId, key: string, tabs: readonly { id: SettingsTabId }[] = SETTINGS_TABS): SettingsTabId | null {
+    const index = tabs.findIndex((tab) => tab.id === current);
+    if (index < 0) return null;
+    const count = tabs.length;
+    if (key === 'ArrowRight' || key === 'ArrowDown') return tabs[(index + 1) % count]!.id;
+    if (key === 'ArrowLeft' || key === 'ArrowUp') return tabs[(index - 1 + count) % count]!.id;
+    if (key === 'Home') return tabs[0].id;
+    if (key === 'End') return tabs[count - 1]!.id;
     return null;
 }
 
@@ -57,10 +69,11 @@ export interface PageLink {
  */
 export function page_links(page_href: string): PageLink[] {
     const pages: ReadonlyArray<Omit<PageLink, 'href'> & { page: string }> = [
-        { label: '← RACK', title: 'Back to the agent rack', page: RACK_PAGE },
-        { label: 'REVIEW', title: 'Laya review: grade the local model’s verdicts', page: REVIEW_PAGE },
-        { label: 'DIAGRAM', title: 'How the rack works, one diagram per tab', page: DIAGRAM_PAGE },
-        { label: 'EVALS', title: 'The eval results', page: EVALS_PAGE },
+        { label: 'Back to rack', title: 'Back to the agent rack', page: RACK_PAGE },
+        { label: 'Agent office', title: 'View sessions at their desks in 3D', page: OFFICE_PAGE },
+        { label: 'Laya review', title: 'Laya review: grade the local model’s verdicts', page: REVIEW_PAGE },
+        { label: 'Diagram', title: 'How the rack works, one diagram per tab', page: DIAGRAM_PAGE },
+        { label: 'Evals', title: 'The eval results', page: EVALS_PAGE },
     ];
     try {
         return pages.map(({ page, ...link }) => ({ ...link, href: new URL(page, page_href).href }));

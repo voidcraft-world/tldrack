@@ -6,7 +6,7 @@
                 class="fui-techtext st-card__title"
                 title="Three parts the bridge keeps a switch for by itself. Each change lands at once."
             >
-                OPTIONAL PARTS
+                Bridge · Optional tools
             </h2>
         </div>
         <ul class="sd-cells sd-cells--one">
@@ -68,7 +68,7 @@
 
 <script setup lang="ts">
 /**
- * FEATURES › OPTIONAL PARTS: the next step suggester, the phone pushes and the rack metrics. The
+ * FEATURES › Bridge · Optional tools: the next step suggester, the phone pushes and the rack metrics. The
  * routes and what each reply carries: owned by `optional-parts-client.ts` — see the note there.
  *
  * Each part is one row (`SettingRow.vue` owns the row and where its sentences go): its name, a

@@ -1,13 +1,15 @@
 <template>
     <section class="fui-panel st-card" aria-labelledby="st-terminal-title">
-        <div class="st-card__head">
-            <h2 id="st-terminal-title" class="fui-techtext st-card__title">TERMINAL</h2>
-        </div>
-        <p class="st-card__about">
-            How the rack’s terminal is drawn in this browser. The rack’s own ⚙ tray writes the same settings, so either one sets both.
-            A rack that is already open reads them when its page loads: reload it to pick up a change made here.
-        </p>
-
+        <figure class="st-preview">
+            <figcaption class="st-row__text">Preview, at this size, typeface and theme</figcaption>
+            <pre class="st-preview__screen" :style="screen_style"><span :style="{ color: theme.green }">$</span> tldrack up
+<span :style="{ color: theme.green }">✓</span> bridge   127.0.0.1:7682
+<span :style="{ color: theme.yellow }">!</span> hooks    <span :style="{ color: theme.brightBlack }">out of date for 1 account</span>
+<span :style="{ color: theme.red }">✗</span> laya     <span :style="{ color: theme.cyan }">not installed</span>
+<span :style="{ color: theme.blue }">agent</span> <span :style="{ color: theme.magenta }">wt-settings</span> is waiting on you<span class="st-preview__cursor" :style="{ background: theme.cursor }"> </span></pre>
+        </figure>
+        <h3 id="st-terminal-title">Text and color</h3>
+        <p class="st-card__about">Changes apply in this browser. Changing renderer, typeface or theme reattaches the pane. Your session keeps running.</p>
         <ul class="st-rows">
             <li class="st-row">
                 <div class="st-row__body">
@@ -38,8 +40,7 @@
                 <div class="st-row__body">
                     <label class="st-row__title" for="st-renderer">Renderer</label>
                     <p class="st-row__text">
-                        webgl is drawn on the GPU and is the fastest under heavy output. canvas draws on the CPU. dom uses the browser’s own text
-                        rendering: the lightest on a GPU, and the slowest when an agent prints a lot.
+                        WebGL uses the GPU. Canvas uses the CPU. DOM uses browser text.
                     </p>
                 </div>
                 <select id="st-renderer" class="st-select" :value="options.renderer" @change="set_renderer(($event.target as HTMLSelectElement).value)">
@@ -49,7 +50,7 @@
             <li class="st-row">
                 <div class="st-row__body">
                     <label class="st-row__title" for="st-family">Typeface</label>
-                    <p class="st-row__text">The fonts a Mac has. A family this machine lacks falls through to the next one in its stack.</p>
+                    <p class="st-row__text">Missing fonts fall back to the next available typeface.</p>
                 </div>
                 <!-- Bound to the STACK, so a stored value the menu does not offer leaves the control blank
                      and never claims to be the default (the rack's FAMILY menu keeps the same rule). -->
@@ -67,15 +68,6 @@
                 </select>
             </li>
         </ul>
-
-        <figure class="st-preview">
-            <figcaption class="st-row__text">Preview, at this size, typeface and theme</figcaption>
-            <pre class="st-preview__screen" :style="screen_style"><span :style="{ color: theme.green }">$</span> tldrack up
-<span :style="{ color: theme.green }">✓</span> bridge   127.0.0.1:7682
-<span :style="{ color: theme.yellow }">!</span> hooks    <span :style="{ color: theme.brightBlack }">out of date for 1 account</span>
-<span :style="{ color: theme.red }">✗</span> laya     <span :style="{ color: theme.cyan }">not installed</span>
-<span :style="{ color: theme.blue }">agent</span> <span :style="{ color: theme.magenta }">wt-settings</span> is waiting on you<span class="st-preview__cursor" :style="{ background: theme.cursor }"> </span></pre>
-        </figure>
     </section>
 </template>
 
