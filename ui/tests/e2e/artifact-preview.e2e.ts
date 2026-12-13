@@ -50,6 +50,20 @@ describe('an artifact previews', () => {
         await stop_rack();
     });
 
+    test('canvas controls keep their labels, order and toggle states', async () => {
+        const tools = page.getByRole('group', { name: 'View controls' });
+        await tools.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        const buttons = tools.getByRole('button');
+        assert.deepEqual((await buttons.allTextContents()).map(text => text.trim()), ['MAP', '3D view', 'TRAINING', 'PLANS', 'REVIEW']);
+        assert.equal(await buttons.locator('svg[aria-hidden=true]').count(), 5);
+        const office = buttons.nth(1);
+        const initial = await office.getAttribute('aria-pressed');
+        await office.click();
+        assert.equal(await office.getAttribute('aria-pressed'), String(initial !== 'true'));
+        await office.click();
+        assert.equal(await office.getAttribute('aria-pressed'), initial);
+    });
+
     test('a file in the start directory, registered', async () => {
         const dir = await session_dir(SESSION);
         // Self-contained: the viewer's policy blocks every request, so the page carries all it shows.

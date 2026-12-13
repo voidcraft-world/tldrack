@@ -235,7 +235,10 @@ describe('the app\'s pages', () => {
 
     test('the PLANS button sits in the canvas pane beside TRAINING, not in the session list', () => {
         const pane = readFileSync(new URL('../../src/agent-rack/AgentCanvasPane.vue', import.meta.url), 'utf8');
-        assert.ok(pane.indexOf('@click="open_training">TRAINING') < pane.indexOf('@click="open_plans">PLANS'));
+        const training = pane.indexOf('@click="open_training"');
+        const plans = pane.indexOf('@click="open_plans"');
+        assert.ok(training >= 0 && plans > training);
+        assert.equal(pane.slice(training, plans).split('<button').length, 2);
         const rack = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
         assert.equal(rack.includes('PLANS_PAGE'), false);
     });

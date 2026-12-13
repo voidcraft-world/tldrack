@@ -97,8 +97,8 @@ describe('the canvas pane’s REVIEW button', () => {
     const pane = readFileSync(new URL('../../src/agent-rack/AgentCanvasPane.vue', import.meta.url), 'utf8');
 
     test('sits right after PLANS', () => {
-        const plans = pane.indexOf('@click="open_plans">PLANS</button>');
-        const review = pane.indexOf('@click="open_review">REVIEW</button>');
+        const plans = pane.indexOf('@click="open_plans"');
+        const review = pane.indexOf('@click="open_review"');
         assert.notEqual(plans, -1);
         assert.ok(plans < review);
         assert.equal(pane.slice(plans, review).split('<button').length, 2, 'another button sits between PLANS and REVIEW');
