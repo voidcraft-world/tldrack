@@ -25,6 +25,7 @@ import {
     leadless_stalls,
     run_progress,
     stalled_title,
+    step_warning,
     waiting_decisions,
     with_decision_secret,
     type Decision,
@@ -405,6 +406,32 @@ describe('the snapshot row fields', () => {
         assert.deepEqual(with_lead.lead, { runs: [run()] });
         const without = build_rack_payload({ rows: [row], focused: 'lead-1', reachable: true, max_sessions: 20 });
         assert.equal('lead' in without, false);
+    });
+});
+
+describe('the step limit warning', () => {
+    const lead = { run: 'R7', open_decisions: 0 };
+    const steps = Array.from({ length: 64 }, (_, i) => step(`S${i + 1}`, i ? 'closed' : 'abandoned'));
+    const full = run({ steps, step_limit: 64 });
+
+    test('shows at the last registration, survives a smaller limit and clears when the plan grows', () => {
+        const warning = step_warning(parse_lead_state({ runs: [full] }), lead);
+        assert.equal(warning?.count, '64/64');
+        assert.match(warning!.title, /abandoned steps/);
+        assert.equal(step_warning({ runs: [{ ...full, steps: [...steps, step('S65', 'working')] }] }, lead)?.count, '65/64');
+        assert.equal(step_warning({ runs: [{ ...full, step_limit: 340 }] }, lead), null);
+    });
+
+    test('only the live owner of an open run sees it, and an unreadable limit keeps the row', () => {
+        assert.equal(step_warning({ runs: [full] }, undefined), null);
+        assert.equal(step_warning({ runs: [full] }, { ...lead, run: 'R8' }), null);
+        assert.equal(step_warning({ runs: [{ ...full, state: 'ended' }] }, lead), null);
+        assert.equal(step_warning({ runs: [{ ...full, lead_live: false }] }, lead), null);
+        for (const step_limit of [undefined, null, 0, -1, 4.5, '64', 801]) {
+            const state = parse_lead_state({ runs: [{ ...full, step_limit }] });
+            assert.equal(state?.runs.length, 1);
+            assert.equal(step_warning(state, lead), null);
+        }
     });
 });
 

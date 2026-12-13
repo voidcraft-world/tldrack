@@ -19,9 +19,8 @@
  * SHARPNESS: the rack pane is sized in whole DEVICE pixels, never a percentage. A
  * `flex-basis: 28%` put the terminal frame's raster layer at a fractional device-pixel offset on
  * nearly every window width, and Chrome then resampled the whole xterm canvas, which made the
- * text look soft next to a native terminal at the same size. For the same reason nothing sits
- * above the terminal: it starts at y = 0. Window chrome belongs in the LEFT RAIL, never in a bar
- * over the terminal.
+ * text look soft next to a native terminal at the same size. The same rule holds vertically:
+ * see `.rack-window__term` for the step warning.
  *
  * The `settings` slot is the host's: whatever it renders sits in the rack's settings tray
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
@@ -29,6 +28,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { use_rack_layout } from './use-rack-layout.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
+import { step_warning } from './lead-client.ts';
 import { create_bus_transport } from './rack-bus-transport.ts';
 import { create_http_transport } from './rack-http-transport.ts';
 import { with_launch_directories } from './launch-directories-client.ts';
@@ -497,6 +497,8 @@ function on_office_repo(value: string): void {
     if (payload.value?.repo) rack_transport.send('repo', undefined, value);
 }
 const canvas_agent = computed(() => payload.value?.sessions.find(row => row.session === payload.value?.focused) ?? null);
+const step_alert = computed(() => canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null);
+const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
 const canvas_dragging = ref(false);
 const list_column = ref<HTMLElement | null>(null);
@@ -944,12 +946,28 @@ onBeforeUnmount(() => {
                 @keydown.home.prevent="reset_split"
             ></div>
 
+            <div
+                v-if="step_alert && !history_open && (!narrow || mobile_pane === 'terminal')"
+                class="rack-window__step-limit"
+                role="status"
+                tabindex="0"
+                :aria-label="step_alert.title"
+                :style="{
+                    height: alert_height, left: narrow ? '0' : rack_width,
+                    right: canvas_shown && canvas_layout === 'column' ? canvas_column_px + 'px' : '0',
+                }"
+            >
+                <strong>STEP LIMIT</strong> {{ step_alert.count }} · No new steps
+                <span class="rack-window__step-detail">{{ step_alert.title }}</span>
+            </div>
             <!-- ttyd's own page, at native DPI, in a frame. Not an xterm.js of this
                  page's own: ttyd already serves a terminal, and a second one here
                  would be a ~345 KB chunk and a second status subscriber. -->
             <iframe
                 ref="term_frame"
                 class="rack-window__term"
+                :class="{ 'rack-window__term--full': step_alert }"
+                :style="{ marginTop: step_alert ? alert_height : undefined }"
                 :inert="history_open"
                 title="Agent terminal"
                 :allow="TTYD_FRAME_ALLOW"
@@ -985,12 +1003,7 @@ onBeforeUnmount(() => {
         <!-- NARROW-VIEWPORT BAR — the pane switch, plus the keys an Android
              keyboard does not have.
 
-             BELOW the terminal, never above it: chrome stacked above the pane
-             has to be pinned to an integer height forever or it puts the
-             iframe's raster layer at a fractional device-pixel Y offset. A footer changes the pane's
-             HEIGHT but never its origin, so the constraint does not apply.
-
-             It is also the only always-visible surface while the terminal is
+             It is the only always-visible surface while the terminal is
              showing — the rail (and its dock bar) is off screen then — so the
              pane switch has to live here rather than in `.rack-window__dockbar`. -->
         <footer v-if="narrow && !connect_open" class="mobilebar">
@@ -1181,18 +1194,46 @@ onBeforeUnmount(() => {
 }
 .rack-window__link:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 
-/* Sits at y = 0 with nothing above it, which is the whole point: a bar across
-   the top has to be pinned to an INTEGER height, because a fractional one puts
-   this iframe's raster layer at a fractional device-pixel Y offset and Chrome
-   resamples the entire xterm canvas. Chrome in the left rail cannot do that at
-   any height. Keep it that way: new window chrome belongs in
-   `.rack-window__dockbar`. */
+/* Start at y = 0, or just below the step warning, whose height is snapped to a whole device
+   pixel like the rail. A fractional offset blurs the xterm canvas. Keep the iframe mounted. */
 .rack-window__term {
     flex: 1 1 auto;
     min-width: 0;
     border: 0;
     background: var(--rack-base);
 }
+
+.rack-window__term--full {
+    outline: 2px solid #ff6878;
+    outline-offset: -2px;
+}
+.rack-window__step-limit {
+    position: absolute;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    background: #481c25;
+    color: #ffe1e4;
+    font-size: 13px;
+    cursor: help;
+}
+.rack-window__step-limit strong { color: #ff9ca7; letter-spacing: .07em; }
+.rack-window__step-detail {
+    display: none;
+    position: absolute;
+    top: 100%;
+    width: min(360px, 90%);
+    box-sizing: border-box;
+    padding: 10px 14px;
+    background: #29151b;
+    border: 1px solid #ff6878;
+    line-height: 1.5;
+    pointer-events: none;
+}
+.rack-window__step-limit:is(:hover, :focus) .rack-window__step-detail { display: block; }
 
 /* The same amber every other "this needs your attention" control in this window
    uses (the armed ✕, an armed CONFIRM?), so the alert vocabulary stays one

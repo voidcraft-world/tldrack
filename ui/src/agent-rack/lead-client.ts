@@ -89,6 +89,17 @@ export function create_lead_poller(deps: LeadPollerDeps): LeadPoller {
 
 // ── reads, shared by the rack's card and any host surface ───────────────────
 
+/** Every registration counts, including abandoned steps that the progress chip omits. */
+export function step_warning(state: LeadState | undefined | null, lead: SessionLead | undefined | null) {
+    const run = led_run(state, lead);
+    if (!run?.lead_live || run.state !== 'open' || !run.step_limit || run.steps.length < run.step_limit) return null;
+    const count = `${run.steps.length}/${run.step_limit}`;
+    return {
+        count,
+        title: `Step limit reached · ${count} registered. Closed and abandoned steps still count. Existing work can continue. A larger plan can raise the limit, or you can start a new run.`,
+    };
+}
+
 /** The run a session leads (its snapshot row's `lead`), or null. */
 export function led_run(state: LeadState | undefined | null, lead: SessionLead | undefined | null): LeadRun | null {
     if (!state || !lead?.run) return null;
