@@ -54,6 +54,30 @@ describe('typing reaches the pane', () => {
         frame = await terminal_ready(page, SESSION);
     });
 
+    test('hide shortcuts, reload the terminal and restore them from the gear', async () => {
+        const gear = frame.getByRole('button', { name: 'Customize terminal buttons' });
+        const image = frame.getByRole('button', { name: 'Attach image' });
+        const jump = frame.getByRole('button', { name: 'Jump to the top of the conversation' });
+        await gear.click();
+        await frame.getByRole('switch', { name: 'Image' }).click();
+        assert.equal(await image.isVisible(), false);
+        assert.equal(await jump.isVisible(), true);
+        await page.keyboard.press('Escape');
+        assert.equal(await gear.getAttribute('aria-expanded'), 'false');
+        await frame.evaluate(() => location.reload());
+        frame = await terminal_ready(page, SESSION);
+        await gear.click();
+        assert.equal(await frame.getByRole('switch', { name: 'Image' }).isChecked(), false);
+        await frame.getByRole('button', { name: 'Hide all' }).click();
+        assert.equal(await jump.isVisible(), false);
+        await gear.click();
+        await gear.click();
+        await frame.getByRole('button', { name: 'Show all' }).click();
+        assert.equal(await image.isVisible(), true);
+        assert.equal(await jump.isVisible(), true);
+        await frame.getByRole('button', { name: 'Close button settings' }).click();
+    });
+
     test('typed keys reach the terminal', async () => {
         assert.ok(frame, 'no terminal: the row step failed');
         await type_in_terminal(page, frame, `echo ${NONCE}`);

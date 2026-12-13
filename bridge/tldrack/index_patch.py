@@ -66,7 +66,12 @@ POLL_INTERVAL_SECONDS = 0.1
 # Plain ES5-ish, runs as the last <script> in <body>: the message listener is
 # registered at parse time, so it is guaranteed live before the iframe's `load`
 # event fires in the parent (which is when the parent pushes config).
-INJECTED_SCRIPT = r"""
+_CONTROLS_CSS = Path(__file__).with_name("pane_controls.css").read_text(encoding="utf-8")
+INJECTED_SCRIPT = (
+    "<style>"
+    + _CONTROLS_CSS
+    + "</style>"
+    + r"""
 <script>
 /* tldrack patch — see bridge/tldrack/index_patch.py */
 (function () {
@@ -382,6 +387,132 @@ INJECTED_SCRIPT = r"""
             .finally(function () { button.disabled = false; });
     }
 
+    // ttyd has no icon library. Only the built-in controls get a fixed SVG path.
+    var icons = {
+        top: 'M5 4h14M6 13l6-6 6 6M12 7v14',
+        end: 'M5 20h14M6 11l6 6 6-6M12 17V3',
+        image: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h1v1h-1z',
+        draw: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4M13 20h8',
+        skills: 'M12 2l10 10-10 10L2 12zM7 12l5 5 5-5',
+        sync: 'M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6',
+        deps: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7 5l10 5',
+        checks: 'M4 12l5 5L20 6',
+        gear: 'M9.6 2h4.8l.5 2.6 2.1 1.2 2.5-.8 2.4 4.1-2 1.9v2l2 1.9-2.4 4.1-2.5-.8-2.1 1.2-.5 2.6H9.6l-.5-2.6L7 18.2l-2.5.8-2.4-4.1 2-1.9v-2l-2-1.9L4.5 5l2.5.8 2.1-1.2zM12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'
+    };
+    function set_icon(button, name) {
+        var ink = name === 'gear' ? 'fill-rule="evenodd"' :
+            'fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path ' + ink + ' d="' + icons[name] + '"/></svg>';
+        button.setAttribute('data-icon', name);
+        button.style.setProperty('--icon', 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+    }
+
+    function append_node(parent, tag, class_name, text) {
+        var node = document.createElement(tag);
+        node.className = class_name;
+        if (text) node.textContent = text;
+        parent.appendChild(node);
+        return node;
+    }
+
+    var tools = append_node(document.body, 'div', 'rack-tools');
+    var gear = append_node(tools, 'button', 'rack-gear');
+    var menu = append_node(document.body, 'section', 'rack-picker');
+    var choices = [];
+    var options_box;
+    var hidden_prefix = 'tldrack.terminal.hidden.';
+
+    // Preferences only hide controls. The bridge still decides which controls exist, and
+    // each has its own key so changing one pane cannot overwrite another pane's choices.
+    function offer_control(button, id, title) {
+        var label = append_node(options_box, 'label', '', title || id.charAt(0).toUpperCase() + id.slice(1));
+        var input = append_node(label, 'input', '');
+        input.type = 'checkbox';
+        input.setAttribute('role', 'switch');
+        var key = hidden_prefix + id;
+        function show(visible) {
+            input.checked = visible;
+            button.hidden = !visible;
+            if (!visible && id === 'sync') disarm_sync();
+        }
+        function save(visible) {
+            show(visible);
+            try {
+                if (visible) window.localStorage.removeItem(key);
+                else window.localStorage.setItem(key, '1');
+            } catch (_) { image_result('Button preferences apply to this pane only. Browser storage unavailable.'); }
+        }
+        input.addEventListener('change', function () { save(input.checked); });
+        choices.push({ label: label, save: save });
+        var visible = true;
+        try { visible = window.localStorage.getItem(key) !== '1'; } catch (_) {}
+        show(visible);
+        window.addEventListener('storage', function (event) {
+            if (event.key === key || event.key === null) show(event.newValue !== '1');
+        });
+        return label;
+    }
+
+    function install_picker() {
+        gear.title = 'Customize terminal buttons';
+        gear.setAttribute('aria-label', gear.title);
+        gear.setAttribute('aria-controls', 'rack-picker');
+        gear.setAttribute('aria-expanded', 'false');
+        set_icon(gear, 'gear');
+        menu.id = 'rack-picker';
+        menu.hidden = true;
+        menu.setAttribute('aria-label', 'Terminal buttons');
+        var head = append_node(menu, 'header', '', 'Terminal buttons');
+        var close = append_node(head, 'button', '', '×');
+        close.setAttribute('aria-label', 'Close button settings');
+        options_box = append_node(menu, 'div', 'rack-choices');
+        var foot = append_node(menu, 'footer', '');
+        [false, true].forEach(function (visible) {
+            var button = append_node(foot, 'button', '', visible ? 'Show all' : 'Hide all');
+            button.addEventListener('click', function () {
+                choices.forEach(function (choice) {
+                    if (!choice.label.hidden) choice.save(visible);
+                });
+            });
+        });
+        function position() {
+            if (menu.hidden) return;
+            // Keep the switches stationary while the rows above them shrink.
+            var top = Math.min(tools.getBoundingClientRect().bottom + 6, Math.max(40, window.innerHeight - 240));
+            menu.style.setProperty('--top', top + 'px');
+        }
+        function dismiss() {
+            menu.hidden = true;
+            gear.setAttribute('aria-expanded', 'false');
+        }
+        function close_picker() {
+            dismiss();
+            gear.focus();
+        }
+        gear.addEventListener('click', function () {
+            if (!menu.hidden) { dismiss(); return; }
+            disarm_sync();
+            menu.hidden = false;
+            gear.setAttribute('aria-expanded', 'true');
+            position();
+            close.focus();
+        });
+        close.addEventListener('click', close_picker);
+        window.addEventListener('resize', position);
+        function dismiss_outside(event) {
+            if (!menu.hidden && !menu.contains(event.target) && event.target !== gear) dismiss();
+        }
+        document.addEventListener('pointerdown', dismiss_outside, true);
+        document.addEventListener('focusin', dismiss_outside);
+        document.addEventListener('keydown', function (event) {
+            if (menu.hidden || event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            close_picker();
+        }, true);
+    }
+    install_picker();
+
     /* A button a mounted plugin declared. What a plugin may and may not do with one is owned by
        tldrack/pane_buttons.py — see the note there. One of its rules is enforced here, because the
        plugin's answer never passes through the bridge's own code: a paste holding a control
@@ -419,7 +550,7 @@ INJECTED_SCRIPT = r"""
     }
 
     /* GET /pane-buttons: drawn in the pane's own row, ahead of `before`. No answer: no buttons. */
-    function draw_plugin_buttons(row, before, css) {
+    function draw_plugin_buttons(row, before) {
         fetch(attachment_url('/pane-buttons'), { signal: AbortSignal.timeout(10000) })
             .then(function (response) { return response.ok ? response.json() : {}; })
             .then(function (state) {
@@ -430,7 +561,8 @@ INJECTED_SCRIPT = r"""
                     var title = typeof entry.title === 'string' && entry.title ? entry.title : entry.label;
                     button.title = title;
                     button.setAttribute('aria-label', title);
-                    button.style.cssText = css;
+                    button.className = 'rack-control';
+                    offer_control(button, 'plugin:' + entry.route, entry.label);
                     button.addEventListener('click', function () { press_plugin_button(button, entry); });
                     row.insertBefore(button, before);
                 });
@@ -451,6 +583,7 @@ INJECTED_SCRIPT = r"""
         }).then(function (response) {
             return response.json().then(function (result) {
                 if (!response.ok) throw new Error(result.error || 'Canvas plugin not answering');
+                button.setAttribute('aria-pressed', String(result.view === 'skills'));
                 image_result(result.view === 'skills' ? 'Skills on the canvas' : 'Canvas back');
             });
         }).catch(function (error) { image_result(error.message); })
@@ -491,7 +624,10 @@ INJECTED_SCRIPT = r"""
                 });
                 var drawn = 0;
                 buttons.forEach(function (pair) {
-                    if (keys[pair[0]] === true) { row.appendChild(pair[1]); drawn++; }
+                    if (keys[pair[0]] !== true) return;
+                    row.appendChild(pair[1]);
+                    offer_control(pair[1], pair[2]);
+                    drawn++;
                 });
                 if (drawn) controls.insertBefore(row, before);
             }).catch(function () {});
@@ -501,23 +637,31 @@ INJECTED_SCRIPT = r"""
        because the skill merges on GitHub. It replaced ⇄ MERGE PRS (its first half): two buttons
        would start two agents on main. Deploy and push wait for a press inside the session. */
     var SYNC_ARM_MS = 4000;
-    var SYNC_LABEL = '⟳ SYNC';
     var sync_armed = null;
-    function press_sync(button) {
-        if (sync_armed === null) {
-            button.textContent = 'CONFIRM SYNC?';
-            image_result('Press again: merges the open PRs, pulls main, cleans up merged branches + worktrees');
-            sync_armed = setTimeout(function () {
-                sync_armed = null;
-                button.textContent = SYNC_LABEL;
-                image_result('');
-            }, SYNC_ARM_MS);
-            return;
-        }
+    var sync_button;
+    var SYNC_LABEL = 'Sync open pull requests, pull main and clean up merged branches';
+    function disarm_sync() {
+        if (sync_armed === null) return;
         clearTimeout(sync_armed);
         sync_armed = null;
-        button.textContent = SYNC_LABEL;
-        start_skill(button, 'sync-main');
+        sync_button.textContent = 'SYNC';
+        sync_button.removeAttribute('data-confirm');
+        sync_button.setAttribute('aria-label', SYNC_LABEL);
+        set_icon(sync_button, 'sync');
+        image_result('');
+    }
+    function press_sync() {
+        if (sync_armed === null) {
+            sync_button.textContent = 'CONFIRM SYNC?';
+            sync_button.setAttribute('data-confirm', '');
+            sync_button.removeAttribute('data-icon');
+            sync_button.setAttribute('aria-label', 'Confirm sync');
+            image_result('Press again: merges the open PRs, pulls main, cleans up merged branches + worktrees');
+            sync_armed = setTimeout(disarm_sync, SYNC_ARM_MS);
+            return;
+        }
+        disarm_sync();
+        start_skill(sync_button, 'sync-main');
     }
 
     /* A LEAD's limits, top left, on a lead's pane only; every other pane shows nothing there. Nothing is
@@ -528,7 +672,19 @@ INJECTED_SCRIPT = r"""
        - MAX WORKERS − N +: the lead's worker ceiling. The lead keeps its run's cap at or under it:
          bridge/tldrack/lead/runs.py § THE WORKER CEILING. */
     var MERGE_HUES = { auto: '#5fc48a', manual: '#e0a650' };
-    var MERGE_DIM = '#4d6466';
+    var MERGE_DIM = '#8da1a6';
+    // Availability and the saved hidden flag are independent, including on a focus refresh.
+    function lead_control(tag, id, name) {
+        var node = document.createElement(tag);
+        node.className = 'rack-control rack-' + id;
+        var label = offer_control(node, id, name);
+        node.available = function (enabled) {
+            label.hidden = !enabled;
+            node.style.display = enabled ? 'flex' : 'none';
+        };
+        node.available(false);
+        return node;
+    }
     var merge_box = null;
     var merge_words = {};
     var merge_states = null;
@@ -550,13 +706,13 @@ INJECTED_SCRIPT = r"""
         merge_box.setAttribute('aria-checked', merge_value === 'auto' ? 'true' : 'false');
         merge_box.title = state ? state.title : '';
         merge_box.style.borderLeftColor = MERGE_HUES[merge_value] || MERGE_DIM;
-        merge_box.style.display = 'flex';
+        merge_box.available(true);
     }
 
     function draw_ceiling(view) {
         // An older bridge sends no ceiling: no stepper, the merge toggle alone.
         if (typeof view.ceiling !== 'number' || typeof view.ceiling_max !== 'number') {
-            ceiling_box.style.display = 'none';
+            ceiling_box.available(false);
             return;
         }
         ceiling_value = view.ceiling;
@@ -573,14 +729,14 @@ INJECTED_SCRIPT = r"""
             : ' · no run yet: the run starts at the ceiling';
         ceiling_box.title = 'MAX WORKERS: at most ' + ceiling_value + ' workers at once' + run +
             '. The lead keeps its cap at or under this; lowering it kills no worker, it only holds new spawns.';
-        ceiling_box.style.display = 'flex';
+        ceiling_box.available(true);
     }
 
     function draw_merge(view) {
-        rekey_button.style.display = view && view.lead && view.rekey === true ? 'block' : 'none';
+        rekey_button.available(view && view.lead && view.rekey === true);
         if (!view || !view.lead || !view.states || !MERGE_HUES[view.merge]) {
-            merge_box.style.display = 'none';  // not a lead (any more), or an older bridge
-            ceiling_box.style.display = 'none';
+            merge_box.available(false);  // not a lead (any more), or an older bridge
+            ceiling_box.available(false);
             return;
         }
         merge_states = view.states;
@@ -666,7 +822,7 @@ INJECTED_SCRIPT = r"""
             });
     }
 
-    /* REKEY, under the merge setting: drawn only while this lead's pane is refused for want of a lead key the
+    /* REKEY, beside the merge setting: drawn only while this lead's pane is refused for want of a lead key the
        CLI cannot bind by itself (bridge/tldrack/lead/keys.py § WHEN IT CHANGES). The press is the operator's
        authority, so it goes through post_operator like the two controls above; the lead's next `tldrack lead`
        call binds. Nothing is typed. */
@@ -674,41 +830,28 @@ INJECTED_SCRIPT = r"""
 
     function press_rekey() {
         post_operator('/lead/rekey', {}, 'REKEY not granted: restart the bridge', function (result) {
-            rekey_button.style.display = 'none';
+            rekey_button.available(false);
             return result.text;
         });
     }
 
     function install_merge_toggle() {
-        rekey_button = document.createElement('button');
-        rekey_button.textContent = 'REKEY';
-        rekey_button.title = "This lead cannot bind its key by itself: let its pane bind one";
-        rekey_button.style.cssText = 'position:fixed;left:8px;top:32px;z-index:20;display:none;padding:4px 8px;background:#091419;color:#e0a650;border:1px solid #2b4446;border-left:3px solid #e0a650;font:12px monospace;letter-spacing:0.06em;cursor:pointer;';
-        rekey_button.addEventListener('click', press_rekey);
-        document.body.appendChild(rekey_button);
-        // One strip, top left: the merge switch, then the worker stepper. Hidden until the bridge says this
-        // pane is a lead's (each part draws itself; an empty strip shows nothing).
-        var strip = document.createElement('div');
-        strip.style.cssText = 'position:fixed;left:8px;top:4px;z-index:20;display:flex;align-items:stretch;gap:6px;';
-        var part = 'display:none;align-items:center;gap:6px;padding:4px 8px;background:#091419;border:1px solid #2b4446;font:12px monospace;letter-spacing:0.06em;white-space:nowrap;';
-        merge_box = document.createElement('button');
+        var strip = append_node(tools, 'div', 'rack-lead');
+        merge_box = lead_control('button', 'merge', 'Merge mode');
         merge_box.setAttribute('role', 'switch');
         merge_box.setAttribute('aria-label', 'Merge setting');
-        merge_box.style.cssText = part + 'border-left-width:3px;cursor:pointer;';
         merge_box.addEventListener('click', flip_merge);
         strip.appendChild(merge_box);
 
-        ceiling_box = document.createElement('div');
+        ceiling_box = lead_control('div', 'limit', 'Max workers');
         ceiling_box.setAttribute('role', 'group');
         ceiling_box.setAttribute('aria-label', 'Worker ceiling');
-        ceiling_box.style.cssText = part + 'color:#8fb3b5;';
         var label = document.createElement('span');
         label.textContent = 'MAX WORKERS';
         function stepper(text, delta, name) {
             var button = document.createElement('button');
             button.textContent = text;
             button.setAttribute('aria-label', name);
-            button.style.cssText = 'background:none;border:none;padding:0 4px;font:inherit;';
             button.addEventListener('click', function () { step_ceiling(delta); });
             return button;
         }
@@ -718,81 +861,71 @@ INJECTED_SCRIPT = r"""
         [label, ceiling_parts.down, value, ceiling_parts.up].forEach(function (node) { ceiling_box.appendChild(node); });
         strip.appendChild(ceiling_box);
 
-        document.body.appendChild(strip);
+        rekey_button = lead_control('button', 'rekey', 'Rekey');
+        rekey_button.textContent = 'REKEY';
+        rekey_button.title = "This lead cannot bind its key by itself: let its pane bind one";
+        rekey_button.addEventListener('click', press_rekey);
+        strip.appendChild(rekey_button);
         window.addEventListener('focus', load_merge);
     }
-    install_merge_toggle();
 
     function install_image_paste() {
         /* Two rows: this pane's tools on top; below, the buttons that start a repo agent in its own
            session, when the rack may run any (draw_runnable). */
-        var controls = document.createElement('div');
-        controls.style.cssText = 'position:fixed;right:8px;top:4px;z-index:20;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:90%;font:12px monospace;color:#c6dddd;';
-        var pane_row = document.createElement('div');
+        var controls = append_node(tools, 'div', 'rack-actions');
+        var pane_row = append_node(controls, 'div', 'rack-row rack-pane');
         var agent_row = document.createElement('div');
-        pane_row.style.cssText = 'display:flex;gap:8px;align-items:center;background:#091419;';
-        agent_row.style.cssText = pane_row.style.cssText;
-        image_notice = document.createElement('span');
+        agent_row.className = 'rack-row rack-jobs';
+        image_notice = append_node(tools, 'span', 'rack-notice');
         image_notice.setAttribute('role', 'status');
         image_notice.setAttribute('aria-live', 'polite');
-        image_button = document.createElement('button');
-        image_button.textContent = '+ IMAGE';
-        image_button.title = 'Attach image — or paste or drop an image here (up to 8 MB)';
-        image_button.setAttribute('aria-label', 'Attach image');
-        image_button.style.cssText = 'font:inherit;color:inherit;background:transparent;border:1px solid #527476;padding:4px 8px;cursor:pointer;white-space:nowrap;';
-        var draw_button = document.createElement('button');
-        draw_button.textContent = '◧ DRAW';
-        draw_button.title = 'Ask this agent to draw what it just did on its canvas. Pastes the request into your prompt: add a focus, then Enter';
-        draw_button.setAttribute('aria-label', 'Ask the agent to draw on its canvas');
-        draw_button.style.cssText = image_button.style.cssText;
-        draw_button.addEventListener('click', function () { request_drawing(draw_button); });
-        var skills_button = document.createElement('button');
-        skills_button.textContent = '◇ SKILLS';
-        skills_button.title = "Show every skill an agent here can call on this pane's canvas: project, global, synced, plugin, built-in. Press again for the canvas";
-        skills_button.setAttribute('aria-label', 'Show the skills on the canvas');
-        skills_button.style.cssText = image_button.style.cssText;
-        skills_button.addEventListener('click', function () { toggle_skills(skills_button); });
-        var sync_button = document.createElement('button');
-        sync_button.textContent = SYNC_LABEL;
-        sync_button.title = 'Start an agent that merges every open PR that can merge (resolving conflicts), pulls main, then cleans up the merged branches and worktrees (the Branch Harbor CLEANUP). It asks once before it deploys dev, fixes small gate failures and pushes. Press twice';
-        sync_button.setAttribute('aria-label', 'Merge the open pull requests, pull main and clean up merged branches');
-        sync_button.style.cssText = image_button.style.cssText;
-        sync_button.addEventListener('click', function () { press_sync(sync_button); });
-        // ⇡ DEPS needs no arm: the skill changes nothing until the operator approves its plan.
-        var deps_button = document.createElement('button');
-        deps_button.textContent = '⇡ DEPS';
-        deps_button.title = 'Start an agent that audits every npm and Python dependency in the repo, shows one update plan, and applies only what you approve. It never commits or deploys';
-        deps_button.setAttribute('aria-label', 'Audit and update the third-party dependencies');
-        deps_button.style.cssText = image_button.style.cssText;
-        deps_button.addEventListener('click', function () { start_skill(deps_button, 'deps-update'); });
-        // ✓ CHECKS needs no arm: it edits the working tree only, never commits, pushes or deploys.
-        var checks_button = document.createElement('button');
-        checks_button.textContent = '✓ CHECKS';
-        checks_button.title = 'Start an agent that runs every deploy check (verify --env dev --all: lint, typecheck, unit tests, duplication, ratchets), then fixes what fails. Pairs with deploy --quick. It never commits or deploys';
-        checks_button.setAttribute('aria-label', 'Run every deploy check, then fix what fails');
-        checks_button.style.cssText = image_button.style.cssText;
-        checks_button.addEventListener('click', function () { start_skill(checks_button, 'ci-sweep'); });
+        function action(name, title, aria, press) {
+            var button = document.createElement('button');
+            button.className = 'rack-control';
+            button.textContent = name.toUpperCase();
+            set_icon(button, name);
+            button.title = title;
+            button.setAttribute('aria-label', aria);
+            button.addEventListener('click', function () { press(button); });
+            return button;
+        }
+        function pane_action(name, title, aria, press) {
+            var button = action(name, title, aria, press);
+            pane_row.appendChild(button);
+            offer_control(button, name);
+            return button;
+        }
+        image_button = pane_action('image', 'Attach image — or paste or drop an image here (up to 8 MB)',
+            'Attach image', function () { picker.click(); });
+        var draw_button = pane_action('draw',
+            'Ask this agent to draw what it just did on its canvas. Pastes the request into your prompt: add a focus, then Enter',
+            'Ask the agent to draw on its canvas', request_drawing);
+        pane_action('skills',
+            "Show every skill an agent here can call on this pane's canvas: project, global, synced, plugin, built-in. Press again for the canvas",
+            'Show the skills on the canvas', toggle_skills);
+        sync_button = action('sync',
+            'Start an agent that merges eligible open PRs (resolving conflicts), pulls main and cleans up merged branches and worktrees. It asks once before it deploys dev, fixes small gate failures and pushes. Press twice',
+            SYNC_LABEL, press_sync);
+        var deps_button = action('deps',
+            'Start an agent that audits every npm and Python dependency in the repo, shows one update plan, and applies only what you approve. It never commits or deploys',
+            'Audit and update the third-party dependencies', function (button) { start_skill(button, 'deps-update'); });
+        var checks_button = action('checks',
+            'Start an agent that runs every deploy check (verify --env dev --all: lint, typecheck, unit tests, duplication, ratchets), then fixes what fails. Pairs with deploy --quick. It never commits or deploys',
+            'Run every deploy check, then fix what fails', function (button) { start_skill(button, 'ci-sweep'); });
         var picker = document.createElement('input');
         picker.type = 'file';
         picker.accept = 'image/png,image/jpeg,image/gif,image/webp';
         picker.multiple = true;
         picker.hidden = true;
-        image_button.addEventListener('click', function () { picker.click(); });
         picker.addEventListener('change', function () {
             var files = Array.prototype.slice.call(picker.files || []);
             if (files.length) attach_images(files);
             picker.value = '';
         });
-        pane_row.appendChild(image_notice);
-        pane_row.appendChild(image_button);
-        pane_row.appendChild(draw_button);
-        pane_row.appendChild(skills_button);
-        controls.appendChild(pane_row);
         controls.appendChild(picker);
-        document.body.appendChild(controls);
-        draw_plugin_buttons(pane_row, draw_button, image_button.style.cssText);
+        draw_plugin_buttons(pane_row, draw_button);
         draw_runnable(controls, agent_row, picker,
-            [['sync-main', sync_button], ['deps-update', deps_button], ['ci-sweep', checks_button]]);
+            [['sync-main', sync_button, 'sync'], ['deps-update', deps_button, 'deps'], ['ci-sweep', checks_button, 'checks']]);
         window.addEventListener('paste', function (event) {
             if (!event.isTrusted || !event.clipboardData) return;
             var files = [];
@@ -831,7 +964,6 @@ INJECTED_SCRIPT = r"""
             else image_result('Drop a PNG, JPEG, GIF or WebP image');
         }, true);
     }
-    install_image_paste();
 
     /* ⤒ TOP, top middle: jump to the first prompt of the conversation, then ⤓ END to come back.
        The agent draws on the alternate screen, so there is no tmux or xterm history to scroll
@@ -843,10 +975,10 @@ INJECTED_SCRIPT = r"""
        The label follows the last press, not the scroll position, which this page cannot read.
        After a wheel scroll back down, ⤓ END is one press that does nothing, then ⤒ TOP again. */
     var SCROLL_JUMPS = {
-        top: { key: '\x1b[1;5H', label: '⤒ TOP', next: 'end',
+        top: { key: '\x1b[1;5H', label: 'TOP', next: 'end',
                title: 'Jump to the top of the conversation: the first prompt (Ctrl+Home)',
                aria: 'Jump to the top of the conversation' },
-        end: { key: '\x1b[1;5F', label: '⤓ END', next: 'top',
+        end: { key: '\x1b[1;5F', label: 'END', next: 'top',
                title: 'Back to the latest message (Ctrl+End)',
                aria: 'Jump back to the latest message' }
     };
@@ -856,11 +988,13 @@ INJECTED_SCRIPT = r"""
         var pending = 'top';
         function paint() {
             var jump = SCROLL_JUMPS[pending];
+            set_icon(button, pending);
             button.textContent = jump.label;
             button.title = jump.title;
             button.setAttribute('aria-label', jump.aria);
         }
-        button.style.cssText = 'position:fixed;left:50%;top:4px;transform:translateX(-50%);z-index:21;font:12px monospace;color:#c6dddd;background:#091419;border:1px solid #527476;padding:4px 8px;cursor:pointer;white-space:nowrap;';
+        button.className = 'rack-control rack-jump';
+        offer_control(button, 'jump', 'Top / End');
         button.addEventListener('click', function () {
             var term = window.term;
             if (!term || typeof term.input !== 'function' || term.options.disableStdin) {
@@ -873,9 +1007,11 @@ INJECTED_SCRIPT = r"""
             if (typeof term.focus === 'function') term.focus();
         });
         paint();
-        document.body.appendChild(button);
+        tools.appendChild(button);
     }
     install_scroll_jump();
+    install_image_paste();
+    install_merge_toggle();
 
     /* Shift+Enter → newline for Claude Code: send backslash+CR (its universal
        line continuation). window.term is set when ttyd's client opens the
@@ -901,6 +1037,7 @@ INJECTED_SCRIPT = r"""
 })();
 </script>
 """
+)
 
 
 def ttyd_version() -> str:

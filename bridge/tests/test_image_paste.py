@@ -11,13 +11,13 @@ HARNESS = r"""
 const config = JSON.parse(process.argv[1]);
 const listeners = {}, uploads = [], pasted = [], typed = [], elements = [];
 function element() {
-    const node = {style:{}, attrs:{}, listeners:{}, children:[],
+    const node = {style:{setProperty(k,v){this[k]=v;}}, attrs:{}, listeners:{}, children:[],
         appendChild(child){ child.parent = this; this.children.push(child); },
         insertBefore(child, before){
             child.parent = this;
             const at = this.children.indexOf(before);
             this.children.splice(at === -1 ? this.children.length : at, 0, child);
-        }, setAttribute(k, v){this.attrs[k] = v;},
+        }, setAttribute(k, v){this.attrs[k] = v;}, removeAttribute(k){delete this.attrs[k];},
         addEventListener(type, fn){this.listeners[type] = fn;}};
     elements.push(node); return node;
 }
@@ -28,6 +28,11 @@ global.window = {location:{href:config.url || 'http://localhost:7681/?arg=codex'
     addEventListener(type, fn){(listeners[type] ||= []).push(fn);}};
 global.document = {createElement:element, head:element(), body:element(),
     addEventListener:window.addEventListener, documentElement:element()};
+const prefs = new Map(Object.entries(config.saved || {}));
+if (!config.block_storage) window.localStorage = {
+    getItem(key){return prefs.get(key) ?? null;},
+    setItem(key,value){prefs.set(key,value);}, removeItem(key){prefs.delete(key);}
+};
 const intervals = [];
 global.setInterval = (fn) => { intervals.push(fn); return 1; };
 global.clearInterval = () => {};
@@ -61,23 +66,23 @@ const file = {type:'image/png', size:config.oversize ? 9000000 : 10};
 const item = {kind:'file',type:'image/png',getAsFile:()=>file};
 const event = {isTrusted:!config.synthetic,clipboardData:{items:config.text ? [] : [item, ...(config.multiple ? [item] : [])]},
     preventDefault(){claimed=true;},stopImmediatePropagation(){stopped=true;}};
-if (config.draw) elements.find(e=>e.textContent === '◧ DRAW').listeners.click();
-else if (config.skills) elements.find(e=>e.textContent === '◇ SKILLS').listeners.click();
+if (config.draw) elements.find(e=>e.textContent === 'DRAW').listeners.click();
+else if (config.skills) elements.find(e=>e.textContent === 'SKILLS').listeners.click();
 else if (config.sync) {
-    const button = elements.find(e=>e.textContent === '⟳ SYNC');
+    const button = elements.find(e=>e.textContent === 'SYNC');
     for (let press = 0; press < config.sync; press++) button.listeners.click();
 }
 else if (config.top) {
     // One reference: the label changes with each press.
-    const button = elements.find(e=>e.textContent === '⤒ TOP');
+    const button = elements.find(e=>e.textContent === 'TOP');
     for (let press = 0; press < config.top; press++) button.listeners.click();
 }
 else if (config.press) {
     // A plugin's button exists only once GET /pane-buttons has answered.
     setTimeout(()=>elements.find(e=>e.textContent === config.press).listeners.click(), 5);
 }
-else if (config.deps) elements.find(e=>e.textContent === '⇡ DEPS').listeners.click();
-else if (config.checks) elements.find(e=>e.textContent === '✓ CHECKS').listeners.click();
+else if (config.deps) elements.find(e=>e.textContent === 'DEPS').listeners.click();
+else if (config.checks) elements.find(e=>e.textContent === 'CHECKS').listeners.click();
 else if (config.opens) {
     // The terminal opens: the poll runs once, which loads a lead's merge toggle; `flip` presses it.
     for (const fn of intervals) fn();
@@ -110,11 +115,24 @@ else if (config.drop) {
     for (const fn of listeners.drop || []) fn(dropped);
 }
 else for (const fn of listeners.paste || []) fn(event);
+const options = () => elements.filter(e=>e.attrs.role === 'switch' && e.type === 'checkbox' && !e.parent.hidden);
+setTimeout(()=>{
+    for (const title of config.hide || []) {
+        const input = options().find(e=>e.parent.textContent === title);
+        input.checked = false;
+        input.listeners.change();
+    }
+    if (config.bulk) elements.find(e=>e.textContent === config.bulk).listeners.click();
+    if (config.storage) for (const fn of listeners.storage) fn(config.storage);
+}, 10);
 const on_page = (node) => { while (node.parent) node = node.parent; return node === document.body; };
 setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,uploads,pasted,typed,
     font_size:window.term?.options?.fontSize ?? null,
-    drawn:elements.filter(e=>e.textContent && on_page(e)).map(e=>e.textContent),
-    pane_row:(elements.find(e=>e.textContent === '+ IMAGE').parent?.children || [])
+    saved:Object.fromEntries(prefs),
+    choices:Object.fromEntries(options().map(e=>[e.parent.textContent, e.checked])),
+    hidden:elements.filter(e=>e.hidden && e.className?.includes('rack-control') && on_page(e)).map(e=>e.textContent || e.attrs['aria-label']).filter(Boolean),
+    drawn:elements.filter(e=>e.textContent && on_page(e) && !e.hidden).map(e=>e.textContent),
+    pane_row:(elements.find(e=>e.textContent === 'IMAGE').parent?.children || [])
         .filter(e=>e.listeners.click).map(e=>({text:e.textContent, title:e.title, label:e.attrs['aria-label']})),
     notices:elements.map(e=>e.textContent).filter(Boolean),
     checked:elements.filter(e=>e.attrs['aria-checked'] === 'true').map(e=>e.attrs['aria-label']),
@@ -328,7 +346,7 @@ def test_sync_failure_is_visible():
 
 
 def test_merge_prs_has_no_button_of_its_own():
-    # ⟳ SYNC runs merge-prs as its first half; a second button would race a second agent on main.
+    # SYNC runs merge-prs as its first half; a second button would race a second agent on main.
     assert "⇄ MERGE PRS" not in run_paste(sync=1)["notices"]
 
 
@@ -466,7 +484,7 @@ def test_a_step_says_when_the_run_cap_followed_it_down():
 
 
 def test_rekey_shows_only_while_the_bridge_says_the_lead_wants_one():
-    assert run_paste(opens=True, reply=lead_view(rekey=True))["rekey"] == "block"
+    assert run_paste(opens=True, reply=lead_view(rekey=True))["rekey"] == "flex"
     assert run_paste(opens=True, reply=lead_view())["rekey"] == "none"
     assert run_paste(opens=True, reply=lead_view(lead=False, rekey=True))["rekey"] == "none", "not a lead's pane"
 
@@ -481,19 +499,19 @@ def test_rekey_posts_through_the_operator_door_then_hides_and_never_types():
     assert result["pasted"] == [] and result["typed"] == []
 
 
-SKILL_BUTTONS = {"⟳ SYNC", "⇡ DEPS", "✓ CHECKS"}
+SKILL_BUTTONS = {"SYNC", "DEPS", "CHECKS"}
 
 
 def test_no_skill_button_is_drawn_until_the_operator_allows_a_skill():
     drawn = set(run_paste(text=True)["drawn"])
-    assert not drawn & SKILL_BUTTONS and {"+ IMAGE", "◧ DRAW", "◇ SKILLS"} <= drawn
+    assert not drawn & SKILL_BUTTONS and {"IMAGE", "DRAW", "SKILLS"} <= drawn
 
 
 def test_only_the_runnable_skills_get_a_button():
-    assert set(run_paste(text=True, runnable=["deps-update"])["drawn"]) & SKILL_BUTTONS == {"⇡ DEPS"}
+    assert set(run_paste(text=True, runnable=["deps-update"])["drawn"]) & SKILL_BUTTONS == {"DEPS"}
     assert set(run_paste(text=True, runnable=["sync-main", "ci-sweep", "something-else"])["drawn"]) & SKILL_BUTTONS == {
-        "⟳ SYNC",
-        "✓ CHECKS",
+        "SYNC",
+        "CHECKS",
     }
 
 
@@ -507,15 +525,15 @@ CTRL_HOME, CTRL_END = "\x1b[1;5H", "\x1b[1;5F"
 
 def test_top_types_the_agents_own_scroll_keys_and_flips_to_end():
     one = run_paste(top=1)
-    assert one["typed"] == [CTRL_HOME] and "⤓ END" in one["drawn"] and "⤒ TOP" not in one["drawn"]
+    assert one["typed"] == [CTRL_HOME] and "END" in one["drawn"] and "TOP" not in one["drawn"]
     two = run_paste(top=2)
-    assert two["typed"] == [CTRL_HOME, CTRL_END] and "⤒ TOP" in two["drawn"]
+    assert two["typed"] == [CTRL_HOME, CTRL_END] and "TOP" in two["drawn"]
     assert one["uploads"] == one["pasted"] == []
 
 
 def test_top_on_a_read_only_pane_says_so_and_stays_top():
     result = run_paste(top=1, readonly=True)
-    assert result["typed"] == [] and "⤒ TOP" in result["drawn"]
+    assert result["typed"] == [] and "TOP" in result["drawn"]
     assert "Terminal is not writable" in result["notices"]
 
 
@@ -525,14 +543,14 @@ SAMPLE = {"plugin": "sample", "label": "+ SAMPLE", "title": "Attach a sample", "
 
 def test_a_plugins_button_is_drawn_after_image_and_before_draw():
     row = run_paste(text=True, pane_buttons=[SAMPLE])["pane_row"]
-    assert [button["text"] for button in row] == ["+ IMAGE", "+ SAMPLE", "◧ DRAW", "◇ SKILLS"]
+    assert [button["text"] for button in row] == ["IMAGE", "+ SAMPLE", "DRAW", "SKILLS"]
     assert row[1]["title"] == row[1]["label"] == "Attach a sample"
 
 
 @pytest.mark.parametrize("config", [{}, {"no_pane_buttons": True}, {"pane_buttons": [{"label": 7}, None, {"label": "x"}]}])
 def test_no_declared_button_draws_none_and_the_pane_still_works(config):
     result = run_paste(**config)
-    assert [button["text"] for button in result["pane_row"]] == ["+ IMAGE", "◧ DRAW", "◇ SKILLS"]
+    assert [button["text"] for button in result["pane_row"]] == ["IMAGE", "DRAW", "SKILLS"]
     assert result["pasted"] == ["/tmp/image.png "]
 
 
@@ -564,3 +582,39 @@ def test_a_plugin_button_never_types_on_a_cancel_a_refusal_or_an_answer_that_cou
     assert result["pasted"] == [] and result["typed"] == []
     if message:
         assert message in result["notices"]
+
+
+def test_picker_remembers_only_available_buttons_and_never_runs_them():
+    config = dict(text=True, pane_buttons=[SAMPLE], runnable=["deps-update"])
+    result = run_paste(**config, hide=["Image", "+ SAMPLE", "Deps"])
+    assert set(result["choices"]) == {"Top / End", "Image", "Draw", "Skills", "+ SAMPLE", "Deps"}
+    assert set(result["hidden"]) == {"IMAGE", "+ SAMPLE", "DEPS"}
+    assert not result["uploads"] and not result["typed"] and not result["pasted"]
+    assert run_paste(**config, saved=result["saved"])["hidden"] == result["hidden"]
+    restored = run_paste(**config, saved=result["saved"], bulk="Show all")
+    assert restored["saved"] == {} and restored["hidden"] == []
+
+
+def test_hidden_lead_controls_do_not_override_availability_or_lose_their_preferences():
+    config = dict(opens=True, reply=lead_view(ceiling=3, rekey=True))
+    lead = run_paste(**config, bulk="Hide all")
+    assert not any(lead["choices"].values())
+    assert {"Merge setting", "Worker ceiling", "REKEY", "TOP"} <= set(lead["hidden"])
+    other = run_paste(text=True, saved=lead["saved"], bulk="Show all")
+    assert set(other["choices"]) == {"Top / End", "Image", "Draw", "Skills"}
+    assert set(run_paste(**config, saved=other["saved"])["hidden"]) == {"Merge setting", "Worker ceiling", "REKEY"}
+
+
+def test_hidden_sync_disarms_and_other_panes_follow_storage_events():
+    result = run_paste(sync=1, runnable=["sync-main"], hide=["Sync"])
+    assert result["hidden"] == ["SYNC"] and not result["uploads"]
+    key = next(iter(result["saved"]))
+    other = run_paste(text=True, runnable=["sync-main"], storage={"key": key, "newValue": "1"})
+    assert other["hidden"] == ["SYNC"] and other["choices"]["Sync"] is False
+
+
+def test_visibility_works_without_storage_and_hiding_image_keeps_paste():
+    result = run_paste(block_storage=True, hide=["Image"])
+    assert result["hidden"] == ["IMAGE"] and not result["saved"]
+    saved = run_paste(text=True, hide=["Image"])["saved"]
+    assert run_paste(saved=saved)["pasted"] == ["/tmp/image.png "]
