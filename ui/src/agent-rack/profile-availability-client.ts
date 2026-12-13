@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const profile_availability_schema = z.object({ paused: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256), error: z.string().nullable() });
+export const profile_availability_schema = z.object({ paused: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256), error: z.string().nullable() });
 type ProfileAvailability = z.infer<typeof profile_availability_schema>;
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';

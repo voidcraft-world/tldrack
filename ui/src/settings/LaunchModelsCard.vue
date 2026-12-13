@@ -1,9 +1,9 @@
 <template>
     <section class="fui-panel st-card" aria-labelledby="st-models-title">
         <div class="st-card__head">
-            <h2 id="st-models-title" class="fui-techtext st-card__title">LAUNCH DEFAULTS</h2>
+            <h2 id="st-models-title" class="fui-techtext st-card__title">Launch defaults</h2>
             <span class="lr-grow"></span>
-            <button type="button" class="board-btn" :disabled="loading || saving !== null" @click="load">REFRESH</button>
+            <button type="button" class="board-btn" :disabled="loading || saving !== null" @click="load">Refresh</button>
         </div>
         <p class="st-card__about">Choose a model and effort for each profile. Changes apply to new sessions. Running sessions keep their settings.</p>
         <p v-if="problem" class="fui-callout fui-callout--warn" role="alert">{{ problem }}</p>
@@ -14,7 +14,11 @@
         <p v-if="rows.some(row => !row.profile.models)" class="fui-callout fui-callout--warn">
             Update the bridge to see model lists and Claude effort controls.
         </p>
-        <form v-for="row in rows" :key="row.profile.id" class="st-model-form" @submit.prevent="save(row)" @input="note = null">
+        <div class="st-picks">
+            <button v-for="row in rows" :key="row.profile.id" type="button" class="board-btn" :aria-pressed="selected === row.profile.id"
+                @click="selected = row.profile.id">{{ row.profile.label }} · {{ row.profile.kind }}{{ dirty(row) ? ' •' : '' }}</button>
+        </div>
+        <form v-for="row in rows" v-show="row.profile.id === selected" :key="row.profile.id" class="st-model-form" @submit.prevent="save(row)" @input="note = null">
             <fieldset :disabled="saving !== null || !!settings?.error">
                 <legend>{{ row.profile.label }} <span class="st-model-kind">{{ row.profile.kind }}</span></legend>
                 <p v-if="!row.profile.default_model && row.profile.profile_model_label" class="st-row__text">Profile default · {{ row.profile.profile_model_label }}</p>
@@ -39,8 +43,8 @@
                             <option v-for="effort in efforts(row)" :key="effort" :value="effort">{{ effort }}</option>
                         </select>
                     </label>
-                    <button type="submit" class="board-btn" :disabled="!can_save(row)">{{ saving === row.profile.id ? 'SAVING…' : 'SAVE' }}</button>
-                    <button type="button" class="board-btn" :disabled="!row.custom && !row.model && !row.effort" @click="reset(row)">USE PROFILE DEFAULTS</button>
+                    <button type="submit" class="board-btn st-primary" :disabled="!can_save(row)">{{ saving === row.profile.id ? 'Saving…' : 'Save defaults' }}</button>
+                    <button type="button" class="board-btn" :disabled="!row.custom && !row.model && !row.effort" @click="reset(row)">Use profile defaults</button>
                 </div>
                 <p v-if="row.profile.kind === 'codex' && row.profile.models?.length === 0" class="st-row__text">
                     No saved model list yet. Open Codex with this account, then choose Refresh.
@@ -48,6 +52,12 @@
                 <p v-if="unsupported(row)" class="st-row__text" role="alert">Choose an effort available for this model.</p>
                 <p v-else-if="dirty(row)" class="st-row__text">Unsaved changes</p>
             </fieldset>
+            <div class="st-sample" aria-live="polite">
+                <small>Next {{ row.profile.label }} launch{{ dirty(row) ? ' after saving' : '' }}</small>
+                <strong>{{ row.model.trim() || row.profile.default_model || row.profile.profile_model_label || 'Profile default' }}
+                    <template v-if="row.effort || row.profile.default_effort"> · {{ row.effort || row.profile.default_effort }}</template>
+                </strong>
+            </div>
         </form>
         <p v-if="rows.length" class="st-card__about">Codex choices come from each account’s local model list. Claude uses family aliases. Availability depends on your CLI and account.</p>
     </section>
@@ -65,6 +75,8 @@ interface Draft {
     model: string;
     effort: string;
 }
+const props = defineProps<{ profileId?: string }>();
+const selected = ref(props.profileId ?? '');
 const settings = ref<LaunchSettings | null>(null);
 const rows = ref<Draft[]>([]);
 const loading = ref(false);
@@ -97,6 +109,7 @@ function dirty(row: Draft): boolean {
 
 function accept(data: LaunchSettings, saved?: string): void {
     settings.value = data;
+    if (!data.profiles.some(profile => profile.id === selected.value)) selected.value = data.profiles[0]?.id ?? '';
     rows.value = data.profiles.map((profile) => {
         const old = rows.value.find((row) => row.profile.id === profile.id);
         if (old && profile.id !== saved && (dirty(old) || (old.custom && !old.model))) {
@@ -151,7 +164,8 @@ async function save(row: Draft): Promise<void> {
 
 <style scoped>
 .st-model-form { min-width: 0; }
-.st-model-form fieldset { border: 1px solid var(--lr-rule); padding: 12px; min-width: 0; }
+.st-model-form fieldset { border: 1px solid var(--lr-rule); border-radius: 10px; padding: 16px; min-width: 0; }
+.st-model-form .st-sample { margin-top: 16px; }
 .st-model-form legend { padding: 0 6px; font-weight: 600; }
 .st-model-kind { font-weight: 400; opacity: .7; margin-left: 6px; }
 .st-model-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 10px; }

@@ -1,6 +1,6 @@
 <template>
     <section class="sd-bar" aria-labelledby="st-preset-title">
-        <h2 id="st-preset-title" class="fui-techtext st-card__title" title="Each preset sets this browser and the bridge in one press, and takes two presses.">PRESETS</h2>
+        <h2 id="st-preset-title" class="fui-techtext st-card__title" title="Each preset sets this browser and the bridge in one press, and takes two presses.">Presets</h2>
         <button
             v-for="preset in PRESETS"
             :key="preset"
@@ -11,11 +11,19 @@
             :title="preset_tip(preset, plans[preset])"
             @click="arm.press(preset, () => void apply_preset(preset))"
         >
-            {{ arm.armed.value === preset ? `${PRESET_LABELS[preset]}?` : PRESET_LABELS[preset] }}
+            {{ arm.armed.value === preset ? `Apply ${PRESET_LABELS[preset]}?` : PRESET_LABELS[preset] }}
             <span v-if="in_place(preset)" class="sd-btn__count sd-btn__count--done" aria-hidden="true">✓</span>
             <span v-else class="sd-btn__count" aria-hidden="true">{{ plans[preset].moves }}</span>
         </button>
         <StatusNotes :notes="preset_notes" />
+        <div v-if="review" class="st-sample" role="status">
+            <strong>Review changes before applying</strong>
+            <span>This browser · {{ review.browser.join(', ') || 'No changes' }}</span>
+            <span v-if="!review.bridge_read">Bridge unavailable. Only this browser will change.</span>
+            <span v-if="review.bridge_off.length">Bridge off · {{ review.bridge_off.join(', ') }}</span>
+            <span v-if="review.bridge_on.length">Bridge on · {{ review.bridge_on.join(', ') }}</span>
+            <button type="button" class="board-btn" @click="arm.disarm()">Cancel</button>
+        </div>
     </section>
 
     <div class="sd-pair">
@@ -26,7 +34,7 @@
                     class="fui-techtext st-card__title"
                     title="What this device draws. Another device on the same bridge keeps its own answers."
                 >
-                    THIS BROWSER
+                    This browser
                 </h2>
                 <span
                     v-if="!stored"
@@ -68,7 +76,7 @@
 
     <section v-if="!features" class="fui-panel st-card" aria-labelledby="st-bridge-title">
         <div class="st-card__head">
-            <h2 id="st-bridge-title" class="fui-techtext st-card__title">THE BRIDGE</h2>
+            <h2 id="st-bridge-title" class="fui-techtext st-card__title">Bridge · All devices</h2>
         </div>
         <StatusNotes :notes="bridge_notes" />
         <div v-if="problem?.restart" class="sd-line">
@@ -85,6 +93,7 @@
         </div>
         <p v-if="groups.length === 0 && !plugins" class="lr-loading">This bridge offers no switches.</p>
 
+        <h3>Bridge · All devices</h3>
         <section v-for="(group, group_index) in groups" :key="group.id" class="fui-panel st-card" :aria-labelledby="`st-group-${group_index}`">
             <div class="st-card__head">
                 <h2 :id="`st-group-${group_index}`" class="fui-techtext st-card__title" :title="group.about || undefined">{{ group.title }}</h2>
@@ -199,13 +208,13 @@ import type { StatusNote } from './status-notes.ts';
 import { switch_notes } from './switch-notes.ts';
 import { use_feature_switches } from './use-feature-switches.ts';
 
-const ARM_MS = 4_000;
+const ARM_MS = 30_000;
 const RESTART_TO_LIST = 'Restart the bridge by hand, and its switches are listed here.';
 const RESTART_DOOR_TIP = `PLUGINS has RESTART BRIDGE, pressed twice. Or in a terminal: ${RESTART_COMMAND}`;
 /** A group with more switches than this draws them narrower (every plugin of a full rack). */
 const TIGHT_OVER = 8;
 const PRESETS: readonly PresetId[] = ['lite', 'defaults'];
-const PRESET_LABELS: Readonly<Record<PresetId, string>> = { lite: 'LITE', defaults: 'DEFAULTS' };
+const PRESET_LABELS: Readonly<Record<PresetId, string>> = { lite: 'Lite', defaults: 'Defaults' };
 const QUALITY_OPTIONS: ReadonlyArray<{ value: OfficeQuality; label: string; title: string }> = [
     { value: 'sharp', label: 'SHARP', title: 'Supersampled: the sharpest picture, the most GPU' },
     { value: 'light', label: 'LIGHT', title: 'The display’s own pixels, about 30 frames a second' },
@@ -278,6 +287,11 @@ const plans = computed(() => ({
     lite: preset_plan('lite', prefs.value, features.value?.features ?? null),
     defaults: preset_plan('defaults', prefs.value, features.value?.features ?? null),
 }));
+
+const review = computed(() => {
+    const preset = PRESETS.find(id => id === arm.armed.value);
+    return preset ? plans.value[preset] : null;
+});
 
 /** In place: nothing to move, with both halves read. */
 function in_place(preset: PresetId): boolean {

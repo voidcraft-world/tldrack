@@ -60,17 +60,7 @@ import {
 } from '../config/terminal-status-flags.ts';
 // Type-only imports of its own, so the state words cost this page nothing.
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
-import {
-    DEFAULT_RENDER_OPTIONS,
-    MAX_TERMINAL_FONT_SIZE,
-    MIN_TERMINAL_FONT_SIZE,
-    TERMINAL_FONT_FAMILIES,
-    TERMINAL_FONT_STEP_PX,
-    TERMINAL_RENDERERS,
-    TERMINAL_THEME_IDS,
-    clamp_render_options,
-    type TerminalRenderOptions,
-} from '../engine/terminal/terminal-render-options.ts';
+import type { TerminalRenderOptions } from '../engine/terminal/terminal-render-options.ts';
 import type { RackAction, RackPayload, RackTransport } from './rack-transport.ts';
 import type { OpenWorkAnswer } from './open-work-client.ts';
 import {
@@ -101,6 +91,7 @@ import {
  *  pane's slot for the PLAN card of whatever the opened row follows; absent, no plan card is drawn. */
 const props = defineProps<{
     transport: RackTransport;
+    settings_window?: boolean;
     open_history?: (query: string) => void;
     render_options?: TerminalRenderOptions;
     metrics_visible?: boolean;
@@ -111,7 +102,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions] }>();
 
 const payload = ref<RackPayload | null>(null);
-import { mdiCheck, mdiClose, mdiCog, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPauseCircle, mdiPauseCircleOutline, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
+import { mdiCheck, mdiClose, mdiCog, mdiTuneVariant, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPauseCircle, mdiPauseCircleOutline, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
 import TaskGroupBar from './TaskGroupBar.vue';
@@ -125,7 +116,9 @@ import {
     row_asks, write_fold_choices, type FamilyFoldReadout,
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
-import LaunchDirectorySettings from './LaunchDirectorySettings.vue';
+import { use_rack_layout } from './use-rack-layout.ts';
+const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
+const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
 import { attention_rows, fold_sidebar_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
@@ -155,7 +148,7 @@ import {
     type CardPress,
 } from './next-step-view.ts';
 import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
-import { tab_hash, type SettingsTabId } from '../settings/settings-tabs.ts';
+import { type SettingsTabId } from '../settings/settings-tabs.ts';
 import { notice_line, notice_words, update_notice } from '../update/update-status.ts';
 import { useUpdateStatus } from '../update/useUpdateStatus.ts';
 import { UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
@@ -167,40 +160,25 @@ const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue
 const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
 // And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
 const TrialArmsBar = defineAsyncComponent(() => import('./TrialArmsBar.vue'));
-const session_view = ref<'list' | 'graph'>('list');
-/** The ⚙ tray (font / renderer / typeface / refresh). Closed on every mount. */
+const { session_view, density, session_stats } = use_rack_layout();
+/** Quick view. Closed on every mount. */
 const settings_open = ref(false);
 /** The profile chips under the launch row: open on the directory that was pressed. */
 const launch_open = ref(false);
-/** The two launch editors. They live in the ⚙ tray; ✎ on the launch row opens them there. */
+/** Inline launch editors for embedded racks. */
 const profiles_open = ref(false);
 const directories_open = ref(false);
 const launch_setup = ref<HTMLElement | null>(null);
-const DENSITY_KEY = 'tldrack:rack-density';
-const STATS_KEY = 'tldrack:rack-session-stats';
 const SERVICES_OPEN_KEY = 'tldrack:rack-services-open';
 const DIRECTORY_FOLDS_KEY = 'tldrack:rack-directory-folds';
 function read_sidebar_choice(key: string): string | null {
     try { return localStorage.getItem(key); } catch { return null; }
 }
-function read_density(): 'compact' | 'comfortable' | 'dense' {
-    const saved = read_sidebar_choice(DENSITY_KEY);
-    return saved === 'comfortable' || saved === 'compact' ? saved : 'dense';
-}
-const density = ref(read_density());
-/** SESSION STATS, in the ⚙ tray: the counts of what the list already shows (sessions in the head,
- *  working and completed under it, the number on each band and directory). Off by default: on a
- *  rack of a handful every one of them restates rows that are in plain sight, and each is a number
- *  to read. A rack of dozens, most of them folded away, is what they are for. "N sessions need you"
- *  is not one of them: that line is the rack asking, and it is drawn only when N is not zero. */
-const session_stats = ref<'on' | 'off'>(read_sidebar_choice(STATS_KEY) === 'on' ? 'on' : 'off');
 const services_open = ref(read_sidebar_choice(SERVICES_OPEN_KEY) !== '0');
 const directory_folds = ref(read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY)));
 function save_sidebar_choice(key: string, value: string): void {
     try { localStorage.setItem(key, value); } catch { /* The choice still lasts this page. */ }
 }
-watch(density, (value) => save_sidebar_choice(DENSITY_KEY, value));
-watch(session_stats, (value) => save_sidebar_choice(STATS_KEY, value));
 /** A band's head: its name, and its count only with SESSION STATS on (`attention_rows` writes
  *  both into `text`, and the name alone into `cohort`). */
 function band_label(row: RackRow): string {
@@ -231,10 +209,16 @@ function toggle_launch(): void {
     close_fork();
 }
 function toggle_launch_setup(): void {
+    if (props.settings_window) return open_settings('directories');
     const open = !(settings_open.value && directories_open.value);
     settings_open.value = open;
     directories_open.value = open;
     if (open) void nextTick(() => launch_setup.value?.scrollIntoView({ block: 'nearest' }));
+}
+function manage_profiles(): void {
+    if (props.settings_window) return open_settings('profiles');
+    settings_open.value = true;
+    profiles_open.value = true;
 }
 function profile_paused(profile: ProfileInfo): boolean {
     return payload.value?.profile_availability?.state?.paused.includes(profile.id) ?? profile.paused === true;
@@ -293,12 +277,11 @@ const chat_status_title = computed<string>(() => {
 function open_diagram(): void {
     window.open(new URL(DIAGRAM_PAGE, window.location.href).href, 'tldrack-diagram');
 }
-/** ALL SETTINGS: the full settings page in its own window, resolved like ⌗ HOW. The tray keeps its
- *  own controls because it is the settings surface a host's embedded rack has: that rack talks
- *  over a bus and may sit on an origin that does not serve the page. */
-function open_settings(tab: SettingsTabId | null = null): void {
-    // The hash names the tab: owned by settings/settings-tabs.ts — see the note there.
-    window.open(new URL(`${SETTINGS_PAGE}${tab ? tab_hash(tab) : ''}`, window.location.href).href, 'tldrack-settings');
+/** A bus embed may have no settings page on its origin, so keep its launch editors inline. */
+function open_settings(tab?: SettingsTabId): void {
+    const url = new URL(SETTINGS_PAGE, window.location.href);
+    if (tab) url.hash = tab;
+    window.open(url.href, 'tldrack-settings')?.focus();
 }
 /** The rack's one word about updates: a dot on the ⚙ and a line in its tray, or nothing at all on
  *  a bridge with no self-update. What is worth saying, and every word of it: owned by
@@ -354,7 +337,6 @@ function toggle_complete(): void {
     }
 }
 function on_storage(event: StorageEvent): void {
-    if (event.key === DENSITY_KEY || event.key === null) density.value = read_density();
     if (event.key === SERVICES_OPEN_KEY || event.key === null) services_open.value = read_sidebar_choice(SERVICES_OPEN_KEY) !== '0';
     if (event.key === DIRECTORY_FOLDS_KEY || event.key === null) directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
     if (event.key === COMPLETE_OPEN_KEY) complete_open.value = read_complete_open();
@@ -1887,64 +1869,6 @@ function commit_rename(): void {
     cancel_rename();
 }
 
-// ── render options (font size, family, theme, xterm renderer) ────────────────
-//
-// Emitted, not sent down the transport, because the surfaces apply them in different places: a
-// page that owns its terminal frame applies them itself, and a framed rack routes them home to
-// the host that owns the terminal. One `update:` event lets each mount wire whichever it is
-// (`mount.ts`) and keeps `RackTransport` unchanged.
-//
-// DELIBERATELY NOT gated on `frozen`. Frozen means nothing services the rack's actions, but a
-// page's own terminal frame talks straight to ttyd and keeps working, so the font control must
-// too. Only actions that need someone on the other end go through `send()`.
-
-const render_opts = computed<TerminalRenderOptions>(() => props.render_options ?? DEFAULT_RENDER_OPTIONS);
-
-const font_min = MIN_TERMINAL_FONT_SIZE;
-const font_max = MAX_TERMINAL_FONT_SIZE;
-const renderers = TERMINAL_RENDERERS;
-
-/** The RENDER menu's text. The value stays the raw id ttyd's URL takes. */
-function renderer_label(name: string): string {
-    return name === 'webgl' ? 'webgl (GPU)' : name;
-}
-const families = TERMINAL_FONT_FAMILIES;
-
-/** The `<select>` binds to the STACK, not the label, so a stored value the menu
- *  doesn't offer (an older default, or one hand-set in localStorage) leaves the
- *  control blank rather than silently claiming to be the default. */
-const family_stack = computed<string>(() => render_opts.value.font_family);
-
-/** Values are `unknown` on purpose: DOM inputs hand back strings, and
- *  `clamp_render_options` already coerces field by field — correctly, unlike a
- *  bare `Number()`, which turns `''` into 0 and would clamp to the MINIMUM font
- *  size rather than falling back to the default. Keys stay checked. */
-function patch_render(patch: Partial<Record<keyof TerminalRenderOptions, unknown>>): void {
-    emit('update:render_options', clamp_render_options({ ...render_opts.value, ...patch }));
-}
-
-function step_font(delta: number): void {
-    patch_render({ font_size: render_opts.value.font_size + delta * TERMINAL_FONT_STEP_PX });
-}
-
-function set_font(value: string): void {
-    patch_render({ font_size: value });
-}
-
-function set_renderer(value: string): void {
-    patch_render({ renderer: value });
-}
-
-function set_family(value: string): void {
-    patch_render({ font_family: value });
-}
-
-const themes = TERMINAL_THEME_IDS;
-
-function set_theme(value: string): void {
-    patch_render({ theme: value });
-}
-
 let unsubscribe: (() => void) | null = null;
 let metric_timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -2010,15 +1934,15 @@ onUnmounted(() => {
         <div class="rack__body">
         <header class="rack__head">
             <span class="fui-techtext rack__title">TLDRack <span v-if="session_stats === 'on'" class="rack__session-count">{{ session_count }} {{ session_count === 1 ? 'session' : 'sessions' }}</span></span>
-            <button type="button" class="fui-btn rack__icon"
-                :aria-pressed="settings_open" :aria-expanded="settings_open" aria-controls="rack-settings"
-                :aria-label="settings_label"
-                :title="(settings_open
-                    ? 'Hide rack settings'
-                    : 'Rack settings: directories, view, terminal appearance and help · ALL SETTINGS opens the full page')
-                    + (update_note ? ` · ${notice_words(update_note)}` : '')"
-                @click="settings_open = !settings_open"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg><span
-                    v-if="update_note" :class="['rack__update-dot', `rack__update-dot--${update_note.level}`]" aria-hidden="true"></span></button>
+            <button type="button" class="fui-btn rack__icon rack__settings-button" :aria-label="settings_label"
+                :title="settings_label" @click="open_settings()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg>Settings
+                <span v-if="update_note" :class="['rack__update-dot', 'rack__update-dot--' + update_note.level]" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="fui-btn rack__icon" :aria-pressed="settings_open" :aria-expanded="settings_open"
+                aria-label="Quick view" title="Quick view" aria-controls="rack-settings" @click="settings_open = !settings_open">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiTuneVariant" /></svg>
+            </button>
             <button v-if="closed_view" type="button"
                 :class="['fui-btn', { 'rack__restore-btn': (closed_view.restorable?.count ?? 0) > 0 }]"
                 :aria-pressed="closed_view.open" :aria-expanded="closed_view.open" :disabled="frozen"
@@ -2032,22 +1956,22 @@ onUnmounted(() => {
                 <p v-if="summary_counts">{{ summary_counts }}</p>
             </div>
             <aside v-if="weekly_profiles.length" class="rack__weekly" aria-label="Weekly allowance used by active profiles">
-                <span class="rack__weekly-label">Weekly used</span>
+                <div class="rack__weekly-label">Weekly used
+                    <button class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
+                </div>
                 <div class="rack__weekly-profiles">
                     <div v-for="profile in weekly_profiles" :key="profile.id"
                         :class="['rack__weekly-profile', { 'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT, 'rack__weekly-profile--out': is_out(profile) }]"
                         :title="weekly_title(profile)" :aria-label="weekly_title(profile)">
                         <span>{{ profile.label }}</span><b>{{ is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%` }}</b>
+                        <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
                     </div>
                 </div>
             </aside>
         </section>
 
-        <!-- Terminal render controls, behind the head's ⚙ (closed by default since
-             2026-11-02: set once, rarely touched). ⌘/Ctrl ± stays
-             the accelerator, hinted in the ⚙ and button titles. Never disabled
-             by `frozen` — see the note on `patch_render`. -->
-        <section v-show="settings_open" id="rack-settings" class="rack__settings">
+        <section v-show="settings_open" id="rack-settings" class="rack__settings" aria-label="Quick view" @keydown.esc="settings_open = false">
+            <strong>Quick view</strong>
             <div v-if="update_note" :class="['rack__update', `rack__update--${update_note.level}`]" role="status">
                 <span class="rack__update-text">{{ notice_line(update_note) }}</span>
                 <button type="button" class="fui-btn"
@@ -2056,8 +1980,8 @@ onUnmounted(() => {
                         : 'Open the Settings page at SETUP: the update card'"
                     @click="act_on_update">{{ update_note.action === 'reload' ? 'RELOAD' : 'OPEN' }}</button>
             </div>
-            <div class="rack__render">
-                <span class="fui-techtext rack__render-label">LAUNCH</span>
+            <div v-if="!settings_window" class="rack__render">
+                <span>Launch</span>
                 <button type="button" class="fui-btn" :aria-expanded="directories_open"
                     title="The directories on the launch row: names, paths and the default"
                     @click="directories_open = !directories_open">EDIT DIRECTORIES</button>
@@ -2081,101 +2005,33 @@ onUnmounted(() => {
             </section>
             </div>
             <div class="rack__render">
-                <label class="fui-techtext rack__render-label" for="rack-view">VIEW</label>
+                <label for="rack-view">Session view</label>
                 <select id="rack-view" v-model="session_view" class="rack__render-select">
-                    <option value="list">LIST</option><option value="graph">GRAPH</option>
+                    <option value="list">List</option><option value="graph">Graph</option>
                 </select>
-                <button type="button" class="fui-btn rack__icon" aria-label="Agent office"
-                    title="Agent office — every agent at its desk, in 3D (opens a window; click a robot to open it here)"
-                    @click="open_office"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiOfficeBuildingOutline" /></svg></button>
-                <button type="button" class="fui-btn" title="How the agent rack works — opens a diagram"
-                    @click="open_diagram">⌗ HOW</button>
-                <button type="button" class="fui-btn"
-                    title="Every setting on one page: setup, what the bridge runs, what this browser draws (opens a window)"
-                    @click="open_settings()">ALL SETTINGS</button>
             </div>
             <div class="rack__render">
-                <label class="fui-techtext rack__render-label" for="rack-density">SESSION DENSITY</label>
+                <label for="rack-density">Density</label>
                 <select id="rack-density" v-model="density" class="rack__render-select">
                     <option value="comfortable">Comfortable</option><option value="compact">Compact</option><option value="dense">Extra compact</option>
                 </select>
-                <!-- One unit, so a narrow tray wraps the label WITH its control, never away from it. -->
-                <span class="rack__render-pair">
-                    <label class="fui-techtext rack__render-label" for="rack-stats"
-                        title="The counts of what the list shows: sessions in the head, working and completed, and the number on each band and directory">SESSION STATS</label>
-                    <select id="rack-stats" v-model="session_stats" class="rack__render-select">
-                        <option value="off">Off</option><option value="on">On</option>
-                    </select>
-                </span>
             </div>
-            <div v-if="render_options" class="rack__render">
-                <span class="fui-techtext rack__render-label">FONT</span>
-                <button
-                    class="rack__render-btn"
-                    type="button"
-                    title="Smaller (⌘/Ctrl −)"
-                    @click="step_font(-1)"
-                >
-                    A−
-                </button>
-                <input
-                    class="rack__render-slider"
-                    type="range"
-                    :min="font_min"
-                    :max="font_max"
-                    step="1"
-                    :value="render_opts.font_size"
-                    title="Terminal font size"
-                    aria-label="Terminal font size"
-                    @input="set_font(($event.target as HTMLInputElement).value)"
-                />
-                <button
-                    class="rack__render-btn"
-                    type="button"
-                    title="Larger (⌘/Ctrl +)"
-                    @click="step_font(1)"
-                >
-                    A+
-                </button>
-                <span class="rack__render-readout">{{ render_opts.font_size }}px</span>
-
-                <span class="fui-techtext rack__render-label rack__render-label--gap">RENDER</span>
-                <select
-                    class="rack__render-select"
-                    :value="render_opts.renderer"
-                    title="xterm renderer. Switching RELOADS the pane — it reattaches to the same tmux session, so nothing is lost. dom uses the browser's own text rendering; webgl is GPU-drawn and the fastest under heavy output. No WebGPU option: ttyd's bundled xterm has no such renderer."
-                    aria-label="Terminal renderer"
-                    @change="set_renderer(($event.target as HTMLSelectElement).value)"
-                >
-                    <option v-for="name in renderers" :key="name" :value="name">{{ renderer_label(name) }}</option>
-                </select>
-
-                <span class="fui-techtext rack__render-label rack__render-label--gap">FAMILY</span>
-                <select
-                    class="rack__render-select"
-                    :value="family_stack"
-                    title="Terminal typeface. SF Mono is the default. Switching RELOADS the pane — it reattaches to the same tmux session, so scrollback and any running agent survive."
-                    aria-label="Terminal font family"
-                    @change="set_family(($event.target as HTMLSelectElement).value)"
-                >
-                    <option v-for="font in families" :key="font.stack" :value="font.stack">
-                        {{ font.label }}
-                    </option>
-                </select>
-
-                <span class="fui-techtext rack__render-label rack__render-label--gap">THEME</span>
-                <select
-                    class="rack__render-select"
-                    :value="render_opts.theme"
-                    title="Terminal colours. Switching RELOADS the pane: it reattaches to the same tmux session, so scrollback and any running agent survive."
-                    aria-label="Terminal colour theme"
-                    @change="set_theme(($event.target as HTMLSelectElement).value)"
-                >
-                    <option v-for="name in themes" :key="name" :value="name">{{ name.toUpperCase() }}</option>
+            <div class="rack__render">
+                <label for="rack-stats" title="Show counts in the header, groups and directories">Session stats</label>
+                <select id="rack-stats" v-model="session_stats" class="rack__render-select">
+                    <option value="off">Off</option><option value="on">On</option>
                 </select>
             </div>
+            <QuickTerminal v-if="settings_open && render_options" :options="render_options" :embedded="!settings_window"
+                @change="emit('update:render_options', $event)" />
             <!-- Keep host controls mounted while Settings is closed. -->
             <slot name="settings" :open="settings_open" />
+            <div class="rack__tools">
+                <button type="button" class="fui-btn" @click="open_settings('appearance')">Terminal</button>
+                <button type="button" class="fui-btn" @click="open_settings('help')">Help &amp; tools</button>
+                <button type="button" class="fui-btn rack__icon" @click="open_office"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiOfficeBuildingOutline" /></svg>Office</button>
+                <button type="button" class="fui-btn" @click="open_diagram">Diagram</button>
+            </div>
         </section>
 
         <!-- ↺ CLOSED: one press per row reopens it (`POST /reopen`) and focuses it.
@@ -2252,8 +2108,7 @@ onUnmounted(() => {
         <!-- LAUNCH: the rack's one way to start an agent, in three presses:
              directory, profile, place. The row is one button per launch directory;
              a press picks WHERE and opens the profile chips under it (`pick_directory`).
-             The buttons share the row and wrap when the names outgrow it. ✎ opens the
-             two editors, which live in the ⚙ tray. A bridge that names no directories
+             The buttons share the row and wrap when the names outgrow it. ✎ opens Directories. A bridge that names no directories
              keeps the one `+ New session` toggle.
              A chip forks into HERE / 🏝 under it — the why, and the fallbacks, are owned
              by the `launch` block in the script. Mono, no hue: hue means STATE on this
@@ -2268,17 +2123,17 @@ onUnmounted(() => {
                 class="fui-btn rack__project" :aria-expanded="directory_open(directory.path)" aria-controls="rack-launch-options"
                 :aria-label="`New session in ${directory.label}`"
                 :title="`New session in ${directory.path}${directory.path === directory_state.default_path ? ' · default' : ''}`"
-                :disabled="frozen" @click="pick_directory(directory.path, $event)"><span aria-hidden="true">+</span><span class="rack__project-name">{{ directory.label }}</span></button>
+                :disabled="frozen" @click="pick_directory(directory.path, $event)"><span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span><span class="rack__project-name">{{ directory.label }}</span></button>
             <button type="button" class="fui-btn rack__icon rack__project-edit"
-                :aria-expanded="settings_open && directories_open" aria-controls="rack-settings"
-                aria-label="Edit launch directories and profiles" title="Edit launch directories and profiles · opens in ⚙ settings"
-                @click="toggle_launch_setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg></button>
+                :aria-expanded="settings_window ? undefined : settings_open && directories_open"
+                aria-label="Manage launch directories" title="Manage launch directories"
+                @click="toggle_launch_setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg>Manage</button>
         </div>
         <button v-else type="button" class="rack__create-toggle" :aria-expanded="launch_open" aria-controls="rack-launch-options"
             :disabled="frozen" @click="toggle_launch"><span>+ New session</span><span aria-hidden="true">{{ launch_open ? '▾' : '▸' }}</span></button>
         <div v-show="launch_open" id="rack-launch-options" class="rack__launch-options">
         <p v-if="directory_state && !payload?.launch_cwd" class="rack__project-note">Reload the parent app to launch in a selected directory.</p>
-        <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">All profiles are paused. Resume one in ⚙ settings, MANAGE PROFILES.</p>
+        <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">All profiles are paused. <button type="button" class="fui-btn" @click="manage_profiles">Manage profiles</button></p>
         <div class="rack__launch" role="group" aria-label="Launch an agent">
 
             <span
@@ -3240,67 +3095,18 @@ onUnmounted(() => {
 /* Render controls (FONT / RENDER / FAMILY, behind the head's ⚙). */
 .rack__render {
     display: flex;
+    justify-content: space-between;
     align-items: center;
     gap: 8px;
-    flex: 0 0 auto;
     flex-wrap: wrap;
-    padding: 4px 8px;
-    border: 1px solid rgba(140, 205, 170, 0.35);
-    border-radius: 3px;
-    background: var(--rack-raised);
-    font-size: 12px;
-    color: rgba(225, 240, 232, 0.96);
 }
-
-.rack__render-label {
-    color: rgba(150, 195, 175, 0.7);
-    font-size: 10px;
-    letter-spacing: 0.12em;
-}
-/* Separates the two control groups when they share a row, and does nothing
-   extra once flex-wrap has already broken them onto separate lines. */
-.rack__render-label--gap { margin-left: 4px; }
-.rack__render-pair { display: inline-flex; align-items: center; gap: inherit; white-space: nowrap; }
-
-.rack__render-btn {
-    background: none;
-    border: 1px solid rgba(140, 205, 170, 0.55);
-    border-radius: 3px;
-    color: rgba(225, 240, 232, 0.96);
-    font: inherit;
-    line-height: 16px;
-    padding: 0 6px;
-    cursor: pointer;
-}
-.rack__render-btn:hover { background: rgba(140, 205, 170, 0.18); }
-.rack__render-btn:active { transform: translateY(1px); }
-
-.rack__render-slider {
-    /* min-width 0 so the slider is what shrinks in a narrow rack, rather than
-       the readout wrapping to its own line. */
-    flex: 1 1 90px;
-    min-width: 0;
-    max-width: 130px;
-    margin: 0;
-    accent-color: rgba(140, 205, 170, 0.9);
-    cursor: pointer;
-}
-
-.rack__render-readout {
-    min-width: 4ch;
-    text-align: right;
-    color: rgba(150, 195, 175, 0.85);
-}
-
 .rack__render-select {
     background: var(--rack-raised);
-    border: 1px solid rgba(140, 205, 170, 0.55);
-    border-radius: 3px;
-    color: rgba(225, 240, 232, 0.96);
+    border: 1px solid #ffffff42;
+    border-radius: 6px;
+    color: inherit;
     font: inherit;
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    padding: 1px 4px;
+    padding: 6px 10px;
     cursor: pointer;
 }
 /* The dropdown list itself is painted by the OS, which ignores the control's
@@ -3982,7 +3788,7 @@ span.mark__open-work { cursor: default; }
 .rack :deep(.fui-btn:not(.row__btn):hover:not(:disabled)) { background: var(--rack-raised); }
 .rack :deep(.fui-btn:disabled) { opacity: 0.4; cursor: not-allowed; }
 .rack .rack__project { padding: 8px 10px; font-size: 14px; font-weight: 550; background: var(--rack-raised); }
-.rack .rack__project-edit { color: var(--rack-muted); }
+.rack .rack__project-edit { gap: 5px; color: var(--rack-muted); }
 .rack :is(.rack__project, .rack__project-edit, .rack__settings .fui-btn)[aria-expanded="true"] { background: var(--rack-raised); border-color: var(--rack-text); color: var(--rack-text); }
 .rack__search input { border-radius: 5px; min-height: 36px; }
 /* Settings and launch choices may grow; the device readout owns a separate visible region. */
@@ -4070,4 +3876,17 @@ html:not(.fui-motion-off) .rack__update-dot--busy { animation: rack-update-busy 
 .rack__icon svg { width: 14px; height: 14px; fill: currentColor; }
 /* LABEL: a glyph sized to sit level with the ✕ text beside it. */
 .rack__icon.row__btn--label svg { width: 12px; height: 12px; }
+
+.rack .rack__head { gap: 6px; }
+.rack .rack__head .rack__icon { min-height: 32px; min-width: 32px; gap: 6px; border-radius: 7px; }
+.rack .rack__head .rack__settings-button {
+    background: #224538; border-color: #558878; color: #b2f6df; padding-inline: 10px;
+    font: 600 14px/1.25 system-ui; text-transform: none; letter-spacing: normal;
+}
+.rack .rack__weekly-label, .rack__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.rack__tools { justify-content: start; }
+.rack .rack__weekly-profile { position: relative; padding-bottom: 5px; }
+.rack__weekly-profile i { position: absolute; bottom: 0; left: 0; height: 3px; background: #88d9bf; border-radius: 4px; }
+.rack .rack__settings { background: var(--rack-base); border-radius: 10px; padding: 14px; font-size: 14px; }
+@media (pointer: coarse) { .rack .rack__head .rack__icon { min-height: 44px; min-width: 44px; } }
 </style>

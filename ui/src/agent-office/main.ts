@@ -2,7 +2,6 @@
 // page over its own channel (engine/terminal/agent-office-link.ts).
 // Import order: owned by storage/migrate-keys.ts — see the note there.
 import '../storage/migrate-keys.ts';
-import '@fontsource/roboto/latin-400.css';
 import '../styles/boot.ts';
 
 import { createApp } from 'vue';

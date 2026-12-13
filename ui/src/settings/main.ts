@@ -3,7 +3,6 @@
 // (`rack-remote.ts` `page_bridge_origin`).
 // Import order: owned by storage/migrate-keys.ts — see the note there.
 import '../storage/migrate-keys.ts';
-import '@fontsource/roboto/latin-400.css';
 import '../styles/boot.ts';
 // The review page's skin, then this page's own pieces on top of it: settings.css owns why.
 import '../styles/native-view-board.css';

@@ -1,120 +1,170 @@
 <template>
     <div class="nv-board lr st">
-        <header class="nv-head fui-panel st-head">
-            <span class="fui-corner tl"></span>
-            <span class="fui-corner br"></span>
-            <h1 class="fui-techtext st-title">SETTINGS</h1>
-            <span class="fui-tag st-origin" :title="`This page reads and writes the bridge at ${origin}`">{{ origin_label }}</span>
-            <span class="lr-grow"></span>
-            <nav class="st-links" aria-label="Other pages">
-                <a v-for="link in links" :key="link.href" class="board-btn" :href="link.href" :title="link.title">
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ link.label }}
-                </a>
-            </nav>
+        <header class="st-head">
+            <h1>Settings</h1>
+            <span class="st-origin" :title="origin">{{ origin_label }}</span>
+            <a v-if="links[0]" class="board-btn" :href="links[0].href" @click="back_to_rack">← Back to rack</a>
         </header>
-
-        <div class="st-tabs" role="tablist" aria-label="Settings">
-            <button
-                v-for="entry in SETTINGS_TABS"
-                :id="tab_id(entry.id)"
-                :key="entry.id"
-                type="button"
-                role="tab"
-                class="board-btn"
-                :class="{ 'is-on': tab === entry.id }"
-                :aria-selected="tab === entry.id"
-                :aria-controls="tab === entry.id ? PANEL_ID : undefined"
-                :tabindex="tab === entry.id ? 0 : -1"
-                :title="entry.title"
-                @click="select(entry.id)"
-                @keydown="on_tab_key"
-            >
-                <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ entry.label }}
-            </button>
+        <div class="st-window">
+            <aside class="st-side">
+                <div class="st-brand">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 3h28v7H2zM2 13h21v7H2zM2 23h14v7H2zM26 13h4v7h-4zm-7 10h11v7H19z"/></svg>
+                    TLDRack
+                </div>
+                <label class="st-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6" /></svg>
+                    <input ref="search" v-model="query" type="search" placeholder="Find a setting" aria-label="Find a setting"
+                        @keydown.enter.prevent="open_first" @keydown.esc="query = ''" />
+                </label>
+                <select class="st-mobile" :value="tab" aria-label="Settings section" @change="select(tab_from_hash(($event.target as HTMLSelectElement).value))">
+                    <option v-for="item in SETTINGS_TABS" :key="item.id" :value="item.id">{{ item.label }}</option>
+                </select>
+                <div class="st-nav" :class="{ 'is-searching': query.trim() }" role="tablist" aria-label="Settings" aria-orientation="vertical">
+                    <template v-for="(entry, i) in visible" :key="entry.id">
+                        <span v-if="entry.group !== visible[i-1]?.group" class="st-group" aria-hidden="true">{{ entry.group }}</span>
+                        <button :id="tab_id(entry.id)" type="button" role="tab" :aria-selected="tab === entry.id"
+                            :aria-controls="tab === entry.id ? 'st-panel' : undefined" :tabindex="entry.id === focus_tab ? 0 : -1"
+                            :title="entry.title" @click="select(entry.id)" @keydown="on_tab_key($event, entry.id)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[entry.id]" /></svg>{{ entry.label }}
+                        </button>
+                    </template>
+                </div>
+                <p v-if="!visible.length" role="status">No matches. Try “font” or “launch”.</p>
+            </aside>
+            <main id="st-panel" class="st-panel" role="tabpanel" :aria-label="current.label" tabindex="0">
+                <div>
+                    <div class="st-group">{{ scope }}</div>
+                    <h2 class="st-heading">{{ current.label }}</h2>
+                </div>
+                <BridgeDown v-if="bridge.down.value && current.group !== 'This browser' && tab !== 'help'" :failure="bridge.down.value" @retry="bridge.retry()" />
+                <ProfilesTab v-if="tab === 'profiles'" @models="show_models" />
+                <section v-else-if="tab === 'help'" class="fui-panel st-card">
+                    <a v-for="link in links.slice(1)" :key="link.href" class="st-tool" :href="link.href"
+                        :target="'tldrack-' + link.label.split(' ').pop()?.toLowerCase()">
+                        <strong>{{ link.label }} ↗</strong><span>{{ link.title }}</span>
+                    </a>
+                    <h3>Keyboard shortcuts</h3>
+                    <p>Press / to search and Enter to open the first match. Use arrow keys to move between sections and Escape to clear search.</p>
+                </section>
+                <component v-else :is="panels[tab]" :key="tab" v-bind="tab === 'models' ? { profileId: selected_profile } : {}" />
+            </main>
         </div>
-
-        <BridgeDown v-if="bridge.down.value" :failure="bridge.down.value" @retry="bridge.retry()" />
-
-        <main :id="PANEL_ID" class="st-panel" role="tabpanel" :aria-labelledby="tab_id(tab)">
-            <SetupTab v-if="tab === 'setup'" />
-            <LaunchModelsCard v-else-if="tab === 'models'" />
-            <FeaturesTab v-else-if="tab === 'features'" />
-            <PluginsTab v-else-if="tab === 'plugins'" />
-            <AppearanceTab v-else-if="tab === 'appearance'" />
-            <DirectoriesTab v-else />
-        </main>
     </div>
 </template>
 
 <script setup lang="ts">
-/**
- * `settings.html`: the rack's settings, as a page of its own. Six tabs:
- *
- *   SETUP        the rack's own updates (`GET /update`), what this machine has (`GET /doctor`),
- *                the hooks and Laya still to install
- *   MODELS       model and effort defaults for new launches
- *   FEATURES     what this browser draws, and what the bridge runs
- *   PLUGINS      what the bridge mounts: each plugin's switch, whether it loaded, and the restart
- *                that applies a saved switch
- *   APPEARANCE   the terminal's font, renderer and theme
- *   DIRECTORIES  where a new agent starts
- *
- * The page talks to the bridge that served it (`main.ts` sets the origin). Only the open tab is
- * mounted, so only the open tab reads the bridge. The tab is named by the URL hash
- * (`settings-tabs.ts`), written with `replaceState`: switching tabs is not a history entry, and
- * a link to `#features` opens there.
- */
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { unlock_local_access } from '../engine/terminal/local-network-gate.ts';
+import LayoutTab from './LayoutTab.vue';
 import AppearanceTab from './AppearanceTab.vue';
-import BridgeDown from './BridgeDown.vue';
-import DirectoriesTab from './DirectoriesTab.vue';
-import FeaturesTab from './FeaturesTab.vue';
 import LaunchModelsCard from './LaunchModelsCard.vue';
-import PluginsTab from './PluginsTab.vue';
-import SetupTab from './SetupTab.vue';
+import DirectoriesTab from './DirectoriesTab.vue';
+import ProfilesTab from './ProfilesTab.vue';
+import BridgeDown from './BridgeDown.vue';
 import { provide_page_bridge } from './page-bridge.ts';
-import { SETTINGS_TABS, page_links, tab_for_key, tab_from_hash, tab_hash, type SettingsTabId } from './settings-tabs.ts';
+import { LAST_TAB, SETTINGS_TABS, matching_tabs, page_links, tab_for_key, tab_from_hash, tab_hash, type SettingsTabId } from './settings-tabs.ts';
 
-const PANEL_ID = 'st-panel';
-const tab_id = (id: SettingsTabId): string => `st-tab-${id}`;
-
+const icons = {
+    directories: 'M2 6V4h8l2 3h10v13H2ZM2 10h20',
+    profiles: 'M15 20v-2a6.5 5 0 0 0-13 0v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4a3 3 0 0 1 0 6m1 4q5 0 5 6',
+    models: 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
+    layout: 'M3 4h18v16H3ZM9 4v16m6-16v16M3 11h6',
+    appearance: 'M3 5h18v14H3ZM6 9l3 3-3 3m6 0h5',
+    setup: 'M21 6a6 6 0 0 1-7 8L6 22l-4-4 8-8a6 6 0 0 1 8-7l-4 4 3 3Z',
+    features: 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4h4v4H8ZM14 10h4v4h-4ZM6 16h4v4H6Z',
+    plugins: 'M4 4h5a3 3 0 0 1 6 0h5v5a3 3 0 0 1 0 6v5h-6a3 3 0 0 0-6 0H4V4Z',
+    help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3v.1',
+};
+const panels = {
+    setup: defineAsyncComponent(() => import('./SetupTab.vue')),
+    features: defineAsyncComponent(() => import('./FeaturesTab.vue')),
+    plugins: defineAsyncComponent(() => import('./PluginsTab.vue')),
+    models: LaunchModelsCard,
+    directories: DirectoriesTab,
+    appearance: AppearanceTab,
+    layout: LayoutTab,
+};
 const bridge = provide_page_bridge();
 const origin = bridge_origin();
 const origin_label = origin.replace(/^https?:\/\//, '');
 const links = page_links(window.location.href);
+const query = ref('');
+const search = ref<HTMLInputElement>();
+const selected_profile = ref('');
+const tab_id = (id: SettingsTabId): string => 'st-tab-' + id;
+const tab = ref<SettingsTabId>(requested_tab());
+const visible = computed(() => matching_tabs(query.value));
+const current = computed(() => SETTINGS_TABS.find(item => item.id === tab.value)!);
+const scope = computed(() => {
+    if (current.value.group === 'Launch') return 'Launch · All devices';
+    if (tab.value === 'features') return 'Browser & bridge';
+    if (tab.value === 'help') return 'Navigation';
+    return current.value.group === 'System' ? 'Bridge · All devices' : 'This browser';
+});
+const focus_tab = computed(() => visible.value.some(item => item.id === tab.value) ? tab.value : visible.value[0]?.id);
 
-const tab = ref<SettingsTabId>(tab_from_hash(window.location.hash));
-
-function select(id: SettingsTabId): void {
+function select(id: SettingsTabId, clear = true): void {
+    if (clear) query.value = '';
+    if (id !== 'models') selected_profile.value = '';
     tab.value = id;
     try {
         window.history.replaceState(null, '', tab_hash(id));
-    } catch {
-        // A sandboxed frame may refuse history writes: the tab still switches.
-    }
+        localStorage.setItem(LAST_TAB, id);
+    } catch { /* The selection still lasts this visit. */ }
 }
-
-function on_tab_key(event: KeyboardEvent): void {
-    const next = tab_for_key(tab.value, event.key);
-    if (next === null) return;
+function show_models(id: string): void {
+    selected_profile.value = id;
+    select('models');
+}
+function open_first(): void {
+    if (!visible.value.length) return;
+    select(visible.value[0].id);
+    void nextTick(() => document.getElementById('st-panel')?.focus());
+}
+function on_tab_key(event: KeyboardEvent, id: SettingsTabId): void {
+    const next = tab_for_key(id, event.key, visible.value);
+    if (!next) return;
     event.preventDefault();
-    select(next);
+    select(next, false);
     void nextTick(() => document.getElementById(tab_id(next))?.focus());
 }
-
-/** A hash typed into the address bar, or a link on this page (`#features`), is a tab switch too. */
-function on_hash_change(): void {
-    tab.value = tab_from_hash(window.location.hash);
+function requested_tab(): SettingsTabId {
+    let hash = window.location.hash;
+    if (!hash) {
+        try { hash = localStorage.getItem(LAST_TAB) ?? ''; } catch { /* Storage is optional. */ }
+    }
+    return tab_from_hash(hash);
 }
-
+function on_hash_change(): void {
+    select(requested_tab());
+}
+function back_to_rack(event: MouseEvent): void {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    try {
+        const opener = window.opener;
+        if (!opener || opener.closed || opener.location.origin !== location.origin) return;
+        const rack = new URL(links[0]!.href);
+        if (![rack.pathname, new URL('.', rack).pathname].includes(opener.location.pathname)) return;
+        opener.focus();
+        event.preventDefault();
+        window.close();
+    } catch { /* The link works even after the opener navigates away. */ }
+}
+function on_key(event: KeyboardEvent): void {
+    if (event.key !== '/' || event.metaKey || event.altKey || event.ctrlKey ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+    event.preventDefault();
+    search.value?.focus();
+}
 onMounted(() => {
-    // This page IS a local-tools surface, so it opens the gate itself: owned by
-    // laya-review/LayaReviewDeck.vue `onMounted` — see the note there.
     unlock_local_access();
+    on_hash_change();
     window.addEventListener('hashchange', on_hash_change);
+    window.addEventListener('keydown', on_key);
 });
-onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
+onBeforeUnmount(() => {
+    window.removeEventListener('hashchange', on_hash_change);
+    window.removeEventListener('keydown', on_key);
+});
 </script>

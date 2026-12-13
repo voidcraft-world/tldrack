@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { open_rack, start_rack, stop_rack } from './harness.ts';
+
+describe('settings from a sealed rack', () => {
+    before(async () => { await start_rack(); });
+    after(async () => { await stop_rack(); });
+
+    test('one click opens the window, edits persist and Quick view shares the settings', async () => {
+        const rack = await open_rack();
+        const [settings] = await Promise.all([
+            rack.waitForEvent('popup'),
+            rack.getByRole('button', { name: /Rack settings/ }).click(),
+        ]);
+        await settings.getByRole('heading', { name: 'Directories' }).waitFor();
+        await settings.getByRole('button', { name: 'Add directory' }).click();
+        await settings.getByLabel('Display name').fill('Second');
+        await settings.getByLabel('Path on the bridge').fill('relative');
+        await settings.getByRole('button', { name: 'Save directory' }).click();
+        await settings.getByText(/Use an absolute path/).waitFor();
+        await settings.getByLabel('Path on the bridge').fill('/');
+        await settings.getByRole('button', { name: 'Save directory' }).click();
+        await settings.getByRole('button', { name: 'Set default to Second' }).click();
+        await settings.locator('.dir-row', { hasText: 'Second' }).getByText('Default', { exact: true }).waitFor();
+        await settings.reload();
+        await settings.getByRole('button', { name: 'Grid', exact: true }).click();
+        await settings.getByLabel('Filter directories').fill('second');
+        assert.equal(await settings.locator('.dir-row').count(), 1);
+        await settings.getByRole('tab', { name: 'Profiles' }).click();
+        await settings.getByRole('button', { name: 'Pause' }).click();
+        await settings.getByRole('button', { name: 'Resume' }).click();
+        await settings.getByRole('button', { name: 'Pause' }).waitFor();
+        await settings.getByRole('tab', { name: 'Features' }).click();
+        await settings.getByRole('button', { name: 'Lite', exact: true }).click();
+        await settings.getByText('Review changes before applying').waitFor();
+        await settings.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await settings.getByText('Review changes before applying').waitFor({ state: 'hidden' });
+        await settings.getByRole('tab', { name: 'Plugins' }).click();
+        const plugin = settings.getByRole('switch', { name: 'worktree', exact: true });
+        await plugin.waitFor({ state: 'attached' });
+        const original = await plugin.isChecked();
+        await settings.locator('label').filter({ has: plugin }).click();
+        await settings.getByRole('button', { name: 'Discard plugin changes' }).click();
+        assert.equal(await plugin.isChecked(), !original);
+        await settings.getByRole('button', { name: 'Confirm discard' }).click();
+        await settings.getByText('Pending restart', { exact: true }).waitFor({ state: 'hidden' });
+        assert.equal(await plugin.isChecked(), original);
+        await settings.getByLabel('Find a setting').fill('density');
+        await settings.getByLabel('Find a setting').press('Enter');
+        await settings.getByLabel('Density').selectOption('comfortable');
+        await rack.getByRole('button', { name: 'Quick view' }).click();
+        assert.equal(await rack.locator('#rack-density').inputValue(), 'comfortable');
+        await rack.locator('#rack-stats').selectOption('on');
+        await settings.locator('input[role="switch"]:checked').waitFor({ state: 'attached' });
+        await settings.setViewportSize({ width: 390, height: 830 });
+        await settings.getByLabel('Settings section').selectOption('directories');
+        await settings.locator('.dir-row').first().waitFor();
+        assert.equal(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await settings.close();
+    });
+});
