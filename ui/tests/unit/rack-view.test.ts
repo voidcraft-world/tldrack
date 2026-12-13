@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     adopt_focus,
+    can_label,
     build_rack_payload,
     rack_header,
     live_sessions,
@@ -299,6 +300,26 @@ const PROFILES = parse_profiles([
     { id: 'claude-a', label: 'A', kind: 'claude', default: true },
     { id: 'codex-a', label: 'CODEX A', kind: 'codex', model_label: 'gpt-6-codex' },
 ])!;
+
+test('REVIEW belongs to live agent sessions, including agents launched outside the rack', () => {
+    const profiles = parse_profiles([{ id: 'terminal', label: 'BASH', kind: 'shell' }])!.concat(PROFILES);
+    function review(overrides: Partial<PortSnapshotRow>) {
+        const session = to_rack_session(row({ session: 'ordinary', state: 'unknown', display: 'unknown', ...overrides }), profiles);
+        const rows = build_rack_rows({ sessions: [session], focused: null, max_sessions: 1 });
+        return can_label(rows.find((entry) => entry.kind === 'session')!, profiles);
+    }
+    assert.equal(review({ session: 'svc-vite', display: 'busy' }), false);
+    assert.equal(review({ session: 'laya-train', profile: 'codex-a' }), false);
+    assert.equal(review({ profile: 'terminal', display: 'free' }), false);
+    assert.equal(review({ profile: 'shell' }), false);
+    assert.equal(review({ title: 'node server.js' }), false);
+    assert.equal(review({ profile: 'claude-a' }), true);
+    assert.equal(review({ profile: 'codex-a' }), true);
+    assert.equal(review({ display: 'done' }), true);
+    assert.equal(review({ model: 'claude-opus-4-8' }), true);
+    assert.equal(review({ profile: 'claude-a', exited: true }), false);
+    assert.equal(review({ profile: 'codex-a', live: false }), false);
+});
 
 test('to_rack_session carries a valid profile and drops a malformed one', () => {
     assert.equal(to_rack_session(row({ session: 'vc-1', profile: 'codex-a' })).profile, 'codex-a');

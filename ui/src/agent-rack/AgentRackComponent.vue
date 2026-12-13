@@ -71,7 +71,7 @@ import {
     type ProfileInfo,
     type StopFailure,
 } from '../engine/terminal/terminal-status-logic.ts';
-import { create_step_view, repo_for_directory, worktree_button_view, worktree_for_session } from '../engine/terminal/rack-view.ts';
+import { can_label, create_step_view, repo_for_directory, worktree_button_view, worktree_for_session } from '../engine/terminal/rack-view.ts';
 import type { CreateStepView, WorktreeButtonKind, WorktreeButtonView, WorktreeRow } from '../engine/terminal/rack-view.ts';
 import type { DeviceRow } from '../engine/terminal/device-readout.ts';
 // Copy only: `local-network-gate.ts` is dependency-free, so importing it costs
@@ -1520,11 +1520,6 @@ function action_title(row: RackRow): string {
 // `vc-N` brings none of an older session's turns. Read-only until a grade is pressed there, so one press
 // is enough — nothing here to arm.
 
-/** Agent sessions only: an ended job pane has no turns and no auto name. */
-function can_label(row: RackRow): boolean {
-    return row.kind === 'session' && !!row.session && !row.exited;
-}
-
 /** Why a press did nothing, per session, until the next press: a blocked popup is the one way it fails. */
 const label_blocked = ref<string | null>(null);
 
@@ -2563,7 +2558,7 @@ onUnmounted(() => {
                                 <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
                                      Not a `RackActionId` for the PR button's reason above. -->
                                 <button
-                                    v-if="can_label(row)"
+                                    v-if="can_label(row, profiles)"
                                     type="button"
                                     class="row__btn row__btn--label rack__icon"
                                     :title="label_title(row)"
