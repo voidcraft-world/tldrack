@@ -3232,13 +3232,34 @@ onUnmounted(() => {
     padding: 0 6px 3px;
     background: transparent;
     border: 0;
-    border-bottom: 1px solid var(--rack-raised);
     color: var(--rack-muted);
     font: inherit;
     font-size: 11.5px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     cursor: pointer;
+}
+/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, TRIAL, SCRIPT RUNS, DEVICES; each is
+   absent while its switch is off, so any subset is drawn) are parted by the rule each draws on its
+   own top edge, and by nothing else. A head draws its bottom rule only when something follows it
+   in its section (an open section's rows, MISSIONS' missions): that rule parts the head from its
+   rows. A closed section is its head alone, so two closed sections meet on one rule, and the last
+   one ends on no rule above empty space. MISSIONS sits inside the list's scroll, under the list,
+   and draws no top rule. `:last-child` and not `[aria-expanded]`: MISSIONS' head is no toggle,
+   and an open section that drew nothing yet has nothing to part. */
+.rack__devices,
+.rack :deep(.memory),
+.rack :deep(.trial),
+.rack :deep(.script-runs) {
+    border-top: 1px solid var(--rack-raised);
+    padding-top: 8px;
+}
+.rack__devices-head:not(:last-child),
+.rack :deep(.missions__head:not(:last-child)),
+.rack :deep(.memory__head:not(:last-child)),
+.rack :deep(.trial__head:not(:last-child)),
+.rack :deep(.script-runs__head:not(:last-child)) {
+    border-bottom: 1px solid var(--rack-raised);
 }
 /* After the shared rule: an opaque head, so the rows scroll under it (`.rack__devices`). */
 .rack__devices-head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
@@ -3821,7 +3842,7 @@ span.mark__open-work { cursor: default; }
 .rack__profiles p { font-size: 12px; margin: 5px 0 10px; }
 .rack__profile-setting { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
 .rack__profile-setting small { margin-left: 6px; color: var(--rack-muted); }
-.rack__devices { border-top: 1px solid var(--rack-raised); padding-top: 8px; max-height: 35%; min-height: 36px; }
+.rack__devices { max-height: 35%; min-height: 36px; }
 /* A directory heading starts where its rows' marks start and ends where their last column ends,
    a size above the session names it gathers. The toggle's own padding is taken back on both sides. */
 .rack .row--directory { margin-top: 0; padding: 9px 6px 4px; border-bottom: 0;

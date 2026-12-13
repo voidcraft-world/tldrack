@@ -143,7 +143,7 @@ function close_mission(mission: Mission): void {
 
 <style scoped>
 .missions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; }
-/* `.missions__head`: owned by AgentRackComponent.vue — see the DEVICES head there. */
+/* `.missions__head`: owned by AgentRackComponent.vue — see the DEVICES head there, and ONE RULE PER BOUNDARY for its rule. */
 .missions__new, .missions__remove {
     padding: 0 4px;
     background: transparent;

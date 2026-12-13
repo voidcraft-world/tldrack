@@ -200,8 +200,7 @@ const read_text = computed(() => {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    border-top: 1px solid var(--rack-raised);
-    padding-top: 8px;
+    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.trial__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
 .trial > .trial__head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }

@@ -147,8 +147,7 @@ function toggle_row(key: string): void {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    border-top: 1px solid var(--rack-raised);
-    padding-top: 8px;
+    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.memory__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll under it;
    the child combinator outranks that shared rule whichever stylesheet loads last. */
