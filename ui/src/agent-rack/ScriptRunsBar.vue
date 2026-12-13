@@ -266,8 +266,7 @@ function toggle_row(id: string): void {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    border-top: 1px solid var(--rack-raised);
-    padding-top: 8px;
+    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
     container-type: inline-size;
 }
 /* `.script-runs__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll
@@ -317,7 +316,9 @@ function toggle_row(id: string): void {
     font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
-.run[data-open] { padding-bottom: 4px; border-bottom: 1px solid var(--rack-raised); }
+/* The rule parts an open run from the next; the last has none to part (ONE RULE PER BOUNDARY, AgentRackComponent.vue). */
+.run[data-open] { padding-bottom: 4px; }
+.run[data-open]:not(:last-child) { border-bottom: 1px solid var(--rack-raised); }
 .run__mark { text-align: center; font-weight: 700; }
 .run[data-state='running'] .run__mark { animation: run-beat 1.2s steps(2, jump-none) infinite; }
 html.fui-motion-off .run[data-state='running'] .run__mark { animation: none; }
