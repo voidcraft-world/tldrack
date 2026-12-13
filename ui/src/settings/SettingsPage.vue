@@ -37,6 +37,7 @@
 
         <main :id="PANEL_ID" class="st-panel" role="tabpanel" :aria-labelledby="tab_id(tab)">
             <SetupTab v-if="tab === 'setup'" />
+            <LaunchModelsCard v-else-if="tab === 'models'" />
             <FeaturesTab v-else-if="tab === 'features'" />
             <PluginsTab v-else-if="tab === 'plugins'" />
             <AppearanceTab v-else-if="tab === 'appearance'" />
@@ -47,10 +48,11 @@
 
 <script setup lang="ts">
 /**
- * `settings.html`: the rack's settings, as a page of its own. Five tabs:
+ * `settings.html`: the rack's settings, as a page of its own. Six tabs:
  *
  *   SETUP        the rack's own updates (`GET /update`), what this machine has (`GET /doctor`),
  *                the hooks and Laya still to install
+ *   MODELS       model and effort defaults for new launches
  *   FEATURES     what this browser draws, and what the bridge runs
  *   PLUGINS      what the bridge mounts: each plugin's switch, whether it loaded, and the restart
  *                that applies a saved switch
@@ -70,6 +72,7 @@ import AppearanceTab from './AppearanceTab.vue';
 import BridgeDown from './BridgeDown.vue';
 import DirectoriesTab from './DirectoriesTab.vue';
 import FeaturesTab from './FeaturesTab.vue';
+import LaunchModelsCard from './LaunchModelsCard.vue';
 import PluginsTab from './PluginsTab.vue';
 import SetupTab from './SetupTab.vue';
 import { provide_page_bridge } from './page-bridge.ts';

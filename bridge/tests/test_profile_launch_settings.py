@@ -83,7 +83,7 @@ def test_each_blank_field_inherits_existing_arguments(tmp_path):
         request(model=7),
         request(effort="turbo"),
         request(effort=[]),
-        request(profile="claude"),
+        request(profile="claude", effort="ultra"),
         {**request(), "args": ["--help"]},
     ],
 )
@@ -162,11 +162,11 @@ def test_routes_save_then_launch_without_restarting(spawner, monkeypatch):
     calls = _record_tmux(monkeypatch)
     assert spawner.GET_ROUTES["/profile-launch-settings"] == "_handle_get_profile_launch_settings"
     assert spawner.POST_ROUTES["/profile-launch-settings"] == "_handle_save_profile_launch_settings"
-    _with_body(spawner, request("claude-a", "sonnet", None))._handle_save_profile_launch_settings()
+    _with_body(spawner, request("claude-a", "sonnet", "high"))._handle_save_profile_launch_settings()
     assert spawner.recorded.status == 200
     _with_body(spawner, {"name": "new-agent", "profile": "claude-a"})._handle_spawn()
     assert spawner.recorded.status == 201
-    assert "--model sonnet" in shlex.join(calls[0])
+    assert "--model sonnet --effort high" in shlex.join(calls[0])
     spawner._handle_get_profile_launch_settings()
     assert spawner.recorded.body["profiles"][0]["model"] == "sonnet"
 
@@ -197,3 +197,55 @@ def test_route_reports_write_failure(spawner, monkeypatch):
     assert spawner.recorded.status == 500
     spawner._handle_get_profile_launch_settings()
     assert all(row["model"] is None for row in spawner.recorded.body["profiles"])
+
+
+def test_model_choices_by_account_and_kind(tmp_path):
+    second = Profile("second", "SECOND", "codex", str(tmp_path / "other"), True)
+    store = ProfileLaunchSettings([*profiles(tmp_path), second], tmp_path / "defaults.json")
+    cache = tmp_path / "models_cache.json"
+    listed = {
+        "slug": "example-v2",
+        "visibility": "list",
+        "instructions": "private",
+        "supported_reasoning_levels": [{"effort": "high"}, {"effort": "persistent"}, {}, {"effort": "other"}],
+    }
+    cache.write_text(
+        json.dumps(
+            {"models": [listed, listed, {**listed, "slug": "hidden", "visibility": "hide"}, {**listed, "slug": "--flag"}, None]}
+        )
+    )
+    codex, claude, other = store.view()["profiles"]
+    assert codex["models"] == [{"id": "example-v2", "efforts": ["high", "persistent"]}]
+    assert (codex["default_model"], codex["default_effort"]) == ("old-model", "high")
+    assert other["models"] == []
+    assert "opus" in [item["id"] for item in claude["models"]]
+    assert "max" in claude["efforts"] and "ultra" not in claude["efforts"]
+    assert store.save(request(effort="persistent"))["profiles"][0]["reasoning_effort"] == "persistent"
+    cache.write_text("{")
+    assert store.view()["profiles"][0]["models"] == []
+    assert not store.error
+
+
+def test_claude_effort_can_be_changed_independently_and_reset(tmp_path):
+    args = ("--model=sonnet", "--effort", "low", "--effort=medium", "--", "--effort=prompt")
+    profile = Profile("claude", "CLAUDE", "claude", str(tmp_path), False, args)
+    store = ProfileLaunchSettings([profile], tmp_path / "defaults.json")
+    store.save(request("claude", None, "max"))
+    applied = ProfileLaunchSettings([profile], store.path).apply(profile)
+    assert applied.args == ("--model=sonnet", "--effort", "max", "--", "--effort=prompt")
+    assert applied.model_label == "sonnet · max"
+    store.save(request("claude", "opus", None))
+    assert store.apply(profile).model_label == "opus · medium"
+    store.save(request("claude", None, None))
+    assert store.apply(profile) == profile
+
+
+def test_missing_oversize_and_incomplete_inputs(tmp_path, monkeypatch):
+    from tldrack.profile_launch_settings import codex_models
+
+    assert codex_models(None) == []
+    monkeypatch.setattr("tldrack.profile_launch_settings.CACHE_LIMIT", 1)
+    (tmp_path / "models_cache.json").write_text("{}")
+    assert codex_models(str(tmp_path)) == []
+    assert override_args(("--model", "--", "prompt"), "claude", None, None) == ("--model", "--", "prompt")
+    assert override_args(("-c", "--effort=low"), "claude", None, "high") == ("-c", "--effort", "high")

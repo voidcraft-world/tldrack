@@ -7,8 +7,8 @@ replaces the sidecar atomically before publishing memory; the shared registry us
 worktrees and restores sees the new defaults immediately, without reloading account roots or
 triggering the code freshness watcher. RESET removes the override, never the profile's args.
 
-Model ids are tokens, not a hardcoded model catalog that goes stale. Codex validates model and
-reasoning compatibility when it starts. Only Codex has a reasoning control here. Unknown file
+The picker suggests Claude family aliases and each Codex account's listed models. The cache is
+optional and can lag the CLI, so custom ids remain valid and only the CLI decides availability. Unknown file
 entries are kept for profiles absent from this bridge. An unreadable file blocks saves and
 launches until repaired, rather than silently launching with a different model or effort.
 """
@@ -19,6 +19,7 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from threading import RLock
@@ -27,61 +28,103 @@ from typing import TYPE_CHECKING
 from voidcraft_world_bridge.shape import typed
 
 from tldrack import paths
+from tldrack.profiles import MODEL_FAMILIES
 
 if TYPE_CHECKING:
     from tldrack.profiles import Profile
 
-REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CACHE_LIMIT = 4 * 1024 * 1024
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 KINDS = ("claude", "codex")
 
 
-def clean_defaults(body: object) -> dict:
+def codex_models(root: str | None) -> list[dict]:
+    """Read only picker fields. Never send cache identity, prompts or hidden models to the page."""
+    if not root:
+        return []
+    path = Path(root) / "models_cache.json"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return []
+        with path.open("rb") as handle:
+            raw = handle.read(CACHE_LIMIT + 1)
+        if len(raw) > CACHE_LIMIT:
+            return []
+        data = typed(json.loads(raw), dict, {})
+    except (OSError, ValueError, RecursionError):
+        return []
+    models: dict[str, dict] = {}
+    for entry in typed(data.get("models"), list, []):
+        row = typed(entry, dict, {})
+        slug = typed(row.get("slug"), str, "")
+        if row.get("visibility") != "list" or not MODEL_RE.fullmatch(slug) or slug in models:
+            continue
+        levels = typed(row.get("supported_reasoning_levels"), list, [])
+        offered = [typed(level, dict, {}).get("effort") for level in levels]
+        models[slug] = {"id": slug, "efforts": [value for value in REASONING_EFFORTS if value in offered]}
+    return list(models.values())
+
+
+def clean_defaults(body: object, kind: str | None = None) -> dict:
     data = typed(body, dict, {})
     if set(data) != {"model", "reasoning_effort"}:
         raise ValueError("Provide model and reasoning_effort, using null to inherit profile defaults")
     model, effort = data.get("model"), data.get("reasoning_effort")
     if model is not None and (not isinstance(model, str) or not MODEL_RE.fullmatch(model)):
         raise ValueError("Model must be an id of at most 128 letters, digits or . _ : / -")
-    if effort is not None and (not isinstance(effort, str) or effort not in REASONING_EFFORTS):
+    allowed = CLAUDE_EFFORTS if kind == "claude" else REASONING_EFFORTS
+    if effort is not None and (not isinstance(effort, str) or effort not in allowed):
         raise ValueError("Choose a supported reasoning effort or null for the profile default")
     return {"model": model, "reasoning_effort": effort}
 
 
-def override_args(args: tuple[str, ...], kind: str, model: str | None, effort: str | None) -> tuple[str, ...]:
-    """Replace only the selected defaults, including Codex -c spellings; keep every other argument."""
-    kept: list[str] = []
+def launch_flags(args: tuple[str, ...], kind: str) -> Iterator[tuple[int, int, str, str]]:
+    """Yield the positions and values of exactly the flags an override would replace."""
+    flags = ("--model", "-m", "-c", "--config") if kind == "codex" else ("--model", "--effort")
     index = 0
-    while index < len(args):
+    while index < len(args) and args[index] != "--":
         arg = args[index]
-        if arg == "--":
-            break
-        count = 1
-        discard = False
-        if model is not None:
-            if arg in ("-m", "--model"):
-                discard, count = True, 2
-            elif arg.startswith("--model=") or (kind == "codex" and arg.startswith("-m") and len(arg) > 2):
-                discard = True
-        if kind == "codex":
-            config = None
-            if arg in ("-c", "--config") and index + 1 < len(args):
-                config, count = args[index + 1], 2
-            elif arg.startswith("--config="):
-                config = arg[len("--config=") :]
-            elif arg.startswith("-c") and len(arg) > 2:
-                config = arg[2:].removeprefix("=")
-            if config is not None:
-                key = config.partition("=")[0].strip().strip("\"'")
-                discard = (key == "model" and model is not None) or (key == "model_reasoning_effort" and effort is not None)
-        if not discard:
-            kept.extend(args[index : index + count])
-        index += count
+        start = index
+        index += 1
+        key, _, value = arg.partition("=")
+        if arg in flags:
+            if index == len(args) or args[index] == "--":
+                break
+            value = args[index]
+            index += 1
+        elif kind == "codex" and arg.startswith(("-m", "-c")):
+            key, value = arg[:2], arg[2:].removeprefix("=")
+        if key == "--model" or (kind == "codex" and key == "-m"):
+            yield start, index, "model", value
+        elif kind == "claude" and key == "--effort":
+            yield start, index, "effort", value
+        elif kind == "codex" and key in ("-c", "--config"):
+            name, _, setting = value.partition("=")
+            field = {"model": "model", "model_reasoning_effort": "effort"}.get(name.strip().strip("\"'"))
+            if field:
+                yield start, index, field, setting.strip().strip("\"'")
+
+
+def override_args(args: tuple[str, ...], kind: str, model: str | None, effort: str | None) -> tuple[str, ...]:
+    kept: list[str] = []
+    cursor = 0
+    for start, end, field, _ in launch_flags(args, kind):
+        if (model if field == "model" else effort) is not None:
+            kept.extend(args[cursor:start])
+            cursor = end
+    stop = args.index("--") if "--" in args else len(args)
+    kept.extend(args[cursor:stop])
     if model is not None:
         kept.extend(("--model", model))
     if effort is not None:
-        kept.extend(("-c", f'model_reasoning_effort="{effort}"'))
-    return (*kept, *args[index:])
+        kept.extend(("--effort", effort) if kind == "claude" else ("-c", f'model_reasoning_effort="{effort}"'))
+    return (*kept, *args[stop:])
+
+
+def profile_defaults(profile: Profile) -> dict[str, str]:
+    return {field: value for _, _, field, value in launch_flags(profile.args, profile.kind) if MODEL_RE.fullmatch(value)}
 
 
 class ProfileLaunchSettings:
@@ -95,10 +138,10 @@ class ProfileLaunchSettings:
             data = typed(json.loads(self.path.read_text()), dict, {})
             if data.get("version") != 1 or not isinstance(data.get("profiles"), dict):
                 raise ValueError("Invalid launch defaults")
-            self._overrides = {key: clean_defaults(value) for key, value in data["profiles"].items()}
-            for key, value in self._overrides.items():
-                if key in self._profiles and self._profiles[key].kind != "codex" and value["reasoning_effort"] is not None:
-                    raise ValueError("Reasoning effort requires Codex")
+            self._overrides = {
+                key: clean_defaults(value, self._profiles[key].kind if key in self._profiles else None)
+                for key, value in data["profiles"].items()
+            }
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
@@ -111,34 +154,44 @@ class ProfileLaunchSettings:
                 return profile
             model = None if explicit_model else values["model"]
             effort = values["reasoning_effort"]
-            label = " · ".join(value for value in (model or profile.model_label, effort) if value) or None
+            defaults = profile_defaults(profile)
+            parts = (model or defaults.get("model") or profile.model_label, effort or defaults.get("effort"))
+            label = " · ".join(value for value in parts if value) or None
             return replace(profile, args=override_args(profile.args, profile.kind, model, effort), model_label=label)
 
     def view(self) -> dict:
         with self._lock:
-            return {
-                "profiles": [
-                    {
-                        "id": profile.id,
-                        "label": profile.label,
-                        "kind": profile.kind,
-                        "profile_model_label": profile.model_label,
-                        **self._overrides.get(profile.id, {"model": None, "reasoning_effort": None}),
-                    }
-                    for profile in self._profiles.values()
-                ],
-                "reasoning_efforts": list(REASONING_EFFORTS),
-                "error": self.error,
-            }
+            overrides = self._overrides
+        catalogs: dict[str | None, list[dict]] = {}
+        rows = []
+        for profile in self._profiles.values():
+            claude = profile.kind == "claude"
+            if not claude and profile.config_dir not in catalogs:
+                catalogs[profile.config_dir] = codex_models(profile.config_dir)
+            defaults = profile_defaults(profile)
+            rows.append(
+                {
+                    "id": profile.id,
+                    "label": profile.label,
+                    "kind": profile.kind,
+                    "profile_model_label": profile.model_label,
+                    "default_model": defaults.get("model"),
+                    "default_effort": defaults.get("effort"),
+                    "models": [{"id": family, "efforts": []} for family in MODEL_FAMILIES]
+                    if claude
+                    else catalogs[profile.config_dir],
+                    "efforts": list(CLAUDE_EFFORTS if claude else REASONING_EFFORTS),
+                    **overrides.get(profile.id, {"model": None, "reasoning_effort": None}),
+                }
+            )
+        return {"profiles": rows, "reasoning_efforts": list(REASONING_EFFORTS), "error": self.error}
 
     def save(self, body: object) -> dict:
         data = typed(body, dict, {})
         profile_id = data.get("profile")
         if not isinstance(profile_id, str) or profile_id not in self._profiles:
             raise ValueError("Choose a Claude or Codex launch profile")
-        values = clean_defaults({key: value for key, value in data.items() if key != "profile"})
-        if self._profiles[profile_id].kind != "codex" and values["reasoning_effort"] is not None:
-            raise ValueError("Reasoning effort requires a Codex profile")
+        values = clean_defaults({key: value for key, value in data.items() if key != "profile"}, self._profiles[profile_id].kind)
         with self._lock:
             if self.error:
                 raise ValueError(self.error)
@@ -157,4 +210,4 @@ class ProfileLaunchSettings:
                 if name is not None:
                     Path(name).unlink(missing_ok=True)
             self._overrides = updated
-            return self.view()
+        return self.view()
