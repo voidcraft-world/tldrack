@@ -6,6 +6,9 @@ import { z } from 'zod';
  * validates what crosses into the browser.
  */
 
+/** Largest run allowed by `bridge/tldrack/lead/runs.py` `step_limit`. */
+export const MAX_RUN_STEPS = 800;
+
 export const LEAD_STEP_STATES = [
     'pending', 'spawning', 'working', 'ready', 'published', 'reported',
     'closed', 'reopened', 'failed', 'abandoned',
@@ -159,7 +162,7 @@ const lead_run_fields = z.object({
     /** The key of the tldrack plan this run follows (`plan.ts` `GET /plans`), or null for any other document. */
     plan_key: z.string().max(16).nullable().optional(),
     created_at: z.number(),
-    steps: z.array(lead_step_schema).max(64),
+    steps: z.array(lead_step_schema).max(MAX_RUN_STEPS),
     /** The model pair this run STARTED with (see `lead_models_schema`). Absent on an older bridge. */
     lead_model: z.string().max(80).nullable().optional(),
     worker_model: z.string().max(80).nullable().optional(),

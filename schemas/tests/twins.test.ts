@@ -11,6 +11,7 @@ import {
   LAYA_LEDGER_RACK_SURFACES,
 } from '../src/decide.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
+import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as memory from '../src/shared-memory.ts';
@@ -52,6 +53,13 @@ function pattern(source: string, name: string): string {
 }
 
 describe('the Python twins', () => {
+  it('one open group can hold every change in the largest LEAD run', () => {
+    const runs = python('bridge/tldrack/lead/runs.py');
+    const plan_steps = integer(python('bridge/tldrack/plan_doc.py'), 'MAX_PLAN_STEPS');
+    assert.equal(MAX_RUN_STEPS, Math.max(integer(runs, 'BASE_STEP_LIMIT'), plan_steps * integer(runs, 'STEPS_PER_PLAN_STEP')));
+    assert.equal(integer(python('plugins/worktree/worktree/task_groups.py'), 'EACH_MAX_WORKERS'), MAX_RUN_STEPS);
+  });
+
   it('next-step actions: bridge/tldrack/next_step.py ACTIONS', () => {
     assert.deepEqual(tuple(python('bridge/tldrack/next_step.py'), 'ACTIONS'), [...NEXT_STEP_ACTIONS]);
   });

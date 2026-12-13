@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { MAX_RUN_STEPS } from './lead.ts';
+
 const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 
 /** Worktree task-group wire contract. Python owns the milestone arithmetic and the
@@ -16,7 +18,7 @@ export const task_group_schema = z.object({
     membership: z.enum(['fixed', 'open']).optional(),
     release: z.enum(['batch', 'each']).optional(),
     percent: z.number().int().min(0).max(100),
-    total: z.number().int().min(0).max(64),
+    total: z.number().int().min(0).max(MAX_RUN_STEPS),
     ready: z.number().int().nonnegative(),
     opened: z.number().int().nonnegative(),
     blockers: z.number().int().nonnegative(),
@@ -40,7 +42,9 @@ export const task_group_schema = z.object({
             pr: z.number().int().positive().nullable(),
             branch: z.string(),
         }).optional().catch(undefined),
-    })).max(64),
+    })).max(MAX_RUN_STEPS),
 }).refine(g => g.total === g.workers.length && g.ready <= g.total && g.opened <= g.total && g.blockers <= g.total)
-    .refine(g => g.membership === 'open' || (g.workers.length >= 1 && g.workers.length <= 32));
+    .refine(g => g.membership === 'open'
+        ? g.release === 'each' || g.total <= 64
+        : g.total >= 1 && g.total <= 32);
 export type TaskGroup = z.infer<typeof task_group_schema>;

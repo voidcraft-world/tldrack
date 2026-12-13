@@ -11,6 +11,7 @@ from lead_fakes import build, worker_appears, launch_and_start, ok, publish
 from test_lead_unstarted import unstarted
 
 from tldrack import plan_doc, rack_db
+from tldrack.plans import PlanStore
 from tldrack.lead import brief
 from tldrack.lead import cli as lead_cli
 from tldrack.lead.runs import (
@@ -275,6 +276,45 @@ def restarted(tmp_path, fake, clock) -> LeadService:
     rebuilt, _, _ = build(tmp_path, clock)
     rebuilt.bridge, rebuilt.fake = fake.bridge(), fake
     return rebuilt
+
+
+def sized_plan(count):
+    plan = plan_doc.empty_plan("One wave")
+    plan["steps"] = [{**plan["steps"][0], "id": f"P{i}"} for i in range(count)]
+    return plan_doc.checked(plan)
+
+
+@pytest.mark.parametrize("size, limit", [(0, 64), (6, 64), (80, 320)])
+def test_step_limit_counts_all_registrations_and_survives_restart(tmp_path, size, limit):
+    service, fake, clock = build(tmp_path)
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    text = plan_doc.dumps(sized_plan(size)) if size else "# prose"
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": text}, lead))["run"]
+    steps = [{"id": f"S{i}", "title": "t", "brief": "b"} for i in range(1, limit + 1)]
+    ok(service.handle("step", {"steps": steps[:64]}, lead))
+    ok(service.handle("abandon", {"step": "S1", "reason": "superseded"}, lead))
+    service = restarted(tmp_path, fake, clock)
+    if limit > 64:
+        ok(service.handle("step", {"steps": steps[64:]}, lead))
+    status = ok(service.handle("status", {}, lead))
+    assert status["step_limit"] == limit and f"{limit}/{limit} steps registered" in status["text"]
+    code, body = add(service, lead, f"S{limit + 1}")
+    assert code == 400 and f"at most {limit} steps" in body["error"]
+    assert service.runs.run(run_id)["spawn_cap"] == spawn_cap(limit)
+
+
+def test_a_growing_mirror_gives_an_existing_run_room_without_widening_its_wave(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = start_on_plan(service, fake, through_wave=1)
+    mirror = PlanStore(tmp_path / "plans")
+    service.bridge.plan_for_path = mirror.plan_for_path
+    steps = [{"id": f"S{i}", "title": "repair", "brief": "b", "outside_plan": "fix"} for i in range(1, 65)]
+    ok(service.handle("step", {"steps": steps}, lead))
+    assert add(service, lead, "S65", "1.1")[0] == 400
+    mirror.put(service.runs.run(run_id)["plan_path"], sized_plan(85))
+    assert "64/340 steps registered" in ok(service.handle("status", {}, lead))["text"]
+    assert add(service, lead, "S65", "P1")[0] == 403
+    ok(add(service, lead, "S65", "1.1"))
 
 
 def test_a_bounded_run_keeps_its_wave_across_a_restart_and_an_adoption(tmp_path):

@@ -150,6 +150,7 @@ from tldrack.lead.runs import (
     scope_label,
     scope_options,
     scope_refusal,
+    step_limit,
 )
 from tldrack.lead import stall
 from tldrack.lead.subscription import SubscriptionGate
@@ -986,8 +987,10 @@ class LeadService:
         wake = self._wake_of(run, live)  # before the read below marks the events shown
         events = self.runs.take_undelivered(run["id"])
         wait = self.wait_view(run["id"])
+        limit = step_limit(run, self._mirrored_steps(run))
         text = brief.status_text(
             run,
+            step_limit=limit,
             merge=view["merge"],
             ceiling=self.runs.ceiling(run["lead_identity"]),
             steps=view["steps"],
@@ -1014,6 +1017,7 @@ class LeadService:
             "run": run["id"],
             "text": text,
             "next": view["next"],
+            "step_limit": limit,
             # Whole, never cut: `--json` is what a lead reads when the text above shortened one.
             "questions": [
                 {key: q[key] for key in ("id", "step_id", "blocking", "assumption", "text")} for q in view["questions"]
@@ -1558,6 +1562,10 @@ class LeadService:
             **({"label": label} if label else {}),
         }
 
+    def _mirrored_steps(self, run: Mapping) -> int:
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        return len(found["plan"]["steps"]) if found else 0
+
     def verb_step(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
         if run.get("scope") is None:
@@ -1569,6 +1577,7 @@ class LeadService:
                 409,
             )
         items = payload.get("steps") if isinstance(payload.get("steps"), list) else [payload]
+        mirrored_steps = self._mirrored_steps(run)
         added = []
         for item in items:
             if not isinstance(item, Mapping):
@@ -1583,6 +1592,7 @@ class LeadService:
                 after=item.get("after") or (),
                 plan_step=item.get("plan_step"),
                 outside_plan=item.get("outside_plan"),
+                mirrored_steps=mirrored_steps,
             )
             added.append(step["step_id"])
         return 201, {"ok": True, "run": run["id"], "added": added}
