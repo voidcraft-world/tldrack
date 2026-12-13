@@ -5,12 +5,17 @@ uses it only while BOTH hold:
 
 1. the rack's switch, `script_runner` (`features.py`), off on every install until the operator turns
    it on for their own rack; and
-2. the session's own opt-in, chosen at its launch (`/spawn {"runner_trial": true}`) and stamped on its
-   tmux session in the same invocation that starts it (`profiles.spawn_argv`).
+2. the session's own opt-in, chosen at its launch and stamped on its tmux session in the same invocation
+   that starts it (`profiles.spawn_argv`). Two launches take it, both on the same rules and through the
+   same spawn (main.py `spawn_session_now`): `/spawn {"runner_trial": true}` (the rack's RUNNER: a plain
+   session) and `/lead/launch {"runner_trial": true}` (LEAD+RUNNER: a LEAD, whose run then keeps the
+   choice for a RESUME: lead/runs.py § THE SCRIPT RUNNER TRIAL).
 
 Neither is remembered as "on": `RunnerSwitch` reads both at every ask, so switching the rack off
 refuses an opted-in session's next run and its next prompt stops naming the runner, with no restart and
-no session touched. A session is never opted in by default, by a preset, by its parent or by a name.
+no session touched. A session is never opted in by default, by a preset, by its parent or by a name: a
+trial LEAD's workers are not in the trial (lead/service.py `_spawn` sends the worktree plugin no opt-in,
+and that plugin's `/create` forwards none), so its comparison is of the lead's own conversations.
 
 THE OPT-IN IS BOUND TO LINEAGE, NOT TO A NAME. The stamp (`RUNNER_TRIAL_OPTION`) holds the id of the
 lineage it was granted to (`session_lineage.py`), and counts only while it equals the session's own
@@ -29,8 +34,8 @@ spawn, the snapshot and the records read one definition; what they mean is this 
 
 CLAUDE ONLY, FOR THE COMPARISON. The trial compares Claude sessions with and without the runner, so
 every other kind stays out: `/spawn` refuses the opt-in on another kind (AUTO picks among Claude
-accounts only), and `RunnerSwitch` refuses a session whose stamped profile, or whose transcript's
-account, is not one of `RUNNER_KINDS`.
+accounts only; a LEAD is always Claude), and `RunnerSwitch` refuses a session whose stamped profile, or
+whose transcript's account, is not one of `RUNNER_KINDS`.
 
 WHAT AN OPTED-IN SESSION HEARS. The runner is advertised in exactly one place: the answer to a Claude
 `UserPromptSubmit` on the `http` relay (the only relay whose answer reaches the agent), and only while
@@ -71,7 +76,7 @@ RUNNER_PROMPT = (
 )
 
 
-#: `/spawn`'s refusal of an opt-in while the rack's switch is off.
+#: The refusal of an opt-in while the rack's switch is off: `/spawn`'s and `/lead/launch`'s, in the same words.
 SPAWN_RUNNER_OFF = "the script runner is off for this rack: switch it on in Settings first"
 
 

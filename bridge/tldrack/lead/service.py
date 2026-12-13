@@ -165,6 +165,7 @@ from tldrack.lead.tells import (
     refused_body,
     tell_id,
 )
+from tldrack.rack_script.trial import SPAWN_RUNNER_OFF
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
@@ -336,7 +337,8 @@ class Bridge:
     ranked: Callable[[], list[str]]  # launch_pick's order (best first)
     kind_of: Callable[[str], str | None]
     prepare_lineage: Callable[[], dict]
-    # name, profile, prompt, lineage; `model=` / `subagent_model=` only when the launch names one
+    # name, profile, prompt, lineage; `model=` / `subagent_model=` only when the launch names one, `runner_trial=True`
+    # only for a launch into the script runner trial
     spawn: Callable[..., tuple[int, dict]]
     kill: Callable[[str], tuple[int, dict]]
     restamp: Callable[[str, dict], bool]  # set a live session's lineage stamp
@@ -354,6 +356,9 @@ class Bridge:
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
     model_refusal: Callable[..., str | None] = lambda profile, model=None, subagent_model=None: None
+    # The rack's `script_runner` switch, asked at a launch into the trial (runs.py § THE SCRIPT RUNNER TRIAL). A bridge
+    # built without it (a test) has the switch off, as every install starts.
+    runner_on: Callable[[], bool] = lambda: False
     # One `gh` call (lead/merge.py `run_gh`): (exit code, stdout, or the error). Only `lead merge` uses it, and
     # main.py wires the real one: a bridge built without it (a test) never reaches GitHub.
     gh: Callable[[list[str]], tuple[int, str]] = lambda argv: (127, "this bridge has no gh runner")
@@ -866,11 +871,16 @@ class LeadService:
         return 200, {"ok": True, **pair}
 
     def verb_launch(self, payload: Mapping[str, Any], _caller: Caller) -> tuple[int, dict]:
-        """`POST /lead/launch {profile, resume?, model?, worker_model?}` — a new LEAD (or a fresh one
+        """`POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?}` — a new LEAD (or a fresh one
         for a run whose lead is gone). Always a Claude subscription, decided 2026-11-04
         (like AUTO, a LEAD may run on any Claude subscription). The model pair: a
-        RESUME takes its run's, a new lead the request's keys over the standing pair (lead/models.py)."""
+        RESUME takes its run's, a new lead the request's keys over the standing pair (lead/models.py).
+        `runner_trial` (a boolean, default false): launch the lead into the script runner trial, on `/spawn`'s
+        rules; a RESUME takes its run's (runs.py § THE SCRIPT RUNNER TRIAL)."""
         payload = renamed(payload)  # a legacy `crew_model` key (lead/models.py, step 6.8)
+        asked_trial = payload.get("runner_trial", False)
+        if not isinstance(asked_trial, bool):
+            raise LeadError("runner_trial must be true or false")
         wanted = payload.get("profile")
         if not isinstance(wanted, str) or not wanted:
             raise LeadError('profile is required ("auto" or a Claude profile id)')
@@ -904,6 +914,7 @@ class LeadService:
         if refusal:
             raise LeadError(refusal)
         models = {key: value for key, value in (("model", pair["model"]), ("subagent_model", pair["worker_model"])) if value}
+        runner_trial = self._launch_trial(run, payload, asked_trial)
         name = lead_name(profile, self._clock(), live)
         # A plan the operator picked (the PLANS page): its path, as the handler read it from the mirror. The
         # mirror takes any path a local caller pushed, and this one is about to sit in a command a lead will
@@ -926,11 +937,13 @@ class LeadService:
             self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
         except KeyWriteError as err:
             raise LeadError(f"{err}: no lead was started", 503) from err
-        status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models)
+        # The one spawn every session takes stamps the opt-in, and checks the switch again (main.py `spawn_session_now`).
+        trial = {"runner_trial": True} if runner_trial else {}
+        status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models, **trial)
         if status >= 400:
             self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
-        self.runs.note_lead(lineage["id"], name, profile)
+        self.runs.note_lead(lineage["id"], name, profile, runner_trial=runner_trial)
         failed: str | None = None
         if run is not None:
             self.runs.set_run(run["id"], lead_session=name, profile=profile)
@@ -946,8 +959,31 @@ class LeadService:
             "profile": profile,
             "run": run["id"] if run else None,
             **pair,
+            **trial,
             **({"scope_ask_failed": failed} if failed else {}),
         }
+
+    def _launch_trial(self, run: Mapping | None, payload: Mapping[str, Any], asked: bool) -> bool:
+        """Whether this launch starts its lead in the script runner trial, refused BEFORE any key or session exists:
+        the request's choice for a new lead, the run's for a RESUME (runs.py § THE SCRIPT RUNNER TRIAL)."""
+        if run is None:
+            trial = asked
+        else:
+            trial = self.runs.runner_trial(run["lead_identity"])
+            if "runner_trial" in payload and asked != trial:
+                was = "was" if trial else "was not"
+                raise LeadError(
+                    f"{run['id']}'s lead {was} launched into the script runner trial, and a RESUME launches its new lead "
+                    "the same way: a run never changes arm"
+                )
+        if trial and not self.bridge.runner_on():
+            if run is None:
+                raise LeadError(SPAWN_RUNNER_OFF)
+            raise LeadError(
+                f"{run['id']}'s lead was launched into the script runner trial, and a RESUME launches its new lead the "
+                f"same way, but {SPAWN_RUNNER_OFF}"
+            )
+        return trial
 
     def _pick_claude(self) -> str | None:
         claude = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) == "claude"]
@@ -1735,6 +1771,8 @@ class LeadService:
             status, body = self._wt("POST", "/group-join", join, repo=run.get("repo"))
             if status >= 400:
                 return self._spawn_failed(run, step, body.get("error") or "could not join the run's task group")
+        # No `runner_trial`, whatever the lead's: a worker is never opted in by its parent (runs.py § THE SCRIPT
+        # RUNNER TRIAL).
         request = {
             "branch": branch,
             "profile": profile,
@@ -2839,6 +2877,20 @@ class LeadService:
             raise LeadError(f"{run['id']} has ended", 409)
         if self._lead_row(run, live) is not None:
             raise LeadError(f"{run['id']} already has a live lead", 409)
+        # An adoption replaces the adopter's lineage, which its trial stamp is bound to (runs.py § THE SCRIPT RUNNER
+        # TRIAL): never across arms, and never out of the trial unseen.
+        if self.runs.runner_trial(run["lead_identity"]):
+            raise LeadError(
+                f"{run['id']}'s lead was launched into the script runner trial: RESUME it from the rack, which launches "
+                "its new lead the same way",
+                409,
+            )
+        if self.runs.runner_trial(identity):
+            raise LeadError(
+                "this lead was launched into the script runner trial, bound to its own lineage, which an adoption "
+                f"replaces: RESUME {run['id']} from the rack instead",
+                409,
+            )
         own = dict(row.get("lineage") or {})
         # The key first, the identity after: a key that fails to write leaves the pane as it was, and a pane
         # that never got the run's identity (a crash here, a failed restamp) still wears its own, which is what

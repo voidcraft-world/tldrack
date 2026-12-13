@@ -9,8 +9,9 @@ description: Use the rack's script runner (`tldrack run`) — EXPERIMENTAL and o
 
 1. the operator's rack-wide switch: Settings → FEATURES → **Script runner** (`script_runner` in
    `bridge/tldrack/features.py`, off on every install);
-2. the session's own opt-in, chosen when it was launched: the **RUNNER** choice on the launch fork
-   (Claude sessions only).
+2. the session's own opt-in, chosen when it was launched: **RUNNER** (a session) or **LEAD+RUNNER**
+   (a LEAD) on the launch fork, Claude sessions only. A LEAD's workers are never opted in: who may, and
+   why, is owned by `bridge/tldrack/rack_script/trial.py`.
 
 Both are read at every call, so neither can be assumed from an earlier turn. Your prompt says so when
 both hold. Without that line, do not try the runner: it refuses with exit 3 and prints nothing.

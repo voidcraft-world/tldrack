@@ -161,6 +161,26 @@ hold as it is: a run held before its lead's host died is still held under the le
   operator as `by`; never a claim a pane name alone makes.
 - Every door that hands a lead its run's news as work to do reads the hold first: NEXT, the wake and LEAD STALLED
   here, and any other added later.
+
+── THE SCRIPT RUNNER TRIAL ───────────────────────────────────────────────────
+Whether a lead runs in the script runner trial is the operator's choice at its launch (`POST /lead/launch
+{"runner_trial": true}`, the rack's LEAD+RUNNER). What the trial is, the switch and the stamp: owned by
+rack_script/trial.py — see the note there. The launch stamps the lead through the one spawn every session takes; this
+store keeps only the CHOICE, so a run never changes arm because someone else leads it next.
+
+- Stored in `lead_sessions.runner_trial` (rack_db.py V18), keyed by the lead's identity like the merge setting and
+  written by the launch (`note_lead`). A run reads its lead identity's value (`runner_trial`); a lead launched
+  before V18 reads no, which is what every lead was.
+- RESUME launches the new lead the same way, under the run's identity, so its stamp binds to the run's lineage. A
+  RESUME that asks for the other arm is refused. So is a RESUME of a trial run while the rack's switch is off, in
+  the switch's own words, never launched outside the trial instead: a lead started without the stamp would sit in
+  the trial's OFF arm the moment the switch came back, and the comparison would count one run in both arms.
+  Switching the runner on to resume costs nothing, since an opted-in session uses nothing while the switch is off.
+- `adopt` never carries a run across arms: it is refused when the run or the adopter was launched into the trial.
+  The adopter's stamp is bound to its own lineage, which the adoption replaces with the run's, so even a trial lead
+  adopting a trial run would drop out of the trial unseen. Such a run changes lead by RESUME.
+- A worker is never opted in, whatever its lead: trial.py's "never by its parent". A step's worktree `/create`
+  carries no opt-in (service.py `_spawn`), and a test pins it, so a change to that is a decision.
 """
 
 from __future__ import annotations
@@ -530,15 +550,26 @@ class LeadRuns:
 
     # ── lead sessions ─────────────────────────────────────────────────────────
 
-    def note_lead(self, identity: str, session: str, profile: str | None) -> None:
+    def note_lead(self, identity: str, session: str, profile: str | None, *, runner_trial: bool = False) -> None:
         """A LEAD launch (or a RESUME, which re-notes its run's identity and keeps its merge setting). A new
-        lead starts on the merge setting the operator last set on any lead (§ THE MERGE SETTING)."""
+        lead starts on the merge setting the operator last set on any lead (§ THE MERGE SETTING). `runner_trial`
+        is the launch's choice (§ THE SCRIPT RUNNER TRIAL); a RESUME passes its run's, so it never moves."""
         with self.db.write() as conn:
             conn.execute(
-                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(identity) DO UPDATE SET session = excluded.session, profile = excluded.profile",
-                (identity, session, profile, self._clock(), self._last_merge(conn)),
+                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge, runner_trial) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(identity) DO UPDATE SET session = excluded.session, "
+                "profile = excluded.profile, runner_trial = excluded.runner_trial",
+                (identity, session, profile, self._clock(), self._last_merge(conn), int(runner_trial)),
             )
+
+    def runner_trial(self, identity: str | None) -> bool:
+        """Was the lead with this identity launched into the script runner trial (§ THE SCRIPT RUNNER TRIAL)? An
+        identity with no launch noted (a run older than the record) was not."""
+        if not identity:
+            return False
+        with self.db.read() as conn:
+            row = conn.execute("SELECT runner_trial FROM lead_sessions WHERE identity = ?", (identity,)).fetchone()
+        return row is not None and row["runner_trial"] == 1
 
     @staticmethod
     def _last_merge(conn: sqlite3.Connection) -> str:

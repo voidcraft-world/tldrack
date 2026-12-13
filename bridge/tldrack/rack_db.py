@@ -343,6 +343,13 @@ CREATE TABLE checklist_items (
 );
 """
 
+#: Whether a lead was launched into the script runner trial (1) or not (0), keyed like its merge setting by the lead's
+#: identity, so its run, a RESUME of it and an adoption all read the one launch's choice: owned by lead/runs.py § THE
+#: SCRIPT RUNNER TRIAL — see the note there. A lead launched before this rung reads 0, which is what every lead was.
+_SCHEMA_V18 = """
+ALTER TABLE lead_sessions ADD COLUMN runner_trial INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -361,6 +368,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V15,
     _SCHEMA_V16,
     _SCHEMA_V17,
+    _SCHEMA_V18,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

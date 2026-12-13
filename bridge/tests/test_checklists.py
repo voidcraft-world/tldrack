@@ -186,11 +186,11 @@ def test_a_v16_file_climbs_to_v17_in_place_and_keeps_what_it_held(tmp_path):
     conn.execute("INSERT INTO memory_scopes (kind, scope_id, last_rev) VALUES ('rack', 'r', 1)")
     conn.execute("COMMIT")
     conn.close()
-    assert rack_db.SCHEMA_VERSION == 17
+    assert rack_db.SCHEMA_VERSION >= 17
     store = ChecklistStore(RackDb(path), clock=Clock())
     assert store.sync(OWNER, "rs-dev-a", parsed())["progress"]["done"] == 2
     with RackDb(path).read() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == rack_db.SCHEMA_VERSION
         assert conn.execute("SELECT last_rev FROM memory_scopes WHERE scope_id = 'r'").fetchone()[0] == 1
     assert len(list(rack_db._statements(rack_db.MIGRATIONS[16]))) == 3
 

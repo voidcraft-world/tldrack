@@ -25,11 +25,12 @@ from tldrack.features import SCRIPT_RUNNER, FeatureSwitches
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
+from tldrack.rack_db import RackDb
 from tldrack.profiles import RUNNER_TRIAL_OPTION, Profile, ProfileRegistry, runner_trial_args
 from tldrack.rack_script import trial
 from tldrack.rack_script.cli import RACK_TYPES
 from tldrack.rack_script.script_runs import NO_PANE, RUNNER_OFF, SESSION_OFF
-from tldrack.rack_script.trial import RUNNER_PROMPT
+from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF
 from tldrack.rack_script.trial_arms import TrialArmLog
 from tldrack.restore import plan_restore, restore_argv
 from tldrack.session_records import SessionRecordStore
@@ -75,6 +76,18 @@ def stamps(monkeypatch):
 @pytest.fixture
 def rack(tmp_path, stamps):
     """A handler with the production access (the switch, then the stamps), its switch ON."""
+    return make_rack(tmp_path, stamps)
+
+
+@pytest.fixture
+def lead_rack(tmp_path, stamps, monkeypatch):
+    """`rack` with a rack database, so it has the LEAD launch (lead/service.py), on a signed-in subscription."""
+    h = make_rack(tmp_path, stamps, rack_db=RackDb(tmp_path / "rack.sqlite"))
+    monkeypatch.setattr(h.registry, "auth_info", lambda _profile, **_k: {"signed_in": True, "billing": "subscription"})
+    return h
+
+
+def make_rack(tmp_path, stamps, **extra):
     (tmp_path / ".claude-a").mkdir()
     registry = ProfileRegistry(
         [
@@ -107,6 +120,7 @@ def rack(tmp_path, stamps):
         settings=DEV_SETTINGS,
         features=switches,
         trial_arms=TrialArmLog(tmp_path / "trial-arms.jsonl"),
+        **extra,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -121,6 +135,7 @@ def rack(tmp_path, stamps):
     h.switches, h.store, h.records, h.registry, h.tmp = switches, store, records, registry, tmp_path
     h.stamps, h.reads = stamps
     h.panes, h.pane_sessions = panes, pane_sessions
+    h.rack_db = extra.get("rack_db")
     return h
 
 
@@ -300,6 +315,72 @@ def test_a_spawn_opts_in_only_when_asked_and_binds_the_stamp_to_its_own_lineage(
     assert option(argv, RUNNER_TRIAL_OPTION) is None, "no opt-in is ever a default"
     status, body, (argv,) = spawn(rack, monkeypatch, {"name": "rs-dev-c", "profile": "claude-a", "runner_trial": False})
     assert status == 201 and option(argv, RUNNER_TRIAL_OPTION) is None
+
+
+def lead_launch(h, monkeypatch, body: dict) -> tuple[int, dict, list[list[str]]]:
+    """`POST /lead/launch` as the rack's fork sends it: the tmux invocations it ran, and its answer. No model pair, so
+    no `claude --version` is asked for one (lead/models.py)."""
+    body = {"model": None, "worker_model": None, **body}
+    calls: list[list[str]] = []
+    monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    raw = json.dumps(body).encode()
+    h.path = "/lead/launch"
+    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+    h.rfile = io.BytesIO(raw)
+    h._handle_lead_verb()
+    return h.recorded.status, h.recorded.body, [argv for argv in calls if "new-session" in argv]
+
+
+def lead_records(h) -> tuple[int, int]:
+    """How many lead keys and lead launches the store holds."""
+    with h.rack_db.read() as conn:
+        return (
+            conn.execute("SELECT COUNT(*) FROM lead_keys").fetchone()[0],
+            conn.execute("SELECT COUNT(*) FROM lead_sessions").fetchone()[0],
+        )
+
+
+def test_a_lead_launched_into_the_trial_is_in_the_on_arm_hears_the_runner_and_its_worker_does_not(lead_rack, monkeypatch):
+    status, body, (argv,) = lead_launch(lead_rack, monkeypatch, {"profile": "claude-a", "runner_trial": True})
+    assert status == 201 and body["runner_trial"] is True, body
+    lineage = json.loads(option(argv, "@vc_lineage"))
+    assert option(argv, RUNNER_TRIAL_OPTION) == lineage["id"], "stamped in the one invocation, bound to its lineage"
+    # The lead is live: tmux shows its stamps and its pane, and a worker it spawned beside it, stamped by no one.
+    lead = body["session"]
+    lead_rack.stamps[lead] = (lineage, lineage["id"], "claude-a")
+    lead_rack.stamps["wt-step-s1"] = ({"id": LINEAGE_C, "parent_id": lineage["id"]}, "", "claude-a")
+    lead_rack.panes.update({"%4": lead, "%5": "wt-step-s1"})
+    lead_rack.pane_sessions.invalidate()
+    assert RUNNER_PROMPT in prompt_context(lead_rack, "%4", CONV_A)
+    assert access(lead_rack, "%4") == (200, {"ok": True, "session": lead})
+    assert RUNNER_PROMPT not in prompt_context(lead_rack, "%5", CONV_B)
+    assert access(lead_rack, "%5")[1]["code"] == SESSION_OFF
+    assert logged_arms(lead_rack) == [(CONV_A, "on", lead), (CONV_B, "off", "wt-step-s1")]
+
+
+def test_with_the_switch_off_a_lead_launch_into_the_trial_starts_nothing_and_leaves_no_key(lead_rack, monkeypatch):
+    switch(lead_rack, False)
+    status, body, calls = lead_launch(lead_rack, monkeypatch, {"profile": "claude-a", "runner_trial": True})
+    assert (status, body["error"], calls) == (400, SPAWN_RUNNER_OFF, [])
+    assert lead_records(lead_rack) == (0, 0)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None, {}])
+def test_a_lead_launch_takes_the_opt_in_as_a_boolean_only(lead_rack, monkeypatch, value):
+    status, body, calls = lead_launch(lead_rack, monkeypatch, {"profile": "claude-a", "runner_trial": value})
+    assert (status, calls) == (400, []) and "runner_trial" in body["error"]
+    assert lead_records(lead_rack) == (0, 0)
+
+
+def test_a_plain_lead_launch_is_in_the_off_arm(lead_rack, monkeypatch):
+    status, body, (argv,) = lead_launch(lead_rack, monkeypatch, {"profile": "claude-a"})
+    assert status == 201 and "runner_trial" not in body and option(argv, RUNNER_TRIAL_OPTION) is None
 
 
 @pytest.mark.parametrize("value", ["yes", 1, None, {}])

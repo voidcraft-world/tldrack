@@ -570,6 +570,14 @@ class TestPermissionMode:
         assert profiles.spawned[-1][0] == "claude-a"
         assert plugin._creates.get("feature") is None  # finished cleanly
 
+    def test_a_worker_is_never_opted_into_the_script_runner_trial(self, profiled, monkeypatch):
+        # The trial's opt-in is given at a launch, never by a parent (bridge/tldrack/rack_script/trial.py): a LEAD's
+        # worker starts here, so a `runner_trial` a request carried never reaches the host's spawn.
+        plugin, profiles = profiled
+        status, body = plugin._handle_create({}, {"branch": "feature", "runner_trial": True})
+        assert status == 202 and "runner_trial" not in body
+        assert "runner_trial" not in self.run_worker(plugin, profiles, monkeypatch)["kw"]
+
     @pytest.mark.parametrize("mode", ["bypassPermissions", "AUTO", 1, ["auto"]])
     def test_an_unknown_mode_refuses_before_anything_starts(self, profiled, monkeypatch, mode):
         plugin, profiles = profiled

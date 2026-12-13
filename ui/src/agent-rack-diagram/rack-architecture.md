@@ -244,7 +244,9 @@ asked at every prompt and every run, so switching the rack off refuses an opted-
 flowchart TD
     switch["Settings: Script runner<br/>features.json, off by default"]
     launch["LAUNCH fork › RUNNER<br/>Claude only, drawn only while on"]
+    leadlaunch["LAUNCH fork › LEAD+RUNNER<br/>a LEAD; its workers never"]
     spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
+    leadspawn["POST /lead/launch runner_trial<br/>the same spawn and stamp<br/>its run keeps the choice for a RESUME"]
     access["RunnerSwitch (bridge)<br/>switch, then the pane's own opt-in<br/>a rename keeps it, a reused name never has it"]
     prompt["UserPromptSubmit answer<br/>names tldrack run, to that session only"]
     cli["tldrack run · --api<br/>Node in the agent's own shell"]
@@ -253,6 +255,7 @@ flowchart TD
     recent["Rack SCRIPT RUNS<br/>live rows, a run's timeline, its source on demand<br/>no request at all while off"]
     switch --> access
     launch --> spawn --> access
+    leadlaunch --> leadspawn --> spawn
     access -->|"yes"| prompt
     cli -->|"GET /script-runs/access, then POST start · end"| runs
     cli -->|"POST /script-runs/trace while it runs"| trace
