@@ -1,9 +1,9 @@
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { map_station, type StationId } from './activity-stations.ts';
-export type { StationId } from './activity-stations.ts';
 import type { ActivityHistory } from './activity-history.ts';
 import type { BoardSize } from './activity-map-layout.ts';
 import { draw_activity_map, STATIONS, truncate } from './activity-map-renderer.ts';
+export type { StationId } from './activity-stations.ts';
 
 interface Board extends ActivityHistory {
     model?: string;
