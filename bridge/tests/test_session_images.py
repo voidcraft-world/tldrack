@@ -22,7 +22,7 @@ from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
-from tldrack.session_images import SessionImages, Source, claude_images, codex_images
+from tldrack.session_images import Prompt, SessionImages, Source, claude_images, claude_prompt, codex_images, pair, read_prompt
 from tldrack.session_records import SessionRecordStore
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
@@ -341,6 +341,164 @@ def test_a_rename_moves_everything_and_an_end_drops_it(tmp_path):
     assert images.read("new", draft, None) is None and images.listing("new", None)["drafts"] == []
 
 
+# ── a draft taken out of its prompt ─────────────────────────────────────────
+
+RULE = "─" * 60
+
+
+def claude_pane(draft: str, above: str = "", top: str = RULE) -> str:
+    """A Claude Code pane as tmux captures it: what is above the input, the ruled box, the footer."""
+    return f"{above}\n{top}\n{draft}\n{RULE}\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+
+
+class Pane:
+    """What `look` answers: the pane a test sets, read the way the bridge reads Claude's. `looks`
+    counts the tmux calls it stands for."""
+
+    def __init__(self, text: str | None = None) -> None:
+        self.text = text
+        self.looks = 0
+
+    def __call__(self, session: str) -> Prompt | None:
+        self.looks += 1
+        return claude_prompt(self.text) if self.text is not None else None
+
+
+def drafts_of(images: SessionImages, source: Source | None = None, session: str = "vc-1") -> list[str]:
+    return [draft["id"] for draft in images.listing(session, source)["drafts"]]
+
+
+def test_a_claude_pane_is_read_for_the_marks_it_draws():
+    assert claude_prompt(claude_pane("❯ look at [Image #1] and [Image #2]")) == Prompt(
+        frozenset({1, 2}), "lookat[Image#1]and[Image#2]", True
+    )
+    assert claude_prompt(claude_pane("❯ ")) == Prompt(frozenset(), "", True), "an empty box is a whole reading"
+    wrapped = claude_prompt(claude_pane("❯ a long line that the narrow pane wraps right at the mark [Image\n  #12] here"))
+    assert wrapped is not None and wrapped.marks == {12}, "the box wraps a mark at its space"
+    queued = claude_prompt(claude_pane("❯ ", above="❯ sent earlier [Image #3]\n\n  ❯ queued behind the turn [Image #4]"))
+    assert queued is not None and queued.marks == {3, 4}, "a mark counts wherever the pane draws it"
+    titled = claude_prompt(claude_pane("❯ [Image #5]", top="─" * 40 + " lead run ─"))
+    assert titled is not None and titled.marks == {5}, "a named session titles its box"
+
+    scrolled = claude_prompt(claude_pane("  the end of a long draft", top="─" * 20 + " ↑ 2 more " + "─" * 20))
+    assert scrolled == Prompt(frozenset(), "theendofalongdraft", False), "a mark above the fold is not on the pane"
+    assert claude_prompt("Do you want to proceed?\n❯ 1. Yes\n  2. No\n") is None, "no input box: nothing can be said"
+    assert claude_prompt("") is None
+
+
+def test_only_a_measured_cli_costs_a_look_at_its_pane():
+    asked: list[str] = []
+
+    def capture(pane: str | None = claude_pane("❯ [Image #1]")):
+        asked.append("tmux")
+        return pane
+
+    assert read_prompt("claude", capture) == Prompt(frozenset({1}), "[Image#1]", True)
+    assert read_prompt("claude", lambda: None) is None and read_prompt("claude", lambda: "") is None, "tmux gave nothing"
+    assert asked == ["tmux"]
+    assert read_prompt("codex", capture) is None and read_prompt("shell", capture) is None and read_prompt(None, capture) is None
+    assert asked == ["tmux"], "a CLI nobody measured is never captured"
+
+
+def waiting(*leasts: int) -> list[dict]:
+    return [{"n": None, "least": least} for least in leasts]
+
+
+def test_a_mark_goes_to_the_draft_it_was_drawn_for():
+    def paired(drafts: list[dict], *marks: int) -> list[int | None]:
+        pair(drafts, frozenset(marks))
+        return [draft["n"] for draft in drafts]
+
+    assert paired(waiting(5, 6), 5, 6) == [5, 6]
+    assert paired(waiting(5, 6), 5) == [5, None], "the second is not drawn yet, or was taken out"
+    assert paired(waiting(5, 6), 6) == [None, 6], "the first was taken out before anyone looked"
+    assert paired(waiting(5, 6), 10, 11) == [10, 11], "pictures that came another way moved the numbers on"
+    assert paired(waiting(5), 4) == [None], "a number known before the upload is another picture's"
+    assert paired([{"n": 5, "least": 5}, *waiting(6)], 5, 6) == [5, 6], "a pair is never given twice"
+    assert paired([*waiting(5), {"n": 6, "least": 6}], 6, 7) == [None, 6], "nor a mark newer than a newer draft's"
+    assert paired([*waiting(5), {"n": 7, "least": 6}], 6, 7) == [6, 7]
+
+
+def test_a_draft_taken_out_of_the_prompt_is_not_listed_and_an_undo_lists_it_again(tmp_path):
+    clock, pane = Clock(), Pane(claude_pane("❯ "))
+    images = SessionImages(clock=clock, look=pane)
+    assert drafts_of(images) == [] and pane.looks == 0, "a session with no draft costs no look at its pane"
+    draft = images.note_draft("vc-1", upload(tmp_path, "a.png"))
+    assert drafts_of(images) == [draft], "the paste is still on its way to the screen"
+    pane.text = claude_pane("❯ what is [Image #1]")
+    clock.now += 60
+    assert drafts_of(images) == [draft]
+
+    pane.text = claude_pane("❯ what is")  # one backspace over the mark
+    assert drafts_of(images) == [], "the report of 2026-12-13: an empty prompt under a DRAFT thumbnail"
+    assert images.read("vc-1", draft, None) == (PNG, "image/png"), "taken out is a reading: the draft is kept"
+    pane.text = claude_pane("❯ what is [Image #1]")  # the operator's undo
+    assert drafts_of(images) == [draft]
+
+    pane.text = claude_pane("❯ ", above="  ❯ what is [Image #1]")  # queued behind a running turn
+    assert drafts_of(images) == [draft], "a mark counts wherever the pane draws it"
+    pane.text = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n"
+    assert drafts_of(images) == [draft], "a dialog over the input: the pane cannot say"
+    pane.text = None
+    assert drafts_of(images) == [draft], "nor can a CLI nobody measured, or a tmux that did not answer"
+    pane.text = claude_pane("  the end of a long draft", top="─" * 20 + " ↑ 2 more " + "─" * 20)
+    assert drafts_of(images) == [draft], "nor a box scrolled past its start"
+
+
+def test_a_draft_that_never_got_a_mark_is_dropped_once_its_paste_had_time_to_be_drawn(tmp_path):
+    clock, pane = Clock(), Pane(claude_pane("❯ "))
+    images = SessionImages(clock=clock, look=pane)
+    draft = images.note_draft("vc-1", upload(tmp_path, "a.png"))
+    clock.now += session_images.DRAFT_SETTLE_SECONDS - 1
+    assert drafts_of(images) == [draft]
+    clock.now += 2
+    assert drafts_of(images) == [] and images.read("vc-1", draft, None) is None, "pasted and deleted between two looks"
+    pane.text = claude_pane("❯ [Image #1]")
+    assert drafts_of(images) == [], "a later picture from another road is not that draft"
+
+    kept = images.note_draft("vc-1", upload(tmp_path, "tldrack-image-k3pt.png"))
+    clock.now += 60
+    pane.text = claude_pane("❯ see '/tmp/tldrack-image-\n  k3pt.png' and [Image #1]")
+    assert drafts_of(images) == [kept], "a path the CLI left as text is its picture, wrapped or not"
+
+
+def test_each_draft_follows_its_own_mark(tmp_path):
+    clock, pane = Clock(), Pane(claude_pane("❯ "))
+    images, source = SessionImages(clock=clock, look=pane), Source("claude", str(tmp_path / "t.jsonl"))
+    write_lines(tmp_path / "t.jsonl", claude_entry([JPEG, JPEG], ids=[1, 2], timestamp="2020-01-01T00:00:00Z"))
+    assert [image["n"] for image in images.listing("vc-1", source)["images"]] == [1, 2]
+    first = images.note_draft("vc-1", upload(tmp_path, "a.png"))
+    pane.text = claude_pane("❯ [Image #3]")
+    second = images.note_draft("vc-1", upload(tmp_path, "b.png"))
+    pane.text = claude_pane("❯ [Image #3] and [Image #4]")
+    clock.now += 60
+    assert drafts_of(images, source) == [first, second]
+    pane.text = claude_pane("❯ and [Image #4]")
+    assert drafts_of(images, source) == [second], "the first was taken out, the second is still in the prompt"
+    pane.text = claude_pane("❯ [Image #3] and")
+    assert drafts_of(images, source) == [first]
+
+    # A number the record holds is a sent picture still on screen, or one typed to point at it.
+    pane.text = claude_pane("❯ like [Image #2] but", above="❯ earlier [Image #1] [Image #2]")
+    third = images.note_draft("vc-1", upload(tmp_path, "c.png"))
+    clock.now += 60
+    assert drafts_of(images, source) == [], "pasted, then deleted: `[Image #2]` in the prompt is not it"
+    assert images.read("vc-1", third, None) is None
+
+
+def test_a_second_paste_is_told_from_a_first_one_deleted_before_anyone_looked(tmp_path):
+    clock, pane = Clock(), Pane(claude_pane("❯ "))
+    images = SessionImages(clock=clock, look=pane)
+    wrong = images.note_draft("vc-1", upload(tmp_path, "wrong.png"))  # drawn as #1, deleted, and no canvas was open
+    clock.now += 2
+    right = images.note_draft("vc-1", upload(tmp_path, "right.png"))  # the upload itself looks: still no mark
+    pane.text = claude_pane("❯ [Image #2]")
+    assert drafts_of(images) == [wrong, right], "the first paste may still be on its way to the screen"
+    clock.now += session_images.DRAFT_SETTLE_SECONDS
+    assert drafts_of(images) == [right], "the mark is the second upload's, and the first has had its time"
+    assert images.read("vc-1", wrong, None) is None
+
+
 # ── which record a session writes ───────────────────────────────────────────
 
 
@@ -553,6 +711,22 @@ def test_an_upload_that_names_its_session_is_a_draft_until_that_session_is_promp
 
     assert call(port, "POST", "/hook?event=UserPromptSubmit&session=vc-1", {"prompt": "what is this?"})[0].status == 200
     assert images_of(port, "vc-1")["drafts"] == [], "sent with that prompt, or taken out of it"
+
+
+def test_the_bridge_reads_a_claude_sessions_pane_and_no_other(bridge, monkeypatch):
+    port, _, _ = bridge
+    panes = {"vc-1": claude_pane("❯ "), "vc-2": "› Ask Codex to do anything\n"}
+    asked: list[str] = []
+    monkeypatch.setattr(main_module, "capture_pane", lambda session: asked.append(session) or panes[session])
+    assert call(port, "GET", "/snapshot")[0].status == 200  # the pass that records each live session, and its profile
+    for session in panes:
+        assert call(port, "POST", "/images", {"data": b64(PNG), "session": session})[0].status == 201
+    panes["vc-1"] = claude_pane("❯ [Image #1]")
+    assert len(images_of(port, "vc-1")["drafts"]) == len(images_of(port, "vc-2")["drafts"]) == 1
+    panes["vc-1"] = claude_pane("❯ ")
+    assert images_of(port, "vc-1")["drafts"] == [], "taken out of the prompt: the pane says so"
+    assert len(images_of(port, "vc-2")["drafts"]) == 1, "Codex is not measured: its draft waits for its prompt"
+    assert set(asked) == {"vc-1"}
 
 
 def test_a_rename_carries_the_drafts_and_a_kill_drops_them(bridge):

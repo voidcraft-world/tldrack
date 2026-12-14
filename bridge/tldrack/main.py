@@ -102,7 +102,7 @@ from tldrack.rack_script.trial_arms import TrialArmLog, resolve_arms_path
 from tldrack import plan_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
-from tldrack.pane_typist import draft_line
+from tldrack.pane_typist import capture_pane, draft_line
 from tldrack.plan_doc import PlanError
 from tldrack import checklists as checklists_mod
 from tldrack.checklists import ChecklistError, ChecklistStore
@@ -273,7 +273,7 @@ from tldrack.transcript import (
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
 from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_path
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
-from tldrack.session_images import SessionImages, Source
+from tldrack.session_images import Prompt, SessionImages, Source, read_prompt, record_kind
 from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
 from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
@@ -1159,9 +1159,17 @@ def build_status_handler(
     # One tracker per server: tails each session's Claude transcript incrementally
     # to surface the running model + cumulative token usage on POST /hook.
     transcripts = TranscriptTracker()
+
+    def prompt_look(session: str) -> Prompt | None:
+        """What `session`'s pane shows of its prompt's pictures: owned by session_images.py § A DRAFT
+        TAKEN OUT — see the note there. The CLI is the one `image_source` reads the record of."""
+        record = records.get(session) if records is not None else None
+        kind = "claude" if transcripts.paths().get(session) is not None else record_kind(record, profiles)
+        return read_prompt(kind, lambda: capture_pane(session))
+
     # Which picture is `[Image #N]` in each session's prompts, and the uploads not sent yet
     # (session_images.py). In memory: the index is rebuilt from the record on the next read.
-    prompt_images = SessionImages()
+    prompt_images = SessionImages(look=prompt_look)
 
     def image_source(session: str) -> Source | None:
         """The record whose pictures `session` shows: owned by session_images.py (`SessionImages.source`)
