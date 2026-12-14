@@ -95,12 +95,12 @@ export function plan_tiles(
 }
 
 /**
- * Is LEAD+RUNNER drawn beside LEAD THIS PLAN? The LAUNCH fork's own rule, asked for AUTO: a LEAD's AUTO picks among
- * the Claude accounts only, so the chip always launches Claude. `lead` is the last `/lead/state` (null: this bridge
+ * Is LEAD+RUNNER drawn beside LEAD THIS PLAN? The LAUNCH fork's own rule, asked for AUTO: the bridge selects
+ * an eligible account at launch. `lead` is the last `/lead/state` (null: this bridge
  * launches no LEAD), `runner_on` the operator's switch. Owned by `agent-rack/launch-fork.ts` — see the note there.
  */
 export function offers_lead_runner(lead: LeadState | null | undefined, runner_on: boolean): boolean {
-    return fork_offers({ lead_available: !!lead, runner_on, launches_claude: true }).lead_runner;
+    return fork_offers({ lead_available: !!lead, runner_on, eligible: true }).lead_runner;
 }
 
 /**

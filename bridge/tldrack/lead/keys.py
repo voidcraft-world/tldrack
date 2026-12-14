@@ -20,11 +20,13 @@ HOW THE LEAD FINDS IT. Claude Code puts its conversation id in every command it 
 that id survives a resume, in tmux or not (a park is the move that changes it: § A PARKED LEAD). The CLI reads the file that id names, else (in a pane, with no id)
 the slot its pane's lineage names, and sends the token in `KEY_HEADER` on every LEAD verb (lead/cli.py). The
 launch knows the conversation before the lead does: it starts Claude with `--session-id <uuid>` it minted,
-writes the file first, then spawns. A rebind answers with the token itself, and the CLI writes it into ITS
+writes the file first, then spawns. Codex assigns its own thread id. Its first LEAD call binds
+`CODEX_THREAD_ID` through the same pane and hook proof as a rebind. RESUME revokes the old key before
+launching Codex, even if the new thread never binds. A rebind answers with the token itself, and the CLI writes it into ITS
 OWN directory: so a CLI whose state role differs from the bridge's still keeps what it was given.
 
 WHEN IT CHANGES.
-- Launch: a new identity gets a key bound to the conversation the launch minted.
+- Launch: Claude binds at launch and Codex on the first verified call.
 - RESUME (a fresh lead wearing a run's identity) and `lead adopt` (a launched lead taking a run over): the
   run's identity is re-issued to the new conversation. The old conversation's file is deleted and its digest
   replaced, so a lead still running somewhere else (the case this exists for) loses its authority at once.
@@ -105,6 +107,7 @@ from tldrack.rack_db import RackDb
 KEY_HEADER = "X-VC-Lead-Key"
 #: The conversation id Claude Code exports to every command it runs, in tmux or not.
 CONVERSATION_ENV = "CLAUDE_CODE_SESSION_ID"
+CODEX_CONVERSATION_ENV = "CODEX_THREAD_ID"
 KEY_DIR_NAME = "lead-keys"
 TOKEN_BYTES = 32
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -196,10 +199,16 @@ def read_slot(directory: Path, lineage: object) -> str | None:
     return _read(slot_file(directory, lineage)) if isinstance(lineage, str) and lineage else None
 
 
+def own_conversation() -> str | None:
+    """The thread named by the CLI in this shell. A tmux server can carry a stale Claude id into Codex."""
+    value = os.environ.get(CODEX_CONVERSATION_ENV) or os.environ.get(CONVERSATION_ENV)
+    return value if conversation_ok(value) else None
+
+
 def own_key(lineage: str | None = None) -> str | None:
-    """The calling process's key: its conversation's file when Claude Code names one, else its pane's slot."""
+    """The calling process's key: its conversation's file when the CLI names one, else its pane's slot."""
     directory = key_dir()
-    return read_key(directory, os.environ.get(CONVERSATION_ENV)) or read_slot(directory, lineage)
+    return read_key(directory, own_conversation()) or read_slot(directory, lineage)
 
 
 def write_key(path: Path, token: str) -> None:

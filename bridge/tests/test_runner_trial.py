@@ -92,7 +92,7 @@ def make_rack(tmp_path, stamps, **extra):
     registry = ProfileRegistry(
         [
             Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True),
-            Profile("codex", "CX", "codex", str(tmp_path / ".codex"), False),
+            Profile("custom-cx", "CX", "codex", str(tmp_path / ".codex"), False, ("-m", "example-model")),
             Profile("shell", "SH", "shell", None, False),
         ],
         "claude-a",
@@ -320,7 +320,8 @@ def test_a_spawn_opts_in_only_when_asked_and_binds_the_stamp_to_its_own_lineage(
 def lead_launch(h, monkeypatch, body: dict) -> tuple[int, dict, list[list[str]]]:
     """`POST /lead/launch` as the rack's fork sends it: the tmux invocations it ran, and its answer. No model pair, so
     no `claude --version` is asked for one (lead/models.py)."""
-    body = {"model": None, "worker_model": None, **body}
+    if body.get("profile") == "claude-a":
+        body = {"model": None, "worker_model": None, **body}
     calls: list[list[str]] = []
     monkeypatch.setattr(main_module, "list_tmux_sessions", dict)
 
@@ -389,33 +390,95 @@ def test_a_spawn_takes_the_opt_in_as_a_boolean_only(rack, monkeypatch, value):
     assert status == 400 and "runner_trial" in body["error"] and calls == []
 
 
-@pytest.mark.parametrize("profile", ["codex", "shell"])
-def test_an_unsupported_provider_cannot_opt_in(rack, monkeypatch, profile):
+def test_codex_launch_requires_reply_hooks_and_preserves_profile_args(lead_rack, monkeypatch):
+    h = lead_rack
+    body = {"profile": "custom-cx", "runner_trial": True}
+    status, refused, calls = lead_launch(h, monkeypatch, body)
+    assert status == 400 and "--profile custom-cx" in refused["error"] and not calls
+    assert lead_records(h) == (0, 0)
+    status, refused, calls = spawn(h, monkeypatch, {"name": "rs-dev-c", **body})
+    assert status == 400 and "/hooks" in refused["error"] and not calls
+
+    main_module.install_profile_hooks(h.registry.get("custom-cx"), 7682)
+    monkeypatch.setattr(main_module.SubscriptionGate, "_codex_refusal", lambda _self, _profile: "no subscription")
+    status, refused, calls = lead_launch(h, monkeypatch, body)
+    assert status == 403 and not calls and lead_records(h) == (0, 0)
+    monkeypatch.setattr(main_module.SubscriptionGate, "_codex_refusal", lambda _self, _profile: None)
+    status, result, calls = lead_launch(h, monkeypatch, body)
+    assert status == 201 and result["runner_trial"] and result["model"] is result["worker_model"] is None, result
+    (argv,) = calls
+    assert "codex -m example-model" in " ".join(argv)
+    assert "--session-id" not in " ".join(argv) and "CLAUDE_CODE_SUBAGENT_MODEL" not in " ".join(argv)
+    assert option(argv, RUNNER_TRIAL_OPTION) == json.loads(option(argv, "@vc_lineage"))["id"]
+    status, result, calls = spawn(h, monkeypatch, {"name": "rs-dev-c", **body})
+    assert status == 201 and result["runner_trial"]
+    argv = next(call for call in calls if "new-session" in call)
+    assert option(argv, RUNNER_TRIAL_OPTION) == json.loads(option(argv, "@vc_lineage"))["id"]
+
+
+def test_codex_command_relay_delivers_the_runner_only_to_an_opted_in_pane(rack):
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, LINEAGE_C, "custom-cx")
+    with ThreadingHTTPServer(("127.0.0.1", 0), type(rack)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            hooks = main_module.build_hooks_settings(server.server_port, ("UserPromptSubmit",), kind="codex")
+            command = hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+
+            def relay(pane):
+                return subprocess.run(
+                    ["sh", "-c", command],
+                    env={**os.environ, "TMUX": "test", "TMUX_PANE": pane},
+                    input=json.dumps({"session_id": LINEAGE_C, "prompt": "hello"}),
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                    timeout=5,
+                ).stdout
+
+            assert relay("") == ""
+            assert RUNNER_PROMPT in json.loads(relay("%3"))["hookSpecificOutput"]["additionalContext"]
+            assert access(rack, "%3")[0] == 200 and start(rack, "%3")[0] < 300
+            switch(rack, False)
+            assert relay("%3") == "" and access(rack, "%3")[0] == 403
+        finally:
+            server.shutdown()
+
+
+def test_an_unsupported_provider_cannot_opt_in(rack, monkeypatch):
+    profile = "shell"
     status, body, calls = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": profile, "runner_trial": True})
-    assert status == 400 and "Claude sessions only" in body["error"] and calls == []
-    with pytest.raises(ValueError, match="Claude sessions only"):
+    assert status == 400 and "Claude and Codex sessions only" in body["error"] and calls == []
+    with pytest.raises(ValueError, match="Claude and Codex sessions only"):
         rack.registry.spawn_argv(profile, "rs-dev-a", str(rack.tmp), runner_trial=True)
 
 
-def test_auto_with_the_opt_in_picks_among_claude_accounts_only(rack, monkeypatch):
+def test_auto_with_the_opt_in_picks_among_supported_accounts(rack, monkeypatch):
     asked: list[object] = []
 
-    def pick(*args, kinds=None):
+    def pick(*args, kinds=None, hook_refusal=None):
         asked.append(kinds)
         return "claude-a"
 
     monkeypatch.setattr(rack.registry, "pick_launch", pick)
     status, body, _calls = spawn(rack, monkeypatch, {"name": "rs-dev-a", "profile": "auto", "runner_trial": True})
-    assert status == 201 and body["profile"] == "claude-a" and asked == [("claude",)]
+    assert status == 201 and body["profile"] == "claude-a" and asked == [("claude", "codex")]
+
+
+def test_auto_skips_codex_until_its_reply_hooks_are_installed(rack, monkeypatch):
+    rack.registry.set_launch_picker(lambda: {"id": "custom-cx", "ranking": [{"id": "custom-cx"}, {"id": "claude-a"}]})
+    body = {"name": "rs-dev-c", "profile": "auto", "runner_trial": True}
+    assert spawn(rack, monkeypatch, body)[1]["profile"] == "claude-a"
+    main_module.install_profile_hooks(rack.registry.get("custom-cx"), 7682)
+    assert spawn(rack, monkeypatch, body)[1]["profile"] == "custom-cx"
 
 
 def test_an_unsupported_provider_with_a_bound_stamp_is_still_off(rack):
-    # A stamp written by hand onto a Codex session, bound to its own lineage: the kind still refuses.
-    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, LINEAGE_C, "codex")
+    # A stamp written by hand onto a shell session, bound to its own lineage: the kind still refuses.
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, LINEAGE_C, "shell")
     assert RUNNER_PROMPT not in prompt_context(rack, "%3")
     assert access(rack, "%3")[1]["code"] == SESSION_OFF
-    # A Claude stamp whose pane now runs a Codex transcript: the transcript's account beats the stamp.
-    rack.store.set("rs-dev-a", "free", None, profile="codex")
+    # A Claude stamp whose pane now runs an unsupported transcript: the transcript's account beats the stamp.
+    rack.store.set("rs-dev-a", "free", None, profile="shell")
     assert access(rack, "%1")[1]["code"] == SESSION_OFF
 
 
@@ -480,13 +543,13 @@ def test_a_restore_replays_the_opt_in_only_under_the_lineage_it_names(rack, fiel
         assert json.loads(option(argv, "@vc_lineage")) == record["lineage"], "it comes back as itself"
 
 
-def test_a_restore_without_its_lineage_or_of_another_kind_comes_back_out_of_the_trial(rack):
+def test_a_restore_requires_the_same_lineage_and_supports_codex(rack):
     record = _record(rack.tmp, lineage={"id": LINEAGE_A}, runner_trial=LINEAGE_A)
     plan = plan_restore("rs-dev-a", record, rack.registry, open_ids={}, now=time.time())
     assert option(restore_argv(plan, rack.registry, None), RUNNER_TRIAL_OPTION) is None
     assert option(restore_argv(plan, rack.registry, {"id": LINEAGE_B}), RUNNER_TRIAL_OPTION) is None
-    codex = _record(rack.tmp, profile="codex", kind="codex", lineage={"id": LINEAGE_A}, runner_trial=LINEAGE_A)
-    assert plan_restore("rs-dev-a", codex, rack.registry, open_ids={}, now=time.time()).runner_trial is None
+    codex = _record(rack.tmp, profile="custom-cx", kind="codex", lineage={"id": LINEAGE_A}, runner_trial=LINEAGE_A)
+    assert plan_restore("rs-dev-a", codex, rack.registry, open_ids={}, now=time.time()).runner_trial == LINEAGE_A
 
 
 def test_the_restore_route_brings_an_opted_in_session_back_in_the_trial(rack, monkeypatch):
@@ -581,7 +644,7 @@ def test_each_conversation_is_logged_in_the_arm_its_prompt_was_answered_in(rack)
 
 def test_a_session_outside_the_comparison_logs_no_arm(rack):
     # Another kind of CLI is in neither arm.
-    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, "", "codex")
+    rack.stamps["rs-dev-c"] = ({"id": LINEAGE_C}, "", "shell")
     prompt_context(rack, "%3", CONV_C)
     # A pane tmux cannot read, and a conversation id that is not one.
     rack.stamps.pop("rs-dev-a")

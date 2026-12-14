@@ -122,7 +122,7 @@ const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirec
 import { attention_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
-import { fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
+import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
 import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
 import { PAUSE_CHOICES, pause_button_title, pause_known, pause_value } from './pause-client.ts';
@@ -779,14 +779,6 @@ function chip_launchable(chip: LaunchChip): boolean {
 /** LEAD on the fork: a bridge that answers `/lead/state` can launch one (`RackPayload.lead`). */
 const lead_available = computed<boolean>(() => payload.value?.lead !== undefined);
 
-/** A chip that launches Claude: AUTO while a Claude account can take it (the bridge resolves it among the Claude
- *  accounts when the launch asks for a Claude-only place), or a Claude account's own chip. Never Codex or SHELL. */
-function chip_launches_claude(chip: LaunchChip): boolean {
-    if (chip.kind === 'auto') return available_profiles.value.some((p) => p.kind === 'claude' && p.cli_found);
-    const profile = chip.profile ?? profiles.value.find((p) => p.id === chip.id);
-    return profile?.kind === 'claude' && profile.cli_found;
-}
-
 /** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental). */
 const runner_on = computed<boolean>(() => payload.value?.script_runner === true);
 
@@ -795,7 +787,7 @@ function chip_offers(chip: LaunchChip): ForkOffers {
     return fork_offers({
         lead_available: lead_available.value,
         runner_on: runner_on.value,
-        launches_claude: chip_launches_claude(chip),
+        eligible: chip.kind === 'auto' ? available_profiles.value.some(fork_eligible) : !!chip.profile && fork_eligible(chip.profile),
     });
 }
 const chip_offers_lead = (chip: LaunchChip): boolean => chip_offers(chip).lead;
@@ -867,8 +859,6 @@ function launch_island(chip: LaunchChip): void {
     send('worktree', undefined, JSON.stringify(request));
 }
 
-/** LEAD: the bridge starts the lead and names its session; the pane focuses it once it is live
- *  (`lead-client.ts::launch_lead`). AUTO sends `"auto"`, resolved among the Claude accounts. */
 /** MAIN (or HERE), opted into the script runner trial. */
 function launch_runner(chip: LaunchChip): void {
     close_fork();
@@ -995,7 +985,7 @@ function island_title(chip: LaunchChip): string {
 }
 
 function runner_title(chip: LaunchChip): string {
-    const who = chip.kind === 'auto' ? 'a new session on the freest Claude account' : chip_what(chip);
+    const who = chip.kind === 'auto' ? 'a new session on the freest eligible account' : chip_what(chip);
     return `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial `
         + '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.';
 }
@@ -1008,7 +998,7 @@ function lead_runner_title(chip: LaunchChip): string {
 
 function lead_title(chip: LaunchChip): string {
     if (!repository_launch.value) return repository_hint.value;
-    const who = chip.kind === 'auto' ? 'the freest Claude account, picked when it lands' : (chip.label ?? 'this account');
+    const who = chip.kind === 'auto' ? 'the freest eligible account, picked when it lands' : (chip.label ?? 'this account');
     return `Start a LEAD on ${who}: it splits a plan into steps, runs each in a worker session of its own worktree, and brings you only the decisions`;
 }
 
@@ -2223,7 +2213,7 @@ onUnmounted(() => {
                         :title="lead_title(chip)"
                         @click="launch_lead(chip)"
                     >LEAD</button>
-                    <!-- Only while the operator has the script runner on, on a Claude chip: `chip_offers_runner`. -->
+                    <!-- Only while the operator has the script runner on, on an eligible chip: `chip_offers_runner`. -->
                     <button
                         v-if="chip_offers_runner(chip)"
                         type="button"

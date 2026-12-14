@@ -451,8 +451,8 @@ class FileMeasure:
     calls: dict[str, Call] = field(default_factory=dict)
     prompts_lead: bool = False
     prompts_worker: bool = False
-    #: Turns opened in the main files, each entry once (`claude_fold.opens_turn`). Claude only: a Codex
-    #: rollout leaves it 0, and the runner trial that reads it is Claude only (`rack_script/trial.py`).
+    #: Main-file turns. Claude skips copied entries across resumes. Codex takes the ledger's count
+    #: in measure_thread, where codex_fold has already resolved duplicate prompt representations.
     turns: int = 0
     tool_calls: int = 0
     undecodable_lines: int = 0
@@ -815,7 +815,7 @@ def window_rows(conn: sqlite3.Connection, start: float, end: float) -> list[sqli
     """Every conversation file whose session started in [start, end], with what `_threads` and `read_file` need."""
     return conn.execute(
         """SELECT f.id, f.path, f.archive_path, f.archived_bytes, s.source, s.kind, s.session_id,
-                  s.parent_session_id, s.started_at, s.ended_at, s.first_prompt, s.cwd
+                  s.parent_session_id, s.started_at, s.ended_at, s.first_prompt, s.cwd, s.turns
            FROM sessions s JOIN files f ON f.id = s.file_id
            WHERE s.started_at >= ? AND s.started_at <= ?""",
         (start, end),
@@ -828,6 +828,8 @@ def measure_thread(files: list[sqlite3.Row], ports: frozenset[int] = BRIDGE_PORT
     for r in files:
         src = read(r)
         conversation.measure.file_id = r["id"]
+        if r["source"] == "codex" and r["kind"] == "main":
+            conversation.measure.turns += r["turns"]
         reader = measure_codex if r["source"] == "codex" else measure_claude
         reader(src.lines, ports, into=conversation.measure, prompts=r["kind"] == "main")
         conversation.origins[src.origin] += 1

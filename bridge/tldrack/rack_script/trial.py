@@ -32,18 +32,16 @@ lineage it was granted to (`session_lineage.py`), and counts only while it equal
 The stamp's name, its kinds and its cleaner live in `profiles.py` beside the other spawn stamps, so the
 spawn, the snapshot and the records read one definition; what they mean is this file's.
 
-CLAUDE ONLY, FOR THE COMPARISON. The trial compares Claude sessions with and without the runner, so
-every other kind stays out: `/spawn` refuses the opt-in on another kind (AUTO picks among Claude
-accounts only; a LEAD is always Claude), and `RunnerSwitch` refuses a session whose stamped profile, or
-whose transcript's account, is not one of `RUNNER_KINDS`.
+ELIGIBILITY. Claude and Codex both deliver the bridge's answer on a pane-resolved prompt. Both
+the launch profile and any transcript hint must identify a supported CLI.
 
-WHAT AN OPTED-IN SESSION HEARS. The runner is advertised in exactly one place: the answer to a Claude
-`UserPromptSubmit` on the `http` relay (the only relay whose answer reaches the agent), and only while
+WHAT AN OPTED-IN SESSION HEARS. The runner is advertised in exactly one place: the answer to a
+pane-resolved `UserPromptSubmit`, and only while
 `RunnerSwitch.session_on` says yes (`RUNNER_PROMPT`). `tldrack run` (and `--api`, which prints the API's
 types) asks the bridge the same question first (`GET /script-runs/access`) and runs or prints nothing on
 a no. So with the switch off no session learns of the runner, and no session in the other arm does.
 
-WHICH ARM. While the switch is on, every eligible Claude session is in one of two arms: `on` (opted in)
+WHICH ARM. While the switch is on, every eligible session is in one of two arms: `on` (opted in)
 or `off` (launched without the opt-in), and `RunnerSwitch.arm` says which. A session of another kind,
 or any session while the switch is off, is in neither: it is not part of the comparison. The arm each
 conversation was in when its prompt was answered is logged by `trial_arms.py`, the comparison's only
@@ -143,7 +141,7 @@ class RunnerSwitch:
 
     def arm(self, session: str) -> str | None:
         """Which arm of the trial `session` is in right now: `ARM_ON` (opted in), `ARM_OFF` (an eligible
-        Claude session launched without the opt-in), or None: the switch is off, tmux cannot say, or the
+        session launched without the opt-in), or None: the switch is off, tmux cannot say, or the
         session is of a kind the trial leaves out (module docstring § Which arm)."""
         # The switch first: off, nothing of the session is read at all.
         if not self.rack_on():

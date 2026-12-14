@@ -534,7 +534,7 @@ export interface RackPayload {
     script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
     /**
      * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
-     * LAUNCH fork then offers RUNNER on a Claude chip. Absent while off, or on a bridge that does not know it.
+     * LAUNCH fork then offers RUNNER on a Claude or Codex chip. Absent while off, or on a bridge that does not know it.
      * The host owns it (`agent-rack/script-runs-client.ts`, its `on()`).
      */
     script_runner?: true;

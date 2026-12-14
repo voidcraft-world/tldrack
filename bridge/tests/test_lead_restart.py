@@ -710,7 +710,7 @@ def cli(tmp_path, monkeypatch):
     monkeypatch.setattr(lead_cli, "own_lineage", lambda: shell["lineage"])
     wire = Wire(service)
     monkeypatch.setattr(lead_cli, "bridge_call", wire)
-    for name in ("TMUX", "TMUX_PANE", keys.CONVERSATION_ENV):
+    for name in ("TMUX", "TMUX_PANE", keys.CONVERSATION_ENV, keys.CODEX_CONVERSATION_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(lead_cli, "own_session", lambda: None)
     return service, fake, wire, shell
@@ -736,6 +736,33 @@ def test_the_cli_reads_status_with_both_tmux_variables_unset(cli, monkeypatch):
     assert path == "/lead/status" and "session" not in body and keys.KEY_HEADER in headers
     assert "/lead/bind" not in wire.paths(), "no pane: nothing to bind from"
     assert run_cli("whoami").output.startswith(run_id)
+
+
+def test_codex_lead_binds_only_its_pane_reported_thread_and_rotates_on_resume(cli, monkeypatch):
+    service, fake, wire, _ = cli
+    service.bridge.ranked = lambda: ["codex", "a"]
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    assert fake.spawned[0]["profile"] == "codex" and lead not in fake.conversations
+    assert service.hook_tool(lead, {"tool_name": "apply_patch"})["hookSpecificOutput"]["permissionDecision"] == "deny"
+    thread = keys.new_conversation()
+    in_pane(monkeypatch, lead)
+    monkeypatch.setenv(keys.CODEX_CONVERSATION_ENV, thread)
+    assert run_cli("status").exit_code != 0
+    service.note_heard(lead, f"%{lead}", thread)
+    assert run_cli("status", "--json").exit_code == 0
+    assert wire.paths()[-3:] == ["/lead/status", "/lead/bind", "/lead/status"]
+    key = keys.own_key()
+    assert key
+    run = ok(raw(service, "start", {"title": "Test", "plan_text": "# plan"}, lead, key, at(lead)))["run"]
+    fake.drop(lead)
+    resumed = ok(service.handle("launch", {"profile": "codex", "resume": run}, None))["session"]
+    assert raw(service, "status", {}, None, key)[0] == 403 and keys.own_key() is None
+    in_pane(monkeypatch, resumed)
+    fresh = keys.new_conversation()
+    service.note_heard(resumed, f"%{resumed}", fresh)
+    monkeypatch.setenv(keys.CODEX_CONVERSATION_ENV, fresh)
+    assert run in run_cli("status").output
+    assert keys.own_key() and keys.own_key() != key
 
 
 def test_the_cli_binds_a_legacy_lead_by_itself_from_its_pane(cli, monkeypatch):

@@ -3,7 +3,7 @@
 THE ARM IS TAKEN AT COLLECTION TIME, BY CONVERSATION. A session's arm is a fact of its launch
 (`trial.py`: an opt-in bound to its lineage), but the comparison is read later, from the session
 ledger, where a session is a conversation id and a tmux name means nothing. So the bridge writes the arm
-down when it already knows both: at a Claude `UserPromptSubmit` on the `http` relay, the very answer
+down when it already knows both: at a pane-resolved `UserPromptSubmit`, the very answer
 that names the runner to the `on` arm and does not to the `off` arm (`main.py`, beside `RUNNER_PROMPT`).
 The line carries the conversation id the hook payload names (`session_id`), the arm, and the tmux name
 at that moment. A rename later changes nothing: the conversation id is the key.
@@ -72,7 +72,7 @@ def parse_line(raw: str | bytes) -> tuple[str, str] | None:
 
 
 class TrialArmLog:
-    """The writer. `note` is called on every answerable Claude prompt while the switch is on."""
+    """The writer. `note` is called on every answerable prompt while the switch is on."""
 
     def __init__(self, path: Path, *, clock: Callable[[], float] = time.time) -> None:
         self._path = path

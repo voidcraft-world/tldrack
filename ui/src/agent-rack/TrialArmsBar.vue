@@ -157,7 +157,7 @@ const read_text = computed(() => {
             </p>
             <template v-if="report">
                 <p class="trial__note">
-                    <template v-if="report.trial_start === null">No arm logged yet: a Claude prompt logs one while the runner is on.</template>
+                    <template v-if="report.trial_start === null">No arm logged yet: a Claude or Codex prompt logs one while the runner is on.</template>
                     <template v-else>{{ report.logged_conversations }} conversations logged since {{ day(report.trial_start) }}</template>
                     <template v-if="window_text"> · window {{ window_text }}</template> · {{ read_text }}
                 </p>

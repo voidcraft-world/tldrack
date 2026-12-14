@@ -13,7 +13,6 @@ The CLI reads local files for the bridge (`--plan`, `--brief-file`, `--body-file
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import subprocess
 import sys
@@ -24,8 +23,8 @@ import click
 
 from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
-from tldrack.lead.keys import BIND_VERB, CONVERSATION_ENV, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
-from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_key, slot_file, write_key
+from tldrack.lead.keys import BIND_VERB, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
+from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversation, own_key, read_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.merge import MERGE_CLI_TIMEOUT
 from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
@@ -88,15 +87,9 @@ def key_header(key: str | None) -> dict | None:
     return {KEY_HEADER: key} if key else None
 
 
-def own_conversation() -> str | None:
-    """The conversation Claude Code names in this shell, or None."""
-    conversation = os.environ.get(CONVERSATION_ENV)
-    return conversation if conversation_ok(conversation) else None
-
-
 def bind_call() -> str:
     """Bind a lead key and keep it in THIS shell's key directory (the bridge's may differ): under the conversation
-    Claude names, else under the pane's lineage. Returns the key; never prints it.
+    the CLI names, else under the pane's lineage. Returns the key; never prints it.
 
     From this pane, or, in a shell with no pane, for the conversation Claude names: the bridge finds the pane
     that parked it in Claude's background host (lead/keys.py § A PARKED LEAD). The CLI sends what it has and
@@ -104,8 +97,7 @@ def bind_call() -> str:
     session, conversation = own_session(), own_conversation()
     if session is None and conversation is None:
         raise click.ClickException(
-            f"nothing to bind with: this shell is in no tmux pane and names no conversation (${CONVERSATION_ENV}). "
-            "Run this from the lead's pane"
+            "nothing to bind with: this shell is in no tmux pane and names no conversation. Run this from the lead's pane"
         )
     answer = bridge_call(
         f"/lead/{BIND_VERB}",
@@ -120,7 +112,9 @@ def bind_call() -> str:
     slot = answer.get("slot")
     try:
         if conversation_ok(named):
-            write_key(key_file(directory, str(named)), key)
+            # A sandboxed CLI may read, but cannot rewrite, the very file the bridge just wrote.
+            if read_key(directory, named) != key:
+                write_key(key_file(directory, str(named)), key)
         elif isinstance(slot, str) and slot:
             write_key(slot_file(directory, slot), key)
     except KeyWriteError as err:

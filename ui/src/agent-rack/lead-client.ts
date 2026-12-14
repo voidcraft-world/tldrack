@@ -497,7 +497,7 @@ export function decision_notice(result: DecisionResult): string | null {
 // ── LAUNCH › LEAD ───────────────────────────────────────────────────────────
 
 export interface LeadLaunchRequest {
-    /** `"auto"` (the bridge picks among the Claude accounts) or a Claude profile id. */
+    /** `"auto"` or a Claude or Codex profile id. */
     profile: string;
     /** A run id: RESUME that run under a new lead. */
     resume?: string;

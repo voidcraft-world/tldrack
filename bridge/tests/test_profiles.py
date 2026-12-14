@@ -895,6 +895,22 @@ def test_install_writes_a_codex_hooks_file_without_a_statusline(tmp_path):
     assert "statusLine" not in written and "env" not in written
 
 
+def test_codex_reply_hooks_upgrade_the_old_relay_once_and_leave_other_hooks_alone():
+    from tldrack.main import build_hooks_settings
+    from tldrack.profiles import CODEX_REPLY_EVENTS
+
+    events = (*CODEX_REPLY_EVENTS, "Stop")
+    legacy = {"hooks": {event: [_curl_relay(7682, event)] for event in events}}
+    other = {"hooks": [{"type": "command", "command": "my-linter"}]}
+    legacy["hooks"]["PreToolUse"].insert(0, other)
+    assert hooks_missing("codex", legacy, 7682, events) == list(CODEX_REPLY_EVENTS)
+    hooks = build_hooks_settings(7682, events, kind="codex")["hooks"]
+    current, _ = merge_hooks(legacy, hooks, None, 7682)
+    assert current["hooks"]["PreToolUse"] == [other, *hooks["PreToolUse"]]
+    assert hooks_missing("codex", current, 7682, events) == []
+    assert merge_hooks(current, hooks, None, 7682)[0] == current
+
+
 def test_install_refuses_a_file_that_is_not_a_json_object(tmp_path):
     (tmp_path / "settings.json").write_text("[1, 2]")
     profile = Profile("a", "A", "claude", str(tmp_path), True)

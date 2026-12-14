@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fork_offers, lead_launch_value } from '../../src/agent-rack/launch-fork.ts';
+import { fork_eligible, fork_offers, lead_launch_value } from '../../src/agent-rack/launch-fork.ts';
 import { parse_lead_launch_request } from '../../src/agent-rack/lead-client.ts';
 
-const ALL = { lead_available: true, runner_on: true, launches_claude: true };
+test('installed Claude and Codex profiles offer all three choices, independent of profile id', () => {
+    for (const kind of ['claude', 'codex', 'shell', 'antigravity']) {
+        assert.equal(fork_eligible({ kind, cli_found: true }), kind === 'claude' || kind === 'codex');
+        assert.equal(fork_eligible({ kind, cli_found: false }), false);
+    }
+    assert.deepEqual(parse_lead_launch_request(lead_launch_value('custom-cx', true)), { profile: 'custom-cx', runner_trial: true });
+});
+
+const ALL = { lead_available: true, runner_on: true, eligible: true };
 
 test('LEAD+RUNNER is offered only where both LEAD and RUNNER are', () => {
     assert.deepEqual(fork_offers(ALL), { lead: true, runner: true, lead_runner: true });
@@ -11,8 +19,8 @@ test('LEAD+RUNNER is offered only where both LEAD and RUNNER are', () => {
     assert.deepEqual(fork_offers({ ...ALL, runner_on: false }), { lead: true, runner: false, lead_runner: false });
     // A bridge that cannot launch a LEAD: RUNNER stays a plain session's choice.
     assert.deepEqual(fork_offers({ ...ALL, lead_available: false }), { lead: false, runner: true, lead_runner: false });
-    // Codex, SHELL, an account with no CLI: neither a LEAD nor the trial.
-    assert.deepEqual(fork_offers({ ...ALL, launches_claude: false }), { lead: false, runner: false, lead_runner: false });
+    // SHELL or an account with no CLI.
+    assert.deepEqual(fork_offers({ ...ALL, eligible: false }), { lead: false, runner: false, lead_runner: false });
 });
 
 test('the lead action carries the opt-in only when asked, and every hop reads it back the same', () => {
