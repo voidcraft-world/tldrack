@@ -1,14 +1,14 @@
 """The runner trial's comparison: the two arms side by side, on the baseline's own counting rules.
 
 ── WHAT IS COMPARED ────────────────────────────────────────────────────────────
-The script runner is on trial (plan step 2.3's go): an opted-in Claude session may run scripts, and
-every other Claude session on the same rack is the other arm (`rack_script/trial.py` § Which arm). The
+The script runner is on trial (plan step 2.3's go): an opted-in Claude or Codex session may run scripts, and
+every other eligible session on the same rack is the other arm (`rack_script/trial.py` § Which arm). The
 operator chooses to keep, open up or remove the runner from four numbers per arm, each per
 conversation and in total, with how much of each was actually measured:
 
 - **rack calls**, and how many of them were matched to their output (coverage);
 - **returned bytes**: rack call output, LOWER, ESTIMATE and UPPER, and its share of observed context;
-- **turns**: prompts that opened a turn in the main files (`claude_fold.opens_turn`);
+- **turns**: prompts that opened a turn in the main files (`rack_calls.measure_thread`);
 - **cost**: the conversation's own running total, as the statusline reported it (`session_costs.py`).
 
 And beside them, **actual runner use**: conversations with at least one `tldrack run` call, and the
@@ -38,7 +38,7 @@ Every conversation in the window lands in exactly one bucket, and `reconcile` ad
 - in an arm, measured (`arms.<arm>.conversations`);
 - in an arm, outside the sample (`arms.<arm>.outside_sample`: `phase2`'s plain rule);
 - **pre_trial**: no arm, and it started before the first arm was ever logged;
-- **unassigned**: no arm, started after: a Codex session, a prompt that could not be answered, the
+- **unassigned**: no arm, started after: a prompt that could not be answered, the
   switch off at the time;
 - **crossed**: logged in both arms (should not happen): in neither.
 

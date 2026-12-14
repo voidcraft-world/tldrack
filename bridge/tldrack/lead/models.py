@@ -1,5 +1,8 @@
 """Which model a LEAD runs on, and which weaker one everything under it runs on.
 
+The pair applies to Claude. Codex leads and workers keep their own profile's model and effort.
+A run started by Codex takes the standing worker model for its Claude workers at start.
+
 THE RULE (operator, 2026-11-09): a lead coordinates on the strongest model and never does the work, so
 the work runs on a weaker one. "Under it" is two layers, and one pair covers both:
 

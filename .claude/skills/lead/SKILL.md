@@ -32,6 +32,10 @@ Run `tldrack lead status`. Act on its **NEXT** list. If its `wait:` line says no
 
 ## Your background wait
 
+In a Codex rack pane, rely on the typed wake if your CLI cannot deliver a background command's
+completion as a new turn. In that case, skip the wait instructions below and in `lead status`.
+Run `tldrack lead status` on each wake as usual. Never block a turn waiting for the next event.
+
 The pane wake reaches you only while your conversation runs in your rack pane. A resumed conversation
 may run somewhere else (a background host, a terminal) where nothing can be typed into it. So keep ONE
 `tldrack lead wait` running as a **background task** (Claude Code: the Bash tool with

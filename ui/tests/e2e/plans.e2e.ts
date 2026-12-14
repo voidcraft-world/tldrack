@@ -33,9 +33,9 @@ describe('the PLANS page from a sealed rack', () => {
             armed.click(),
         ]);
         assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true });
-        // The sealed rack has no Claude account (its one profile is a shell), so the bridge starts nothing and the
+        // The sealed rack has no Claude or Codex account (its one profile is a shell), so the bridge starts nothing and the
         // page says so in the bridge's words: the launch reached `verb_launch` whole.
-        await page.getByRole('alert').filter({ hasText: 'Lead not started: no Claude account can take a lead right now' }).waitFor();
+        await page.getByRole('alert').filter({ hasText: 'Lead not started: no Claude or Codex account can take a lead right now' }).waitFor();
         assert.deepEqual(watch(page).console_errors.filter((line) => !line.includes('/lead/launch')), []);
         assert.deepEqual(watch(page).failed_requests, [`POST ${new URL('/lead/launch', page.url()).href}: 503`]);
 

@@ -2,14 +2,14 @@
  * What the LAUNCH fork offers on one chip besides MAIN and 🏝, and the `'lead'` action's value. Pure, so when
  * a choice is drawn is tested without a page.
  *
- * - LEAD: a bridge that can launch one (it answers `/lead/state`), on a chip that launches Claude.
+ * - LEAD: a bridge that can launch one (it answers `/lead/state`), on a chip that launches Claude or Codex.
  * - RUNNER: a plain session opted into the script runner trial, only while the operator has the runner on for
- *   this rack (`RackPayload.script_runner`), on a chip that launches Claude.
+ *   this rack (`RackPayload.script_runner`), on a chip that launches Claude or Codex.
  * - LEAD+RUNNER: a LEAD opted into the trial, its workers never. Only where BOTH of the above hold, so it is
  *   absent while the runner is off and costs no request of its own.
  *
  * The PLANS page offers the same two LEADs on a plan (`plans/PlansPage.vue`): LEAD THIS PLAN, and beside it
- * LEAD+RUNNER by this rule, on AUTO, which launches Claude.
+ * LEAD+RUNNER by this rule, on AUTO.
  *
  * Who may run a script, and why the opt-in is per session: owned by `bridge/tldrack/rack_script/trial.py` — see
  * the note there; what a LEAD's run keeps of it: `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL.
@@ -19,13 +19,17 @@
  *  SCRIPT RUNS section's own imports, so a page that only launches into the trial reads the switch without them. */
 export const SCRIPT_RUNNER_FEATURE = 'script_runner';
 
+export function fork_eligible(profile: { kind: string; cli_found: boolean }): boolean {
+    return profile.cli_found && (profile.kind === 'claude' || profile.kind === 'codex');
+}
+
 export interface ForkFacts {
     /** The bridge can launch a LEAD (`RackPayload.lead`). */
     lead_available: boolean;
     /** The operator has the script runner on for this rack (`RackPayload.script_runner`). */
     runner_on: boolean;
-    /** The chip launches Claude: the trial, and a LEAD, are Claude only. */
-    launches_claude: boolean;
+    /** An installed Claude or Codex CLI, directly or through AUTO. */
+    eligible: boolean;
 }
 
 export interface ForkOffers {
@@ -35,8 +39,8 @@ export interface ForkOffers {
 }
 
 export function fork_offers(facts: ForkFacts): ForkOffers {
-    const lead = facts.lead_available && facts.launches_claude;
-    const runner = facts.runner_on && facts.launches_claude;
+    const lead = facts.lead_available && facts.eligible;
+    const runner = facts.runner_on && facts.eligible;
     return { lead, runner, lead_runner: lead && runner };
 }
 

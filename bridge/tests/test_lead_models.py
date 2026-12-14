@@ -80,6 +80,20 @@ def test_a_lead_launches_capped_and_its_workers_run_the_worker_model(tmp_path):
     assert view["models"]["worker_model"] == "opus" and view["runs"][0]["worker_model"] == "opus"
 
 
+def test_codex_lead_keeps_its_profile_but_claude_workers_still_take_the_worker_model(tmp_path):
+    service, fake, _ = build(tmp_path, models=LeadModels(tmp_path / "lead-models.json"))
+    lead = ok(service.handle("launch", {"profile": "codex"}, None))["session"]
+    assert "model" not in fake.spawned[0] and "subagent_model" not in fake.spawned[0]
+    thread = fake.conversations[lead] = "01234567-0123-4123-8123-0123456789ab"
+    service.note_heard(lead, f"%{lead}", thread)
+    ok(service.handle("bind", {"conversation": thread}, lead))
+    run = ok(service.handle("start", {"title": "T", "plan_text": "# plan"}, lead))["run"]
+    assert service.runs.run(run)["worker_model"] == "opus"
+    ok(service.handle("step", {"id": "S1", "title": "step", "brief": "do it"}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    assert fake.worktree.creates[0]["model"] == "opus"
+
+
 def test_a_capped_lead_cannot_fork_and_an_uncapped_one_can(tmp_path):
     service, fake, _ = build(tmp_path, models=LeadModels(tmp_path / "lead-models.json"))
     lead, run_id = launch_and_start(service, fake, steps=("S1",))

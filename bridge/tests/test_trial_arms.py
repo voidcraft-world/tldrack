@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from test_rack_calls import BASE, bash, entry, result, write
+from test_rack_calls import BASE, bash, codex_rows, entry, result, write
 from tldrack.ledger import ingest as ingest_module
 from tldrack.ledger.cli import ledger_group
 from tldrack.ledger.ingest import Root, ingest
@@ -184,6 +184,19 @@ def report(ledger: Path, **kwargs) -> dict:
         return compare(conn, **kwargs)
     finally:
         conn.close()
+
+
+def test_codex_runner_conversations_include_their_turns(tmp_path: Path):
+    root = tmp_path / ".codex"
+    rows = codex_rows("plain question")
+    rows[0]["payload"]["id"] = "conv-codex"
+    write(root / "sessions" / "2026" / "11" / "01" / "rollout-conv-codex.jsonl", rows)
+    ledger = tmp_path / "ledger"
+    arms = tmp_path / "arms.jsonl"
+    assert TrialArmLog(arms).note("conv-codex", "on", "rs-dev-c")
+    ingest(ledger, roots=[Root("codex", "codex", root, ("sessions",))], side=[SideLedger(SIDE_LEDGER_SOURCE, arms)])
+    on = report(ledger)["arms"]["on"]
+    assert on["conversations"] == on["turns"] == 1
 
 
 def test_the_two_arms_on_the_baselines_rules_with_every_conversation_accounted_for(tmp_path: Path):

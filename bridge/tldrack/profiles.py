@@ -85,8 +85,8 @@ PROFILE_OPTION = "@vc_profile"
 #: `rack_script/trial.py` — see the note there. A spawn stamps it in its one invocation
 #: (`ProfileRegistry.spawn_argv`), holding the id of the lineage it was granted to.
 RUNNER_TRIAL_OPTION = "@vc_runner_trial"
-RUNNER_KINDS = ("claude",)
-RUNNER_KIND_REFUSAL = "the script runner trial is for Claude sessions only"
+RUNNER_KINDS = ("claude", "codex")
+RUNNER_KIND_REFUSAL = "the script runner trial is for Claude and Codex sessions only"
 _LINEAGE_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -138,6 +138,7 @@ SHED_ENV = (
     "CLAUDE_CODE_USE_ANTHROPIC_AWS",
     "CLAUDE_CODE_USE_MANTLE",
     "CLAUDECODE",
+    "CODEX_THREAD_ID",  # a new Claude shell must never read another lead's thread key
     # A model the tmux server inherited would decide every agent's model, and its
     # subagents', over the launch's own choice (`LAUNCH MODELS` below).
     "ANTHROPIC_MODEL",
@@ -842,6 +843,23 @@ def apply_profile_env(profile: Profile, base: Mapping[str, str]) -> dict[str, st
     return env
 
 
+# Codex needs the answer on these events. Naming the pane gives a LEAD the same
+# conversation evidence as Claude's HTTP relay. Keep a plain acknowledgement silent.
+CODEX_REPLY_EVENTS = ("UserPromptSubmit", "PreToolUse")
+PANE_HEADER = "X-VC-Pane"
+
+
+def codex_reply_command(status_port: int, event: str) -> str:
+    return (
+        'if [ -n "$TMUX" ] && [ -n "$TMUX_PANE" ]; then '
+        f"reply=$(curl -fs -m 2 'http://127.0.0.1:{status_port}/hook?event={event}' "
+        f'-H "{PANE_HEADER}: $TMUX_PANE" '
+        """-H 'Content-Type: application/json' --data-binary @-) && """
+        """case "$reply" in *'"hookSpecificOutput"'*) printf '%s' "$reply";; esac; """
+        "else cat >/dev/null; fi; exit 0"
+    )
+
+
 def is_relay_entry(entry: object, status_port: int | None = None) -> bool:
     """Is this hook entry the bridge's relay — the `command` (curl) form or the
     `http` form — to `status_port`, or to any port when it is None? Pure."""
@@ -849,6 +867,8 @@ def is_relay_entry(entry: object, status_port: int | None = None) -> bool:
         return False
     host = f"127.0.0.1:{status_port}" if status_port is not None else "127.0.0.1:"
     command = entry.get("command")
+    if isinstance(command, str) and f"{PANE_HEADER}: $TMUX_PANE" in command and HTTP_RELAY_PATH in command:
+        return f"http://{host}" in command and (status_port is None or f"{host}{HTTP_RELAY_PATH}" in command)
     if isinstance(command, str) and RELAY_MARKER in command:
         return status_port is None or f"{host}{RELAY_MARKER}" in command
     url = entry.get("url")
@@ -857,7 +877,7 @@ def is_relay_entry(entry: object, status_port: int | None = None) -> bool:
 
 def _relay_events(document: object, status_port: int | None, transport: str | None = None) -> set[str]:
     """Event names whose hook groups carry a relay (`is_relay_entry`) — of one
-    `transport` (`command` | `http`) when given."""
+    `transport` (`command` | `http` | `codex_reply`) when given."""
     hooks = document.get("hooks") if isinstance(document, dict) else None
     found: set[str] = set()
     if not isinstance(hooks, dict):
@@ -866,7 +886,15 @@ def _relay_events(document: object, status_port: int | None, transport: str | No
         for group in groups if isinstance(groups, list) else ():
             entries = group.get("hooks") if isinstance(group, dict) else None
             for entry in entries if isinstance(entries, list) else ():
-                if is_relay_entry(entry, status_port) and (
+                if transport == "codex_reply" and status_port is not None:
+                    if (
+                        event in CODEX_REPLY_EVENTS
+                        and isinstance(entry, dict)
+                        and entry.get("type") == "command"
+                        and entry.get("command") == codex_reply_command(status_port, event)
+                    ):
+                        found.add(event)
+                elif is_relay_entry(entry, status_port) and (
                     transport is None or (entry.get("type") == "http") == (transport == "http")
                 ):
                     found.add(event)
@@ -887,6 +915,9 @@ def hooks_missing(kind: str, document: object, status_port: int, events: Iterabl
         relayed = antigravity_hooks.relay_events(document, lambda e: is_relay_entry(e, status_port))
         return [event for event in events if event not in relayed]
     relayed = _relay_events(document, status_port)
+    if kind == "codex":
+        # Replace legacy commands which discarded the role, edit guards and runner instructions.
+        relayed.difference_update(set(CODEX_REPLY_EVENTS) - _relay_events(document, status_port, "codex_reply"))
     if kind != "claude":
         return [event for event in events if event not in relayed]
     # An event Claude serves by command only counts when a command relays it: its
@@ -1148,6 +1179,7 @@ class ProfileRegistry:
         permission_mode: object = None,
         *,
         kinds: tuple[str, ...] | None = None,
+        hook_refusal: Callable[[str], str | None] | None = None,
     ) -> str | None:
         """The profile id `"auto"` means right now, or None when nothing is
         launchable (or this host never set a picker). The scoring is owned by
@@ -1166,7 +1198,7 @@ class ProfileRegistry:
         chosen = pick.get("id") if isinstance(pick, dict) else None
         if not isinstance(chosen, str) or chosen not in self._by_id or self.launch_refusal(chosen):
             return None
-        if model is None and subagent_model is None and permission_mode is None and kinds is None:
+        if model is None and subagent_model is None and permission_mode is None and kinds is None and hook_refusal is None:
             return chosen
         ranking = pick.get("ranking") if isinstance(pick.get("ranking"), list) else []
         rows = [row for row in ranking if isinstance(row, dict) and row.get("id") in self._by_id]
@@ -1175,6 +1207,8 @@ class ProfileRegistry:
             if self.launch_refusal(candidate):
                 continue
             if kinds is not None and self.kind_of(candidate) not in kinds:
+                continue
+            if hook_refusal and hook_refusal(candidate):
                 continue
             if self.model_refusal(candidate, model, subagent_model) is not None:
                 continue

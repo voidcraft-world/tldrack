@@ -221,12 +221,15 @@ from tldrack.shared_memory import (
 )
 from tldrack.profiles import (
     AUTO_PROFILE_ID,
+    CODEX_REPLY_EVENTS,
+    PANE_HEADER,
     PROFILE_ID_RE,
     PROMPT_KINDS,
     RUNNER_KINDS,
     ProfileRegistry,
     auth_status,
     claude_relay_transport,
+    codex_reply_command,
     install_hooks,
     load_profiles,
     resolve_profiles_path,
@@ -2166,6 +2169,20 @@ def build_status_handler(
 
     launch_directories = LaunchDirectories(start_dir)
 
+    def codex_hook_refusal(profile_id: str) -> str | None:
+        profile = profiles.get(profile_id) if profiles else None
+        if (
+            profiles
+            and profile
+            and profile.kind == "codex"
+            and profiles.hooks_missing(profile, bridge_info.get("status_port") or 0, {"codex": CODEX_REPLY_EVENTS})
+        ):
+            return (
+                f"{profile_id} needs updated prompt and tool hooks. Run `tldrack hooks --install --profile {profile_id}` "
+                "and review them in Codex with /hooks before launching."
+            )
+        return None
+
     def spawn_session_now(
         name: str,
         profile_id: str,
@@ -2198,6 +2215,8 @@ def build_status_handler(
         if runner_trial and not runs.access.rack_on():
             return 400, {"ok": False, "error": SPAWN_RUNNER_OFF}
         if runner_trial and (why := runner_kind_refusal(profile.kind)) is not None:
+            return 400, {"ok": False, "error": why}
+        if runner_trial and (why := codex_hook_refusal(profile_id)):
             return 400, {"ok": False, "error": why}
         if prompt is not None:
             prompt_error = spawn_prompt_error(prompt, profile.kind)
@@ -2374,6 +2393,7 @@ def build_status_handler(
                 ),
                 model_refusal=profiles.model_refusal,
                 runner_on=lambda: runs.access.rack_on(),
+                hook_refusal=codex_hook_refusal,
                 kill=lambda session: kill_session_now(session, "the LEAD's verified close"),
                 restamp=restamp_lineage,
                 worktree=lambda: capability("worktree"),
@@ -2811,8 +2831,7 @@ def build_status_handler(
 
             Optional `"runner_trial"` (a boolean, default false): the operator's
             opt-in to the script runner trial for this one session (rack_script/trial.py).
-            Refused (400) while the rack's switch is off and on any kind but Claude;
-            AUTO then picks among Claude accounts only. Echoed when applied.
+            Refused (400) while the rack's switch is off or outside RUNNER_KINDS. Echoed when applied.
 
             201 created · 400 bad body, name, profile or prompt · 409 the name is taken
             · 503 no CLI for that profile (or a bridge built without profiles)
@@ -2854,8 +2873,12 @@ def build_status_handler(
                 # rules out the accounts whose CLI cannot take one.
                 asked = (payload.get("model"), payload.get("subagent_model"), payload.get("permission_mode"))
                 # The trial runs on its own kinds alone (rack_script/trial.py), which all take a prompt.
-                kinds = RUNNER_KINDS if runner_trial else (None if payload.get("prompt") is None else PROMPT_KINDS)
-                profile_id = profiles.pick_launch(*asked) if kinds is None else profiles.pick_launch(*asked, kinds=kinds)
+                if runner_trial:
+                    profile_id = profiles.pick_launch(*asked, kinds=RUNNER_KINDS, hook_refusal=codex_hook_refusal)
+                elif payload.get("prompt") is not None:
+                    profile_id = profiles.pick_launch(*asked, kinds=PROMPT_KINDS)
+                else:
+                    profile_id = profiles.pick_launch(*asked)
                 if profile_id is None:
                     self._send_json(503, {"ok": False, "error": "no launchable agent profile for auto"})
                     return
@@ -4772,12 +4795,12 @@ def build_status_handler(
                 self._send_json(400, {"error": "Content-Length must be a count of bytes"})
                 return
             body = self.rfile.read(length) if 0 < length <= MAX_HOOK_BODY_BYTES else b""
-            # The curl relay names a session and sends this answer to /dev/null: missions.py
+            # A session-naming relay sends this answer to /dev/null: missions.py
             # needs to know, or it marks a briefing nobody received as heard.
             answerable = "session" not in query
             pane_resolved = False
             if answerable and pane is not None:
-                # The `http` relay (hook_http_entry): it names a pane, not a session.
+                # Both Claude HTTP and Codex reply commands name a pane.
                 session = pane_sessions.session_of(pane.strip())
                 if session is None:  # outside tmux, or a pane this server does not hold
                     self._send_json(200, self._keyed_lead_guard(event, body) or {"ok": True, "ignored": "no tmux session"})
@@ -5484,10 +5507,6 @@ def hook_command(status_port: int, event: str, agent: str | None = None, *, sess
     )
 
 
-#: The header an `http` relay names its tmux pane in (`hook_http_entry`).
-PANE_HEADER = "X-VC-Pane"
-
-
 def seeded_missions(store: MissionStore, settings: Settings) -> MissionStore:
     """The production store, with the operator's standing missions minted once (missions.py
     § STANDING MISSIONS). None are listed by default, so by default nothing is minted."""
@@ -5545,6 +5564,8 @@ def build_hooks_settings(status_port: int, events: tuple[str, ...] | None = None
     def entry(event: str) -> dict:
         if kind == "claude":
             return claude_relay_entry(status_port, event)
+        if kind == "codex" and event in CODEX_REPLY_EVENTS:
+            return {"type": "command", "command": codex_reply_command(status_port, event)}
         return {"type": "command", "command": hook_command(status_port, event)}
 
     def group(event: str) -> dict:

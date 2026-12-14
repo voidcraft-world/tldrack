@@ -243,7 +243,7 @@ asked at every prompt and every run, so switching the rack off refuses an opted-
 ```mermaid
 flowchart TD
     switch["Settings: Script runner<br/>features.json, off by default"]
-    launch["LAUNCH fork › RUNNER<br/>Claude only, drawn only while on"]
+    launch["LAUNCH fork › RUNNER<br/>Claude or Codex, drawn only while on"]
     leadlaunch["LAUNCH fork › LEAD+RUNNER<br/>PLANS page › LEAD+RUNNER on a plan<br/>a LEAD; its workers never"]
     spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
     leadspawn["POST /lead/launch runner_trial<br/>the same spawn and stamp<br/>its run keeps the choice for a RESUME"]
@@ -279,7 +279,7 @@ decision, from the rack's DECISIONS card.
 
 ```mermaid
 flowchart TD
-    fork["LAUNCH fork › LEAD<br/>AUTO or a Claude chip"]
+    fork["LAUNCH fork › LEAD<br/>AUTO, Claude or Codex"]
     launch["POST /lead/launch<br/>profile, resume?"]
     lead["Lead session<br/>main checkout, edits and forks refused"]
     store["rack.sqlite (bridge core)<br/>runs · steps · decisions"]

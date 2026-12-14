@@ -165,6 +165,7 @@ from tldrack.lead.tells import (
     refused_body,
     tell_id,
 )
+from tldrack.launch_pick import AGENT_KINDS
 from tldrack.rack_script.trial import SPAWN_RUNNER_OFF
 from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
 from tldrack.pane_typist import (
@@ -246,7 +247,7 @@ LEAD_VERBS = (
     "resume",
 )
 MAX_PLAN_BYTES = 256 * 1024
-EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit"})
+EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit", "apply_patch"})
 #: The tool that starts a subagent (`Task` is its older name), and the one type that always runs on
 #: its parent's model. Why a capped lead may not use it: owned by lead/models.py — see the note there.
 AGENT_TOOLS = frozenset({"Agent", "Task"})
@@ -359,6 +360,7 @@ class Bridge:
     # The rack's `script_runner` switch, asked at a launch into the trial (runs.py § THE SCRIPT RUNNER TRIAL). A bridge
     # built without it (a test) has the switch off, as every install starts.
     runner_on: Callable[[], bool] = lambda: False
+    hook_refusal: Callable[[str], str | None] = lambda _profile: None
     # One `gh` call (lead/merge.py `run_gh`): (exit code, stdout, or the error). Only `lead merge` uses it, and
     # main.py wires the real one: a bridge built without it (a test) never reaches GitHub.
     gh: Callable[[list[str]], tuple[int, str]] = lambda argv: (127, "this bridge has no gh runner")
@@ -521,7 +523,7 @@ class LeadService:
         if self._identity(live.get(caller.pane or "")) in self.runs.lead_identities():
             return (
                 f"'{caller.pane}' is a lead with no key for this conversation: the CLI binds one by itself from its "
-                f"pane. When it cannot (Claude names no conversation, the hooks never named it, a CLI from before "
+                f"pane. When it cannot (the CLI names no conversation, the hooks never named it, a CLI from before "
                 f"lead keys), {REKEY_HINT}"
             )
         needs = (
@@ -872,8 +874,7 @@ class LeadService:
 
     def verb_launch(self, payload: Mapping[str, Any], _caller: Caller) -> tuple[int, dict]:
         """`POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?}` — a new LEAD (or a fresh one
-        for a run whose lead is gone). Always a Claude subscription, decided 2026-11-04
-        (like AUTO, a LEAD may run on any Claude subscription). The model pair: a
+        for a run whose lead is gone). Both agent kinds require a subscription. The Claude model pair: a
         RESUME takes its run's, a new lead the request's keys over the standing pair (lead/models.py).
         `runner_trial` (a boolean, default false): launch the lead into the script runner trial, on `/spawn`'s
         rules; a RESUME takes its run's (runs.py § THE SCRIPT RUNNER TRIAL)."""
@@ -883,12 +884,15 @@ class LeadService:
             raise LeadError("runner_trial must be true or false")
         wanted = payload.get("profile")
         if not isinstance(wanted, str) or not wanted:
-            raise LeadError('profile is required ("auto" or a Claude profile id)')
-        profile = self._pick_claude() if wanted == "auto" else wanted
+            raise LeadError('profile is required ("auto" or a Claude or Codex profile id)')
+        profile = self._pick_lead(payload) if wanted == "auto" else wanted
         if profile is None:
-            raise LeadError("no Claude account can take a lead right now", 503)
-        if self.bridge.kind_of(profile) != "claude":
-            raise LeadError("a LEAD is always a Claude subscription; pick AUTO or a Claude account")
+            raise LeadError("no Claude or Codex account can take a lead right now", 503)
+        kind = self.bridge.kind_of(profile)
+        if kind not in AGENT_KINDS:
+            raise LeadError("a LEAD needs a Claude or Codex subscription")
+        if why := self.bridge.hook_refusal(profile):
+            raise LeadError(why)
         refusal = self.gate.refusal(profile)
         if refusal:
             raise LeadError(refusal, 403)
@@ -904,7 +908,11 @@ class LeadService:
             lineage = {"id": run["lead_identity"]}
         else:
             lineage = self.bridge.prepare_lineage()
-        if run is not None:
+        if kind == "codex":
+            if run is None and any(payload.get(k) is not None for k in NO_PAIR):
+                raise LeadError("a Codex LEAD uses its profile's model and effort")
+            pair = NO_PAIR
+        elif run is not None:
             pair = {"model": run.get("lead_model"), "worker_model": run.get("worker_model")}
         else:
             pair = {**self._pair(), **{k: payload[k] for k in ("model", "worker_model") if k in payload}}
@@ -932,11 +940,16 @@ class LeadService:
         # The lead's key, bound to the conversation this launch names, is on disk before Claude starts, so its
         # first command finds it (lead/keys.py). A RESUME re-issues the run's identity: whatever conversation held
         # the run's key before (a lead resumed in another host) loses it here.
-        conversation = new_conversation()
-        try:
-            self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
-        except KeyWriteError as err:
-            raise LeadError(f"{err}: no lead was started", 503) from err
+        conversation = new_conversation() if kind == "claude" else None
+        if conversation is not None:
+            try:
+                self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
+            except KeyWriteError as err:
+                raise LeadError(f"{err}: no lead was started", 503) from err
+        elif run is not None:
+            previous = (self.keys.record(lineage["id"]) or {}).get("conversation")
+            self.keys.revoke(lineage["id"], "resume")
+            self._forget_heard(previous)
         # The one spawn every session takes stamps the opt-in, and checks the switch again (main.py `spawn_session_now`).
         trial = {"runner_trial": True} if runner_trial else {}
         status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models, **trial)
@@ -985,9 +998,11 @@ class LeadService:
             )
         return trial
 
-    def _pick_claude(self) -> str | None:
-        claude = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) == "claude"]
-        return claude[0] if claude else None
+    def _pick_lead(self, payload: Mapping) -> str | None:
+        kinds = ("claude",) if any(payload.get(k) is not None for k in NO_PAIR) else AGENT_KINDS
+        candidates = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) in kinds]
+        # If all need hooks, return the first so its install instructions reach the operator.
+        return next((p for p in candidates if not self.bridge.hook_refusal(p)), candidates[0] if candidates else None)
 
     # ── the lead's verbs ──────────────────────────────────────────────────────
 
@@ -1444,7 +1459,7 @@ class LeadService:
         directory, and nothing else ever does. Also how an ended lead with a live pane starts or adopts again."""
         conversation = payload.get("conversation")
         if conversation is not None and not conversation_ok(conversation):
-            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID)")
+            raise LeadError("a conversation is a uuid ($CLAUDE_CODE_SESSION_ID or $CODEX_THREAD_ID)")
         pane, pane_id, parked = caller.pane, caller.pane_id, False
         if pane is None or pane_id is None:
             found = self._parked(conversation)
@@ -1465,7 +1480,9 @@ class LeadService:
         if not granted and not parked:
             if conversation is None:
                 self._refused[identity] = self._clock()
-                raise LeadError(f"this shell names no conversation ($CLAUDE_CODE_SESSION_ID): {REKEY_HINT}", 409)
+                raise LeadError(
+                    f"this shell names no conversation ($CLAUDE_CODE_SESSION_ID or $CODEX_THREAD_ID): {REKEY_HINT}", 409
+                )
             with self._lock:
                 heard = list(self._heard.get((session, pane_id), ()))
             if str(conversation).lower() not in heard:
@@ -1574,9 +1591,9 @@ class LeadService:
             plan_text=text,
             run_dir=lambda run_id: self.run_root / run_id,
             parallel_max=payload.get("parallel"),  # None: the operator's ceiling (runs.py § THE WORKER CEILING)
-            # The pair this lead was LAUNCHED with, read off its own stamps.
+            # Model choice per CLI: owned by lead/models.py.
             lead_model=row.get("launch_model"),
-            worker_model=row.get("subagent_model"),
+            worker_model=self._pair()["worker_model"] if self._cli_of(row) == "codex" else row.get("subagent_model"),
             base=base,
             repo=repo,
             through_wave=payload.get("through_wave"),
@@ -3319,7 +3336,7 @@ class LeadService:
         return {"worker": worker, "crew": dict(worker)}
 
     def hook_tool(self, session: str, payload: Mapping[str, Any]) -> dict | None:
-        """PreToolUse on the http relay: a deny for a lead's edit, and a worker's AskUserQuestion turned
+        """PreToolUse on a reply-capable relay: a deny for a lead's edit, and a worker's AskUserQuestion turned
         into a question for its lead. None leaves the tool alone."""
         role = self.role_of(session)
         tool = payload.get("tool_name")
