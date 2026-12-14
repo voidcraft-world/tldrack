@@ -20,6 +20,7 @@ import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
+    current_rack,
     occurrences,
     eventually,
     open_rack,
@@ -110,6 +111,49 @@ describe('a session switch', () => {
 
     test('select the first row: its address, its marker', async () => {
         await switch_to(FIRST);
+    });
+
+    test('a fresh tab resumes the last session and a reload keeps its own selection', async () => {
+        await switch_to(SECOND);
+        const other = await open_rack();
+        try {
+            await terminal_ready(other, SECOND);
+            assert.equal(await terminal_arg(other), `attach:${SECOND}`);
+            await select_row(other, FIRST);
+            await terminal_ready(other, FIRST);
+            await page.bringToFront();
+            await page.reload();
+            await terminal_ready(page, SECOND);
+            assert.equal(await terminal_arg(page), `attach:${SECOND}`);
+            assert.deepEqual(watch(other).problems(), []);
+        } finally {
+            await other.close();
+        }
+    });
+
+    test('an interrupted snapshot keeps the selection for reconnect', async () => {
+        await switch_to(SECOND);
+        // No body to read, so the ingestor reports the bridge as unreachable.
+        await page.route('**/snapshot', route => route.fulfill({ status: 204 }));
+        try {
+            await eventually('no terminal while disconnected', async () => await terminal_arg(page) === null);
+        } finally {
+            await page.unroute('**/snapshot');
+        }
+        await terminal_ready(page, SECOND);
+        assert.equal(await terminal_arg(page), `attach:${SECOND}`);
+    });
+
+    test('a missing session falls back to a live one on reopen', async () => {
+        await switch_to(SECOND);
+        assert.deepEqual(watch(page).problems(), []);
+        const request = page.context().request;
+        await page.close();
+        const result = await request.post(`${current_rack().url}kill-session?session=${SECOND}`);
+        assert.ok(result.ok(), await result.text());
+        page = await open_rack();
+        await terminal_ready(page, FIRST);
+        assert.ok(!(await row_names(page)).includes(SECOND));
     });
 
     test('no dialog: the browser never asked "Leave site?"', async () => {
