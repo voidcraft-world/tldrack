@@ -37,8 +37,9 @@ Every reader of a worker's CI reads the same word (runs.py `ci_overlay`, laid on
 `lead status`, NEXT and the watcher's wake. That overlay also fixes the other half of the same day: a wake
 said `CI passing` while five checks on a NEWER head were still pending, because the plugin's reading was
 of the PR's previous head (its `ci_head`), kept until its next read. A reading of any head but the PR's
-current one, or a claim the PR does not carry yet, reads `pending`; a wake fires when the reading of the
-current head turns passing or failing (watcher.py), never on an older head's result.
+current one, or a claim the PR does not carry yet, reads `pending`. The watcher wakes on passing or failing
+and on `none` for an open PR. A lead may have read `ready` before publication, and in a repository without
+checks no later result will wake it to merge or close.
 
 ── ORDER: MERGE, THEN CLOSE ──────────────────────────────────────────────────
 `lead merge` runs while the worker is still alive, and `lead close` after it. Merging first means a refusal
