@@ -35,6 +35,32 @@ another way. A draft goes when its session submits a prompt (it was sent, or the
 it out), when a newer picture lands in the record, when its file is gone, or after
 `DRAFT_MAX_AGE_SECONDS`. In memory only: a draft the bridge forgot is one thumbnail fewer.
 
+── A DRAFT TAKEN OUT ──────────────────────────────────────────────────────────
+A picture the operator pasted and then deleted from the prompt is no draft, and no hook says so:
+its thumbnail stayed until the next prompt, over an empty input (2026-12-13). What says so is the
+pane. Claude Code draws a draft picture as `[Image #N]` in its input, one backspace takes the whole
+mark out, an undo puts it back, and a number is never given twice: delete #2 and the next paste is
+#3 (measured on 2.1.346). So a draft is PAIRED with the mark drawn for it, and listed only while
+that mark is on the pane (`Prompt`, read by `SessionImages`' `look`, which the bridge points at
+tmux; asked only while the session holds a draft).
+
+- The pairing is read off the pane, and the one thing assumed is that marks come in the order of
+  the uploads. An upload looks at the pane BEFORE the page pastes, so every number known then is
+  not its own: its mark is at least one above them all (`least`). A mark nobody has goes to the
+  newest unpaired draft whose `least` it reaches (`pair`), which is what tells a second paste from
+  a first one that was deleted before anyone looked.
+- A mark is looked for on the whole pane, not only in the input, so a prompt queued behind a
+  running turn still holds its pictures wherever the CLI draws it. A number the record already
+  holds is never a draft's: that is a sent picture still on screen, or one the operator typed to
+  point at it.
+- Taken out is a reading, never a deletion: a paired draft that is not on the pane is not listed,
+  and is listed again when an undo brings its mark back. A draft that never got a mark is dropped
+  for good once the paste has had `DRAFT_SETTLE_SECONDS` to be drawn.
+- When the pane cannot say, the draft stays listed: no input box on screen (a dialog, a menu), a
+  box scrolled past its start (a mark above the fold is not on the pane), or a CLI nobody measured
+  (`PROMPT_READERS`: Codex starts its numbers again in every prompt, and what its composer draws
+  for a deleted picture is not measured). A path the CLI left as text counts as its picture too.
+
 Only the operator's own pictures: a subagent's entry and a tool result's image are never listed.
 """
 
@@ -53,6 +79,7 @@ from typing import Any, BinaryIO
 
 from tldrack.codex_rollout import fenced_rollout
 from tldrack.images import MAX_IMAGE_BYTES, image_extension
+from tldrack.pane_typist import input_box, plain
 from tldrack.restore import find_transcript
 from tldrack.transcript import entry_epoch, json_object, normalize_transcript_path
 
@@ -61,6 +88,9 @@ MAX_IMAGES = 64
 MAX_DRAFTS = 12
 MAX_DRAFT_SESSIONS = 64
 DRAFT_MAX_AGE_SECONDS = 6 * 3600.0
+#: How long a paste may take to be drawn as its mark: the page pastes after the upload answers, and
+#: the CLI reads the file before it draws anything.
+DRAFT_SETTLE_SECONDS = 5.0
 #: One prompt can carry several pictures of `images.MAX_IMAGE_BYTES` each, as base64.
 LINE_MAX_BYTES = 64 * 1024 * 1024
 SCAN_PASS_BYTES = 64 * 1024 * 1024
@@ -74,6 +104,8 @@ MARKERS = {"claude": (b'"type":"image"', b'"type": "image"'), "codex": (b'"input
 _CLAUDE_MARK = re.compile(r"\[Image #(\d{1,4})\]")
 _CODEX_OPENER = re.compile(r"<image name=\[Image #(\d{1,4})\]")
 _DATA_URL = re.compile(r"data:image/[a-z0-9.+-]{1,20};base64,")
+#: A mark as a pane draws it: the input wraps at the space when the pane is narrow.
+_PANE_MARK = re.compile(r"\[Image\s+#(\d{1,4})\]")
 
 #: One picture as a record holds it: the CLI's number (None when it gave none) and the base64 text.
 Found = tuple[int | None, str]
@@ -269,6 +301,63 @@ def read_draft(path: str) -> tuple[bytes, str] | None:
     return checked_image(data) if len(data) <= MAX_IMAGE_BYTES else None
 
 
+@dataclass(frozen=True)
+class Prompt:
+    """What a pane shows of its prompt's pictures (§ A DRAFT TAKEN OUT). `marks` is every `[Image #N]`
+    on the pane, `text` the input's own text without whitespace, and `whole` whether the input is
+    drawn from its start: only then is a mark that is not on the pane not in the prompt."""
+
+    marks: frozenset[int]
+    text: str = ""
+    whole: bool = True
+
+
+def claude_prompt(pane_text: str) -> Prompt | None:
+    """Claude Code's pane as a `Prompt`, or None when no input box is drawn: nothing can be said. Pure."""
+    box = input_box(pane_text)
+    if box is None:
+        return None
+    marks = frozenset(int(number) for number in _PANE_MARK.findall(plain(pane_text)))
+    return Prompt(marks, "".join(box[0].split()), not box[1])
+
+
+#: The CLIs whose pane is read for a draft taken out, each measured (§ A DRAFT TAKEN OUT).
+PROMPT_READERS: dict[str, Callable[[str], Prompt | None]] = {"claude": claude_prompt}
+
+
+def read_prompt(kind: str | None, capture: Callable[[], str | None]) -> Prompt | None:
+    """The `Prompt` of a pane whose CLI is `kind`, or None when it cannot be read. `capture` is asked
+    for the pane only when that CLI has a reader, so no other session costs a tmux call."""
+    reader = PROMPT_READERS.get(kind or "")
+    pane = capture() if reader is not None else None
+    return reader(pane) if reader is not None and pane else None
+
+
+def pair(drafts: list[dict], marks: frozenset[int]) -> None:
+    """Give each mark nobody has to the draft it was drawn for, in place (§ A DRAFT TAKEN OUT). `drafts`
+    are oldest first. Newest first, a draft takes the highest free mark that reaches its `least` and
+    sits under the number of every newer draft, so the pairs keep the order of the uploads."""
+    free = sorted(marks - {draft["n"] for draft in drafts})
+    ceiling: int | None = None
+    for draft in reversed(drafts):
+        if draft["n"] is None:
+            while free and ceiling is not None and free[-1] >= ceiling:
+                free.pop()
+            if free and free[-1] >= draft["least"]:
+                draft["n"] = free.pop()
+        ceiling = draft["n"] if draft["n"] is not None else ceiling
+
+
+def held(draft: Mapping, prompt: Prompt, now: float) -> bool:
+    """Does the prompt still hold this draft, as far as `prompt` can say (§ A DRAFT TAKEN OUT)? An
+    unpaired draft is held while its paste may still be on its way to the screen."""
+    if not prompt.whole or draft["name"] in prompt.text:
+        return True
+    if draft["n"] is None:
+        return now - draft["at"] < DRAFT_SETTLE_SECONDS
+    return draft["n"] in prompt.marks
+
+
 def find_source(kind: str, conversation: str, config_dir: str | None) -> Source | None:
     """Where the record of `conversation` is, held to its CLI's fence, or None when it is not on disk."""
     found = find_transcript(config_dir, conversation, kind)
@@ -281,12 +370,25 @@ def find_source(kind: str, conversation: str, config_dir: str | None) -> Source 
     return Source(kind, allowed) if allowed is not None else None
 
 
+def record_kind(record: Mapping | None, profiles) -> str | None:
+    """The CLI a session record says its session runs, or None. `profiles` is the ProfileRegistry."""
+    if record is None or profiles is None:
+        return None
+    profile = record.get("profile")
+    return profiles.kind_of(profile) if profiles.get(profile) is not None else None
+
+
 class SessionImages:
     """Every session's pictures: the index of each record, and the drafts not sent yet. Thread-safe;
     a scan holds only its own session's lock, so one long first read never blocks another pane."""
 
-    def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, *, clock: Callable[[], float] = time.time, look: Callable[[str], Prompt | None] = lambda session: None
+    ) -> None:
         self._clock = clock
+        # session -> what its pane shows of its prompt's pictures, or None (§ A DRAFT TAKEN OUT). It may
+        # shell out, so it is never called under `_lock`.
+        self._look = look
         self._lock = threading.Lock()
         self._readings: dict[str, Reading] = {}
         self._drafts: dict[str, list[dict]] = {}
@@ -301,8 +403,7 @@ class SessionImages:
             return Source("claude", bound)
         if record is None or profiles is None:
             return None
-        conversation, profile = record.get("agent_session_id"), record.get("profile")
-        kind = profiles.kind_of(profile) if profiles.get(profile) is not None else None
+        conversation, kind = record.get("agent_session_id"), record_kind(record, profiles)
         if not isinstance(conversation, str) or kind not in FOLDS:
             return None
         key, now = (kind, conversation), self._clock()
@@ -313,7 +414,7 @@ class SessionImages:
                 return kept[1]
             if kept[1] is None and now - kept[2] < FIND_AGAIN_SECONDS:
                 return None
-        source = find_source(kind, conversation, profiles.describe(profile)["config_dir"])
+        source = find_source(kind, conversation, profiles.describe(record.get("profile"))["config_dir"])
         with self._lock:
             self._found[session] = (key, source, now)
         return source
@@ -323,11 +424,10 @@ class SessionImages:
         drafts, and whether the record has more to read (ask again)."""
         images, more = self._sent(session, source)
         newest = max((image["at"] or 0.0 for image in images), default=0.0)
+        drafts = self._live_drafts(session, newest, max((image["n"] or 0 for image in images), default=0))
         return {
             "images": [{key: image[key] for key in ("id", "n", "media_type", "bytes", "at")} for image in images],
-            "drafts": [
-                {key: draft[key] for key in ("id", "media_type", "bytes", "at")} for draft in self._live_drafts(session, newest)
-            ],
+            "drafts": [{key: draft[key] for key in ("id", "media_type", "bytes", "at")} for draft in drafts],
             "more": more,
         }
 
@@ -353,9 +453,26 @@ class SessionImages:
         if shown is None:
             return None
         draft_id = f"draft-{secrets.token_hex(8)}"
+        # Before the page pastes: every number known now is another picture's (§ A DRAFT TAKEN OUT).
+        prompt = self._look(session)
         with self._lock:
-            draft = {"id": draft_id, "path": path, "media_type": shown[1], "bytes": len(shown[0]), "at": self._clock()}
             drafts = self._drafts.pop(session, [])
+            reading = self._readings.get(session)
+            known = [image["n"] or 0 for image in tuple(reading.images)] if reading is not None else []
+            if prompt is not None:
+                pair(drafts, frozenset(mark for mark in prompt.marks if mark > max(known, default=0)))
+                known.extend(prompt.marks)
+            known.extend(kept["least"] if kept["n"] is None else kept["n"] for kept in drafts)
+            draft = {
+                "id": draft_id,
+                "path": path,
+                "name": os.path.basename(path),
+                "media_type": shown[1],
+                "bytes": len(shown[0]),
+                "at": self._clock(),
+                "n": None,
+                "least": max(known, default=0) + 1,
+            }
             self._drafts[session] = [*drafts, draft][-MAX_DRAFTS:]
             while len(self._drafts) > MAX_DRAFT_SESSIONS:
                 del self._drafts[next(iter(self._drafts))]  # the session that drafted longest ago
@@ -401,16 +518,28 @@ class SessionImages:
             scan(reading)
             return list(reading.images), reading.more
 
-    def _live_drafts(self, session: str, sent_at: float) -> list[dict]:
-        """The drafts still worth drawing (the module note owns the rule); the rest are dropped here."""
+    def _live_drafts(self, session: str, sent_at: float, sent_top: int) -> list[dict]:
+        """The drafts still worth drawing (the module note owns the rules); the rest are dropped here,
+        but for a paired draft taken out of its prompt, which is kept and not drawn. `sent_top` is the
+        highest number the record holds."""
+        with self._lock:
+            if not self._drafts.get(session):
+                return []
+        prompt = self._look(session)
         with self._lock:
             drafts = self._drafts.get(session)
             if not drafts:
                 return []
-            oldest = self._clock() - DRAFT_MAX_AGE_SECONDS
+            now = self._clock()
+            oldest = now - DRAFT_MAX_AGE_SECONDS
             live = [draft for draft in drafts if draft["at"] > max(sent_at, oldest) and os.path.isfile(draft["path"])]
+            drawn = live
+            if prompt is not None:
+                pair(live, frozenset(mark for mark in prompt.marks if mark > sent_top))
+                live = [draft for draft in live if draft["n"] is not None or held(draft, prompt, now)]
+                drawn = [draft for draft in live if held(draft, prompt, now)]
             if live:
                 self._drafts[session] = live
             else:
                 del self._drafts[session]
-            return list(live)
+            return list(drawn)
