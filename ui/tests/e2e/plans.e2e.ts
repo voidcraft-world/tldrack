@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { after, before, describe, test } from 'node:test';
+import { PLANS_PAGE } from '../../src/config/pages.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
+import { open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
+
+const PLAN = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: unknown }).base;
+
+describe('the PLANS page from a sealed rack', () => {
+    before(async () => { await start_rack(); });
+    after(async () => { await stop_rack(); });
+
+    test('LEAD+RUNNER is on a plan only while the script runner is on, and its second press launches into the trial', async () => {
+        const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
+        const page = await open_page(PLANS_PAGE);
+        const tile = page.locator('.plans__tile', { hasText: 'load.html' });
+        const lead = tile.getByRole('button', { name: 'LEAD THIS PLAN', exact: true });
+        const lead_runner = tile.getByRole('button', { name: 'LEAD+RUNNER', exact: true });
+        await lead.waitFor();
+        // Off, as every install starts: nothing of the trial is drawn.
+        assert.equal(await lead_runner.count(), 0);
+
+        await set_feature(SCRIPT_RUNNER_FEATURE, true);
+        await lead_runner.waitFor();
+        await lead_runner.click();
+        // The first press arms that button alone, and sends nothing.
+        const armed = tile.getByRole('button', { name: 'START IT?', exact: true });
+        await armed.waitFor();
+        assert.equal(await lead.count(), 1);
+        const [launch] = await Promise.all([
+            page.waitForRequest((request) => new URL(request.url()).pathname === '/lead/launch'),
+            armed.click(),
+        ]);
+        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true });
+        // The sealed rack has no Claude account (its one profile is a shell), so the bridge starts nothing and the
+        // page says so in the bridge's words: the launch reached `verb_launch` whole.
+        await page.getByRole('alert').filter({ hasText: 'Lead not started: no Claude account can take a lead right now' }).waitFor();
+        assert.deepEqual(watch(page).console_errors.filter((line) => !line.includes('/lead/launch')), []);
+        assert.deepEqual(watch(page).failed_requests, [`POST ${new URL('/lead/launch', page.url()).href}: 503`]);
+
+        // Switched off again: the button goes at the next poll, and LEAD THIS PLAN stays.
+        await set_feature(SCRIPT_RUNNER_FEATURE, false);
+        await lead_runner.waitFor({ state: 'detached' });
+        await lead.waitFor();
+    });
+});

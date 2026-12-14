@@ -11,13 +11,14 @@
  * of a rack section does not drag the Settings page's schema and request chain into the rack's preload list; a test
  * holds the two readings together (`tests/unit/shared-memory.test.ts`).
  *
- * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`) and SCRIPT RUNS with the launch's
- * RUNNER choice (`script-runs-client.ts`, key `script_runner`).
+ * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS with the launch's
+ * RUNNER choice (`script-runs-client.ts`, key `script_runner`), and the PLANS page's LEAD+RUNNER, which reads that
+ * same key on its own poll (`read_feature_switch`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
-import type { BaseUrl, PollerIoDeps } from './worktree-client.ts';
+import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
 export const FEATURES_ROUTE = '/features';
 
@@ -41,6 +42,13 @@ export function feature_switch_on(body: unknown, key: string): boolean {
     return (row as { on?: unknown } | undefined)?.on === true;
 }
 
+/** One read of `GET /features` for `key`: on, off, or null for no answer, which the caller reads as its last one
+ *  (file header). For a page with a poll of its own; a rack section takes `create_feature_switch`. */
+export async function read_feature_switch(base_url: BaseUrl, key: string, fetch_impl?: FetchImpl): Promise<boolean | null> {
+    const view = await fetch_plugin_state(base_url, FEATURES_ROUTE, features_body, fetch_impl);
+    return view === null ? null : feature_switch_on(view, key);
+}
+
 export interface FeatureSwitchDeps extends PollerIoDeps {
     base_url: BaseUrl;
     /** The switch's key in `GET /features`. */
@@ -57,10 +65,7 @@ export type FeatureSwitch = PluginPoller<boolean>;
 export function create_feature_switch(deps: FeatureSwitchDeps): FeatureSwitch {
     const poller: FeatureSwitch = create_plugin_poller<boolean>({
         ...deps,
-        fetch: async (do_fetch) => {
-            const view = await fetch_plugin_state(deps.base_url, FEATURES_ROUTE, features_body, do_fetch);
-            return view === null ? poller.state() : feature_switch_on(view, deps.key);
-        },
+        fetch: async (do_fetch) => (await read_feature_switch(deps.base_url, deps.key, do_fetch)) ?? poller.state(),
         signature: (on) => (on === true ? 'on' : 'off'),
         poll_interval_ms: deps.poll_interval_ms ?? FEATURE_SWITCH_POLL_MS,
     });

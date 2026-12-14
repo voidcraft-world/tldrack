@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 
+import { read_feature_switch } from '../../src/agent-rack/feature-switch.ts';
+import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import { parse_lead_launch_request, post_lead_launch } from '../../src/agent-rack/lead-client.ts';
 import { post_plan_ask, post_plan_forget, type PlansState, type SyncedPlan } from '../../src/agent-rack/plan-client.ts';
 import * as pages from '../../src/config/pages.ts';
@@ -16,6 +18,8 @@ import {
     directory_label,
     initial_directory,
     initial_target,
+    lead_plan_request,
+    offers_lead_runner,
     place_of,
     plan_tiles,
     session_label,
@@ -217,6 +221,41 @@ describe('the PLANS page\'s verbs', () => {
         assert.equal(result.ok, true);
         assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/lead/launch', body: { profile: 'auto', plan: A } }]);
         assert.equal(parse_lead_launch_request(JSON.stringify({ profile: 'auto', plan: '/work/app/docs/plan.html' })), null);
+    });
+
+    test('LEAD+RUNNER sends the same plan with the opt-in, and a plain press never carries it', async () => {
+        assert.deepEqual(lead_plan_request(A, false), { profile: 'auto', plan: A });
+        assert.deepEqual(lead_plan_request(A, true), { profile: 'auto', plan: A, runner_trial: true });
+        // What the page sends is what every hop's schema reads back: the plan and the opt-in ride one request.
+        assert.deepEqual(parse_lead_launch_request(JSON.stringify(lead_plan_request(A, true))), lead_plan_request(A, true));
+        const sent: Sent[] = [];
+        const result = await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(201, { ok: true, session: 'lead-x', profile: 'claude', run: null, runner_trial: true }, sent));
+        assert.equal(result.ok, true);
+        assert.deepEqual(sent, [{ url: 'http://127.0.0.1:7791/lead/launch', body: { profile: 'auto', plan: A, runner_trial: true } }]);
+        // Switched off between the poll and the press: the bridge's own words reach the notice.
+        const off = 'the script runner is off for this rack: switch it on in Settings first';
+        assert.deepEqual(await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(400, { ok: false, error: off }, [])), { ok: false, error: off });
+    });
+
+    test('LEAD+RUNNER is drawn only while the runner is on and the bridge launches a LEAD', () => {
+        const lead = { runs: [] };
+        assert.equal(offers_lead_runner(lead, true), true);
+        assert.equal(offers_lead_runner(lead, false), false);
+        assert.equal(offers_lead_runner(null, true), false);
+        assert.equal(offers_lead_runner(undefined, true), false);
+    });
+
+    test('the runner\'s switch is one row of /features, and no answer is not an off', async () => {
+        const features = (body: unknown, status = 200): typeof fetch =>
+            (async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+        const row = (on: boolean): unknown => ({ features: [{ key: 'shared_memory', on: true }, { key: SCRIPT_RUNNER_FEATURE, on }] });
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, features(row(true))), true);
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, features(row(false))), false);
+        // A bridge that does not know the key: off. One that did not answer, or answered no list: null, the last answer holds.
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, features({ features: [] })), false);
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, features({ error: 'not found' }, 404)), null);
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, features({ ok: true })), null);
+        assert.equal(await read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE, (async () => { throw new Error('refused'); }) as typeof fetch), null);
     });
 });
 

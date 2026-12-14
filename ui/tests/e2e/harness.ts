@@ -21,7 +21,7 @@
  * the one under test. `stop_rack` stops only that rack, through dev_rack.py, and keeps its root
  * (the bridge's log is in it) when a journey failed.
  *
- * THE BROWSER (`open_rack`, `open_blank`). Playwright's Chromium, or the executable
+ * THE BROWSER (`open_rack`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
  * library). With no browser a journey FAILS with the install line: a journey that skips is a
  * journey nobody notices is not running.
@@ -211,6 +211,17 @@ export async function register_artifact(session: string, path: string): Promise<
     return bridge_json('/plugin/agent-canvas/artifacts/register', post_json({ session, path: resolve(path) }));
 }
 
+/** `POST /plan`: mirror `plan` as the plan file at `path`, the push `tldrack plan` makes after every write, and
+ *  answer its key. The bridge never opens a plan file, so `path` names one without there being one. */
+export async function push_plan(path: string, plan: unknown): Promise<string> {
+    return (await bridge_json<{ key: string }>('/plan', post_json({ path, plan }))).key;
+}
+
+/** `POST /features`: switch one of the rack's features, as the Settings page does. */
+export async function set_feature(key: string, on: boolean): Promise<void> {
+    await bridge_json('/features', post_json({ set: { [key]: on } }));
+}
+
 // -- the browser ----------------------------------------------------------------------------------
 
 async function browser(): Promise<Browser> {
@@ -250,15 +261,25 @@ async function close_browser(): Promise<void> {
     await open?.close().catch(() => undefined);
 }
 
-/** A page at the rack's address, watched (`watch`) from before its first request. */
-export async function open_rack(): Promise<Page> {
-    const rack = current_rack();
+/** A page at `url`, watched (`watch`) from before its first request. */
+async function open_watched(url: string): Promise<Page> {
     const page = await (await context()).newPage();
     watch(page);
-    run.opened_rack = true;
-    const response = await page.goto(rack.url, { waitUntil: 'load' });
-    if (!response?.ok()) throw new Error(`GET ${rack.url} in the browser: ${response?.status() ?? 'no response'}`);
+    const response = await page.goto(url, { waitUntil: 'load' });
+    if (!response?.ok()) throw new Error(`GET ${url} in the browser: ${response?.status() ?? 'no response'}`);
     return page;
+}
+
+/** A page at the rack's address, watched (`watch`) from before its first request. */
+export async function open_rack(): Promise<Page> {
+    run.opened_rack = true;
+    return open_watched(current_rack().url);
+}
+
+/** Another of the app's pages, by its file name (`src/config/pages.ts` owns them), beside the rack and watched the
+ *  same way. */
+export async function open_page(name: string): Promise<Page> {
+    return open_watched(new URL(name, current_rack().url).href);
 }
 
 /** An empty page that holds the app's own DOMPurify build as `window.DOMPurify`, for a test that

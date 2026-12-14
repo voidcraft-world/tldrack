@@ -244,7 +244,7 @@ asked at every prompt and every run, so switching the rack off refuses an opted-
 flowchart TD
     switch["Settings: Script runner<br/>features.json, off by default"]
     launch["LAUNCH fork › RUNNER<br/>Claude only, drawn only while on"]
-    leadlaunch["LAUNCH fork › LEAD+RUNNER<br/>a LEAD; its workers never"]
+    leadlaunch["LAUNCH fork › LEAD+RUNNER<br/>PLANS page › LEAD+RUNNER on a plan<br/>a LEAD; its workers never"]
     spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
     leadspawn["POST /lead/launch runner_trial<br/>the same spawn and stamp<br/>its run keeps the choice for a RESUME"]
     access["RunnerSwitch (bridge)<br/>switch, then the pane's own opt-in<br/>a rename keeps it, a reused name never has it"]
@@ -314,7 +314,7 @@ flowchart TD
     mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
     page["GET /plan/page<br/>sandboxed, no network"]
     card["Rack PLAN card<br/>count · chart · who holds what"]
-    plans["PLANS page<br/>every plan · LEAD THIS PLAN · NEW · IMPORT"]
+    plans["PLANS page<br/>every plan · LEAD THIS PLAN · LEAD+RUNNER · NEW · IMPORT"]
     draft["a session's input<br/>the request, no Enter"]
     fresh["a new vc-N session<br/>AUTO, a saved directory, the request as its first prompt"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]
@@ -325,7 +325,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key"| lead
+    plans -->|"POST /lead/launch: a plan's key, runner_trial?"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file

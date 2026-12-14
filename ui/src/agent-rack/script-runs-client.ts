@@ -58,13 +58,13 @@ import {
 } from '@tldrack/schemas/script-runs.ts';
 
 import { create_feature_switch } from './feature-switch.ts';
+import { SCRIPT_RUNNER_FEATURE } from './launch-fork.ts';
 import { watch_page_return } from './page-return.ts';
 import { order_runs, ring_head, type RingHead } from './script-run-timeline.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
-export { SCRIPT_RUNS_ROUTE, SCRIPT_RUN_TRACE_ROUTE, SCRIPT_RUN_SOURCE_ROUTE };
-/** The switch's key in `GET /features`. */
-export const SCRIPT_RUNNER_FEATURE = 'script_runner';
+/** `SCRIPT_RUNNER_FEATURE`, the switch's key in `GET /features`: owned by `launch-fork.ts` — see the note there. */
+export { SCRIPT_RUNS_ROUTE, SCRIPT_RUN_TRACE_ROUTE, SCRIPT_RUN_SOURCE_ROUTE, SCRIPT_RUNNER_FEATURE };
 /** The owner's one clock: the fastest anything is read. */
 export const SCRIPT_RUNS_TICK_MS = 1_000;
 /** How often the ring is read when nothing open is moving. */

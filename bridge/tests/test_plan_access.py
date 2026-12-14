@@ -416,6 +416,21 @@ def test_a_lead_launched_on_a_plan_is_told_to_start_on_it_not_to_ask(tmp_path):
     assert fake.spawned[-1]["prompt"].endswith("then ask the operator for the plan.")
 
 
+def test_a_lead_launched_on_a_plan_into_the_runner_trial_keeps_the_plan_and_the_opt_in(tmp_path):
+    # The PLANS page's LEAD+RUNNER: one launch carries both, and neither drops the other.
+    service, fake, _ = build(tmp_path)
+    fake.runner_switch = True
+    launch = {"profile": "auto", "plan_path": "/work/app/docs/plan.html", "runner_trial": True}
+    body = ok(service.handle("launch", launch, None))
+    spawned = fake.spawned[-1]
+    assert body["runner_trial"] is True and spawned["runner_trial"] is True
+    assert "start --plan '/work/app/docs/plan.html'" in spawned["prompt"] and "do not ask for one" in spawned["prompt"]
+    # The switch off refuses the whole launch: no lead starts on the plan in the other arm by accident.
+    fake.runner_switch = False
+    status, refused = service.handle("launch", launch, None)
+    assert status == 400 and "script runner is off" in refused["error"] and len(fake.spawned) == 1
+
+
 @pytest.mark.parametrize(
     "path",
     [

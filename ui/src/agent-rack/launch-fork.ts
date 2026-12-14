@@ -8,9 +8,16 @@
  * - LEAD+RUNNER: a LEAD opted into the trial, its workers never. Only where BOTH of the above hold, so it is
  *   absent while the runner is off and costs no request of its own.
  *
+ * The PLANS page offers the same two LEADs on a plan (`plans/PlansPage.vue`): LEAD THIS PLAN, and beside it
+ * LEAD+RUNNER by this rule, on AUTO, which launches Claude.
+ *
  * Who may run a script, and why the opt-in is per session: owned by `bridge/tldrack/rack_script/trial.py` — see
  * the note there; what a LEAD's run keeps of it: `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL.
  */
+
+/** The runner's switch, as `GET /features` keys it (`bridge/tldrack/features.py`). Here, the one module free of the
+ *  SCRIPT RUNS section's own imports, so a page that only launches into the trial reads the switch without them. */
+export const SCRIPT_RUNNER_FEATURE = 'script_runner';
 
 export interface ForkFacts {
     /** The bridge can launch a LEAD (`RackPayload.lead`). */
