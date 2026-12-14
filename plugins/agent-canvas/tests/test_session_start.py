@@ -11,7 +11,8 @@ import pytest
 
 from agent_canvas.doc import load_doc
 from agent_canvas.paths import CANVAS_DIR_ENV, DATA_DIR_ENV, canvas_dir, canvas_path, ensure_canvas_dir
-from agent_canvas.session_start import REGISTER_SCRIPT, SMALLEST_DOC, session_start_text
+from agent_canvas.edge_labels import refused_edge_label
+from agent_canvas.session_start import QUOTED_LABELS, REGISTER_SCRIPT, SMALLEST_DOC, session_start_text
 
 KEY = "7-1760000000"
 HOOKS = Path(__file__).resolve().parents[1] / "hooks"
@@ -28,6 +29,14 @@ def test_the_smallest_doc_it_offers_is_valid_and_draws_a_diagram():
     loaded = load_doc(SMALLEST_DOC)
     assert loaded.issues == [] and loaded.doc["blocks"][0]["type"] == "mermaid"
     assert SMALLEST_DOC in session_start_text(KEY)
+
+
+def test_the_label_forms_it_shows_are_ones_the_vendored_parser_draws():
+    # Written as it sits in a JSON string, so an agent can paste it into `source`.
+    source = json.loads(f'"flowchart TD; {QUOTED_LABELS}"')
+    measured = json.loads((Path(__file__).parent / "fixtures" / "edge_labels.json").read_text(encoding="utf-8"))
+    assert {"source": source, "verdict": "ok"} in measured["cases"]
+    assert refused_edge_label(source) is None and QUOTED_LABELS in session_start_text(KEY)
 
 
 def test_the_directory_follows_the_bridges_data_directory(monkeypatch, tmp_path):

@@ -16,8 +16,16 @@ from agent_canvas.plugin import AgentCanvasPlugin
 KEY = "7-1760000000"
 PAGE = {"origin": "http://127.0.0.1:7682", "host": "127.0.0.1:7682"}
 GOOD = {"type": "mermaid", "source": "flowchart TD; a-->b"}
-BAD = {"type": "mermaid", "source": "flowchart LR\n  a -- one --two --> b"}
-PARSER = "Lexical error on line 2. Unrecognized text.\n...a -- one --two --> b\n----------------^"
+# A failure only a page can find: the grammar's, not the lexer's (`edge_labels.py`).
+BAD = {"type": "mermaid", "source": "flowchart LR\n  a -->|one (two)| b"}
+PARSER = "Parse error on line 2:\n...hart LR  a -->|one (two)| b\n----------------------^"
+# One the check knows with no page, and what Mermaid says of it.
+KNOWN = {"type": "mermaid", "source": "flowchart LR\n  a -- one --two --> b"}
+KNOWN_PARSER = "Lexical error on line 2. Unrecognized text.\n...chart LR  a -- one --two --> b\n----------------------^"
+ADVICE = (
+    "line 2: the edge label 'one --two' holds '--', which Mermaid cannot read in an unquoted dash label. "
+    'Write it in pipes: -->|"one --two"|'
+)
 
 
 @pytest.fixture()
@@ -179,8 +187,8 @@ def test_the_hook_prints_the_parser_message_under_its_block(plugin, canvas_root)
     body = {"session": "vc-1", "rev": rev, "diagrams": 2, "failed": [{"index": 1, "message": PARSER}]}
     plugin.handle_request("POST", "/drawn", {}, body, PAGE)
     text = post_check(plugin, str(canvas_root / f"{KEY}.json"))[1].decode()
-    assert "1 issue in" in text and "could not parse" in text and "were cut" not in text
-    assert "  blocks[1]  mermaid: Lexical error on line 2. Unrecognized text.\n      ...a -- one --two --> b\n" in text
+    assert "1 issue in" in text and "Mermaid cannot parse" in text and "were cut" not in text
+    assert "  blocks[1]  mermaid: Parse error on line 2:\n      ...hart LR  a -->|one (two)| b\n" in text
     assert plugin.handle_get("/frag", {"session": ["vc-1"]})[1]["undrawn_told"] is True
 
 
@@ -191,3 +199,51 @@ def test_the_hook_says_both_when_a_block_was_cut_and_a_diagram_failed(plugin, ca
     plugin.handle_request("POST", "/drawn", {}, body, PAGE)
     text = plugin.handle_get("/check", {"key": [KEY], "format": ["text"]})[1].decode()
     assert "2 issues in" in text and "those blocks were cut, the rest was drawn; a `mermaid` issue" in text
+
+
+# ── what is known with no page (`drawn.py` § WHAT IS KNOWN WITH NO PAGE) ─────
+
+
+def test_a_refused_edge_label_fails_the_check_with_no_page(canvas_root, desk):
+    write_doc(canvas_root, KEY, GOOD, {"type": "card", "blocks": [KNOWN]})
+    started = time.monotonic()
+    view = desk.check_view(KEY, wait=5.0, telling=True)
+    assert time.monotonic() - started < 1.0
+    assert view["ok"] is False and view["drawn"] is True
+    assert view["errors"] == [{"path": "blocks[1].blocks[0]", "code": "mermaid", "message": ADVICE}]
+
+
+def test_the_hook_prints_the_advice_on_the_write_itself(plugin, canvas_root):
+    path = write_doc(canvas_root, KEY, KNOWN)
+    text = post_check(plugin, str(path))[1].decode()
+    assert "1 issue in" in text and "Mermaid cannot parse" in text and "were cut" not in text
+    assert f"  blocks[0]  mermaid: {ADVICE}\n" in text
+
+
+def test_a_cut_block_leaves_the_known_failure_a_number(canvas_root, desk):
+    write_doc(canvas_root, KEY, {"type": "chart"}, GOOD, KNOWN)
+    assert [error["path"] for error in desk.check_view(KEY)["errors"]] == ["blocks[0]", "diagram 2"]
+
+
+def test_the_page_report_replaces_what_was_known_and_keeps_its_advice(canvas_root, desk):
+    write_doc(canvas_root, KEY, KNOWN, BAD)
+    report(desk, [{"index": 0, "message": KNOWN_PARSER}, {"index": 1, "message": PARSER}])
+    assert desk.check_view(KEY)["errors"] == [
+        {"path": "blocks[0]", "code": "mermaid", "message": f"{KNOWN_PARSER}\n{ADVICE}"},
+        {"path": "blocks[1]", "code": "mermaid", "message": PARSER},
+    ]
+    # The page is the judge: a diagram it drew is not a failure, whatever was known.
+    report(desk, [], diagrams=2)
+    assert desk.check_view(KEY)["ok"] is True
+
+
+def test_told_covers_only_the_failures_the_hook_printed(canvas_root, desk):
+    write_doc(canvas_root, KEY, KNOWN, BAD)
+    desk.check_view(KEY, telling=True)
+    report(desk, [{"index": 0, "message": KNOWN_PARSER}])
+    assert desk.fragment_view("vc-1")["undrawn_told"] is True
+    # The page then finds a second failure the agent never read.
+    report(desk, [{"index": 0, "message": KNOWN_PARSER}, {"index": 1, "message": PARSER}])
+    assert desk.fragment_view("vc-1")["undrawn_told"] is False
+    desk.check_view(KEY, telling=True)
+    assert desk.fragment_view("vc-1")["undrawn_told"] is True

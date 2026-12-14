@@ -259,9 +259,9 @@ def _walk(blocks: object, path: Path_ = ("blocks",)):
             yield from _walk(children, (*here, *relative))
 
 
-def block_paths(doc: dict, kind: str) -> list[Path_]:
-    """The path of every block of one type, in document order."""
-    return [path for path, block in _walk(doc.get("blocks")) if block.get("type") == kind]
+def typed_blocks(doc: dict, kind: str) -> list[tuple[Path_, dict]]:
+    """`(path, block)` for every block of one type, in document order."""
+    return [(path, block) for path, block in _walk(doc.get("blocks")) if block.get("type") == kind]
 
 
 def _option_risk_issues(option: object) -> list[str]:

@@ -127,7 +127,9 @@ document to the strip at its edges. A missing Canvas document does not hide the 
    `POST /drawn`. While the canvas is on screen the check waits a moment for that report, so the
    agent reads the parse error as a `mermaid` issue in the same hook, and the page marks the block
    AGENT TOLD. With no page showing, the report lands when the pane opens and `GET /check` carries
-   it from then on. `drawn.py` owns why.
+   it from then on. `drawn.py` owns why. One failure needs no page: a label written inside its link
+   (`a -. step 1.3 .-> b`) that holds the link's own character. `edge_labels.py` mirrors the lexer's
+   rule for it, so the hook prints it on the write itself, with the pipe form to write instead.
 4. **The rack frames `/page`** for the focused session. The page polls `/frag` once a second and
    swaps the fragment in place, so scroll survives.
 5. **A question** is a `choice` or `form` block (several per doc), or a markup `.choice` holding
@@ -253,7 +255,8 @@ and a second click replaces a queued one.
 
 `assets/vendor/` holds Mermaid 12.2.0's browser bundle, gzipped, with its license.
 `assets/vendor/VENDORED.md` names its source and hash and says how to update it.
-What happens to a diagram that does not parse: § The canvas loop, step 3.
+What happens to a diagram that does not parse: § The canvas loop, step 3. `edge_labels.py` copies
+three of the bundle's lexer rules; `tests/test_edge_labels.py` fails when an update changes one.
 
 ## The schema twin
 
