@@ -33,6 +33,7 @@ from agent_canvas.delivery import (
 )
 from agent_canvas.doc import (
     Issue,
+    Path_,
     Question,
     check_answers,
     format_answers,
@@ -40,7 +41,7 @@ from agent_canvas.doc import (
     summary,
 )
 from agent_canvas.draw import draw_request
-from agent_canvas.drawn import SHOWING_SECONDS, diagram_paths, read_report
+from agent_canvas.drawn import SHOWING_SECONDS, diagram_paths, known_undrawn, read_report, with_known
 from agent_canvas.paths import CANVAS_KEY_RE, CANVAS_SUFFIXES, canvas_dir, read_canvas
 
 #: An answer the pane never became safe for is dropped after this.
@@ -70,6 +71,7 @@ class Canvas:
     doc: dict | None = None
     issues: list[Issue] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
+    known_undrawn: list[Issue] = field(default_factory=list)  # with no page to parse it (`drawn.py`)
 
     @property
     def question(self) -> str | None:
@@ -89,7 +91,8 @@ class Queued:
 def parse_canvas(suffix: str, text: str, rev: str, truncated: bool) -> Canvas:
     if suffix == ".json":
         loaded = load_doc(text)
-        return Canvas("doc", rev, text, truncated, loaded.doc, loaded.issues, loaded.questions)
+        known = known_undrawn(loaded.doc, bool(loaded.issues))
+        return Canvas("doc", rev, text, truncated, loaded.doc, loaded.issues, loaded.questions, known)
     asked = pending_question(text)
     questions = [Question(HTML_QUESTION_ID, "html", asked)] if asked else []
     return Canvas("html", rev, text, truncated, questions=questions)
@@ -110,7 +113,8 @@ class CanvasDesk:
         # What a page could not draw (`drawn.py` owns why and how the agent hears).
         self._showing: dict[str, float] = {}  # key → when a page last had this canvas on screen
         self._undrawn: dict[str, tuple[str, list[Issue]]] = {}  # key → (rev, a page's report on it)
-        self._told: dict[str, str] = {}  # key → the rev whose report the post-write hook printed
+        # key → (rev, the paths of the failures the post-write hook printed for it)
+        self._told: dict[str, tuple[str, frozenset[Path_]]] = {}
         self._reported = threading.Condition(self._lock)
 
     def canvas(self, key: str) -> Canvas | None:
@@ -170,7 +174,7 @@ class CanvasDesk:
         with self._lock:
             answered = self._answered.get(key)
             queued = self._queued.get(key)
-            told = self._told.get(key) == canvas.rev
+            told = self._told_all(key, canvas.rev)
         view = {
             "key": key,
             "view": self.view_of(key),
@@ -218,9 +222,18 @@ class CanvasDesk:
             self._reported.notify_all()
         return 200, {"recorded": len(issues)}
 
+    def _told_all(self, key: str, rev: str) -> bool:
+        """Did the hook print every failure the page shows for this revision? Call it with
+        the lock held. What was printed with no page (`drawn.py`) may be less than a page later finds."""
+        told, report = self._told.get(key), self._undrawn.get(key)
+        if told is None or told[0] != rev:
+            return False
+        return report is None or report[0] != rev or all(issue.path in told[1] for issue in report[1])
+
     def _undrawn_for(self, key: str, canvas: Canvas, wait: float) -> list[Issue]:
-        """A page's report on this revision. Waits for one only when a page is
-        there to send it and the canvas has something to parse."""
+        """The diagrams of this revision that do not parse: a page's report, or with
+        none what is known without one. Waits for a report only when a page is there
+        to send it and the canvas has something to parse."""
         with self._reported:
             report = self._undrawn.get(key)
             if report is None or report[0] != canvas.rev:
@@ -229,11 +242,11 @@ class CanvasDesk:
                     and self._clock() - self._showing.get(key, 0.0) <= SHOWING_SECONDS
                     and bool(diagram_paths(canvas.kind, canvas.doc, False))
                 )
-                if not waiting:
-                    return []
-                self._reported.wait_for(lambda: (self._undrawn.get(key) or ("",))[0] == canvas.rev, timeout=wait)
-                report = self._undrawn.get(key)
-            return list(report[1]) if report and report[0] == canvas.rev else []
+                if waiting:
+                    self._reported.wait_for(lambda: (self._undrawn.get(key) or ("",))[0] == canvas.rev, timeout=wait)
+                    report = self._undrawn.get(key)
+            reported = list(report[1]) if report and report[0] == canvas.rev else None
+            return with_known(reported, canvas.known_undrawn)
 
     def check_view(self, key: str, *, wait: float = 0.0, telling: bool = False) -> dict:
         """What the post-write hook reads: is the canvas the agent just wrote valid,
@@ -250,7 +263,7 @@ class CanvasDesk:
         undrawn = self._undrawn_for(key, canvas, wait)
         if undrawn and telling:
             with self._lock:
-                self._told[key] = canvas.rev
+                self._told[key] = (canvas.rev, frozenset(issue.path for issue in undrawn))
         return {
             "ok": not canvas.issues and not undrawn,
             "kind": canvas.kind,

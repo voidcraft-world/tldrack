@@ -26,6 +26,9 @@ REGISTER_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "register-ar
 
 #: The smallest doc that draws something; the agent can copy it without loading the skill.
 SMALLEST_DOC = '{"blocks":[{"type":"mermaid","source":"flowchart TD; a-->b"}]}'
+#: The label forms that always parse, as they sit inside a JSON string: an agent that never
+#: loads the skill writes its first diagram from this line (`edge_labels.py` owns what fails).
+QUOTED_LABELS = r"a -->|\"calls v1.2\"| b[\"text (any)\"]"
 
 
 def session_start_text(key: str) -> str:
@@ -37,6 +40,7 @@ def session_start_text(key: str) -> str:
         "describing when you create directories or a module layout (mermaid flowchart TD), add a process, "
         "service, hook or plugin (flowchart LR of who starts what), trace a request (sequenceDiagram), show "
         f"a before/after (diff block) or weigh options (table). Smallest valid doc: {SMALLEST_DOC}. "
+        f"Quote every Mermaid label, an edge's in pipes: {QUOTED_LABELS}. "
         "Overwrite the whole file each time; your reply still carries the answer. Not for routine replies.\n"
         "Generated deliverables: register HTML, reports or images on this session's canvas artifact shelf "
         f"with python3 {REGISTER_SCRIPT} <path>. A Write of an .html file registers itself; shell and "

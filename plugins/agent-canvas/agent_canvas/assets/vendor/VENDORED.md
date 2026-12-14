@@ -30,3 +30,12 @@ cp package/LICENSE <plugin>/agent_canvas/assets/vendor/mermaid/LICENSE
 
 Then set `MERMAID_VERSION` and `MERMAID_SHA256` in `agent_canvas/vendor.py`, and the version, integrity
 and sha256 in this file. `tests/test_vendor.py` fails until all three agree with the bytes.
+
+Last, measure what the new parser says of each edge-label case, and read the diff:
+
+```bash
+node <plugin>/tests/fixtures/measure-edge-labels.mjs
+```
+
+`tests/test_edge_labels.py` fails until the verdicts are this release's, and until
+`agent_canvas/edge_labels.py` agrees with them.

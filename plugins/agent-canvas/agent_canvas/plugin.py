@@ -79,7 +79,7 @@ def check_text(key: str, view: dict) -> str:
     head = "the rest was drawn" if view.get("drawn") else "NOTHING was drawn"
     said = [f"those blocks were cut, {head}"] if len(errors) > undrawn else []
     if undrawn:
-        said.append(f"a `{UNDRAWN_CODE}` issue is a diagram the page could not parse, shown as its source")
+        said.append(f"a `{UNDRAWN_CODE}` issue is a diagram Mermaid cannot parse, shown as its source")
     lines = [
         f"agent canvas: {len(errors)} issue{'s' if len(errors) != 1 else ''} in {key}.json — "
         f"{'; '.join(said)}. Fix and rewrite the file:"
