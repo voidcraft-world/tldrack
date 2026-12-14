@@ -23,9 +23,6 @@ export function truncate(text: string, length: number): string {
     return characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : text;
 }
 function clip(text: string, length: number): string { return escape_html(truncate(text, length)); }
-function number(value: number | undefined): number {
-    return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
-}
 export function count_text(count: number): string { return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count); }
 function bracket(x: number, y: number, w: number, h: number, color: string): string {
     return `<path d="M${x} ${y + 8}v-8h8 M${x + w - 8} ${y}h8v8 M${x + w} ${y + h - 8}v8h-8 M${x + 8} ${y + h}h-8v-8" fill="none" stroke="${color}" stroke-width="1.5"/>`;
@@ -34,7 +31,7 @@ function station_tile(tile: BoardTile, map: ActivityMap, accent: string): string
     const { id, x, y, width, height } = tile;
     const active = map.active === id;
     const { label, glyph } = STATIONS[id];
-    const count = number(map.board.counts[id]);
+    const count = map.board.counts[id] ?? 0;
     const color = active ? accent : count ? INK : MUTED;
     const font = Math.max(6, Math.min(16, height * 0.42, width / 9));
     const show_icon = width >= 140 && height >= 28;
@@ -53,7 +50,7 @@ function station_tile(tile: BoardTile, map: ActivityMap, accent: string): string
 }
 
 export function activity_trail(map: ActivityMap, limit: number): StationId[] {
-    return map.board.trail.filter((station, i, all) => station !== all[i - 1]).slice(-limit);
+    return map.board.trail.map(({ id }) => id).filter((station, i, all) => station !== all[i - 1]).slice(-limit);
 }
 
 export function draw_activity_map(map: ActivityMap, animate: boolean, size: BoardSize = { width: 720, height: 292 }): string {
@@ -75,8 +72,7 @@ export function draw_activity_map(map: ActivityMap, animate: boolean, size: Boar
         link = `<path d="${path}" fill="none" stroke="${accent}" stroke-opacity=".7" stroke-width="1.5"/>`;
         if (animate) link += `<circle r="2.5" fill="${accent}"><animateMotion dur="1.8s" repeatCount="indefinite" path="${path}"/></circle>`;
     }
-    const context = typeof map.board.context === 'number' && Number.isFinite(map.board.context)
-        ? Math.round(Math.max(0, Math.min(100, map.board.context))) : null;
+    const context = map.board.context == null ? null : Math.round(map.board.context);
     const gauge_w = Math.min(150, width * 0.28), gauge_x = width - margin - gauge_w;
     const title_limit = Math.max(8, Math.floor((gauge_x - margin - 16) / 8));
     const short_core = core.height < 65;

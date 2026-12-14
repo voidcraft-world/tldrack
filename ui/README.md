@@ -89,9 +89,13 @@ The selected session's activity view uses TLDRack's own rectangular SVG board: g
 one current-activity connection, a context-use meter and a short trail of observed category changes.
 The neutral-gray board measures its pane and redistributes the tiles when either dimension changes;
 wide panes use a circuit layout, while taller panes use a grid. `src/agent-rack/activity-map-renderer.ts` draws the board.
-`src/agent-rack/activity-map.ts` assigns stations from session state, activity zone and tool name; its
+`src/agent-rack/activity-stations.ts` assigns stations from session state, activity zone and tool name; its
 stations and tool table are adapted from lot-map (MIT), and that file's header carries the notice.
-The input remains sampled last activity, so counts are observations, never tool-call totals or timings.
+Each tab samples every live agent while connected. History shows the latest 200 observations per
+session, newest first. Category counts cover all changes observed in that tab, even after a refresh.
+The tab saves categories, times and a fingerprint for duplicate detection in session storage on
+navigation. The input is sampled last activity, so brief calls can be missed and times are when
+the tab saw a change. Retention is owned by `src/agent-rack/activity-history.ts`.
 
 ## The evals page
 
