@@ -786,16 +786,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     devices.start();
     devices_vitals.start();
     devices_history.start();
-    void import('./shared-memory-client.ts').then((module) => {
+    void import('./rack-section-clients.ts').then((module) => {
         if (disposed) return;
         memory = module.create_memory_owner({ base_url: url, on_change: emit });
-    });
-    void import('./script-runs-client.ts').then((module) => {
-        if (disposed) return;
         script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
-    });
-    void import('./trial-arms-client.ts').then((module) => {
-        if (disposed) return;
         trial_arms = module.create_trial_arms_owner({
             base_url: url,
             on_change: emit,
