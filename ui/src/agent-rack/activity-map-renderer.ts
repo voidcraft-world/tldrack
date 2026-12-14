@@ -53,7 +53,7 @@ function station_tile(tile: BoardTile, map: ActivityMap, accent: string): string
 }
 
 export function activity_trail(map: ActivityMap, limit: number): StationId[] {
-    return map.board.trail.filter((station, i, all) => station !== all[i - 1]).slice(-limit);
+    return map.board.trail.map(({ id }) => id).filter((station, i, all) => station !== all[i - 1]).slice(-limit);
 }
 
 export function draw_activity_map(map: ActivityMap, animate: boolean, size: BoardSize = { width: 720, height: 292 }): string {

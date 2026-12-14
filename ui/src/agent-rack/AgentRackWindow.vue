@@ -26,6 +26,7 @@
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import { provide_activity_history } from './use-activity-history.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
 import { step_warning } from './lead-client.ts';
@@ -482,6 +483,7 @@ try {
     // Site data blocked — the canvas keeps its defaults this session.
 }
 const canvas_bridge_origin = remote?.bridge_origin ?? bridge_origin();
+const record_activity = provide_activity_history(canvas_bridge_origin);
 const canvas_shown = computed<boolean>(() => !narrow.value && canvas_layout.value !== 'off');
 const canvas_src = computed<string | null>(() =>
     canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null),
@@ -619,6 +621,7 @@ let unsubscribers: Array<() => void> = [];
 onMounted(() => {
     unsubscribers.push(
         transport.subscribe((next) => {
+            if (next.reachable && next.attached !== false) record_activity(next.sessions);
             payload.value = next;
             document.title = next.summary ? `${next.summary} — tldrack` : 'tldrack';
             // Data arrived, so "nothing is feeding this rack" is no longer true.

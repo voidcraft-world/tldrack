@@ -1,11 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    activity_limit, activity_map_image, activity_target, activity_view, map_station, observe_activity, ranked_activity, MAP_SAMPLE_LIMIT,
+    activity_limit, activity_map_image, activity_target, activity_view, activity_map, ranked_activity, type ActivityMap,
 } from '../../src/agent-rack/activity-map.ts';
+import { map_station } from '../../src/agent-rack/activity-stations.ts';
+import { MAP_SAMPLE_LIMIT, observe_activity } from '../../src/agent-rack/activity-history.ts';
 import type { RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
 const row: RackSession = { session: 'agent-a', state: 'busy', live: true };
+function sample_map(previous: ActivityMap | null, agent: RackSession): ActivityMap {
+    return activity_map(observe_activity(previous?.board, agent, 123), agent);
+}
 const svg_of = (image: string): string => decodeURIComponent(image.split(',')[1]);
 
 test('classifies the shared rack activity without reading commands or prompts', () => {
@@ -43,57 +48,55 @@ test('a server a plugin or a connector provides is read by its own name, not its
 
 test('counts observations, deduplicates polls and never fabricates tool outcomes or durations', () => {
     const active = { ...row, activity: { tool: 'Read', zone: 'codebase', detail: 'private.ts' } };
-    const first = observe_activity(null, active);
-    const second = observe_activity(first, { ...active });
+    const first = sample_map(null, active);
+    const second = sample_map(first, { ...active });
     assert.deepEqual(second.board.trail, first.board.trail);
     assert.equal(second.board.counts.files, 1);
-    const third = observe_activity(second, { ...active, activity: { ...active.activity, detail: 'other.ts' } });
+    const third = sample_map(second, { ...active, activity: { ...active.activity, detail: 'other.ts' } });
     assert.equal(third.board.counts.files, 2);
-    assert.deepEqual(third.board, { trail: ['files', 'files'], counts: { files: 2 } });
-    const stopped = observe_activity(third, { ...active, state: 'free' });
+    assert.deepEqual(third.board.trail, [{ id: 'files', at: 123 }, { id: 'files', at: 123 }]);
+    const stopped = sample_map(third, { ...active, state: 'free' });
     assert.equal(stopped.label, 'Idle');
     assert.equal(stopped.board.trail.length, 2);
 });
 
-test('switching sessions clears observations, and context is used rather than remaining', () => {
-    const first = observe_activity(null, { ...row, context_left: 40, model_label: 'opus' });
+test('model and used context belong to the current row', () => {
+    const first = sample_map(null, { ...row, context_left: 40, model_label: 'opus' });
     assert.equal(first.board.context, 60);
-    const next = observe_activity(first, { ...row, session: 'agent-b', state: 'free' });
-    assert.deepEqual(next.board.counts, {});
-    assert.equal(next.board.trail.length, 0);
+    const next = sample_map(first, { ...row, state: 'free' });
     assert.equal(next.board.model, undefined);
     assert.equal(next.board.context, undefined);
-    assert.equal(observe_activity(null, { ...row, context_left: NaN }).board.context, undefined);
+    assert.equal(sample_map(null, { ...row, context_left: NaN }).board.context, undefined);
 });
 
 test('retains bounded history, only names enter SVG, and reduced motion removes SMIL', () => {
-    let map = observe_activity(null, row);
-    for (let i = 1; i <= 100; i++) {
-        map = observe_activity(map, { ...row, activity: { tool: 'Read', zone: 'codebase', detail: `secret-${i}` } });
+    let map = sample_map(null, row);
+    for (let i = 1; i <= MAP_SAMPLE_LIMIT + 1; i++) {
+        map = sample_map(map, { ...row, activity: { tool: 'Read', zone: 'codebase', detail: `secret-${i}` } });
     }
     assert.equal(map.board.trail.length, MAP_SAMPLE_LIMIT);
-    assert.equal(map.board.counts.files, 100);
+    assert.equal(map.board.counts.files, MAP_SAMPLE_LIMIT + 1);
     const svg = svg_of(activity_map_image(map, 10000, false));
     assert.ok(svg.includes('<svg'));
     assert.ok(!svg.includes('<animate'));
     assert.ok(!svg.includes('secret-'));
-    const hostile = observe_activity(null, { ...row, model_label: '<script>alert(1)</script>' });
+    const hostile = sample_map(null, { ...row, model_label: '<script>alert(1)</script>' });
     assert.ok(!decodeURIComponent(activity_map_image(hostile, 100, true)).includes('<script>'));
 });
 
 test('the trail names each change of station once, oldest first', () => {
-    let map = observe_activity(null, row);
+    let map = sample_map(null, row);
     for (const [tool, zone, detail] of [['Read', 'codebase', 'a'], ['Read', 'codebase', 'b'], ['Bash', 'tests', 'c'], ['Read', 'codebase', 'd']]) {
-        map = observe_activity(map, { ...row, activity: { tool, zone, detail } });
+        map = sample_map(map, { ...row, activity: { tool, zone, detail } });
     }
-    assert.deepEqual(map.board.trail, ['model', 'files', 'files', 'shell', 'files']);
+    assert.deepEqual(map.board.trail.map(({ id }) => id), ['model', 'files', 'files', 'shell', 'files']);
     const svg = svg_of(activity_map_image(map, 0, false, { width: 832, height: 510 }));
     const drawn = svg.slice(svg.indexOf('>TRAIL</text>') + 1);
     assert.deepEqual([...drawn.matchAll(/>(\w+)(?: ›)?<\/text>/g)].map(found => found[1]), ['Model', 'Files', 'Shell', 'Files']);
 });
 
 test('the board highlights only the current category and keeps idle history without live activity', () => {
-    const active = observe_activity(null, { ...row, auto_name: 'Demo task', context_left: 40,
+    const active = sample_map(null, { ...row, auto_name: 'Demo task', context_left: 40,
         activity: { tool: 'Bash', zone: 'tests', detail: 'private command' } });
     const svg = svg_of(activity_map_image(active, 0, true));
     assert.ok(svg.includes('Demo task'));
@@ -102,7 +105,7 @@ test('the board highlights only the current category and keeps idle history with
     assert.equal((svg.match(/data-active="true"/g) ?? []).length, 1);
     assert.ok(svg.includes('<animateMotion'));
     assert.ok(!svg.includes('private command'));
-    const idle = observe_activity(active, { ...row, state: 'free' });
+    const idle = sample_map(active, { ...row, state: 'free' });
     const stopped = svg_of(activity_map_image(idle, 1, false));
     assert.ok(!stopped.includes('data-active="true"'));
     assert.ok(!stopped.includes('<animate'));
@@ -110,7 +113,7 @@ test('the board highlights only the current category and keeps idle history with
 });
 
 test('wide and narrow boards retain all ten categories without importing upstream artwork', () => {
-    const map = observe_activity(null, { ...row, auto_name: 'Example', activity: { tool: 'Read', zone: 'codebase', detail: '' } });
+    const map = sample_map(null, { ...row, auto_name: 'Example', activity: { tool: 'Read', zone: 'codebase', detail: '' } });
     for (const size of [{ width: 832, height: 510 }, { width: 384, height: 440 }]) {
         const svg = svg_of(activity_map_image(map, 0, false, size));
         assert.equal((svg.match(/data-station=/g) ?? []).length, 10);
@@ -124,7 +127,7 @@ test('wide and narrow boards retain all ten categories without importing upstrea
 });
 
 test('session names and tool names are escaped, and context is absent when unavailable', () => {
-    const map = observe_activity(null, { ...row, auto_name: '"><svg onload="alert(1)">',
+    const map = sample_map(null, { ...row, auto_name: '"><svg onload="alert(1)">',
         activity: { tool: '<image href="bad"/>', zone: 'computer', detail: 'never render' } });
     const svg = svg_of(activity_map_image(map, 0, false));
     assert.ok(!svg.includes('<svg onload'));
@@ -134,7 +137,7 @@ test('session names and tool names are escaped, and context is absent when unava
 });
 
 test('cleans control characters and limits display labels in snapshots', () => {
-    const map = observe_activity(null, { ...row, auto_name: ' A\n ‮ B ',
+    const map = sample_map(null, { ...row, auto_name: ' A\n ‮ B ',
         activity: { tool: 'tool\u0085name', zone: 'computer', detail: '' }, model_label: 'm'.repeat(61) });
     assert.equal(map.name, 'A B');
     assert.equal(map.label, 'tool name');
@@ -142,7 +145,7 @@ test('cleans control characters and limits display labels in snapshots', () => {
 });
 
 test('a label holds no format character or line separator, and a joined emoji stays one glyph', () => {
-    const label = (auto_name: string): string => observe_activity(null, { ...row, auto_name }).name;
+    const label = (auto_name: string): string => sample_map(null, { ...row, auto_name }).name;
     assert.equal(label('x؜y z​q﻿'), 'xy zq');
     assert.equal(label('a  b'), 'a b');
     assert.equal(label('a‍b \u{1f680}‍x'), 'ab \u{1f680}x');
@@ -151,21 +154,21 @@ test('a label holds no format character or line separator, and a joined emoji st
 });
 
 test('a long name with an emoji at the cut still draws, and so does an unpaired surrogate', () => {
-    const cut = observe_activity(null, { ...row, auto_name: 'a'.repeat(78) + '\u{1f680}bb', model_label: 'm'.repeat(58) + '\u{1f680}mm' });
+    const cut = sample_map(null, { ...row, auto_name: 'a'.repeat(78) + '\u{1f680}bb', model_label: 'm'.repeat(58) + '\u{1f680}mm' });
     assert.equal(cut.name, 'a'.repeat(78) + '\u{1f680}…');
     assert.equal(cut.board.model, 'm'.repeat(58) + '\u{1f680}…');
     assert.ok(svg_of(activity_map_image(cut, 0, false)).includes('\u{1f680}…'));
-    assert.equal(observe_activity(null, { ...row, auto_name: 'a\ud83db' }).name, 'a b');
-    const unnamed = observe_activity(null, { ...row, session: '\ud83d', auto_name: '' });
+    assert.equal(sample_map(null, { ...row, auto_name: 'a\ud83db' }).name, 'a b');
+    const unnamed = sample_map(null, { ...row, session: '\ud83d', auto_name: '' });
     assert.equal(unnamed.name, '');
     assert.ok(svg_of(activity_map_image(unnamed, 0, false)).includes('� activity'));
 });
 
 
 test('the current category gets a fourth row only when it falls outside the top three', () => {
-    let map = observe_activity(null, row);
+    let map = sample_map(null, row);
     for (const tool of ['Read', 'Bash', 'Read', 'Bash', 'Playwright']) {
-        map = observe_activity(map, { ...row, activity: { tool, zone: 'computer', detail: null } });
+        map = sample_map(map, { ...row, activity: { tool, zone: 'computer', detail: null } });
     }
     assert.deepEqual(ranked_activity(map, 3), ['files', 'shell', 'model', 'browser']);
     assert.deepEqual(ranked_activity(map, 4), ['files', 'shell', 'model', 'browser']);
@@ -173,16 +176,16 @@ test('the current category gets a fourth row only when it falls outside the top 
     assert.equal(all.length, 10);
     assert.equal(new Set(all).size, 10);
     assert.ok(all.includes('hooks'));
-    const changed = observe_activity(map, { ...row, activity: { tool: 'Read', zone: 'codebase', detail: null } });
+    const changed = sample_map(map, { ...row, activity: { tool: 'Read', zone: 'codebase', detail: null } });
     assert.deepEqual(ranked_activity(changed, 3), ['files', 'shell', 'model']);
     for (const state of ['done', 'attention'] as const) {
-        const waiting = observe_activity(map, { ...row, state });
+        const waiting = sample_map(map, { ...row, state });
         assert.deepEqual(ranked_activity(waiting, 3), ['files', 'shell', 'model', 'you']);
     }
 });
 
 test('short lists omit unused stations, stale data keeps observations without a current marker', () => {
-    const fresh = observe_activity(null, row);
+    const fresh = sample_map(null, row);
     assert.deepEqual(ranked_activity(fresh, 3), ['model']);
     const stale = activity_view(fresh, true);
     assert.equal(stale.active, null);
@@ -190,7 +193,7 @@ test('short lists omit unused stations, stale data keeps observations without a 
     assert.equal(stale.board, fresh.board);
     assert.ok(!svg_of(activity_map_image(stale, 0, false)).includes('data-active="true"'));
     assert.equal(activity_view(fresh, false).active, 'model');
-    assert.deepEqual(ranked_activity(observe_activity(null, { ...row, state: 'free' }), 3), []);
+    assert.deepEqual(ranked_activity(sample_map(null, { ...row, state: 'free' }), 3), []);
 });
 
 test('the saved category limit accepts only the displayed options', () => {

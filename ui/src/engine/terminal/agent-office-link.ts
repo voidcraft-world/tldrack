@@ -103,6 +103,7 @@ export function office_session(entry: RackSession, now_s = Date.now() / 1000, wa
     const decisions = entry.live ? valid_waiting(waiting) : 0;
     return {
         session: entry.session,
+        ...(entry.created_at ? { created_at: entry.created_at } : {}),
         state: entry.state,
         live: entry.live,
         status_emoji: session_status_emoji({ ...entry, dim: !entry.live, waiting_decisions: decisions }, now_s),
@@ -232,6 +233,7 @@ export function parse_office_session(raw: unknown): RackSession | null {
         session,
         state,
         live,
+        ...(typeof row.created_at === 'number' && Number.isSafeInteger(row.created_at) && row.created_at > 0 ? { created_at: row.created_at } : {}),
         ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(auto_name ? { auto_name } : {}),
         ...(status_emoji ? { status_emoji } : {}),

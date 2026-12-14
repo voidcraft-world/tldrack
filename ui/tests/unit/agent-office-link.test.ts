@@ -281,11 +281,12 @@ describe('parse_office_message', () => {
         const message: OfficeMessage = {
             type: 'office:rack',
             rack: office_rack({
-                sessions: [row('a', { lineage: LINEAGE, activity: { zone: 'web', tool: null, detail: null } })],
+                sessions: [row('a', { created_at: 123, lineage: LINEAGE, activity: { zone: 'web', tool: null, detail: null } })],
                 focused: 'a',
                 reachable: true,
             }),
         };
+        assert.equal(message.rack.sessions[0].created_at, 123);
         assert.deepEqual(parse_office_message(JSON.parse(JSON.stringify(message))), message);
         assert.deepEqual(parse_office_message({ type: 'office:select', session: 'a' }), { type: 'office:select', session: 'a' });
         // Legacy (step 6.8): a rack page one release behind relays the same rack as `office:fleet`.

@@ -1,16 +1,28 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
+import { activity_key, MAP_SAMPLE_LIMIT } from './activity-history.ts';
+import { ACTIVITY_HISTORIES } from './use-activity-history.ts';
 import { activity_trail, count_text, STATIONS } from './activity-map-renderer.ts';
 import {
-    ACTIVITY_LIMITS, activity_limit, activity_map_image, activity_target, activity_view, observe_activity, ranked_activity,
-    type ActivityMap, type StationId,
+    ACTIVITY_LIMITS, activity_limit, activity_map_image, activity_target, activity_view, activity_map, ranked_activity,
+    type StationId,
 } from './activity-map.ts';
 
 const props = defineProps<{ agent: RackSession; stale?: boolean; compact?: boolean }>();
-const sample = shallowRef<ActivityMap | null>(null);
-const map = computed(() => sample.value && activity_view(sample.value, !!props.stale));
+const histories = inject(ACTIVITY_HISTORIES)!;
+const identity = computed(() => activity_key(props.agent));
+const history = computed(() => histories.get(identity.value));
+const map = computed(() => history.value && activity_view(activity_map(history.value, props.agent), !!props.stale));
+const log = ref<HTMLDialogElement | null>(null);
+const log_open = ref(false);
+const observed_time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' });
+const observations = computed(() => history.value?.trail.toReversed() ?? []);
+function open_history(): void {
+    log_open.value = true;
+    log.value?.showModal();
+}
 const expanded = ref(false);
 const dialog = ref<HTMLDialogElement | null>(null);
 const full = ref(false);
@@ -72,14 +84,11 @@ const reduced_motion = ref(false);
 let preference: MediaQueryList | null = null;
 function motion_changed(): void { reduced_motion.value = preference?.matches ?? false; }
 const animate = computed(() => prefs.value.motion && !reduced_motion.value && map.value?.state === 'busy');
-watch(() => [props.agent, props.stale] as const, () => {
-    if (sample.value?.session !== props.agent.session) {
-        sample.value = null;
-        expanded.value = false;
-        dialog.value?.close();
-    }
-    if (!props.stale) sample.value = observe_activity(sample.value, props.agent);
-}, { immediate: true });
+watch(identity, () => {
+    expanded.value = false;
+    dialog.value?.close();
+    log.value?.close();
+});
 const source = computed(() => full.value && map.value ? activity_map_image(
     map.value, Date.now(), animate.value, viewport.value,
 ) : null);
@@ -117,7 +126,7 @@ onBeforeUnmount(() => {
                 <strong>{{ status }}</strong>
                 <code v-if="detail" :title="detail">{{ detail }}</code>
             </div>
-            <ul v-if="rows.length" aria-label="Observed changes by category" title="Changes observed since opening this view">
+            <ul v-if="rows.length" aria-label="Observed changes by category" title="Changes observed for this session in this tab">
                 <li v-for="id in rows" :key="id" :aria-current="id === map.active ? 'true' : undefined"
                     :class="{ entering: animate && id === map.active && !expanded && rows.length > limit }">
                     <span class="category">
@@ -140,9 +149,29 @@ onBeforeUnmount(() => {
                 </span>
                 <div class="tools">
                     <button type="button" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? 'Top ' + limit : 'All 10' }}</button>
+                    <button type="button" aria-haspopup="dialog" @click="open_history">History</button>
                     <button type="button" aria-haspopup="dialog" @click="open_map">Full map <span aria-hidden="true">↗</span></button>
                 </div>
             </footer>
+            <dialog ref="log" class="history" aria-label="Activity history" @close="log_open = false">
+                <header><strong>Activity history</strong><button type="button" @click="log?.close()">Close ×</button></header>
+                <p class="name" :title="map.name">{{ map.name }}</p>
+                <template v-if="log_open">
+                    <template v-if="observations.length">
+                        <p>Latest {{ observations.length }} observations in this tab, newest first. Keeps up to {{ MAP_SAMPLE_LIMIT }}.</p>
+                        <ol tabindex="0" aria-label="Observed activity">
+                            <li v-for="({ id, at }, index) in observations" :key="index">
+                                <span class="category">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24"><path :d="icons[id]" /></svg>
+                                    {{ STATIONS[id].label }}
+                                </span>
+                                <time :datetime="new Date(at).toISOString()">{{ observed_time.format(at) }}</time>
+                            </li>
+                        </ol>
+                    </template>
+                    <p v-else>No activity observed in this tab yet.</p>
+                </template>
+            </dialog>
             <dialog ref="dialog" aria-label="Full activity map" @close="full = false">
                 <header><strong>Full activity map</strong><button type="button" @click="dialog?.close()">Close ×</button></header>
                 <img v-if="source" ref="diagram" :src="source" :alt="`Activity map: ${map.label}`" />
@@ -152,7 +181,7 @@ onBeforeUnmount(() => {
                         <option v-for="n of ACTIVITY_LIMITS" :key="n" :value="n">{{ n }}</option>
                     </select>
                 </label>
-                <p>Counts show changes observed since this view opened. The current category stays visible below the cutoff.</p>
+                <p>Counts include all changes observed for this session in this tab. The current category stays visible below the cutoff.</p>
             </dialog>
         </div>
         <p v-else role="status">Waiting for fresh session data</p>
@@ -226,6 +255,12 @@ button:focus-visible { outline: 2px solid #a4f3d6; }
 dialog { width: min(820px, 96vw); padding: 14px; border: 1px solid #647581; border-radius: 8px; background: #262b30; color: inherit; }
 dialog::backdrop { background: #0b0d11c9; }
 dialog img { display: block; width: 100%; height: clamp(200px, 62dvh, 420px); margin: 10px 0; }
+dialog.history { width: min(450px, 96vw); box-sizing: border-box; }
+.history p { margin: 6px 0; color: #c1cad3; }
+.history .name { font-weight: 600; color: var(--accent); }
+.history ol { padding: 0; margin: 12px 0 0; max-height: 55dvh; overflow: auto; }
+.history li { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 6px; border: 0; border-top: 1px solid var(--line); }
+.history time { font-variant-numeric: tabular-nums; color: #c1cad3; }
 dialog select { margin-left: 6px; padding: 4px 8px; }
 p { margin: 8px; }
 @container (max-width: 420px) {

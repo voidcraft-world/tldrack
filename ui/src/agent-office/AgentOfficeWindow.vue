@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** The standalone office's channel lifecycle; rendering is owned by AgentOfficeView.vue. */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { provide_activity_history } from '../agent-rack/use-activity-history.ts';
 import AgentOfficeView from './AgentOfficeView.vue';
 import { build_office, office_summary } from '../engine/terminal/agent-office-logic.ts';
 import {
@@ -12,6 +13,7 @@ import {
     type OfficeRack,
 } from '../engine/terminal/agent-office-link.ts';
 
+const record_activity = provide_activity_history('office');
 const rack = shallowRef<OfficeRack | null>(null);
 const rack_at = ref(0);
 const now = ref(Date.now());
@@ -41,6 +43,7 @@ onMounted(() => {
         channel.onmessage = (event: MessageEvent) => {
             const message = parse_office_message(event.data);
             if (message?.type !== 'office:rack') return;
+            if (message.rack.reachable && !message.rack.frozen) record_activity(message.rack.sessions);
             rack.value = message.rack;
             rack_at.value = Date.now();
         };
