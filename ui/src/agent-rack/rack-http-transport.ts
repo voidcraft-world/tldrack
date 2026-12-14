@@ -17,6 +17,7 @@
  * none, and must not start to. A page that wants banners is a different feature: it would need
  * one owner per origin, chosen on purpose.
  */
+import { is_valid_session_name } from '../engine/terminal/session-name.ts';
 import { next_session_name } from '../engine/terminal/multi-terminal-layout.ts';
 import { create_rack_metric_delivery } from './metrics-delivery.ts';
 import { create_next_step_delivery } from './next-step-client.ts';
@@ -105,6 +106,23 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
 
     /** Which session the live pane shows. Owned HERE: this document is the pane's owner. */
     let focused: string | null = null;
+    // A reload belongs to this tab. A fresh tab takes the last choice on this bridge.
+    // Keep the name through empty polls even when the browser blocks storage.
+    const focus_key = 'tldrack:rack-focus:' + config.bridge_origin;
+    const focus_stores = ['sessionStorage', 'localStorage'] as const;
+    let last_focus: string | null = null;
+    let restored: string | null = null;
+
+    function saved_focus(): string | null {
+        for (const store of focus_stores) {
+            try {
+                const name = window[store].getItem(focus_key);
+                if (name && is_valid_session_name(name)) return name;
+            } catch { /* Storage blocked. */ }
+        }
+        return null;
+    }
+
     /** Sessions whose `POST /open-work/read` is in flight, so a burst of snapshots posts once. */
     const reading = new Set<string>();
     /**
@@ -273,6 +291,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     function build_payload(): RackPayload {
         const rows = ingestor.last_snapshot()?.sessions ?? [];
         const worktree_state = worktrees.state();
+        const attach_only = attach_only_sessions(rows, worktree_state?.worktree_paths ?? []);
+        // A restored pane must never recreate a session that exits after the snapshot.
+        if (restored) attach_only.add(restored);
         return build_rack_payload({
             rows,
             focused,
@@ -295,9 +316,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             worktree_repos: worktrees.repos() ?? undefined,
             missions: missions.state() ?? undefined,
             // Resolved HERE, since nothing else polls: `rack-view.ts` `attach_only_sessions`.
-            attach_only: worktree_state?.worktree_paths
-                ? [...attach_only_sessions(rows, worktree_state.worktree_paths)]
-                : undefined,
+            attach_only: attach_only.size || worktree_state?.worktree_paths ? [...attach_only] : undefined,
             // Every non-main tree, joined onto each row as its island.
             islands: worktree_state?.worktree_trees,
             // Only when the peer IS loopback. A `?remote=<tailnet host>` fetch
@@ -336,6 +355,13 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
 
     function emit(): void {
         if (disposed) return;
+        if (focused !== restored) restored = null;
+        if (focused && focused !== last_focus) {
+            last_focus = focused;
+            for (const store of focus_stores) {
+                try { window[store].setItem(focus_key, focused); } catch { /* Storage blocked or full. */ }
+            }
+        }
         const payload = build_payload();
         for (const listener of listeners) listener(payload);
     }
@@ -397,7 +423,16 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             land_island_focus();
             // A session a CLEAN is about to kill is no candidate — `cleaning_sessions` owns why.
             const leaving = cleaning_sessions(snapshot.sessions, worktrees.state()?.worktrees);
-            focused = adopt_focus(focused, live.filter((session) => !leaving.has(session)), pending_new, renames);
+            // An offline poll can still contain optimistic rows. Wait for the bridge to answer.
+            const eligible = snapshot.reachable ? live.filter((session) => !leaving.has(session)) : [];
+            if (focused === null && eligible.length) {
+                const name = last_focus ?? saved_focus();
+                if (name && eligible.includes(name)) {
+                    focused = name;
+                    restored = name;
+                }
+            }
+            focused = adopt_focus(focused, eligible, pending_new, renames);
             renames.observe(live);
             // An answer that lands on the pane already on screen is being read as it arrives.
             if (!document.hidden) mark_answer_read(focused);
@@ -751,16 +786,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     devices.start();
     devices_vitals.start();
     devices_history.start();
-    void import('./shared-memory-client.ts').then((module) => {
+    void import('./rack-section-clients.ts').then((module) => {
         if (disposed) return;
         memory = module.create_memory_owner({ base_url: url, on_change: emit });
-    });
-    void import('./script-runs-client.ts').then((module) => {
-        if (disposed) return;
         script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
-    });
-    void import('./trial-arms-client.ts').then((module) => {
-        if (disposed) return;
         trial_arms = module.create_trial_arms_owner({
             base_url: url,
             on_change: emit,
