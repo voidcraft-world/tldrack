@@ -150,7 +150,9 @@ def observe(
     # `ci` is the word for the PR's CURRENT head (runs.py `ci_overlay`): a new head's result wakes even when the
     # word did not change. Why: lead/merge.py § CHECKS THAT NEVER STARTED.
     ci = facts["ci"]
-    if ci in ("passing", "failing") and (ci, facts["ci_head"]) != (prev.get("ci"), prev.get("ci_head")) and facts["pr_url"]:
+    no_checks = ci == "none" and facts["pr_state"] in (None, "open")
+    changed = (ci, facts["ci_head"]) != (prev.get("ci"), prev.get("ci_head"))
+    if facts["pr_url"] and changed and (ci in ("passing", "failing") or no_checks):
         events.append(("ci", {"ci": ci}))
     if facts["pr_state"] == "merged" and prev.get("pr_state") != "merged":
         events.append(("merged", {"pr": facts["pr_url"]}))

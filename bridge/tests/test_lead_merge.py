@@ -383,6 +383,42 @@ def ci_events(service, run_id):
     return [e["detail"]["ci"] for e in service.runs.history(run_id, 200) if e["kind"] == "ci"]
 
 
+@pytest.mark.parametrize("merge", ["auto", "manual"])
+def test_no_checks_wakes_the_lead_after_it_already_read_ready(tmp_path, merge):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    flip(service, lead, merge)
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    branch = service.runs.step(run_id, "S1")["branch"]
+    fake.worktree.worker(branch).update(stage="ready", head=H1)
+    service.tick()
+    ready = service.runs.history(run_id, 1)[0]
+    assert ready["kind"] == "ready" and not ok(service.handle("status", {}, lead))["next"]
+    fake.typed.clear()
+
+    wait = {"waiter": "after-ready", "slice": 0, "after": ready["id"]}
+    if merge == "auto":
+        assert ok(service.handle("wait", {**wait, "first": True}, lead))["event"] is None
+    else:
+        publish(fake, branch, ci="pending")
+        service.tick()
+        assert fake.typed == []
+
+    publish(fake, branch, ci="none")
+    service.tick()
+    service.tick()
+    if merge == "auto":
+        wake = ok(service.handle("wait", wait, lead))
+        assert wake["event"] and wake["cursor"] > ready["id"] and "S1 CI none" in wake["text"]
+        assert fake.typed == []
+    else:
+        assert len(fake.typed) == 1 and "S1 CI none" in fake.typed[0][1]
+    assert ci_events(service, run_id) == ["none"]
+    verb = "merge" if merge == "auto" else "close"
+    assert {"verb": verb, "step": "S1", "why": "PR open, CI none"} in ok(service.handle("status", {}, lead))["next"]
+
+
 def test_no_ci_passing_wake_on_zero_checks(unstarted):
     service, fake, _lead, run_id, _worker, branch = unstarted
     before = ci_events(service, run_id)
