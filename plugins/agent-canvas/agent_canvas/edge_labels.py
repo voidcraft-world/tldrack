@@ -50,16 +50,17 @@ LABEL_SHOWN = 40
 class _Kind:
     name: str
     opens: re.Pattern  # the half-link a label follows, where a statement is read
-    whole: re.Pattern  # a link with no label in it, at the same place
-    closes: re.Pattern  # the link that ends the label, as the lexer tries it inside one
-    stops: str  # what the lexer cannot take inside the label, once no link closes it there
+    link: re.Pattern  # a whole link: one with no label, or the one that ends a label
+    stops: str  # what the lexer cannot take inside the label, where no link starts
     piped: str  # the same link, labelled in pipes
 
 
+# The lexer's link rules also take leading spaces and one of `x`, `o`, `<`. Each of those is label
+# text in every kind, so trying the bare link at every character ends a label at the same place.
 _KINDS = (
-    _Kind("dash", re.compile(r"--\s*"), re.compile(r"--+[-xo>]"), re.compile(r"\s*[xo<]?--+[-xo>]"), "--", "-->"),
-    _Kind("thick", re.compile(r"==\s*"), re.compile(r"==+[=xo>]"), re.compile(r"\s*[xo<]?==+[=xo>]"), "=", "==>"),
-    _Kind("dotted", re.compile(r"-\.\s*"), re.compile(r"-?\.+-[xo>]?"), re.compile(r"\s*[xo<]?-?\.+-[xo>]?"), ".", "-.->"),
+    _Kind("dash", re.compile(r"--\s*"), re.compile(r"--+[-xo>]"), "--", "-->"),
+    _Kind("thick", re.compile(r"==\s*"), re.compile(r"==+[=xo>]"), "=", "==>"),
+    _Kind("dotted", re.compile(r"-\.\s*"), re.compile(r"-?\.+-[xo>]?"), ".", "-.->"),
 )
 _CLOSERS = {"[": "]", "(": ")", "{": "}", ">": "]"}
 
@@ -116,7 +117,7 @@ def _refused_in_label(source: str, start: int, kind: _Kind) -> tuple[int | None,
     when the scan lost its place."""
     index = start
     while index < len(source):
-        closing = kind.closes.match(source, index)
+        closing = kind.link.match(source, index)
         if closing:
             return None, closing.end()
         if source[index] == '"':
@@ -136,7 +137,7 @@ def _label(source: str, start: int, stopped: int, kind: _Kind) -> str:
     end = source.find("\n", stopped)
     end = len(source) if end < 0 else end
     for index in range(stopped, end):
-        if kind.closes.match(source, index):
+        if kind.link.match(source, index):
             end = index
             break
     return " ".join(source[start:end].split())
@@ -167,7 +168,7 @@ def refused_edge_label(source: str) -> Refusal | None:
         else:
             after = index + 1
             for kind in _KINDS:
-                whole = kind.whole.match(source, index)
+                whole = kind.link.match(source, index)
                 if whole:
                     after = whole.end()
                     break
