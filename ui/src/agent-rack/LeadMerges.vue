@@ -1,55 +1,53 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import CanvasResizableSection from './CanvasResizableSection.vue';
 import type { LeadRun } from './lead-client.ts';
 import { recent_merges } from './recent-merges.ts';
 import { pr_label } from './plan-client.ts';
 
 const props = defineProps<{ run: LeadRun }>();
-const limit = 5;
-const expanded = ref(false);
+const emit = defineEmits<{ (event: 'dragging', active: boolean): void }>();
 const merges = computed(() => recent_merges(props.run));
-const shown = computed(() => expanded.value ? merges.value : merges.value.slice(0, limit));
+const storage_key = 'tldrack:canvas-merges-open';
+const open = ref(true);
+try { open.value = localStorage.getItem(storage_key) !== '0'; } catch { /* session only */ }
+function toggle(): void {
+    open.value = !open.value;
+    try { localStorage.setItem(storage_key, open.value ? '1' : '0'); } catch { /* session only */ }
+}
 </script>
 
 <template>
     <section class="merges" aria-label="Recent merges">
-        <header>
-            <strong>Recent merges</strong>
-            <span>{{ merges.length }} merged</span>
-            <button v-if="merges.length > limit" type="button" class="fui-control" :aria-expanded="expanded" @click="expanded = !expanded">
-                {{ expanded ? 'Show latest' : 'Show all' }}
-            </button>
-        </header>
-        <ul v-if="merges.length" :key="String(expanded)">
-            <li v-for="merge in shown" :key="merge.url">
-                <a :href="merge.url" target="_blank" rel="noopener noreferrer"
-                    :title="merge.at === null ? merge.title : `${merge.title} · Verified ${new Date(merge.at * 1000).toLocaleString()}`">
-                    <b><span aria-hidden="true">✓ </span>{{ pr_label(merge.url) }}</b>
-                    <span class="subject">{{ merge.title }}</span>
-                </a>
-            </li>
-        </ul>
+        <button type="button" :aria-expanded="open && !!merges.length" :disabled="!merges.length" @click="toggle">
+            <span aria-hidden="true">{{ open && merges.length ? '▾' : '▸' }}</span>
+            <strong>Recent merges</strong> {{ merges.length }} merged
+        </button>
+        <CanvasResizableSection v-if="open && merges.length" section="merges" label="Merged pull requests"
+            :default_height="`clamp(80px, 25vh, ${Math.min(merges.length, 5) * 44 + 36}px)`" @dragging="emit('dragging', $event)">
+            <ul>
+                <li v-for="merge in merges" :key="merge.url">
+                    <a :href="merge.url" target="_blank" rel="noopener noreferrer"
+                        :title="merge.at === null ? merge.title : `${merge.title} · Verified ${new Date(merge.at * 1000).toLocaleString()}`">
+                        <b>✓ {{ pr_label(merge.url) }}</b>
+                        {{ merge.title }}
+                    </a>
+                </li>
+            </ul>
+        </CanvasResizableSection>
     </section>
 </template>
 
 <style scoped>
-.merges {
-    --merged: var(--color-accent-green, #93ffd4);
-    background: var(--rack-raised);
-    border-left: 2px solid var(--merged);
-    color: var(--rack-text);
-    font-size: 14px;
-    padding: 6px 8px;
+.merges { background: var(--rack-raised); border-left: 2px solid var(--color-accent-green); }
+button, a {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px;
+    font-size: 14px; color: var(--rack-text); outline-offset: -2px;
 }
-header, a { display: flex; align-items: center; gap: 8px; min-height: 28px; }
-header { flex-wrap: wrap; }
-header span { font-size: 12px; color: var(--rack-muted); }
-button { margin-left: auto; }
-button, b { color: var(--merged); }
-ul { margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow: auto; }
-li { padding: 3px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-a { color: inherit; text-decoration: none; outline-offset: -2px; }
-a:hover, a:focus-visible { background: var(--rack-surface); }
-b { flex: none; font-family: monospace; }
-.subject { flex: 1; overflow-wrap: anywhere; }
+button { width: 100%; background: none; border: 0; cursor: pointer; color: var(--rack-muted); }
+button:hover, a:hover, a:focus-visible { background: var(--rack-surface); }
+strong { color: var(--rack-text); }
+ul { margin: 0; padding: 0; list-style: none; height: 100%; overflow: auto; }
+a { border-top: 1px solid #ffffff14; text-decoration: none; overflow-wrap: anywhere; }
+b { flex: none; color: var(--color-accent-green); font-family: monospace; }
 </style>

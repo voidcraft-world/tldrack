@@ -1,5 +1,6 @@
 export const CANVAS_SECTION_LIMITS = {
     office: { min: 180, max: 1200 },
+    merges: { min: 80, max: 1200 },
     details: { min: 120, max: 600 },
     document: { min: 180, max: 1200 },
 } as const;
