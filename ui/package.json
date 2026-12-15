@@ -103,7 +103,7 @@
     "export:evals": "node scripts/export-evals.mjs"
   },
   "dependencies": {
-    "@fontsource/roboto": "^5.3.0",
+    "@fontsource/roboto": "^5.3.1",
     "@mdi/js": "^7.4.47",
     "@tldrack/schemas": "file:../schemas",
     "@types/three": "^0.187.0",
@@ -112,7 +112,7 @@
     "d3": "^7.9.2",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.12.0",
-    "marked": "^18.4.0",
+    "marked": "^18.4.1",
     "markmap-lib": "^0.18.13",
     "markmap-render": "^0.18.13",
     "markmap-view": "^0.18.13",
@@ -122,13 +122,13 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",
     "fast-check": "^4.11.0",
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1",
-    "vue-tsc": "^3.4.0"
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
   },
   "overrides": {
     "css-what": "^8.1.0",
