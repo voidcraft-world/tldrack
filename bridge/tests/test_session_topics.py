@@ -136,6 +136,8 @@ def test_ask_names_the_topic_on_the_auto_account():
     assert result == TopicResult(label="docs-voice", profile="claude-b", model=RESOLVED_MODEL)
     profile, kwargs = profiles.calls[0]
     assert profile == "claude-b" and kwargs["model"] == TOPIC_MODEL and kwargs["json_schema"]
+    assert kwargs["max_output_tokens"] == 4096
+    assert kwargs["budget_usd"] == 0.01
     assert kwargs["stream"] is True  # the stream carries the billing proof
     assert run.seen["input"].startswith("TAKEN: rack-names") and run.seen["timeout"] == 30
 
@@ -169,6 +171,7 @@ def test_a_plan_at_its_limit_refuses_the_next_call():
 @pytest.mark.parametrize(
     "run,error",
     [
+        (runner(stream(error="output token maximum")), "the topic call hit its token cap"),
         (runner(stream(error="budget exceeded")), "agent_error: budget exceeded"),
         (runner(stream({"candidates": ["no good!"], "vague": False})), "the topic call named no usable label"),
     ],

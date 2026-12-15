@@ -56,7 +56,9 @@ from tldrack.session_names import ANSI_RE
 TOPIC_MODEL = "haiku"
 TOPIC_BUDGET_USD = 0.01
 TOPIC_TIMEOUT_SECONDS = 30
-TOPIC_MAX_OUTPUT_TOKENS = 200
+#: Haiku 5.5 can exhaust 200 tokens before returning a short label on a busy rack.
+#: This caps the whole structured reply. `valid_slug` limits each candidate.
+TOPIC_MAX_OUTPUT_TOKENS = 4096
 #: The prompt's head is where its topic is; a pasted log after it is noise.
 PROMPT_CHARS = 3000
 #: Labels listed to the model. `pick_unique` checks the full set regardless.
