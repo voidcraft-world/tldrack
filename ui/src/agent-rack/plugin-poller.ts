@@ -13,7 +13,27 @@
  * under bare `node --test`.
  */
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
-import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
+import type { BaseUrl, FetchImpl } from './worktree-client.ts';
+
+/** A rack poller's injectable I/O — the fakes a test hands in. */
+export interface PollerIoDeps {
+    fetch_impl?: FetchImpl;
+    set_interval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
+    clear_interval?: (handle: ReturnType<typeof setInterval>) => void;
+}
+
+/** That I/O with the real defaults filled in; the fetch default carries the local-network gate. */
+export function poller_io(deps: PollerIoDeps): {
+    do_fetch: FetchImpl;
+    start_timer: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
+    stop_timer: (handle: ReturnType<typeof setInterval>) => void;
+} {
+    return {
+        do_fetch: deps.fetch_impl ?? ((...args) => local_fetch(...args)),
+        start_timer: deps.set_interval ?? ((fn, ms) => setInterval(fn, ms)),
+        stop_timer: deps.clear_interval ?? ((handle) => clearInterval(handle)),
+    };
+}
 
 /** The same budget as the status poll; loopback answers in milliseconds. */
 const STATE_TIMEOUT_MS = 2500;

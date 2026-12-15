@@ -39,6 +39,14 @@ export function renamed_lead_fields(raw: unknown): unknown {
 
 export const LEAD_STEP_KINDS = ['change', 'report'] as const;
 
+/** The part of bridge/tldrack/lead/close.py merge_proof the canvas reads. A by-hand close may
+ *  have only the URL for its PR number. A malformed record must never cost the rack the whole run. */
+const merge_proof_schema = z.object({
+    url: z.string().max(2048).regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/),
+    head: z.string().regex(/^[0-9a-f]{40}$/),
+    at: z.number().nonnegative().max(8.64e12).nullable(),
+});
+
 const lead_step_fields = z.object({
     step_id: z.string().min(1).max(40),
     title: z.string().max(200),
@@ -53,6 +61,7 @@ const lead_step_fields = z.object({
     profile: z.string().nullable(),
     branch: z.string().nullable(),
     pr_url: z.string().nullable(),
+    merge_proof: merge_proof_schema.nullable().optional().catch(null),
     ci: z.enum(['pending', 'passing', 'failing', 'none']).nullable(),
     /** The step of the run's tldrack plan this step delivers (`plan.ts`), or null. Absent on an older bridge. */
     plan_step: z.string().max(16).nullable().optional(),

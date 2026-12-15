@@ -29,7 +29,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { provide_activity_history } from './use-activity-history.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
-import { step_warning } from './lead-client.ts';
+import { led_run, step_warning } from './lead-client.ts';
 import { create_bus_transport } from './rack-bus-transport.ts';
 import { create_http_transport } from './rack-http-transport.ts';
 import { with_launch_directories } from './launch-directories-client.ts';
@@ -499,6 +499,7 @@ function on_office_repo(value: string): void {
     if (payload.value?.repo) rack_transport.send('repo', undefined, value);
 }
 const canvas_agent = computed(() => payload.value?.sessions.find(row => row.session === payload.value?.focused) ?? null);
+const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.value?.lead));
 const step_alert = computed(() => canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null);
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
@@ -859,6 +860,7 @@ onBeforeUnmount(() => {
                     :src="canvas_src"
                     :rack="canvas_rack"
                     :agent="canvas_agent"
+                    :lead_run="canvas_lead"
                     :stale="canvas_map_stale"
                     :session="payload?.focused ?? null"
                     :bridge_origin="canvas_bridge_origin"
@@ -987,6 +989,7 @@ onBeforeUnmount(() => {
                 :src="canvas_src"
                 :rack="canvas_rack"
                 :agent="canvas_agent"
+                :lead_run="canvas_lead"
                 :stale="canvas_map_stale"
                 :session="payload?.focused ?? null"
                 :bridge_origin="canvas_bridge_origin"

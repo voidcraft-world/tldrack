@@ -13,6 +13,8 @@
  * column) resizes it; the window owns the size, clamps it and persists it.
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import LeadMerges from './LeadMerges.vue';
+import type { LeadRun } from './lead-client.ts';
 import AgentArtifactShelf from './AgentArtifactShelf.vue';
 import CanvasResizableSection from './CanvasResizableSection.vue';
 import CanvasDetailsRow from './CanvasDetailsRow.vue';
@@ -69,6 +71,7 @@ function open_review(): void {
 const props = defineProps<{
     src: string | null;
     agent?: RackSession | null;
+    lead_run?: LeadRun | null;
     rack: OfficeRack | null;
     stale?: boolean;
     session: string | null;
@@ -284,6 +287,7 @@ function nudge(delta: number): void {
                         @repo="(value: string) => emit('office_repo', value)" />
                 </CanvasResizableSection>
             </div>
+            <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" />
             <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"
                 :default_height="map_visible ? 'auto' : 'clamp(280px, 75cqw, 420px)'" @dragging="section_dragging">
                 <CanvasDetailsRow :map_visible="map_visible" :artifacts_visible="artifacts_visible" @dragging="section_dragging">
