@@ -287,7 +287,7 @@ function nudge(delta: number): void {
                         @repo="(value: string) => emit('office_repo', value)" />
                 </CanvasResizableSection>
             </div>
-            <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" />
+            <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
             <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"
                 :default_height="map_visible ? 'auto' : 'clamp(280px, 75cqw, 420px)'" @dragging="section_dragging">
                 <CanvasDetailsRow :map_visible="map_visible" :artifacts_visible="artifacts_visible" @dragging="section_dragging">

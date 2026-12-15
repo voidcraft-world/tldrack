@@ -7,6 +7,7 @@ test('section preferences reject corrupt storage while accepting saved pixel hei
         assert.equal(parse_section_height('office', raw), null, String(raw));
     }
     assert.equal(parse_section_height('office', '525.8'), 526);
+    assert.equal(parse_section_height('merges', '275.9'), 276);
     assert.equal(parse_section_height('details', '180'), 180);
     assert.equal(parse_section_height('document', '340'), 340);
 });
@@ -14,6 +15,8 @@ test('section preferences reject corrupt storage while accepting saved pixel hei
 test('oversized and undersized drags keep every section reachable and usable', () => {
     assert.equal(clamp_section_height('office', 1), 180);
     assert.equal(clamp_section_height('office', 9000), 1200);
+    assert.equal(clamp_section_height('merges', 1), 80);
+    assert.equal(clamp_section_height('merges', 9000), 1200);
     assert.equal(clamp_section_height('details', 1), 120);
     assert.equal(clamp_section_height('details', 9000), 600);
     assert.equal(clamp_section_height('document', Number.NaN), 180);
