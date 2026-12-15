@@ -32,6 +32,7 @@ import {
     type LeadRun,
     type SecretResult,
 } from '../../src/agent-rack/lead-client.ts';
+import { recent_merges } from '../../src/agent-rack/recent-merges.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
 import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
@@ -96,6 +97,33 @@ describe('parse_lead_state', () => {
 
     test('a bad run is dropped alone', () => {
         assert.deepEqual(parse_lead_state({ runs: [run(), { id: 'broken' }] }), { runs: [run()] });
+    });
+});
+
+describe('recent merges on the opened LEAD', () => {
+    const url = 'https://github.com/demo/app/pull/2';
+    const proof = { url, at: 30, head: 'a'.repeat(40) };
+
+    test('verified changes only, newest proof per PR first, even before close', () => {
+        const steps = [
+            { ...step('old', 'closed'), merge_proof: { ...proof, at: 10 } },
+            { ...step('report', 'closed'), kind: 'report' as const, merge_proof: proof },
+            { ...step('manual', 'closed'), merge_proof: { ...proof, url: url + '2', at: null } },
+            { ...step('latest', 'published'), merge_proof: proof },
+            { ...step('closed', 'closed'), pr_url: url + '3', ci: 'passing' as const },
+            { ...step('other', 'closed'), merge_proof: { ...proof, url: url + '4', at: 20 } },
+        ];
+        const parsed = parse_lead_state({ runs: [run({ steps })] })!.runs[0]!;
+        assert.deepEqual(recent_merges(parsed).map((item) => item.title), ['latest', 'other', 'manual']);
+        assert.equal(parsed.steps[0]?.step_id, 'old');
+    });
+
+    test('an unsafe link or malformed proof leaves the run intact and the list empty', () => {
+        const steps = [{ ...proof, url: 'javascript:alert(1)' }, { ...proof, head: '' }, { ...proof, at: -1 }]
+            .map((merge_proof, i) => ({ ...step(String(i), 'closed'), merge_proof }));
+        const parsed = parse_lead_state({ runs: [run({ steps })] })!.runs[0]!;
+        assert.equal(parsed.steps.length, steps.length);
+        assert.deepEqual(recent_merges(parsed), []);
     });
 });
 

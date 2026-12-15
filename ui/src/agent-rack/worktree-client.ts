@@ -32,6 +32,8 @@ import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 // profile-id rule, shared with the snapshot parser.
 import { parse_profile_id } from '../engine/terminal/terminal-status-logic.ts';
 
+import { poller_io, type PollerIoDeps } from './plugin-poller.ts';
+export { poller_io, type PollerIoDeps } from './plugin-poller.ts';
 import { parse_task_groups, type TaskGroup } from './task-groups.ts';
 export type { BranchLanding, BranchLandingHow, WorktreeRepo, WorktreeRow };
 
@@ -1611,26 +1613,6 @@ export interface WorktreePoller {
 
 /** How many ticks `/repos` is believed before it is read again (`create_worktree_poller`). */
 export const REPOS_REFRESH_TICKS = 20;
-
-/** A rack poller's injectable I/O — the fakes a test hands in. */
-export interface PollerIoDeps {
-    fetch_impl?: FetchImpl;
-    set_interval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
-    clear_interval?: (handle: ReturnType<typeof setInterval>) => void;
-}
-
-/** That I/O with the real defaults filled in; the fetch default carries the local-network gate. */
-export function poller_io(deps: PollerIoDeps): {
-    do_fetch: FetchImpl;
-    start_timer: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
-    stop_timer: (handle: ReturnType<typeof setInterval>) => void;
-} {
-    return {
-        do_fetch: deps.fetch_impl ?? ((...args) => local_fetch(...args)),
-        start_timer: deps.set_interval ?? ((fn, ms) => setInterval(fn, ms)),
-        stop_timer: deps.clear_interval ?? ((handle) => clearInterval(handle)),
-    };
-}
 
 export interface WorktreePollerDeps extends PollerIoDeps {
     base_url: BaseUrl;
