@@ -128,14 +128,16 @@ A session here starts with no memory. What follows is everything durable it need
 ## Commands
 
 ```bash
+python3 scripts/verify.py --lint             # source and workflow checks (docs/TESTING.md § Local verification)
+python3 scripts/verify.py --list             # preview all local CI checks
 python3 tests/test_purity.py                  # nothing private ships (exit 1 on a hit)
 python3 tests/test_purity.py --report         # every hit, by rule and file
 python3 tests/test_purity.py --publish        # what a release runs: zero of both tiers
 python3 scripts/check_archive.py <tarball>    # a built tarball, read by what it holds
 python3 scripts/projects.py                   # the projects CI tests
-uvx ruff@0.17.6 check .                       # the lint standard (ruff.toml owns the rules and the ladder)
-uvx ruff@0.17.6 format .                      # the layout: run it after editing Python, CI refuses unformatted code
-npx -y oxlint@1.95.0 --deny-warnings .        # the same for TypeScript, Vue and JavaScript (.oxlintrc.json)
+uvx ruff@0.17.7 check .                       # the lint standard (ruff.toml owns the rules and the ladder)
+uvx ruff@0.17.7 format .                      # the layout: run it after editing Python, CI refuses unformatted code
+npm ci --ignore-scripts && npm run lint  # the same for TypeScript, Vue and JavaScript (.oxlintrc.json)
 python3 scripts/typecheck.py                  # mypy: no file may gain a type error (--tighten banks a drop)
 npm run typecheck                             # in ui/ or schemas/: the TypeScript type check, zero errors
 uvx --from pytest==9.2.0 pytest -q tests      # the root's own tests

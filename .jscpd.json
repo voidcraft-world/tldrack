@@ -1,0 +1,14 @@
+{
+  "minLines": 5,
+  "minTokens": 50,
+  "maxSize": "1mb",
+  "mode": "weak",
+  "format": ["typescript", "vue", "javascript", "python", "swift", "kotlin"],
+  "ignore": [
+    "**/{tests,test,__tests__,e2e,sandbox,docs,vendor,build,coverage,dist,node_modules,output}/**",
+    "**/{.venv,.gradle,.git,.mypy_cache,.ruff_cache}/**",
+    "**/*.generated.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py"
+  ],
+  "reporters": ["json"],
+  "absolute": false
+}
