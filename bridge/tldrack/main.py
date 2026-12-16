@@ -156,9 +156,8 @@ from tldrack.open_work import (
     typed_request,
     verdict_row_fields,
     watch_operator_labels,
-    with_request,
 )
-from tldrack.verdicts import SessionVerdictStore, resolve_verdicts_path, restorable
+from tldrack.verdicts import SessionVerdictStore, codex_owner, codex_profile, resolve_verdicts_path, restorable
 from tldrack import framing, live_marks, pane_buttons, plugin_sources, ttyd_front, ui_static
 from tldrack import next_step as next_step_mod
 from tldrack import doctor as doctor_mod
@@ -582,8 +581,7 @@ def _session_row(session: str, entry: dict, now: float) -> dict:
         "cwd": entry.get("cwd"),
         "profile": entry.get("profile"),
         # Who wrote the state: "hook" (a hook or legacy POST /status) or
-        # "index" (the state arbiter, from Claude's own live index — see
-        # state_arbiter.py). Additive; clients may ignore it.
+        # "index" (Claude's state arbiter) or "rollout" (a restored Codex turn).
         "state_source": entry.get("source"),
         # A new conversation nobody has prompted yet (§ Fresh sessions).
         "fresh": bool(entry.get("fresh")),
@@ -776,6 +774,38 @@ class StatusStore:
                 **self._stamp_locked("index"),
             }
             return previous
+
+    def restore_codex(self, session: str, profile: str, verdict: dict, pane: dict) -> bool:
+        """Install the verified idle row and its verdict together. Any hook during the read wins."""
+        with self._lock:
+            if session in self._sessions:
+                return False
+            self._sessions[session] = {
+                "state": "free",
+                "message": None,
+                "activity": None,
+                "profile": profile,
+                "codex_owner": codex_owner(pane),
+                "prompted": True,
+                "open_work": verdict,
+                "turn": next(_TURN_TOKENS),
+                "at": time.monotonic(),
+                **self._stamp_locked("rollout"),
+                "wall_at": 0.0,  # any live index report outranks a pre-restart Stop
+            }
+            return True
+
+    def drop_reused_codex(self, panes: dict) -> list[str]:
+        """A live name changed owners without a hook or a bridge spawn."""
+        with self._lock:
+            reused = [
+                name
+                for name, entry in self._sessions.items()
+                if "codex_owner" in entry and name in panes and entry["codex_owner"] != codex_owner(panes[name])
+            ]
+            for name in reused:
+                del self._sessions[name]
+            return reused
 
     def begin_open_work(self, session: str) -> int | None:
         """Open a judgement for the turn that just ended: clears the old verdict and
@@ -1366,11 +1396,15 @@ def build_status_handler(
         # Taken BEFORE tmux is listed: session_records.py § A LISTING IS EVIDENCE ONLY IF NO NAME
         # MOVED UNDER IT — see the note there.
         listing_mark = records.listing_mark() if records is not None else None
+        panes = list_tmux_sessions()
+        for name in store.drop_reused_codex(panes):
+            verdict_left_row(name, "expired")
+        recover_codex(panes)
         store_rows = store.list()
         # A hook-reported cwd (where Claude is) overrides the pane's (where the
         # shell is) BEFORE merge and repo resolution, so `cwd` and `repo` move
         # together when a session enters a worktree — see apply_hook_cwds.
-        tmux_sessions = apply_hook_cwds(list_tmux_sessions(), store_rows)
+        tmux_sessions = apply_hook_cwds(panes, store_rows)
         session_paths = transcripts.paths()
         sessions = merge_snapshot(
             tmux_sessions,
@@ -1762,14 +1796,8 @@ def build_status_handler(
     # session -> (token, transcript_path, conversation) of the turn the judge is reading, so a
     # verdict that lands can be kept for a restart against the exact turn it judged.
     judged_from: dict[str, tuple[int, object, object]] = {}
-    # session -> the request of the turn the judge last read (`turn_reading`): a Codex turn's is in its
-    # rollout, not the tracker, so the landing takes it from the read that judged the turn.
-    read_requests: dict[str, str | None] = {}
 
     def on_open_work(session: str, token: int, verdict: dict) -> None:
-        # Did a question open this turn? The request the judge just read, stamped before either
-        # copy is written (open_work.py § An answer to read).
-        verdict = with_request(verdict, read_requests.get(session))
         # The copy is kept BEFORE the row shows the verdict. In the other order a restart between
         # the two forgot a mark the operator had already seen (and a reader that waits on the row
         # could not know the copy was on disk yet).
@@ -1853,16 +1881,53 @@ def build_status_handler(
         if verdicts is not None:
             verdicts.forget(session)
 
+    # Codex has no Claude index entry. Check the pre-restart record BEFORE observe_live can
+    # overwrite its profile, lineage and last_seen with those of a new owner of the same name.
+    pending_codex: set[str] = set()
+    if records is not None and profiles is not None and verdicts is not None:
+        pending_codex = {name for name in verdicts.sessions() if record_kind(records.get(name), profiles) == "codex"}
+    recovery_lock = threading.Lock()
+
+    def recover_codex(panes: dict | None = None) -> None:
+        """One bounded check per live candidate, shared by snapshots and a review arriving first."""
+        if records is None or profiles is None or verdicts is None:
+            return
+        with recovery_lock:
+            if not pending_codex:
+                return
+            if panes is None:
+                panes = list_tmux_sessions()
+            index = arbiter.last_index()
+            for session in pending_codex.intersection(panes):
+                pending_codex.remove(session)
+                kept = verdicts.get(session)
+                record = records.get(session)
+                if kept is None or record is None or session in index or store.get(session)["state"] != "unknown":
+                    continue
+                pane = panes[session]
+                profile = codex_profile(pane, record, kept, profiles)
+                conversation = record.get("agent_session_id")
+                reading = turn_reading(session, kept["transcript_path"], conversation) if profile else None
+                verdict = (
+                    restorable(kept, conversation, reading.state_as(kept["verdict"]["v"]), codex=reading.codex)
+                    if reading and reading.codex
+                    else None
+                )
+                if profile is None or verdict is None:
+                    verdicts.discard_if_current(session, kept)
+                elif verdicts.get(session) == kept and store.restore_codex(session, profile, verdict, pane):
+                    open_work_reactions.restored(session, verdict)
+
     def on_operator_labels(changes: object) -> None:
         """The laya plugin wrote operator labels (open_work.py § The operator's label): each row still holding
         a labelled decision repaints from the label, its kept copy follows, and a DONE closes the row's open
         loop as ✗ NOT OPEN does (attention.py § 3). Runs on the plugin's request thread, after its write."""
+        labels = [found for change in changes if (found := label_change(change))] if isinstance(changes, list) else []
+        if not labels:
+            return
+        recover_codex()
         repainted = []
-        for change in changes if isinstance(changes, list) else ():
-            found = label_change(change)
-            if found is None:
-                continue
-            decision_id, label = found
+        for decision_id, label in labels:
             for session in store.label_open_work(decision_id, label):
                 if verdicts is not None:
                     verdicts.label(session, decision_id, label)
@@ -1938,7 +2003,7 @@ def build_status_handler(
         missed Stop and the next-step suggester all take it, so a question version that reads more is the
         version alone (`open_work.served_version`). None when there is nothing to judge. A Codex turn's
         request comes from its rollout (`codex_closing.read_codex_turn`); it has no facts."""
-        request, facts = None, None
+        request, facts, turn = None, None, None
         codex_profile = profiles.profile_for_path(transcript_path, kind="codex", first_on_tie=True) if profiles else None
         if codex_profile:
             turn = read_codex_turn(transcript_path, profiles.describe(codex_profile)["config_dir"], agent_session_id)
@@ -1957,8 +2022,7 @@ def build_status_handler(
             return None
         if not closing:
             return None
-        read_requests[session] = request
-        return TurnReading(closing, request, facts)
+        return TurnReading(closing, request, facts, codex=turn)
 
     def served_version_now() -> int:
         """The question version the served checkpoint takes, by one `/status` read (`open_work.status_version`)."""
@@ -2093,7 +2157,6 @@ def build_status_handler(
         transcripts.forget(session)
         prompt_images.forget(session)
         judged_from.pop(session, None)
-        read_requests.pop(session, None)
         notifier.forget(session)
         forget_attention(session)
 
@@ -3160,7 +3223,6 @@ def build_status_handler(
             stuck.rename(old, new)
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
-            carry_on_rename(read_requests, old, new)  # and the request it read
             if auto_names is not None:
                 auto_names.manual(old, new)
             icon_store.rename(old, new)
@@ -5257,7 +5319,6 @@ def build_status_handler(
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
-    StatusHandler.read_requests = read_requests
     return StatusHandler
 
 

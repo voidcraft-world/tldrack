@@ -51,6 +51,7 @@ from tldrack.open_work import (
     verdict_row_fields,
     watch_operator_labels,
 )
+from tldrack.session_records import SessionRecordStore
 from tldrack.state_arbiter import HOLD_SECONDS
 from tldrack.verdicts import SessionVerdictStore
 from voidcraft_world_bridge.policy import CallerPolicy
@@ -1175,7 +1176,7 @@ def bridge(tmp_path, monkeypatch):
     laya = FakeLayaPlugin(p=lambda state: 0.95 if "not started" in state else 0.05, ledger=True)
     verdict_path = tmp_path / "verdicts.json"
 
-    def build(store):
+    def build(store, *, records=None):
         """One bridge process. The verdict file is re-read on every build, as a restart would."""
         return build_status_handler(
             store=store,
@@ -1197,6 +1198,7 @@ def bridge(tmp_path, monkeypatch):
                 cli_help=lambda _: None,
             ),
             verdicts=SessionVerdictStore(verdict_path),
+            records=records,
             settings=DEV_SETTINGS,
         )
 
@@ -1207,8 +1209,8 @@ def bridge(tmp_path, monkeypatch):
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
 
-    def post(route, event=None, payload=None, headers=RACK_HEADERS):
-        h = object.__new__(cls)
+    def post(route, event=None, payload=None, headers=RACK_HEADERS, handler=None):
+        h = object.__new__(handler or cls)
         raw = json.dumps(payload or {}).encode()
         h.headers = {**headers, "Content-Length": str(len(raw))}
         h.rfile = io.BytesIO(raw)
@@ -1503,6 +1505,164 @@ def _codex_final(text):
 
 CODEX_STARTED = {"type": "event_msg", "payload": {"type": "task_started"}}
 CODEX_SESSION = "dddddddd-0000-4000-8000-000000000004"
+
+
+@pytest.fixture
+def codex(bridge, tmp_path, monkeypatch):
+    """A live Codex pane and its independent conversation record, across bridge processes."""
+    import tldrack.main as main_module
+
+    pane = {
+        "title": None,
+        "attached": False,
+        "cwd": str(tmp_path),
+        "profile": "sol",
+        "created_at": int(time.time()) - 60,
+        "lineage": {"id": CONVERSATION},
+    }
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-1": pane})
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    records_path = tmp_path / "records.json"
+    records = SessionRecordStore(records_path)
+    cls = bridge.build(bridge.store, records=records)
+    snapshot_row(bridge, cls)
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user("Fix it."), _codex_final("Done."))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)}, handler=cls)
+    assert bridge.wait_for(False)["work_done"]
+    assert records.get("vc-1")["agent_session_id"] == CODEX_SESSION
+
+    def reboot():
+        store = StatusStore()
+        cls = bridge.build(store, records=SessionRecordStore(records_path))
+        bridge.restarted = cls
+        return store, lambda: snapshot_row(bridge, cls)
+
+    return SimpleNamespace(reboot=reboot, pane=pane, path=path, records=records)
+
+
+def test_codex_review_and_undo_survive_restart_without_rejudging(bridge, codex):
+    bridge.laya.label(decision_id(1), True, "you")
+    assert marks(snapshot_row(bridge)) == (True, False, False, False)
+    store, snapshot = codex.reboot()
+    row = snapshot()
+    assert row["state"] == "free" and row["open_work_labelled"] and row["open_work_graded"]
+    assert marks(row) == (True, False, False, False)
+    bridge.laya.label(decision_id(1), False, "read")
+    assert marks(store.get("vc-1")) == (False, True, True, False)
+    _, snapshot = codex.reboot()
+    assert marks(snapshot()) == (False, True, True, False)
+    bridge.laya.label(decision_id(1), None)
+    assert "open_work_labelled" not in snapshot()
+    _, snapshot = codex.reboot()
+    assert marks(snapshot()) == (False, True, False, False)
+    assert len(bridge.laya.decides) == 1
+
+
+def test_codex_review_pushes_the_emoji_and_undo_to_the_live_rack(bridge, codex, monkeypatch):
+    import tldrack.main as main_module
+
+    broker = main_module.EventBroker()
+    monkeypatch.setattr(main_module, "EventBroker", lambda: broker)
+    _, snapshot = codex.reboot()
+    assert snapshot()["work_done"]
+    client = broker.register()
+
+    def pushed():
+        frame = client.chunks.get_nowait()
+        assert frame.startswith(b"event: snapshot\n")
+        return json.loads(frame.split(b"data: ", 1)[1])["sessions"][0]
+
+    bridge.laya.label(decision_id(1), True, "you")
+    assert marks(pushed()) == (True, False, False, False)
+    bridge.laya.label(decision_id(1), None)
+    assert marks(pushed()) == (False, True, False, False)
+
+
+def test_a_codex_hook_during_the_restart_read_wins(codex, monkeypatch):
+    import tldrack.main as main_module
+
+    store, snapshot = codex.reboot()
+    read = main_module.read_codex_turn
+
+    def interrupted(*args):
+        turn = read(*args)
+        store.set("vc-1", "busy", None)
+        return turn
+
+    monkeypatch.setattr(main_module, "read_codex_turn", interrupted)
+    row = snapshot()
+    assert row["state"] == "busy" and row["open_work"] is None
+
+
+def test_a_new_codex_prompt_invalidates_the_restored_decision(bridge, codex):
+    store, snapshot = codex.reboot()
+    assert snapshot()["work_done"]
+    bridge.laya.label(decision_id(1), True, "you")
+    bridge.post(
+        "/hook", "UserPromptSubmit", {"session_id": CODEX_SESSION, "transcript_path": str(codex.path)}, handler=bridge.restarted
+    )
+    bridge.laya.label(decision_id(1), False)
+    assert store.get("vc-1")["state"] == "busy"
+    assert snapshot()["work_done"] is None
+    assert SessionVerdictStore(bridge.verdict_path).get("vc-1") is None
+    _, snapshot = codex.reboot()
+    assert snapshot()["work_done"] is None
+
+
+def test_a_reused_codex_name_loses_its_restored_grade(bridge, codex):
+    _, snapshot = codex.reboot()
+    assert snapshot()["work_done"]
+    codex.pane["lineage"] = {"id": CODEX_SESSION}
+    bridge.laya.label(decision_id(1), True, "you")
+    assert snapshot()["open_work"] is None
+    _, snapshot = codex.reboot()
+    assert snapshot()["open_work"] is None
+
+
+def test_codex_review_before_first_snapshot_reaches_the_kept_decision(bridge, codex):
+    _, snapshot = codex.reboot()
+    bridge.laya.label(decision_id(1), True, "running")
+    assert snapshot()["open_work"] is True
+    _, snapshot = codex.reboot()
+    bridge.laya.label(decision_id(1), None)
+    assert snapshot()["work_done"] is True
+
+
+@pytest.mark.parametrize(
+    "new", [[CODEX_STARTED], [CODEX_STARTED, _codex_final("Different.")], [CODEX_STARTED, _codex_final("Done.")]]
+)
+def test_codex_restart_never_grades_a_newer_turn_even_with_the_same_reply(bridge, codex, new):
+    with codex.path.open("a") as handle:
+        for record in new:
+            handle.write(json.dumps(record) + "\n")
+    _, snapshot = codex.reboot()
+    assert snapshot()["work_done"] is None
+    bridge.laya.label(decision_id(1), True, "you")
+    assert snapshot()["open_work"] is None
+    assert len(bridge.laya.decides) == 1
+
+
+@pytest.mark.parametrize("change", ["conversation", "lineage", "created", "exited", "profile", "busy", "attention", "missing"])
+def test_codex_restart_requires_the_same_idle_session(codex, change):
+    if change == "conversation":
+        codex.records.note_agent_session("vc-1", CONVERSATION)
+    elif change == "lineage":
+        codex.pane["lineage"] = {"id": CODEX_SESSION}
+    elif change == "created":
+        codex.pane["created_at"] = int(time.time()) + 1
+    elif change == "exited":
+        codex.pane["exited"] = True
+    elif change == "profile":
+        codex.pane["profile"] = "other"
+    elif change == "missing":
+        codex.path.unlink()
+    store, snapshot = codex.reboot()
+    if change in ("busy", "attention"):
+        store.set("vc-1", change, None)
+    assert snapshot()["work_done"] is None
+    assert snapshot()["open_work"] is None
+    if change in ("busy", "attention"):
+        assert store.get("vc-1")["state"] == change
 
 
 def test_a_codex_turn_a_question_opened_carries_the_answer_mark(bridge, tmp_path):

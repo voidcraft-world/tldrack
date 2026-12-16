@@ -13,9 +13,12 @@ the table), minus what Codex injects itself.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, replace
 
-from tldrack.codex_rollout import read_codex_records
+from tldrack.codex_rollout import positioned_records
+from tldrack.ledger.claude_fold import iso_epoch
 from tldrack.ledger.codex_fold import INJECTED_PREFIXES, _text_of
 from tldrack.transcript import Closing, closing_of
 
@@ -32,6 +35,10 @@ class CodexTurn:
 
     closing: Closing | None = None
     request: str | None = None
+    turn_id: str | None = None
+    turn_sha: str | None = None
+    completed_at: float | None = None
+    earlier_reply: bool = False
 
 
 NO_TURN = CodexTurn()
@@ -40,16 +47,36 @@ NO_TURN = CodexTurn()
 def read_codex_turn(path: object, config_dir: str, session_id: object) -> CodexTurn:
     """Bounded read; config_dir comes from bridge configuration, never the hook."""
     turn = NO_TURN
-    for entry in read_codex_records(path, config_dir, session_id, TAIL_BYTES):
+    closing = None
+    earlier_reply = False
+    for offset, entry in positioned_records(path, config_dir, session_id, TAIL_BYTES):
+        previous = turn
         turn = fold_codex_turn(turn, entry)
-    return turn
+        if turn is previous:
+            continue
+        # A task_complete echo appended after Stop belongs to the preceding final answer.
+        if turn.closing and entry.get("type") == "event_msg" and previous.closing == turn.closing:
+            continue
+        earlier_reply |= closing is not None
+        closing = (offset, entry) if turn.closing else None
+    if closing is None:
+        return turn
+    # A repeated answer in the same conversation has a different byte position. Include the
+    # request and turn id too, even for question versions that judge only the reply.
+    identity = json.dumps([turn.turn_id, turn.request, closing])
+    return replace(
+        turn,
+        turn_sha=hashlib.sha256(identity.encode()).hexdigest(),
+        completed_at=iso_epoch(closing[1].get("timestamp")),
+        earlier_reply=earlier_reply,
+    )
 
 
 def _prompt(turn: CodexTurn, content: object) -> CodexTurn:
     """`turn` after a user message: no closing yet, and the message as its request unless Codex wrote it."""
     text = _text_of(content).strip()
     typed = bool(text) and not text.startswith(INJECTED_PREFIXES)
-    return CodexTurn(None, text if typed else turn.request)
+    return CodexTurn(request=text if typed else turn.request, turn_id=turn.turn_id)
 
 
 def fold_codex_turn(turn: CodexTurn, entry: dict) -> CodexTurn:
@@ -59,7 +86,8 @@ def fold_codex_turn(turn: CodexTurn, entry: dict) -> CodexTurn:
     kind = payload.get("type")
     if entry.get("type") == "event_msg":
         if kind == "task_started":
-            return NO_TURN
+            turn_id = payload.get("turn_id")
+            return CodexTurn(turn_id=turn_id) if isinstance(turn_id, str) else NO_TURN
         if kind == "turn_aborted":
             return replace(turn, closing=None)
         if kind == "user_message":

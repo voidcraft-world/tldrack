@@ -168,6 +168,17 @@ def test_what_codex_injects_is_never_the_request(turn, injected):
     assert turn(STARTED, user_event("Ship it?"), user_response(injected), reply("Shipped.")).request == "Ship it?"
 
 
+def test_an_echo_after_stop_keeps_the_decision_but_a_new_turn_does_not(turn):
+    start = {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "a"}}
+    complete = {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "Done."}}
+    final = reply("Done.")
+    marker = turn(start, final).turn_sha
+    assert marker and turn(start, final, complete).turn_sha == marker
+    assert turn(start, final, complete, start, final).turn_sha != marker
+    assert turn({**start, "payload": {**start["payload"], "turn_id": "b"}}, final).turn_sha != marker
+    assert turn(start, final, complete, start).turn_sha is None
+
+
 def test_a_new_turn_forgets_the_last_turns_request(turn):
     read = turn(STARTED, user_event("Why did it fail?"), reply("A race."), STARTED, reply("Woken: the task finished."))
     assert (read.request, read.closing.whole()) == (None, "Woken: the task finished.")
