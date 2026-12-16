@@ -26,6 +26,16 @@ describe('the office menu', () => {
             ['select', 'kill']);
     });
 
+    test('Inspect takes one press on any agent, between Open and the worktree actions', () => {
+        const items = office_menu(agent(), worktree(), null, true, true);
+        assert.deepEqual(items.map(item => item.id), ['select', 'inspect', 'pr', 'kill']);
+        assert.equal(items[1].press, 'send');
+        const focused = office_menu(agent({ focused: true }), undefined, null, true, true);
+        assert.deepEqual(focused.map(item => item.id), ['inspect', 'kill']);
+        assert.equal(office_menu(agent(), undefined, null, false, true)[1].press, 'none');
+        assert.ok(!office_menu(agent({ kind: 'service' }), undefined, null, true, true).some(item => item.id === 'inspect'));
+    });
+
     test('the worktree entry is the rack row\'s button, word for word, through every state', () => {
         const rows: WorktreeButtonRow[] = [
             worktree(), worktree({ dirty: true }), worktree({ pr_status: 'opening' }),

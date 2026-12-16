@@ -68,6 +68,7 @@ import {
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
+import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import { held_pane_arg } from '../engine/terminal/rack-view.ts';
 import {
     RENDER_OPTIONS_STORAGE_KEY,
@@ -187,8 +188,8 @@ const main_lost = computed<boolean>(() => lifecycle?.main_lost.value === true);
 const payload = ref<RackPayload | null>(null);
 const inspectable = computed(() => {
     const data = payload.value;
-    if (!remote || !data?.reachable || !data.diagnostics) return null;
-    return data.focused ?? data.sessions.find(row => row.live)?.session ?? data.diagnostics.ended[0] ?? null;
+    if (!remote || !data?.reachable || !data.diagnostics || !data.focused || is_service_session(data.focused)) return null;
+    return data.focused;
 });
 watch(() => payload.value?.diagnostics?.mode, () => { inspect_session.value = null; });
 /** The main window has nothing registered to service an action. Structurally
@@ -499,7 +500,9 @@ const canvas_src = computed<string | null>(() =>
 const canvas_rack = computed(() => payload.value ? office_rack(payload.value) : null);
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
 function on_office_action(action: OfficeAction, session: string): void {
-    if (office_action_allowed(payload.value, action, session)) rack_transport.send(action, session);
+    if (!office_action_allowed(payload.value, action, session)) return;
+    if (action === 'inspect') inspect_session.value = session;
+    else rack_transport.send(action, session);
 }
 /** A REPO press from the Canvas office. Only while the rack carries a slot: the relay's rule, owned by
  *  engine/terminal/agent-office-link.ts — see the note there. The owner parses `value` itself. */
@@ -847,6 +850,7 @@ onBeforeUnmount(() => {
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
+                        @inspect="inspect_session = $event"
                         @update:render_options="apply_render"
                     >
                         <template #inspector>
@@ -1016,7 +1020,7 @@ onBeforeUnmount(() => {
                 @dragging="on_canvas_dragging"
             />
             <SessionInspector v-if="inspect_session && remote && payload?.diagnostics"
-                :origin="remote.bridge_origin" :initial="inspect_session" :sessions="payload.sessions"
+                :key="inspect_session" :origin="remote.bridge_origin" :initial="inspect_session" :sessions="payload.sessions"
                 :ended="payload.diagnostics.ended" @close="inspect_session = null" />
 
             <AgentHistoryPane v-if="history_open" class="rack-window__history"

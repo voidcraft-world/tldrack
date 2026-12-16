@@ -123,8 +123,12 @@ parked with ⏸ draws nothing until you next prompt that session.
 
 ### Inspect a session
 
-Choose a session and press **Inspect** in the rack, or run `tldrack inspect SESSION`. The execution
-stack follows the session's parents, worker step, latest tool and known work processes. **Observations**
+Select an agent and press **Inspect** below the session search, or right-click a robot in **3D View**
+and choose **Inspect**. The robot's stack opens in the rack without switching the live terminal.
+From the CLI, run `tldrack inspect SESSION`.
+
+The execution stack follows the session's parents, worker step, latest tool and known work processes.
+**Observations**
 shows which report set the state and how it compares with the latest checks. Press **Refresh** for a
 new reading. Process details need a verified Claude session and a recognized shell job. An unavailable
 process count means the rack could not check.

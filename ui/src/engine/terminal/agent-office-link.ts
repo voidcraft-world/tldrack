@@ -42,7 +42,8 @@ import type { DeviceRow } from './device-readout.ts';
 import { z } from 'zod';
 import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
-import type { ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
+import { is_service_session } from './service-sessions.ts';
+import type { PortSnapshot, ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
 import { waiting_decisions, type LeadState } from '../../agent-rack/lead-client.ts';
 import { worktree_button_view, worktree_for_session, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
 import { parse_repo_payload, REPO_LIMITS, type RepoSlot } from './repo-payload.ts';
@@ -59,9 +60,9 @@ const MAX_SESSIONS = 500;
 /** A run holds at most this many decisions (`@tldrack/schemas/lead.ts` `lead_run_schema`). */
 const MAX_WAITING_DECISIONS = 64;
 
-/** A verb the office's menu sends: each is the `RackAction` of the same name. */
-export type OfficeAction = 'kill' | 'pr' | 'cleanup';
-const ACTIONS: readonly OfficeAction[] = ['kill', 'pr', 'cleanup'];
+/** Inspect opens the rack's dialog locally. Only the other verbs go to the transport. */
+const ACTIONS = ['inspect', 'kill', 'pr', 'cleanup'] as const;
+export type OfficeAction = typeof ACTIONS[number];
 
 /** The rack's sessions, as the office reads it. */
 export interface OfficeRack {
@@ -78,6 +79,8 @@ export interface OfficeRack {
     reachable: boolean;
     /** The rack cannot service a click right now (`RackPayload.attached === false`). */
     frozen: boolean;
+    /** Only availability crosses the channel. The rack reads the stack on demand. */
+    inspector?: true;
     /** The REPO view's slot, as the rack carries it (`RackPayload.repo`). Absent: no REPO button. */
     repo?: RepoSlot;
 }
@@ -307,6 +310,7 @@ export function parse_office_message(raw: unknown): OfficeMessage | null {
                     focused: optional_string(rack.focused) ?? null,
                     reachable: rack.reachable !== false,
                     frozen: rack.frozen === true,
+                    ...(rack.inspector === true ? { inspector: true } : {}),
                     ...(resources ? { resources } : {}),
                     ...(worktrees ? { worktrees } : {}),
                     ...(board ? { board } : {}),
@@ -325,6 +329,7 @@ export interface OfficeSource {
     focused: string | null;
     reachable: boolean;
     attached?: boolean;
+    diagnostics?: PortSnapshot['diagnostics'];
     office_resources?: OfficeResources;
     worktrees?: readonly WorktreeRow[];
     profiles?: readonly ProfileInfo[];
@@ -334,6 +339,11 @@ export interface OfficeSource {
     repo?: RepoSlot;
     /** The runs and their decisions (`RackPayload.lead`): what `waiting_decisions` is counted from. */
     lead?: LeadState;
+}
+
+function has_inspector(source: OfficeSource): boolean {
+    const mode = source.diagnostics?.mode;
+    return mode === 'live' || mode === 'both';
 }
 
 /** What a rack relays for its payload. */
@@ -352,6 +362,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
         focused: payload.focused,
         reachable: payload.reachable,
         frozen: payload.attached === false,
+        ...(has_inspector(payload) ? { inspector: true } : {}),
         ...(payload.office_resources ? { resources: payload.office_resources } : {}),
         ...(Object.keys(worktrees).length ? { worktrees } : {}),
         ...(board ? { board } : {}),
@@ -372,6 +383,7 @@ export function office_action_allowed(source: OfficeSource | null | undefined, a
     if (!source || !source.reachable || source.attached === false) return false;
     const row = source.sessions.find((entry) => entry.session === session);
     if (!row?.live) return false;
+    if (action === 'inspect') return has_inspector(source) && !is_service_session(session);
     if (action === 'kill') return true;
     const worktree = button_row(row, source.worktrees);
     if (!worktree) return false;
