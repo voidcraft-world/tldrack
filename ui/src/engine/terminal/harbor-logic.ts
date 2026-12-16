@@ -161,10 +161,7 @@ export function fetch_step_view(fetch: HarborFetch | null): FetchStepView | null
  * beats its parent and the main checkout (which is a row too) catches a
  * session sitting in the primary tree. Null for a cwd inside no checkout.
  */
-export function island_for_cwd(
-    cwd: string | null | undefined,
-    rows: readonly BranchRow[],
-): BranchRow | null {
+export function island_for_cwd(cwd: string | null | undefined, rows: readonly BranchRow[]): BranchRow | null {
     if (!cwd) return null;
     const by_path = new Map<string, BranchRow>();
     for (const row of rows) {
@@ -203,8 +200,7 @@ function live_status_to_marker(status: LiveAgent['status']): MarkerState {
         case 'idle':
             return 'free';
         default: {
-            const unhandled: never = status;
-            void unhandled;
+            status satisfies never;
             return 'free';
         }
     }
@@ -226,7 +222,7 @@ function join_agents(
     rows: readonly BranchRow[],
     sessions: readonly PortSnapshotRow[],
     live: readonly LiveAgent[] | null,
-    now_s: number,
+    now_s: number
 ): Map<string, IslandAgent[]> {
     const joined = new Map<string, JoinedAgent[]>();
     const place = (row: BranchRow, entry: JoinedAgent): void => {
@@ -237,8 +233,7 @@ function join_agents(
 
     for (const session of sessions) {
         if (session.live === false) continue;
-        const row = rows.find((candidate) => candidate.session === session.session)
-            ?? island_for_cwd(session.cwd, rows);
+        const row = rows.find((candidate) => candidate.session === session.session) ?? island_for_cwd(session.cwd, rows);
         if (!row) continue;
         place(row, {
             cwd: session.cwd ?? null,
@@ -257,8 +252,8 @@ function join_agents(
         if (!row) continue;
         const cwd = process.cwd;
         const here = joined.get(row.branch) ?? [];
-        const already = cwd !== null && here.some((entry) =>
-            entry.agent.source === 'tmux' && entry.cwd !== null && same_dir(entry.cwd, cwd));
+        const already =
+            cwd !== null && here.some((entry) => entry.agent.source === 'tmux' && entry.cwd !== null && same_dir(entry.cwd, cwd));
         if (already) continue;
         place(row, {
             cwd,
@@ -267,8 +262,7 @@ function join_agents(
                 state: live_status_to_marker(process.status),
                 source: 'claude',
                 session: null,
-                age_seconds: process.updated_at === null
-                    ? null : Math.max(0, now_s - process.updated_at),
+                age_seconds: process.updated_at === null ? null : Math.max(0, now_s - process.updated_at),
             },
         });
     }
@@ -311,7 +305,10 @@ function ledger_of(row: BranchRow): IslandLedger | null {
         found: ledger.found,
         missing: ledger.missing,
         commits: ledger.commits.map((commit) => ({
-            sha: commit.sha, subject: commit.subject, found: commit.found, hint_pr: commit.hint?.pr ?? null,
+            sha: commit.sha,
+            subject: commit.subject,
+            found: commit.found,
+            hint_pr: commit.hint?.pr ?? null,
         })),
     };
 }
@@ -331,18 +328,33 @@ function worktree_view_of(row: BranchRow): IslandWorktree | null {
 
 /** Everything the triage reads — projected ONCE from the row, so `disposition_of`
  *  and `verdict_of` judge an island's facts rather than the wire. */
-type TriageFacts = Pick<IslandView,
-    | 'is_base' | 'agents' | 'create' | 'worktree' | 'ahead' | 'merged' | 'landed' | 'landing'
-    | 'contained_in' | 'content' | 'ledger' | 'absorption' | 'pr' | 'worktree_removable'
-    | 'worktree_removable_outside'>;
+type TriageFacts = Pick<
+    IslandView,
+    | 'is_base'
+    | 'agents'
+    | 'create'
+    | 'worktree'
+    | 'ahead'
+    | 'merged'
+    | 'landed'
+    | 'landing'
+    | 'contained_in'
+    | 'content'
+    | 'ledger'
+    | 'absorption'
+    | 'pr'
+    | 'worktree_removable'
+    | 'worktree_removable_outside'
+>;
 
 function triage_facts(row: BranchRow, agents: IslandAgent[]): TriageFacts {
     return {
         is_base: row.is_base,
         agents,
-        create: row.create_status === 'creating' || row.create_status === 'error'
-            ? { status: row.create_status, step: row.create_step ?? null, error: row.create_error ?? null }
-            : null,
+        create:
+            row.create_status === 'creating' || row.create_status === 'error'
+                ? { status: row.create_status, step: row.create_step ?? null, error: row.create_error ?? null }
+                : null,
         worktree: worktree_view_of(row),
         ahead: row.ahead,
         merged: row.merged,
@@ -350,14 +362,11 @@ function triage_facts(row: BranchRow, agents: IslandAgent[]): TriageFacts {
         landing: landing_of(row),
         // `normalize_triage` already drops a contained row that is also landed;
         // a hand-built document (a test fixture) never went through it.
-        contained_in: !landed_of(row) && typeof row.contained_in === 'string' && row.contained_in !== ''
-            ? row.contained_in : null,
+        contained_in: !landed_of(row) && typeof row.contained_in === 'string' && row.contained_in !== '' ? row.contained_in : null,
         content: row.content ?? 'measured',
         ledger: ledger_of(row),
         absorption: absorption_of(row),
-        pr: row.pr
-            ? { number: row.pr.number, state: row.pr.state, url: row.pr.url, draft: row.pr.draft }
-            : null,
+        pr: row.pr ? { number: row.pr.number, state: row.pr.state, url: row.pr.url, draft: row.pr.draft } : null,
         // The plugin's flags and nothing else: `worktree_removable` is set only
         // on the refusal row "checked out in a MANAGED tree", i.e. after the
         // name, base and creating rows passed — which is exactly what CLEANUP
@@ -431,12 +440,23 @@ function worktree_clears(island: Pick<IslandView, 'worktree' | 'worktree_removab
  * still open, and nothing checked out is in the way (`worktree_clears`).
  */
 export function disposition_of(
-    island: Pick<IslandView, 'is_base' | 'agents' | 'create' | 'worktree' | 'landed' | 'contained_in' | 'pr'
-        | 'absorption' | 'worktree_removable' | 'worktree_removable_outside'>,
+    island: Pick<
+        IslandView,
+        | 'is_base'
+        | 'agents'
+        | 'create'
+        | 'worktree'
+        | 'landed'
+        | 'contained_in'
+        | 'pr'
+        | 'absorption'
+        | 'worktree_removable'
+        | 'worktree_removable_outside'
+    >
 ): HarborDisposition {
     if (island.is_base) return 'main';
-    if (island.agents.length > 0 || island.create?.status === 'creating'
-        || (island.worktree?.occupied_by?.length ?? 0) > 0) return 'in_use';
+    if (island.agents.length > 0 || island.create?.status === 'creating' || (island.worktree?.occupied_by?.length ?? 0) > 0)
+        return 'in_use';
     if (island.pr?.state === 'open') return 'needs_you';
     if (!is_safe(island)) return absorbed_clears(island) ? 'absorbed' : 'needs_you';
     return worktree_clears(island) ? 'clean' : 'needs_you';
@@ -486,9 +506,13 @@ function hint_suffix(ledger: IslandLedger): string {
 function landed_verdict(landing: IslandLanding, base: string): Verdict {
     const head = `IN ${base.toUpperCase()}`;
     const as_pr = landing.pr !== null ? ` as #${landing.pr}` : '';
-    const text = landing.how === 'ancestor' ? head
-        : landing.how === 'pr' ? `${head} · squash-merged${as_pr}`
-            : landing.how === 'squash' ? `${head} · squashed into ${base}${as_pr}`
+    const text =
+        landing.how === 'ancestor'
+            ? head
+            : landing.how === 'pr'
+              ? `${head} · squash-merged${as_pr}`
+              : landing.how === 'squash'
+                ? `${head} · squashed into ${base}${as_pr}`
                 : `${head} · every commit is on ${base}`;
     return { text, kind: 'landed', counts_commits: false, names_pr: landing.how === 'pr' || landing.how === 'squash' ? landing.pr : null };
 }
@@ -509,7 +533,9 @@ function blocker_of(island: VerdictFacts, base: string): Verdict | null {
         // `delta_line` drops the `PR #n draft` term that would otherwise say it.
         return {
             text: `${open.draft ? 'DRAFT' : 'OPEN'} PR #${open.number}${missing > 0 ? ` · ${plural(missing, 'COMMIT', 'COMMITS')}` : ''}`,
-            kind: 'open_pr', counts_commits: missing > 0, names_pr: open.number,
+            kind: 'open_pr',
+            counts_commits: missing > 0,
+            names_pr: open.number,
         };
     }
     if (missing > 0) {
@@ -581,11 +607,13 @@ function verdict_of(island: VerdictFacts, base: string): Verdict {
             if (island.landing) return landed_verdict(island.landing, base);
             return { text: `SAFE · every commit is also on ${island.contained_in ?? '?'}`, kind: 'contained', ...quiet };
         case 'absorbed':
-            return { text: `IN ${base.toUpperCase()} BY CONTENT · ${share_text(island.absorption)} OF ITS LINES`,
-                kind: 'absorbed', ...quiet };
+            return {
+                text: `IN ${base.toUpperCase()} BY CONTENT · ${share_text(island.absorption)} OF ITS LINES`,
+                kind: 'absorbed',
+                ...quiet,
+            };
         default:
-            return blocker_of(island, base)
-                ?? { text: `NOT PROVEN IN ${base.toUpperCase()}`, kind: 'unproven', ...quiet };
+            return blocker_of(island, base) ?? { text: `NOT PROVEN IN ${base.toUpperCase()}`, kind: 'unproven', ...quiet };
     }
 }
 
@@ -778,23 +806,13 @@ function delta_line(row: BranchRow, base: string, verdict: Verdict, facts: Triag
  * Agent ages are deliberately NOT here — they tick every second and these
  * lines feed the change signature.
  */
-export function lines_for(
-    row: BranchRow,
-    state: HarborState,
-    agents: IslandAgent[],
-): string[] {
+export function lines_for(row: BranchRow, state: HarborState, agents: IslandAgent[]): string[] {
     const facts = triage_facts(row, agents);
     const disposition = disposition_of(facts);
     return lines_of(row, state, agents, facts, verdict_of({ ...facts, disposition }, state.base));
 }
 
-function lines_of(
-    row: BranchRow,
-    state: HarborState,
-    agents: readonly IslandAgent[],
-    facts: TriageFacts,
-    verdict: Verdict,
-): string[] {
+function lines_of(row: BranchRow, state: HarborState, agents: readonly IslandAgent[], facts: TriageFacts, verdict: Verdict): string[] {
     const lines: string[] = [];
     if (row.is_base) {
         const upstream = row.upstream;
@@ -836,15 +854,14 @@ function attach_session_for(row: BranchRow, agents: readonly IslandAgent[]): str
  * first when it runs out of room.
  */
 const SORT_RANK: Readonly<Record<HarborDisposition, number>> = {
-    main: 0, in_use: 1, needs_you: 2, absorbed: 3, clean: 4,
+    main: 0,
+    in_use: 1,
+    needs_you: 2,
+    absorbed: 3,
+    clean: 4,
 };
 
-function build_island(
-    row: BranchRow,
-    state: HarborState,
-    agents: IslandAgent[],
-    now_s: number,
-): IslandView {
+function build_island(row: BranchRow, state: HarborState, agents: IslandAgent[], now_s: number): IslandView {
     const facts = triage_facts(row, agents);
     const disposition = disposition_of(facts);
     const verdict = verdict_of({ ...facts, disposition }, state.base);
@@ -920,14 +937,22 @@ function untouched_reason(kind: VerdictKind, base: string): string {
         case 'agent':
         case 'occupied':
             return 'in use';
-        case 'open_pr': return 'open PR';
-        case 'commits': return `commits not in ${base}`;
-        case 'dirty': return 'uncommitted changes';
-        case 'checking': return 'checking';
-        case 'unknown': return 'merge state unknown';
-        case 'held': return 'held by a worktree CLEANUP cannot remove';
-        case 'absorbed': return `in ${base} by content only — DELETE ABSORBED takes it`;
-        default: return `not proven in ${base}`;
+        case 'open_pr':
+            return 'open PR';
+        case 'commits':
+            return `commits not in ${base}`;
+        case 'dirty':
+            return 'uncommitted changes';
+        case 'checking':
+            return 'checking';
+        case 'unknown':
+            return 'merge state unknown';
+        case 'held':
+            return 'held by a worktree CLEANUP cannot remove';
+        case 'absorbed':
+            return `in ${base} by content only — DELETE ABSORBED takes it`;
+        default:
+            return `not proven in ${base}`;
     }
 }
 
@@ -979,8 +1004,7 @@ function plan_from_parts(islands: readonly IslandView[], prunable: readonly stri
         } else if (tree) {
             if (tree.is_main) {
                 refuse('held by the main checkout', island.delete_reason);
-            } else if (tree.managed && island.worktree_removable && tree.dirty === false
-                && island.delete_verdict === 'refused') {
+            } else if (tree.managed && island.worktree_removable && tree.dirty === false && island.delete_verdict === 'refused') {
                 plan.remove_worktrees.push(island.branch);
             } else if (!tree.managed && island.worktree_removable_outside) {
                 plan.remove_outside.push({ branch: island.branch, path_label: tree.path_label });
@@ -1025,14 +1049,10 @@ function plan_from_parts(islands: readonly IslandView[], prunable: readonly stri
  * machine this was written on), which makes it the section's premise rather
  * than a per-row fact.
  */
-export function remote_branch_views(
-    rows: readonly RemoteBranchRow[],
-    now_s: number,
-): RemoteBranchView[] {
+export function remote_branch_views(rows: readonly RemoteBranchRow[], now_s: number): RemoteBranchView[] {
     // Sorted on the ROW's full-precision stamp, not the view's whole-day age,
     // and tie-broken on `ref` so the signature is stable across polls.
-    const ordered = [...rows].sort((a, b) => b.committed_at - a.committed_at
-        || a.ref.localeCompare(b.ref));
+    const ordered = [...rows].sort((a, b) => b.committed_at - a.committed_at || a.ref.localeCompare(b.ref));
     return ordered.map((row) => {
         const landed = landed_of(row);
         const parts: string[] = [];
@@ -1052,9 +1072,7 @@ export function remote_branch_views(
             behind: row.behind,
             merged: row.merged,
             landed,
-            pr: row.pr
-                ? { number: row.pr.number, state: row.pr.state, url: row.pr.url, draft: row.pr.draft }
-                : null,
+            pr: row.pr ? { number: row.pr.number, state: row.pr.state, url: row.pr.url, draft: row.pr.draft } : null,
             last_commit_age_days: Math.max(0, Math.floor((now_s - row.committed_at) / SECONDS_PER_DAY)),
             scuttle_verdict: row.scuttle_verdict,
             scuttle_reason: row.scuttle_reason,
@@ -1070,9 +1088,7 @@ export function remote_branch_views(
  */
 function summary_for(counts: HarborCounts): string {
     const terms = triage_terms(counts);
-    return terms.length > 0
-        ? terms.map((term) => term.text).join(' · ')
-        : plural(counts.branches, 'BRANCH', 'BRANCHES');
+    return terms.length > 0 ? terms.map((term) => term.text).join(' · ') : plural(counts.branches, 'BRANCH', 'BRANCHES');
 }
 
 export interface TriageTerm {
@@ -1093,12 +1109,10 @@ export const TRIAGE_LABELS: Readonly<Record<TriageTerm['id'], string>> = {
  *  styles NEED YOU on its own, so it takes them apart here rather than
  *  re-parsing the string. */
 export function triage_terms(
-    counts: Pick<HarborCounts, 'needs_you' | 'in_use' | 'clean'> & Partial<Pick<HarborCounts, 'absorbed'>>,
+    counts: Pick<HarborCounts, 'needs_you' | 'in_use' | 'clean'> & Partial<Pick<HarborCounts, 'absorbed'>>
 ): TriageTerm[] {
     const order: TriageTerm['id'][] = ['needs_you', 'absorbed', 'in_use', 'clean'];
-    return order
-        .filter((id) => (counts[id] ?? 0) > 0)
-        .map((id) => ({ id, text: `${counts[id]} ${TRIAGE_LABELS[id]}` }));
+    return order.filter((id) => (counts[id] ?? 0) > 0).map((id) => ({ id, text: `${counts[id]} ${TRIAGE_LABELS[id]}` }));
 }
 
 /** `72 BRANCHES · 40 WORKTREES · 5 AGENTS · 4 REMOTE-ONLY · +8 NOT SHOWN` —
@@ -1183,8 +1197,16 @@ export function harbor_signature(view: Omit<HarborView, 'signature'>): string {
         p: view.prunable,
         f: view.fetch,
         // Not `at` — the panel derives the age on a tick (`fetch_view_for`'s rule).
-        br: [view.brief.running, view.brief.label, view.brief.done, view.brief.total,
-            view.brief.cost_usd, view.brief.note, view.brief.error, view.brief.targets],
+        br: [
+            view.brief.running,
+            view.brief.label,
+            view.brief.done,
+            view.brief.total,
+            view.brief.cost_usd,
+            view.brief.note,
+            view.brief.error,
+            view.brief.targets,
+        ],
         bb: view.base_behind_remote,
         st: view.stash_count,
         pa: view.pr_index_age_label,
@@ -1195,8 +1217,7 @@ export function harbor_signature(view: Omit<HarborView, 'signature'>): string {
         // the defaulted `'refused'` to a real answer while key, readout and
         // subject all stay put, and without it the verb would stay hidden
         // until something unrelated changed.
-        rb: view.remote_branches.map((row) => [row.key, row.readout, row.subject,
-            row.scuttle_verdict, row.scuttle_reason]),
+        rb: view.remote_branches.map((row) => [row.key, row.readout, row.subject, row.scuttle_verdict, row.scuttle_reason]),
         ar: view.archived.map((tip) => [tip.key, tip.oid, tip.subject]),
         i: view.islands.map((island) => [
             island.key,
@@ -1240,15 +1261,12 @@ export function build_harbor_view(
     sessions: readonly PortSnapshotRow[],
     agents: readonly LiveAgent[] | null,
     now_ms: number,
-    max_islands: number,
+    max_islands: number
 ): HarborView {
     const now_s = now_ms / 1000;
     const rows = state?.branches ?? [];
     const joined = state ? join_agents(rows, sessions, agents, now_s) : new Map<string, IslandAgent[]>();
-    const islands = state
-        ? rows.map((row) => build_island(row, state, joined.get(row.branch) ?? [], now_s))
-            .sort(compare_islands)
-        : [];
+    const islands = state ? rows.map((row) => build_island(row, state, joined.get(row.branch) ?? [], now_s)).sort(compare_islands) : [];
     const main = islands.find((island) => island.kind === 'main') ?? null;
     const others = islands.filter((island) => island.kind !== 'main');
     const cap = Math.max(0, Math.floor(max_islands));
@@ -1259,8 +1277,7 @@ export function build_harbor_view(
     const prunable = worktrees.filter((info) => info.prunable).map((info) => info.path);
     const base = state?.base ?? 'main';
     const plan = plan_from_parts(islands, prunable, base);
-    const disposed = (disposition: HarborDisposition): number =>
-        islands.filter((island) => island.disposition === disposition).length;
+    const disposed = (disposition: HarborDisposition): number => islands.filter((island) => island.disposition === disposition).length;
     const counts: HarborCounts = {
         branches: rows.length,
         worktrees: worktrees.length,
@@ -1298,8 +1315,7 @@ export function build_harbor_view(
         prunable,
         fetch: fetch_view_for(state),
         brief: brief_view_for(state, islands),
-        pr_index_age_label: fetched_at === null
-            ? null : age_label(Math.max(0, now_s - fetched_at) / SECONDS_PER_HOUR),
+        pr_index_age_label: fetched_at === null ? null : age_label(Math.max(0, now_s - fetched_at) / SECONDS_PER_HOUR),
         // Read tolerantly: a test fixture hands in documents written
         // by hand, which never went through `fetch_branches`' defaults.
         pr_index: {
@@ -1395,8 +1411,7 @@ export function archived_views(tips: readonly ArchivedTip[], now_s: number): Arc
         oid: tip.oid,
         sha: tip.sha,
         subject: tip.subject,
-        age_days: tip.committed_at === null ? null
-            : Math.max(0, Math.floor((now_s - tip.committed_at) / SECONDS_PER_DAY)),
+        age_days: tip.committed_at === null ? null : Math.max(0, Math.floor((now_s - tip.committed_at) / SECONDS_PER_DAY)),
     }));
 }
 
@@ -1462,7 +1477,7 @@ function view_gate(view: HarborView): HarborActionAvailability | null {
 export function remote_action_availability(
     view: HarborView,
     row: RemoteBranchView | null,
-    now_s: number = Date.now() / 1000,
+    now_s: number = Date.now() / 1000
 ): HarborActionAvailability {
     const gate = view_gate(view);
     if (gate !== null) return gate;
@@ -1498,7 +1513,10 @@ export function plan_scuttle(view: HarborView): ScuttlePlan {
         }
     }
     plan.steps = plan.scuttle.map(({ remote, branch, ref }) => ({
-        kind: 'scuttle' as const, remote, branch, label: `delete ${ref}`,
+        kind: 'scuttle' as const,
+        remote,
+        branch,
+        label: `delete ${ref}`,
     }));
     return plan;
 }
@@ -1512,8 +1530,7 @@ export function plan_scuttle(view: HarborView): ScuttlePlan {
  * there is anything to do (a stale record alone is `CLEANUP 1`).
  */
 export function cleanup_item_count(plan: CleanupPlan): number {
-    return plan.remove_worktrees.length + plan.remove_outside.length + plan.delete_branches.length
-        + (plan.prune.length > 0 ? 1 : 0);
+    return plan.remove_worktrees.length + plan.remove_outside.length + plan.delete_branches.length + (plan.prune.length > 0 ? 1 : 0);
 }
 
 /**
@@ -1525,7 +1542,7 @@ export function island_action_availability(
     view: HarborView,
     island: IslandView | null,
     id: HarborActionId,
-    now_s: number = Date.now() / 1000,
+    now_s: number = Date.now() / 1000
 ): HarborActionAvailability {
     const gate = view_gate(view);
     if (gate !== null) return gate;
@@ -1567,9 +1584,7 @@ export function island_action_availability(
     }
 
     if (!island) return off('select an island');
-    const held = island.agents.length === 1
-        ? 'an agent is working here'
-        : `${island.agents.length} agents are working here`;
+    const held = island.agents.length === 1 ? 'an agent is working here' : `${island.agents.length} agents are working here`;
     switch (id) {
         case 'worktree':
             if (island.is_base) return off('base branch');

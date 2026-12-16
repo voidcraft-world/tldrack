@@ -578,4 +578,6 @@ test('an update’s own failure is not this tab’s to report, and a tab with no
 
 // A `Feature` built by hand still reads: the load fields are optional on the type.
 const _typed: Feature = { key: 'k', group: 'plugins', title: 't', does: '', cost: '', without: '', on: true, applies: 'restart', pending: false, lite: false, default: true };
-void _typed;
+test('load fields remain optional for a hand-built feature', () => {
+    assert.equal(_typed.state, undefined);
+});

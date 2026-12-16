@@ -337,16 +337,10 @@ export function clamp_render_options(raw: unknown): TerminalRenderOptions {
     // into a canvas font shorthand, where an out-of-range number makes the
     // WHOLE declaration fail to parse and the glyph atlas silently falls back
     // to 10px sans-serif.
-    const font_weight =
-        weight === null
-            ? DEFAULT_RENDER_OPTIONS.font_weight
-            : Math.round(clamp(weight, 100, 900) / 100) * 100;
+    const font_weight = weight === null ? DEFAULT_RENDER_OPTIONS.font_weight : Math.round(clamp(weight, 100, 900) / 100) * 100;
 
     const family = candidate.font_family;
-    const font_family =
-        typeof family === 'string' && family.trim() !== ''
-            ? family.trim()
-            : DEFAULT_RENDER_OPTIONS.font_family;
+    const font_family = typeof family === 'string' && family.trim() !== '' ? family.trim() : DEFAULT_RENDER_OPTIONS.font_family;
 
     return {
         font_size: clamp_font_size(candidate.font_size),
@@ -458,7 +452,7 @@ export function resolve_render_options(overrides: RenderOverrides): TerminalRend
 export function merge_render_overrides(
     stored: RenderOverrides,
     previous: TerminalRenderOptions,
-    next: TerminalRenderOptions,
+    next: TerminalRenderOptions
 ): RenderOverrides {
     const clean = clamp_render_options(next);
     const out: RenderOverrides = { ...stored };
@@ -512,10 +506,7 @@ export function load_render_overrides(storage: RenderOptionsStorage | null = def
 }
 
 /** Whether `field` is a user pick rather than a read-through default. */
-export function has_render_override(
-    field: RenderField,
-    storage: RenderOptionsStorage | null = default_storage(),
-): boolean {
+export function has_render_override(field: RenderField, storage: RenderOptionsStorage | null = default_storage()): boolean {
     return field in load_render_overrides(storage);
 }
 
@@ -532,10 +523,7 @@ export function load_render_options(storage: RenderOptionsStorage | null = defau
 
 /** Persist `options` as touched fields. Every writer goes through here, so none of them can
  *  store a whole blob again. */
-export function save_render_options(
-    options: TerminalRenderOptions,
-    storage: RenderOptionsStorage | null = default_storage(),
-): void {
+export function save_render_options(options: TerminalRenderOptions, storage: RenderOptionsStorage | null = default_storage()): void {
     if (!storage) return;
     try {
         const stored = load_render_overrides(storage);

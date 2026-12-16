@@ -67,7 +67,7 @@ export async function bridge_read<T>(
     path: string,
     schema: z.ZodType<T>,
     what: string,
-    timeout_ms: number = READ_TIMEOUT_MS,
+    timeout_ms: number = READ_TIMEOUT_MS
 ): Promise<BridgeResult<T>> {
     const reply = await get_bridge_json(`${bridge_origin()}${path}`, timeout_ms);
     if (reply.ok) return read_checked(schema, reply.body, what);
@@ -87,7 +87,7 @@ export async function bridge_write<T>(
     body: unknown,
     schema: z.ZodType<T>,
     what: string,
-    timeout_ms: number = WRITE_TIMEOUT_MS,
+    timeout_ms: number = WRITE_TIMEOUT_MS
 ): Promise<BridgeResult<T>> {
     const reply = await post_bridge_json(`${bridge_origin()}${path}`, body, timeout_ms, MESSAGE_CHARS);
     if (reply.ok) return read_checked(schema, reply.body, what);

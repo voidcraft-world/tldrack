@@ -1,12 +1,7 @@
 <template>
-    <button
-        type="button"
-        class="fui-disclose"
-        :aria-expanded="open"
-        @click.stop="open = !open"
-        @mousedown.stop
-        @mouseup.stop
-    >{{ open ? '▾' : '▸' }} <slot /></button>
+    <button type="button" class="fui-disclose" :aria-expanded="open" @click.stop="open = !open" @mousedown.stop @mouseup.stop>
+        {{ open ? '▾' : '▸' }} <slot />
+    </button>
 </template>
 
 <script setup lang="ts">

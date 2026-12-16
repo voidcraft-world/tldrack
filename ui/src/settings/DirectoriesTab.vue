@@ -1,9 +1,7 @@
 <template>
     <section class="st-directories">
         <LaunchDirectorySettings :view="view" :disabled="bridge.down.value !== null" @save="(value) => feed.save(value)" />
-        <p class="st-card__about">
-            Worktree and LEAD launches keep their own repository settings.
-        </p>
+        <p class="st-card__about">Worktree and LEAD launches keep their own repository settings.</p>
     </section>
 </template>
 

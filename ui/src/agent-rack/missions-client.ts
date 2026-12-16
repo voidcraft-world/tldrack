@@ -107,7 +107,7 @@ export interface MissionResult {
 export async function post_mission(
     base_url: BaseUrl,
     request: MissionRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<MissionResult> {
     try {
         const response = await fetch_impl(base_url('/missions'), {

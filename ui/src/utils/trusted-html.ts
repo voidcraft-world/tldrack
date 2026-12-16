@@ -91,10 +91,19 @@ function through(policy: PolicyLike | null, markup: string): string {
  * Markdown already sanitized by DOMPurify. Owners of the sanitizing:
  * `markdown/markdown-doc-render.ts` and `laya-review/agent-markdown.ts`.
  */
-export function prose_html(sanitized: string): string {
+export function prose_html(sanitized: string): SanitizedProse {
     if (prose_policy === undefined) prose_policy = make_policy('tldrack-sanitized');
-    return through(prose_policy, sanitized);
+    return through(prose_policy, sanitized) as SanitizedProse;
 }
+
+/** Only the two prose renderers above can supply the directive's value. */
+export type SanitizedProse = string & { readonly __sanitized_prose: unique symbol };
+
+export const vSanitizedProse: import('vue').FunctionDirective<HTMLElement, SanitizedProse | undefined> = (element, { value, oldValue }) => {
+    if (value === oldValue) return;
+    if (value === undefined) element.replaceChildren();
+    else element.innerHTML = value;
+};
 
 /** Markup this app wrote as a literal. Never pass an interpolated value. */
 export function static_html(markup: string): string {

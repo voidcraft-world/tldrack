@@ -11,18 +11,39 @@ export const SETTINGS_TABS = [
     { id: 'directories', label: 'Directories', group: 'Launch', title: 'Folder paths and the default project for new sessions' },
     { id: 'profiles', label: 'Profiles', group: 'Launch', title: 'Accounts, weekly usage, pause and resume, Auto' },
     { id: 'models', label: 'Models', group: 'Launch', title: 'Claude and Codex model and reasoning effort defaults' },
-    { id: 'layout', label: 'Rack & canvas', group: 'This browser', title: 'List or graph view, session density, stats and canvas placement' },
+    {
+        id: 'layout',
+        label: 'Rack & canvas',
+        group: 'This browser',
+        title: 'List or graph view, session density, stats and canvas placement',
+    },
     { id: 'appearance', label: 'Terminal', group: 'This browser', title: 'Appearance, font size, typeface, renderer and theme' },
     { id: 'setup', label: 'Setup & updates', group: 'System', title: 'Machine health, doctor, install hooks, Laya and bridge updates' },
-    { id: 'features', label: 'Features', group: 'System', title: 'Presets, Lite, 3D office quality, motion, phone pushes, metrics, next step, shared memory and script runner' },
-    { id: 'plugins', label: 'Plugins', group: 'System', title: 'Load or enable plugins, worktree, coordinator, devices, agent canvas and restart the bridge' },
-    { id: 'help', label: 'Help & tools', group: 'System', title: 'How the rack works, diagram, review, office, evals and keyboard shortcuts' },
+    {
+        id: 'features',
+        label: 'Features',
+        group: 'System',
+        title: 'Presets, Lite, 3D office quality, motion, phone pushes, metrics, next step, shared memory and script runner',
+    },
+    {
+        id: 'plugins',
+        label: 'Plugins',
+        group: 'System',
+        title: 'Load or enable plugins, worktree, coordinator, devices, agent canvas and restart the bridge',
+    },
+    {
+        id: 'help',
+        label: 'Help & tools',
+        group: 'System',
+        title: 'How the rack works, diagram, review, office, evals and keyboard shortcuts',
+    },
 ] as const;
 
 export function matching_tabs(query: string) {
     const words = query.toLowerCase().trim().split(/\s+/);
     return SETTINGS_TABS.filter(({ label, group, title }) =>
-        words.every(word => [label, group, title].join(' ').toLowerCase().includes(word)));
+        words.every((word) => [label, group, title].join(' ').toLowerCase().includes(word))
+    );
 }
 
 export const LAST_TAB = 'tldrack:settings-section';
@@ -45,14 +66,18 @@ export function tab_hash(id: SettingsTabId): string {
  * The tab a key moves focus to, or null when the key is not the strip's: the arrow keys wrap,
  * Home and End jump. (A tab strip takes ONE tab stop, and the arrows move inside it.)
  */
-export function tab_for_key(current: SettingsTabId, key: string, tabs: readonly { id: SettingsTabId }[] = SETTINGS_TABS): SettingsTabId | null {
+export function tab_for_key(
+    current: SettingsTabId,
+    key: string,
+    tabs: readonly { id: SettingsTabId }[] = SETTINGS_TABS
+): SettingsTabId | null {
     const index = tabs.findIndex((tab) => tab.id === current);
     if (index < 0) return null;
     const count = tabs.length;
-    if (key === 'ArrowRight' || key === 'ArrowDown') return tabs[(index + 1) % count]!.id;
-    if (key === 'ArrowLeft' || key === 'ArrowUp') return tabs[(index - 1 + count) % count]!.id;
+    if (key === 'ArrowRight' || key === 'ArrowDown') return tabs[(index + 1) % count].id;
+    if (key === 'ArrowLeft' || key === 'ArrowUp') return tabs[(index - 1 + count) % count].id;
     if (key === 'Home') return tabs[0].id;
-    if (key === 'End') return tabs[count - 1]!.id;
+    if (key === 'End') return tabs[count - 1].id;
     return null;
 }
 

@@ -37,7 +37,7 @@ export function features_body(body: unknown): { features: unknown[] } | null {
 /** Is `key` on? Only a row that says so: off, absent (a bridge that does not know the key) or no list is no. */
 export function feature_switch_on(body: unknown, key: string): boolean {
     const row = features_body(body)?.features.find(
-        (candidate) => typeof candidate === 'object' && candidate !== null && (candidate as { key?: unknown }).key === key,
+        (candidate) => typeof candidate === 'object' && candidate !== null && (candidate as { key?: unknown }).key === key
     );
     return (row as { on?: unknown } | undefined)?.on === true;
 }

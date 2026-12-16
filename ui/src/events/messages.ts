@@ -20,9 +20,7 @@ export function message_is(data: unknown, name: string): boolean {
     const type = typeof data === 'object' && data !== null ? (data as { type?: unknown }).type : undefined;
     if (type === name) return true;
     return (
-        typeof type === 'string' &&
-        name.startsWith(MESSAGE_PREFIX) &&
-        type === LEGACY_MESSAGE_PREFIX + name.slice(MESSAGE_PREFIX.length)
+        typeof type === 'string' && name.startsWith(MESSAGE_PREFIX) && type === LEGACY_MESSAGE_PREFIX + name.slice(MESSAGE_PREFIX.length)
     );
 }
 

@@ -50,7 +50,10 @@ const busy = computed(() => job.value?.state === 'working' || job.value?.state =
 
 const parsed = computed(() => parse_results(props.bench));
 const false_warning = computed(() => (parsed.value.ok ? parsed.value.results.protocol.costs.false_warning : 2));
-const voters = computed(() => [...(state.value ? voters_from_evidence(state.value) : []), ...(parsed.value.ok ? voters_from_bench(parsed.value.results) : [])]);
+const voters = computed(() => [
+    ...(state.value ? voters_from_evidence(state.value) : []),
+    ...(parsed.value.ok ? voters_from_bench(parsed.value.results) : []),
+]);
 
 const pick_id = ref<string | null>(null);
 const set_name = ref<SetName>('heldout');
@@ -68,7 +71,7 @@ watch(voters, (list) => {
 watch(pick, (voter) => {
     if (!voter) return;
     cut.value = voter.cut;
-    if (!voter.sets.some((block) => block.set === set_name.value)) set_name.value = voter.sets[0]!.set;
+    if (!voter.sets.some((block) => block.set === set_name.value)) set_name.value = voter.sets[0].set;
 });
 
 async function refresh(): Promise<void> {
@@ -83,10 +86,13 @@ let poll: ReturnType<typeof setTimeout> | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 function schedule(): void {
     if (poll) clearTimeout(poll);
-    poll = setTimeout(async () => {
-        if (document.visibilityState === 'visible') await refresh();
-        schedule();
-    }, busy.value || row.value?.state === 'running' ? POLL_BUSY_MS : POLL_IDLE_MS);
+    poll = setTimeout(
+        async () => {
+            if (document.visibilityState === 'visible') await refresh();
+            schedule();
+        },
+        busy.value || row.value?.state === 'running' ? POLL_BUSY_MS : POLL_IDLE_MS
+    );
 }
 function on_visible(): void {
     if (document.visibilityState === 'visible') void refresh();
@@ -126,16 +132,40 @@ const page = (name: string): string => new URL(name, window.location.href).href;
             <strong class="fui-techtext train__title">LAYA TRAINING</strong>
             <span class="fui-tag">OPEN WORK</span>
             <span class="train__grow"></span>
-            <a class="board-btn" :href="page(REVIEW_PAGE)" title="Grade Laya's verdicts: every grade is a label the next retrain or sweep can spend"><span class="fui-corner tl"></span><span class="fui-corner br"></span>REVIEW</a>
-            <a class="board-btn" :href="page(EVALS_PAGE)" title="The published eval results"><span class="fui-corner tl"></span><span class="fui-corner br"></span>EVALS</a>
-            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
+            <a
+                class="board-btn"
+                :href="page(REVIEW_PAGE)"
+                title="Grade Laya's verdicts: every grade is a label the next retrain or sweep can spend"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>REVIEW</a
+            >
+            <a class="board-btn" :href="page(EVALS_PAGE)" title="The published eval results"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>EVALS</a
+            >
+            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
+            >
         </header>
 
         <p v-if="ops_fail" class="fui-callout fui-callout--warn" role="alert">{{ fail_text(ops_fail) }}</p>
-        <RetrainPanel v-else :row="row" :job="job" :ready="ready" :last_run="state?.last_run ?? null" :now="now" :pressing="pressing" :notice="notice" :notice_bad="notice_bad" @press="press" />
+        <RetrainPanel
+            v-else
+            :row="row"
+            :job="job"
+            :ready="ready"
+            :last_run="state?.last_run ?? null"
+            :now="now"
+            :pressing="pressing"
+            :notice="notice"
+            :notice_bad="notice_bad"
+            @press="press"
+        />
 
         <p v-if="state_fail && !ops_fail" class="fui-callout fui-callout--warn" role="status">
-            {{ state_fail.kind === 'restart' ? 'The running bridge predates the training page, so the snapshots on this machine are not listed yet. Restart the bridge to see them. The eval results below are bundled with the page.' : fail_text(state_fail) }}
+            {{
+                state_fail.kind === 'restart'
+                    ? 'The running bridge predates the training page, so the snapshots on this machine are not listed yet. Restart the bridge to see them. The eval results below are bundled with the page.'
+                    : fail_text(state_fail)
+            }}
         </p>
 
         <div class="train__body">
@@ -151,37 +181,80 @@ const page = (name: string): string => new URL(name, window.location.href).href;
                     <div class="train__pick">
                         <h2 class="train__name">{{ pick.label }}</h2>
                         <span v-if="pick.served" class="fui-tag fui-tag--ok">SERVED</span>
-                        <span v-if="pick.verdict" class="fui-tag" :class="pick.verdict === 'PASS' ? 'fui-tag--ok' : 'fui-tag--warn'">GATE {{ pick.verdict }}</span>
-                        <span class="train__vs">{{ baseline ? `against ${baseline.label}, the served model, on the same rows` : 'the served model: nothing to compare it with here' }}</span>
+                        <span v-if="pick.verdict" class="fui-tag" :class="pick.verdict === 'PASS' ? 'fui-tag--ok' : 'fui-tag--warn'"
+                            >GATE {{ pick.verdict }}</span
+                        >
+                        <span class="train__vs">{{
+                            baseline
+                                ? `against ${baseline.label}, the served model, on the same rows`
+                                : 'the served model: nothing to compare it with here'
+                        }}</span>
                         <span class="train__grow"></span>
                         <div class="train__sets" role="group" aria-label="Set">
-                            <button v-for="name in sets" :key="name" type="button" class="board-btn" :class="{ 'is-on': set_name === name }" :aria-pressed="set_name === name" :title="SET_TITLES[name]" @click="set_name = name">
+                            <button
+                                v-for="name in sets"
+                                :key="name"
+                                type="button"
+                                class="board-btn"
+                                :class="{ 'is-on': set_name === name }"
+                                :aria-pressed="set_name === name"
+                                :title="SET_TITLES[name]"
+                                @click="set_name = name"
+                            >
                                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ SET_LABELS[name] }}
                             </button>
                         </div>
                     </div>
                     <p v-if="pick.why" class="train__why">{{ pick.why }}</p>
                     <p class="train__source">
-                        {{ pick.source === 'gate' ? `Rows a promotion gate scored${pick.at ? ` on ${pick.at.slice(0, 10)}` : ''}: ${rows.open.length + rows.done.length} that neither model trained on.` : `Rows read back off the eval results of ${pick.at?.slice(0, 10) ?? 'the bundle'}: ${rows.open.length + rows.done.length} rows.` }}
+                        {{
+                            pick.source === 'gate'
+                                ? `Rows a promotion gate scored${pick.at ? ` on ${pick.at.slice(0, 10)}` : ''}: ${rows.open.length + rows.done.length} that neither model trained on.`
+                                : `Rows read back off the eval results of ${pick.at?.slice(0, 10) ?? 'the bundle'}: ${rows.open.length + rows.done.length} rows.`
+                        }}
                     </p>
 
                     <section class="train__block">
                         <h3 class="fui-techtext train__h">EVERY ROW, AT ITS PROBABILITY</h3>
                         <ScoreStrip :rows="rows" :cut="cut" :baseline_cut="null" @cut="cut = $event" />
                         <div class="train__cuts">
-                            <button type="button" class="board-btn" title="The cut this model was measured at" @click="cut = pick.cut"><span class="fui-corner tl"></span><span class="fui-corner br"></span>ITS CUT {{ pick.cut.toFixed(2) }}</button>
-                            <button type="button" class="board-btn" :title="`The cheapest cut on these rows, a false ⚠️ weighing ${false_warning} missed turns. Read on the rows it is chosen on, so it flatters the model.`" @click="cut = cheapest_cut(rows, false_warning)"><span class="fui-corner tl"></span><span class="fui-corner br"></span>CHEAPEST CUT</button>
+                            <button type="button" class="board-btn" title="The cut this model was measured at" @click="cut = pick.cut">
+                                <span class="fui-corner tl"></span><span class="fui-corner br"></span>ITS CUT {{ pick.cut.toFixed(2) }}
+                            </button>
+                            <button
+                                type="button"
+                                class="board-btn"
+                                :title="`The cheapest cut on these rows, a false ⚠️ weighing ${false_warning} missed turns. Read on the rows it is chosen on, so it flatters the model.`"
+                                @click="cut = cheapest_cut(rows, false_warning)"
+                            >
+                                <span class="fui-corner tl"></span><span class="fui-corner br"></span>CHEAPEST CUT
+                            </button>
                         </div>
                     </section>
 
                     <div class="train__two">
                         <section class="train__block">
                             <h3 class="fui-techtext train__h">THE QUADRANT AT THAT CUT</h3>
-                            <ConfusionGrid :rows="rows" :cut="cut" :label="pick.label" :baseline="baseline_rows" :baseline_cut="baseline?.cut ?? null" :baseline_label="baseline?.label ?? null" :false_warning="false_warning" />
+                            <ConfusionGrid
+                                :rows="rows"
+                                :cut="cut"
+                                :label="pick.label"
+                                :baseline="baseline_rows"
+                                :baseline_cut="baseline?.cut ?? null"
+                                :baseline_label="baseline?.label ?? null"
+                                :false_warning="false_warning"
+                            />
                         </section>
                         <section class="train__block">
                             <h3 class="fui-techtext train__h">ROC · EVERY CUT AT ONCE</h3>
-                            <RocPlot :rows="rows" :cut="cut" :label="pick.label" :baseline="baseline_rows" :baseline_cut="baseline?.cut ?? null" :baseline_label="baseline?.label ?? null" />
+                            <RocPlot
+                                :rows="rows"
+                                :cut="cut"
+                                :label="pick.label"
+                                :baseline="baseline_rows"
+                                :baseline_cut="baseline?.cut ?? null"
+                                :baseline_label="baseline?.label ?? null"
+                            />
                         </section>
                         <section v-if="pairs" class="train__block">
                             <h3 class="fui-techtext train__h">ROW BY ROW · WHAT MOVED</h3>
@@ -195,28 +268,102 @@ const page = (name: string): string => new URL(name, window.location.href).href;
 </template>
 
 <style scoped>
-.train { --fui-accent: rgba(157, 218, 255, 0.9); }
-.train__head { position: relative; }
-.train__title { font-size: 0.95rem; color: var(--fui-text); }
-.train__grow { flex: 1 1 auto; }
-.train a.board-btn { text-decoration: none; }
-.train :deep(.board-btn.is-on) { background: color-mix(in srgb, var(--fui-accent) 20%, transparent); border-color: var(--fui-accent); }
-.train__body { display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 12px; align-items: start; }
-.train__side, .train__main { position: relative; padding: 14px 16px; min-width: 0; }
-.train__side { max-height: calc(100vh - 28px); overflow: auto; position: sticky; top: 14px; }
-.train__empty { margin: 0; color: var(--fui-text-dim); }
-.train__pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.train__name { margin: 0; font: 600 1.15rem var(--fui-mono); color: var(--fui-text); }
-.train__vs, .train__source, .train__why { font-size: 0.8rem; color: var(--fui-text-dim); }
-.train__source, .train__why { margin: 6px 0 0; }
-.train__why { color: var(--fui-warn); }
-.train__sets, .train__cuts { display: flex; gap: 6px; flex-wrap: wrap; }
-.train__cuts { margin-top: 8px; }
-.train__block { margin-top: 18px; min-width: 0; }
-.train__h { margin: 0 0 8px; font-size: 0.7rem; color: var(--fui-slate); }
-.train__two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }
+.train {
+    --fui-accent: rgba(157, 218, 255, 0.9);
+}
+.train__head {
+    position: relative;
+}
+.train__title {
+    font-size: 0.95rem;
+    color: var(--fui-text);
+}
+.train__grow {
+    flex: 1 1 auto;
+}
+.train a.board-btn {
+    text-decoration: none;
+}
+.train :deep(.board-btn.is-on) {
+    background: color-mix(in srgb, var(--fui-accent) 20%, transparent);
+    border-color: var(--fui-accent);
+}
+.train__body {
+    display: grid;
+    grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+.train__side,
+.train__main {
+    position: relative;
+    padding: 14px 16px;
+    min-width: 0;
+}
+.train__side {
+    max-height: calc(100vh - 28px);
+    overflow: auto;
+    position: sticky;
+    top: 14px;
+}
+.train__empty {
+    margin: 0;
+    color: var(--fui-text-dim);
+}
+.train__pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+}
+.train__name {
+    margin: 0;
+    font: 600 1.15rem var(--fui-mono);
+    color: var(--fui-text);
+}
+.train__vs,
+.train__source,
+.train__why {
+    font-size: 0.8rem;
+    color: var(--fui-text-dim);
+}
+.train__source,
+.train__why {
+    margin: 6px 0 0;
+}
+.train__why {
+    color: var(--fui-warn);
+}
+.train__sets,
+.train__cuts {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.train__cuts {
+    margin-top: 8px;
+}
+.train__block {
+    margin-top: 18px;
+    min-width: 0;
+}
+.train__h {
+    margin: 0 0 8px;
+    font-size: 0.7rem;
+    color: var(--fui-slate);
+}
+.train__two {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 0 28px;
+}
 @media (max-width: 900px) {
-    .train__body { grid-template-columns: 1fr; }
-    .train__side { position: static; max-height: none; }
+    .train__body {
+        grid-template-columns: 1fr;
+    }
+    .train__side {
+        position: static;
+        max-height: none;
+    }
 }
 </style>

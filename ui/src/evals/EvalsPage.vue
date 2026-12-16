@@ -11,7 +11,18 @@ import ReliabilityChart from './ReliabilityChart.vue';
 import ReproducePanel from './ReproducePanel.vue';
 import RocChart from './RocChart.vue';
 import VoterRoster from './VoterRoster.vue';
-import { default_focus, fmt_count, fmt_day, headline_set, label_gains, parse_results, SET_LABEL, set_result, sets_in, voter_slots } from './evals-model.ts';
+import {
+    default_focus,
+    fmt_count,
+    fmt_day,
+    headline_set,
+    label_gains,
+    parse_results,
+    SET_LABEL,
+    ordered_results,
+    set_result,
+    voter_slots,
+} from './evals-model.ts';
 
 /**
  * The EVALS page: one results file, eight panels (seven when it withholds its rack block), in the order a reader asks. `file` is the
@@ -29,12 +40,13 @@ const picked_focus = ref<string | null>(null);
 const view = computed(() => {
     const file = results.value;
     if (!file) return null;
-    const sets = sets_in(file);
-    const set = picked_set.value !== null && sets.includes(picked_set.value) ? picked_set.value : headline_set(file);
-    const result = set_result(file, set)!;
+    const sets = ordered_results(file);
+    const set = picked_set.value !== null && sets.some(({ set }) => set === picked_set.value) ? picked_set.value : headline_set(file);
+    const result = set_result(file, set);
+    if (!result) return null;
     return {
         file,
-        sets: sets.map((name) => ({ name, label: SET_LABEL[name], rows: set_result(file, name)!.n })),
+        sets: sets.map(({ set: name, n }) => ({ name, label: SET_LABEL[name], rows: n })),
         set,
         set_label: SET_LABEL[set],
         result,
@@ -56,8 +68,8 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
         <p class="ev-eyebrow">tldrack · evals</p>
         <h1 class="ev-title">Does a finished turn need you?</h1>
         <p class="ev-lede">
-            Laya is the small local model that reads the end of every agent turn and decides whether to show the operator a ⚠️. This page is how well it
-            decides, measured under one protocol.
+            Laya is the small local model that reads the end of every agent turn and decides whether to show the operator a ⚠️. This page is
+            how well it decides, measured under one protocol.
         </p>
 
         <section v-if="file === null" class="ev-refused">
@@ -85,7 +97,10 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
             </ul>
             <p v-if="view.fixture" class="ev-banner" role="note">
                 <span aria-hidden="true">⚠️</span>
-                <span><strong>These numbers are invented.</strong> No model produced them: they are a seeded stand-in this page was built against, and a real bench run replaces them.</span>
+                <span
+                    ><strong>These numbers are invented.</strong> No model produced them: they are a seeded stand-in this page was built
+                    against, and a real bench run replaces them.</span
+                >
             </p>
 
             <div class="ev-panels">
@@ -96,7 +111,13 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
                 <div v-if="view.sets.length > 1" class="ev-filter ev-span">
                     <span id="ev-set-label" class="ev-filter__label">Set</span>
                     <div class="ev-seg" role="group" aria-labelledby="ev-set-label">
-                        <button v-for="set in view.sets" :key="set.name" type="button" :aria-pressed="set.name === view.set" @click="picked_set = set.name">
+                        <button
+                            v-for="set in view.sets"
+                            :key="set.name"
+                            type="button"
+                            :aria-pressed="set.name === view.set"
+                            @click="picked_set = set.name"
+                        >
                             {{ set.label }} · {{ fmt_count(set.rows.open + set.rows.done) }} rows
                         </button>
                     </div>
@@ -114,12 +135,40 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
                     <LabelsBuy :gains="view.gains" :slots="view.slots" :level="view.level" />
                 </EvalsPanel>
 
-                <EvalsPanel :num="3 - view.shift" figure="roc" title="ROC" :lede="`${view.set_label} · ${fmt_count(view.rows)} rows. Up and to the left is better: more open turns flagged for fewer false ⚠️.`" :fixture="view.fixture">
-                    <RocChart :result="view.result" :voters="view.file.voters" :slots="view.slots" :focus="view.focus" :set_label="view.set_label" :level="view.level" @focus="picked_focus = $event" />
+                <EvalsPanel
+                    :num="3 - view.shift"
+                    figure="roc"
+                    title="ROC"
+                    :lede="`${view.set_label} · ${fmt_count(view.rows)} rows. Up and to the left is better: more open turns flagged for fewer false ⚠️.`"
+                    :fixture="view.fixture"
+                >
+                    <RocChart
+                        :result="view.result"
+                        :voters="view.file.voters"
+                        :slots="view.slots"
+                        :focus="view.focus"
+                        :set_label="view.set_label"
+                        :level="view.level"
+                        @focus="picked_focus = $event"
+                    />
                 </EvalsPanel>
 
-                <EvalsPanel :num="4 - view.shift" figure="reliability" title="Reliability" :lede="`${view.set_label} · ${fmt_count(view.rows)} rows. On the line, a p of 0.8 comes true 8 times in 10. ECE is the mean distance from it.`" :fixture="view.fixture">
-                    <ReliabilityChart :result="view.result" :voters="view.file.voters" :slots="view.slots" :focus="view.focus" :set_label="view.set_label" :level="view.level" @focus="picked_focus = $event" />
+                <EvalsPanel
+                    :num="4 - view.shift"
+                    figure="reliability"
+                    title="Reliability"
+                    :lede="`${view.set_label} · ${fmt_count(view.rows)} rows. On the line, a p of 0.8 comes true 8 times in 10. ECE is the mean distance from it.`"
+                    :fixture="view.fixture"
+                >
+                    <ReliabilityChart
+                        :result="view.result"
+                        :voters="view.file.voters"
+                        :slots="view.slots"
+                        :focus="view.focus"
+                        :set_label="view.set_label"
+                        :level="view.level"
+                        @focus="picked_focus = $event"
+                    />
                 </EvalsPanel>
 
                 <EvalsPanel
@@ -130,18 +179,47 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
                     :fixture="view.fixture"
                     span
                 >
-                    <CostChart :result="view.result" :voters="view.file.voters" :slots="view.slots" :focus="view.focus" :set_label="view.set_label" :costs="view.file.protocol.costs" :level="view.level" />
+                    <CostChart
+                        :result="view.result"
+                        :voters="view.file.voters"
+                        :slots="view.slots"
+                        :focus="view.focus"
+                        :set_label="view.set_label"
+                        :costs="view.file.protocol.costs"
+                        :level="view.level"
+                    />
                 </EvalsPanel>
 
-                <EvalsPanel :num="6 - view.shift" figure="roster" title="The roster" :lede="`Every voter this file scored. Latency is per call, warm, on ${view.set_label}.`" :fixture="view.fixture" span>
+                <EvalsPanel
+                    :num="6 - view.shift"
+                    figure="roster"
+                    title="The roster"
+                    :lede="`Every voter this file scored. Latency is per call, warm, on ${view.set_label}.`"
+                    :fixture="view.fixture"
+                    span
+                >
                     <VoterRoster :result="view.result" :voters="view.file.voters" :slots="view.slots" />
                 </EvalsPanel>
 
-                <EvalsPanel :num="7 - view.shift" figure="reproduce" title="Reproduce it" lede="The golden set is public: its cases are in the repository, and one command scores them again." :fixture="view.fixture" span>
+                <EvalsPanel
+                    :num="7 - view.shift"
+                    figure="reproduce"
+                    title="Reproduce it"
+                    lede="The golden set is public: its cases are in the repository, and one command scores them again."
+                    :fixture="view.fixture"
+                    span
+                >
                     <ReproducePanel :results="view.file" :slots="view.slots" :level="view.level" />
                 </EvalsPanel>
 
-                <EvalsPanel :num="8 - view.shift" figure="private" title="What is private" lede="The held-out rows are the operator's own turn ends, graded by hand and never trained on. Only aggregates of them leave the machine." :fixture="view.fixture" span>
+                <EvalsPanel
+                    :num="8 - view.shift"
+                    figure="private"
+                    title="What is private"
+                    lede="The held-out rows are the operator's own turn ends, graded by hand and never trained on. Only aggregates of them leave the machine."
+                    :fixture="view.fixture"
+                    span
+                >
                     <PrivatePanel :results="view.file" />
                 </EvalsPanel>
             </div>

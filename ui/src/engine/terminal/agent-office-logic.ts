@@ -223,12 +223,12 @@ export function has_desk(entry: RackSession): boolean {
 function to_agent(entry: RackSession, lead: boolean, focused: string | null): OfficeAgent {
     const zone = target_zone(entry.state, entry.activity);
     const service = is_service_session(entry.session);
-    const decisions = service ? 0 : entry.waiting_decisions ?? 0;
+    const decisions = service ? 0 : (entry.waiting_decisions ?? 0);
     return {
         kind: service ? 'service' : 'agent',
         session: entry.session,
         label: service ? entry.session : entry.auto_name || entry.session,
-        emoji: service ? '' : entry.status_emoji ?? session_status_emoji(entry, 0),
+        emoji: service ? '' : (entry.status_emoji ?? session_status_emoji(entry, 0)),
         state: entry.state,
         pose: service ? 'idle' : office_pose(entry.state, zone, decisions),
         screen: service ? (entry.state === 'unknown' ? 'SERVICE' : entry.state.toUpperCase()) : office_screen(entry.state, zone, decisions),
@@ -266,9 +266,7 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
         // A family is a team when it is more than one agent, or when its lead has
         // gone and left the children (the room keeps the lead's name).
         if (members.length > 1 || root.missing) {
-            const lead_label = root.missing
-                ? (root.entry.auto_name ?? 'parent closed')
-                : root.entry.auto_name || root.entry.session;
+            const lead_label = root.missing ? (root.entry.auto_name ?? 'parent closed') : root.entry.auto_name || root.entry.session;
             const [first, ...rest] = members;
             teams.push({
                 key: `team:${root.id}`,
@@ -299,11 +297,24 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
         }));
     teams.sort((a, b) => a.key.localeCompare(b.key));
     // The open-plan floors first: they are where most agents sit.
-    const services = sessions.filter((entry) => entry.live && is_service_session(entry.session))
-        .map((entry) => to_agent(entry, false, focused)).sort(by_name);
-    return [...project_rooms, ...teams, ...(services.length ? [{
-        key: 'services', label: SERVICES_COHORT_LABEL, kind: 'services' as const, agents: services,
-    }] : [])];
+    const services = sessions
+        .filter((entry) => entry.live && is_service_session(entry.session))
+        .map((entry) => to_agent(entry, false, focused))
+        .sort(by_name);
+    return [
+        ...project_rooms,
+        ...teams,
+        ...(services.length
+            ? [
+                  {
+                      key: 'services',
+                      label: SERVICES_COHORT_LABEL,
+                      kind: 'services' as const,
+                      agents: services,
+                  },
+              ]
+            : []),
+    ];
 }
 
 /** Cabinets face the front aisle in compact rows, without the space a chair needs. */
@@ -311,7 +322,7 @@ function server_slots(count: number): { x: number; z: number; facing: 1 }[] {
     const g = OFFICE_GEOMETRY;
     const columns = Math.min(g.pod_columns, count);
     return Array.from({ length: count }, (_, i) => ({
-        x: (i % columns - (columns - 1) / 2) * g.server_pitch_x,
+        x: ((i % columns) - (columns - 1) / 2) * g.server_pitch_x,
         z: Math.floor(i / columns) * g.server_pitch_z,
         facing: 1,
     }));
@@ -363,9 +374,9 @@ function desk_block_extent(count: number): { width: number; depth: number } {
 /** A room's agents, split into the bands that hold someone, in `OFFICE_BANDS` order. Inside a
  *  band the room's own order stands (a team's lead first, then by name). */
 export function band_agents(agents: readonly OfficeAgent[]): { key: OfficeBandKey; label: string; agents: OfficeAgent[] }[] {
-    return OFFICE_BANDS
-        .map((band) => ({ ...band, agents: agents.filter((agent) => office_band(agent) === band.key) }))
-        .filter((band) => band.agents.length > 0);
+    return OFFICE_BANDS.map((band) => ({ ...band, agents: agents.filter((agent) => office_band(agent) === band.key) })).filter(
+        (band) => band.agents.length > 0
+    );
 }
 
 /**
@@ -422,11 +433,12 @@ export function build_office(sessions: readonly RackSession[], focused: string |
         }
         // Services come last: tuck below only the rooms in their horizontal span,
         // rather than leaving empty floor for the deepest room elsewhere on the shelf.
-        const top = service ? placed.reduce((edge, other) => {
-            const overlaps = left < other.left + other.width + gap - 1e-9 &&
-                left + room.width + gap > other.left + 1e-9;
-            return overlaps ? Math.max(edge, other.top + other.depth + gap) : edge;
-        }, 0) : row_top;
+        const top = service
+            ? placed.reduce((edge, other) => {
+                  const overlaps = left < other.left + other.width + gap - 1e-9 && left + room.width + gap > other.left + 1e-9;
+                  return overlaps ? Math.max(edge, other.top + other.depth + gap) : edge;
+              }, 0)
+            : row_top;
         placed.push({ ...room, left, top });
         cursor_x = left + room.width;
         row_depth = Math.max(row_depth, room.depth);
@@ -439,7 +451,12 @@ export function build_office(sessions: readonly RackSession[], focused: string |
         const z = top + depth / 2 - total_depth / 2;
         const base = { key: draft.key, label: draft.label, kind: draft.kind, x, z, width, depth };
         /** `slots` centred on (`centre_x`, `centre_z`), one desk per agent. */
-        const seat = (agents: readonly OfficeAgent[], slots: { x: number; z: number; facing: 1 | -1 }[], centre_x: number, centre_z: number): OfficeDesk[] => {
+        const seat = (
+            agents: readonly OfficeAgent[],
+            slots: { x: number; z: number; facing: 1 | -1 }[],
+            centre_x: number,
+            centre_z: number
+        ): OfficeDesk[] => {
             const z0 = centre_z - (Math.min(...slots.map((s) => s.z)) + Math.max(...slots.map((s) => s.z))) / 2;
             return agents.map((agent, i) => ({ agent, x: centre_x + slots[i].x, z: z0 + slots[i].z, facing: slots[i].facing }));
         };
@@ -458,9 +475,14 @@ export function build_office(sessions: readonly RackSession[], focused: string |
             const centre_x = band_left + block.width / 2;
             desks.push(...seat(band.agents, desk_slots(band.agents.length), centre_x, desk_area_z));
             placed_bands.push({
-                key: band.key, label: band.label, count: band.agents.length,
+                key: band.key,
+                label: band.label,
+                count: band.agents.length,
                 // Half a gap either side, so neighbours meet at the divider; the outer bands run to the wall.
-                x: centre_x, z: z - g.label_strip / 2, width: block.width + g.band_gap, depth: desk_depth,
+                x: centre_x,
+                z: z - g.label_strip / 2,
+                width: block.width + g.band_gap,
+                depth: desk_depth,
             });
             band_left += block.width + g.band_gap;
         }
@@ -477,8 +499,11 @@ export function build_office(sessions: readonly RackSession[], focused: string |
 
     // Which band a desk is in is part of where it is: a state that crosses a band re-seats the room.
     const geometry_key = rooms
-        .map((room) => `${room.key}@${room.x.toFixed(2)},${room.z.toFixed(2)}:${room.desks.map((d) => d.agent.session).join(',')}`
-            + `:${room.bands.map((band) => `${band.key}${band.count}`).join(',')}`)
+        .map(
+            (room) =>
+                `${room.key}@${room.x.toFixed(2)},${room.z.toFixed(2)}:${room.desks.map((d) => d.agent.session).join(',')}` +
+                `:${room.bands.map((band) => `${band.key}${band.count}`).join(',')}`
+        )
         .join('|');
     return {
         rooms,
@@ -502,6 +527,8 @@ export function office_summary(layout: OfficeLayout): string {
     const { waiting, working } = office_band_counts(layout);
     const agents = `${layout.agents} ${layout.agents === 1 ? 'agent' : 'agents'}`;
     const services = layout.services ? ` · ${layout.services} ${layout.services === 1 ? 'service' : 'services'}` : '';
-    return `${agents}${services}${working > 0 ? ` · ${working} working` : ''}`
-        + `${waiting > 0 ? ` · ${waiting} want${waiting === 1 ? 's' : ''} you` : ''}`;
+    return (
+        `${agents}${services}${working > 0 ? ` · ${working} working` : ''}` +
+        `${waiting > 0 ? ` · ${waiting} want${waiting === 1 ? 's' : ''} you` : ''}`
+    );
 }

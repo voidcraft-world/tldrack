@@ -9,6 +9,7 @@
  * reported) is `—`, never `0`, and every count of what was not measured (UNMATCHED calls, MISSING costs, missing
  * transcripts, ids the ledger has not read) is drawn beside the figure it leaves out.
  */
+import './rack-panel-action.css';
 import { computed } from 'vue';
 
 import { closed_ago } from './closed-client.ts';
@@ -25,7 +26,8 @@ const SAMPLES: { name: TrialSample; label: string }[] = [
 ];
 
 const MISSING = '—';
-const num = (value: Figure, digits = 1): string => (value === null ? MISSING : value.toLocaleString(undefined, { maximumFractionDigits: digits }));
+const num = (value: Figure, digits = 1): string =>
+    value === null ? MISSING : value.toLocaleString(undefined, { maximumFractionDigits: digits });
 const pct = (value: Figure): string => (value === null ? MISSING : `${(value * 100).toFixed(1)}%`);
 const usd = (value: Figure): string => (value === null ? MISSING : `$${value.toFixed(2)}`);
 function bytes(value: Figure): string {
@@ -86,14 +88,18 @@ const ROWS = [
         `${a.runner.calls} ${a.runner.calls === 1 ? 'call' : 'calls'}`,
         false,
     ]),
-    row('NOT COUNTED', 'Outside the sample, transcripts gone, and logged conversation ids the ledger has not read or that started outside the window', (a) => {
-        const gaps = a.transcripts_missing + a.ids_not_in_ledger + a.ids_outside_window;
-        return [
-            String(a.outside_sample + gaps),
-            `outside sample ${a.outside_sample} · no transcript ${a.transcripts_missing} · not read ${a.ids_not_in_ledger} · outside window ${a.ids_outside_window}`,
-            gaps > 0,
-        ];
-    }),
+    row(
+        'NOT COUNTED',
+        'Outside the sample, transcripts gone, and logged conversation ids the ledger has not read or that started outside the window',
+        (a) => {
+            const gaps = a.transcripts_missing + a.ids_not_in_ledger + a.ids_outside_window;
+            return [
+                String(a.outside_sample + gaps),
+                `outside sample ${a.outside_sample} · no transcript ${a.transcripts_missing} · not read ${a.ids_not_in_ledger} · outside window ${a.ids_outside_window}`,
+                gaps > 0,
+            ];
+        }
+    ),
 ];
 
 const report = computed(() => props.trial.report);
@@ -125,7 +131,11 @@ const read_text = computed(() => {
             :title="trial.open ? 'Hide the runner trial' : 'Compare the runner trial\'s two arms, read from the session ledger'"
             @click="emit('act', trial.open ? 'close' : 'open')"
         >
-            <span>TRIAL<template v-if="trial.open && report?.arms"> · {{ report.arms.on.conversations }} on · {{ report.arms.off.conversations }} off</template></span>
+            <span
+                >TRIAL<template v-if="trial.open && report?.arms">
+                    · {{ report.arms.on.conversations }} on · {{ report.arms.off.conversations }} off</template
+                ></span
+            >
             <span aria-hidden="true">{{ trial.open ? '▾' : '▸' }}</span>
         </button>
         <template v-if="trial.open">
@@ -134,19 +144,27 @@ const read_text = computed(() => {
                     v-for="sample in SAMPLES"
                     :key="sample.name"
                     type="button"
-                    class="trial__tool"
+                    class="trial__tool rack-panel-action"
                     :aria-pressed="trial.sample === sample.name"
                     :disabled="disabled"
-                    :title="sample.name === 'phase2' ? 'The rule set before the baseline: every LEAD and worker conversation, plain ones with a rack call' : 'Every conversation an arm was logged for'"
+                    :title="
+                        sample.name === 'phase2'
+                            ? 'The rule set before the baseline: every LEAD and worker conversation, plain ones with a rack call'
+                            : 'Every conversation an arm was logged for'
+                    "
                     @click="emit('act', sample.name)"
-                >{{ sample.label }}</button>
+                >
+                    {{ sample.label }}
+                </button>
                 <button
                     type="button"
-                    class="trial__tool"
+                    class="trial__tool rack-panel-action"
                     :disabled="disabled || trial.status === 'loading'"
                     title="Read the comparison again (it changes when the ledger's next ingest lands)"
                     @click="emit('act', 'refresh')"
-                >REFRESH</button>
+                >
+                    REFRESH
+                </button>
             </div>
             <p v-if="trial.status === 'loading'" class="trial__note">reading the ledger…</p>
             <p v-else-if="trial.status === 'missing'" class="trial__note">
@@ -157,13 +175,19 @@ const read_text = computed(() => {
             </p>
             <template v-if="report">
                 <p class="trial__note">
-                    <template v-if="report.trial_start === null">No arm logged yet: a Claude or Codex prompt logs one while the runner is on.</template>
+                    <template v-if="report.trial_start === null"
+                        >No arm logged yet: a Claude or Codex prompt logs one while the runner is on.</template
+                    >
                     <template v-else>{{ report.logged_conversations }} conversations logged since {{ day(report.trial_start) }}</template>
                     <template v-if="window_text"> · window {{ window_text }}</template> · {{ read_text }}
                 </p>
                 <table v-if="rows.length" class="trial__table">
                     <thead>
-                        <tr><th scope="col"></th><th scope="col">ARM ON</th><th scope="col">ARM OFF</th></tr>
+                        <tr>
+                            <th scope="col"></th>
+                            <th scope="col">ARM ON</th>
+                            <th scope="col">ARM OFF</th>
+                        </tr>
                     </thead>
                     <tbody>
                         <tr v-for="r in rows" :key="r.label" :title="r.title">
@@ -184,7 +208,9 @@ const read_text = computed(() => {
                     :class="{ 'trial__note--bad': !report.reconcile.ok }"
                     title="Every conversation in the window is in exactly one place: an arm, outside the sample, or neither arm"
                 >
-                    {{ report.reconcile.accounted }} of {{ report.reconcile.conversations }} conversations accounted for{{ report.reconcile.ok ? '' : ' · MISMATCH' }}
+                    {{ report.reconcile.accounted }} of {{ report.reconcile.conversations }} conversations accounted for{{
+                        report.reconcile.ok ? '' : ' · MISMATCH'
+                    }}
                 </p>
             </template>
         </template>
@@ -203,28 +229,68 @@ const read_text = computed(() => {
     /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.trial__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
-.trial > .trial__head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
-.trial__tools { display: flex; gap: 4px; padding: 0 6px; }
-.trial__tool {
-    padding: 1px 6px;
-    background: transparent;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
-    border-radius: 4px;
-    color: var(--rack-muted);
-    font: inherit;
+.trial > .trial__head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: 0 0 auto;
+    background: var(--rack-surface);
+}
+.trial__tools {
+    display: flex;
+    gap: 4px;
+    padding: 0 6px;
+}
+.trial__tool[aria-pressed='true'] {
+    color: var(--rack-text);
+    background: var(--rack-raised);
+}
+.trial__note {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 11.5px;
+    opacity: 0.6;
+}
+.trial__note--bad {
+    color: var(--fui-bad, #ff7b72);
+    opacity: 1;
+}
+.trial__table {
+    margin: 0 6px;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.trial__table th,
+.trial__table td {
+    padding: 2px 6px 2px 0;
+    text-align: left;
+    vertical-align: top;
+}
+.trial__table thead th {
     font-size: 10.5px;
     letter-spacing: 0.08em;
-    cursor: pointer;
+    opacity: 0.6;
+    font-weight: normal;
 }
-.trial__tool[aria-pressed='true'] { color: var(--rack-text); background: var(--rack-raised); }
-.trial__note { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.6; }
-.trial__note--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
-.trial__table { margin: 0 6px; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.trial__table th,
-.trial__table td { padding: 2px 6px 2px 0; text-align: left; vertical-align: top; }
-.trial__table thead th { font-size: 10.5px; letter-spacing: 0.08em; opacity: 0.6; font-weight: normal; }
-.trial__table tbody th { font-size: 10.5px; letter-spacing: 0.08em; opacity: 0.7; font-weight: normal; white-space: nowrap; }
-.trial__figure { display: block; color: var(--color-accent-green, #93ffd4); }
-.trial__detail { display: block; font-size: 10.5px; opacity: 0.55; }
-.trial__detail--short { color: var(--fui-warn, #e3b341); opacity: 0.9; }
+.trial__table tbody th {
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    opacity: 0.7;
+    font-weight: normal;
+    white-space: nowrap;
+}
+.trial__figure {
+    display: block;
+    color: var(--color-accent-green, #93ffd4);
+}
+.trial__detail {
+    display: block;
+    font-size: 10.5px;
+    opacity: 0.55;
+}
+.trial__detail--short {
+    color: var(--fui-warn, #e3b341);
+    opacity: 0.9;
+}
 </style>

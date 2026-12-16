@@ -63,13 +63,15 @@ export function parse_devices_history(body: unknown): DevicesHistory | null {
         devices: doc.devices.flatMap((raw: unknown): DeviceHistory[] => {
             const row = (raw ?? {}) as Record<string, unknown>;
             if (typeof row.name !== 'string' || row.name === '') return [];
-            return [{
-                name: row.name,
-                local: row.local === true,
-                series: parse_series_set(row.series),
-                power: parse_power(row.power),
-                thermal: parse_thermal(row.thermal),
-            }];
+            return [
+                {
+                    name: row.name,
+                    local: row.local === true,
+                    series: parse_series_set(row.series),
+                    power: parse_power(row.power),
+                    thermal: parse_thermal(row.thermal),
+                },
+            ];
         }),
     };
 }

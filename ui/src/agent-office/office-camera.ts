@@ -26,11 +26,21 @@
  */
 import { OFFICE_GEOMETRY, type OfficeDesk } from '../engine/terminal/agent-office-logic.ts';
 
-export interface Point3 { x: number; y: number; z: number }
+export interface Point3 {
+    x: number;
+    y: number;
+    z: number;
+}
 /** A camera's place: where it stands and the point it orbits. */
-export interface CameraView { position: Point3; target: Point3 }
+export interface CameraView {
+    position: Point3;
+    target: Point3;
+}
 /** An axis-aligned box, corner to corner. A three.js `Box3` is one. */
-export interface StageBox { min: Point3; max: Point3 }
+export interface StageBox {
+    min: Point3;
+    max: Point3;
+}
 
 export const OFFICE_CAMERA = {
     /** The vertical field of view, degrees. */
@@ -78,7 +88,10 @@ export function fit_view(points: readonly Point3[], aspect: number): CameraView 
     // Each point in the camera's own axes: right is +x, up is (0, cos, −sin), forward is (0, −sin, −cos).
     // A point is in view when |x − cx| ≤ (z − cz)·tan_x, and the same for y: four half-planes
     // per point, and the apex (cx, cy, cz) sits where the outermost pair on an axis cross.
-    let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+    let left = Infinity,
+        right = -Infinity,
+        bottom = Infinity,
+        top = -Infinity;
     for (const point of points) {
         const y = point.y * cos - point.z * sin;
         const z = -point.y * sin - point.z * cos;
@@ -117,7 +130,10 @@ export function focus_view(from: CameraView, point: Point3, aspect: number): Cam
     let length = Math.hypot(dx, dy, dz);
     if (length < 1e-6) {
         const pitch = rad(OFFICE_CAMERA.overlook_pitch_deg);
-        dx = 0; dy = Math.sin(pitch); dz = Math.cos(pitch); length = 1;
+        dx = 0;
+        dy = Math.sin(pitch);
+        dz = Math.cos(pitch);
+        length = 1;
     }
     const reach = OFFICE_FOCUS.distance * Math.max(1, aspect > 0 ? 1 / aspect : 1);
     const scale = Math.min(length, reach) / length;
@@ -137,7 +153,9 @@ export function move_progress(elapsed_ms: number, steps: number = OFFICE_FOCUS.s
 /** `progress` of the way from one view to another, in a straight line. */
 export function view_between(from: CameraView, to: CameraView, progress: number): CameraView {
     const mix = (a: Point3, b: Point3): Point3 => ({
-        x: a.x + (b.x - a.x) * progress, y: a.y + (b.y - a.y) * progress, z: a.z + (b.z - a.z) * progress,
+        x: a.x + (b.x - a.x) * progress,
+        y: a.y + (b.y - a.y) * progress,
+        z: a.z + (b.z - a.z) * progress,
     });
     return { position: mix(from.position, to.position), target: mix(from.target, to.target) };
 }
@@ -153,14 +171,19 @@ export function view_between(from: CameraView, to: CameraView, progress: number)
 export function clip_planes(camera: Point3, forward: Point3, box: StageBox, aspect: number): { near: number; far: number } {
     let nearest = Infinity;
     let furthest = -Infinity;
-    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
-        const depth = (x - camera.x) * forward.x + (y - camera.y) * forward.y + (z - camera.z) * forward.z;
-        nearest = Math.min(nearest, depth);
-        furthest = Math.max(furthest, depth);
-    }
+    for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+            for (const z of [box.min.z, box.max.z]) {
+                const depth = (x - camera.x) * forward.x + (y - camera.y) * forward.y + (z - camera.z) * forward.z;
+                nearest = Math.min(nearest, depth);
+                furthest = Math.max(furthest, depth);
+            }
     const outside = (value: number, low: number, high: number): number => Math.max(low - value, 0, value - high);
-    const distance = Math.hypot(outside(camera.x, box.min.x, box.max.x), outside(camera.y, box.min.y, box.max.y),
-        outside(camera.z, box.min.z, box.max.z));
+    const distance = Math.hypot(
+        outside(camera.x, box.min.x, box.max.x),
+        outside(camera.y, box.min.y, box.max.y),
+        outside(camera.z, box.min.z, box.max.z)
+    );
     const tan = Math.tan(rad(OFFICE_CAMERA.fov_deg) / 2);
     const corner_cos = 1 / Math.sqrt(1 + tan * tan * (1 + aspect * aspect));
     const near = Math.max(OFFICE_CAMERA.near_min, Math.max(nearest, distance * corner_cos) * OFFICE_CAMERA.near_slack);

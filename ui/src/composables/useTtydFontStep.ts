@@ -46,10 +46,7 @@ export function useTtydFontStep(opts: TtydFontStepOptions): TtydFontStep {
     function push_font_size(): void {
         const win = opts.frame.value?.contentWindow;
         if (!win) return;
-        win.postMessage(
-            { type: MESSAGE_TERMINAL_CONFIG, font_size: device_font_size(opts.get_options().font_size, opts.dpi_scale) },
-            '*',
-        );
+        win.postMessage({ type: MESSAGE_TERMINAL_CONFIG, font_size: device_font_size(opts.get_options().font_size, opts.dpi_scale) }, '*');
     }
 
     function on_message(event: MessageEvent): void {

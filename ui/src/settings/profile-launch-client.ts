@@ -27,7 +27,11 @@ export function fetch_launch_settings(): Promise<BridgeResult<LaunchSettings>> {
     return bridge_read('/profile-launch-settings', launch_settings_schema, 'launch defaults');
 }
 
-export function save_launch_settings(profile: string, model: string | null, reasoning_effort: string | null): Promise<BridgeResult<LaunchSettings>> {
+export function save_launch_settings(
+    profile: string,
+    model: string | null,
+    reasoning_effort: string | null
+): Promise<BridgeResult<LaunchSettings>> {
     return bridge_write('/profile-launch-settings', { profile, model, reasoning_effort }, launch_settings_schema, 'saved launch defaults');
 }
 

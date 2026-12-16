@@ -18,12 +18,7 @@ import { as_record, as_string } from './wire-parse.ts';
 
 /** The signals the plugin can raise, most urgent first. */
 export type CoordinatorKind =
-    | 'blocked'
-    | 'rejected-plan'
-    | 'dismissed-question'
-    | 'stated-next-step'
-    | 'open-offer'
-    | 'unactioned-recommendation';
+    'blocked' | 'rejected-plan' | 'dismissed-question' | 'stated-next-step' | 'open-offer' | 'unactioned-recommendation';
 
 /** Set only by the deep (`claude -p`) pass — is the named next step real work? */
 export type CoordinatorWorkClass = 'open-work' | 'routine';
@@ -194,9 +189,7 @@ export function parse_coordinator_state(raw: unknown): CoordinatorView {
     view.dismissed = as_count(root.dismissed);
     view.error = as_string(root.error);
     if (Array.isArray(root.findings)) {
-        view.findings = root.findings
-            .map((row) => parse_finding(row))
-            .filter((row): row is CoordinatorFinding => row !== null);
+        view.findings = root.findings.map((row) => parse_finding(row)).filter((row): row is CoordinatorFinding => row !== null);
     }
     view.reachable = true;
     return view;

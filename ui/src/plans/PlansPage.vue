@@ -36,7 +36,7 @@ import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
-import { parse_session_row } from '../engine/terminal/terminal-status-logic.ts';
+import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
 import {
     NEW_SESSION,
     about_room,
@@ -60,10 +60,18 @@ const LAST_DIRECTORY_KEY = 'tldrack:plans-ask-directory';
 
 /** A remembered pick is a convenience: a browser that keeps no storage just starts on the defaults. */
 function remembered(key: string): string | null {
-    try { return localStorage.getItem(key); } catch { return null; }
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
 }
 function remember(key: string, value: string): void {
-    try { localStorage.setItem(key, value); } catch { /* the next visit starts on the defaults */ }
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        /* the next visit starts on the defaults */
+    }
 }
 
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
@@ -83,20 +91,11 @@ const arm = useArmedAction(ARM_MS);
 const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(null);
 const copied = ref(false);
 
-function parse_sessions(body: unknown): PlanSessionRow[] | null {
-    const rows = (body as { sessions?: unknown } | null)?.sessions;
-    if (!Array.isArray(rows)) return null;
-    return rows.flatMap((raw) => {
-        const row = parse_session_row(raw);
-        return row ? [row as PlanSessionRow] : [];
-    });
-}
-
 async function poll(): Promise<void> {
     const [next_plans, next_lead, next_sessions, next_runner] = await Promise.all([
         fetch_plans_state(base_url),
         fetch_lead_state(base_url),
-        fetch_plugin_state(base_url, '/snapshot', parse_sessions),
+        fetch_plugin_state(base_url, '/snapshot', snapshot_sessions),
         read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
     ]);
     reachable.value = next_plans !== null;
@@ -110,9 +109,13 @@ async function poll(): Promise<void> {
 let timer: number | null = null;
 onMounted(() => {
     void poll();
-    timer = window.setInterval(() => { if (!document.hidden) void poll(); }, POLL_MS);
+    timer = window.setInterval(() => {
+        if (!document.hidden) void poll();
+    }, POLL_MS);
 });
-onBeforeUnmount(() => { if (timer !== null) window.clearInterval(timer); });
+onBeforeUnmount(() => {
+    if (timer !== null) window.clearInterval(timer);
+});
 
 const tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
 const total = computed(() => tiles.value.running.length + tiles.value.finished.length);
@@ -131,7 +134,9 @@ const targets = computed(() => ask_targets(sessions.value).filter((item) => form
 /** The last pick while it is still on offer, else a new session (`plans-model.ts`). */
 const target = computed({
     get: () => initial_target(picked_target.value, targets.value),
-    set: (value: string) => { picked_target.value = value; },
+    set: (value: string) => {
+        picked_target.value = value;
+    },
 });
 const fresh = computed(() => target.value === NEW_SESSION);
 
@@ -140,7 +145,9 @@ const directories = ref<LaunchDirectories | null>(null);
 const picked_directory = ref(remembered(LAST_DIRECTORY_KEY));
 const directory = computed({
     get: () => initial_directory(directories.value, picked_directory.value) ?? '',
-    set: (value: string) => { picked_directory.value = value; },
+    set: (value: string) => {
+        picked_directory.value = value;
+    },
 });
 
 async function read_directories(): Promise<void> {
@@ -159,7 +166,9 @@ const ABOUT_PLACEHOLDER = 'moving parsing off the main thread\n\nA line or sever
 const ready = computed(() => {
     const field = form.value === 'new' ? about.value : doc_path.value;
     const fits = form.value !== 'new' || room.value.over === 0;
-    return !sending.value && fits && field.trim().length > 0 && (fresh.value || targets.value.some((item) => item.session === target.value));
+    return (
+        !sending.value && fits && field.trim().length > 0 && (fresh.value || targets.value.some((item) => item.session === target.value))
+    );
 });
 const START_KEY = 'ask\u0000new-session';
 const start_armed = computed(() => arm.armed.value === START_KEY);
@@ -201,7 +210,11 @@ async function send_ask(): Promise<void> {
         const place = result.cwd ? ` in ${directory_label(directories.value, result.cwd)}` : '';
         const account = result.profile ? ` on ${result.profile}` : '';
         notice.value = result.started
-            ? { text: `Started ${result.session}${account}${place}: it is ${work} and stops before any step. It shows here at its first save.`, bad: false, copy: null }
+            ? {
+                  text: `Started ${result.session}${account}${place}: it is ${work} and stops before any step. It shows here at its first save.`,
+                  bad: false,
+                  copy: null,
+              }
             : { text: `In ${result.session}'s input. Read it there, change it if you like, and press Enter.`, bad: false, copy: null };
         form.value = null;
         about.value = '';
@@ -235,7 +248,11 @@ function lead_plan(tile: PlanTile, runner_trial = false): void {
         void post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial)).then((result) => {
             const trial = runner_trial ? ' in the script runner trial' : '';
             notice.value = result.ok
-                ? { text: `Lead started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`, bad: false, copy: null }
+                ? {
+                      text: `Lead started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
+                      bad: false,
+                      copy: null,
+                  }
                 : { text: `Lead not started: ${result.error}`, bad: true, copy: null };
             void poll();
         });
@@ -246,7 +263,11 @@ function forget_plan(tile: PlanTile): void {
     arm.press(`forget\u0000${tile.plan.key}`, () => {
         void post_plan_forget(base_url, tile.plan.key).then((result) => {
             notice.value = result.ok
-                ? { text: `Forgot ${tile.file}. Its file is untouched; any tldrack plan verb on it lists it again.`, bad: false, copy: null }
+                ? {
+                      text: `Forgot ${tile.file}. Its file is untouched; any tldrack plan verb on it lists it again.`,
+                      bad: false,
+                      copy: null,
+                  }
                 : { text: `Not forgotten: ${result.error ?? 'the bridge refused'}`, bad: true, copy: null };
             void poll();
         });
@@ -263,15 +284,29 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
             <strong class="fui-techtext plans__title">PLANS</strong>
             <span class="fui-tag">{{ total }}</span>
             <span class="plans__grow"></span>
-            <button type="button" class="board-btn" :class="{ 'is-on': form === 'new' }" :aria-expanded="form === 'new'"
-                title="Ask an agent to write a new plan: a new session by default, or one already on the rack." @click="open_form('new')">
+            <button
+                type="button"
+                class="board-btn"
+                :class="{ 'is-on': form === 'new' }"
+                :aria-expanded="form === 'new'"
+                title="Ask an agent to write a new plan: a new session by default, or one already on the rack."
+                @click="open_form('new')"
+            >
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>NEW PLAN
             </button>
-            <button type="button" class="board-btn" :class="{ 'is-on': form === 'import' }" :aria-expanded="form === 'import'"
-                title="Ask an agent to convert a plan document you already have: a new session by default, or one already on the rack." @click="open_form('import')">
+            <button
+                type="button"
+                class="board-btn"
+                :class="{ 'is-on': form === 'import' }"
+                :aria-expanded="form === 'import'"
+                title="Ask an agent to convert a plan document you already have: a new session by default, or one already on the rack."
+                @click="open_form('import')"
+            >
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>IMPORT PLAN
             </button>
-            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
+            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
+            >
         </header>
 
         <form v-if="form" class="fui-panel plans__form" @submit.prevent="press_send">
@@ -279,53 +314,98 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
             <label class="plans__field plans__field--wide" :class="{ 'plans__field--full': form === 'new' }">
                 <span class="plans__label">
                     <b>{{ form === 'new' ? 'What should it plan?' : 'Which document?' }}</b>
-                    <span v-if="form === 'new' && room.used > 0" class="plans__count" :class="{ 'plans__count--over': room.over > 0 }"
-                        :role="room.over > 0 ? 'alert' : undefined">
-                        {{ count(room.used) }} / {{ count(PLAN_ASK_ABOUT_MAX) }}{{ room.over > 0 ? ` · ${count(room.over)} too many: nothing was cut, shorten it to send` : '' }}
+                    <span
+                        v-if="form === 'new' && room.used > 0"
+                        class="plans__count"
+                        :class="{ 'plans__count--over': room.over > 0 }"
+                        :role="room.over > 0 ? 'alert' : undefined"
+                    >
+                        {{ count(room.used) }} / {{ count(PLAN_ASK_ABOUT_MAX)
+                        }}{{ room.over > 0 ? ` · ${count(room.over)} too many: nothing was cut, shorten it to send` : '' }}
                     </span>
                 </span>
-                <textarea v-if="form === 'new'" v-model="about" rows="4" autocomplete="off" :placeholder="ABOUT_PLACEHOLDER"
-                    @keydown.enter="send_on_chord"></textarea>
-                <input v-else v-model="doc_path" type="text" maxlength="512" autocomplete="off" spellcheck="false"
-                    placeholder="docs/plans/old-plan.md" />
+                <textarea
+                    v-if="form === 'new'"
+                    v-model="about"
+                    rows="4"
+                    autocomplete="off"
+                    :placeholder="ABOUT_PLACEHOLDER"
+                    @keydown.enter="send_on_chord"
+                ></textarea>
+                <input
+                    v-else
+                    v-model="doc_path"
+                    type="text"
+                    maxlength="512"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="docs/plans/old-plan.md"
+                />
             </label>
             <label class="plans__field">
                 <b>Which session?</b>
                 <select v-model="target">
                     <option :value="NEW_SESSION">＋ a new session</option>
-                    <option v-for="item in targets" :key="item.session" :value="item.session">{{ item.label }}{{ item.lead ? ' · lead' : '' }}</option>
+                    <option v-for="item in targets" :key="item.session" :value="item.session">
+                        {{ item.label }}{{ item.lead ? ' · lead' : '' }}
+                    </option>
                 </select>
             </label>
             <label v-if="fresh" class="plans__field">
                 <b>In which directory?</b>
                 <select v-if="directories" v-model="directory">
-                    <option v-for="row in directories.directories" :key="row.path" :value="row.path" :title="row.path">{{ row.label }}</option>
+                    <option v-for="row in directories.directories" :key="row.path" :value="row.path" :title="row.path">
+                        {{ row.label }}
+                    </option>
                 </select>
-                <select v-else disabled><option>the bridge's default</option></select>
+                <select v-else disabled>
+                    <option>the bridge's default</option>
+                </select>
             </label>
-            <button type="submit" class="board-btn plans__send" :class="{ 'plans__send--armed': start_armed }" :disabled="!ready"
-                :title="fresh ? (start_armed ? 'Press again: this starts an agent on one of your accounts and sends the request' : 'Start a session with this as its first prompt') : 'Put the request in its input, with no Enter'">
-                <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ sending ? 'SENDING…' : fresh ? (start_armed ? 'START IT?' : 'START A SESSION') : 'PUT IN ITS INPUT' }}
+            <button
+                type="submit"
+                class="board-btn plans__send"
+                :class="{ 'plans__send--armed': start_armed }"
+                :disabled="!ready"
+                :title="
+                    fresh
+                        ? start_armed
+                            ? 'Press again: this starts an agent on one of your accounts and sends the request'
+                            : 'Start a session with this as its first prompt'
+                        : 'Put the request in its input, with no Enter'
+                "
+            >
+                <span class="fui-corner tl"></span><span class="fui-corner br"></span
+                >{{ sending ? 'SENDING…' : fresh ? (start_armed ? 'START IT?' : 'START A SESSION') : 'PUT IN ITS INPUT' }}
             </button>
             <p class="plans__hint">
                 <template v-if="fresh">
-                    {{ form === 'new'
-                        ? 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it writes the plan and stops before starting it. Two presses, because it starts an agent.'
-                        : 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it converts the document into a tldrack plan beside it and stops. A relative path is read from the directory above. Two presses, because it starts an agent.' }}
+                    {{
+                        form === 'new'
+                            ? 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it writes the plan and stops before starting it. Two presses, because it starts an agent.'
+                            : 'A new session starts on the freest account (AUTO) with this request as its first prompt, so it runs at once: it converts the document into a tldrack plan beside it and stops. A relative path is read from the directory above. Two presses, because it starts an agent.'
+                    }}
                 </template>
                 <template v-else>
-                    {{ form === 'new'
-                        ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
-                        : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.' }}
+                    {{
+                        form === 'new'
+                            ? 'The session gets a request to write the plan and stop before starting it. Nothing is sent: it sits in the input until you press Enter there.'
+                            : 'The session gets a request to convert the document into a tldrack plan beside it. Nothing is sent: it sits in the input until you press Enter there.'
+                    }}
                 </template>
                 <template v-if="form === 'new'">
-                    A short line goes in the request itself; anything longer, or with line breaks, reaches the agent whole as a file the request names.
-                    Enter is a new line; ⌘ or Ctrl + Enter sends.
+                    A short line goes in the request itself; anything longer, or with line breaks, reaches the agent whole as a file the
+                    request names. Enter is a new line; ⌘ or Ctrl + Enter sends.
                 </template>
             </p>
         </form>
 
-        <p v-if="notice" class="fui-callout plans__notice" :class="{ 'fui-callout--warn': notice.bad }" :role="notice.bad ? 'alert' : 'status'">
+        <p
+            v-if="notice"
+            class="fui-callout plans__notice"
+            :class="{ 'fui-callout--warn': notice.bad }"
+            :role="notice.bad ? 'alert' : 'status'"
+        >
             {{ notice.text }}
             <template v-if="notice.copy">
                 <button type="button" class="board-btn plans__copy" @click="copy(notice.copy)">
@@ -339,8 +419,8 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
             The bridge did not answer with its plans. If it is running, it predates this page: restart it.
         </p>
         <p v-else-if="total === 0" class="plans__empty">
-            No plans yet. <b>NEW PLAN</b> starts a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have.
-            A plan appears here the first time any <code>tldrack plan</code> verb touches it.
+            No plans yet. <b>NEW PLAN</b> starts a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have. A
+            plan appears here the first time any <code>tldrack plan</code> verb touches it.
         </p>
 
         <section v-if="tiles.running.length > 0" class="plans__group" aria-label="Plans still running">
@@ -349,22 +429,59 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                 <article v-for="tile in tiles.running" :key="tile.plan.key" class="plans__tile">
                     <PlanCard :card="tile.card" :origin="bridge_origin()" />
                     <div class="plans__meta" :title="tile.plan.path">
-                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span><span>pushed {{ tile.pushed }}</span>
+                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
+                        ><span>pushed {{ tile.pushed }}</span>
                         <span v-if="tile.on_it.length > 0">on it: {{ tile.on_it.join(', ') }}</span>
                     </div>
                     <div class="plans__acts">
-                        <button type="button" class="plans__btn" :class="{ 'plans__btn--armed': armed('lead', tile) }" :disabled="!!tile.run"
-                            :title="tile.run ? `LEAD run ${tile.run.id} is already on this plan` : armed('lead', tile) ? 'Press again: this starts an agent on one of your accounts' : 'Start a lead that already has this plan'"
-                            @click="lead_plan(tile)">{{ tile.run ? `LEAD ${tile.run.id}` : armed('lead', tile) ? 'START A LEAD?' : 'LEAD THIS PLAN' }}</button>
+                        <button
+                            type="button"
+                            class="plans__btn"
+                            :class="{ 'plans__btn--armed': armed('lead', tile) }"
+                            :disabled="!!tile.run"
+                            :title="
+                                tile.run
+                                    ? `LEAD run ${tile.run.id} is already on this plan`
+                                    : armed('lead', tile)
+                                      ? 'Press again: this starts an agent on one of your accounts'
+                                      : 'Start a lead that already has this plan'
+                            "
+                            @click="lead_plan(tile)"
+                        >
+                            {{ tile.run ? `LEAD ${tile.run.id}` : armed('lead', tile) ? 'START A LEAD?' : 'LEAD THIS PLAN' }}
+                        </button>
                         <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
                         <!-- The armed label is no wider than the resting one, so arming never wraps the row under it. -->
-                        <button v-if="lead_runner && !tile.run" type="button" class="plans__btn" :class="{ 'plans__btn--armed': armed('lead-runner', tile) }"
-                            :title="armed('lead-runner', tile) ? 'Press again: this starts an agent on one of your accounts, in the script runner trial' : 'Start a lead that already has this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'"
-                            @click="lead_plan(tile, true)">{{ armed('lead-runner', tile) ? 'START IT?' : 'LEAD+RUNNER' }}</button>
-                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">COPY PATH</button>
-                        <button type="button" class="plans__btn plans__btn--quiet" :class="{ 'plans__btn--armed': armed('forget', tile) }"
-                            :title="armed('forget', tile) ? 'Press again to drop it from this list' : 'Drop it from this list. The file is not touched.'"
-                            @click="forget_plan(tile)">{{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}</button>
+                        <button
+                            v-if="lead_runner && !tile.run"
+                            type="button"
+                            class="plans__btn"
+                            :class="{ 'plans__btn--armed': armed('lead-runner', tile) }"
+                            :title="
+                                armed('lead-runner', tile)
+                                    ? 'Press again: this starts an agent on one of your accounts, in the script runner trial'
+                                    : 'Start a lead that already has this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'
+                            "
+                            @click="lead_plan(tile, true)"
+                        >
+                            {{ armed('lead-runner', tile) ? 'START IT?' : 'LEAD+RUNNER' }}
+                        </button>
+                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
+                            COPY PATH
+                        </button>
+                        <button
+                            type="button"
+                            class="plans__btn plans__btn--quiet"
+                            :class="{ 'plans__btn--armed': armed('forget', tile) }"
+                            :title="
+                                armed('forget', tile)
+                                    ? 'Press again to drop it from this list'
+                                    : 'Drop it from this list. The file is not touched.'
+                            "
+                            @click="forget_plan(tile)"
+                        >
+                            {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
+                        </button>
                     </div>
                 </article>
             </div>
@@ -376,13 +493,26 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                 <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
                     <PlanCard :card="tile.card" :origin="bridge_origin()" />
                     <div class="plans__meta" :title="tile.plan.path">
-                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span><span>pushed {{ tile.pushed }}</span>
+                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
+                        ><span>pushed {{ tile.pushed }}</span>
                     </div>
                     <div class="plans__acts">
-                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">COPY PATH</button>
-                        <button type="button" class="plans__btn plans__btn--quiet" :class="{ 'plans__btn--armed': armed('forget', tile) }"
-                            :title="armed('forget', tile) ? 'Press again to drop it from this list' : 'Drop it from this list. The file is not touched.'"
-                            @click="forget_plan(tile)">{{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}</button>
+                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
+                            COPY PATH
+                        </button>
+                        <button
+                            type="button"
+                            class="plans__btn plans__btn--quiet"
+                            :class="{ 'plans__btn--armed': armed('forget', tile) }"
+                            :title="
+                                armed('forget', tile)
+                                    ? 'Press again to drop it from this list'
+                                    : 'Drop it from this list. The file is not touched.'
+                            "
+                            @click="forget_plan(tile)"
+                        >
+                            {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
+                        </button>
                     </div>
                 </article>
             </div>
@@ -391,61 +521,222 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
 </template>
 
 <style scoped>
-.plans { --fui-accent: rgba(157, 218, 255, 0.9); }
-.plans__head { position: relative; }
-.plans__title { font-size: 0.95rem; color: var(--fui-text); }
-.plans__grow { flex: 1 1 auto; }
-.plans a.board-btn { text-decoration: none; }
-.plans :deep(.board-btn.is-on) { background: color-mix(in srgb, var(--fui-accent) 20%, transparent); border-color: var(--fui-accent); }
-.plans .board-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.plans {
+    --fui-accent: rgba(157, 218, 255, 0.9);
+}
+.plans__head {
+    position: relative;
+}
+.plans__title {
+    font-size: 0.95rem;
+    color: var(--fui-text);
+}
+.plans__grow {
+    flex: 1 1 auto;
+}
+.plans a.board-btn {
+    text-decoration: none;
+}
+.plans :deep(.board-btn.is-on) {
+    background: color-mix(in srgb, var(--fui-accent) 20%, transparent);
+    border-color: var(--fui-accent);
+}
+.plans .board-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 
-.plans__form { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; padding: 14px 16px; }
-.plans__field { display: flex; flex-direction: column; gap: 5px; min-width: 220px; font-size: 0.9rem; }
-.plans__field--wide { flex: 1 1 420px; }
+.plans__form {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 14px;
+    padding: 14px 16px;
+}
+.plans__field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 220px;
+    font-size: 0.9rem;
+}
+.plans__field--wide {
+    flex: 1 1 420px;
+}
 /* A request of paragraphs gets the form's whole width; the pickers and the button sit on the row under it. */
-.plans__field--full { flex-basis: 100%; }
-.plans__label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
-.plans__field b { font-size: 0.8rem; letter-spacing: 0.04em; color: var(--fui-text); }
-.plans__count { font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--fui-text-dim); }
-.plans__count--over { color: #f8c146; }
-.plans__field input, .plans__field select, .plans__field textarea {
-    min-height: 36px; padding: 6px 10px; color: var(--fui-text); background: rgba(255, 255, 255, 0.05);
-    border: 1px solid color-mix(in srgb, var(--fui-accent) 45%, transparent); border-radius: 3px; font: inherit; font-size: 1rem;
+.plans__field--full {
+    flex-basis: 100%;
+}
+.plans__label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+}
+.plans__field b {
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+    color: var(--fui-text);
+}
+.plans__count {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--fui-text-dim);
+}
+.plans__count--over {
+    color: #f8c146;
+}
+.plans__field input,
+.plans__field select,
+.plans__field textarea {
+    min-height: 36px;
+    padding: 6px 10px;
+    color: var(--fui-text);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid color-mix(in srgb, var(--fui-accent) 45%, transparent);
+    border-radius: 3px;
+    font: inherit;
+    font-size: 1rem;
 }
 /* Four lines to start; it grows with what is pasted (where the browser sizes a field to its content), up to most of
    the window, and scrolls past that. */
-.plans__field textarea { min-height: 6.6em; max-height: 60vh; line-height: 1.45; resize: vertical; field-sizing: content; }
-.plans__field input:focus-visible, .plans__field select:focus-visible, .plans__field textarea:focus-visible { outline: 2px solid var(--fui-accent); outline-offset: 1px; }
-.plans__send { min-height: 36px; }
-/* The armed amber every armed control on the rack wears (`.plans__btn--armed` below). */
-.plans .plans__send--armed { color: #1d1d1f; background: #f8c146; border-color: #f8c146; }
-.plans__hint { flex: 1 1 100%; margin: 0; font-size: 0.85rem; color: var(--fui-text-dim); }
-
-.plans__notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
-.plans__line { flex: 1 1 100%; padding: 8px 10px; font: 0.82rem/1.5 var(--fui-mono, ui-monospace, monospace); color: var(--fui-text);
-    background: rgba(255, 255, 255, 0.05); border-radius: 3px; overflow-wrap: anywhere; user-select: all; }
-.plans__empty { margin: 8px 2px; max-width: 76ch; color: var(--fui-text-dim); }
-.plans__empty b { color: var(--fui-text); }
-
-.plans__group { min-width: 0; }
-.plans__h { margin: 6px 2px 10px; font-size: 0.75rem; letter-spacing: 0.12em; color: var(--fui-slate, #b5bdc6); }
-summary.plans__h { cursor: pointer; }
-.plans__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 14px; align-items: start; }
-.plans__tile { display: flex; flex-direction: column; min-width: 0; border-radius: 4px; overflow: hidden; background: var(--rack-raised, #383c42); }
-.plans__meta { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 10px 2px; font-size: 0.8rem; color: var(--rack-muted, #b5bdc6); }
-.plans__meta b { color: var(--rack-text, #edf0f3); font-weight: 600; }
-.plans__acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 10px; }
-.plans__btn {
-    min-height: 28px; padding: 0 10px; color: var(--rack-text, #edf0f3); background: rgba(244, 247, 255, 0.06);
-    border: 1px solid rgba(244, 247, 255, 0.22); border-radius: 3px; cursor: pointer;
-    font: 0.72rem ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: 0.08em;
+.plans__field textarea {
+    min-height: 6.6em;
+    max-height: 60vh;
+    line-height: 1.45;
+    resize: vertical;
+    field-sizing: content;
 }
-.plans__btn:hover:not(:disabled) { border-color: rgba(244, 247, 255, 0.5); }
-.plans__btn:disabled { opacity: 0.55; cursor: default; }
-.plans__btn--quiet { color: var(--rack-muted, #b5bdc6); margin-left: auto; }
+.plans__field input:focus-visible,
+.plans__field select:focus-visible,
+.plans__field textarea:focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: 1px;
+}
+.plans__send {
+    min-height: 36px;
+}
+/* The armed amber every armed control on the rack wears (`.plans__btn--armed` below). */
+.plans .plans__send--armed {
+    color: #1d1d1f;
+    background: #f8c146;
+    border-color: #f8c146;
+}
+.plans__hint {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--fui-text-dim);
+}
+
+.plans__notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0;
+}
+.plans__line {
+    flex: 1 1 100%;
+    padding: 8px 10px;
+    font: 0.82rem/1.5 var(--fui-mono, ui-monospace, monospace);
+    color: var(--fui-text);
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+.plans__empty {
+    margin: 8px 2px;
+    max-width: 76ch;
+    color: var(--fui-text-dim);
+}
+.plans__empty b {
+    color: var(--fui-text);
+}
+
+.plans__group {
+    min-width: 0;
+}
+.plans__h {
+    margin: 6px 2px 10px;
+    font-size: 0.75rem;
+    letter-spacing: 0.12em;
+    color: var(--fui-slate, #b5bdc6);
+}
+summary.plans__h {
+    cursor: pointer;
+}
+.plans__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+    gap: 14px;
+    align-items: start;
+}
+.plans__tile {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--rack-raised, #383c42);
+}
+.plans__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 6px 10px 2px;
+    font-size: 0.8rem;
+    color: var(--rack-muted, #b5bdc6);
+}
+.plans__meta b {
+    color: var(--rack-text, #edf0f3);
+    font-weight: 600;
+}
+.plans__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px 10px;
+}
+.plans__btn {
+    min-height: 28px;
+    padding: 0 10px;
+    color: var(--rack-text, #edf0f3);
+    background: rgba(244, 247, 255, 0.06);
+    border: 1px solid rgba(244, 247, 255, 0.22);
+    border-radius: 3px;
+    cursor: pointer;
+    font:
+        0.72rem ui-monospace,
+        'SF Mono',
+        Menlo,
+        monospace;
+    letter-spacing: 0.08em;
+}
+.plans__btn:hover:not(:disabled) {
+    border-color: rgba(244, 247, 255, 0.5);
+}
+.plans__btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.plans__btn--quiet {
+    color: var(--rack-muted, #b5bdc6);
+    margin-left: auto;
+}
 /* The armed amber every armed control on the rack wears: look at this before the second press. */
-.plans__btn--armed { color: #1d1d1f; background: #f8c146; border-color: #f8c146; }
+.plans__btn--armed {
+    color: #1d1d1f;
+    background: #f8c146;
+    border-color: #f8c146;
+}
 @media (pointer: coarse) {
-    .plans__btn { min-height: 44px; padding: 0 14px; }
+    .plans__btn {
+        min-height: 44px;
+        padding: 0 14px;
+    }
 }
 </style>

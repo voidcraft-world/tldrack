@@ -214,11 +214,16 @@ function pick(chip: RepoChip): void {
             </header>
             <ul class="repo-bar__key-rows">
                 <li v-for="row in key.bands" :key="row.band" class="repo-bar__key-row">
-                    <span class="repo-bar__label"><i class="repo-bar__swatch" :style="{ background: row.hue }"></i>{{ row.label }} <span class="repo-bar__figure">{{ row.count }}</span></span>
+                    <span class="repo-bar__label"
+                        ><i class="repo-bar__swatch" :style="{ background: row.hue }"></i>{{ row.label }}
+                        <span class="repo-bar__figure">{{ row.count }}</span></span
+                    >
                     <span class="repo-bar__sentence">{{ row.meaning }}</span>
                 </li>
                 <li v-for="row in key.verbs" :key="row.id" class="repo-bar__key-row">
-                    <span class="repo-bar__label">{{ row.label }} <span class="repo-bar__dim">{{ row.presses }}</span></span>
+                    <span class="repo-bar__label"
+                        >{{ row.label }} <span class="repo-bar__dim">{{ row.presses }}</span></span
+                    >
                     <span class="repo-bar__sentence">{{ row.meaning }}</span>
                 </li>
                 <li class="repo-bar__key-row">
@@ -229,10 +234,18 @@ function pick(chip: RepoChip): void {
         </section>
 
         <nav v-if="chips.length" class="repo-bar__chips" aria-label="Repository">
-            <button v-for="chip in chips" :key="chip.key" type="button" class="fui-control repo-bar__chip"
+            <button
+                v-for="chip in chips"
+                :key="chip.key"
+                type="button"
+                class="fui-control repo-bar__chip"
                 :style="chip.current ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
-                :aria-pressed="chip.current" :aria-disabled="chip.press === 'none' && !chip.current"
-                @click="pick(chip)">{{ chip.label }}</button>
+                :aria-pressed="chip.current"
+                :aria-disabled="chip.press === 'none' && !chip.current"
+                @click="pick(chip)"
+            >
+                {{ chip.label }}
+            </button>
         </nav>
 
         <section v-if="sheet" class="repo-bar__panel repo-bar__sheet" :aria-label="`${sheet.title} plan`">
@@ -243,7 +256,9 @@ function pick(chip: RepoChip): void {
             </header>
             <div class="repo-bar__sheet-body">
                 <div v-for="section in sheet.sections" :key="section.key" class="repo-bar__group">
-                    <p class="repo-bar__label repo-bar__group-head">{{ section.title }} <span class="repo-bar__figure">{{ section.count }}</span></p>
+                    <p class="repo-bar__label repo-bar__group-head">
+                        {{ section.title }} <span class="repo-bar__figure">{{ section.count }}</span>
+                    </p>
                     <ul class="repo-bar__lines">
                         <li v-for="(line, index) in section.lines" :key="index">{{ line }}</li>
                     </ul>
@@ -253,7 +268,9 @@ function pick(chip: RepoChip): void {
                     <ul class="repo-bar__lines">
                         <li v-for="group in sheet.not_touched" :key="group.reason">
                             <span class="repo-bar__reason">{{ group.reason }}</span> <span class="repo-bar__figure">{{ group.count }}</span>
-                            <span class="repo-bar__sample">{{ group.sample.join(' · ') }}<template v-if="group.more"> +{{ group.more }}</template></span>
+                            <span class="repo-bar__sample"
+                                >{{ group.sample.join(' · ') }}<template v-if="group.more"> +{{ group.more }}</template></span
+                            >
                         </li>
                     </ul>
                 </div>
@@ -263,12 +280,33 @@ function pick(chip: RepoChip): void {
 
         <section v-if="progress" class="repo-bar__progress" :aria-label="`${progress.verb} progress`">
             <p class="repo-bar__label repo-bar__progress-line">
-                <span class="repo-bar__progress-text">{{ progress.verb }} <span class="repo-bar__figure">{{ progress.text }}</span><span v-if="progress.failed" class="repo-bar__failed"> · {{ progress.failed }}</span></span>
-                <button v-if="!progress.running" class="repo-bar__close repo-bar__close--line" type="button"
-                    aria-label="Dismiss the result" title="Dismiss" @click="dismiss">✕</button>
+                <span class="repo-bar__progress-text"
+                    >{{ progress.verb }} <span class="repo-bar__figure">{{ progress.text }}</span><span
+                        v-if="progress.failed"
+                        class="repo-bar__failed"
+                    >
+                        · {{ progress.failed }}</span
+                    ></span
+                >
+                <button
+                    v-if="!progress.running"
+                    class="repo-bar__close repo-bar__close--line"
+                    type="button"
+                    aria-label="Dismiss the result"
+                    title="Dismiss"
+                    @click="dismiss"
+                >
+                    ✕
+                </button>
             </p>
-            <div v-if="progress.running" class="fui-meter" role="progressbar"
-                aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(progress.ratio * 100)">
+            <div
+                v-if="progress.running"
+                class="fui-meter"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="Math.round(progress.ratio * 100)"
+            >
                 <i class="fui-meter__fill" :style="{ width: `${(progress.ratio * 100).toFixed(1)}%` }"></i>
             </div>
             <ul v-if="progress.failures.length" class="repo-bar__lines repo-bar__failures">
@@ -276,20 +314,37 @@ function pick(chip: RepoChip): void {
             </ul>
         </section>
 
-        <details v-if="restores.length" class="repo-bar__panel repo-bar__archived" :open="archived_open"
-            @toggle="archived_open = ($event.target as HTMLDetailsElement).open">
+        <details
+            v-if="restores.length"
+            class="repo-bar__panel repo-bar__archived"
+            :open="archived_open"
+            @toggle="archived_open = ($event.target as HTMLDetailsElement).open"
+        >
             <summary class="repo-bar__label repo-bar__archived-head" :title="ARCHIVED_MEANING">
                 {{ archived_label }}
                 <!-- A button in a summary would toggle the fold too: the press is its own. -->
-                <button type="button" class="fui-control repo-bar__help-toggle" title="What is ARCHIVED?"
-                    aria-label="What is ARCHIVED?" aria-controls="repo-bar-archived-help" :aria-expanded="archived_help"
+                <button
+                    type="button"
+                    class="fui-control repo-bar__help-toggle"
+                    title="What is ARCHIVED?"
+                    aria-label="What is ARCHIVED?"
+                    aria-controls="repo-bar-archived-help"
+                    :aria-expanded="archived_help"
                     :style="archived_help ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
-                    @click.prevent.stop="toggle_archived_help">?</button>
+                    @click.prevent.stop="toggle_archived_help"
+                >
+                    ?
+                </button>
             </summary>
             <dl v-if="archived_help" id="repo-bar-archived-help" class="repo-bar__help">
                 <template v-for="line in ARCHIVED_HELP" :key="line.label">
                     <dt class="repo-bar__label">{{ line.label }}</dt>
-                    <dd class="repo-bar__sentence">{{ line.text }}<template v-if="line.code">{{ ' ' }}<code class="repo-bar__code">{{ line.code }}</code></template><template v-if="line.after">{{ ' ' }}{{ line.after }}</template></dd>
+                    <dd class="repo-bar__sentence">
+                        {{ line.text
+                        }}<template v-if="line.code"
+                            >{{ ' ' }}<code class="repo-bar__code">{{ line.code }}</code></template
+                        ><template v-if="line.after">{{ ' ' }}{{ line.after }}</template>
+                    </dd>
                 </template>
             </dl>
             <div class="repo-bar__table-wrap">
@@ -302,8 +357,15 @@ function pick(chip: RepoChip): void {
                     </colgroup>
                     <thead>
                         <tr>
-                            <th v-for="column in ARCHIVED_COLUMNS" :key="column.key" scope="col"
-                                :class="`repo-bar__th--${column.key}`" :title="column.title">{{ column.label }}</th>
+                            <th
+                                v-for="column in ARCHIVED_COLUMNS"
+                                :key="column.key"
+                                scope="col"
+                                :class="`repo-bar__th--${column.key}`"
+                                :title="column.title"
+                            >
+                                {{ column.label }}
+                            </th>
                             <th scope="col"><span class="repo-bar__sr">Restore</span></th>
                         </tr>
                     </thead>
@@ -313,8 +375,15 @@ function pick(chip: RepoChip): void {
                             <td class="repo-bar__cell repo-bar__dim" :title="item.commit">{{ item.commit }}</td>
                             <td class="repo-bar__cell repo-bar__age">{{ item.age }}</td>
                             <td class="repo-bar__restore-cell">
-                                <button class="fui-control repo-bar__restore" type="button" :title="item.title"
-                                    :aria-disabled="item.press === 'none'" @click="restore(item)">RESTORE</button>
+                                <button
+                                    class="fui-control repo-bar__restore"
+                                    type="button"
+                                    :title="item.title"
+                                    :aria-disabled="item.press === 'none'"
+                                    @click="restore(item)"
+                                >
+                                    RESTORE
+                                </button>
                             </td>
                         </tr>
                     </tbody>
@@ -324,19 +393,37 @@ function pick(chip: RepoChip): void {
 
         <p v-if="notice" class="repo-bar__notice" role="status">{{ notice }}</p>
         <p v-if="readout.length" class="repo-bar__label repo-bar__readout">
-            <template v-for="(part, index) in readout" :key="part.band"><template v-if="index"> · </template><span class="repo-bar__band" :title="part.title">{{ part.text }}</span></template>
-            <button type="button" class="fui-control repo-bar__key-toggle" title="KEY" aria-label="Key"
-                aria-controls="repo-bar-key" :aria-expanded="key_open"
+            <template v-for="(part, index) in readout" :key="part.band"
+                ><template v-if="index"> · </template><span class="repo-bar__band" :title="part.title">{{ part.text }}</span></template
+            >
+            <button
+                type="button"
+                class="fui-control repo-bar__key-toggle"
+                title="KEY"
+                aria-label="Key"
+                aria-controls="repo-bar-key"
+                :aria-expanded="key_open"
                 :style="key_open ? { '--fui-edge': 'var(--fui-accent)' } : undefined"
-                @click="key_open = !key_open">?</button>
+                @click="key_open = !key_open"
+            >
+                ?
+            </button>
         </p>
 
         <div class="repo-bar__verbs">
-            <button v-for="item in items" :key="item.id" type="button" class="fui-control repo-bar__verb"
+            <button
+                v-for="item in items"
+                :key="item.id"
+                type="button"
+                class="fui-control repo-bar__verb"
                 :style="item.edge === null ? undefined : { '--fui-edge': item.edge }"
-                :title="item.title" :aria-disabled="item.press === 'none'"
+                :title="item.title"
+                :aria-disabled="item.press === 'none'"
                 :aria-busy="item.running || (waiting && hold?.verb === item.id)"
-                @click="press(item)"><span :class="{ 'repo-bar__armed': item.armed }">{{ item.label }}</span></button>
+                @click="press(item)"
+            >
+                <span :class="{ 'repo-bar__armed': item.armed }">{{ item.label }}</span>
+            </button>
         </div>
     </div>
 </template>
@@ -353,8 +440,14 @@ function pick(chip: RepoChip): void {
     color: var(--fui-text);
 }
 /* Only the folds give way when the room is short (the script's header, § The room). */
-.repo-bar > * { flex-shrink: 0; }
-.repo-bar > .repo-bar__key, .repo-bar > .repo-bar__sheet { flex-shrink: 1; min-height: 0; }
+.repo-bar > * {
+    flex-shrink: 0;
+}
+.repo-bar > .repo-bar__key,
+.repo-bar > .repo-bar__sheet {
+    flex-shrink: 1;
+    min-height: 0;
+}
 
 /* A panel is the house control's surface at rest: the fill and the hairline, no glass, no corners. */
 .repo-bar__panel {
@@ -372,10 +465,22 @@ function pick(chip: RepoChip): void {
     letter-spacing: 0.06em;
     text-transform: uppercase;
 }
-.repo-bar__figure { font-variant-numeric: tabular-nums; }
-.repo-bar__dim, .repo-bar__sample { color: var(--fui-text-dim); }
-.repo-bar__head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
-.repo-bar__hint { color: var(--fui-warn); }
+.repo-bar__figure {
+    font-variant-numeric: tabular-nums;
+}
+.repo-bar__dim,
+.repo-bar__sample {
+    color: var(--fui-text-dim);
+}
+.repo-bar__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 4px;
+}
+.repo-bar__hint {
+    color: var(--fui-warn);
+}
 .repo-bar__close {
     margin-left: auto;
     min-width: 24px;
@@ -387,21 +492,48 @@ function pick(chip: RepoChip): void {
     font: 12px var(--fui-mono);
     cursor: pointer;
 }
-.repo-bar__close:hover { color: var(--fui-text); }
-.repo-bar__close:focus-visible { outline: 1px solid var(--fui-accent); outline-offset: 1px; }
+.repo-bar__close:hover {
+    color: var(--fui-text);
+}
+.repo-bar__close:focus-visible {
+    outline: 1px solid var(--fui-accent);
+    outline-offset: 1px;
+}
 /* Sentences are body text at the body floor; labels stay uppercase mono. */
 .repo-bar__sentence {
     margin: 0;
-    font: 0.8rem/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font:
+        0.8rem/1.4 system-ui,
+        -apple-system,
+        'Segoe UI',
+        Roboto,
+        sans-serif;
     color: var(--fui-text-dim);
 }
 
-.repo-bar__chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.repo-bar__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: center;
+}
 
-.repo-bar__sheet { padding: 8px 10px; }
-.repo-bar__sheet-body { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.repo-bar__group-head { margin-bottom: 2px; }
-.repo-bar__group--kept { opacity: 0.8; }
+.repo-bar__sheet {
+    padding: 8px 10px;
+}
+.repo-bar__sheet-body {
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.repo-bar__group-head {
+    margin-bottom: 2px;
+}
+.repo-bar__group--kept {
+    opacity: 0.8;
+}
 .repo-bar__lines {
     margin: 0;
     padding: 0;
@@ -409,37 +541,126 @@ function pick(chip: RepoChip): void {
     font: 0.78rem/1.5 var(--fui-mono);
     overflow-wrap: anywhere;
 }
-.repo-bar__reason { font-weight: 600; }
-.repo-bar__sample { display: block; }
+.repo-bar__reason {
+    font-weight: 600;
+}
+.repo-bar__sample {
+    display: block;
+}
 
-.repo-bar__key-rows { min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; align-items: baseline; }
-.repo-bar__key-row { display: contents; }
-.repo-bar__key-row .repo-bar__label { white-space: nowrap; }
-.repo-bar__swatch { display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: baseline; }
+.repo-bar__key-rows {
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 14px;
+    align-items: baseline;
+}
+.repo-bar__key-row {
+    display: contents;
+}
+.repo-bar__key-row .repo-bar__label {
+    white-space: nowrap;
+}
+.repo-bar__swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    vertical-align: baseline;
+}
 
-.repo-bar__progress { display: flex; flex-direction: column; gap: 4px; }
-.repo-bar__progress-line { display: flex; align-items: baseline; gap: 0.6em; }
-.repo-bar__progress-text { flex: 1; min-width: 0; }
+.repo-bar__progress {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.repo-bar__progress-line {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6em;
+}
+.repo-bar__progress-text {
+    flex: 1;
+    min-width: 0;
+}
 /* Failures in the armed amber (`.repo-bar__armed` below). */
-.repo-bar__failed { color: var(--fui-warn); }
+.repo-bar__failed {
+    color: var(--fui-warn);
+}
 /* The result's ✕ keeps the line's own height; its hit area grows past it instead. */
-.repo-bar__close--line { position: relative; min-width: 0; min-height: 0; padding: 0 4px; line-height: 1; }
-.repo-bar__close--line::after { content: ''; position: absolute; inset: -10px; }
-.repo-bar__failures { color: var(--fui-text-dim); max-height: 8rem; overflow-y: auto; }
+.repo-bar__close--line {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    padding: 0 4px;
+    line-height: 1;
+}
+.repo-bar__close--line::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+}
+.repo-bar__failures {
+    color: var(--fui-text-dim);
+    max-height: 8rem;
+    overflow-y: auto;
+}
 
 /* ── ARCHIVED: a sentence pair, then a table whose head stays while its rows scroll ── */
-.repo-bar__archived summary { cursor: pointer; }
-.repo-bar__help-toggle { margin-left: 8px; padding: 0 5px; font-size: 11px; line-height: 14px; vertical-align: middle; }
-.repo-bar__help { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 6px 0 2px; align-items: baseline; }
-.repo-bar__help dt { color: var(--fui-control-dim); white-space: nowrap; }
-.repo-bar__help dd { margin: 0; }
-.repo-bar__code { font: 0.76rem var(--fui-mono); color: var(--fui-text); overflow-wrap: anywhere; }
-.repo-bar__table-wrap { max-height: 12rem; overflow-y: auto; margin-top: 6px; }
-.repo-bar__table { width: 100%; table-layout: fixed; border-collapse: collapse; font: 0.78rem/1.4 var(--fui-mono); }
-.repo-bar__col-branch { width: 32%; }
-.repo-bar__col-age { width: 6ch; }
+.repo-bar__archived summary {
+    cursor: pointer;
+}
+.repo-bar__help-toggle {
+    margin-left: 8px;
+    padding: 0 5px;
+    font-size: 11px;
+    line-height: 14px;
+    vertical-align: middle;
+}
+.repo-bar__help {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 3px 12px;
+    margin: 6px 0 2px;
+    align-items: baseline;
+}
+.repo-bar__help dt {
+    color: var(--fui-control-dim);
+    white-space: nowrap;
+}
+.repo-bar__help dd {
+    margin: 0;
+}
+.repo-bar__code {
+    font: 0.76rem var(--fui-mono);
+    color: var(--fui-text);
+    overflow-wrap: anywhere;
+}
+.repo-bar__table-wrap {
+    max-height: 12rem;
+    overflow-y: auto;
+    margin-top: 6px;
+}
+.repo-bar__table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font: 0.78rem/1.4 var(--fui-mono);
+}
+.repo-bar__col-branch {
+    width: 32%;
+}
+.repo-bar__col-age {
+    width: 6ch;
+}
 /* RESTORE's cell fits the word and never less: it never wraps (`.repo-bar__restore`). */
-.repo-bar__col-restore { width: 96px; }
+.repo-bar__col-restore {
+    width: 96px;
+}
 .repo-bar__table th {
     position: sticky;
     top: 0;
@@ -452,17 +673,55 @@ function pick(chip: RepoChip): void {
     letter-spacing: 0.06em;
     text-align: left;
 }
-.repo-bar__th--age { text-align: right; }
-.repo-bar__table td { padding: 3px 8px 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--fui-control-line) 45%, transparent); }
-.repo-bar__cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repo-bar__age { text-align: right; font-variant-numeric: tabular-nums; color: var(--fui-text-dim); }
-.repo-bar__restore-cell { padding-right: 0; text-align: right; }
-.repo-bar__restore { min-width: 88px; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
-.repo-bar__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.repo-bar__th--age {
+    text-align: right;
+}
+.repo-bar__table td {
+    padding: 3px 8px 3px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--fui-control-line) 45%, transparent);
+}
+.repo-bar__cell {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.repo-bar__age {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--fui-text-dim);
+}
+.repo-bar__restore-cell {
+    padding-right: 0;
+    text-align: right;
+}
+.repo-bar__restore {
+    min-width: 88px;
+    padding: 2px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+.repo-bar__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
 
-.repo-bar__notice { margin: 0; text-align: center; font-size: 0.8rem; color: var(--fui-text-dim); }
-.repo-bar__readout { text-align: center; font-variant-numeric: tabular-nums; }
-.repo-bar__band { cursor: help; white-space: nowrap; }
+.repo-bar__notice {
+    margin: 0;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--fui-text-dim);
+}
+.repo-bar__readout {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.repo-bar__band {
+    cursor: help;
+    white-space: nowrap;
+}
 /* A glyph in the readout's own line height, so the closed bar is no taller. */
 .repo-bar__key-toggle {
     margin: -3px 0 -3px 8px;
@@ -473,14 +732,35 @@ function pick(chip: RepoChip): void {
 }
 @media (pointer: coarse) {
     /* A thumb's target without a taller line: the hit area grows, the glyph does not. */
-    .repo-bar__key-toggle { position: relative; }
-    .repo-bar__key-toggle::after { content: ''; position: absolute; inset: -12px; }
+    .repo-bar__key-toggle {
+        position: relative;
+    }
+    .repo-bar__key-toggle::after {
+        content: '';
+        position: absolute;
+        inset: -12px;
+    }
 }
 
 /* Four compact buttons, the count inside each label. */
-.repo-bar__verbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; }
+.repo-bar__verbs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 6px;
+}
 /* A long label (`DELETE ABSORBED 2`) takes a second line inside the 40px rather than overrunning a narrow cell. */
-.repo-bar__verb { min-height: 40px; padding-block: 3px; min-width: 0; font-size: 0.85rem; line-height: 1.15; white-space: normal; text-align: center; font-variant-numeric: tabular-nums; }
+.repo-bar__verb {
+    min-height: 40px;
+    padding-block: 3px;
+    min-width: 0;
+    font-size: 0.85rem;
+    line-height: 1.15;
+    white-space: normal;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
 /* Armed: the rack row's amber (`.row__btn--armed`), owned by agent-rack/AgentRackComponent.vue — see the note there. */
-.repo-bar__armed { color: var(--fui-warn); }
+.repo-bar__armed {
+    color: var(--fui-warn);
+}
 </style>

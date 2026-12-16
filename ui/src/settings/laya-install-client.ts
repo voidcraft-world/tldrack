@@ -46,10 +46,7 @@ export function parse_laya_install_status(body: unknown): LayaInstallStatus | nu
 }
 
 /** The plugin answered, the plugin is not mounted, or the read failed. */
-export type LayaCard =
-    | { kind: 'status'; status: LayaInstallStatus }
-    | { kind: 'off' }
-    | { kind: 'failed'; failure: BridgeFailure };
+export type LayaCard = { kind: 'status'; status: LayaInstallStatus } | { kind: 'off' } | { kind: 'failed'; failure: BridgeFailure };
 
 export function laya_card_of(result: BridgeResult<LayaInstallStatus>): LayaCard {
     if (result.ok) return { kind: 'status', status: result.data };

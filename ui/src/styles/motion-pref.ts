@@ -22,7 +22,7 @@ import { load_rack_prefs, watch_rack_prefs, type RackPrefs } from '../config/rac
 export function follow_motion_pref(
     flags: { enabled: boolean } = FUI_MOTION_FLAGS,
     load: () => RackPrefs = load_rack_prefs,
-    watch: (on_change: (prefs: RackPrefs) => void) => () => void = watch_rack_prefs,
+    watch: (on_change: (prefs: RackPrefs) => void) => () => void = watch_rack_prefs
 ): () => void {
     flags.enabled = load().motion;
     return watch((prefs) => {

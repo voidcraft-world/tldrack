@@ -106,11 +106,7 @@ export interface MemoryPageRequest {
 }
 
 /** One page of the rack scope, newest first. Never throws. */
-export async function fetch_memory_page(
-    base_url: BaseUrl,
-    request: MemoryPageRequest,
-    fetch_impl: FetchImpl,
-): Promise<MemoryFetchResult> {
+export async function fetch_memory_page(base_url: BaseUrl, request: MemoryPageRequest, fetch_impl: FetchImpl): Promise<MemoryFetchResult> {
     const query = memory_query({ scope: 'rack', prefix: request.prefix, limit: MEMORY_PAGE_SIZE, before: request.before });
     let response: Response;
     try {

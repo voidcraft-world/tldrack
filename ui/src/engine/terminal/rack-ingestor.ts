@@ -90,8 +90,15 @@ interface SnapshotExtras {
 }
 
 const NO_EXTRAS: SnapshotExtras = {
-    bridge: null, usage: null, profiles: null, launch_pick: null, closed: null, restorable: null, next_step_mode: null,
-    plugins: null, diagnostics: null,
+    bridge: null,
+    usage: null,
+    profiles: null,
+    launch_pick: null,
+    closed: null,
+    restorable: null,
+    next_step_mode: null,
+    plugins: null,
+    diagnostics: null,
 };
 
 /** An additive count key: a positive integer, else null (absent at 0 on the bridge). */
@@ -526,7 +533,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
                     } catch {
                         return null;
                     }
-                }),
+                })
             );
             const hits = rows.filter((r): r is SessionStatus => r !== null);
             reachable = hits.length > 0;
@@ -638,7 +645,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         // A tracker that outlives its session by a few ticks costs one map entry
         // and nothing else — `rows` is built from `by_name`, never from here.
         if (reachable) {
-            for (const session of [...trackers.keys()]) {
+            for (const session of trackers.keys()) {
                 if (by_name.has(session)) {
                     absences.delete(session);
                     continue;
@@ -667,7 +674,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (next_step_mode !== null) last_snapshot.next_step_mode = next_step_mode;
         if (plugins !== null) last_snapshot.plugins = plugins;
         if (extras.diagnostics) {
-            const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter(row => row.live === false).map(row => row.session);
+            const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter((row) => row.live === false).map((row) => row.session);
             last_snapshot.diagnostics = { mode: extras.diagnostics, ended };
         }
         deps.on_snapshot(last_snapshot);

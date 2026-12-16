@@ -274,13 +274,7 @@ export function build_rack_board(input: RackBoardInput): RackBoardView {
             kind: 'session',
             session,
             state,
-            cells: [
-                state_label(state),
-                session,
-                detail?.model ?? '—',
-                zone_label(detail?.zone),
-                format_age(detail?.age_seconds),
-            ],
+            cells: [state_label(state), session, detail?.model ?? '—', zone_label(detail?.zone), format_age(detail?.age_seconds)],
             dim: !row.state && !detail,
             attached: detail?.attached ?? false,
         });

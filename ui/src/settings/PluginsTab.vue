@@ -1,10 +1,15 @@
 <template>
     <section class="sd-bar" aria-label="What the bridge mounted, and the restart">
         <template v-if="view">
-            <span class="sd-chip sd-chip--ok" :title="`${tally.loaded} mounted and running on this bridge, the built-in ones included. ${PLUGINS_ABOUT}`">
+            <span
+                class="sd-chip sd-chip--ok"
+                :title="`${tally.loaded} mounted and running on this bridge, the built-in ones included. ${PLUGINS_ABOUT}`"
+            >
                 {{ tally.loaded }} LOADED
             </span>
-            <span v-if="tally.off" class="fui-count" :title="`${tally.off} not mounted at this start: switched off, or never switched on`">{{ tally.off }} OFF</span>
+            <span v-if="tally.off" class="fui-count" :title="`${tally.off} not mounted at this start: switched off, or never switched on`"
+                >{{ tally.off }} OFF</span
+            >
             <span
                 v-if="tally.failed"
                 class="sd-chip sd-chip--bad"
@@ -37,18 +42,29 @@
         </template>
     </section>
 
-    <p class="st-card__about">The status shows what is running. Switches choose what loads at the next restart. Idle plugins need separate permission.</p>
+    <p class="st-card__about">
+        The status shows what is running. Switches choose what loads at the next restart. Idle plugins need separate permission.
+    </p>
     <div v-if="pending.length" class="st-sample" role="status">
         <strong>Pending restart</strong>
         <span v-for="item in pending" :key="item">{{ item }}</span>
         <template v-if="discard_keys.length">
-            <span>Switches are saved now. Discard restores pending plugin switches for all devices. It leaves settings.json alone and never grants permissions.</span>
-            <button class="board-btn" type="button" :disabled="flying || switches.loading.value || switches.saving.value.size > 0"
-                @click="arm.press(DISCARD, () => void switches.write(restore))">
+            <span
+                >Switches are saved now. Discard restores pending plugin switches for all devices. It leaves settings.json alone and never
+                grants permissions.</span
+            >
+            <button
+                class="board-btn"
+                type="button"
+                :disabled="flying || switches.loading.value || switches.saving.value.size > 0"
+                @click="arm.press(DISCARD, () => void switches.write(restore))"
+            >
                 {{ arm.armed.value === DISCARD ? 'Confirm discard' : 'Discard plugin changes' }}
             </button>
         </template>
-        <button v-if="restart.armed.value || arm.armed.value === DISCARD" class="board-btn" type="button" @click="arm.disarm()">Cancel</button>
+        <button v-if="restart.armed.value || arm.armed.value === DISCARD" class="board-btn" type="button" @click="arm.disarm()">
+            Cancel
+        </button>
     </div>
     <StatusNotes :notes="notes" />
     <div v-if="switches.problem.value?.restart" class="sd-line">
@@ -58,9 +74,13 @@
     <section class="fui-panel st-card" aria-label="Every plugin of this bridge">
         <template v-if="!view">
             <p v-if="!switches.problem.value && switches.loading.value" class="lr-loading">Reading the bridge’s plugins…</p>
-            <p v-else class="lr-loading" title="Nothing read yet"><span aria-hidden="true">—</span><span class="st-sr">Nothing read yet</span></p>
+            <p v-else class="lr-loading" title="Nothing read yet">
+                <span aria-hidden="true">—</span><span class="st-sr">Nothing read yet</span>
+            </p>
         </template>
-        <p v-else-if="drawn.length === 0" class="lr-loading" :title="NONE_TIP"><span aria-hidden="true">—</span><span class="st-sr">{{ NONE_TIP }}</span></p>
+        <p v-else-if="drawn.length === 0" class="lr-loading" :title="NONE_TIP">
+            <span aria-hidden="true">—</span><span class="st-sr">{{ NONE_TIP }}</span>
+        </p>
         <ul v-else class="sd-cells sd-cells--line" :class="{ 'sd-cells--tight': drawn.length > TIGHT_OVER }">
             <SettingRow
                 v-for="(entry, index) in drawn"
@@ -74,7 +94,9 @@
                 <template #readout>
                     <span class="pl-mark" :title="entry.mark.tip" aria-hidden="true">
                         <span class="st-mark" :class="`st-mark--${entry.mark.level}`">{{ entry.mark.mark }}</span>
-                        <span v-if="entry.mark.word" class="pl-mark__word" :class="`st-mark--${entry.mark.word_level}`">{{ entry.mark.word }}</span>
+                        <span v-if="entry.mark.word" class="pl-mark__word" :class="`st-mark--${entry.mark.word_level}`">{{
+                            entry.mark.word
+                        }}</span>
                     </span>
                     <span v-if="entry.waits" class="sd-chip sd-chip--warn" :title="waits_tip(entry.row)">RESTART</span>
                     <button
@@ -159,6 +181,7 @@ import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { ARMED_READ_MS, armed_note } from './armed-notes.ts';
+import { watch_bridge_changes } from './page-bridge.ts';
 import { PLUGINS_ABOUT, waits_for_restart } from './features-client.ts';
 import {
     enable_arm_key,
@@ -184,13 +207,15 @@ import {
 import type { StatusNote } from './status-notes.ts';
 import { switch_notes } from './switch-notes.ts';
 import { use_feature_switches } from './use-feature-switches.ts';
-import { RESTART, use_restart_press } from './use-restart-press.ts';
+import { RESTART, use_armed_line, use_restart_press } from './use-restart-press.ts';
 
 /** More rows than this are drawn narrower (every plugin of a full rack). */
 const TIGHT_OVER = 8;
 
-const UNSAID_WHY = 'This bridge did not say whether its plugins loaded: it predates this tab, or could not tell. Run this once in a terminal, and the rows and RESTART BRIDGE work from then on.';
-const IDLE_TIP = 'Mounted and doing nothing: the plugin’s own setting keeps it off. Its row has ENABLE, or the line to add to settings.json.';
+const UNSAID_WHY =
+    'This bridge did not say whether its plugins loaded: it predates this tab, or could not tell. Run this once in a terminal, and the rows and RESTART BRIDGE work from then on.';
+const IDLE_TIP =
+    'Mounted and doing nothing: the plugin’s own setting keeps it off. Its row has ENABLE, or the line to add to settings.json.';
 const NONE_TIP = 'This bridge has no plugin to mount: no plugin list names one, and there is no checkout beside it.';
 const RESTART_TO_LIST = 'Restart the bridge by hand, and its plugins are listed here.';
 const BY_HAND = 'This bridge cannot restart itself. Run this in a terminal, and the saved switches apply.';
@@ -212,11 +237,11 @@ const drawn = computed(() =>
         enable: enable_changes(row),
         arm_key: enable_arm_key(row),
         waits: waits_on_restart(row),
-    })),
+    }))
 );
 const pending = computed(() => [
-    ...(view.value?.features ?? []).filter(waits_for_restart).map(feature => feature.title + (feature.on ? ' · On' : ' · Off')),
-    ...rows.value.filter(setting_saved).map(row => row.name + ' · Enable'),
+    ...(view.value?.features ?? []).filter(waits_for_restart).map((feature) => feature.title + (feature.on ? ' · On' : ' · Off')),
+    ...rows.value.filter(setting_saved).map((row) => row.name + ' · Enable'),
 ]);
 // Pending switches differ from the bridge's startup state. A separate permission may
 // only be withdrawn when the bridge still offers its key, never inferred or granted.
@@ -288,22 +313,12 @@ watch(drawn, (list) => {
     arm.retain([RESTART, DISCARD, ...list.filter((entry) => entry.enable !== null).map((entry) => entry.arm_key)]);
 });
 
-/** What the second press of the armed button does, as the tab's first status line. */
-const armed_line = computed<StatusNote[]>(() => {
-    const key = arm.armed.value;
-    if (key === null) return [];
-    if (key === RESTART) return [armed_note(restart.label.value, restart.consequence)];
+const armed_line = use_armed_line(arm, restart, (key) => {
     const entry = drawn.value.find((candidate) => candidate.arm_key === key);
-    return entry ? [armed_note(`ENABLE ${entry.row.name.toUpperCase()}?`, enable_consequence(entry.row))] : [];
+    return entry ? armed_note(`ENABLE ${entry.row.name.toUpperCase()}?`, enable_consequence(entry.row)) : undefined;
 });
 
-// ── the page is told when the bridge changed under it (the header names the owner) ──
-const down = computed(() => state.value.no_view_since !== null && !flying.value);
-const boot_id = computed(() => state.value.view?.boot_id ?? null);
-watch(down, () => bridge.retry());
-watch(boot_id, (now, before) => {
-    if (now !== null && before !== null) bridge.retry();
-});
+watch_bridge_changes(bridge, state);
 
 const notes = computed<StatusNote[]>(() => [
     ...armed_line.value,

@@ -5,14 +5,23 @@ const artifact_schema = z.object({
     revision: z.string().regex(/^[a-f0-9]{64}$/),
     name: z.string().min(1).max(512),
     path: z.string().max(2048),
-    bytes: z.number().int().min(0).max(8 * 1024 * 1024),
+    bytes: z
+        .number()
+        .int()
+        .min(0)
+        .max(8 * 1024 * 1024),
     error: z.string().max(1024).optional(),
 });
-const shelf_schema = z.object({
-    key: z.string().regex(/^[0-9]{1,6}-[0-9]{1,12}$/).nullable(),
-    artifacts: z.array(artifact_schema).max(32),
-    error: z.string().max(1024).nullable(),
-}).refine((shelf) => shelf.key !== null || shelf.artifacts.length === 0);
+const shelf_schema = z
+    .object({
+        key: z
+            .string()
+            .regex(/^[0-9]{1,6}-[0-9]{1,12}$/)
+            .nullable(),
+        artifacts: z.array(artifact_schema).max(32),
+        error: z.string().max(1024).nullable(),
+    })
+    .refine((shelf) => shelf.key !== null || shelf.artifacts.length === 0);
 
 export type CanvasArtifact = z.infer<typeof artifact_schema>;
 export type CanvasArtifacts = z.infer<typeof shelf_schema>;
@@ -40,7 +49,9 @@ export function read_opened_artifacts(raw: string | null): Set<string> {
         if (Array.isArray(urls)) {
             return new Set(urls.slice(-MAX_OPENED).filter((url): url is string => typeof url === 'string' && url.length <= 2048));
         }
-    } catch { /* Ignore damaged history. */ }
+    } catch {
+        /* Ignore damaged history. */
+    }
     return new Set();
 }
 

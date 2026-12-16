@@ -20,7 +20,7 @@ const rows = computed(() =>
             return estimate ? { value: fmt_fixed(estimate.value, metric.digits), interval: fmt_interval(estimate, metric.digits) } : null;
         });
         return [{ voter, cells }];
-    }),
+    })
 );
 
 const copied = ref(false);
@@ -62,7 +62,10 @@ async function copy_command(): Promise<void> {
                 <tbody>
                     <tr v-for="row in rows" :key="row.voter.name">
                         <th scope="row">
-                            <span class="ev-voter"><i class="ev-swatch" :style="{ background: series_color(slots[row.voter.name]) }"></i>{{ row.voter.label }}</span>
+                            <span class="ev-voter"
+                                ><i class="ev-swatch" :style="{ background: series_color(slots[row.voter.name]) }"></i
+                                >{{ row.voter.label }}</span
+                            >
                         </th>
                         <template v-for="(cell, i) in row.cells" :key="i">
                             <td class="ev-r ev-num">
@@ -74,7 +77,10 @@ async function copy_command(): Promise<void> {
                 </tbody>
             </table>
         </div>
-        <p class="ev-note">Golden · {{ fmt_count(golden.n.open + golden.n.done) }} rows ({{ fmt_count(golden.n.open) }} open · {{ fmt_count(golden.n.done) }} done)</p>
+        <p class="ev-note">
+            Golden · {{ fmt_count(golden.n.open + golden.n.done) }} rows ({{ fmt_count(golden.n.open) }} open ·
+            {{ fmt_count(golden.n.done) }} done)
+        </p>
         <div class="ev-command">
             <code>{{ results.reproduce.command }}</code>
             <button type="button" class="ev-copy" @click="copy_command">{{ copied ? 'COPIED' : 'COPY' }}</button>

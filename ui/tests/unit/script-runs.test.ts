@@ -645,7 +645,8 @@ function owner_rig(runner: boolean | undefined, ring: { status: number; body: un
     });
     const beat = async (n = 1): Promise<void> => {
         for (let i = 0; i < n; i++) {
-            for (const fn of [...state.intervals]) fn();
+            const pending = Array.from(state.intervals);
+            for (const fn of pending) fn();
             await settle();
         }
     };

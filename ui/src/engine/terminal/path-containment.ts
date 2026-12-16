@@ -95,10 +95,7 @@ export function same_dir(a: string, b: string): boolean {
  * Ties (the same root listed twice) keep the first — the result is the CALLER's
  * string, so it can be mapped straight back to its row.
  */
-export function longest_containing_root(
-    candidate: string,
-    roots: readonly string[],
-): string | null {
+export function longest_containing_root(candidate: string, roots: readonly string[]): string | null {
     let best: string | null = null;
     let best_length = -1;
     for (const root of roots) {

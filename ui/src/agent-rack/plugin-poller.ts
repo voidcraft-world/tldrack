@@ -87,7 +87,7 @@ export async function fetch_plugin_state<T>(
     base_url: BaseUrl,
     path: string,
     parse: (body: unknown) => T | null,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<T | null> {
     try {
         const response = await fetch_impl(base_url(path), { signal: AbortSignal.timeout(STATE_TIMEOUT_MS) });

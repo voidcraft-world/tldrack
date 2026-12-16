@@ -42,7 +42,9 @@ const FLOW_WORDS = { charging: '↑', draining: '↓', ac_draining: '↓ ON AC',
 /** The header's right side: `BAT 25% ↑ · 81°C`, or the machine's status where it has one. */
 function header_right(machine: OfficeMachine): string {
     const parts = [
-        ...(machine.battery === null ? [] : [`BAT ${machine.battery}%${machine.flow && FLOW_WORDS[machine.flow] ? ` ${FLOW_WORDS[machine.flow]}` : ''}`]),
+        ...(machine.battery === null
+            ? []
+            : [`BAT ${machine.battery}%${machine.flow && FLOW_WORDS[machine.flow] ? ` ${FLOW_WORDS[machine.flow]}` : ''}`]),
         ...(machine.temp === null ? [] : [`${machine.temp}°C`]),
         ...(machine.status ? [machine.status] : []),
     ];
@@ -170,7 +172,7 @@ class Laptop {
         this.screen_material.map?.dispose();
         this.screen_material.map = lid_texture(machine, stale);
         this.screen_material.needsUpdate = true;
-        const lamp = stale || machine.status ? 'off' : machine.alarm ?? (machine.tone === 'bad' ? 'bad' : 'ok');
+        const lamp = stale || machine.status ? 'off' : (machine.alarm ?? (machine.tone === 'bad' ? 'bad' : 'ok'));
         this.lamp_material.color.setHex(LAMP_COLOR[lamp]);
     }
 
@@ -224,7 +226,7 @@ export class OfficeDeviceBench {
             laptop.update(machine, stale);
             laptop.group.position.set(slots[i].x, slots[i].y, slots[i].z - LAPTOP.depth / 2);
         });
-        for (const [label, laptop] of [...this.laptops]) {
+        for (const [label, laptop] of this.laptops) {
             if (seen.has(label)) continue;
             this.group.remove(laptop.group);
             laptop.dispose();
@@ -245,11 +247,13 @@ export class OfficeDeviceBench {
         if (!this.group.visible) return [];
         const rise = LAPTOP.base + LAPTOP.lid * Math.cos(LAPTOP.tilt);
         const back = -LAPTOP.depth + 0.04 - LAPTOP.lid * Math.sin(LAPTOP.tilt);
-        return laptop_slots(this.count).flatMap((slot) => [-1, 1].map((side) => ({
-            x: this.group.position.x + slot.x + (side * LAPTOP.width) / 2,
-            y: slot.y + rise,
-            z: this.group.position.z + slot.z + back,
-        })));
+        return laptop_slots(this.count).flatMap((slot) =>
+            [-1, 1].map((side) => ({
+                x: this.group.position.x + slot.x + (side * LAPTOP.width) / 2,
+                y: slot.y + rise,
+                z: this.group.position.z + slot.z + back,
+            }))
+        );
     }
 
     dispose(): void {

@@ -3,7 +3,7 @@ export type { TaskGroup };
 
 export function parse_task_groups(value: unknown): TaskGroup[] | undefined {
     if (!Array.isArray(value)) return undefined;
-    return value.flatMap(raw => {
+    return value.flatMap((raw) => {
         const parsed = task_group_schema.safeParse(raw);
         return parsed.success ? [parsed.data] : [];
     });
@@ -12,7 +12,7 @@ export function parse_task_groups(value: unknown): TaskGroup[] | undefined {
 /** UUID-only join; a reused terminal name cannot inherit an old batch. */
 export function groups_for_parent(groups: readonly TaskGroup[] | undefined, node_id: string | undefined): TaskGroup[] {
     const id = node_id?.replace(/^missing:/, '');
-    return id ? (groups ?? []).filter(group => group.parent_id === id) : [];
+    return id ? (groups ?? []).filter((group) => group.parent_id === id) : [];
 }
 
 type GroupWorker = TaskGroup['workers'][number];

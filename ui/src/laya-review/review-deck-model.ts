@@ -124,7 +124,18 @@ export function needs_refill(held: number, stats: ReviewStats | null, dry: boole
  * `?stratum=` (`laya_bridge/review.py` `queue`); `recent` is the RECENT view's own answers and is never dealt, so it is
  * not here. A stratum with no cards left draws no button (`deal_options`), so the strip stays as short as the work.
  */
-export const DEAL_STRATA = ['sample', 'uncertain', 'challenger', 'live_sample', 'suspect', 'disagree', 'unflagged', 'flagged', 'golden', 'rest'] as const;
+export const DEAL_STRATA = [
+    'sample',
+    'uncertain',
+    'challenger',
+    'live_sample',
+    'suspect',
+    'disagree',
+    'unflagged',
+    'flagged',
+    'golden',
+    'rest',
+] as const;
 export type DealStratum = (typeof DEAL_STRATA)[number];
 
 export function is_deal_stratum(raw: unknown): raw is DealStratum {
@@ -172,7 +183,10 @@ export function deal_waiting(stats: ReviewStats, deal: Deal | null): number {
 
 /** A band choice's mark and sentence, beside `REVIEW_STRATA`'s for the strata. */
 export const DEAL_BAND_LABELS: ReadonlyMap<DealBand, { label: string; why: string }> = new Map([
-    ['reply', { label: '💬', why: 'Live verdicts between the two cuts, the plain 💬 that still costs you a look, dealt nearest a cut first' }],
+    [
+        'reply',
+        { label: '💬', why: 'Live verdicts between the two cuts, the plain 💬 that still costs you a look, dealt nearest a cut first' },
+    ],
 ]);
 
 /** The label and sentence of any DEAL choice: a band's, else its stratum's. */
@@ -210,7 +224,10 @@ export function deal_empty(stats: ReviewStats | null, deal: Deal | null): { head
     if (deal === null || stats === null || deal_waiting(stats, deal) > 0) return null;
     const others = `${deal_waiting(stats, null)} other cards wait`;
     if (is_deal_band(deal)) return { head: `NO ${deal_label(deal).label} CARDS LEFT`, why: `every 💬 verdict is answered · ${others}` };
-    return { head: `NO ${stratum_label(deal).label} CARDS LEFT`, why: `${stats.by_stratum[deal]?.reviewed ?? 0} answered of this kind · ${others}` };
+    return {
+        head: `NO ${stratum_label(deal).label} CARDS LEFT`,
+        why: `${stats.by_stratum[deal]?.reviewed ?? 0} answered of this kind · ${others}`,
+    };
 }
 
 /** κ SONNET's progress toward its first value: SAMPLE answers (never a SKIP) so far, against the minimum. */
@@ -301,13 +318,16 @@ export function explain_card(card: ReviewCard, three_way = false): string[] {
         const { p, threshold } = card.laya;
         const flagged = p >= threshold;
         lines.push(
-            `LAYA ${p.toFixed(2)} is Laya’s score that the answer is yes. It flags ${verdict_word(card.surface, true)} at ${threshold.toFixed(2)} or above (the mark on the bar), so it ${flagged ? 'flagged' : 'did not flag'} this one.`,
+            `LAYA ${p.toFixed(2)} is Laya’s score that the answer is yes. It flags ${verdict_word(card.surface, true)} at ${threshold.toFixed(2)} or above (the mark on the bar), so it ${flagged ? 'flagged' : 'did not flag'} this one.`
         );
     }
     if (trained_tag(card)) lines.push('TRAINED: Laya’s fine-tune trained on this text, so its score here is not a fair test of it.');
     if (card.held_out === null) lines.push('Unknown whether Laya’s fine-tune trained on this text.');
     if (card.truncated) lines.push(`TAIL: ${tail_title(card)}; the start was cut.`);
-    if (card.decision) lines.push(`The agent rack judged this turn live at ${card.decision.at}${card.decision.shown ? ' and showed you its verdict' : ''}.`);
+    if (card.decision)
+        lines.push(
+            `The agent rack judged this turn live at ${card.decision.at}${card.decision.shown ? ' and showed you its verdict' : ''}.`
+        );
     const near = card_edge(card);
     if (near) lines.push(`${near.text}: ${near.title}.`);
     if (card.wave) lines.push(wave_tag(card.wave).title + '.');
@@ -365,14 +385,44 @@ export function flip_label(card: ReviewCard): string {
 
 export const REVIEW_STRATA: ReadonlyMap<string, { label: string; why: string }> = new Map([
     ['sample', { label: 'SAMPLE', why: 'A random sample of Sonnet’s labels — the cards κ is measured on' }],
-    ['uncertain', { label: 'UNCERTAIN', why: 'Laya’s score sits within 0.10 of a cut — one nudge from another mark, so this label moves the cut most' }],
-    ['live_sample', { label: 'LIVE SAMPLE', why: 'A random sample of the rack’s live verdicts — how often its marks are right is measured on these' }],
-    ['challenger', { label: 'CHALLENGER', why: 'The checkpoint waiting to be promoted would have answered this live turn the other way than the served model did' }],
-    ['suspect', { label: 'SUSPECT', why: 'A check that reads only the text, trained on Sonnet’s other labels, doubts this one — likely mislabelled' }],
+    [
+        'uncertain',
+        {
+            label: 'UNCERTAIN',
+            why: 'Laya’s score sits within 0.10 of a cut — one nudge from another mark, so this label moves the cut most',
+        },
+    ],
+    [
+        'live_sample',
+        { label: 'LIVE SAMPLE', why: 'A random sample of the rack’s live verdicts — how often its marks are right is measured on these' },
+    ],
+    [
+        'challenger',
+        {
+            label: 'CHALLENGER',
+            why: 'The checkpoint waiting to be promoted would have answered this live turn the other way than the served model did',
+        },
+    ],
+    [
+        'suspect',
+        {
+            label: 'SUSPECT',
+            why: 'A check that reads only the text, trained on Sonnet’s other labels, doubts this one — likely mislabelled',
+        },
+    ],
     ['disagree', { label: 'DISAGREE', why: 'Laya’s current score disagrees with Sonnet’s label' }],
     ['golden', { label: 'GOLDEN', why: 'A golden case the served model got wrong, or a new one that counts once you AGREE' }],
-    ['flagged', { label: 'LAYA FLAGGED', why: 'Laya’s score reached the flagging threshold on that turn; review it to catch false alarms' }],
-    ['unflagged', { label: 'NEVER FLAGGED', why: 'Laya’s score stayed below the flagging threshold on that turn; sampled to catch missed work, not confirmed correct' }],
+    [
+        'flagged',
+        { label: 'LAYA FLAGGED', why: 'Laya’s score reached the flagging threshold on that turn; review it to catch false alarms' },
+    ],
+    [
+        'unflagged',
+        {
+            label: 'NEVER FLAGGED',
+            why: 'Laya’s score stayed below the flagging threshold on that turn; sampled to catch missed work, not confirmed correct',
+        },
+    ],
     ['rest', { label: 'BACKLOG', why: 'Not sampled: the rest of the labelled texts' }],
 ]);
 
@@ -481,7 +531,9 @@ export function kappa_readout(k: number | null, n: number, min: number, options:
     const { no_pairs_hint, ci } = options;
     if (k !== null) {
         const over = `Cohen’s κ over ${n} paired answers`;
-        return ci ? { text: `${k.toFixed(2)} ±${ci.half_width.toFixed(2)}`, title: `${over} · ${interval_words(ci)}` } : { text: k.toFixed(2), title: over };
+        return ci
+            ? { text: `${k.toFixed(2)} ±${ci.half_width.toFixed(2)}`, title: `${over} · ${interval_words(ci)}` }
+            : { text: k.toFixed(2), title: over };
     }
     if (n === 0 && no_pairs_hint) return { text: '—', title: no_pairs_hint };
     if (n < min) return { text: '—', title: `after ${min} paired answers (${n} so far)` };
@@ -575,7 +627,7 @@ export interface UndoEntry {
  */
 export function undo_target(
     stack: readonly UndoEntry[],
-    stats: ReviewStats | null,
+    stats: ReviewStats | null
 ): { answer_id: string; surface: string; wave?: true } | null {
     const top = stack.at(-1);
     if (top) return { answer_id: top.answer_id, surface: top.surface, ...(top.wave ? { wave: true as const } : {}) };
@@ -624,7 +676,11 @@ export interface DeckDown {
 const RESTART_HOW = 'Restart the bridge';
 
 /** The gate's three ways to stand in the way, by its state when the call failed (`open` = Chrome's prompt is up). */
-const GATE_HEADS: Readonly<Record<LocalAccessState, string>> = { locked: 'LOCAL TOOLS OFF', denied: 'LOCAL TOOLS BLOCKED', open: 'BROWSER PROMPT' };
+const GATE_HEADS: Readonly<Record<LocalAccessState, string>> = {
+    locked: 'LOCAL TOOLS OFF',
+    denied: 'LOCAL TOOLS BLOCKED',
+    open: 'BROWSER PROMPT',
+};
 
 /**
  * One down state per failure kind (`LayaFailKind`): a mono head, the why, and the remedy. `access` is the gate's
@@ -644,9 +700,19 @@ export function deck_down(f: LayaFail<unknown>, access: LocalAccessState): DeckD
             // The error carries the remedy inline (for one-line surfaces); here `how` is its one telling.
             return { ...base, head: 'BRIDGE TOO OLD', why: 'The running bridge predates this Laya route', how: RESTART_HOW };
         case 'invalid':
-            return { ...base, head: 'UNREADABLE ANSWER', why: f.error, how: 'This page and the bridge disagree on the wire: rebuild the page, or restart the bridge' };
+            return {
+                ...base,
+                head: 'UNREADABLE ANSWER',
+                why: f.error,
+                how: 'This page and the bridge disagree on the wire: rebuild the page, or restart the bridge',
+            };
         case 'refused':
-            return { ...base, head: f.code ? f.code.replaceAll('_', ' ').toUpperCase() : `REFUSED · ${f.status}`, why: f.error, how: f.hint };
+            return {
+                ...base,
+                head: f.code ? f.code.replaceAll('_', ' ').toUpperCase() : `REFUSED · ${f.status}`,
+                why: f.error,
+                how: f.hint,
+            };
     }
 }
 
@@ -690,7 +756,12 @@ export function verdict_caption(card: ReviewCard, verdict: RecentVerdict): strin
     return `${said} · ${side}${all}${card.stratum === 'sample' ? ' · counts toward κ' : ''}`;
 }
 
-const GRADE_WORDS: Readonly<Record<(typeof REVIEW_GRADES)[number], string>> = { done: 'DONE', read: 'READ', running: 'RUNNING', you: 'NEEDS YOU' };
+const GRADE_WORDS: Readonly<Record<(typeof REVIEW_GRADES)[number], string>> = {
+    done: 'DONE',
+    read: 'READ',
+    running: 'RUNNING',
+    you: 'NEEDS YOU',
+};
 
 /**
  * `NEEDS YOU 2/20 ▲` while an OPEN half is short of its floor: the live cards lean its way until it has it, so the
@@ -726,7 +797,14 @@ export interface RetestChoice {
 }
 
 /** The one choice a surface without OPEN halves adds: a plain OPEN. */
-const PLAIN_OPEN: RetestChoice = { id: 'open', label: 'OPEN', key: 'O', title: 'Something is still not done', caption: 'Something is still not done', open: true };
+const PLAIN_OPEN: RetestChoice = {
+    id: 'open',
+    label: 'OPEN',
+    key: 'O',
+    title: 'Something is still not done',
+    caption: 'Something is still not done',
+    open: true,
+};
 
 /**
  * A retest card's answers: the RECENT list's verdicts where the surface takes the halves (so both looks can be
@@ -737,11 +815,22 @@ export function retest_choices(card: Pick<ReviewRetestCard, 'needs'>): RetestCho
     for (const v of RECENT_VERDICTS) {
         const half = v.verdict === 'running' || v.verdict === 'you' || v.verdict === 'read' ? v.verdict : null;
         if (half !== null && !card.needs.includes(half)) continue;
-        const choice: RetestChoice = { id: v.verdict, label: v.label, key: v.key, title: v.title, caption: v.caption, open: v.verdict === 'skip' ? null : is_open_verdict(v.verdict) };
+        const choice: RetestChoice = {
+            id: v.verdict,
+            label: v.label,
+            key: v.key,
+            title: v.title,
+            caption: v.caption,
+            open: v.verdict === 'skip' ? null : is_open_verdict(v.verdict),
+        };
         if (half !== null) choice.needs = half;
         if (v.verdict === 'skip') {
             if (card.needs.length === 0) choices.push(PLAIN_OPEN);
-            choices.push({ ...choice, title: 'Cannot say from this text: no second answer is recorded', caption: 'Cannot say: no second answer' });
+            choices.push({
+                ...choice,
+                title: 'Cannot say from this text: no second answer is recorded',
+                caption: 'Cannot say: no second answer',
+            });
         } else choices.push(choice);
     }
     return choices;
@@ -760,7 +849,8 @@ export function retest_request(card: ReviewRetestCard, choice: RetestChoice): Re
 }
 
 /** What the operator is told a retest card is, where a deck card names its reference. */
-export const RETEST_NOTE = 'You graded this one at least a week ago. Grade it again from the text alone: your first answer, Sonnet’s label and Laya’s score are hidden until the two are compared.';
+export const RETEST_NOTE =
+    'You graded this one at least a week ago. Grade it again from the text alone: your first answer, Sonnet’s label and Laya’s score are hidden until the two are compared.';
 
 /**
  * κ SELF: the operator's agreement with their own earlier label on OPEN against DONE, from the blind retests, and in

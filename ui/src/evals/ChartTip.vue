@@ -10,7 +10,7 @@ const props = defineProps<{ x: number; y: number; box_width: number; head: strin
 const style = computed(() =>
     props.x > props.box_width / 2
         ? { right: `${props.box_width - props.x + 14}px`, top: `${props.y}px` }
-        : { left: `${props.x + 14}px`, top: `${props.y}px` },
+        : { left: `${props.x + 14}px`, top: `${props.y}px` }
 );
 </script>
 

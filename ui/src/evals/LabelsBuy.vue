@@ -41,7 +41,10 @@ function plot_of(gain: LabelGain, row: GainRow): { ends: [string, string]; whisk
               ];
     return {
         ends: [String(domain[0]), String(domain[1])],
-        whiskers: [...whisker(row.base, PLOT.base_y, gain.base.name, gain.base.label), ...whisker(row.tune, PLOT.tune_y, gain.tune.name, gain.tune.label)],
+        whiskers: [
+            ...whisker(row.base, PLOT.base_y, gain.base.name, gain.base.label),
+            ...whisker(row.tune, PLOT.tune_y, gain.tune.name, gain.tune.label),
+        ],
     };
 }
 
@@ -52,9 +55,13 @@ const tables = computed(() => props.gains.map((gain) => ({ gain, rows: gain.rows
     <p v-if="gains.length === 0" class="ev-empty">This set scored no fine-tune beside the model it was trained from.</p>
     <div v-for="{ gain, rows } in tables" :key="gain.tune.name" class="ev-gain">
         <p class="ev-gain__pair">
-            <span class="ev-voter"><i class="ev-swatch" :style="{ background: series_color(slots[gain.base.name]) }"></i>{{ gain.base.label }}</span>
+            <span class="ev-voter"
+                ><i class="ev-swatch" :style="{ background: series_color(slots[gain.base.name]) }"></i>{{ gain.base.label }}</span
+            >
             <span class="ev-gain__arrow">+ {{ fmt_labels(gain.labels) }} →</span>
-            <span class="ev-voter"><i class="ev-swatch" :style="{ background: series_color(slots[gain.tune.name]) }"></i>{{ gain.tune.label }}</span>
+            <span class="ev-voter"
+                ><i class="ev-swatch" :style="{ background: series_color(slots[gain.tune.name]) }"></i>{{ gain.tune.label }}</span
+            >
         </p>
         <div class="ev-scroll">
             <table class="ev-table ev-matrix">
@@ -87,7 +94,15 @@ const tables = computed(() => props.gains.map((gain) => ({ gain, rows: gain.rows
                                 <text :x="PLOT.width - PLOT.right" :y="PLOT.axis_y + 18" text-anchor="end">{{ plot.ends[1] }}</text>
                                 <g v-for="whisker in plot.whiskers" :key="whisker.y">
                                     <title>{{ whisker.spoken }}</title>
-                                    <line :x1="whisker.lo" :x2="whisker.hi" :y1="whisker.y" :y2="whisker.y" :stroke="whisker.color" stroke-width="2" stroke-linecap="round" />
+                                    <line
+                                        :x1="whisker.lo"
+                                        :x2="whisker.hi"
+                                        :y1="whisker.y"
+                                        :y2="whisker.y"
+                                        :stroke="whisker.color"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                    />
                                     <circle class="ev-dot" :cx="whisker.at" :cy="whisker.y" r="6" :fill="whisker.color" />
                                 </g>
                             </svg>
@@ -97,14 +112,18 @@ const tables = computed(() => props.gains.map((gain) => ({ gain, rows: gain.rows
                                 <span class="ev-value">{{ fmt_fixed(row.tune.value, row.metric.digits) }}</span>
                                 <span class="ev-sub ev-num">{{ fmt_interval(row.tune, row.metric.digits) }}</span>
                                 <span v-if="row.delta !== null" class="ev-sub ev-num ev-matrix__narrow">
-                                    {{ fmt_delta(row.delta, row.metric.digits) }}<template v-if="row.better !== null"> · {{ row.better ? 'better' : 'worse' }}</template>
+                                    {{ fmt_delta(row.delta, row.metric.digits)
+                                    }}<template v-if="row.better !== null"> · {{ row.better ? 'better' : 'worse' }}</template>
                                 </span>
                             </template>
                             <template v-else>—</template>
                         </td>
                         <td class="ev-matrix__wide">
                             <template v-if="row.delta !== null">
-                                <span class="ev-value" :class="row.better === null ? '' : row.better ? 'ev-delta--better' : 'ev-delta--worse'">
+                                <span
+                                    class="ev-value"
+                                    :class="row.better === null ? '' : row.better ? 'ev-delta--better' : 'ev-delta--worse'"
+                                >
                                     {{ fmt_delta(row.delta, row.metric.digits) }}
                                     <template v-if="row.better !== null">{{ row.better ? '· better' : '· worse' }}</template>
                                 </span>

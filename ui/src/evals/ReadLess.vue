@@ -24,7 +24,11 @@ const LABEL_MIN_PX = 58;
 const bar = ref<HTMLElement | null>(null);
 const bar_width = use_width(bar, 760);
 const view = computed(() => read_less(props.rack));
-const parts = computed(() => view.value.parts.filter((part) => part.n > 0).map((part) => ({ ...part, label: PART_LABEL[part.key], fits: part.share * bar_width.value >= LABEL_MIN_PX })));
+const parts = computed(() =>
+    view.value.parts
+        .filter((part) => part.n > 0)
+        .map((part) => ({ ...part, label: PART_LABEL[part.key], fits: part.share * bar_width.value >= LABEL_MIN_PX }))
+);
 const spoken = computed(() => parts.value.map((part) => `${part.label}: ${fmt_count(part.n)}, ${fmt_share(part.share)}`).join('. '));
 </script>
 
@@ -33,13 +37,20 @@ const spoken = computed(() => parts.value.map((part) => `${part.label}: ${fmt_co
         <div class="ev-hero">
             <span class="ev-hero__figure">{{ fmt_share(view.kept_share) }}</span>
             <p class="ev-hero__caption">
-                of {{ fmt_count(view.judged) }} turn ends never reached the operator. Laya judged each one on the operator's machine and showed a ⚠️ for
-                {{ fmt_count(view.reached) }}.
+                of {{ fmt_count(view.judged) }} turn ends never reached the operator. Laya judged each one on the operator's machine and
+                showed a ⚠️ for {{ fmt_count(view.reached) }}.
             </p>
         </div>
 
         <div ref="bar" class="ev-split" role="img" :aria-label="`Every judged turn end, by verdict. ${spoken}.`">
-            <div v-for="part in parts" :key="part.key" class="ev-split__part" :data-part="part.key" :style="{ flex: `${part.n} 0 0` }" :title="`${part.label}: ${fmt_count(part.n)} (${fmt_share(part.share)})`">
+            <div
+                v-for="part in parts"
+                :key="part.key"
+                class="ev-split__part"
+                :data-part="part.key"
+                :style="{ flex: `${part.n} 0 0` }"
+                :title="`${part.label}: ${fmt_count(part.n)} (${fmt_share(part.share)})`"
+            >
                 <template v-if="part.fits">{{ fmt_share(part.share) }}</template>
             </div>
         </div>

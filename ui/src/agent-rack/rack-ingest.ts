@@ -50,14 +50,12 @@ export function augment_rack_sessions(
     sessions: SessionStatus[],
     pending_new: string | null,
     worktree_state: WorktreeState | null,
-    pending_profile: string | null = null,
+    pending_profile: string | null = null
 ): { sessions: SessionStatus[]; pending_new: string | null } {
     const live = sessions.filter(is_live).map((s) => s.session);
     // The bridge has caught up — the optimistic row is now the real one.
     const pending = pending_new && live.includes(pending_new) ? null : pending_new;
-    let next = pending && !sessions.some((s) => s.session === pending)
-        ? [...sessions, optimistic_row(pending, pending_profile)]
-        : sessions;
+    let next = pending && !sessions.some((s) => s.session === pending) ? [...sessions, optimistic_row(pending, pending_profile)] : sessions;
     for (const session of creating_sessions(worktree_state)) {
         if (next.some((s) => s.session === session)) continue;
         if (next === sessions) next = [...sessions];

@@ -109,13 +109,23 @@ const offline = ref(false);
 const attempt = ref(0);
 const dragging = ref(false);
 const map_open = ref(true);
-try { map_open.value = localStorage.getItem('tldrack:activity-map') !== 'off'; } catch { /* default */ }
+try {
+    map_open.value = localStorage.getItem('tldrack:activity-map') !== 'off';
+} catch {
+    /* default */
+}
 const map_available = computed(() => props.agent?.live && !is_service_session(props.agent.session));
 const map_visible = computed(() => !!(map_open.value && map_available.value && props.agent));
-const document_visible = computed(() => !props.src || offline.value || !hello.value || hello.value.has_content || artifact_shelf.value === null);
+const document_visible = computed(
+    () => !props.src || offline.value || !hello.value || hello.value.has_content || artifact_shelf.value === null
+);
 function toggle_map(): void {
     map_open.value = !map_open.value;
-    try { localStorage.setItem('tldrack:activity-map', map_open.value ? 'on' : 'off'); } catch { /* session only */ }
+    try {
+        localStorage.setItem('tldrack:activity-map', map_open.value ? 'on' : 'off');
+    } catch {
+        /* session only */
+    }
 }
 
 let hello_timer: ReturnType<typeof setTimeout> | null = null;
@@ -151,9 +161,14 @@ function on_message(event: MessageEvent): void {
     if (!parsed || parsed.session !== props.session) return;
     hello.value = parsed;
     artifact_shelf.value = parse_canvas_artifacts(event.data.shelf);
-    frame.value.contentWindow?.postMessage({
-        type: 'tldrack-canvas-artifacts', session: props.session, external: artifact_shelf.value !== null,
-    }, event.origin);
+    frame.value.contentWindow?.postMessage(
+        {
+            type: 'tldrack-canvas-artifacts',
+            session: props.session,
+            external: artifact_shelf.value !== null,
+        },
+        event.origin
+    );
     if (hello_timer) {
         clearTimeout(hello_timer);
         hello_timer = null;
@@ -211,12 +226,7 @@ function nudge(delta: number): void {
 </script>
 
 <template>
-    <section
-        ref="pane"
-        class="canvas"
-        :class="[`canvas--${layout}`, { 'canvas--dragging': dragging }]"
-        aria-label="Agent canvas"
-    >
+    <section ref="pane" class="canvas" :class="[`canvas--${layout}`, { 'canvas--dragging': dragging }]" aria-label="Agent canvas">
         <div
             class="canvas__grip"
             role="separator"
@@ -234,66 +244,109 @@ function nudge(delta: number): void {
             @keydown.left.prevent="!horizontal && nudge(16)"
             @keydown.right.prevent="!horizontal && nudge(-16)"
         ></div>
-        <div class="canvas__content" tabindex="0"
-            :aria-label="office_on ? '3D office, artifacts, activity map and canvas content' : 'Artifacts, activity map and canvas content'">
-            <span
-                v-if="question"
-                class="fui-tag fui-tag--warn canvas__ask"
-                :title="`The agent is asking: ${question}`"
-            >
+        <div
+            class="canvas__content"
+            tabindex="0"
+            :aria-label="office_on ? '3D office, artifacts, activity map and canvas content' : 'Artifacts, activity map and canvas content'"
+        >
+            <span v-if="question" class="fui-tag fui-tag--warn canvas__ask" :title="`The agent is asking: ${question}`">
                 🙋 {{ question }}
             </span>
             <div class="canvas__office" :class="{ 'canvas__office--on': office_on }">
                 <div class="canvas__tools" role="group" aria-label="View controls">
                     <!-- Always in the row, so the buttons beside it never shift: with no live agent open it is off and says why. -->
-                    <button class="fui-control canvas__view-toggle" type="button"
+                    <button
+                        class="fui-control canvas__view-toggle"
+                        type="button"
                         :disabled="!map_available"
                         :aria-pressed="map_open"
-                        :title="!map_available ? 'The activity map is one live agent’s: open one in the list to see it' : office_on ? 'Show or hide the compact activity map below the 3D office' : 'Show or hide the compact activity map'"
-                        @click="toggle_map">
+                        :title="
+                            !map_available
+                                ? 'The activity map is one live agent’s: open one in the list to see it'
+                                : office_on
+                                  ? 'Show or hide the compact activity map below the 3D office'
+                                  : 'Show or hide the compact activity map'
+                        "
+                        @click="toggle_map"
+                    >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5l6-3 6 3 6-3v17l-6 3-6-3-6 3zM9 2v17M15 5v17" /></svg>
                         MAP
                     </button>
-                    <button class="fui-control canvas__view-toggle" type="button"
+                    <button
+                        class="fui-control canvas__view-toggle"
+                        type="button"
                         :aria-pressed="office_on"
                         :title="office_on ? 'Hide the 3D office' : 'Show the 3D office'"
-                        @click="toggle_office">
+                        @click="toggle_office"
+                    >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" /></svg>
                         3D view
                     </button>
-                    <button class="fui-control canvas__view-toggle" type="button"
+                    <button
+                        class="fui-control canvas__view-toggle"
+                        type="button"
                         title="Laya training: start a retrain, watch it, and read any model's results (opens a window)"
-                        @click="open_training">
+                        @click="open_training"
+                    >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-8" /></svg>
                         TRAINING
                     </button>
-                    <button class="fui-control canvas__view-toggle" type="button"
+                    <button
+                        class="fui-control canvas__view-toggle"
+                        type="button"
                         title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
-                        @click="open_plans">
+                        @click="open_plans"
+                    >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4M9 2h6v5H9zM9 12h6M9 16h4" /></svg>
                         PLANS
                     </button>
-                    <button class="fui-control canvas__view-toggle" type="button"
-                        :title="review_blocked ? 'The browser blocked the REVIEW window: allow popups for this page, then press again' : 'Laya review: grade the local model’s verdicts. Brings an open REVIEW window forward where it stands (opens a window)'"
-                        @click="open_review">
+                    <button
+                        class="fui-control canvas__view-toggle"
+                        type="button"
+                        :title="
+                            review_blocked
+                                ? 'The browser blocked the REVIEW window: allow popups for this page, then press again'
+                                : 'Laya review: grade the local model’s verdicts. Brings an open REVIEW window forward where it stands (opens a window)'
+                        "
+                        @click="open_review"
+                    >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM8 12l3 3 5-6" /></svg>
                         REVIEW
                     </button>
                 </div>
-                <CanvasResizableSection v-if="office_on" section="office" label="3D office" default_height="clamp(360px, 100cqw, 720px)"
-                    @dragging="section_dragging">
-                    <AgentOfficeView embedded :rack="rack" :stale="stale" @select="emit('select', $event)"
+                <CanvasResizableSection
+                    v-if="office_on"
+                    section="office"
+                    label="3D office"
+                    default_height="clamp(360px, 100cqw, 720px)"
+                    @dragging="section_dragging"
+                >
+                    <AgentOfficeView
+                        embedded
+                        :rack="rack"
+                        :stale="stale"
+                        @select="emit('select', $event)"
                         @action="(action, session) => emit('office_action', action, session)"
-                        @repo="(value: string) => emit('office_repo', value)" />
+                        @repo="(value: string) => emit('office_repo', value)"
+                    />
                 </CanvasResizableSection>
             </div>
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
-            <CanvasResizableSection v-show="artifacts_visible || map_visible" section="details" label="Artifacts and activity map"
-                :default_height="map_visible ? 'auto' : 'clamp(280px, 75cqw, 420px)'" @dragging="section_dragging">
+            <CanvasResizableSection
+                v-show="artifacts_visible || map_visible"
+                section="details"
+                label="Artifacts and activity map"
+                :default_height="map_visible ? 'auto' : 'clamp(280px, 75cqw, 420px)'"
+                @dragging="section_dragging"
+            >
                 <CanvasDetailsRow :map_visible="map_visible" :artifacts_visible="artifacts_visible" @dragging="section_dragging">
                     <template #map><AgentActivityMap v-if="map_visible && agent" compact :agent="agent" :stale="stale" /></template>
                     <template #artifacts>
-                        <AgentArtifactShelf v-if="artifacts_visible && artifact_shelf" :shelf="artifact_shelf" :bridge_origin="bridge_origin" />
+                        <AgentArtifactShelf
+                            v-if="artifacts_visible && artifact_shelf"
+                            :shelf="artifact_shelf"
+                            :bridge_origin="bridge_origin"
+                        />
                     </template>
                 </CanvasDetailsRow>
             </CanvasResizableSection>
@@ -303,8 +356,13 @@ function nudge(delta: number): void {
             <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <div :id="PLAN_SLOT_ID" class="canvas__next" />
             <div :id="NEXT_STEP_SLOT_ID" class="canvas__next" />
-            <CanvasResizableSection v-show="document_visible" section="document" label="Canvas content"
-                default_height="clamp(240px, 70cqw, 480px)" @dragging="section_dragging">
+            <CanvasResizableSection
+                v-show="document_visible"
+                section="document"
+                label="Canvas content"
+                default_height="clamp(240px, 70cqw, 480px)"
+                @dragging="section_dragging"
+            >
                 <p v-if="!src" class="canvas__note">NO AGENT FOCUSED</p>
                 <p
                     v-else-if="offline"
@@ -347,32 +405,66 @@ function nudge(delta: number): void {
     border-left: 1px solid rgba(147, 255, 212, 0.18);
 }
 
-.canvas__office { position: relative; }
-.canvas__tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+.canvas__office {
+    position: relative;
+}
+.canvas__tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+}
 /* Share the stage only when the full row fits beside OFFICE | REPO and FIT.
    A narrow canvas gives the buttons their own space above the scene. */
 @container (min-width: 740px) {
     .canvas__office--on .canvas__tools {
-        position: absolute; z-index: 3; top: 8px; left: 8px; right: 230px; padding: 0;
+        position: absolute;
+        z-index: 3;
+        top: 8px;
+        left: 8px;
+        right: 230px;
+        padding: 0;
         pointer-events: none;
     }
 }
-.canvas__view-toggle { flex: none; min-height: 32px; pointer-events: auto; text-transform: uppercase; }
-.canvas__view-toggle svg {
-    width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8;
-    stroke-linecap: round; stroke-linejoin: round;
+.canvas__view-toggle {
+    flex: none;
+    min-height: 32px;
+    pointer-events: auto;
+    text-transform: uppercase;
 }
-.canvas__view-toggle[aria-pressed="true"]:enabled {
+.canvas__view-toggle svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.canvas__view-toggle[aria-pressed='true']:enabled {
     --fui-edge: var(--color-accent-green);
     color: var(--fui-edge);
 }
-.canvas__view-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.canvas__view-toggle:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
 @container (max-width: 490px) {
-    .canvas__tools { gap: 4px; }
-    .canvas__view-toggle { padding-inline: 5px; gap: 4px; font-size: 11px; letter-spacing: .035em; }
+    .canvas__tools {
+        gap: 4px;
+    }
+    .canvas__view-toggle {
+        padding-inline: 5px;
+        gap: 4px;
+        font-size: 11px;
+        letter-spacing: 0.035em;
+    }
 }
 @media (pointer: coarse) {
-    .canvas__view-toggle { min-height: 44px; }
+    .canvas__view-toggle {
+        min-height: 44px;
+    }
 }
 .canvas__ask {
     display: block;
@@ -394,8 +486,17 @@ function nudge(delta: number): void {
     min-width: 0;
 }
 /* The cards and views share a strip; the framed reader keeps its document scroll and dialogs. */
-.canvas__content { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; scrollbar-width: none; container-type: inline-size; }
-.canvas__content::-webkit-scrollbar { display: none; }
+.canvas__content {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    scrollbar-width: none;
+    container-type: inline-size;
+}
+.canvas__content::-webkit-scrollbar {
+    display: none;
+}
 .canvas__frame {
     display: block;
     width: 100%;
@@ -403,7 +504,8 @@ function nudge(delta: number): void {
     border: 0;
     background: var(--rack-surface);
 }
-.canvas--dragging :deep(iframe), .canvas--dragging :deep(canvas) {
+.canvas--dragging :deep(iframe),
+.canvas--dragging :deep(canvas) {
     pointer-events: none;
 }
 .canvas__note {

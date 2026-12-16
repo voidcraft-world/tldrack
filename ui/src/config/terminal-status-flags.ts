@@ -124,8 +124,7 @@ export function display_state_color(state: TerminalDisplayState): number {
         case 'unknown':
             return flags.unknown_color;
         default: {
-            const unhandled: never = state;
-            void unhandled;
+            state satisfies never;
             // A word from a newer bridge that slipped past `as_hook_state`: grey, never a crash.
             return flags.unknown_color;
         }
@@ -155,8 +154,7 @@ export function display_state_emoji(state: TerminalDisplayState): string {
         case 'unknown':
             return '◌'; // the bridge has nothing on it (a plain shell, no hooks)
         default: {
-            const unhandled: never = state;
-            void unhandled;
+            state satisfies never;
             return '◌';
         }
     }
@@ -171,11 +169,7 @@ export const FRESH_SESSION_EMOJI = '🆕';
 
 /** Does 🆕 replace this row's ○? Idle, live rows the bridge marked `fresh`
  *  (`tldrack/main.py` § Fresh sessions owns when). */
-export function fresh_session_shown(
-    state: TerminalDisplayState | undefined,
-    fresh: boolean | undefined,
-    dead: boolean,
-): boolean {
+export function fresh_session_shown(state: TerminalDisplayState | undefined, fresh: boolean | undefined, dead: boolean): boolean {
     return fresh === true && !dead && state === 'free';
 }
 
@@ -212,7 +206,7 @@ export function open_work_mark_kind(
     state: TerminalDisplayState | undefined,
     open_work: boolean | null | undefined,
     dead: boolean,
-    mark: OpenWorkMarkInput = {},
+    mark: OpenWorkMarkInput = {}
 ): 'warning' | 'waiting' | 'seen' | null {
     if (!TERMINAL_STATUS_FLAGS.open_work_badge || open_work !== true || dead) return null;
     if (state !== 'done' && state !== 'free' && state !== 'background') return null;
@@ -226,7 +220,7 @@ export function open_work_badge_shown(
     state: TerminalDisplayState | undefined,
     open_work: boolean | null | undefined,
     dead: boolean,
-    mark: OpenWorkMarkInput = {},
+    mark: OpenWorkMarkInput = {}
 ): boolean {
     return open_work_mark_kind(state, open_work, dead, mark) === 'warning';
 }
@@ -236,7 +230,7 @@ export function open_work_waiting_shown(
     state: TerminalDisplayState | undefined,
     open_work: boolean | null | undefined,
     dead: boolean,
-    mark: OpenWorkMarkInput = {},
+    mark: OpenWorkMarkInput = {}
 ): boolean {
     return open_work_mark_kind(state, open_work, dead, mark) === 'waiting';
 }
@@ -279,10 +273,9 @@ export const WORK_DONE_EMOJI = { done: '✅', free: '☑️' } as const;
 export function work_done_shown(
     state: TerminalDisplayState | undefined,
     work_done: boolean | null | undefined,
-    dead: boolean,
+    dead: boolean
 ): state is 'done' | 'free' {
-    return TERMINAL_STATUS_FLAGS.work_done_mark && work_done === true && !dead
-        && (state === 'done' || state === 'free');
+    return TERMINAL_STATUS_FLAGS.work_done_mark && work_done === true && !dead && (state === 'done' || state === 'free');
 }
 
 /**
@@ -304,7 +297,7 @@ export const ANSWER_READ_EMOJI = {
 export function answer_to_read_shown(
     state: TerminalDisplayState | undefined,
     work_done: { answer?: true } | null | undefined,
-    dead: boolean,
+    dead: boolean
 ): state is 'done' | 'free' {
     return work_done?.answer === true && work_done_shown(state, true, dead);
 }
@@ -317,7 +310,7 @@ const LABELLED_DONE = 'you marked it done';
 export function answer_read_shown(
     state: TerminalDisplayState | undefined,
     work_done: { read?: true } | null | undefined,
-    dead: boolean,
+    dead: boolean
 ): state is 'done' | 'free' {
     return work_done?.read === true && work_done_shown(state, true, dead);
 }
@@ -372,7 +365,7 @@ export type StopFailurePhase = keyof typeof STOP_FAILURE_EMOJI;
 export function stop_failure_shown(
     state: TerminalDisplayState | undefined,
     stop_failure: StopFailure | null | undefined,
-    dead: boolean,
+    dead: boolean
 ): boolean {
     return !!stop_failure && !dead && (state === 'done' || state === 'free' || state === 'background');
 }

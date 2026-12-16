@@ -57,7 +57,10 @@ export function mount_rack_window(target: string | Element, options: RackWindowO
 }
 
 export function mount_rack_frame(target: string | Element, options: { settings?: RackSettingsSlot } = {}): App {
-    const transport = with_profile_availability(with_launch_directories(create_iframe_transport(), (path) => `${bridge_origin()}${path}`), (path) => `${bridge_origin()}${path}`);
+    const transport = with_profile_availability(
+        with_launch_directories(create_iframe_transport(), (path) => `${bridge_origin()}${path}`),
+        (path) => `${bridge_origin()}${path}`
+    );
     // A render-function ROOT, not `createApp(AgentRackComponent, props)`: root props are a plain
     // static object, which Vue neither tracks nor unwraps, so the FONT and RENDER controls would
     // freeze at their first value. This wrapper owns the state and re-renders on change.
@@ -87,15 +90,19 @@ export function mount_rack_frame(target: string | Element, options: { settings?:
             });
 
             return () =>
-                h(AgentRackComponent, {
-                    transport,
-                    render_options: render_options.value,
-                    'onUpdate:render_options': (next: TerminalRenderOptions) => {
-                        render_options.value = next; // optimistic, so the slider tracks the drag
-                        last_sent = serialize_render_options(next);
-                        transport.send('render', undefined, JSON.stringify(next));
+                h(
+                    AgentRackComponent,
+                    {
+                        transport,
+                        render_options: render_options.value,
+                        'onUpdate:render_options': (next: TerminalRenderOptions) => {
+                            render_options.value = next; // optimistic, so the slider tracks the drag
+                            last_sent = serialize_render_options(next);
+                            transport.send('render', undefined, JSON.stringify(next));
+                        },
                     },
-                }, options.settings ? { settings: options.settings } : {});
+                    options.settings ? { settings: options.settings } : {}
+                );
         },
     });
     app.mount(target);

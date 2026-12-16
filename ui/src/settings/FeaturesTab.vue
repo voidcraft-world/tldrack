@@ -1,6 +1,12 @@
 <template>
     <section class="sd-bar" aria-labelledby="st-preset-title">
-        <h2 id="st-preset-title" class="fui-techtext st-card__title" title="Each preset sets this browser and the bridge in one press, and takes two presses.">Presets</h2>
+        <h2
+            id="st-preset-title"
+            class="fui-techtext st-card__title"
+            title="Each preset sets this browser and the bridge in one press, and takes two presses."
+        >
+            Presets
+        </h2>
         <button
             v-for="preset in PRESETS"
             :key="preset"
@@ -46,9 +52,24 @@
                 </span>
             </div>
             <ul class="sd-cells sd-cells--one">
-                <SettingRow id="st-office" name="3D office" :lines="BROWSER_LINES.office" :open="open === 'browser:office'" @toggle="toggle('browser:office')">
-                    <template #readout><span class="fui-count" title="Costs a GPU: the scene is drawn on every frame while the office is on screen">GPU</span></template>
-                    <SettingSwitch :on="prefs.office" label="3D office" describedby="st-office-text" @set="(on) => set_prefs({ ...prefs, office: on })" />
+                <SettingRow
+                    id="st-office"
+                    name="3D office"
+                    :lines="BROWSER_LINES.office"
+                    :open="open === 'browser:office'"
+                    @toggle="toggle('browser:office')"
+                >
+                    <template #readout
+                        ><span class="fui-count" title="Costs a GPU: the scene is drawn on every frame while the office is on screen"
+                            >GPU</span
+                        ></template
+                    >
+                    <SettingSwitch
+                        :on="prefs.office"
+                        label="3D office"
+                        describedby="st-office-text"
+                        @set="(on) => set_prefs({ ...prefs, office: on })"
+                    />
                 </SettingRow>
                 <SettingRow
                     id="st-office-quality"
@@ -65,8 +86,19 @@
                         @set="(quality) => set_prefs({ ...prefs, office_quality: quality })"
                     />
                 </SettingRow>
-                <SettingRow id="st-motion" name="Motion" :lines="BROWSER_LINES.motion" :open="open === 'browser:motion'" @toggle="toggle('browser:motion')">
-                    <SettingSwitch :on="prefs.motion" label="Motion" describedby="st-motion-text" @set="(on) => set_prefs({ ...prefs, motion: on })" />
+                <SettingRow
+                    id="st-motion"
+                    name="Motion"
+                    :lines="BROWSER_LINES.motion"
+                    :open="open === 'browser:motion'"
+                    @toggle="toggle('browser:motion')"
+                >
+                    <SettingSwitch
+                        :on="prefs.motion"
+                        label="Motion"
+                        describedby="st-motion-text"
+                        @set="(on) => set_prefs({ ...prefs, motion: on })"
+                    />
                 </SettingRow>
             </ul>
         </section>
@@ -83,7 +115,9 @@
             <RestartCommand :why="RESTART_TO_LIST" />
         </div>
         <p v-if="!problem && loading" class="lr-loading">Reading the bridge’s switches…</p>
-        <p v-else-if="!problem" class="lr-loading" title="Nothing read yet"><span aria-hidden="true">—</span><span class="st-sr">Nothing read yet</span></p>
+        <p v-else-if="!problem" class="lr-loading" title="Nothing read yet">
+            <span aria-hidden="true">—</span><span class="st-sr">Nothing read yet</span>
+        </p>
     </section>
 
     <template v-else>
@@ -94,11 +128,24 @@
         <p v-if="groups.length === 0 && !plugins" class="lr-loading">This bridge offers no switches.</p>
 
         <h3>Bridge · All devices</h3>
-        <section v-for="(group, group_index) in groups" :key="group.id" class="fui-panel st-card" :aria-labelledby="`st-group-${group_index}`">
+        <section
+            v-for="(group, group_index) in groups"
+            :key="group.id"
+            class="fui-panel st-card"
+            :aria-labelledby="`st-group-${group_index}`"
+        >
             <div class="st-card__head">
-                <h2 :id="`st-group-${group_index}`" class="fui-techtext st-card__title" :title="group.about || undefined">{{ group.title }}</h2>
-                <span class="fui-count" :title="`${group.tally.on} of ${group.tally.total} on`">{{ group.tally.on }}/{{ group.tally.total }} ON</span>
-                <span v-if="group.tally.restart_only" class="fui-count" title="Each of these is read once, when the bridge starts: a change waits for the next start.">
+                <h2 :id="`st-group-${group_index}`" class="fui-techtext st-card__title" :title="group.about || undefined">
+                    {{ group.title }}
+                </h2>
+                <span class="fui-count" :title="`${group.tally.on} of ${group.tally.total} on`"
+                    >{{ group.tally.on }}/{{ group.tally.total }} ON</span
+                >
+                <span
+                    v-if="group.tally.restart_only"
+                    class="fui-count"
+                    title="Each of these is read once, when the bridge starts: a change waits for the next start."
+                >
                     AT NEXT START
                 </span>
                 <template v-if="group.tally.pending">
@@ -126,7 +173,12 @@
                         <span v-if="cost_readout(feature.cost)" class="fui-count" :title="without_code_marks(`Costs: ${feature.cost}`)">
                             {{ cost_readout(feature.cost) }}
                         </span>
-                        <span v-if="waits_for_restart(feature)" class="sd-chip sd-chip--warn" :title="`Saved. It applies at the next start: ${RESTART_COMMAND}`">RESTART</span>
+                        <span
+                            v-if="waits_for_restart(feature)"
+                            class="sd-chip sd-chip--warn"
+                            :title="`Saved. It applies at the next start: ${RESTART_COMMAND}`"
+                            >RESTART</span
+                        >
                     </template>
                     <SettingSwitch
                         :on="feature.on"
@@ -141,7 +193,9 @@
 
         <section v-if="plugins" class="sd-bar" aria-labelledby="st-plugins-door">
             <h2 id="st-plugins-door" class="fui-techtext st-card__title" :title="PLUGINS_ABOUT">PLUGINS</h2>
-            <span class="fui-count" :title="`${plugins.on} of ${plugins.total} plugins switched on`">{{ plugins.on }}/{{ plugins.total }} ON</span>
+            <span class="fui-count" :title="`${plugins.on} of ${plugins.total} plugins switched on`"
+                >{{ plugins.on }}/{{ plugins.total }} ON</span
+            >
             <span
                 v-if="plugins.pending"
                 class="sd-chip sd-chip--warn"
@@ -150,7 +204,12 @@
             >
                 {{ plugins.pending }} {{ plugins.pending === 1 ? 'WAITS' : 'WAIT' }} FOR A RESTART
             </span>
-            <a class="board-btn sd-btn--row" href="#plugins" title="Open the PLUGINS tab: each plugin’s switch, whether it loaded, and RESTART BRIDGE">OPEN →</a>
+            <a
+                class="board-btn sd-btn--row"
+                href="#plugins"
+                title="Open the PLUGINS tab: each plugin’s switch, whether it loaded, and RESTART BRIDGE"
+                >OPEN →</a
+            >
         </section>
     </template>
 </template>
@@ -202,7 +261,15 @@ import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type DetailLine, type PresetId } from './feature-rows.ts';
-import { PLUGINS_ABOUT, RESTART_COMMAND, changes_needed, default_changes, group_features, lite_changes, waits_for_restart } from './features-client.ts';
+import {
+    PLUGINS_ABOUT,
+    RESTART_COMMAND,
+    changes_needed,
+    default_changes,
+    group_features,
+    lite_changes,
+    waits_for_restart,
+} from './features-client.ts';
 import { PLUGINS_GROUP } from './plugin-rows.ts';
 import type { StatusNote } from './status-notes.ts';
 import { switch_notes } from './switch-notes.ts';
@@ -266,7 +333,9 @@ const { view: features, loading, problem, saving, write_error, write } = use_fea
 
 const all_groups = computed(() => group_features(features.value?.features ?? []));
 /** The groups this tab draws as cards: every group but the plugins, which PLUGINS draws. */
-const groups = computed(() => all_groups.value.filter((group) => group.id !== PLUGINS_GROUP).map((group) => ({ ...group, tally: group_tally(group.features) })));
+const groups = computed(() =>
+    all_groups.value.filter((group) => group.id !== PLUGINS_GROUP).map((group) => ({ ...group, tally: group_tally(group.features) }))
+);
 /** The plugins as counts, for their one line; null when this bridge offers none. */
 const plugins = computed(() => {
     const group = all_groups.value.find((candidate) => candidate.id === PLUGINS_GROUP);
@@ -289,7 +358,7 @@ const plans = computed(() => ({
 }));
 
 const review = computed(() => {
-    const preset = PRESETS.find(id => id === arm.armed.value);
+    const preset = PRESETS.find((id) => id === arm.armed.value);
     return preset ? plans.value[preset] : null;
 });
 
@@ -300,7 +369,7 @@ function in_place(preset: PresetId): boolean {
 }
 
 const preset_notes = computed<StatusNote[]>(() =>
-    preset_failure.value ? [{ key: 'preset', tone: 'bad', label: 'HALF SET', text: preset_failure.value }] : [],
+    preset_failure.value ? [{ key: 'preset', tone: 'bad', label: 'HALF SET', text: preset_failure.value }] : []
 );
 
 async function apply_preset(preset: PresetId): Promise<void> {

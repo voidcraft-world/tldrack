@@ -35,7 +35,8 @@ import { scan_fences } from './fence-lines.ts';
 
 /** One run of a message: the author's own text, or one pasted block (`id` is null for a bare `<pasted_content>`).
  *  `closed`: its closer was in the text; `cut`: it was not, and the text was clipped, so the counts are at least. */
-export type PasteSegment = { kind: 'text'; text: string } | { kind: 'paste'; id: string | null; text: string; lines: number; chars: number; cut: boolean };
+export type PasteSegment =
+    { kind: 'text'; text: string } | { kind: 'paste'; id: string | null; text: string; lines: number; chars: number; cut: boolean };
 
 export type PasteBlock = Extract<PasteSegment, { kind: 'paste' }>;
 
@@ -172,7 +173,7 @@ export function tail_segments(
     segments: readonly PasteSegment[],
     max_chars: number,
     line_chars: number,
-    cut_text: (text: string, max_chars: number) => string,
+    cut_text: (text: string, max_chars: number) => string
 ): { segments: PasteSegment[]; cut: boolean } {
     let left = Math.max(0, max_chars);
     const kept: PasteSegment[] = [];
@@ -218,7 +219,8 @@ export function paste_label(seg: Pick<PasteBlock, 'lines' | 'chars' | 'cut'>): s
 /** Its size in words, exact: `Pasted text, 42 lines, 3,104 characters`. The tooltip of the bare folded line, where a
  *  press opens the message around it, not the paste. */
 export function paste_size_title(seg: Pick<PasteBlock, 'lines' | 'chars' | 'cut'>): string {
-    if (seg.cut) return `Pasted text, at least ${count(seg.lines, 'line', 'lines')} and ${count(seg.chars, 'character', 'characters')}: the message was clipped here`;
+    if (seg.cut)
+        return `Pasted text, at least ${count(seg.lines, 'line', 'lines')} and ${count(seg.chars, 'character', 'characters')}: the message was clipped here`;
     return `Pasted text, ${count(seg.lines, 'line', 'lines')}, ${count(seg.chars, 'character', 'characters')}`;
 }
 

@@ -2,9 +2,13 @@
     <section class="fui-panel st-card" aria-labelledby="st-update-title">
         <div class="st-card__head">
             <h2 id="st-update-title" class="fui-techtext st-card__title" :title="ABOUT">UPDATE</h2>
-            <span v-if="headline" class="fui-tag" :class="TAG_CLASS[tag_tone(headline)]" :title="without_code_marks(headline.line)">{{ headline.tag }}</span>
+            <span v-if="headline" class="fui-tag" :class="TAG_CLASS[tag_tone(headline)]" :title="without_code_marks(headline.line)">{{
+                headline.tag
+            }}</span>
             <span v-else-if="unavailable" class="fui-tag fui-tag--warn" title="Updates are not available on this bridge">UNAVAILABLE</span>
-            <span v-for="readout in readouts" :key="readout.key" :class="READOUT_CLASS[readout.tone]" :title="readout.tip">{{ readout.text }}</span>
+            <span v-for="readout in readouts" :key="readout.key" :class="READOUT_CLASS[readout.tone]" :title="readout.tip">{{
+                readout.text
+            }}</span>
             <span class="lr-grow"></span>
             <template v-if="view?.supported">
                 <button
@@ -41,7 +45,9 @@
         <p v-if="!view && !state.unsupported && !state.read_error" class="lr-loading">Asking the bridge…</p>
         <div v-if="state.unsupported" class="sd-line" role="status">
             <template v-if="state.unsupported.status === 404">
-                <span class="sd-chip sd-chip--warn" title="This bridge predates self-update. Restart it once by hand, and this card works.">BRIDGE PREDATES SELF-UPDATE</span>
+                <span class="sd-chip sd-chip--warn" title="This bridge predates self-update. Restart it once by hand, and this card works."
+                    >BRIDGE PREDATES SELF-UPDATE</span
+                >
                 <RestartCommand why="Restart the bridge once by hand." />
             </template>
             <span v-else>{{ state.unsupported.error }}</span>
@@ -63,7 +69,11 @@
                         <span>{{ commit.subject }}</span>
                     </li>
                 </ul>
-                <span v-if="view.behind > view.incoming.length" class="fui-count" :title="`${view.behind - view.incoming.length} more than the card lists`">
+                <span
+                    v-if="view.behind > view.incoming.length"
+                    class="fui-count"
+                    :title="`${view.behind - view.incoming.length} more than the card lists`"
+                >
                     +{{ view.behind - view.incoming.length }} more
                 </span>
             </section>
@@ -82,7 +92,9 @@
                         @toggle="toggle(AUTO_UPDATE_KEY)"
                     >
                         <template #readout>
-                            <span v-if="switches.auto && auto_cost" class="fui-count" :title="cost_tip(switches.auto)">{{ auto_cost }}</span>
+                            <span v-if="switches.auto && auto_cost" class="fui-count" :title="cost_tip(switches.auto)">{{
+                                auto_cost
+                            }}</span>
                         </template>
                         <SettingSwitch
                             :on="auto_on"
@@ -102,7 +114,12 @@
                         <template #readout>
                             <span v-if="!switches.check" class="fui-count" :title="UNREAD_LINE.text">NOT READ</span>
                             <span v-else-if="held" class="sd-chip" :title="HELD">ON BY AUTO</span>
-                            <span v-else-if="!switches.check.on" class="fui-count" :title="without_code_marks(`Without it: ${switches.check.without}`)">NO ⚙ DOT</span>
+                            <span
+                                v-else-if="!switches.check.on"
+                                class="fui-count"
+                                :title="without_code_marks(`Without it: ${switches.check.without}`)"
+                                >NO ⚙ DOT</span
+                            >
                             <span v-else-if="check_cost" class="fui-count" :title="cost_tip(switches.check)">{{ check_cost }}</span>
                         </template>
                         <SettingSwitch
@@ -113,7 +130,12 @@
                             describedby="st-update-timed-text"
                             @set="(on) => void set_switch(UPDATE_CHECK_KEY, on)"
                         />
-                        <a v-else class="board-btn sd-btn--row" href="#features" title="Open FEATURES: the update check is there, with the other switches of this bridge. A plugin has its switch on PLUGINS.">
+                        <a
+                            v-else
+                            class="board-btn sd-btn--row"
+                            href="#features"
+                            title="Open FEATURES: the update check is there, with the other switches of this bridge. A plugin has its switch on PLUGINS."
+                        >
                             FEATURES
                         </a>
                     </SettingRow>
@@ -165,7 +187,7 @@ import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
 import { cost_readout, feature_lines, type DetailLine } from './feature-rows.ts';
 import { fetch_features, set_features, type Feature } from './features-client.ts';
-import { use_reload } from './page-bridge.ts';
+import { use_reload, watch_bridge_changes } from './page-bridge.ts';
 import { RESTART_KEEPS } from './restart-words.ts';
 import type { StatusNote } from './status-notes.ts';
 import {
@@ -194,7 +216,13 @@ const UPDATE = 'update';
 const ARM_MS = 4_000;
 
 const ABOUT = `Where this checkout stands against its remote. UPDATE pulls the new commits, rebuilds the page and restarts the bridge. ${RESTART_KEEPS}`;
-const TAG_CLASS: Readonly<Record<ReadoutTone, string>> = { ok: 'fui-tag--ok', warn: 'fui-tag--warn', bad: 'sd-tag--bad', plain: '', dim: '' };
+const TAG_CLASS: Readonly<Record<ReadoutTone, string>> = {
+    ok: 'fui-tag--ok',
+    warn: 'fui-tag--warn',
+    bad: 'sd-tag--bad',
+    plain: '',
+    dim: '',
+};
 /** A readout is a boxed value in its hue; a dim one is a plain count, with no box. */
 const READOUT_CLASS: Readonly<Record<ReadoutTone, string>> = {
     ok: 'sd-chip sd-chip--ok',
@@ -204,7 +232,10 @@ const READOUT_CLASS: Readonly<Record<ReadoutTone, string>> = {
     dim: 'fui-count',
 };
 /** A row whose switch the feature list did not give: what the row can still say. */
-const UNREAD_LINE: DetailLine = { label: '', text: 'This switch’s sentences were not read from the bridge. FEATURES lists every switch with what it does and what it costs.' };
+const UNREAD_LINE: DetailLine = {
+    label: '',
+    text: 'This switch’s sentences were not read from the bridge. FEATURES lists every switch with what it does and what it costs.',
+};
 /** Why the check runs over a stored off (`update-card-model.ts` `check_held`). */
 const HELD =
     'Auto-update asks the remote by itself, so the check runs while Auto-update is on, whatever this switch says. This switch decides again once Auto-update is off.';
@@ -252,7 +283,7 @@ watch(
     () => !flying.value && view.value?.available === true,
     (pressable) => {
         if (!pressable) arm.disarm();
-    },
+    }
 );
 
 function press(action: UpdateAction): void {
@@ -263,13 +294,7 @@ function reload_page(): void {
     window.location.reload();
 }
 
-// ── the page is told when the bridge changed under it (the header owns why) ──
-const down = computed(() => state.value.no_view_since !== null && !flying.value);
-const boot_id = computed(() => view.value?.boot_id ?? null);
-watch(down, () => bridge.retry());
-watch(boot_id, (now, before) => {
-    if (now !== null && before !== null) bridge.retry();
-});
+watch_bridge_changes(bridge, state);
 
 // ── the two switches (the header owns where they are read from) ──────────────
 const switches = shallowRef<UpdateSwitches>(NO_SWITCHES);

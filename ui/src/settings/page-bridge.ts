@@ -16,6 +16,7 @@
  */
 import { inject, onBeforeUnmount, onMounted, provide, ref, watch, type InjectionKey, type Ref } from 'vue';
 
+import { in_flight, type UpdateState } from '../update/update-status.ts';
 import { down_after, type BridgeFailure, type BridgeResult } from './bridge-call.ts';
 
 export interface PageBridge {
@@ -70,4 +71,18 @@ export function use_reload(reload: () => void): PageBridge {
     });
     onBeforeUnmount(() => document.removeEventListener('visibilitychange', on_visible));
     return bridge;
+}
+
+/** Retry when reachability changes outside an update or an answering bridge changes identity. */
+export function watch_bridge_changes(bridge: PageBridge, state: Readonly<Ref<UpdateState>>): void {
+    watch(
+        () => state.value.no_view_since !== null && !in_flight(state.value),
+        () => bridge.retry()
+    );
+    watch(
+        () => state.value.view?.boot_id ?? null,
+        (now, before) => {
+            if (now !== null && before !== null) bridge.retry();
+        }
+    );
 }

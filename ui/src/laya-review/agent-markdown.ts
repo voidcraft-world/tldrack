@@ -20,7 +20,7 @@
 import DOMPurify, { type Config as PurifyConfig, type DOMPurify as Purifier, type UponSanitizeAttributeHookEvent } from 'dompurify';
 import { Marked, type Tokens } from 'marked';
 import { render_task_box } from '../markdown/markdown-purify.ts';
-import { escape_html, prose_html } from '../utils/trusted-html.ts';
+import { escape_html, prose_html, type SanitizedProse } from '../utils/trusted-html.ts';
 
 import { open_envelopes } from './envelope-json.ts';
 import { scan_fences } from './fence-lines.ts';
@@ -54,7 +54,13 @@ export function repair_tail(text: string): string {
 const TAIL_KEEP_SHARE = 0.5;
 
 /** The first match of `pattern` in `text` starting in [from, to), as the index just past it. */
-function first_boundary(text: string, pattern: RegExp, from: number, to: number, accept: (end: number) => boolean = () => true): number | null {
+function first_boundary(
+    text: string,
+    pattern: RegExp,
+    from: number,
+    to: number,
+    accept: (end: number) => boolean = () => true
+): number | null {
     const sticky = new RegExp(pattern.source, 'g');
     sticky.lastIndex = from;
     for (let match = sticky.exec(text); match && match.index < to; match = sticky.exec(text)) {
@@ -100,7 +106,11 @@ export const TAIL_CHARS_PER_LINE = 240;
  * First, in every mode, a JSON body the harness wrapped a report in is decoded: owned by `envelope-json.ts` — see
  * the note there.
  */
-export function agent_message_source(text: string, tail_lines: number | null, opts: { whole?: boolean } = {}): { source: string; cut: boolean } {
+export function agent_message_source(
+    text: string,
+    tail_lines: number | null,
+    opts: { whole?: boolean } = {}
+): { source: string; cut: boolean } {
     const whole = open_envelopes((text ?? '').trimEnd());
     if (tail_lines === null) return { source: opts.whole ? whole : repair_tail(whole), cut: false };
     const tail = tail_at_block(whole, Math.max(1, tail_lines) * TAIL_CHARS_PER_LINE);
@@ -147,8 +157,33 @@ function frozen<T>(list: T[]): T[] {
  */
 export const AGENT_PURIFY_CONFIG: PurifyConfig = Object.freeze({
     ALLOWED_TAGS: frozen([
-        'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'strong', 'em', 'del', 's',
-        'code', 'pre', 'blockquote', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'span',
+        'p',
+        'br',
+        'hr',
+        'h1',
+        'h2',
+        'h3',
+        'h4',
+        'h5',
+        'h6',
+        'ul',
+        'ol',
+        'li',
+        'strong',
+        'em',
+        'del',
+        's',
+        'code',
+        'pre',
+        'blockquote',
+        'table',
+        'thead',
+        'tbody',
+        'tr',
+        'th',
+        'td',
+        'a',
+        'span',
     ]),
     ALLOWED_ATTR: frozen(['href', 'title', 'class', 'align', 'start']),
     ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
@@ -206,7 +241,7 @@ function agent_purifier(): Purifier {
     return instance;
 }
 
-/** An agent's message as sanitized HTML for `v-html`, through the Trusted Types policy (`utils/trusted-html.ts`). */
-export function render_agent_markdown(text: string): string {
+/** An agent's message as sanitized HTML for `v-sanitized-prose`, through the Trusted Types policy (`utils/trusted-html.ts`). */
+export function render_agent_markdown(text: string): SanitizedProse {
     return prose_html(agent_purifier().sanitize(render_agent_markdown_unsafe(text), AGENT_PURIFY_CONFIG));
 }

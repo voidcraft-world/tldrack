@@ -6,7 +6,10 @@
         <div class="lr-stats rl-strip">
             <span class="lr-fig">{{ tally.reviewed }} / {{ tally.n }} reviewed</span>
             <details class="rl-filters">
-                <summary>Filter &amp; sort<span v-if="band"> · {{ band === 'reply' ? 'Unsure' : band === 'open' ? 'Open' : 'Done' }}</span><span v-if="unanswered_only"> · To grade</span><span v-if="order === 'edge'"> · Near threshold</span></summary>
+                <summary>
+                    Filter &amp; sort<span v-if="band"> · {{ band === 'reply' ? 'Unsure' : band === 'open' ? 'Open' : 'Done' }}</span
+                    ><span v-if="unanswered_only"> · To grade</span><span v-if="order === 'edge'"> · Near threshold</span>
+                </summary>
                 <div class="rl-filter-options">
                     <!-- The readouts are the filters: a press narrows the list to that mark, a second press clears it. -->
                     <button
@@ -19,8 +22,8 @@
                         :title="r.title"
                         @click="set_band(band === r.band ? null : r.band)"
                     >
-                        <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                        <span aria-hidden="true">{{ r.mark }}</span> {{ r.band === 'reply' ? 'Unsure' : r.band === 'open' ? 'Open' : 'Done' }} {{ r.text }}
+                        <span class="fui-corner tl"></span><span class="fui-corner br"></span> <span aria-hidden="true">{{ r.mark }}</span>
+                        {{ r.band === 'reply' ? 'Unsure' : r.band === 'open' ? 'Open' : 'Done' }} {{ r.text }}
                     </button>
                     <button
                         type="button"
@@ -37,7 +40,11 @@
                         class="board-btn rl-band"
                         :class="{ 'is-on': order === 'edge' }"
                         :aria-pressed="order === 'edge'"
-                        :title="order === 'edge' ? 'Nearest a cut first, over every verdict kept: press for the newest first' : 'Rank every verdict kept by how close its score sits to the ⚠️ or ✅ cut: the near misses first'"
+                        :title="
+                            order === 'edge'
+                                ? 'Nearest a cut first, over every verdict kept: press for the newest first'
+                                : 'Rank every verdict kept by how close its score sits to the ⚠️ or ✅ cut: the near misses first'
+                        "
                         @click="toggle_order"
                     >
                         <span class="fui-corner tl"></span><span class="fui-corner br"></span>EDGE<kbd class="fui-key">E</kbd>
@@ -70,8 +77,13 @@
             <li>{{ explain_order(order, unanswered_only, rows.length, pool) }}</li>
             <li v-for="line in band_lines" :key="line">{{ line }}</li>
         </ul>
-        <p v-else-if="!down && conv" class="lr-explain rl-explain" :title="[explain_order(order, unanswered_only, rows.length, pool), ...band_lines].join(' ')">
-            {{ order === 'edge' ? 'Nearest a cut first' : 'Newest first' }}<template v-if="join_state === 'old_bridge' || join_state === 'unavailable'"> · grouped by rack name</template>
+        <p
+            v-else-if="!down && conv"
+            class="lr-explain rl-explain"
+            :title="[explain_order(order, unanswered_only, rows.length, pool), ...band_lines].join(' ')"
+        >
+            {{ order === 'edge' ? 'Nearest a cut first' : 'Newest first'
+            }}<template v-if="join_state === 'old_bridge' || join_state === 'unavailable'"> · grouped by rack name</template>
         </p>
 
         <LayaDownState v-if="down" :down="down" @retry="load" />
@@ -80,8 +92,8 @@
 
         <PanelDownState v-else-if="rows.length === 0 && session" head="NO TURN JUDGED YET">
             <template #why>
-                Laya judges {{ session_title }} each time a turn ends. One that ended while the bridge restarted is
-                judged when the bridge is back. Press {{ session_title }} ✕ above for every session.
+                Laya judges {{ session_title }} each time a turn ends. One that ended while the bridge restarted is judged when the bridge
+                is back. Press {{ session_title }} ✕ above for every session.
             </template>
         </PanelDownState>
         <PanelDownState v-else-if="rows.length === 0" head="NO LIVE DECISIONS">
@@ -116,7 +128,8 @@
                     :title="`Conversation ${conv_at + 1} of ${bands.length}${has_older ? ', more older ones to load' : ''}${head.meta ? ` · ${head.meta}` : ''}: press to list them`"
                     @click="show_list ? close_list(true) : (show_list = true)"
                 >
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ conv_at + 1 }} / {{ bands.length }}{{ has_older ? '+' : '' }}
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ conv_at + 1 }} / {{ bands.length
+                    }}{{ has_older ? '+' : '' }}
                 </button>
                 <button
                     type="button"
@@ -126,22 +139,34 @@
                     aria-label="Next conversation"
                     @click="step(1)"
                 >
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ loading_older ? '…' : '▶' }}<kbd class="fui-key">→</kbd>
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ loading_older ? '…' : '▶'
+                    }}<kbd class="fui-key">→</kbd>
                 </button>
 
                 <!-- Inside the bar, so it opens right under it wherever the bar is stuck (an in-flow list opened at the
                      conversation's top, off screen once scrolled). -->
                 <ol v-if="show_list" :id="pick_id" class="rl-pick" aria-label="Every conversation on this page">
                     <li v-for="(p, i) in picks" :key="p.key">
-                        <button type="button" class="rl-pick__row" :class="[`lr-hue-${p.hue}`, { 'is-on': i === conv_at }]" :aria-current="i === conv_at" @click="pick(i)">
-                            <span class="rl-pick__mono" :class="{ 'rl-pick__mono--loose': p.unlinked }" aria-hidden="true">{{ p.monogram }}</span>
+                        <button
+                            type="button"
+                            class="rl-pick__row"
+                            :class="[`lr-hue-${p.hue}`, { 'is-on': i === conv_at }]"
+                            :aria-current="i === conv_at"
+                            @click="pick(i)"
+                        >
+                            <span class="rl-pick__mono" :class="{ 'rl-pick__mono--loose': p.unlinked }" aria-hidden="true">{{
+                                p.monogram
+                            }}</span>
                             <span class="rl-pick__title">{{ p.title }}</span>
-                            <span class="rl-pick__meta">{{ [p.subject, p.todo ? `${p.todo} to grade` : 'graded', p.age].filter(Boolean).join(' · ') }}</span>
+                            <span class="rl-pick__meta">{{
+                                [p.subject, p.todo ? `${p.todo} to grade` : 'graded', p.age].filter(Boolean).join(' · ')
+                            }}</span>
                         </button>
                     </li>
                     <li v-if="has_older">
                         <button type="button" class="board-btn rl-older" :disabled="loading_older || loading" @click="void load_older()">
-                            <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ loading_older ? 'LOADING…' : 'LOAD OLDER' }}
+                            <span class="fui-corner tl"></span><span class="fui-corner br"></span
+                            >{{ loading_older ? 'LOADING…' : 'LOAD OLDER' }}
                         </button>
                     </li>
                 </ol>
@@ -151,9 +176,18 @@
                 <LayaPrompt v-if="first" class="rl-first" head="YOU, FIRST" :text="first.text" :chars="first.chars" :age="first_age" />
                 <ol class="rl-groups">
                     <template v-for="g in groups" :key="g.key">
-                        <li v-if="g.skipped" class="rl-gap">⋯ {{ g.skipped }} more prompt{{ g.skipped === 1 ? '' : 's' }} in between, none with a verdict on this page</li>
+                        <li v-if="g.skipped" class="rl-gap">
+                            ⋯ {{ g.skipped }} more prompt{{ g.skipped === 1 ? '' : 's' }} in between, none with a verdict on this page
+                        </li>
                         <li class="rl-group">
-                            <LayaPrompt v-if="g.anchor" :head="group_head(g)" :text="g.anchor.text" :chars="g.anchor.chars ?? null" :age="ts_age_text(g.anchor.ts, now)" :other="g.by === 'other'" />
+                            <LayaPrompt
+                                v-if="g.anchor"
+                                :head="group_head(g)"
+                                :text="g.anchor.text"
+                                :chars="g.anchor.chars ?? null"
+                                :age="ts_age_text(g.anchor.ts, now)"
+                                :other="g.by === 'other'"
+                            />
                             <ol class="lr-turns">
                                 <li
                                     v-for="row in g.rows"
@@ -168,16 +202,37 @@
                                     <div class="lr-turn__line">
                                         <span class="lr-turn__age" :title="row.at">{{ age_text(row.at, now) }}</span>
                                         <span v-if="chip_of(row)" class="lr-chip" :title="`You graded it ${chip_of(row)?.text}`">
-                                            {{ chip_of(row)?.label }}<template v-if="chip_of(row)?.grade"> · <span :class="`lr-chip--${chip_of(row)?.grade}`">{{ chip_of(row)?.grade === 'right' ? 'RIGHT' : 'WRONG' }}</span></template>
+                                            {{ chip_of(row)?.label
+                                            }}<template v-if="chip_of(row)?.grade">
+                                                ·
+                                                <span :class="`lr-chip--${chip_of(row)?.grade}`">{{
+                                                    chip_of(row)?.grade === 'right' ? 'RIGHT' : 'WRONG'
+                                                }}</span></template
+                                            >
                                         </span>
-                                        <span v-if="drawn_note(row)" class="fui-tag" title="The rack drew this before the ✅ band existed">{{ drawn_note(row) }}</span>
+                                        <span
+                                            v-if="drawn_note(row)"
+                                            class="fui-tag"
+                                            title="The rack drew this before the ✅ band existed"
+                                            >{{ drawn_note(row) }}</span
+                                        >
                                         <span class="lr-grow"></span>
-                                        <span class="lr-turn__laya" role="img" :title="score_title(row)" :aria-label="`${row_mark_words(row.band, turn_of(row)?.asked)} · open-work score ${row.p.toFixed(2)}`">
-                                            {{ row_mark(row.band, turn_of(row)?.asked) }} {{ row.p.toFixed(2) }}<span v-if="edge_note(row)" class="lr-turn__edge"> · near cut {{ edge_note(row)?.cut.toFixed(2) }}</span>
+                                        <span
+                                            class="lr-turn__laya"
+                                            role="img"
+                                            :title="score_title(row)"
+                                            :aria-label="`${row_mark_words(row.band, turn_of(row)?.asked)} · open-work score ${row.p.toFixed(2)}`"
+                                        >
+                                            {{ row_mark(row.band, turn_of(row)?.asked) }} {{ row.p.toFixed(2)
+                                            }}<span v-if="edge_note(row)" class="lr-turn__edge">
+                                                · near cut {{ edge_note(row)?.cut.toFixed(2) }}</span
+                                            >
                                         </span>
                                     </div>
                                     <p v-if="wakes.get(row.decision_id)" class="lr-wake" :title="wakes.get(row.decision_id)?.title">
-                                        <span class="lr-wake__tag">{{ wakes.get(row.decision_id)?.tag }}</span>{{ wakes.get(row.decision_id)?.line }}
+                                        <span class="lr-wake__tag">{{ wakes.get(row.decision_id)?.tag }}</span>{{
+                                            wakes.get(row.decision_id)?.line
+                                        }}
                                     </p>
                                     <div class="lr-turn__body" :class="{ 'lr-turn__body--open': opened_id === row.decision_id }">
                                         <div class="lr-turn__main">
@@ -194,10 +249,21 @@
                                                 @found="(f) => found.set(row.decision_id, f)"
                                             />
                                             <!-- The LAST lines, never the first: Laya judges a turn by how it ends (the question, the "say go"). -->
-                                            <AgentMessage v-else class="lr-turn__preview" :text="preview_text(row, turn_of(row))" mode="tail" :tail_lines="PREVIEW_LINES" />
+                                            <AgentMessage
+                                                v-else
+                                                class="lr-turn__preview"
+                                                :text="preview_text(row, turn_of(row))"
+                                                mode="tail"
+                                                :tail_lines="PREVIEW_LINES"
+                                            />
                                         </div>
                                         <!-- The ONE grade group, on the cursor turn; at phone width it rides the page's bottom bar instead. -->
-                                        <Teleport v-if="row.decision_id === cursor_row?.decision_id" :to="bar_el ?? 'body'" :disabled="!pinned_bar || !bar_el" defer>
+                                        <Teleport
+                                            v-if="row.decision_id === cursor_row?.decision_id"
+                                            :to="bar_el ?? 'body'"
+                                            :disabled="!pinned_bar || !bar_el"
+                                            defer
+                                        >
                                             <div class="lr-grades" role="group" aria-label="Grade this turn">
                                                 <button
                                                     v-for="v in RECENT_VERDICTS"
@@ -212,7 +278,9 @@
                                                     @click.stop="answer(row, v.verdict)"
                                                 >
                                                     <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                                    <span class="lr-grade__label">{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span>
+                                                    <span class="lr-grade__label"
+                                                        >{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span
+                                                    >
                                                     <span v-if="explain" class="lr-grade__cap">{{ v.caption }}</span>
                                                 </button>
                                                 <LayaExampleButton
@@ -221,10 +289,22 @@
                                                     :item_key="row.key"
                                                     :marked="row.great_example ?? false"
                                                     :disabled="in_flight || row.reference_open === null"
-                                                    @saved="(marked) => { rows = rows.map((r) => r.key === row.key ? { ...r, great_example: marked } : r); }"
+                                                    @saved="
+                                                        (marked) => {
+                                                            rows = rows.map((r) =>
+                                                                r.key === row.key ? { ...r, great_example: marked } : r
+                                                            );
+                                                        }
+                                                    "
                                                 />
                                                 <!-- What it says, seen; `announce` above is what assistive tech hears. -->
-                                                <div class="lr-status" :class="{ 'lr-status--bad': status_line && !status_line.ok }" aria-hidden="true">{{ status_line?.text ?? '' }}</div>
+                                                <div
+                                                    class="lr-status"
+                                                    :class="{ 'lr-status--bad': status_line && !status_line.ok }"
+                                                    aria-hidden="true"
+                                                >
+                                                    {{ status_line?.text ?? '' }}
+                                                </div>
                                             </div>
                                         </Teleport>
                                     </div>
@@ -235,7 +315,13 @@
                 </ol>
                 <footer v-if="todo_count(conv) === 0" class="rl-end">
                     <span class="rl-end__done">✓ Every turn here is graded</span>
-                    <button v-if="next_band !== null || has_older" type="button" class="board-btn rl-older" :disabled="loading_older || loading" @click="void advance()">
+                    <button
+                        v-if="next_band !== null || has_older"
+                        type="button"
+                        class="board-btn rl-older"
+                        :disabled="loading_older || loading"
+                        @click="void advance()"
+                    >
                         <span class="fui-corner tl"></span><span class="fui-corner br"></span>NEXT TO GRADE ▶
                     </button>
                     <span v-else class="rl-end__none">{{ end_text(behind_band !== null) }}</span>
@@ -244,7 +330,9 @@
         </template>
 
         <div ref="bar_el" class="lr-gradebar" :class="{ 'lr-gradebar--on': pinned_bar && !!cursor_row }"></div>
-        <div v-if="status_line && !cursor_row" class="lr-status" :class="{ 'lr-status--bad': !status_line.ok }" aria-hidden="true">{{ status_line.text }}</div>
+        <div v-if="status_line && !cursor_row" class="lr-status" :class="{ 'lr-status--bad': !status_line.ok }" aria-hidden="true">
+            {{ status_line.text }}
+        </div>
     </section>
 </template>
 
@@ -345,10 +433,20 @@ import { freshen_threads, load_threads, wake_note, type WakeNote } from './turn-
  *  press. `explain` is the deck's EXPLAIN; `embedded` keeps the grades on the turn (a host panel fits its content,
  *  so a bottom bar would sit after every row). */
 const props = withDefaults(
-    defineProps<{ surface: string | null; order?: ReviewRecentOrder; session?: ReviewSession | null; explain?: boolean; embedded?: boolean }>(),
-    { order: 'newest', session: null, explain: true, embedded: false },
+    defineProps<{
+        surface: string | null;
+        order?: ReviewRecentOrder;
+        session?: ReviewSession | null;
+        explain?: boolean;
+        embedded?: boolean;
+    }>(),
+    { order: 'newest', session: null, explain: true, embedded: false }
 );
-const emit = defineEmits<{ surface: [surface: string | null]; order: [order: ReviewRecentOrder]; session: [session: ReviewSession | null] }>();
+const emit = defineEmits<{
+    surface: [surface: string | null];
+    order: [order: ReviewRecentOrder];
+    session: [session: ReviewSession | null];
+}>();
 
 /** The preview's lines: the end of the closing message. */
 const PREVIEW_LINES = 6;
@@ -436,13 +534,28 @@ const next_band = computed(() => next_todo_band(bands.value, conv_at.value));
 const behind_band = computed(() => todo_behind(bands.value, conv_at.value));
 const can_next = computed(() => conv_at.value + 1 < bands.value.length || has_older.value);
 
-const NO_HEAD: ThreadHead = { monogram: '··', hue: 0, unlinked: true, title: 'Conversation', subject: null, meta: '', meta_title: '', first_user: null, first_clipped: false, first_label: '', first_title: '', tags: [] };
+const NO_HEAD: ThreadHead = {
+    monogram: '··',
+    hue: 0,
+    unlinked: true,
+    title: 'Conversation',
+    subject: null,
+    meta: '',
+    meta_title: '',
+    first_user: null,
+    first_clipped: false,
+    first_label: '',
+    first_title: '',
+    tags: [],
+};
 const head = computed<ThreadHead>(() => {
     const b = conv.value;
     return b ? band_head(b, { now: now.value, join_ok: join_state.value === 'ok', found: found_for(b) }) : NO_HEAD;
 });
 /** The bar's head: narrowed to a session, the strip's chip names it already, so the bar does not print it again. */
-const bar_head = computed<ThreadHead>(() => (head.value.subject !== null && head.value.subject === props.session?.name ? { ...head.value, subject: null } : head.value));
+const bar_head = computed<ThreadHead>(() =>
+    head.value.subject !== null && head.value.subject === props.session?.name ? { ...head.value, subject: null } : head.value
+);
 const groups = computed<TurnGroup[]>(() => (conv.value ? turn_groups(conv.value, join.value) : []));
 /** The first message prints above the turns unless a group already prints it as its prompt; `chars` when the bridge
  *  sent only its head. */
@@ -453,18 +566,20 @@ const first = computed<{ text: string; chars: number | null } | null>(() => {
 });
 const first_age = computed(() => ts_age_text(conv.value?.thread?.first_user?.ts, now.value));
 const band_lines = computed(() => explain_bands(conv.value ? [conv.value] : [], join_state.value, props.order));
-const picks = computed(() => bands.value.map((b) => ({
-    key: b.key,
-    monogram: monogram(b),
-    hue: thread_hue(b.identity),
-    unlinked: b.kind === 'unlinked',
-    title: band_title(b, found_for(b), now.value),
-    // Narrowed to a session, every row would lead with its name: printed once, on the chip. An alias stays: it says which
-    // older name these verdicts were filed under.
-    subject: b.subject && b.subject !== props.session?.name ? b.subject : null,
-    todo: todo_count(b),
-    age: b.span ? age_text(new Date(b.span[1]).toISOString(), now.value) : null,
-})));
+const picks = computed(() =>
+    bands.value.map((b) => ({
+        key: b.key,
+        monogram: monogram(b),
+        hue: thread_hue(b.identity),
+        unlinked: b.kind === 'unlinked',
+        title: band_title(b, found_for(b), now.value),
+        // Narrowed to a session, every row would lead with its name: printed once, on the chip. An alias stays: it says which
+        // older name these verdicts were filed under.
+        subject: b.subject && b.subject !== props.session?.name ? b.subject : null,
+        todo: todo_count(b),
+        age: b.span ? age_text(new Date(b.span[1]).toISOString(), now.value) : null,
+    }))
+);
 
 function chip_of(row: ReviewRecentRow): { label: string; grade: 'right' | 'wrong' | null; text: string } | null {
     const chip = verdict_chip(row);
@@ -595,7 +710,10 @@ async function load_older(): Promise<boolean> {
             if (mine !== loads) return false;
             if (!got.ok) {
                 if (got.code === 'bad_query') older_ok.value = false;
-                status_line.value = { ok: false, text: got.code === 'bad_query' ? 'This bridge predates LOAD OLDER: restart the bridge' : fail_text(got) };
+                status_line.value = {
+                    ok: false,
+                    text: got.code === 'bad_query' ? 'This bridge predates LOAD OLDER: restart the bridge' : fail_text(got),
+                };
                 return false;
             }
             next_cursor.value = got.data.summary?.next ?? null;
@@ -721,7 +839,10 @@ async function advance(): Promise<void> {
         if (pages >= AUTO_PAGES || !(await load_older())) break;
     }
     if (load_said_why()) return; // a page that failed to load said why
-    status_line.value = { ok: true, text: has_older.value ? 'Nothing to grade in the next pages: press again to look further' : end_text(behind_band.value !== null) };
+    status_line.value = {
+        ok: true,
+        text: has_older.value ? 'Nothing to grade in the next pages: press again to look further' : end_text(behind_band.value !== null),
+    };
 }
 
 /** The cursor turn into view. It opens in place and grows down, so one that starts low on the screen comes up under the
@@ -819,7 +940,11 @@ async function move_after_answer(graded: GradedAt, text: string): Promise<void> 
     else if (step.kind === 'next' || (step.kind === 'behind' && !step.held)) go_to(step.band);
     // `held`: the graded conversation stays shown, and its footer says what is left. A page that failed to load says so.
     if (failed !== null) status_line.value = { ok: false, text: `${text}. ${failed}` };
-    else status_line.value = { ok: true, text: more ? `${text}. Nothing to grade in the next pages yet: NEXT TO GRADE ▶ looks further` : after_grade_text(text, step) };
+    else
+        status_line.value = {
+            ok: true,
+            text: more ? `${text}. Nothing to grade in the next pages yet: NEXT TO GRADE ▶ looks further` : after_grade_text(text, step),
+        };
 }
 
 async function undo(): Promise<void> {
@@ -882,12 +1007,16 @@ function on_press(event: PointerEvent): void {
 
 // Watch the selected decision, not just its place: the first result, a re-group that moved it, and a row that left the
 // page must all open the right one. A cursor whose row left adopts the turn the conversation now opens on.
-watch(() => cursor_row.value?.decision_id, (id) => {
-    if (id && id !== cursor_id.value) cursor_id.value = id;
-    last_press = null;
-    opened_id.value = id ?? null;
-    void scroll_to(id ?? null);
-}, { immediate: true });
+watch(
+    () => cursor_row.value?.decision_id,
+    (id) => {
+        if (id && id !== cursor_id.value) cursor_id.value = id;
+        last_press = null;
+        opened_id.value = id ?? null;
+        void scroll_to(id ?? null);
+    },
+    { immediate: true }
+);
 // Remember the conversation shown, for `pager_at` when its cursor turn leaves the page.
 watch(conv, (b) => {
     if (!b) return;
@@ -896,20 +1025,25 @@ watch(conv, (b) => {
     conv_key = b.key;
 });
 // A new conversation starts at its top: the bar is sticky, so bring the conversation's start up under it.
-watch(() => conv.value?.key, async (key, before) => {
-    if (key === undefined || before === undefined || key === before) return;
-    await nextTick();
-    const el = conv_el.value;
-    if (el && el.getBoundingClientRect().top < (nav_el.value?.getBoundingClientRect().bottom ?? 0)) el.scrollIntoView({ block: 'start' });
-    void scroll_to(cursor_row.value?.decision_id ?? null);
-});
+watch(
+    () => conv.value?.key,
+    async (key, before) => {
+        if (key === undefined || before === undefined || key === before) return;
+        await nextTick();
+        const el = conv_el.value;
+        if (el && el.getBoundingClientRect().top < (nav_el.value?.getBoundingClientRect().bottom ?? 0))
+            el.scrollIntoView({ block: 'start' });
+        void scroll_to(cursor_row.value?.decision_id ?? null);
+    }
+);
 // What the live region says: the status, then which conversation this is when that changed with it (one watcher on
 // both, so a grade that moved on says both, in that order). A cleared status empties it, so the same words said
 // twice (two DONE grades in a row) are still heard.
 watch([() => conv.value?.key, status_line], ([key, line], [before]) => {
-    const where = key !== undefined && key !== before
-        ? `Conversation ${conv_at.value + 1} of ${bands.value.length}${has_older.value ? '+' : ''}: ${head.value.title}`
-        : null;
+    const where =
+        key !== undefined && key !== before
+            ? `Conversation ${conv_at.value + 1} of ${bands.value.length}${has_older.value ? '+' : ''}: ${head.value.title}`
+            : null;
     announce.value = [line?.text, where].filter(Boolean).join('. ');
 });
 // The list opens with focus on the conversation shown, scrolled to it.
@@ -922,11 +1056,14 @@ watch(show_list, async (open) => {
     list.scrollTop = Math.max(0, row.offsetTop - list.clientHeight / 2);
     row.focus({ preventScroll: true });
 });
-watch(() => [props.surface, props.order, props.session?.name, props.session?.since], () => {
-    reopen = true;
-    cursor_id.value = null;
-    void load();
-});
+watch(
+    () => [props.surface, props.order, props.session?.name, props.session?.since],
+    () => {
+        reopen = true;
+        cursor_id.value = null;
+        void load();
+    }
+);
 
 /** `el`'s rendered height into `--<name>` on the root, for what sticks or scrolls beside it: the pager bar's (the grade
  *  column, a turn scrolled to) and the pinned grade bar's (a turn scrolled to; 0 while it is hidden). */
@@ -935,7 +1072,9 @@ function size_into(el_ref: Ref<HTMLElement | null>, name: string): void {
     watch(el_ref, (el) => {
         observer?.disconnect();
         if (!el || typeof ResizeObserver === 'undefined') return;
-        observer = new ResizeObserver(([entry]) => root_el.value?.style.setProperty(name, `${Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)}px`));
+        observer = new ResizeObserver(([entry]) =>
+            root_el.value?.style.setProperty(name, `${Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)}px`)
+        );
         observer.observe(el);
     });
     onBeforeUnmount(() => observer?.disconnect());
@@ -990,13 +1129,29 @@ onBeforeUnmount(() => {
     border: 0;
 }
 /* jscpd:ignore-end */
-.rl-filters { max-width: 100%; }
-.rl-filters summary { cursor: pointer; padding: 8px 0; color: var(--lr-ink-2); }
-.rl-filter-options { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; }
+.rl-filters {
+    max-width: 100%;
+}
+.rl-filters summary {
+    cursor: pointer;
+    padding: 8px 0;
+    color: var(--lr-ink-2);
+}
+.rl-filter-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0;
+}
 .rl-strip {
     gap: 8px 10px;
 }
-.rl-session { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.rl-session {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
 .rl-band {
     flex: none;
 }
@@ -1006,7 +1161,11 @@ onBeforeUnmount(() => {
 .rl-band--warn {
     --lr-btn-ink: var(--lr-amber);
 }
-.rl-name-review summary { cursor: pointer; padding: 8px 0; color: var(--lr-ink-2); }
+.rl-name-review summary {
+    cursor: pointer;
+    padding: 8px 0;
+    color: var(--lr-ink-2);
+}
 .rl-needs {
     color: var(--lr-amber);
 }

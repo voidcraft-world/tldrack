@@ -95,7 +95,10 @@ const verdict = computed(() => {
 const request_title = computed(() => {
     const named = props.view?.named;
     if (!named) return '';
-    const cut = named.request_chars > (named.request?.length ?? 0) ? ` (the first ${named.request?.length} of ${named.request_chars} characters)` : '';
+    const cut =
+        named.request_chars > (named.request?.length ?? 0)
+            ? ` (the first ${named.request?.length} of ${named.request_chars} characters)`
+            : '';
     return `The first prompt it was named from${cut}`;
 });
 

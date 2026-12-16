@@ -62,13 +62,7 @@ import {
     type RepoWalkVerb,
 } from '../engine/terminal/repo-payload.ts';
 import type { PortSnapshotRow } from '../engine/terminal/terminal-status-logic.ts';
-import {
-    fetch_worktree_repos,
-    repo_base_url,
-    type BaseUrl,
-    type FetchImpl,
-    type WorktreeRepo,
-} from './worktree-client.ts';
+import { fetch_worktree_repos, repo_base_url, type BaseUrl, type FetchImpl, type WorktreeRepo } from './worktree-client.ts';
 
 export interface RepoOwnerTimers {
     set_interval: (fn: () => void, ms: number) => unknown;
@@ -444,10 +438,13 @@ export function create_repo_owner(deps: RepoOwnerDeps): RepoOwner {
             const view = view_of(mine);
             if (view === null) return { open: true, view: null };
             // The ceiling is exactly what this payload draws (rule 2): the plan built from this view.
-            shown_plan = plan_verb === null ? null : {
-                verb: plan_verb,
-                keys: new Set(plan_for_verb(view, plan_verb).steps.map(step_key)),
-            };
+            shown_plan =
+                plan_verb === null
+                    ? null
+                    : {
+                          verb: plan_verb,
+                          keys: new Set(plan_for_verb(view, plan_verb).steps.map(step_key)),
+                      };
             const payload = build_repo_payload(view, {
                 repo: mine.repo ?? repos?.find((entry) => entry.default)?.key ?? null,
                 repos: repos ?? [],

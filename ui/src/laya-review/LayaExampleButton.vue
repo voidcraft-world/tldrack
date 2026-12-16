@@ -8,7 +8,9 @@
             :disabled="disabled || saving"
             title="Save this turn as a great example for future synthetic training data. Press again to remove."
             @click="toggle"
-        >{{ marked ? '★' : '☆' }} GREAT EXAMPLE</button>
+        >
+            {{ marked ? '★' : '☆' }} GREAT EXAMPLE
+        </button>
         <span v-if="message" role="status">{{ message }}</span>
     </div>
 </template>
@@ -47,5 +49,8 @@ async function toggle(): Promise<void> {
     grid-column: 1 / -1;
     flex-basis: 100%;
 }
-.lr-example span { font-size: 0.8rem; color: var(--lr-ink-2); }
+.lr-example span {
+    font-size: 0.8rem;
+    color: var(--lr-ink-2);
+}
 </style>

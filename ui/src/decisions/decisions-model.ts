@@ -41,14 +41,14 @@ export function decision_groups(state: LeadState | null, sessions: readonly Deci
         .map((run) => ({
             run,
             decisions: open_decisions(run),
-            lead: run.lead_session ? names.get(run.lead_session) ?? run.lead_session : null,
-            hold: run.state === 'open' ? run.hold ?? null : null,
+            lead: run.lead_session ? (names.get(run.lead_session) ?? run.lead_session) : null,
+            hold: run.state === 'open' ? (run.hold ?? null) : null,
         }))
         .filter((group) => group.decisions.length > 0 || group.hold !== null)
-        .sort((a, b) =>
-            Number(b.run.lead_live) - Number(a.run.lead_live)
-            || b.run.created_at - a.run.created_at
-            || a.run.id.localeCompare(b.run.id));
+        .sort(
+            (a, b) =>
+                Number(b.run.lead_live) - Number(a.run.lead_live) || b.run.created_at - a.run.created_at || a.run.id.localeCompare(b.run.id)
+        );
 }
 
 /** How many decisions wait, and how many of them hold their steps parked. */

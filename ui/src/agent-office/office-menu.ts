@@ -48,27 +48,53 @@ export function office_menu(
     worktree: WorktreeButtonRow | undefined,
     armed: OfficeMenuItemId | null,
     usable: boolean,
-    inspector = false,
+    inspector = false
 ): OfficeMenuItem[] {
     const items: OfficeMenuItem[] = [];
     // The focused session is already in the live pane: the rack's row drops its ▶ too.
     if (!agent.focused) {
-        items.push({ id: 'select', label: '▶ OPEN', detail: 'Show in the rack’s live terminal',
-            press: usable ? 'send' : 'none', url: null, tone: null, armed: false });
+        items.push({
+            id: 'select',
+            label: '▶ OPEN',
+            detail: 'Show in the rack’s live terminal',
+            press: usable ? 'send' : 'none',
+            url: null,
+            tone: null,
+            armed: false,
+        });
     }
     if (inspector && agent.kind === 'agent') {
-        items.push({ id: 'inspect', label: 'INSPECT', detail: 'Show execution stack and state in rack',
-            press: usable ? 'send' : 'none', url: null, tone: null, armed: false });
+        items.push({
+            id: 'inspect',
+            label: 'INSPECT',
+            detail: 'Show execution stack and state in rack',
+            press: usable ? 'send' : 'none',
+            url: null,
+            tone: null,
+            armed: false,
+        });
     }
     if (worktree && agent.kind === 'agent') {
         const view = worktree_button_view(worktree, armed === 'pr' || armed === 'cleanup' ? armed : null);
-        items.push({ id: view.kind, label: view.label, detail: view.title,
+        items.push({
+            id: view.kind,
+            label: view.label,
+            detail: view.title,
             press: view.press === 'open' || usable ? view.press : 'none',
-            url: view.url, tone: view.tone, armed: armed === view.kind && view.press === 'arm' });
+            url: view.url,
+            tone: view.tone,
+            armed: armed === view.kind && view.press === 'arm',
+        });
     }
     const closing = armed === 'kill';
-    items.push({ id: 'kill', label: closing ? 'CLOSE?' : '✕ CLOSE',
+    items.push({
+        id: 'kill',
+        label: closing ? 'CLOSE?' : '✕ CLOSE',
         detail: closing ? `Click again: closes '${agent.session}'` : 'Close this session · asks twice',
-        press: usable ? 'arm' : 'none', url: null, tone: 'danger', armed: closing });
+        press: usable ? 'arm' : 'none',
+        url: null,
+        tone: 'danger',
+        armed: closing,
+    });
     return items;
 }

@@ -157,16 +157,16 @@ export type BranchAbsorption =
     | { status: 'pending' }
     | { status: 'too_big' }
     | {
-        status: 'measured';
-        /** Lines that voted: the branch's net additions of `MIN_LINE_CHARS`+, data files excluded. */
-        lines: number;
-        /** Of those, the ones the base holds. */
-        present: number;
-        /** ≤ 6 paths the branch added that the base never had; the count says the rest. */
-        missing_files: string[];
-        missing_file_count: number;
-        absorbed: boolean;
-    };
+          status: 'measured';
+          /** Lines that voted: the branch's net additions of `MIN_LINE_CHARS`+, data files excluded. */
+          lines: number;
+          /** Of those, the ones the base holds. */
+          present: number;
+          /** ≤ 6 paths the branch added that the base never had; the count says the rest. */
+          missing_files: string[];
+          missing_file_count: number;
+          absorbed: boolean;
+      };
 
 /** One pinned tip under `refs/tldrack/archived/` (or the older `refs/voidcraft/archived/`) — what a FORCED delete
  *  left behind so it can be undone (`worktree/archive.py`). */
@@ -483,7 +483,7 @@ export function base_url_for(base_url: BaseUrl, item: { repo?: string } | null |
 /** `GET /repos`, or null: no plugin, a plugin from before the route, or a body that is not one. */
 export async function fetch_worktree_repos(
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<WorktreeRepo[] | null> {
     try {
         const response = await fetch_impl(base_url('/plugin/worktree/repos'), { signal: AbortSignal.timeout(STATE_TIMEOUT_MS) });
@@ -548,7 +548,7 @@ function is_row(value: unknown): value is WorktreeRow {
  */
 export async function fetch_worktree_state(
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<WorktreeState | null> {
     try {
         const response = await fetch_impl(base_url('/plugin/worktree/state'), {
@@ -572,13 +572,13 @@ export async function fetch_worktree_state(
         // Copied only when the plugin sent it: absent stays absent, so an
         // un-restarted plugin leaves `RackPayload.attach_only` off entirely.
         if (Array.isArray(body.worktree_paths)) {
-            state.worktree_paths = body.worktree_paths.filter(
-                (path): path is string => typeof path === 'string',
-            );
+            state.worktree_paths = body.worktree_paths.filter((path): path is string => typeof path === 'string');
             const pr_known = (body as { pr_known?: unknown }).pr_known === true;
-            state.worktree_trees = (Array.isArray(body.worktree_trees)
-                ? body.worktree_trees.filter(is_island).map((tree) => with_pr(tree, pr_known))
-                : state.worktree_paths.map((path) => ({ path }))).map(stamp);
+            state.worktree_trees = (
+                Array.isArray(body.worktree_trees)
+                    ? body.worktree_trees.filter(is_island).map((tree) => with_pr(tree, pr_known))
+                    : state.worktree_paths.map((path) => ({ path }))
+            ).map(stamp);
         }
         return state;
     } catch {
@@ -648,17 +648,19 @@ function with_cleanup(row: WorktreeRow, can_clean: boolean): WorktreeRow {
     if ('landed' in raw) out.landed = typeof raw.landed === 'boolean' ? raw.landed : null;
     if ('landing' in raw) {
         const landing = (raw.landing && typeof raw.landing === 'object' ? raw.landing : {}) as Record<string, unknown>;
-        out.landing = out.landed === true && typeof landing.how === 'string' && LANDING_HOWS.has(landing.how)
-            ? { how: landing.how as BranchLandingHow, pr: pr_number_or_null(landing.pr) }
-            : null;
+        out.landing =
+            out.landed === true && typeof landing.how === 'string' && LANDING_HOWS.has(landing.how)
+                ? { how: landing.how as BranchLandingHow, pr: pr_number_or_null(landing.pr) }
+                : null;
     }
     if ('cleanup_status' in raw) {
-        out.cleanup_status = raw.cleanup_status === 'running' || raw.cleanup_status === 'error'
-            ? raw.cleanup_status : null;
+        out.cleanup_status = raw.cleanup_status === 'running' || raw.cleanup_status === 'error' ? raw.cleanup_status : null;
     }
     if ('cleanup_error' in raw) {
-        out.cleanup_error = typeof raw.cleanup_error === 'string' && raw.cleanup_error.trim() !== ''
-            ? raw.cleanup_error.trim().slice(0, CLEANUP_ERROR_CAP) : null;
+        out.cleanup_error =
+            typeof raw.cleanup_error === 'string' && raw.cleanup_error.trim() !== ''
+                ? raw.cleanup_error.trim().slice(0, CLEANUP_ERROR_CAP)
+                : null;
     }
     return out;
 }
@@ -668,8 +670,7 @@ function with_cleanup(row: WorktreeRow, can_clean: boolean): WorktreeRow {
 function is_island(value: unknown): value is WorktreeIsland {
     if (typeof value !== 'object' || value === null) return false;
     const record = value as Record<string, unknown>;
-    return typeof record.path === 'string' && record.path !== ''
-        && (record.branch === null || typeof record.branch === 'string');
+    return typeof record.path === 'string' && record.path !== '' && (record.branch === null || typeof record.branch === 'string');
 }
 
 export interface ActionResult {
@@ -726,7 +727,7 @@ async function post(
     path: string,
     body: unknown,
     timeout_ms: number,
-    fallback: string,
+    fallback: string
 ): Promise<PostOutcome> {
     try {
         const response = await fetch_impl(base_url(`/plugin/worktree${path}`), {
@@ -739,15 +740,19 @@ async function post(
         if (!response.ok) {
             // The plugin's error bodies are `{error: string}`; anything else is
             // a bug on our side and must not be shown as if the plugin said it.
-            return { ok: false, status: response.status, body: parsed,
-                     error: typeof parsed.error === 'string' ? parsed.error : fallback };
+            return { ok: false, status: response.status, body: parsed, error: typeof parsed.error === 'string' ? parsed.error : fallback };
         }
-        const outcome: PostOutcome = { ok: true, status: response.status, body: parsed,
-                 session: typeof parsed.session === 'string' ? parsed.session : undefined };
+        const outcome: PostOutcome = {
+            ok: true,
+            status: response.status,
+            body: parsed,
+            session: typeof parsed.session === 'string' ? parsed.session : undefined,
+        };
         if (parsed.prompt_queued === false) {
-            outcome.prompt_note = typeof parsed.prompt_reason === 'string' && parsed.prompt_reason.trim() !== ''
-                ? parsed.prompt_reason.trim().slice(0, 200)
-                : 'first task not typed — paste it into the agent';
+            outcome.prompt_note =
+                typeof parsed.prompt_reason === 'string' && parsed.prompt_reason.trim() !== ''
+                    ? parsed.prompt_reason.trim().slice(0, 200)
+                    : 'first task not typed — paste it into the agent';
         }
         return outcome;
     } catch {
@@ -765,12 +770,13 @@ function action_result(outcome: PostOutcome): ActionResult {
 export async function create_worktree(
     base_url: BaseUrl,
     request: WorktreeCreateRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
     // The repository rides the URL, as every route's does (`repo_base_url`); the body is the plugin's own shape.
     const { repo, ...body } = request;
-    return action_result(await post(base_url_for(base_url, { repo }), fetch_impl, '/create', body,
-        CREATE_TIMEOUT_MS, 'could not create the worktree'));
+    return action_result(
+        await post(base_url_for(base_url, { repo }), fetch_impl, '/create', body, CREATE_TIMEOUT_MS, 'could not create the worktree')
+    );
 }
 
 /**
@@ -789,12 +795,11 @@ export function create_notice(result: ActionResult): string | null {
 export async function open_pr(
     base_url: BaseUrl,
     branch: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
     // 202 is the success here: the plugin pushes and calls `gh` on a background
     // thread, and reports the outcome through `/state`.
-    return action_result(await post(base_url, fetch_impl, '/pr', { branch },
-        ACTION_TIMEOUT_MS, 'could not start the PR'));
+    return action_result(await post(base_url, fetch_impl, '/pr', { branch }, ACTION_TIMEOUT_MS, 'could not start the PR'));
 }
 
 /** `POST /cleanup`'s body. */
@@ -821,10 +826,9 @@ export function cleanup_request(row: WorktreeRow, session: string): WorktreeClea
 export async function clean_up_worktree(
     base_url: BaseUrl,
     request: WorktreeCleanupRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/cleanup', request,
-        ACTION_TIMEOUT_MS, 'could not start the clean-up'));
+    return action_result(await post(base_url, fetch_impl, '/cleanup', request, ACTION_TIMEOUT_MS, 'could not start the clean-up'));
 }
 
 /** The notice strip's line for a CLEAN press, or null: like `create_notice`, so a
@@ -851,10 +855,9 @@ export async function remove_worktree(
     base_url: BaseUrl,
     branch: string,
     force: boolean,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<RemoveWorktreeResult> {
-    const outcome = await post(base_url, fetch_impl, '/remove', { branch, force },
-        ACTION_TIMEOUT_MS, 'could not remove the worktree');
+    const outcome = await post(base_url, fetch_impl, '/remove', { branch, force }, ACTION_TIMEOUT_MS, 'could not remove the worktree');
     const result: RemoveWorktreeResult = action_result(outcome);
     if (outcome.body.needs_force === true) result.needs_force = true;
     return result;
@@ -865,16 +868,13 @@ export async function remove_worktree(
 function is_branch_row(value: unknown): value is BranchRow {
     if (!value || typeof value !== 'object') return false;
     const row = value as Record<string, unknown>;
-    return typeof row.branch === 'string'
-        && typeof row.session === 'string'
-        && typeof row.delete_verdict === 'string';
+    return typeof row.branch === 'string' && typeof row.session === 'string' && typeof row.delete_verdict === 'string';
 }
 
 function is_remote_branch_row(value: unknown): value is RemoteBranchRow {
     if (!value || typeof value !== 'object') return false;
     const row = value as Record<string, unknown>;
-    return typeof row.ref === 'string' && typeof row.branch === 'string'
-        && typeof row.remote === 'string';
+    return typeof row.ref === 'string' && typeof row.branch === 'string' && typeof row.remote === 'string';
 }
 
 /** What a plugin too old to know the verb gets told, once the row is drawn. */
@@ -894,8 +894,7 @@ function with_scuttle_verdict(row: RemoteBranchRow): RemoteBranchRow {
     return {
         ...row,
         scuttle_verdict: 'refused',
-        scuttle_reason: typeof row.scuttle_reason === 'string' ? row.scuttle_reason
-            : (known ? null : OLD_PLUGIN_SCUTTLE_REASON),
+        scuttle_reason: typeof row.scuttle_reason === 'string' ? row.scuttle_reason : known ? null : OLD_PLUGIN_SCUTTLE_REASON,
     };
 }
 
@@ -925,7 +924,7 @@ function string_or_null(value: unknown): string | null {
  */
 export async function fetch_branches(
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<HarborState | null> {
     try {
         const response = await fetch_impl(base_url('/plugin/worktree/branches'), {
@@ -936,14 +935,10 @@ export async function fetch_branches(
         if (!body || typeof body !== 'object') return null;
         const raw = body as Record<string, unknown>;
         if (!Array.isArray(raw.branches)) return null;
-        const fetch_raw = (raw.fetch && typeof raw.fetch === 'object'
-            ? raw.fetch : {}) as Record<string, unknown>;
-        const pr_raw = (raw.pr_index && typeof raw.pr_index === 'object'
-            ? raw.pr_index : {}) as Record<string, unknown>;
-        const brief_raw = (raw.brief && typeof raw.brief === 'object'
-            ? raw.brief : {}) as Record<string, unknown>;
-        const caps = (raw.capabilities && typeof raw.capabilities === 'object'
-            ? raw.capabilities : {}) as Record<string, unknown>;
+        const fetch_raw = (raw.fetch && typeof raw.fetch === 'object' ? raw.fetch : {}) as Record<string, unknown>;
+        const pr_raw = (raw.pr_index && typeof raw.pr_index === 'object' ? raw.pr_index : {}) as Record<string, unknown>;
+        const brief_raw = (raw.brief && typeof raw.brief === 'object' ? raw.brief : {}) as Record<string, unknown>;
+        const caps = (raw.capabilities && typeof raw.capabilities === 'object' ? raw.capabilities : {}) as Record<string, unknown>;
         return {
             status: raw.status === 'warming' ? 'warming' : 'ready',
             generated_at: number_or_null(raw.generated_at),
@@ -957,8 +952,7 @@ export async function fetch_branches(
             repo: typeof raw.repo === 'string' ? raw.repo : '',
             stash_count: number_or_null(raw.stash_count) ?? 0,
             fetch: {
-                status: fetch_raw.status === 'running' || fetch_raw.status === 'error'
-                    ? fetch_raw.status : 'idle',
+                status: fetch_raw.status === 'running' || fetch_raw.status === 'error' ? fetch_raw.status : 'idle',
                 step: string_or_null(fetch_raw.step),
                 error: string_or_null(fetch_raw.error),
                 at: number_or_null(fetch_raw.at),
@@ -972,8 +966,10 @@ export async function fetch_branches(
                 truncated: pr_raw.truncated === true,
             },
             brief: {
-                status: brief_raw.status === 'running' || brief_raw.status === 'error' || brief_raw.status === 'done'
-                    ? brief_raw.status : 'idle',
+                status:
+                    brief_raw.status === 'running' || brief_raw.status === 'error' || brief_raw.status === 'done'
+                        ? brief_raw.status
+                        : 'idle',
                 step: string_or_null(brief_raw.step),
                 done: number_or_null(brief_raw.done) ?? 0,
                 total: number_or_null(brief_raw.total) ?? 0,
@@ -984,17 +980,18 @@ export async function fetch_branches(
                 count: number_or_null(brief_raw.count) ?? 0,
                 model: typeof brief_raw.model === 'string' ? brief_raw.model : 'haiku',
             },
-            branches: raw.branches.filter(is_branch_row)
-                .map(normalize_brief).map(normalize_adopted).map(normalize_triage),
+            branches: raw.branches.filter(is_branch_row).map(normalize_brief).map(normalize_adopted).map(normalize_triage),
             // Additive: a bridge running the older plugin sends neither key,
             // and an absent remote tier grows no UI (the `fetch_worktree_state`
             // rule this whole parser is written to).
             remote_branches: Array.isArray(raw.remote_branches)
-                ? raw.remote_branches.filter(is_remote_branch_row).map(with_scuttle_verdict) : [],
+                ? raw.remote_branches.filter(is_remote_branch_row).map(with_scuttle_verdict)
+                : [],
             remote_error: string_or_null(raw.remote_error),
             worktrees: Array.isArray(raw.worktrees) ? raw.worktrees.filter(is_worktree_info) : [],
             archived: Array.isArray(raw.archived)
-                ? raw.archived.map(archived_tip_of).filter((tip): tip is ArchivedTip => tip !== null) : [],
+                ? raw.archived.map(archived_tip_of).filter((tip): tip is ArchivedTip => tip !== null)
+                : [],
         };
     } catch {
         return null;
@@ -1032,7 +1029,8 @@ function absorption_of(value: unknown): BranchAbsorption | null {
         lines,
         present,
         missing_files: (Array.isArray(raw.missing_files) ? raw.missing_files : [])
-            .filter((path): path is string => typeof path === 'string').slice(0, ABSORPTION_MISSING_CAP),
+            .filter((path): path is string => typeof path === 'string')
+            .slice(0, ABSORPTION_MISSING_CAP),
         missing_file_count,
         // The verdict is the plugin's; a contradiction with its own counts refuses.
         absorbed: raw.absorbed === true && missing_file_count === 0 && lines > 0,
@@ -1079,9 +1077,7 @@ function normalize_adopted(row: BranchRow): BranchRow {
         ...row,
         adopted: {
             at: number_or_null(entry.at),
-            files: Array.isArray(entry.files)
-                ? entry.files.filter((name): name is string => typeof name === 'string')
-                : [],
+            files: Array.isArray(entry.files) ? entry.files.filter((name): name is string => typeof name === 'string') : [],
             ref: string_or_null(entry.ref),
         },
     };
@@ -1149,21 +1145,18 @@ function ledger_of(value: unknown): BranchLedger | null {
 function normalize_triage(row: BranchRow): BranchRow {
     const raw = row as unknown as Record<string, unknown>;
     const landed = row.landed === true || row.merged === true;
-    const landing_raw = (raw.landing && typeof raw.landing === 'object'
-        ? raw.landing : null) as Record<string, unknown> | null;
-    const landing: BranchLanding | null = landed && landing_raw
-        && typeof landing_raw.how === 'string' && LANDING_HOWS.has(landing_raw.how)
-        ? { how: landing_raw.how as BranchLandingHow, pr: pr_number_or_null(landing_raw.pr) }
-        : null;
-    const contained_in = !landed && typeof raw.contained_in === 'string' && raw.contained_in !== ''
-        ? raw.contained_in : null;
+    const landing_raw = (raw.landing && typeof raw.landing === 'object' ? raw.landing : null) as Record<string, unknown> | null;
+    const landing: BranchLanding | null =
+        landed && landing_raw && typeof landing_raw.how === 'string' && LANDING_HOWS.has(landing_raw.how)
+            ? { how: landing_raw.how as BranchLandingHow, pr: pr_number_or_null(landing_raw.pr) }
+            : null;
+    const contained_in = !landed && typeof raw.contained_in === 'string' && raw.contained_in !== '' ? raw.contained_in : null;
     const { worktree_removable_outside: removable_raw, ...rest } = row;
     const out: BranchRow = {
         ...rest,
         landing,
         contained_in,
-        content: typeof raw.content === 'string' && CONTENT_TIERS.has(raw.content)
-            ? raw.content as BranchContent : 'measured',
+        content: typeof raw.content === 'string' && CONTENT_TIERS.has(raw.content) ? (raw.content as BranchContent) : 'measured',
         ledger: landed || contained_in !== null ? null : ledger_of(raw.ledger),
         absorption: landed || contained_in !== null ? null : absorption_of(raw.absorption),
         worktree: row.worktree ? { ...row.worktree, occupied_by: occupants_of(row.worktree.occupied_by) } : null,
@@ -1174,28 +1167,23 @@ function normalize_triage(row: BranchRow): BranchRow {
 
 function occupants_of(value: unknown): string[] | null {
     if (!Array.isArray(value)) return null;
-    return value
-        .filter((name): name is string => typeof name === 'string' && name.trim() !== '')
-        .slice(0, OCCUPANT_CAP);
+    return value.filter((name): name is string => typeof name === 'string' && name.trim() !== '').slice(0, OCCUPANT_CAP);
 }
 
 /** `POST /brief {branch?}` — 202 is the success; the worker narrates through `/branches.brief`. */
 export async function start_brief(
     base_url: BaseUrl,
     branch: string | null = null,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/brief', branch ? { branch } : {},
-        ACTION_TIMEOUT_MS, 'could not start the brief'));
+    return action_result(
+        await post(base_url, fetch_impl, '/brief', branch ? { branch } : {}, ACTION_TIMEOUT_MS, 'could not start the brief')
+    );
 }
 
 /** `POST /fetch` — 202 is the success; the worker narrates through `/branches.fetch`. */
-export async function start_fetch(
-    base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
-): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/fetch', {},
-        ACTION_TIMEOUT_MS, 'could not start the fetch'));
+export async function start_fetch(base_url: BaseUrl, fetch_impl: FetchImpl = (...args) => local_fetch(...args)): Promise<ActionResult> {
+    return action_result(await post(base_url, fetch_impl, '/fetch', {}, ACTION_TIMEOUT_MS, 'could not start the fetch'));
 }
 
 export interface DeleteBranchResult extends ActionResult {
@@ -1219,10 +1207,9 @@ export async function delete_branch(
     base_url: BaseUrl,
     branch: string,
     force: boolean,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<DeleteBranchResult> {
-    const outcome = await post(base_url, fetch_impl, '/delete-branch', { branch, force },
-        ACTION_TIMEOUT_MS, 'could not delete the branch');
+    const outcome = await post(base_url, fetch_impl, '/delete-branch', { branch, force }, ACTION_TIMEOUT_MS, 'could not delete the branch');
     const result: DeleteBranchResult = action_result(outcome);
     if (outcome.body.needs_force === true) result.needs_force = true;
     const ahead = number_or_null(outcome.body.ahead);
@@ -1235,10 +1222,11 @@ export async function delete_branch(
 export async function restore_branch(
     base_url: BaseUrl,
     branch: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/restore-branch', { branch },
-        ACTION_TIMEOUT_MS, 'could not restore the branch'));
+    return action_result(
+        await post(base_url, fetch_impl, '/restore-branch', { branch }, ACTION_TIMEOUT_MS, 'could not restore the branch')
+    );
 }
 
 /** `POST /forget-archived` — drop one pin. `oid` is the tip the row showed;
@@ -1247,10 +1235,11 @@ export async function forget_archived(
     base_url: BaseUrl,
     branch: string,
     oid: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/forget-archived', { branch, sha: oid },
-        ACTION_TIMEOUT_MS, 'could not forget the archived tip'));
+    return action_result(
+        await post(base_url, fetch_impl, '/forget-archived', { branch, sha: oid }, ACTION_TIMEOUT_MS, 'could not forget the archived tip')
+    );
 }
 
 export interface ScuttleResult extends ActionResult {
@@ -1272,10 +1261,16 @@ export async function scuttle_remote(
     base_url: BaseUrl,
     remote: string,
     branch: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ScuttleResult> {
-    const outcome = await post(base_url, fetch_impl, '/scuttle-remote', { remote, branch },
-        SCUTTLE_TIMEOUT_MS, 'could not delete the remote branch');
+    const outcome = await post(
+        base_url,
+        fetch_impl,
+        '/scuttle-remote',
+        { remote, branch },
+        SCUTTLE_TIMEOUT_MS,
+        'could not delete the remote branch'
+    );
     const result: ScuttleResult = action_result(outcome);
     if (typeof outcome.body.deleted === 'boolean') result.deleted = outcome.body.deleted;
     if (typeof outcome.body.ref === 'string') result.ref = outcome.body.ref;
@@ -1295,10 +1290,11 @@ export async function scuttle_remote(
 export async function remove_landed_worktree(
     base_url: BaseUrl,
     branch: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<ActionResult> {
-    return action_result(await post(base_url, fetch_impl, '/remove-landed-worktree', { branch },
-        ACTION_TIMEOUT_MS, 'could not remove the landed worktree'));
+    return action_result(
+        await post(base_url, fetch_impl, '/remove-landed-worktree', { branch }, ACTION_TIMEOUT_MS, 'could not remove the landed worktree')
+    );
 }
 
 export interface PruneResult extends ActionResult {
@@ -1307,17 +1303,11 @@ export interface PruneResult extends ActionResult {
 }
 
 /** `POST /prune-worktrees` — drops stale worktree bookkeeping; deletes no directory. */
-export async function prune_worktrees(
-    base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
-): Promise<PruneResult> {
-    const outcome = await post(base_url, fetch_impl, '/prune-worktrees', {},
-        ACTION_TIMEOUT_MS, 'could not prune worktrees');
+export async function prune_worktrees(base_url: BaseUrl, fetch_impl: FetchImpl = (...args) => local_fetch(...args)): Promise<PruneResult> {
+    const outcome = await post(base_url, fetch_impl, '/prune-worktrees', {}, ACTION_TIMEOUT_MS, 'could not prune worktrees');
     const result: PruneResult = action_result(outcome);
     if (Array.isArray(outcome.body.pruned)) {
-        result.pruned = outcome.body.pruned.filter(
-            (name): name is string => typeof name === 'string',
-        );
+        result.pruned = outcome.body.pruned.filter((name): name is string => typeof name === 'string');
     }
     return result;
 }
@@ -1343,8 +1333,7 @@ export interface WorktreeChangeRow {
     index: string;
     /** git's Y column (the working tree). */
     worktree: string;
-    kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange'
-        | 'untracked' | 'ignored' | 'conflicted';
+    kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange' | 'untracked' | 'ignored' | 'conflicted';
     staged: boolean;
     added: number | null;
     removed: number | null;
@@ -1407,8 +1396,15 @@ export interface ChangesAdopted {
 }
 
 const CHANGE_KINDS: ReadonlySet<string> = new Set([
-    'modified', 'added', 'deleted', 'renamed', 'copied', 'typechange',
-    'untracked', 'ignored', 'conflicted',
+    'modified',
+    'added',
+    'deleted',
+    'renamed',
+    'copied',
+    'typechange',
+    'untracked',
+    'ignored',
+    'conflicted',
 ]);
 
 function change_row(value: unknown): WorktreeChangeRow | null {
@@ -1422,8 +1418,7 @@ function change_row(value: unknown): WorktreeChangeRow | null {
         worktree: typeof raw.worktree === 'string' ? raw.worktree : ' ',
         // An unrecognised kind degrades to `modified` rather than dropping the
         // row: a file the view cannot name is still a file the remove destroys.
-        kind: (typeof raw.kind === 'string' && CHANGE_KINDS.has(raw.kind)
-            ? raw.kind : 'modified') as WorktreeChangeRow['kind'],
+        kind: (typeof raw.kind === 'string' && CHANGE_KINDS.has(raw.kind) ? raw.kind : 'modified') as WorktreeChangeRow['kind'],
         staged: raw.staged === true,
         added: number_or_null(raw.added),
         removed: number_or_null(raw.removed),
@@ -1466,12 +1461,11 @@ async function get_plugin_json(
     fetch_impl: FetchImpl,
     route: string,
     query: URLSearchParams,
-    failure_label: string,
+    failure_label: string
 ): Promise<{ raw: Record<string, unknown>; error: string | null }> {
-    const response = await fetch_impl(
-        base_url(`/plugin/worktree/${route}?${query.toString()}`),
-        { signal: AbortSignal.timeout(CHANGES_TIMEOUT_MS) },
-    );
+    const response = await fetch_impl(base_url(`/plugin/worktree/${route}?${query.toString()}`), {
+        signal: AbortSignal.timeout(CHANGES_TIMEOUT_MS),
+    });
     const body: unknown = await response.json().catch(() => null);
     const raw = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     if (!response.ok) {
@@ -1496,28 +1490,22 @@ export async function fetch_worktree_changes(
     base_url: BaseUrl,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args),
     branch: string,
-    path?: string,
+    path?: string
 ): Promise<WorktreeChanges> {
     const empty = empty_worktree_changes(branch);
     const query = new URLSearchParams({ branch });
     if (path !== undefined && path !== '') query.set('path', path);
     try {
-        const { raw, error } = await get_plugin_json(
-            base_url, fetch_impl, 'changes', query, 'changes failed');
+        const { raw, error } = await get_plugin_json(base_url, fetch_impl, 'changes', query, 'changes failed');
         if (error !== null) return { ...empty, error };
-        const summary_raw = (raw.summary && typeof raw.summary === 'object'
-            ? raw.summary : {}) as Record<string, unknown>;
-        const kinds_raw = (summary_raw.kinds && typeof summary_raw.kinds === 'object'
-            ? summary_raw.kinds : {}) as Record<string, unknown>;
+        const summary_raw = (raw.summary && typeof raw.summary === 'object' ? raw.summary : {}) as Record<string, unknown>;
+        const kinds_raw = (summary_raw.kinds && typeof summary_raw.kinds === 'object' ? summary_raw.kinds : {}) as Record<string, unknown>;
         const kinds: Record<string, number> = {};
         for (const [name, count] of Object.entries(kinds_raw)) {
             if (typeof count === 'number' && Number.isFinite(count)) kinds[name] = count;
         }
-        const files = (Array.isArray(raw.files) ? raw.files : [])
-            .map(change_row)
-            .filter((row): row is WorktreeChangeRow => row !== null);
-        const patch_raw = (raw.patch && typeof raw.patch === 'object'
-            ? raw.patch : null) as Record<string, unknown> | null;
+        const files = (Array.isArray(raw.files) ? raw.files : []).map(change_row).filter((row): row is WorktreeChangeRow => row !== null);
+        const patch_raw = (raw.patch && typeof raw.patch === 'object' ? raw.patch : null) as Record<string, unknown> | null;
         return {
             branch: typeof raw.branch === 'string' ? raw.branch : branch,
             path_label: string_or_null(raw.path_label),
@@ -1531,12 +1519,15 @@ export async function fetch_worktree_changes(
                 kinds,
             },
             truncated: raw.truncated === true,
-            patch: patch_raw === null ? null : {
-                path: typeof patch_raw.path === 'string' ? patch_raw.path : (path ?? ''),
-                text: typeof patch_raw.text === 'string' ? patch_raw.text : '',
-                truncated: patch_raw.truncated === true,
-                error: string_or_null(patch_raw.error),
-            },
+            patch:
+                patch_raw === null
+                    ? null
+                    : {
+                          path: typeof patch_raw.path === 'string' ? patch_raw.path : (path ?? ''),
+                          text: typeof patch_raw.text === 'string' ? patch_raw.text : '',
+                          truncated: patch_raw.truncated === true,
+                          error: string_or_null(patch_raw.error),
+                      },
             error: null,
             adopted: changes_adopted(raw.adopted),
         };
@@ -1658,9 +1649,7 @@ export function has_active_cleanup(state: WorktreeState | null): boolean {
  * session list in hand and the "already present?" test belongs beside it.
  */
 export function creating_sessions(state: WorktreeState | null): string[] {
-    return (state?.worktrees ?? [])
-        .filter((row) => row.create_status === 'creating')
-        .map((row) => row.session);
+    return (state?.worktrees ?? []).filter((row) => row.create_status === 'creating').map((row) => row.session);
 }
 
 /** A 🏝 launch the session never reached by then is given up on, focus-wise:
@@ -1766,9 +1755,7 @@ export function create_worktree_poller(deps: WorktreePollerDeps): WorktreePoller
             repos_age = 0;
         }
         if (!repos || repos.length <= 1) return fetch_worktree_state(deps.base_url, do_fetch);
-        const states = await Promise.all(
-            repos.map((repo) => fetch_worktree_state(repo_base_url(deps.base_url, repo.key), do_fetch)),
-        );
+        const states = await Promise.all(repos.map((repo) => fetch_worktree_state(repo_base_url(deps.base_url, repo.key), do_fetch)));
         return merge_worktree_states(states);
     }
 
@@ -1834,13 +1821,9 @@ function changes_adopted(value: unknown): ChangesAdopted | null {
     const raw = value as Record<string, unknown>;
     return {
         at: number_or_null(raw.at),
-        files: Array.isArray(raw.files)
-            ? raw.files.filter((name): name is string => typeof name === 'string')
-            : [],
+        files: Array.isArray(raw.files) ? raw.files.filter((name): name is string => typeof name === 'string') : [],
         ref: string_or_null(raw.ref),
-        unpreserved: Array.isArray(raw.unpreserved)
-            ? raw.unpreserved.filter((name): name is string => typeof name === 'string')
-            : null,
+        unpreserved: Array.isArray(raw.unpreserved) ? raw.unpreserved.filter((name): name is string => typeof name === 'string') : null,
         error: string_or_null(raw.error),
     };
 }
@@ -1889,9 +1872,19 @@ export interface AdoptPlan {
  */
 export function empty_adopt_plan(branch: string, error: string | null = null): AdoptPlan {
     return {
-        branch, path_label: null, managed: false, target: '', files: [], total: 0,
-        truncated: false, summary: '', blocked: [], conflicts: [], clean: false,
-        adoptable: false, error,
+        branch,
+        path_label: null,
+        managed: false,
+        target: '',
+        files: [],
+        total: 0,
+        truncated: false,
+        summary: '',
+        blocked: [],
+        conflicts: [],
+        clean: false,
+        adoptable: false,
+        error,
     };
 }
 
@@ -1905,17 +1898,14 @@ export function empty_adopt_plan(branch: string, error: string | null = null): A
 export async function fetch_adopt_plan(
     base_url: BaseUrl,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args),
-    branch: string,
+    branch: string
 ): Promise<AdoptPlan> {
     const empty = empty_adopt_plan(branch);
     const query = new URLSearchParams({ branch });
     try {
-        const { raw, error } = await get_plugin_json(
-            base_url, fetch_impl, 'adopt-plan', query, 'adopt plan failed');
+        const { raw, error } = await get_plugin_json(base_url, fetch_impl, 'adopt-plan', query, 'adopt plan failed');
         if (error !== null) return { ...empty, error };
-        const files = (Array.isArray(raw.files) ? raw.files : [])
-            .map(adopt_plan_row)
-            .filter((row): row is AdoptPlanRow => row !== null);
+        const files = (Array.isArray(raw.files) ? raw.files : []).map(adopt_plan_row).filter((row): row is AdoptPlanRow => row !== null);
         return {
             branch: typeof raw.branch === 'string' ? raw.branch : branch,
             path_label: string_or_null(raw.path_label),
@@ -1936,9 +1926,7 @@ export async function fetch_adopt_plan(
     }
 }
 
-const ADOPT_VERDICTS: ReadonlySet<string> = new Set([
-    'new', 'merge', 'readd', 'conflict', 'blocked', 'delete',
-]);
+const ADOPT_VERDICTS: ReadonlySet<string> = new Set(['new', 'merge', 'readd', 'conflict', 'blocked', 'delete']);
 
 function adopt_plan_row(value: unknown): AdoptPlanRow | null {
     if (!value || typeof value !== 'object') return null;
@@ -1955,9 +1943,7 @@ function adopt_plan_row(value: unknown): AdoptPlanRow | null {
 }
 
 function string_list(value: unknown): string[] {
-    return Array.isArray(value)
-        ? value.filter((name): name is string => typeof name === 'string')
-        : [];
+    return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [];
 }
 
 export interface AdoptResult extends ActionResult {
@@ -1981,10 +1967,9 @@ export async function adopt_worktree(
     base_url: BaseUrl,
     branch: string,
     force: boolean,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<AdoptResult> {
-    const outcome = await post(base_url, fetch_impl, '/adopt', { branch, force },
-        CHANGES_TIMEOUT_MS, 'could not adopt those changes');
+    const outcome = await post(base_url, fetch_impl, '/adopt', { branch, force }, CHANGES_TIMEOUT_MS, 'could not adopt those changes');
     const result: AdoptResult = action_result(outcome);
     if (outcome.body.needs_force === true) result.needs_force = true;
     const blocked = string_list(outcome.body.blocked);
@@ -2018,10 +2003,9 @@ export interface CatchUpResult extends ActionResult {
 export async function catch_up_branch(
     base_url: BaseUrl,
     branch: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<CatchUpResult> {
-    const outcome = await post(base_url, fetch_impl, '/catch-up', { branch },
-        CHANGES_TIMEOUT_MS, 'could not catch that branch up');
+    const outcome = await post(base_url, fetch_impl, '/catch-up', { branch }, CHANGES_TIMEOUT_MS, 'could not catch that branch up');
     const result: CatchUpResult = action_result(outcome);
     if (outcome.body.needs_rebase === true) result.needs_rebase = true;
     if (outcome.body.needs_adopt === true) result.needs_adopt = true;
@@ -2036,5 +2020,14 @@ export async function catch_up_branch(
 /** Parent controls share the rack's existing local-network gate and action result. */
 export async function control_task_group(base_url: BaseUrl, id: string, action: string): Promise<ActionResult> {
     if (!['pause', 'resume', 'retry'].includes(action)) return { ok: false, error: 'Unknown group action' };
-    return action_result(await post(base_url, (...args) => local_fetch(...args), '/group-control', { id, action }, ACTION_TIMEOUT_MS, 'Could not update task group'));
+    return action_result(
+        await post(
+            base_url,
+            (...args) => local_fetch(...args),
+            '/group-control',
+            { id, action },
+            ACTION_TIMEOUT_MS,
+            'Could not update task group'
+        )
+    );
 }

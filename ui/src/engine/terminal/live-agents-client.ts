@@ -73,8 +73,7 @@ export function parse_live_agents(body: unknown): LiveAgent[] | null {
             status: as_status(raw.status),
             name: string_or_null(raw.name),
             kind: string_or_null(raw.kind),
-            updated_at: typeof updated_at === 'number' && Number.isFinite(updated_at)
-                ? updated_at : null,
+            updated_at: typeof updated_at === 'number' && Number.isFinite(updated_at) ? updated_at : null,
         });
     }
     return out;
@@ -87,7 +86,7 @@ export function parse_live_agents(body: unknown): LiveAgent[] | null {
  */
 export async function fetch_live_agents(
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<LiveAgent[] | null> {
     try {
         const response = await fetch_impl(base_url('/plugin/coordinator/live'), {

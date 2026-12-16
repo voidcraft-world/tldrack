@@ -57,25 +57,61 @@ export function update_readouts(state: UpdateState, now_ms: number): UpdateReado
     if (in_flight(state)) {
         if (only_checking(state)) return [];
         const step = phase_words(shown_phase(state), view);
-        return [{ key: 'phase', text: `${step}…`, tone: 'warn', tip: 'A run is going. The bridge may stop answering while it restarts: that is part of the run.' }];
+        return [
+            {
+                key: 'phase',
+                text: `${step}…`,
+                tone: 'warn',
+                tip: 'A run is going. The bridge may stop answering while it restarts: that is part of the run.',
+            },
+        ];
     }
     const upstream = view.upstream ?? 'its remote';
     const out: UpdateReadout[] = [
-        { key: 'where', text: `${view.branch ?? 'no branch'} @ ${view.head ?? 'unknown'}`, tone: 'plain', tip: 'The branch and the commit this checkout is on' },
+        {
+            key: 'where',
+            text: `${view.branch ?? 'no branch'} @ ${view.head ?? 'unknown'}`,
+            tone: 'plain',
+            tip: 'The branch and the commit this checkout is on',
+        },
     ];
-    if (view.behind > 0) out.push({ key: 'behind', text: `↓ ${view.behind}`, tone: 'warn', tip: `${commits(view.behind)} behind ${upstream}` });
-    if (view.ahead > 0) out.push({ key: 'ahead', text: `↑ ${view.ahead}`, tone: 'plain', tip: `${commits(view.ahead)} ahead of ${upstream}` });
+    if (view.behind > 0)
+        out.push({ key: 'behind', text: `↓ ${view.behind}`, tone: 'warn', tip: `${commits(view.behind)} behind ${upstream}` });
+    if (view.ahead > 0)
+        out.push({ key: 'ahead', text: `↑ ${view.ahead}`, tone: 'plain', tip: `${commits(view.ahead)} ahead of ${upstream}` });
     if (view.dirty > 0) {
-        out.push({ key: 'dirty', text: `± ${view.dirty}`, tone: 'plain', tip: `${view.dirty} tracked file${view.dirty === 1 ? '' : 's'} with an uncommitted change` });
+        out.push({
+            key: 'dirty',
+            text: `± ${view.dirty}`,
+            tone: 'plain',
+            tip: `${view.dirty} tracked file${view.dirty === 1 ? '' : 's'} with an uncommitted change`,
+        });
     }
-    if (view.page.source === 'stale') out.push({ key: 'page', text: 'PAGE STALE', tone: 'warn', tip: 'The served page is older than its source: UPDATE rebuilds it' });
-    if (view.code === 'stale') out.push({ key: 'code', text: 'BRIDGE STALE', tone: 'warn', tip: 'The running bridge is older than the code on disk: UPDATE restarts it' });
+    if (view.page.source === 'stale')
+        out.push({ key: 'page', text: 'PAGE STALE', tone: 'warn', tip: 'The served page is older than its source: UPDATE rebuilds it' });
+    if (view.code === 'stale')
+        out.push({
+            key: 'code',
+            text: 'BRIDGE STALE',
+            tone: 'warn',
+            tip: 'The running bridge is older than the code on disk: UPDATE restarts it',
+        });
     if (page_is_newer(state)) {
-        out.push({ key: 'newer', text: 'NEW PAGE BUILD', tone: 'warn', tip: 'The bridge now serves a newer build of this page than the one on screen. RELOAD to use it.' });
+        out.push({
+            key: 'newer',
+            text: 'NEW PAGE BUILD',
+            tone: 'warn',
+            tip: 'The bridge now serves a newer build of this page than the one on screen. RELOAD to use it.',
+        });
     }
     if (update_headline(state, now_ms)?.tag !== 'NOT CHECKED') {
         const timer = view.checks ? '' : '. Nothing asks the remote on a timer.';
-        out.push({ key: 'checked', text: checked_words(view.checked_at, now_ms), tone: 'dim', tip: `When the remote was last asked${timer}` });
+        out.push({
+            key: 'checked',
+            text: checked_words(view.checked_at, now_ms),
+            tone: 'dim',
+            tip: `When the remote was last asked${timer}`,
+        });
     }
     return out;
 }
@@ -103,7 +139,8 @@ export function update_notes(state: UpdateState): StatusNote[] {
         // An update or a pressed restart: the kind of run that wrote `error` and `waiting` names them.
         const labels = verdict_labels(view);
         if (view.error) notes.push({ key: 'error', tone: 'bad', label: labels.failed, text: view.error });
-        if (view.blocked) notes.push({ key: 'blocked', tone: 'warn', label: view.behind > 0 ? 'PULL HELD' : 'A PULL WOULD BE HELD', text: view.blocked });
+        if (view.blocked)
+            notes.push({ key: 'blocked', tone: 'warn', label: view.behind > 0 ? 'PULL HELD' : 'A PULL WOULD BE HELD', text: view.blocked });
         if (view.waiting) notes.push({ key: 'waiting', tone: 'warn', label: labels.waiting, text: view.waiting });
         if (view.check_error) notes.push({ key: 'check', tone: 'warn', label: 'REMOTE NOT REACHED', text: view.check_error });
     }

@@ -1,7 +1,6 @@
 <template>
     <button type="button" class="board-btn lr-undo" :disabled="disabled" :title="title" @click="emit('undo')">
-        <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-        UNDO<kbd class="fui-key">U</kbd>
+        <span class="fui-corner tl"></span><span class="fui-corner br"></span> UNDO<kbd class="fui-key">U</kbd>
     </button>
 </template>
 

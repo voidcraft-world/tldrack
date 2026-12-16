@@ -35,15 +35,31 @@ export const STATION_IDS = ['agents', 'browser', 'files', 'hooks', 'memory', 'mo
 export type StationId = (typeof STATION_IDS)[number];
 
 const TOOL_STATIONS = new Map<string, StationId>([
-    ['Agent', 'agents'], ['Workflow', 'agents'], ['SendMessage', 'agents'], ['TaskStop', 'agents'],
-    ['Read', 'files'], ['Write', 'files'], ['Edit', 'files'], ['NotebookEdit', 'files'], ['Glob', 'files'], ['Grep', 'files'],
-    ['ToolSearch', 'skills'], ['Skill', 'skills'], ['AskUserQuestion', 'you'], ['SendUserFile', 'you'],
-    ['Artifact', 'web'], ['WebFetch', 'web'], ['WebSearch', 'web'],
+    ['Agent', 'agents'],
+    ['Workflow', 'agents'],
+    ['SendMessage', 'agents'],
+    ['TaskStop', 'agents'],
+    ['Read', 'files'],
+    ['Write', 'files'],
+    ['Edit', 'files'],
+    ['NotebookEdit', 'files'],
+    ['Glob', 'files'],
+    ['Grep', 'files'],
+    ['ToolSearch', 'skills'],
+    ['Skill', 'skills'],
+    ['AskUserQuestion', 'you'],
+    ['SendUserFile', 'you'],
+    ['Artifact', 'web'],
+    ['WebFetch', 'web'],
+    ['WebSearch', 'web'],
 ]);
 
 const MCP_STATIONS = new Map<string, StationId>([
-    ['memory', 'memory'], ['claude-in-chrome', 'browser'], ['terminal', 'shell'],
-    ['visualize', 'you'], ['plugin-authoring', 'skills'],
+    ['memory', 'memory'],
+    ['claude-in-chrome', 'browser'],
+    ['terminal', 'shell'],
+    ['visualize', 'you'],
+    ['plugin-authoring', 'skills'],
 ]);
 
 /** A plugin's server is named `plugin_<plugin>_<server>` and a connector's `claude_ai_<name>`.
@@ -60,7 +76,7 @@ function mcp_station(server: string): StationId {
 
 function tool_station(tool: string): StationId {
     const match = /^mcp__([^_].*?)__(.+)$/.exec(tool);
-    return match ? mcp_station(match[1]) : TOOL_STATIONS.get(tool) ?? 'shell';
+    return match ? mcp_station(match[1]) : (TOOL_STATIONS.get(tool) ?? 'shell');
 }
 
 export function map_station(row: RackSession): StationId | null {

@@ -6,11 +6,17 @@ import { activity_key, MAP_SAMPLE_LIMIT } from './activity-history.ts';
 import { ACTIVITY_HISTORIES } from './use-activity-history.ts';
 import { activity_trail, count_text, STATIONS } from './activity-map-renderer.ts';
 import {
-    ACTIVITY_LIMITS, activity_limit, activity_map_image, activity_target, activity_view, activity_map, ranked_activity,
+    ACTIVITY_LIMITS,
+    activity_limit,
+    activity_map_image,
+    activity_target,
+    activity_view,
+    activity_map,
+    ranked_activity,
 } from './activity-map.ts';
 
 const props = defineProps<{ agent: RackSession; stale?: boolean; compact?: boolean }>();
-const histories = inject(ACTIVITY_HISTORIES)!;
+const histories = inject(ACTIVITY_HISTORIES, new Map());
 const identity = computed(() => activity_key(props.agent));
 const history = computed(() => histories.get(identity.value));
 const map = computed(() => history.value && activity_view(activity_map(history.value, props.agent), !!props.stale));
@@ -22,21 +28,29 @@ const full = ref(false);
 const storage_key = 'tldrack:activity-limit';
 const limit = ref(activity_limit(null));
 function load_limit(): void {
-    try { limit.value = activity_limit(localStorage.getItem(storage_key)); } catch { /* session only */ }
+    try {
+        limit.value = activity_limit(localStorage.getItem(storage_key));
+    } catch {
+        /* session only */
+    }
 }
 load_limit();
 function change_limit(): void {
     expanded.value = false;
-    try { localStorage.setItem(storage_key, String(limit.value)); } catch { /* session only */ }
+    try {
+        localStorage.setItem(storage_key, String(limit.value));
+    } catch {
+        /* session only */
+    }
 }
 function on_storage(event: StorageEvent): void {
     if (event.key === storage_key || event.key === null) load_limit();
 }
 
-const rows = computed(() => map.value ? ranked_activity(map.value, expanded.value ? 'all' : limit.value) : []);
+const rows = computed(() => (map.value ? ranked_activity(map.value, expanded.value ? 'all' : limit.value) : []));
 const maximum = computed(() => map.value?.board.counts[rows.value[0]] || 1);
-const trail = computed(() => map.value ? activity_trail(map.value, 3) : []);
-const context = computed(() => map.value?.board.context == null ? null : Math.round(map.value.board.context));
+const trail = computed(() => (map.value ? activity_trail(map.value, 3) : []));
+const context = computed(() => (map.value?.board.context == null ? null : Math.round(map.value.board.context)));
 const status = computed(() => {
     if (props.stale) return 'Stale data';
     if (map.value?.state === 'attention') return 'Needs you';
@@ -62,23 +76,25 @@ watch(diagram, (next, previous) => {
 const prefs = useRackPrefs();
 const reduced_motion = ref(false);
 let preference: MediaQueryList | null = null;
-function motion_changed(): void { reduced_motion.value = preference?.matches ?? false; }
+function motion_changed(): void {
+    reduced_motion.value = preference?.matches ?? false;
+}
 const animate = computed(() => prefs.value.motion && !reduced_motion.value && map.value?.state === 'busy');
 watch(identity, () => {
     expanded.value = log_open.value = false;
     dialog.value?.close();
 });
-const source = computed(() => full.value && map.value ? activity_map_image(
-    map.value, Date.now(), animate.value, viewport.value,
-) : null);
+const source = computed(() => (full.value && map.value ? activity_map_image(map.value, Date.now(), animate.value, viewport.value) : null));
 function open_map(): void {
     full.value = true;
     dialog.value?.showModal();
 }
 onMounted(() => {
     resize = new ResizeObserver(([entry]) => {
-        const width = Math.round(entry.contentRect.width), height = Math.round(entry.contentRect.height);
-        if (width > 0 && height > 0 && (width !== viewport.value.width || height !== viewport.value.height)) viewport.value = { width, height };
+        const width = Math.round(entry.contentRect.width),
+            height = Math.round(entry.contentRect.height);
+        if (width > 0 && height > 0 && (width !== viewport.value.width || height !== viewport.value.height))
+            viewport.value = { width, height };
     });
     preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     motion_changed();
@@ -96,29 +112,44 @@ onBeforeUnmount(() => {
     <section class="activity-map" :class="{ 'activity-map--compact': compact }" aria-label="Live agent activity map">
         <div v-if="map" class="breakdown" :data-state="map.state">
             <header class="meta">
-                <span class="name" :title="[map.name, map.board.model].filter(Boolean).join(' · ')"><strong>{{ map.name }}</strong><template v-if="map.board.model"> · {{ map.board.model }}</template></span>
+                <span class="name" :title="[map.name, map.board.model].filter(Boolean).join(' · ')"
+                    ><strong>{{ map.name }}</strong
+                    ><template v-if="map.board.model"> · {{ map.board.model }}</template></span
+                >
                 <span v-if="context !== null" class="context">
-                    <span class="gauge" :class="{ high: context > 85 }" aria-hidden="true"><i :style="{ width: context + '%' }" /></span>{{ context }}% context used
+                    <span class="gauge" :class="{ high: context > 85 }" aria-hidden="true"><i :style="{ width: context + '%' }" /></span
+                    >{{ context }}% context used
                 </span>
             </header>
             <div class="task" role="status">
                 <strong>{{ status }}</strong>
                 <code v-if="detail" :title="detail">{{ detail }}</code>
             </div>
-            <ol v-if="log_open" tabindex="0" aria-label="Activity history" :title="`Latest ${MAP_SAMPLE_LIMIT} observations in this tab, newest first`">
+            <ol
+                v-if="log_open"
+                tabindex="0"
+                aria-label="Activity history"
+                :title="`Latest ${MAP_SAMPLE_LIMIT} observations in this tab, newest first`"
+            >
                 <li v-for="({ id, at }, index) in map.board.trail.toReversed()" :key="index">
                     {{ STATIONS[id].label }}
                     <time :datetime="new Date(at).toISOString()">{{ observed_time.format(at) }}</time>
                 </li>
             </ol>
             <ul v-else-if="rows.length" aria-label="Observed changes by category" title="Changes observed in this tab">
-                <li v-for="id in rows" :key="id" :aria-current="id === map.active ? 'true' : undefined"
-                    :class="{ entering: animate && id === map.active && !expanded && rows.length > limit }">
+                <li
+                    v-for="id in rows"
+                    :key="id"
+                    :aria-current="id === map.active ? 'true' : undefined"
+                    :class="{ entering: animate && id === map.active && !expanded && rows.length > limit }"
+                >
                     <span class="category">
                         <code aria-hidden="true">{{ STATIONS[id].glyph }}</code>
                         {{ STATIONS[id].label }}
                     </span>
-                    <span class="bar" aria-hidden="true"><i :style="{ width: 100 * (map.board.counts[id] ?? 0) / maximum + '%' }" /></span>
+                    <span class="bar" aria-hidden="true"
+                        ><i :style="{ width: (100 * (map.board.counts[id] ?? 0)) / maximum + '%' }"
+                    /></span>
                     <strong v-if="id === map.active" class="now">
                         <span v-if="animate" class="signal" aria-hidden="true"><i /><i /><i /></span>NOW
                     </strong>
@@ -133,8 +164,12 @@ onBeforeUnmount(() => {
                     </template>
                 </span>
                 <div class="tools">
-                    <button v-if="!log_open" type="button" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? 'Top ' + limit : 'All 10' }}</button>
-                    <button v-if="map.board.trail.length" type="button" @click="log_open = !log_open">{{ log_open ? 'Categories' : 'History' }}</button>
+                    <button v-if="!log_open" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+                        {{ expanded ? 'Top ' + limit : 'All 10' }}
+                    </button>
+                    <button v-if="map.board.trail.length" type="button" @click="log_open = !log_open">
+                        {{ log_open ? 'Categories' : 'History' }}
+                    </button>
                     <button type="button" aria-haspopup="dialog" @click="open_map">Full map <span aria-hidden="true">↗</span></button>
                 </div>
             </footer>
@@ -142,7 +177,8 @@ onBeforeUnmount(() => {
                 <header><strong>Full activity map</strong><button type="button" @click="dialog?.close()">Close ×</button></header>
                 <img v-if="source" ref="diagram" :src="source" :alt="`Activity map: ${map.label}`" />
                 <p v-if="stale">Waiting for fresh session data</p>
-                <label>Top categories
+                <label
+                    >Top categories
                     <select v-model="limit" @change="change_limit">
                         <option v-for="n of ACTIVITY_LIMITS" :key="n" :value="n">{{ n }}</option>
                     </select>
@@ -163,9 +199,13 @@ onBeforeUnmount(() => {
     scrollbar-width: none;
     background: #2d3035;
     color: #eff2f6;
-    font: 14px/1.45 system-ui, sans-serif;
+    font:
+        14px/1.45 system-ui,
+        sans-serif;
 }
-.activity-map--compact { height: 100%; }
+.activity-map--compact {
+    height: 100%;
+}
 .breakdown {
     --accent: #c1c7cf;
     --line: #48505a;
@@ -173,71 +213,279 @@ onBeforeUnmount(() => {
     border-radius: 7px;
     min-width: 170px;
 }
-.breakdown[data-state="busy"] { --accent: #83ddff; }
-.breakdown[data-state="attention"] { --accent: #ff9b88; }
-.breakdown[data-state="done"] { --accent: #8dedc8; }
-.breakdown[data-state="background"] { --accent: #b5baff; }
-header, .context, .task, .category, .now, .signal, footer, .trail, .tools { display: flex; align-items: center; gap: 7px; }
-header, footer { justify-content: space-between; flex-wrap: wrap; }
-.meta { padding: 10px 12px 6px; color: #c1cad3; }
-.name { flex: 1 1 130px; }
-.name, code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name strong { color: #eff2f6; font-size: 15px; }
-.gauge, .bar { background: #48515b; border-radius: 2px; height: 6px; overflow: hidden; }
-.gauge { width: 54px; height: 5px; }
-.gauge i, .bar i { display: block; height: 100%; background: #96a6b6; border-radius: inherit; }
-.gauge i { background: #92d4b4; }
-.gauge.high i { background: #e6b86a; }
-.task { padding: 0 12px 10px; }
-.task strong, .latest, li[aria-current] { color: var(--accent); font-weight: 650; }
-.task strong { flex: none; }
-.task strong::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: currentColor; }
-code, .now, .count { font-family: var(--fui-mono); font-size: 14px; }
-ol, ul { list-style: none; padding: 5px; margin: 0; border-block: 1px solid var(--line); }
-li {
-    display: grid; align-items: center; grid-template-columns: 103px 1fr 56px 40px;
-    gap: 6px; min-height: 30px; padding: 0 8px 0 6px;
-    border-left: 3px solid transparent; border-radius: 2px;
+.breakdown[data-state='busy'] {
+    --accent: #83ddff;
 }
-li[aria-current] { background: color-mix(in srgb, currentColor 11%, transparent); border-color: currentColor; }
-li[aria-current] .bar i { background: currentColor; }
-.category code { width: 18px; text-align: center; }
-.count { grid-column: 4; font-weight: 600; text-align: right; }
-.now { justify-self: end; gap: 5px; }
-.signal { height: 14px; gap: 2px; }
-.signal i { width: 2px; height: 6px; background: currentColor; border-radius: 1px; animation: wave 1s ease-in-out infinite alternate; }
-.signal i:nth-child(2) { height: 12px; animation-delay: -.6s; }
-.signal i:last-child { height: 8px; animation-delay: -.25s; }
-.entering { animation: enter .25s ease-out; }
-@keyframes enter { from { transform: translateY(-5px); opacity: .25; } }
-@keyframes wave { to { transform: scaleY(.45); } }
-footer { padding: 6px 10px; gap: 3px 8px; }
-.trail { color: #c6cfd8; flex-wrap: wrap; gap: 4px 7px; }
-.tools { margin-left: auto; gap: 3px; }
-button { color: #d4dee6; font: 600 14px system-ui; background: none; border: 0; border-radius: 5px; cursor: pointer; padding: 6px; }
-button[aria-haspopup] { color: #a4f3d6; }
-button:hover { background: #3e4851; }
-button:focus-visible { outline: 2px solid #a4f3d6; }
-dialog { width: min(820px, 96vw); padding: 14px; border: 1px solid #647581; border-radius: 8px; background: #262b30; color: inherit; }
-dialog::backdrop { background: #0b0d11c9; }
-dialog img { display: block; width: 100%; height: clamp(200px, 62dvh, 420px); margin: 10px 0; }
-ol { max-height: 240px; overflow: auto; }
-ol li { display: flex; flex-wrap: wrap; justify-content: space-between; }
-time { font-variant-numeric: tabular-nums; color: #c1cad3; }
-dialog select { margin-left: 6px; padding: 4px 8px; }
-p { margin: 8px; }
+.breakdown[data-state='attention'] {
+    --accent: #ff9b88;
+}
+.breakdown[data-state='done'] {
+    --accent: #8dedc8;
+}
+.breakdown[data-state='background'] {
+    --accent: #b5baff;
+}
+header,
+.context,
+.task,
+.category,
+.now,
+.signal,
+footer,
+.trail,
+.tools {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+header,
+footer {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+.meta {
+    padding: 10px 12px 6px;
+    color: #c1cad3;
+}
+.name {
+    flex: 1 1 130px;
+}
+.name,
+code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.name strong {
+    color: #eff2f6;
+    font-size: 15px;
+}
+.gauge,
+.bar {
+    background: #48515b;
+    border-radius: 2px;
+    height: 6px;
+    overflow: hidden;
+}
+.gauge {
+    width: 54px;
+    height: 5px;
+}
+.gauge i,
+.bar i {
+    display: block;
+    height: 100%;
+    background: #96a6b6;
+    border-radius: inherit;
+}
+.gauge i {
+    background: #92d4b4;
+}
+.gauge.high i {
+    background: #e6b86a;
+}
+.task {
+    padding: 0 12px 10px;
+}
+.task strong,
+.latest,
+li[aria-current] {
+    color: var(--accent);
+    font-weight: 650;
+}
+.task strong {
+    flex: none;
+}
+.task strong::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+code,
+.now,
+.count {
+    font-family: var(--fui-mono);
+    font-size: 14px;
+}
+ol,
+ul {
+    list-style: none;
+    padding: 5px;
+    margin: 0;
+    border-block: 1px solid var(--line);
+}
+li {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 103px 1fr 56px 40px;
+    gap: 6px;
+    min-height: 30px;
+    padding: 0 8px 0 6px;
+    border-left: 3px solid transparent;
+    border-radius: 2px;
+}
+li[aria-current] {
+    background: color-mix(in srgb, currentColor 11%, transparent);
+    border-color: currentColor;
+}
+li[aria-current] .bar i {
+    background: currentColor;
+}
+.category code {
+    width: 18px;
+    text-align: center;
+}
+.count {
+    grid-column: 4;
+    font-weight: 600;
+    text-align: right;
+}
+.now {
+    justify-self: end;
+    gap: 5px;
+}
+.signal {
+    height: 14px;
+    gap: 2px;
+}
+.signal i {
+    width: 2px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 1px;
+    animation: wave 1s ease-in-out infinite alternate;
+}
+.signal i:nth-child(2) {
+    height: 12px;
+    animation-delay: -0.6s;
+}
+.signal i:last-child {
+    height: 8px;
+    animation-delay: -0.25s;
+}
+.entering {
+    animation: enter 0.25s ease-out;
+}
+@keyframes enter {
+    from {
+        transform: translateY(-5px);
+        opacity: 0.25;
+    }
+}
+@keyframes wave {
+    to {
+        transform: scaleY(0.45);
+    }
+}
+footer {
+    padding: 6px 10px;
+    gap: 3px 8px;
+}
+.trail {
+    color: #c6cfd8;
+    flex-wrap: wrap;
+    gap: 4px 7px;
+}
+.tools {
+    margin-left: auto;
+    gap: 3px;
+}
+button {
+    color: #d4dee6;
+    font: 600 14px system-ui;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+    padding: 6px;
+}
+button[aria-haspopup] {
+    color: #a4f3d6;
+}
+button:hover {
+    background: #3e4851;
+}
+button:focus-visible {
+    outline: 2px solid #a4f3d6;
+}
+dialog {
+    width: min(820px, 96vw);
+    padding: 14px;
+    border: 1px solid #647581;
+    border-radius: 8px;
+    background: #262b30;
+    color: inherit;
+}
+dialog::backdrop {
+    background: #0b0d11c9;
+}
+dialog img {
+    display: block;
+    width: 100%;
+    height: clamp(200px, 62dvh, 420px);
+    margin: 10px 0;
+}
+ol {
+    max-height: 240px;
+    overflow: auto;
+}
+ol li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+time {
+    font-variant-numeric: tabular-nums;
+    color: #c1cad3;
+}
+dialog select {
+    margin-left: 6px;
+    padding: 4px 8px;
+}
+p {
+    margin: 8px;
+}
 @container (max-width: 420px) {
-    li { grid-template-columns: 90px 1fr 48px 36px; gap: 4px; padding-inline: 4px; }
-    .gauge { width: 35px; }
+    li {
+        grid-template-columns: 90px 1fr 48px 36px;
+        gap: 4px;
+        padding-inline: 4px;
+    }
+    .gauge {
+        width: 35px;
+    }
 }
 @container (max-width: 360px) {
-    .gauge { display: none; }
+    .gauge {
+        display: none;
+    }
 }
 @container (max-width: 270px) {
-    .task { flex-wrap: wrap; }
-    .signal, .category code { display: none; }
-    li { grid-template-columns: 60px 1fr 33px 36px; gap: 2px; }
-    .meta, footer, .task { padding-inline: 6px; }
+    .task {
+        flex-wrap: wrap;
+    }
+    .signal,
+    .category code {
+        display: none;
+    }
+    li {
+        grid-template-columns: 60px 1fr 33px 36px;
+        gap: 2px;
+    }
+    .meta,
+    footer,
+    .task {
+        padding-inline: 6px;
+    }
 }
-@media (pointer: coarse) { button { min-height: 44px; } }
+@media (pointer: coarse) {
+    button {
+        min-height: 44px;
+    }
+}
 </style>

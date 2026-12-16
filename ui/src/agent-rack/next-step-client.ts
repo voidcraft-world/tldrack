@@ -18,7 +18,11 @@ export function encode_next_step_event(event: NextStepEvent): string {
 /** `value` back into an event, re-validated: it crossed a postMessage or a BroadcastChannel. */
 export function parse_next_step_event(value: string | null | undefined): NextStepEvent | null {
     let raw: unknown;
-    try { raw = JSON.parse(value ?? ''); } catch { return null; }
+    try {
+        raw = JSON.parse(value ?? '');
+    } catch {
+        return null;
+    }
     const parsed = next_step_event_schema.safeParse(raw);
     return parsed.success ? parsed.data : null;
 }
@@ -29,10 +33,14 @@ const MAX_QUEUED = 60;
  *  costs a log row, and a 4xx (an older bridge, a refused event) is dropped rather than retried. */
 export function create_next_step_delivery(
     base_url: (path: string) => string,
-    post: (url: string, body: string) => Promise<Response> = (url, body) => local_fetch(url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
-        signal: AbortSignal.timeout(2500), keepalive: true,
-    }),
+    post: (url: string, body: string) => Promise<Response> = (url, body) =>
+        local_fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            signal: AbortSignal.timeout(2500),
+            keepalive: true,
+        })
 ) {
     const queue: string[] = [];
     let running = false;
@@ -41,16 +49,20 @@ export function create_next_step_delivery(
         running = true;
         try {
             while (queue.length) {
-                const body = queue[0]!;
+                const body = queue[0];
                 let done = false;
                 try {
                     const response = await post(base_url('/next-step/event'), body);
                     done = response.ok || (response.status >= 400 && response.status < 500);
-                } catch { /* the bridge blinked: retried on the next report */ }
+                } catch {
+                    /* the bridge blinked: retried on the next report */
+                }
                 if (!done) break;
                 queue.shift();
             }
-        } finally { running = false; }
+        } finally {
+            running = false;
+        }
     }
     return (session: string | null | undefined, value: string | null | undefined): void => {
         const event = parse_next_step_event(value);

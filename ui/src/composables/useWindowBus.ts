@@ -24,7 +24,7 @@ const instance_id = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
 export interface BusEnvelope {
     type: string;
-    payload?: any;
+    payload?: unknown;
     sender_id: string;
     sender_role: WindowRole;
     /** Set by a window that posts on both channels; absent from a window one release behind. */
@@ -42,7 +42,7 @@ export interface BusMeta {
     sender_role: WindowRole;
 }
 
-type BusHandler = (payload: any, meta: BusMeta) => void;
+type BusHandler = (payload: unknown, meta: BusMeta) => void;
 
 let channel: BroadcastChannel | null = null;
 let legacy_channel: BroadcastChannel | null = null;
@@ -78,7 +78,7 @@ export function useWindowBus() {
     ensure_channel();
 
     /** Broadcast a typed message to every other window on this origin. */
-    const post = (type: string, payload?: any): void => {
+    const post = (type: string, payload?: unknown): void => {
         ensure_channel();
         const envelope: BusEnvelope = { type, payload, sender_id: instance_id, sender_role: role, bus: BUS_VERSION };
         channel?.postMessage(envelope);

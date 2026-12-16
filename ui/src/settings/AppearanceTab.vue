@@ -9,7 +9,9 @@
 <span :style="{ color: theme.blue }">agent</span> <span :style="{ color: theme.magenta }">wt-settings</span> is waiting on you<span class="st-preview__cursor" :style="{ background: theme.cursor }"> </span></pre>
         </figure>
         <h3 id="st-terminal-title">Text and color</h3>
-        <p class="st-card__about">Changes apply in this browser. Changing renderer, typeface or theme reattaches the pane. Your session keeps running.</p>
+        <p class="st-card__about">
+            Changes apply in this browser. Changing renderer, typeface or theme reattaches the pane. Your session keeps running.
+        </p>
         <ul class="st-rows">
             <li class="st-row">
                 <div class="st-row__body">
@@ -17,7 +19,14 @@
                     <p class="st-row__text">In CSS pixels. In the terminal, ⌘/Ctrl with + or − steps it too.</p>
                 </div>
                 <div class="st-font">
-                    <button type="button" class="board-btn" title="Smaller" aria-label="Smaller font" :disabled="options.font_size <= MIN_TERMINAL_FONT_SIZE" @click="step(-1)">
+                    <button
+                        type="button"
+                        class="board-btn"
+                        title="Smaller"
+                        aria-label="Smaller font"
+                        :disabled="options.font_size <= MIN_TERMINAL_FONT_SIZE"
+                        @click="step(-1)"
+                    >
                         <span class="fui-corner tl"></span><span class="fui-corner br"></span>A−
                     </button>
                     <input
@@ -30,7 +39,14 @@
                         :value="options.font_size"
                         @input="apply({ font_size: clamp_font_size(($event.target as HTMLInputElement).value) })"
                     />
-                    <button type="button" class="board-btn" title="Larger" aria-label="Larger font" :disabled="options.font_size >= MAX_TERMINAL_FONT_SIZE" @click="step(1)">
+                    <button
+                        type="button"
+                        class="board-btn"
+                        title="Larger"
+                        aria-label="Larger font"
+                        :disabled="options.font_size >= MAX_TERMINAL_FONT_SIZE"
+                        @click="step(1)"
+                    >
                         <span class="fui-corner tl"></span><span class="fui-corner br"></span>A+
                     </button>
                     <output class="st-readout" for="st-font-size">{{ options.font_size }}px</output>
@@ -39,12 +55,17 @@
             <li class="st-row">
                 <div class="st-row__body">
                     <label class="st-row__title" for="st-renderer">Renderer</label>
-                    <p class="st-row__text">
-                        WebGL uses the GPU. Canvas uses the CPU. DOM uses browser text.
-                    </p>
+                    <p class="st-row__text">WebGL uses the GPU. Canvas uses the CPU. DOM uses browser text.</p>
                 </div>
-                <select id="st-renderer" class="st-select" :value="options.renderer" @change="set_renderer(($event.target as HTMLSelectElement).value)">
-                    <option v-for="name in TERMINAL_RENDERERS" :key="name" :value="name">{{ name === 'webgl' ? 'webgl (GPU)' : name }}</option>
+                <select
+                    id="st-renderer"
+                    class="st-select"
+                    :value="options.renderer"
+                    @change="set_renderer(($event.target as HTMLSelectElement).value)"
+                >
+                    <option v-for="name in TERMINAL_RENDERERS" :key="name" :value="name">
+                        {{ name === 'webgl' ? 'webgl (GPU)' : name }}
+                    </option>
                 </select>
             </li>
             <li class="st-row">
@@ -54,7 +75,12 @@
                 </div>
                 <!-- Bound to the STACK, so a stored value the menu does not offer leaves the control blank
                      and never claims to be the default (the rack's FAMILY menu keeps the same rule). -->
-                <select id="st-family" class="st-select" :value="options.font_family" @change="apply({ font_family: ($event.target as HTMLSelectElement).value })">
+                <select
+                    id="st-family"
+                    class="st-select"
+                    :value="options.font_family"
+                    @change="apply({ font_family: ($event.target as HTMLSelectElement).value })"
+                >
                     <option v-for="font in TERMINAL_FONT_FAMILIES" :key="font.stack" :value="font.stack">{{ font.label }}</option>
                 </select>
             </li>
@@ -63,7 +89,12 @@
                     <label class="st-row__title" for="st-theme">Theme</label>
                     <p class="st-row__text">The terminal’s colours, all sixteen ANSI slots included.</p>
                 </div>
-                <select id="st-theme" class="st-select" :value="options.theme" @change="set_theme(($event.target as HTMLSelectElement).value)">
+                <select
+                    id="st-theme"
+                    class="st-select"
+                    :value="options.theme"
+                    @change="set_theme(($event.target as HTMLSelectElement).value)"
+                >
                     <option v-for="name in TERMINAL_THEME_IDS" :key="name" :value="name">{{ name.toUpperCase() }}</option>
                 </select>
             </li>

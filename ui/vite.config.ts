@@ -16,7 +16,8 @@ const page = (name: string): string => fileURLToPath(new URL(name, import.meta.u
 
 export default defineConfig({
     base: './',
-    plugins: [vue(), bench_results()],
+    // The standalone pages use only the Composition API. Hosts build the exported sources with their own Vue settings.
+    plugins: [vue({ features: { optionsAPI: false } }), bench_results()],
     // `@tldrack/schemas` is a link to `../schemas` in a checkout, which has no node_modules of
     // its own here: its `zod` is this package's, and there is exactly one copy in the bundle.
     resolve: { dedupe: ['zod'] },

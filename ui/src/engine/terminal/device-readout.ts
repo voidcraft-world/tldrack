@@ -195,14 +195,22 @@ function parse_session_memory(raw: unknown): SessionMemory | null {
     if (!raw || typeof raw !== 'object') return null;
     const doc = raw as Record<string, unknown>;
     if (!Array.isArray(doc.sessions)) return null;
+    const age_s = num_or_null(doc.age_s);
     const orphans = (doc.orphans ?? {}) as Record<string, unknown>;
     return {
-        ...(num_or_null(doc.age_s) !== null ? { age_s: num_or_null(doc.age_s)! } : {}),
+        ...(age_s !== null ? { age_s } : {}),
         sessions: doc.sessions.flatMap((row: unknown) => {
             const entry = (row ?? {}) as Record<string, unknown>;
             const rss = num_or_null(entry.rss);
             return typeof entry.session === 'string' && rss !== null
-                ? [{ session: entry.session, rss, procs: num_or_null(entry.procs) ?? 0, ...(num_or_null(entry.cpu_pct) !== null ? { cpu_pct: num_or_null(entry.cpu_pct) } : {}) }]
+                ? [
+                      {
+                          session: entry.session,
+                          rss,
+                          procs: num_or_null(entry.procs) ?? 0,
+                          ...(num_or_null(entry.cpu_pct) !== null ? { cpu_pct: num_or_null(entry.cpu_pct) } : {}),
+                      },
+                  ]
                 : [];
         }),
         more: num_or_null(doc.more) ?? 0,
@@ -225,23 +233,32 @@ function parse_jobs(raw: unknown): HostJobs | null {
             const row = (value ?? {}) as Record<string, unknown>;
             if (typeof row.key !== 'string' || typeof row.label !== 'string') return [];
             const groups = Array.isArray(row.groups) ? row.groups : [];
-            return [{
-                key: row.key,
-                label: row.label,
-                state: job_state(row.state),
-                procs: num_or_null(row.procs) ?? 0,
-                cores: num_or_null(row.cores) ?? 0,
-                rss: num_or_null(row.rss) ?? 0,
-                age_s: num_or_null(row.age_s),
-                groups: groups.flatMap((g: unknown) => {
-                    const group = (g ?? {}) as Record<string, unknown>;
-                    return typeof group.name === 'string'
-                        ? [{ name: group.name, count: num_or_null(group.count) ?? 0, state: job_state(group.state),
-                             cores: num_or_null(group.cores) ?? 0, rss: num_or_null(group.rss) ?? 0 }]
-                        : [];
-                }),
-                groups_more: num_or_null(row.groups_more) ?? 0,
-            }];
+            return [
+                {
+                    key: row.key,
+                    label: row.label,
+                    state: job_state(row.state),
+                    procs: num_or_null(row.procs) ?? 0,
+                    cores: num_or_null(row.cores) ?? 0,
+                    rss: num_or_null(row.rss) ?? 0,
+                    age_s: num_or_null(row.age_s),
+                    groups: groups.flatMap((g: unknown) => {
+                        const group = (g ?? {}) as Record<string, unknown>;
+                        return typeof group.name === 'string'
+                            ? [
+                                  {
+                                      name: group.name,
+                                      count: num_or_null(group.count) ?? 0,
+                                      state: job_state(group.state),
+                                      cores: num_or_null(group.cores) ?? 0,
+                                      rss: num_or_null(group.rss) ?? 0,
+                                  },
+                              ]
+                            : [];
+                    }),
+                    groups_more: num_or_null(row.groups_more) ?? 0,
+                },
+            ];
         }),
     };
 }
@@ -488,10 +505,13 @@ function device_memory(memory: SessionMemory, labels: ReadonlyMap<string, string
             return { key: row.session, label, text, title: `${label}: ${text} resident across ${row.procs} processes` };
         }),
         more: memory.sessions.length - shown.length + memory.more,
-        orphans: memory.orphans.procs === 0 ? null : {
-            text: memory_text(memory.orphans.rss),
-            title: `${memory.orphans.procs} agent or MCP processes that no rack session owns`,
-        },
+        orphans:
+            memory.orphans.procs === 0
+                ? null
+                : {
+                      text: memory_text(memory.orphans.rss),
+                      title: `${memory.orphans.procs} agent or MCP processes that no rack session owns`,
+                  },
     };
 }
 
@@ -518,12 +538,21 @@ function usage_text(cores: number, rss: number): string {
 
 function device_jobs(device: string, jobs: HostJobs): DeviceJobs {
     if (jobs.error && !jobs.rows.length) {
-        return { summary: 'unreadable', title: `Could not read what this host runs: ${jobs.error}. Retrying.`, rows: [], more: 0, failed: true };
+        return {
+            summary: 'unreadable',
+            title: `Could not read what this host runs: ${jobs.error}. Retrying.`,
+            rows: [],
+            more: 0,
+            failed: true,
+        };
     }
     const busy = jobs.rows.filter((job) => job.key !== OTHER_JOB && job.state !== 'idle');
     const named = busy.slice(0, JOB_SUMMARY_ROWS).map((job) => `${JOB_STATUS[job.state]} ${job.label}`);
-    const summary = named.length ? named.join(' · ') + (busy.length > named.length ? ` +${busy.length - named.length}` : '')
-        : jobs.rows.length ? 'no active tasks' : 'no processes reported';
+    const summary = named.length
+        ? named.join(' · ') + (busy.length > named.length ? ` +${busy.length - named.length}` : '')
+        : jobs.rows.length
+          ? 'no active tasks'
+          : 'no processes reported';
     const shown = jobs.rows.slice(0, JOB_ROWS);
     const window = jobs.window_s === null ? '' : ` over the last ${Math.round(jobs.window_s)} s`;
     return {
@@ -538,19 +567,31 @@ function device_jobs(device: string, jobs: HostJobs): DeviceJobs {
                 status: other ? '' : JOB_STATUS[job.state],
                 label: job.label,
                 text,
-                title: `${job.label}: ${other ? 'everything no job claims' : STATE_WORDS[job.state]} · ${job.cores.toFixed(1)} cores, `
-                    + `${memory_text(job.rss)} across ${job.procs} process${job.procs === 1 ? '' : 'es'}${age}`,
+                title:
+                    `${job.label}: ${other ? 'everything no job claims' : STATE_WORDS[job.state]} · ${job.cores.toFixed(1)} cores, ` +
+                    `${memory_text(job.rss)} across ${job.procs} process${job.procs === 1 ? '' : 'es'}${age}`,
                 tone: other ? 'other' : JOB_TONES[job.state],
                 groups: [
                     ...job.groups.map((group) => ({
                         key: group.name,
                         name: `${group.count}× ${group.name}`,
                         text: usage_text(group.cores, group.rss),
-                        title: `${group.count} ${group.name} process${group.count === 1 ? '' : 'es'}: ${STATE_WORDS[group.state]} · `
-                            + `${group.cores.toFixed(1)} cores, ${memory_text(group.rss)}`,
+                        title:
+                            `${group.count} ${group.name} process${group.count === 1 ? '' : 'es'}: ${STATE_WORDS[group.state]} · ` +
+                            `${group.cores.toFixed(1)} cores, ${memory_text(group.rss)}`,
                         held: group.state === 'held',
                     })),
-                    ...(job.groups_more ? [{ key: '+more', name: `+${job.groups_more} more`, text: '', title: `${job.groups_more} smaller groups`, held: false }] : []),
+                    ...(job.groups_more
+                        ? [
+                              {
+                                  key: '+more',
+                                  name: `+${job.groups_more} more`,
+                                  text: '',
+                                  title: `${job.groups_more} smaller groups`,
+                                  held: false,
+                              },
+                          ]
+                        : []),
                 ],
             };
         }),
@@ -579,11 +620,15 @@ function device_lease(lease: LeaseStatus): DeviceLease {
     });
     const sentences = lease.slots.map((slot) => {
         const unit = UNIT_WORDS[slot.unit] ?? slot.unit;
-        const held = slot.holders.map((h) =>
-            `${h.holder} (${h.legacy ? 'an older checkout\'s Ollama lock' : `${units_text(h.units)} ${unit}, ${h.kind}${h.scheduled ? ', scheduled' : ''}`}`
-            + `${h.age_s === null ? '' : `, ${span_text(h.age_s)}`}${h.holds ? '' : ', waiting'})`);
-        return `${SLOT_WORDS[slot.slot]} ${units_text(slot.used)} of ${units_text(slot.capacity)} ${unit}`
-            + (held.length ? ` held by ${held.join(', ')}` : ' free');
+        const held = slot.holders.map(
+            (h) =>
+                `${h.holder} (${h.legacy ? "an older checkout's Ollama lock" : `${units_text(h.units)} ${unit}, ${h.kind}${h.scheduled ? ', scheduled' : ''}`}` +
+                `${h.age_s === null ? '' : `, ${span_text(h.age_s)}`}${h.holds ? '' : ', waiting'})`
+        );
+        return (
+            `${SLOT_WORDS[slot.slot]} ${units_text(slot.used)} of ${units_text(slot.capacity)} ${unit}` +
+            (held.length ? ` held by ${held.join(', ')}` : ' free')
+        );
     });
     // Only a fresh mark is news (scheduled work is stepping aside for it); its age would re-render every poll.
     const live = lease.live.filter((mark) => mark.age_s < LIVE_QUIET_S).map((mark) => `${mark.name} live now: scheduled work steps aside`);
@@ -593,7 +638,9 @@ function device_lease(lease: LeaseStatus): DeviceLease {
         ...live,
     ].join(' · ');
     // One holder is what the subscription slot is for, so only a budget (GB, cores) can read as full.
-    const warn = lease.slots.some((slot) => slot.waiting > 0 || (counted(slot) && (pct_of(slot.used, slot.capacity) ?? 0) >= DEVICE_WARN_PCT));
+    const warn = lease.slots.some(
+        (slot) => slot.waiting > 0 || (counted(slot) && (pct_of(slot.used, slot.capacity) ?? 0) >= DEVICE_WARN_PCT)
+    );
     return { summary: parts.length ? parts.join(' — ') : 'free', title, warn };
 }
 
@@ -609,9 +656,12 @@ export const SWAP_WARN_RATE = 32 * MIB;
 function gpu_side(device: DeviceSample): DeviceSide | null {
     if (device.gpu_pct === null) return null;
     const pct = Math.min(100, Math.round(device.gpu_pct));
-    const memory = device.gpu_mem_used === null ? ''
-        : device.gpu_mem_total === null ? `, ${memory_text(device.gpu_mem_used)} of memory in use`
-        : `, ${gb(device.gpu_mem_used, false)}/${gb(device.gpu_mem_total, true)} GB of its memory in use`;
+    const memory =
+        device.gpu_mem_used === null
+            ? ''
+            : device.gpu_mem_total === null
+              ? `, ${memory_text(device.gpu_mem_used)} of memory in use`
+              : `, ${gb(device.gpu_mem_used, false)}/${gb(device.gpu_mem_total, true)} GB of its memory in use`;
     return { label: 'GPU', text: `${pct}%`, warn: pct >= DEVICE_WARN_PCT, title: `GPU ${pct}% busy${memory}` };
 }
 
@@ -627,8 +677,9 @@ function swap_side(device: DeviceSample): DeviceSide | null {
         label: 'SWAP',
         text: moving ? `${used} · ${moving}` : used,
         warn,
-        title: `${used} of ${gb(device.swap_total, true)} GB swap used`
-            + (moving ? `, ${moving} moving in and out${warn ? ': the machine is short of memory and is paging' : ''}` : ''),
+        title:
+            `${used} of ${gb(device.swap_total, true)} GB swap used` +
+            (moving ? `, ${moving} moving in and out${warn ? ': the machine is short of memory and is paging' : ''}` : ''),
     };
 }
 
@@ -786,7 +837,8 @@ function battery_meter(power: DevicePower): DeviceMeter | null {
 
 /** Which sensor is hot, and how hot: the CPU first, the pack where only it is. Null while both are cool. */
 export function temp_alarm(thermal: DeviceThermal): { which: 'CPU' | 'BATT'; c: number; bad: boolean } | null {
-    if (thermal.cpu_c !== null && thermal.cpu_c >= TEMP_SHOWN_C) return { which: 'CPU', c: thermal.cpu_c, bad: thermal.cpu_c >= TEMP_BAD_C };
+    if (thermal.cpu_c !== null && thermal.cpu_c >= TEMP_SHOWN_C)
+        return { which: 'CPU', c: thermal.cpu_c, bad: thermal.cpu_c >= TEMP_BAD_C };
     if (thermal.battery_c !== null && thermal.battery_c >= BATT_TEMP_SHOWN_C) {
         return { which: 'BATT', c: thermal.battery_c, bad: thermal.battery_c >= BATT_TEMP_BAD_C };
     }
@@ -939,7 +991,15 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
 
 /** Everything the section draws; equal signatures re-render nothing. */
 export function devices_signature(state: DevicesState | null): string {
-    return state ? JSON.stringify([device_rows(state), state.devices.filter(row => row.local).map(row => ({
-        sessions: row.session_memory?.sessions, stale: (row.session_memory?.age_s ?? 0) > 30,
-    }))]) : '';
+    return state
+        ? JSON.stringify([
+              device_rows(state),
+              state.devices
+                  .filter((row) => row.local)
+                  .map((row) => ({
+                      sessions: row.session_memory?.sessions,
+                      stale: (row.session_memory?.age_s ?? 0) > 30,
+                  })),
+          ])
+        : '';
 }

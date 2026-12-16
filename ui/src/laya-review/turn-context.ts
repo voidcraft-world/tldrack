@@ -129,9 +129,7 @@ export function ask_size(ask: ThreadsAsk): number {
 }
 
 /** `old_bridge`: the route is not there (404), so the page groups by rack name and time and says why. */
-export type ThreadsResult =
-    | { ok: true; data: HistoryThreads }
-    | { ok: false; reason: 'old_bridge' | 'unavailable'; message: string };
+export type ThreadsResult = { ok: true; data: HistoryThreads } | { ok: false; reason: 'old_bridge' | 'unavailable'; message: string };
 
 /** One page's join, chunked to `HISTORY_THREADS_MAX` ids a call. Any failed chunk fails the whole: half a join would
  *  band half the page by thread and half by rack name, which reads as two different conversations. */
@@ -198,7 +196,12 @@ const DEFAULT_FRESHEN: FreshenDeps = {
  * (the deck beside RECENT, or this view's own earlier load) is what those re-asks catch, and that caller's re-asks
  * cover only its own ids — and stop when it reloads. Returns the cancel (a reload, an unmount).
  */
-export function freshen_threads(ask: ThreadsAsk, first: HistoryThreads, take: (data: HistoryThreads) => void, deps: FreshenDeps = DEFAULT_FRESHEN): () => void {
+export function freshen_threads(
+    ask: ThreadsAsk,
+    first: HistoryThreads,
+    take: (data: HistoryThreads) => void,
+    deps: FreshenDeps = DEFAULT_FRESHEN
+): () => void {
     if (ask_size(unresolved_ask(first, ask)) === 0) return () => {};
     let cancelled = false;
     let stop_timer: () => void = () => {};
@@ -279,7 +282,16 @@ export function bridge_origin(laya_url: string = laya_base_url()): string {
 }
 
 export type TurnContext =
-    | { ok: true; title: string | null; cwd: string | null; file_id: number; closing_seq: number; messages: HistoryConversation['messages']; before: number | null; first_user?: HistoryConversation['messages'][number] | null }
+    | {
+          ok: true;
+          title: string | null;
+          cwd: string | null;
+          file_id: number;
+          closing_seq: number;
+          messages: HistoryConversation['messages'];
+          before: number | null;
+          first_user?: HistoryConversation['messages'][number] | null;
+      }
     | { ok: false; reason: 'no_text' | 'not_indexed' | 'unavailable'; message: string };
 
 type FoundContext = Extract<TurnContext, { ok: true }>;
@@ -287,8 +299,7 @@ type FoundContext = Extract<TurnContext, { ok: true }>;
 /** Codex's ledger title can be absent. Only the start of the session can supply a prompt-based title. */
 export function context_title(context: Pick<FoundContext, 'title' | 'messages' | 'before' | 'first_user'>): string | null {
     if (context.title?.trim()) return context.title;
-    const prompt = context.first_user?.text ?? (context.before === null
-        ? context.messages.find((m) => is_human_role(m.role))?.text : null);
+    const prompt = context.first_user?.text ?? (context.before === null ? context.messages.find((m) => is_human_role(m.role))?.text : null);
     return prompt?.trim().split(/\r?\n/)[0]?.slice(0, 120) || null;
 }
 
@@ -298,8 +309,12 @@ export function prepend_context(current: FoundContext, earlier: FoundContext): F
     const first = current.messages[0]?.seq ?? current.closing_seq + 1;
     const messages = earlier.messages.filter((m) => m.seq < first);
     if (!messages.length) return current;
-    const merged = { ...current, messages: [...messages, ...current.messages], before: earlier.before,
-        first_user: current.first_user === undefined ? earlier.first_user : current.first_user };
+    const merged = {
+        ...current,
+        messages: [...messages, ...current.messages],
+        before: earlier.before,
+        first_user: current.first_user === undefined ? earlier.first_user : current.first_user,
+    };
     return { ...merged, title: context_title(merged) };
 }
 
@@ -316,9 +331,15 @@ export async function load_turn_context(text: string, at_iso: string | null): Pr
     const search = history_search_schema.safeParse(found.body);
     if (!search.success) return { ok: false, reason: 'unavailable', message: 'The bridge returned an unreadable search' };
     const hit = pick_hit(search.data.hits, at_iso, search.data.next_offset !== null);
-    if (hit === null) return { ok: false, reason: 'not_indexed', message: at_iso === null
-        ? 'No unique conversation match: this card has no live decision time. It may be a written test case, missing from the index, or repeated in several turns.'
-        : NOT_INDEXED };
+    if (hit === null)
+        return {
+            ok: false,
+            reason: 'not_indexed',
+            message:
+                at_iso === null
+                    ? 'No unique conversation match: this card has no live decision time. It may be a written test case, missing from the index, or repeated in several turns.'
+                    : NOT_INDEXED,
+        };
     const page = await load_earlier(hit.file_id, hit.seq + 1);
     if (!page.ok) return page;
     let context = { ...page, closing_seq: hit.seq };
@@ -351,11 +372,24 @@ async function load_context_page(file_id: number, mode: 'before' | 'around', anc
     if (!parsed.success) return { ok: false, reason: 'unavailable', message: 'The bridge returned an unreadable conversation' };
     const { session, before } = parsed.data;
     const messages = parsed.data.messages.filter((m) => m.seq <= closing_seq);
-    const first_user = parsed.data.first_user === undefined
-        ? before === null ? messages.find((m) => is_human_role(m.role)) ?? null : undefined
-        : parsed.data.first_user && parsed.data.first_user.seq <= closing_seq ? parsed.data.first_user : null;
-    return { ok: true, title: context_title({ title: session.title, messages, before, first_user }), cwd: session.cwd,
-        file_id, closing_seq, messages, before, first_user };
+    const first_user =
+        parsed.data.first_user === undefined
+            ? before === null
+                ? (messages.find((m) => is_human_role(m.role)) ?? null)
+                : undefined
+            : parsed.data.first_user && parsed.data.first_user.seq <= closing_seq
+              ? parsed.data.first_user
+              : null;
+    return {
+        ok: true,
+        title: context_title({ title: session.title, messages, before, first_user }),
+        cwd: session.cwd,
+        file_id,
+        closing_seq,
+        messages,
+        before,
+        first_user,
+    };
 }
 
 /** Ask the bridge to re-index now; the search can find a fresh verdict a few seconds later. */
@@ -390,11 +424,16 @@ export interface ReaderLayout {
  * and `ask` the operator's prompt, both from the join; without them (the needle path) the ask is the last human message
  * loaded, and the turn starts there. Without either, every loaded message is "earlier".
  */
-export function reader_layout(messages: readonly ReaderMessage[], closing_seq: number, opener: { request_seq?: number | null; ask?: HistoryClip | null } = {}): ReaderLayout {
+export function reader_layout(
+    messages: readonly ReaderMessage[],
+    closing_seq: number,
+    opener: { request_seq?: number | null; ask?: HistoryClip | null } = {}
+): ReaderLayout {
     const fallback_ask = opener.ask === undefined && opener.request_seq == null ? ask_seq(messages as Message[], closing_seq) : null;
     const ask_at = opener.ask?.seq ?? fallback_ask;
     const loaded_ask = ask_at === null ? undefined : messages.find((m) => m.seq === ask_at);
-    const ask: ReaderMessage | null = loaded_ask ?? (opener.ask ? { seq: opener.ask.seq, ts: opener.ask.ts, role: opener.ask.role, text: opener.ask.text } : null);
+    const ask: ReaderMessage | null =
+        loaded_ask ?? (opener.ask ? { seq: opener.ask.seq, ts: opener.ask.ts, role: opener.ask.role, text: opener.ask.text } : null);
     const start = Math.min(opener.request_seq ?? ask_at ?? closing_seq, closing_seq);
     const is_ask = (seq: number) => ask !== null && seq === ask.seq;
     const before_closing = messages.filter((m) => m.seq < closing_seq && !is_ask(m.seq));
@@ -459,12 +498,13 @@ export function wake_note(woke_by: string | null | undefined, request_text?: str
     const who = woke_text(woke_by);
     if (who === null) return null;
     const summary = woke_by === 'task' ? wake_summary(request_text) : null;
-    const what = woke_by === 'task' ? ' (a task notification: a background job finishing, a hook\'s checks, a monitor)' : '';
+    const what = woke_by === 'task' ? " (a task notification: a background job finishing, a hook's checks, a monitor)" : '';
     return {
         tag: WAKE_TAG,
         line: `${who[0].toUpperCase()}${who.slice(1)} woke the agent after its last reply${summary ? `: “${summary}”` : ''}`,
-        title: `You sent no prompt here. After the agent's last reply, ${who}${what} woke it and it replied again. Laya scores `
-            + 'every reply, so this one is a turn of its own to grade: ✓ DONE when it rightly changed nothing.',
+        title:
+            `You sent no prompt here. After the agent's last reply, ${who}${what} woke it and it replied again. Laya scores ` +
+            'every reply, so this one is a turn of its own to grade: ✓ DONE when it rightly changed nothing.',
     };
 }
 

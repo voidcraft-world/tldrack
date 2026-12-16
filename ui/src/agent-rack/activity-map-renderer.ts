@@ -8,11 +8,16 @@ import type { ActivityMap, StationId } from './activity-map.ts';
 import { activity_board_layout, type BoardSize, type BoardTile } from './activity-map-layout.ts';
 
 export const STATIONS: Record<StationId, { label: string; glyph: string }> = {
-    you: { label: 'You', glyph: 'U' }, memory: { label: 'Memory', glyph: 'M' },
-    skills: { label: 'Skills', glyph: '/' }, hooks: { label: 'Hooks', glyph: '↪' },
-    model: { label: 'Model', glyph: 'AI' }, agents: { label: 'Agents', glyph: '&' },
-    files: { label: 'Files', glyph: '{}' }, shell: { label: 'Shell', glyph: '>_' },
-    browser: { label: 'Browser', glyph: 'UI' }, web: { label: 'Network', glyph: '↗' },
+    you: { label: 'You', glyph: 'U' },
+    memory: { label: 'Memory', glyph: 'M' },
+    skills: { label: 'Skills', glyph: '/' },
+    hooks: { label: 'Hooks', glyph: '↪' },
+    model: { label: 'Model', glyph: 'AI' },
+    agents: { label: 'Agents', glyph: '&' },
+    files: { label: 'Files', glyph: '{}' },
+    shell: { label: 'Shell', glyph: '>_' },
+    browser: { label: 'Browser', glyph: 'UI' },
+    web: { label: 'Network', glyph: '↗' },
 };
 const INK = '#e4e6e9';
 const MUTED = '#b2b5bc';
@@ -22,8 +27,12 @@ export function truncate(text: string, length: number): string {
     const characters = Array.from(text);
     return characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : text;
 }
-function clip(text: string, length: number): string { return escape_html(truncate(text, length)); }
-export function count_text(count: number): string { return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count); }
+function clip(text: string, length: number): string {
+    return escape_html(truncate(text, length));
+}
+export function count_text(count: number): string {
+    return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+}
 function bracket(x: number, y: number, w: number, h: number, color: string): string {
     return `<path d="M${x} ${y + 8}v-8h8 M${x + w - 8} ${y}h8v8 M${x + w} ${y + h - 8}v8h-8 M${x + 8} ${y + h}h-8v-8" fill="none" stroke="${color}" stroke-width="1.5"/>`;
 }
@@ -50,30 +59,36 @@ function station_tile(tile: BoardTile, map: ActivityMap, accent: string): string
 }
 
 export function activity_trail(map: ActivityMap, limit: number): StationId[] {
-    return map.board.trail.map(({ id }) => id).filter((station, i, all) => station !== all[i - 1]).slice(-limit);
+    return map.board.trail
+        .map(({ id }) => id)
+        .filter((station, i, all) => station !== all[i - 1])
+        .slice(-limit);
 }
 
 export function draw_activity_map(map: ActivityMap, animate: boolean, size: BoardSize = { width: 720, height: 292 }): string {
     const layout = activity_board_layout(size);
     const { width, height, core, tiles: nodes, margin, gap, mode } = layout;
     const accent = display_state_color_css(map.state);
-    const active = nodes.find(tile => tile.id === map.active);
+    const active = nodes.find((tile) => tile.id === map.active);
     let link = '';
     if (active && mode === 'circuit') {
         const start_x = active.side === 'left' ? core.x : core.x + core.width;
         const start_y = core.y + core.height / 2;
         const end_x = active.side === 'left' ? active.x + active.width : active.x;
         const end_y = active.y + active.height / 2;
-        const first_right = nodes.find(tile => tile.side === 'right')!;
+        const first_right = nodes.find((tile) => tile.side === 'right');
         const bend = (start_x + end_x) / 2;
-        const path = active.side === 'right' && active.column === 1
-            ? `M${start_x} ${start_y}H${(start_x + first_right.x) / 2}V${active.y - gap / 2}H${active.x + active.width / 2}V${active.y}`
-            : `M${start_x} ${start_y}H${bend}V${end_y}H${end_x}`;
+        const path =
+            active.side === 'right' && active.column === 1 && first_right
+                ? `M${start_x} ${start_y}H${(start_x + first_right.x) / 2}V${active.y - gap / 2}H${active.x + active.width / 2}V${active.y}`
+                : `M${start_x} ${start_y}H${bend}V${end_y}H${end_x}`;
         link = `<path d="${path}" fill="none" stroke="${accent}" stroke-opacity=".7" stroke-width="1.5"/>`;
-        if (animate) link += `<circle r="2.5" fill="${accent}"><animateMotion dur="1.8s" repeatCount="indefinite" path="${path}"/></circle>`;
+        if (animate)
+            link += `<circle r="2.5" fill="${accent}"><animateMotion dur="1.8s" repeatCount="indefinite" path="${path}"/></circle>`;
     }
     const context = map.board.context == null ? null : Math.round(map.board.context);
-    const gauge_w = Math.min(150, width * 0.28), gauge_x = width - margin - gauge_w;
+    const gauge_w = Math.min(150, width * 0.28),
+        gauge_x = width - margin - gauge_w;
     const title_limit = Math.max(8, Math.floor((gauge_x - margin - 16) / 8));
     const short_core = core.height < 65;
     const core_font = Math.min(20, Math.max(12, core.height * 0.22));
@@ -93,18 +108,30 @@ export function draw_activity_map(map: ActivityMap, animate: boolean, size: Boar
       <text x="${margin}" y="42" fill="${MUTED}" font-size="11">${clip(map.board.model ?? 'Model unavailable', title_limit + 3)}</text>
       <text x="${gauge_x}" y="23" fill="${MUTED}" font-size="10">CTX ${context === null ? '—' : `${context}% USED`}</text>
       <rect x="${gauge_x}" y="33" width="${gauge_w}" height="4" fill="${EDGE}"/>
-      ${context === null ? '' : `<rect x="${gauge_x}" y="33" width="${gauge_w * context / 100}" height="4" fill="${context > 85 ? '#e6b86a' : '#93d6b2'}"/>`}
+      ${context === null ? '' : `<rect x="${gauge_x}" y="33" width="${(gauge_w * context) / 100}" height="4" fill="${context > 85 ? '#e6b86a' : '#93d6b2'}"/>`}
       ${link}
       <rect x="${core.x}" y="${core.y}" width="${core.width}" height="${core.height}" fill="#363a40" stroke="${EDGE}"/>
       ${bracket(core.x, core.y, core.width, core.height, accent)}
-      ${short_core ? '' : `<rect x="${core.x + 15}" y="${core.y + 14}" width="5" height="5" fill="${accent}"/>
-      <text x="${core.x + 28}" y="${core.y + 20}" font-size="10" fill="${accent}">${map.active ? 'CURRENT' : 'SESSION'}</text>`}
+      ${
+          short_core
+              ? ''
+              : `<rect x="${core.x + 15}" y="${core.y + 14}" width="5" height="5" fill="${accent}"/>
+      <text x="${core.x + 28}" y="${core.y + 20}" font-size="10" fill="${accent}">${map.active ? 'CURRENT' : 'SESSION'}</text>`
+      }
       <text x="${core.x + 15}" y="${core_label_y}" class="name" font-size="${core_font}" fill="${INK}">${clip(map.label, core_limit)}</text>
       ${short_core ? '' : `<text x="${core.x + 15}" y="${core.y + core.height - 16}" font-size="11" fill="${MUTED}">${map.active ? STATIONS[map.active].label : 'No current tool'}</text>`}
-      ${nodes.map(tile => station_tile(tile, map, accent)).join('')}
+      ${nodes.map((tile) => station_tile(tile, map, accent)).join('')}
       <path d="M${margin} ${height - layout.footer}H${width - margin}" stroke="${EDGE}"/>
       <text x="${margin}" y="${trail_y}" fill="${MUTED}" font-size="10">TRAIL</text>
-      ${trail.length ? trail.map((id, i) => `<text x="${margin + 50 + i * trail_width}" y="${trail_y}" font-size="11" fill="${i === trail.length - 1 ? INK : MUTED}">${STATIONS[id].label}${i < trail.length - 1 ? ' ›' : ''}</text>`).join('')
-        : `<text x="${margin + 50}" y="${trail_y}" fill="${MUTED}" font-size="11">No observations yet</text>`}
+      ${
+          trail.length
+              ? trail
+                    .map(
+                        (id, i) =>
+                            `<text x="${margin + 50 + i * trail_width}" y="${trail_y}" font-size="11" fill="${i === trail.length - 1 ? INK : MUTED}">${STATIONS[id].label}${i < trail.length - 1 ? ' ›' : ''}</text>`
+                    )
+                    .join('')
+              : `<text x="${margin + 50}" y="${trail_y}" fill="${MUTED}" font-size="11">No observations yet</text>`
+      }
     </svg>`;
 }

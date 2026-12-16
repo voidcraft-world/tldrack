@@ -54,9 +54,7 @@ export function fetch_closed(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise
     return fetch_plugin_state(base_url, '/closed', parse_closed, fetch_impl);
 }
 
-export type ReopenOutcome =
-    | { ok: true; session: string; profile: string | null; resumed: boolean }
-    | { ok: false; error: string };
+export type ReopenOutcome = { ok: true; session: string; profile: string | null; resumed: boolean } | { ok: false; error: string };
 
 /** `POST /reopen`. Never throws: every failure is an outcome with one line to show. */
 export async function reopen_closed(base_url: BaseUrl, id: string, fetch_impl: FetchImpl): Promise<ReopenOutcome> {
@@ -90,9 +88,7 @@ export function fetch_restorable(base_url: BaseUrl, fetch_impl?: FetchImpl): Pro
     return fetch_plugin_state(base_url, '/restorable', parse_restorable, fetch_impl);
 }
 
-export type RestoreOutcome =
-    | { ok: true; restored: string[]; failed: { session: string; reason: string }[] }
-    | { ok: false; error: string };
+export type RestoreOutcome = { ok: true; restored: string[]; failed: { session: string; reason: string }[] } | { ok: false; error: string };
 
 /** The bridge's own errors are its sentences; one line, whatever it sent. */
 function refusal(verb: string, res: Response, body: unknown): string {
@@ -105,7 +101,7 @@ function refusal(verb: string, res: Response, body: unknown): string {
 export async function restore_sessions(
     base_url: BaseUrl,
     sessions: readonly string[] | null,
-    fetch_impl: FetchImpl,
+    fetch_impl: FetchImpl
 ): Promise<RestoreOutcome> {
     try {
         const res = await fetch_impl(base_url('/restore'), {
@@ -261,7 +257,7 @@ export interface ClosedListDeps {
 
 export interface ClosedList {
     /** Every snapshot's `closed` and `restorable` counts (absent → 0). Call BEFORE building the payload. */
-    observe_count: (count: number | undefined, restorable?: number | undefined) => void;
+    observe_count: (count: number | undefined, restorable?: number) => void;
     /** The header button. */
     toggle: () => void;
     reopen: (id: string) => Promise<void>;

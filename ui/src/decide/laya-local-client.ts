@@ -61,7 +61,7 @@ export interface LayaStatus {
 function parse_model_ids(raw: unknown): Record<string, string> {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
     return Object.fromEntries(
-        Object.entries(raw as Record<string, unknown>).filter((entry): entry is [string, string] => is_laya_local_model_id(entry[1])),
+        Object.entries(raw as Record<string, unknown>).filter((entry): entry is [string, string] => is_laya_local_model_id(entry[1]))
     );
 }
 
@@ -82,7 +82,12 @@ export function parse_laya_status(payload: unknown): LayaStatus | null {
 }
 
 /** One loopback call within `timeout_ms`: its status and body text, or null on any failure (no bridge, gate shut, timeout). */
-export async function call_local_text(fetch_impl: FetchImpl, url: string, init: RequestInit, timeout_ms: number): Promise<{ status: number; text: string } | null> {
+export async function call_local_text(
+    fetch_impl: FetchImpl,
+    url: string,
+    init: RequestInit,
+    timeout_ms: number
+): Promise<{ status: number; text: string } | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout_ms);
     try {
@@ -95,7 +100,12 @@ export async function call_local_text(fetch_impl: FetchImpl, url: string, init: 
     }
 }
 
-async function call_json(fetch_impl: FetchImpl, url: string, init: RequestInit, timeout_ms: number): Promise<{ status: number; body: unknown } | null> {
+async function call_json(
+    fetch_impl: FetchImpl,
+    url: string,
+    init: RequestInit,
+    timeout_ms: number
+): Promise<{ status: number; body: unknown } | null> {
     const reply = await call_local_text(fetch_impl, url, init, timeout_ms);
     if (reply === null) return null;
     let body: unknown = null;
@@ -121,7 +131,7 @@ export async function laya_action(action: LayaAction, fetch_impl: FetchImpl = lo
         fetch_impl,
         `${laya_base_url()}/${action}`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
-        5_000,
+        5_000
     );
     return reply && (reply.status === 200 || reply.status === 202) ? parse_laya_status(reply.body) : null;
 }
@@ -224,7 +234,7 @@ export async function laya_react(decision_id: string, action: LayaReactionAction
         fetch_impl,
         `${laya_base_url()}/react`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(checked.data) },
-        1_500,
+        1_500
     );
     return reply?.status === 200;
 }

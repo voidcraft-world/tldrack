@@ -71,18 +71,20 @@ import {
     type ProfileInfo,
     type StopFailure,
 } from '../engine/terminal/terminal-status-logic.ts';
-import { can_label, create_step_view, repo_for_directory, worktree_button_view, worktree_for_session } from '../engine/terminal/rack-view.ts';
+import {
+    can_label,
+    create_step_view,
+    repo_for_directory,
+    worktree_button_view,
+    worktree_for_session,
+} from '../engine/terminal/rack-view.ts';
 import type { CreateStepView, WorktreeButtonKind, WorktreeButtonView, WorktreeRow } from '../engine/terminal/rack-view.ts';
 import type { DeviceRow } from '../engine/terminal/device-readout.ts';
 // Copy only: `local-network-gate.ts` is dependency-free, so importing it costs
 // this component nothing. The gate itself is never READ here: the answer rides
 // the payload, because the opt-in is module state per document and this
 // component renders in more than one.
-import {
-    LOCAL_ACCESS_DENIED_HINT,
-    LOCAL_ACCESS_LOCKED_HINT,
-    LOCAL_ACCESS_PROMPTING_HINT,
-} from '../engine/terminal/local-network-gate.ts';
+import { LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT, LOCAL_ACCESS_PROMPTING_HINT } from '../engine/terminal/local-network-gate.ts';
 
 /** `render_options` is optional so this component still renders for a surface
  *  that owns no terminal; both mounts pass it (`mount.ts`). `next_step_target` is where the opened row's
@@ -102,18 +104,43 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string] }>();
 
 const payload = ref<RackPayload | null>(null);
-import { mdiCheck, mdiClose, mdiCog, mdiTuneVariant, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPauseCircle, mdiPauseCircleOutline, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
+import {
+    mdiCheck,
+    mdiClose,
+    mdiCog,
+    mdiTuneVariant,
+    mdiCrownOutline,
+    mdiOfficeBuildingOutline,
+    mdiPause,
+    mdiPauseCircle,
+    mdiPauseCircleOutline,
+    mdiPencilOutline,
+    mdiStar,
+    mdiStarOutline,
+    mdiThumbsUpDown,
+    mdiUnfoldLessHorizontal,
+    mdiUnfoldMoreHorizontal,
+} from '../config/icons.ts';
 import { open_laya_review } from '../laya-review/open.ts';
 import { create_office_relay } from '../engine/terminal/agent-office-link.ts';
 import TaskGroupBar from './TaskGroupBar.vue';
 import FamilyFoldLine from './FamilyFoldLine.vue';
+import ClosedSessionButton from './ClosedSessionButton.vue';
 import MissionBar from './MissionBar.vue';
 import { mission_row_title, type MissionRequest } from './missions-client.ts';
 import { closed_rows_view, restorable_rows_view, type ClosedRowView, type RestorableRowView } from './closed-client.ts';
 import { groups_for_parent } from './task-groups.ts';
 import {
-    FAMILY_FOLD_KEY, choose_fold, family_readout, fold_rows, folded_families, prune_fold_choices, read_fold_choices,
-    row_asks, write_fold_choices, type FamilyFoldReadout,
+    FAMILY_FOLD_KEY,
+    choose_fold,
+    family_readout,
+    fold_rows,
+    folded_families,
+    prune_fold_choices,
+    read_fold_choices,
+    row_asks,
+    write_fold_choices,
+    type FamilyFoldReadout,
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
@@ -136,18 +163,23 @@ import PlanPick from './PlanPick.vue';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
-    held_label, held_title, hold_blocks, led_run, leadless_holds, leadless_stalls, open_decisions, stalled_title, step_warning, type Decision,
-    type DecisionRequest, type LeadHold, type LeadRun, type LeadStalled,
+    held_label,
+    held_title,
+    hold_blocks,
+    led_run,
+    leadless_holds,
+    leadless_stalls,
+    open_decisions,
+    stalled_title,
+    step_warning,
+    type Decision,
+    type DecisionRequest,
+    type LeadHold,
+    type LeadRun,
+    type LeadStalled,
 } from './lead-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
-import {
-    card_press,
-    is_next_step_control,
-    next_step_chip,
-    press_next_step,
-    shown_key,
-    type CardPress,
-} from './next-step-view.ts';
+import { card_press, is_next_step_control, next_step_chip, press_next_step, shown_key, type CardPress } from './next-step-view.ts';
 import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { type SettingsTabId } from '../settings/settings-tabs.ts';
 import { notice_line, notice_words, update_notice } from '../update/update-status.ts';
@@ -173,17 +205,25 @@ const launch_setup = ref<HTMLElement | null>(null);
 const SERVICES_OPEN_KEY = 'tldrack:rack-services-open';
 const DIRECTORY_FOLDS_KEY = 'tldrack:rack-directory-folds';
 function read_sidebar_choice(key: string): string | null {
-    try { return localStorage.getItem(key); } catch { return null; }
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
 }
 const services_open = ref(read_sidebar_choice(SERVICES_OPEN_KEY) !== '0');
 const directory_folds = ref(read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY)));
 function save_sidebar_choice(key: string, value: string): void {
-    try { localStorage.setItem(key, value); } catch { /* The choice still lasts this page. */ }
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        /* The choice still lasts this page. */
+    }
 }
 /** A band's head: its name, and its count only with SESSION STATS on (`attention_rows` writes
  *  both into `text`, and the name alone into `cohort`). */
 function band_label(row: RackRow): string {
-    return session_stats.value === 'on' ? row.text : row.cohort ?? row.text;
+    return session_stats.value === 'on' ? row.text : (row.cohort ?? row.text);
 }
 watch(services_open, (value) => save_sidebar_choice(SERVICES_OPEN_KEY, value ? '1' : '0'));
 /** The PAUSED band's fold (what the band is: `paused-sessions.ts`). Closed by default: a set-aside
@@ -231,13 +271,19 @@ const available_profiles = computed(() => profiles.value.filter((profile) => !pr
 /** The head's count: live sessions an agent can work in. A row the SERVICES band holds (a dev
  *  server, a job: `shows_service_mark`) is machinery, and counting it puts a number in the head
  *  that the summary under it (working, completed) can never add up to. */
-const session_count = computed(() => rows.value.filter((row) => row.kind === 'session' && !row.dim
-    && !shows_service_mark(row.session, row.state)).length);
-const working_count = computed(() => rows.value.filter((row) => row.kind === 'session' && !row.dim
-    && (row.state === 'busy' || row.state === 'background')).length);
-const summary_counts = computed(() => (session_stats.value === 'on'
-    ? [`${working_count.value} working`, `${complete_sessions.value.length} completed`].filter((part) => !part.startsWith('0 ')).join(' · ')
-    : ''));
+const session_count = computed(
+    () => rows.value.filter((row) => row.kind === 'session' && !row.dim && !shows_service_mark(row.session, row.state)).length
+);
+const working_count = computed(
+    () => rows.value.filter((row) => row.kind === 'session' && !row.dim && (row.state === 'busy' || row.state === 'background')).length
+);
+const summary_counts = computed(() =>
+    session_stats.value === 'on'
+        ? [`${working_count.value} working`, `${complete_sessions.value.length} completed`]
+              .filter((part) => !part.startsWith('0 '))
+              .join(' · ')
+        : ''
+);
 
 const session_search = ref('');
 /** The bridge's answer for what the box says now: sessions whose CHAT met the terms their titles
@@ -249,7 +295,7 @@ const chat_matches = computed<Readonly<Record<string, RackSearchHit>>>(() => {
 });
 /** Why a row is in the results when its title is not: the line its conversation matched. */
 function chat_hit(row: RackRow): RackSearchHit | null {
-    return row.session ? chat_matches.value[row.session] ?? null : null;
+    return row.session ? (chat_matches.value[row.session] ?? null) : null;
 }
 const CHAT_ROLE_WORD: Readonly<Record<string, string>> = { human: 'You', agent: 'The agent' };
 function chat_hit_title(hit: RackSearchHit): string {
@@ -265,7 +311,7 @@ const chat_status_title = computed<string>(() => {
     const view = payload.value?.chat_search;
     if (chat_state.value === 'pending') return 'Searching what each session said';
     if (view?.error) return view.error;
-    if (view?.recent_only) return 'Names, titles and each session\'s recent conversation (the session ledger is off)';
+    if (view?.recent_only) return "Names, titles and each session's recent conversation (the session ledger is off)";
     return 'Names, titles and everything each session said';
 });
 /** ⌗ HOW: the rack's architecture diagram in its own window. The address: owned by
@@ -293,9 +339,12 @@ function act_on_update(): void {
 }
 // A bridge that just came back may be a new one: an update ends in a restart, and so does a
 // hand-made one. The poller's own timer would take up to five minutes to notice.
-watch(() => payload.value?.reachable, (reachable, before) => {
-    if (reachable && before === false) update.refresh();
-});
+watch(
+    () => payload.value?.reachable,
+    (reachable, before) => {
+        if (reachable && before === false) update.refresh();
+    }
+);
 /** OFFICE: every agent at a desk, in 3D, in its own window, resolved like ⌗ HOW. This rack
  *  feeds it while it is open; a robot's click comes back as `select`, and its right-click
  *  menu's verb as the row action of the same name. The wire: owned by
@@ -338,14 +387,14 @@ function toggle_complete(): void {
 }
 function on_storage(event: StorageEvent): void {
     if (event.key === SERVICES_OPEN_KEY || event.key === null) services_open.value = read_sidebar_choice(SERVICES_OPEN_KEY) !== '0';
-    if (event.key === DIRECTORY_FOLDS_KEY || event.key === null) directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
+    if (event.key === DIRECTORY_FOLDS_KEY || event.key === null)
+        directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
     if (event.key === COMPLETE_OPEN_KEY) complete_open.value = read_complete_open();
     if (event.key === PAUSED_OPEN_KEY || event.key === null) paused_open.value = read_sidebar_choice(PAUSED_OPEN_KEY) === '1';
     if (event.key === MEMORY_OPEN_KEY) memory_open.value = event.newValue === '1';
     if (event.key === JOBS_OPEN_KEY) jobs_open.value = event.newValue === '1';
     if (event.key === JOBS_EXPANDED_KEY) expanded_jobs.value = read_expanded_jobs(event.newValue);
 }
-
 
 /** True when NOTHING can service a click: a satellite window whose main window
  *  is not servicing the rack. Only the bus feed ever sets it; a framed rack and
@@ -368,10 +417,15 @@ const rows = computed<RackRow[]>(() => {
 });
 
 /** Project naming: owned by `multi-terminal-layout.ts` — see `cohort_label_for`. */
-const session_directories = computed(() => new Map((payload.value?.sessions ?? []).flatMap((session) => {
-    const label = cohort_label_for(session);
-    return label ? [[session.session, label] as const] : [];
-})));
+const session_directories = computed(
+    () =>
+        new Map(
+            (payload.value?.sessions ?? []).flatMap((session) => {
+                const label = cohort_label_for(session);
+                return label ? [[session.session, label] as const] : [];
+            })
+        )
+);
 
 /**
  * The row's state mark: an emoji (`TERMINAL_STATUS_FLAGS.state_emoji`, the
@@ -456,15 +510,22 @@ function clear_reset_timer(): void {
     if (reset_timer) clearTimeout(reset_timer);
     reset_timer = null;
 }
-watch(next_reset, (at) => {
-    clear_reset_timer();
-    if (at === null) return;
-    // Against the wall clock, not `now_s`: after a sleep the reset may be past.
-    reset_timer = setTimeout(() => {
-        reset_timer = null;
-        now_s.value = Date.now() / 1000;
-    }, Math.max(0, at * 1000 - Date.now()) + 250);
-}, { immediate: true });
+watch(
+    next_reset,
+    (at) => {
+        clear_reset_timer();
+        if (at === null) return;
+        // Against the wall clock, not `now_s`: after a sleep the reset may be past.
+        reset_timer = setTimeout(
+            () => {
+                reset_timer = null;
+                now_s.value = Date.now() / 1000;
+            },
+            Math.max(0, at * 1000 - Date.now()) + 250
+        );
+    },
+    { immediate: true }
+);
 
 /** Status mark precedence: owned by session-status-emoji.ts — see the note there. */
 function dot_glyph(row: RackRow): string {
@@ -560,37 +621,59 @@ const access_view = computed<{
 });
 
 const metric_recorder = create_rack_metric_recorder({
-    emit: event => props.transport.send('metric', undefined, JSON.stringify(event)),
+    emit: (event) => props.transport.send('metric', undefined, JSON.stringify(event)),
     focused: () => payload.value?.focused ?? null,
     source: window.parent === window ? 'window' : 'embedded',
     visible: () => {
-        if (props.metrics_visible === false || frozen.value || !payload.value?.reachable
-            || document.visibilityState !== 'visible') return false;
+        if (props.metrics_visible === false || frozen.value || !payload.value?.reachable || document.visibilityState !== 'visible')
+            return false;
         const frame = window.frameElement;
         if (frame) {
             const bounds = frame.getBoundingClientRect();
-            if (!frame.isConnected || bounds.width <= 0 || bounds.height <= 0 || bounds.bottom <= 0 || bounds.right <= 0
-                || bounds.top >= (window.top?.innerHeight ?? innerHeight)
-                || bounds.left >= (window.top?.innerWidth ?? innerWidth)) return false;
+            if (
+                !frame.isConnected ||
+                bounds.width <= 0 ||
+                bounds.height <= 0 ||
+                bounds.bottom <= 0 ||
+                bounds.right <= 0 ||
+                bounds.top >= (window.top?.innerHeight ?? innerHeight) ||
+                bounds.left >= (window.top?.innerWidth ?? innerWidth)
+            )
+                return false;
         }
         // In a host, the terminal and the rack are sibling frames; focus belongs to their common document.
-        try { return (window.top?.document ?? document).hasFocus(); } catch { return document.hasFocus(); }
+        try {
+            return (window.top?.document ?? document).hasFocus();
+        } catch {
+            return document.hasFocus();
+        }
     },
     context: (session) => {
         const data = payload.value;
-        const row = data?.sessions.find(item => item.session === (session ?? data.focused) && item.live);
+        const row = data?.sessions.find((item) => item.session === (session ?? data.focused) && item.live);
         const state = row?.state ?? 'unknown';
         const done = row && !row.stop_failure && !row.fresh && work_done_shown(state, row.work_done ? true : null, false);
-        const open = row && !row.stop_failure && !row.fresh
-            && open_work_mark_kind(state, row.open_work ? true : null, false, row.open_work ?? {}) === 'warning';
-        return { session: row?.session ?? null, state,
+        const open =
+            row &&
+            !row.stop_failure &&
+            !row.fresh &&
+            open_work_mark_kind(state, row.open_work ? true : null, false, row.open_work ?? {}) === 'warning';
+        return {
+            session: row?.session ?? null,
+            state,
             mark: done ? 'done' : open ? 'open' : state === 'background' ? 'background' : state === 'done' ? 'reply' : 'none',
-            rack_size: data?.sessions.filter(item => item.live).length ?? 0,
+            rack_size: data?.sessions.filter((item) => item.live).length ?? 0,
             context_left: row?.context_left ?? null,
-            model: row?.model_label?.slice(0, 160) ?? null, profile: row?.profile?.slice(0, 80) ?? null };
+            model: row?.model_label?.slice(0, 160) ?? null,
+            profile: row?.profile?.slice(0, 80) ?? null,
+        };
     },
 });
-watch(() => props.metrics_visible, () => metric_recorder.tick(), { flush: 'sync' });
+watch(
+    () => props.metrics_visible,
+    () => metric_recorder.tick(),
+    { flush: 'sync' }
+);
 
 function send(action: RackAction, session?: string, value?: string): void {
     // Guard as well as disable: `frozen` disables the buttons, but a stale
@@ -619,9 +702,11 @@ let press_via: { via: 'card'; hash: string } | null = null;
 function report_press(action: RackAction, session?: string): void {
     if (!session || !payload.value?.next_step_mode || !is_next_step_control(action)) return;
     const via = press_via;
-    props.transport.send('next_step', session, encode_next_step_event(
-        via ? { event: 'press', action, via: 'card', hash: via.hash } : { event: 'press', action, via: 'manual' },
-    ));
+    props.transport.send(
+        'next_step',
+        session,
+        encode_next_step_event(via ? { event: 'press', action, via: 'card', hash: via.hash } : { event: 'press', action, via: 'manual' })
+    );
 }
 
 /** The opened row's card sits in the canvas pane when one is mounted, else under the row. */
@@ -663,8 +748,14 @@ function dismiss_next_step(row: RackRow): void {
 /** Is the row's second line already saying something? The chip yields to it: a cut-off reason or
  *  an attention message beside a chip saying "open it" is the same thing said twice. */
 function line2_taken(row: RackRow): boolean {
-    return (editing.value === row.session && !!rename_error.value) || !!chat_hit(row) || !!create_view(row.session)
-        || !!create_failure(row.session) || !!role_segment(row, 'message') || !!cut_off(row);
+    return (
+        (editing.value === row.session && !!rename_error.value) ||
+        !!chat_hit(row) ||
+        !!create_view(row.session) ||
+        !!create_failure(row.session) ||
+        !!role_segment(row, 'message') ||
+        !!cut_off(row)
+    );
 }
 
 /** The row chip's words, where it draws: not on an opened row whose card sits right under it. */
@@ -695,31 +786,35 @@ function report_shown(rows: readonly RackRow[]): void {
 // Directory persistence and validation: bridge/tldrack/launch_directories.py.
 const directory_state = computed(() => payload.value?.launch_directories?.state);
 const chosen_directory = ref<string | null>(null);
-const launch_directory = computed(() => directory_state.value?.directories.find(
-    (entry) => entry.path === (chosen_directory.value ?? directory_state.value?.default_path),
-));
+const launch_directory = computed(() =>
+    directory_state.value?.directories.find((entry) => entry.path === (chosen_directory.value ?? directory_state.value?.default_path))
+);
 watch(directory_state, (state) => {
     if (state && chosen_directory.value && !state.directories.some((entry) => entry.path === chosen_directory.value)) {
         chosen_directory.value = null;
     }
 });
 const repository_launch = computed(() => !launch_directory.value || launch_directory.value.path === directory_state.value?.bridge_path);
-const repository_hint = computed(() => `LEAD uses ${directory_state.value?.bridge_path ?? 'the bridge repository'}. Select that project to use it.`);
+const repository_hint = computed(
+    () => `LEAD uses ${directory_state.value?.bridge_path ?? 'the bridge repository'}. Select that project to use it.`
+);
 /** The served repository 🏝 starts a tree in: the launch directory's (`rack-view.ts` `repo_for_directory`). Null
  *  with no launch directory (MAIN: the plugin's default), or one inside no served repository. */
 const island_repo = computed(() =>
-    launch_directory.value ? repo_for_directory(launch_directory.value.path, payload.value?.worktree_repos) : null);
+    launch_directory.value ? repo_for_directory(launch_directory.value.path, payload.value?.worktree_repos) : null
+);
 /** May 🏝 start here? MAIN always (the default repository); a launch directory inside any repository the plugin
  *  serves; and, from a plugin that lists none, the bridge's own repository as before. */
-const island_launch = computed(() => !launch_directory.value || island_repo.value !== null
-    || (!payload.value?.worktree_repos && repository_launch.value));
+const island_launch = computed(
+    () => !launch_directory.value || island_repo.value !== null || (!payload.value?.worktree_repos && repository_launch.value)
+);
 const island_hint = computed(() => {
     const served = (payload.value?.worktree_repos ?? []).map((repo) => repo.path);
     const where = served.length ? served.join(', ') : (directory_state.value?.bridge_path ?? 'the bridge repository');
     return `Worktrees start in the repositories the worktree plugin serves: ${where}. Select one of those projects, or add this one to settings.json plugins.worktree.repos.`;
 });
 /** The note under the launch row: why 🏝, then why LEAD, is off here. */
-const launch_note = computed(() => !island_launch.value ? island_hint.value : !repository_launch.value ? repository_hint.value : null);
+const launch_note = computed(() => (!island_launch.value ? island_hint.value : !repository_launch.value ? repository_hint.value : null));
 function directory_open(path: string): boolean {
     return launch_open.value && launch_directory.value?.path === path;
 }
@@ -761,7 +856,13 @@ const auto_pick = computed<LaunchPick | null>(() => payload.value?.launch_pick ?
 
 const launch_chips = computed<LaunchChip[]>(() => {
     if (profiles.value.length) {
-        const chips: LaunchChip[] = available_profiles.value.map((profile) => ({ key: profile.id, kind: 'profile', id: profile.id, label: profile.label, profile }));
+        const chips: LaunchChip[] = available_profiles.value.map((profile) => ({
+            key: profile.id,
+            kind: 'profile',
+            id: profile.id,
+            label: profile.label,
+            profile,
+        }));
         if (auto_pick.value) chips.unshift({ key: AUTO_PROFILE_ID, kind: 'auto', id: AUTO_PROFILE_ID, label: 'AUTO', profile: null });
         return chips;
     }
@@ -836,9 +937,11 @@ function on_fork_esc(event: KeyboardEvent): void {
 
 function launch_main(chip: LaunchChip): void {
     close_fork();
-    send('new', undefined, launch_directory.value
-        ? JSON.stringify({ profile: chip.id, cwd: launch_directory.value.path })
-        : chip.id ?? undefined);
+    send(
+        'new',
+        undefined,
+        launch_directory.value ? JSON.stringify({ profile: chip.id, cwd: launch_directory.value.path }) : (chip.id ?? undefined)
+    );
 }
 
 /**
@@ -866,11 +969,15 @@ function launch_island(chip: LaunchChip): void {
 function launch_runner(chip: LaunchChip): void {
     close_fork();
     if (frozen.value || !chip_offers_runner(chip)) return;
-    send('new', undefined, JSON.stringify({
-        profile: chip.id ?? AUTO_PROFILE_ID,
-        runner_trial: true,
-        ...(launch_directory.value ? { cwd: launch_directory.value.path } : {}),
-    }));
+    send(
+        'new',
+        undefined,
+        JSON.stringify({
+            profile: chip.id ?? AUTO_PROFILE_ID,
+            runner_trial: true,
+            ...(launch_directory.value ? { cwd: launch_directory.value.path } : {}),
+        })
+    );
 }
 
 /** LEAD, or with `runner_trial` LEAD+RUNNER: a lead in the script runner trial, its workers never. */
@@ -905,7 +1012,8 @@ const weekly_profiles = computed(() => available_profiles.value.filter((profile)
 function weekly_title(profile: ProfileInfo): string {
     if (is_out(profile)) return out_title(profile);
     const percent = weekly(profile);
-    return percent === null ? `${profile.label}: weekly usage unavailable`
+    return percent === null
+        ? `${profile.label}: weekly usage unavailable`
         : `${profile.label}: ${Math.round(percent)}% of weekly allowance used${resets_label(profile.usage?.seven_day?.resets_at)}${usage_age_label(profile.usage?.age_seconds)}`;
 }
 
@@ -921,15 +1029,17 @@ function is_spent(profile: ProfileInfo): boolean {
 /** The account cannot run a turn at all (`ProfileStanding`). Its last usage windows are then
  *  history, so the chip prints OUT where the percentage was. Still launchable: the operator
  *  who just renewed the plan starts an agent there, and its first finished turn clears this. */
-function is_out(profile: ProfileInfo): boolean {
+type OutProfile = ProfileInfo & { standing: NonNullable<ProfileInfo['standing']> };
+function is_out(profile: ProfileInfo): profile is OutProfile {
     return profile.standing?.state === 'out';
 }
 
-function out_title(profile: ProfileInfo): string {
-    const standing = profile.standing!;
-    const since = typeof standing.since === 'number'
-        ? ` since ${new Date(standing.since * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
-        : '';
+function out_title(profile: OutProfile): string {
+    const standing = profile.standing;
+    const since =
+        typeof standing.since === 'number'
+            ? ` since ${new Date(standing.since * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+            : '';
     const said = standing.message ? ` · it said: ${standing.message}` : '';
     return `${profile.label} is OUT: ${standing_reason(standing)}${since}${said} · AUTO skips it · a finished turn on it clears this`;
 }
@@ -961,9 +1071,11 @@ function chip_title(chip: LaunchChip): string {
     if (chip_offers_lead(chip)) places.push('LEAD (it runs workers)');
     if (chip_offers_runner(chip)) places.push('RUNNER (in the script runner trial)');
     if (chip_offers_lead_runner(chip)) places.push('LEAD+RUNNER (a LEAD in the trial)');
-    const parts = [places.length > 1
-        ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
-        : `Start ${chip_what(chip)} and focus it`];
+    const parts = [
+        places.length > 1
+            ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
+            : `Start ${chip_what(chip)} and focus it`,
+    ];
     if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.reason}`);
     if (!profile) return parts.join(' · ');
     if (is_out(profile)) return [out_title(profile), ...parts].join(' · ');
@@ -989,14 +1101,18 @@ function island_title(chip: LaunchChip): string {
 
 function runner_title(chip: LaunchChip): string {
     const who = chip.kind === 'auto' ? 'a new session on the freest eligible account' : chip_what(chip);
-    return `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial `
-        + '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.';
+    return (
+        `Start ${who} in ${launch_directory.value?.path ?? 'the main checkout'} in the script runner trial ` +
+        '(experimental): it is told it may hand the rack one Node script (tldrack run). Sessions started anywhere else are not.'
+    );
 }
 
 function lead_runner_title(chip: LaunchChip): string {
     if (!repository_launch.value) return repository_hint.value;
-    return `${lead_title(chip)}. In the script runner trial (experimental): the LEAD may also hand the rack one Node `
-        + 'script (tldrack run). Its workers are not in the trial.';
+    return (
+        `${lead_title(chip)}. In the script runner trial (experimental): the LEAD may also hand the rack one Node ` +
+        'script (tldrack run). Its workers are not in the trial.'
+    );
 }
 
 function lead_title(chip: LaunchChip): string {
@@ -1006,9 +1122,7 @@ function lead_title(chip: LaunchChip): string {
 }
 
 /** id → label, for the row chips. */
-const profile_labels = computed<Map<string, string>>(
-    () => new Map(profiles.value.map((p) => [p.id, p.label])),
-);
+const profile_labels = computed<Map<string, string>>(() => new Map(profiles.value.map((p) => [p.id, p.label])));
 
 /** The PROFILE column: drawn wherever there is a choice of account (the same
  *  test as the LAUNCH label), on every session row, default included. The rule
@@ -1055,9 +1169,7 @@ const complete_delete = useArmedAction(KILL_ARM_MS);
 const complete_delete_armed = complete_delete.armed;
 // Use the band's family classification before search, folds, and the row budget.
 const complete_sessions = computed(() => {
-    return rows.value
-        .flatMap((row) => row.kind === 'session' && row.complete && row.session ? [row.session] : [])
-        .sort();
+    return rows.value.flatMap((row) => (row.kind === 'session' && row.complete && row.session ? [row.session] : [])).sort();
 });
 const complete_delete_key = computed(() => JSON.stringify(complete_sessions.value));
 
@@ -1142,11 +1254,7 @@ function answer_open_work(row: RackRow, action: OpenWorkAnswer): void {
     if (row.session) send(action, row.session);
 }
 
-// ── worktrees ───────────────────────────────────────────────────────────
-//
-// `payload.worktrees` is ABSENT when the bridge has no `worktree` plugin
-// registered, which is the common case on any other machine. Absent must grow
-// no UI at all: that is structural gating, not a feature flag.
+// Worktree visibility: owned by engine/terminal/rack-view.ts — see RackPayload.worktrees.
 const worktrees_available = computed<boolean>(() => payload.value?.worktrees !== undefined);
 
 // ── devices ─────────────────────────────────────────────────────────────
@@ -1162,15 +1270,16 @@ const devices_flag = computed(() => payload.value?.devices_flag ?? null);
 const missions = computed(() => payload.value?.missions ?? null);
 const mission_focused = computed(() => payload.value?.focused ?? null);
 // Who can join a mission, under the names their rows wear.
-const mission_sessions = computed(() => (payload.value?.sessions ?? [])
-    .filter((row) => row.live)
-    .map((row) => ({ session: row.session, label: row.auto_name || row.session })));
+const mission_sessions = computed(() =>
+    (payload.value?.sessions ?? []).filter((row) => row.live).map((row) => ({ session: row.session, label: row.auto_name || row.session }))
+);
 function mission_title(session: string | undefined): string | null {
     return mission_row_title(payload.value?.missions, session);
 }
 // SCRIPT RUNS names sessions by the names their rows wear, and a name it lists selects that row.
 const script_run_labels = computed<Record<string, string>>(() =>
-    Object.fromEntries((payload.value?.sessions ?? []).filter((row) => row.live).map((row) => [row.session, row.auto_name || row.session])));
+    Object.fromEntries((payload.value?.sessions ?? []).filter((row) => row.live).map((row) => [row.session, row.auto_name || row.session]))
+);
 // A key a script touched, opened in MEMORY: the section opens on ALL, and the bar opens the key's row once a read lists it.
 const memory_reveal = ref<{ key: string; at: number } | null>(null);
 function reveal_memory_key(key: string): void {
@@ -1226,19 +1335,24 @@ function hold_of(row: RackRow): LeadHold | null {
 const STALL_TOOLTIP_MS = 30_000;
 const any_stall = computed(
     () =>
-        leadless_stalled.value.size > 0
-        || leadless_held.value.size > 0
-        || rows.value.some((row) => !!row.lead?.stalled || !!row.lead?.hold),
+        leadless_stalled.value.size > 0 || leadless_held.value.size > 0 || rows.value.some((row) => !!row.lead?.stalled || !!row.lead?.hold)
 );
 let stall_timer: ReturnType<typeof setInterval> | null = null;
 function clear_stall_timer(): void {
     if (stall_timer !== null) clearInterval(stall_timer);
     stall_timer = null;
 }
-watch(any_stall, (on) => {
-    clear_stall_timer();
-    if (on) stall_timer = setInterval(() => { now_s.value = Date.now() / 1000; }, STALL_TOOLTIP_MS);
-}, { immediate: true });
+watch(
+    any_stall,
+    (on) => {
+        clear_stall_timer();
+        if (on)
+            stall_timer = setInterval(() => {
+                now_s.value = Date.now() / 1000;
+            }, STALL_TOOLTIP_MS);
+    },
+    { immediate: true }
+);
 // ── the PLAN card ───────────────────────────────────────────────────────
 //
 // What the opened row follows: its run's plan for a lead or a worker, else the plan the session last
@@ -1269,12 +1383,16 @@ const MEMORY_OPEN_KEY = 'tldrack:rack-memory-open';
 const memory_open = ref(false);
 try {
     memory_open.value = localStorage.getItem(MEMORY_OPEN_KEY) === '1';
-} catch { /* Storage unavailable: start folded. */ }
+} catch {
+    /* Storage unavailable: start folded. */
+}
 function toggle_memory(): void {
     memory_open.value = !memory_open.value;
     try {
         localStorage.setItem(MEMORY_OPEN_KEY, memory_open.value ? '1' : '0');
-    } catch { /* The choice still lasts this page. */ }
+    } catch {
+        /* The choice still lasts this page. */
+    }
 }
 // A compute host's JOBS (what it runs: `device-readout.ts` `DeviceJobs`). Presentation only, like the memory
 // breakdown: the list folds, each job opens to its processes, and both are remembered on this device.
@@ -1295,12 +1413,16 @@ const expanded_jobs = ref<Set<string>>(new Set());
 try {
     jobs_open.value = localStorage.getItem(JOBS_OPEN_KEY) === '1';
     expanded_jobs.value = read_expanded_jobs(localStorage.getItem(JOBS_EXPANDED_KEY));
-} catch { /* Storage unavailable: start folded. */ }
+} catch {
+    /* Storage unavailable: start folded. */
+}
 function toggle_jobs(): void {
     jobs_open.value = !jobs_open.value;
     try {
         localStorage.setItem(JOBS_OPEN_KEY, jobs_open.value ? '1' : '0');
-    } catch { /* The choice still lasts this page. */ }
+    } catch {
+        /* The choice still lasts this page. */
+    }
 }
 function toggle_job(key: string): void {
     const next = new Set(expanded_jobs.value);
@@ -1308,7 +1430,9 @@ function toggle_job(key: string): void {
     expanded_jobs.value = new Set([...next].slice(-JOBS_EXPANDED_MAX));
     try {
         localStorage.setItem(JOBS_EXPANDED_KEY, JSON.stringify([...expanded_jobs.value]));
-    } catch { /* The choice still lasts this page. */ }
+    } catch {
+        /* The choice still lasts this page. */
+    }
 }
 
 // ── closed ──────────────────────────────────────────────────────────────
@@ -1322,8 +1446,7 @@ const closed_rows = computed<ClosedRowView[]>(() => closed_rows_view(closed_view
 const restorable_view = computed(() => closed_view.value?.restorable ?? null);
 const restorable_rows = computed<RestorableRowView[]>(() => restorable_rows_view(restorable_view.value?.rows ?? [], Date.now()));
 const restorable_ok = computed<number>(() => restorable_rows.value.filter((row) => row.ok).length);
-const closed_busy = computed<boolean>(() =>
-    closed_view.value?.reopening !== undefined || restorable_view.value?.restoring !== undefined);
+const closed_busy = computed<boolean>(() => closed_view.value?.reopening !== undefined || restorable_view.value?.restoring !== undefined);
 /** The header button leads with what a reboot took down: that is the one the operator came for. */
 const closed_button_label = computed<string>(() => {
     const view = closed_view.value;
@@ -1445,7 +1568,11 @@ const worktree_buttons = computed<Map<string, WorktreeButtonView>>(() => {
 /** Is this row's worktree button armed AS the kind it shows now? */
 function worktree_armed(session: string): boolean {
     const armed = armed_worktree.value;
-    return armed?.session === session && armed.path === worktree_by_session.value.get(session)?.path && armed.kind === worktree_buttons.value.get(session)?.kind;
+    return (
+        armed?.session === session &&
+        armed.path === worktree_by_session.value.get(session)?.path &&
+        armed.kind === worktree_buttons.value.get(session)?.kind
+    );
 }
 
 /**
@@ -1510,9 +1637,7 @@ function action_title(row: RackRow): string {
             ? `Confirm: closes '${row.session}'`
             : 'Close this ended job — nothing runs in it, only its log goes — press twice';
     }
-    return armed_kill.value === row.session
-        ? `Confirm: closes '${row.session}'`
-        : 'Close this session — press twice';
+    return armed_kill.value === row.session ? `Confirm: closes '${row.session}'` : 'Close this session — press twice';
 }
 
 // ── label ───────────────────────────────────────────────────────────────
@@ -1611,7 +1736,9 @@ let pressed_away = false;
 // it is not remembered: a list that opens already narrowed reads as sessions gone missing.
 const starred_only = ref(false);
 const starred_total = computed<number>(() => starred_count(rows.value));
-watch(starred_total, (total) => { if (!total) starred_only.value = false; });
+watch(starred_total, (total) => {
+    if (!total) starred_only.value = false;
+});
 
 /** The row draws the star: a starred row always (so it can be cleared), else a live agent row. */
 function shows_star(row: RackRow): boolean {
@@ -1649,16 +1776,23 @@ function pause_session(row: RackRow, choice: string, event: Event): void {
 const fold_choices = ref<Map<string, boolean>>(new Map());
 try {
     fold_choices.value = read_fold_choices(localStorage.getItem(FAMILY_FOLD_KEY));
-} catch { /* Storage unavailable: the defaults only. */ }
+} catch {
+    /* Storage unavailable: the defaults only. */
+}
 function save_fold_choices(next: Map<string, boolean>): void {
     fold_choices.value = next;
     try {
         localStorage.setItem(FAMILY_FOLD_KEY, write_fold_choices(next));
-    } catch { /* The choice still lasts this page. */ }
+    } catch {
+        /* The choice still lasts this page. */
+    }
 }
 /** FIND and ★ open every family (rule 4), so nothing reads as folded while either narrows the list. */
-const folded = computed<Set<string>>(() => session_search.value.trim() || starred_only.value
-    ? new Set() : folded_families(rows.value, payload.value?.task_groups, fold_choices.value));
+const folded = computed<Set<string>>(() =>
+    session_search.value.trim() || starred_only.value
+        ? new Set()
+        : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
+);
 function is_folded(row: RackRow): boolean {
     return !!row.node_id && folded.value.has(row.node_id);
 }
@@ -1671,9 +1805,16 @@ function toggle_family(row: RackRow): void {
 function asks_now(row: RackRow): boolean {
     return row_asks(row, payload.value?.task_groups);
 }
-const fold_readouts = computed<Map<string, FamilyFoldReadout>>(() => new Map(rows.value.flatMap((row) =>
-    row.kind === 'session' && row.node_id && folded.value.has(row.node_id)
-        ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_now)] as const] : [])));
+const fold_readouts = computed<Map<string, FamilyFoldReadout>>(
+    () =>
+        new Map(
+            rows.value.flatMap((row) =>
+                row.kind === 'session' && row.node_id && folded.value.has(row.node_id)
+                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_now)] as const]
+                    : []
+            )
+        )
+);
 // Forget a family's choice once it has been gone a while, read against every session (not the row budget) and
 // only from a bridge that answered: an unreachable one lists nothing, which is not every family closing.
 const fold_absent = new Map<string, number>();
@@ -1685,16 +1826,26 @@ watch(rows, (list) => {
 
 /** What the list renders: the live rows, in the held order while renaming. */
 const shown_rows = computed<RackRow[]>(() => {
-    const grouped = attention_rows(rows.value, asks_now, session_directories.value, filter_active.value ? {} : {
-        directories: directory_folds.value,
-        services: !services_open.value,
-        completed: !complete_open.value,
-        paused: !paused_open.value,
-    });
+    const grouped = attention_rows(
+        rows.value,
+        asks_now,
+        session_directories.value,
+        filter_active.value
+            ? {}
+            : {
+                  directories: directory_folds.value,
+                  services: !services_open.value,
+                  completed: !complete_open.value,
+                  paused: !paused_open.value,
+              }
+    );
     // ★ narrows first, so FIND then searches inside the starred sessions.
     const base = starred_only.value ? starred_rack_rows(grouped) : grouped;
-    const visible = session_search.value.trim() ? search_rack_rows(base, session_search.value, chat_matches.value)
-        : starred_only.value ? base : fold_rows(base, folded.value, asks_now);
+    const visible = session_search.value.trim()
+        ? search_rack_rows(base, session_search.value, chat_matches.value)
+        : starred_only.value
+          ? base
+          : fold_rows(base, folded.value, asks_now);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
 const pr_panel_prefix = useId();
@@ -1716,15 +1867,19 @@ watch(shown_rows, report_shown, { immediate: true });
 // that comes back without the question (the main window reloaded under a satellite) is asked again,
 // once per loss — never per poll.
 watch(session_search, (text) => send('search', undefined, text));
-watch(() => !!chat_query(session_search.value) && !!payload.value && !payload.value.chat_search,
-    (lost) => { if (lost) send('search', undefined, session_search.value); });
+watch(
+    () => !!chat_query(session_search.value) && !!payload.value && !payload.value.chat_search,
+    (lost) => {
+        if (lost) send('search', undefined, session_search.value);
+    }
+);
 watch(
     [complete_delete_key, frozen, () => payload.value?.reachable],
-    () => complete_delete.retain(
-        !frozen.value && payload.value?.reachable && complete_sessions.value.length
-            ? [complete_delete_key.value] : [],
-    ),
-    { flush: 'sync' },
+    () =>
+        complete_delete.retain(
+            !frozen.value && payload.value?.reachable && complete_sessions.value.length ? [complete_delete_key.value] : []
+        ),
+    { flush: 'sync' }
 );
 
 /**
@@ -1752,12 +1907,15 @@ function on_name_click(row: RackRow, event: MouseEvent): void {
         start_rename(session);
     }
 }
-watch(() => payload.value?.pane_loading, (loading, was) => {
-    const session = rename_queued.value;
-    if (session === null || was !== session || loading === session) return;
-    rename_queued.value = null;
-    if (rows.value.some((row) => row.session === session && name_renames(row))) start_rename(session);
-});
+watch(
+    () => payload.value?.pane_loading,
+    (loading, was) => {
+        const session = rename_queued.value;
+        if (session === null || was !== session || loading === session) return;
+        rename_queued.value = null;
+        if (rows.value.some((row) => row.session === session && name_renames(row))) start_rename(session);
+    }
+);
 
 function start_rename(session: string | undefined): void {
     if (frozen.value || !session) return;
@@ -1820,8 +1978,7 @@ function on_rename_blur(): void {
         if (editing.value !== session) return;
         const el = rename_input.value;
         const active = document.activeElement;
-        const involuntary = !pressed_away && !!el?.isConnected && document.hasFocus()
-            && (active === null || active === document.body);
+        const involuntary = !pressed_away && !!el?.isConnected && document.hasFocus() && (active === null || active === document.body);
         if (!involuntary || !el) {
             cancel_rename();
             return;
@@ -1895,8 +2052,7 @@ onMounted(() => {
             disarm_kill();
         }
         // The ⚠️ menu, by the same rule: its ⚠️ left (a new turn, parked elsewhere, the row died).
-        if (open_work_menu.value
-            && !rows.value.some((row) => row.session === open_work_menu.value && shows_open_work(row))) {
+        if (open_work_menu.value && !rows.value.some((row) => row.session === open_work_menu.value && shows_open_work(row))) {
             close_open_work_menu();
         }
         // The worktree button's arm, by the same rule: its row left, or the button
@@ -1933,177 +2089,280 @@ onUnmounted(() => {
 <template>
     <div :class="['rack fui-panel', { 'rack--compact': density !== 'comfortable', 'rack--dense': density === 'dense' }]">
         <div class="rack__body">
-        <header class="rack__head">
-            <span class="fui-techtext rack__title">TLDRack <span v-if="session_stats === 'on'" class="rack__session-count">{{ session_count }} {{ session_count === 1 ? 'session' : 'sessions' }}</span></span>
-            <button type="button" class="fui-btn rack__icon rack__settings-button" :aria-label="settings_label"
-                :title="settings_label" @click="open_settings()">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg>Settings
-                <span v-if="update_note" :class="['rack__update-dot', 'rack__update-dot--' + update_note.level]" aria-hidden="true"></span>
-            </button>
-            <button type="button" class="fui-btn rack__icon" :aria-pressed="settings_open" :aria-expanded="settings_open"
-                aria-label="Quick view" title="Quick view" aria-controls="rack-settings" @click="settings_open = !settings_open">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiTuneVariant" /></svg>
-            </button>
-            <button v-if="closed_view" type="button"
-                :class="['fui-btn', { 'rack__restore-btn': (closed_view.restorable?.count ?? 0) > 0 }]"
-                :aria-pressed="closed_view.open" :aria-expanded="closed_view.open" :disabled="frozen"
-                :title="closed_button_title"
-                @click="send('closed')">{{ closed_button_label }}</button>
-        </header>
+            <header class="rack__head">
+                <span class="fui-techtext rack__title"
+                    >TLDRack
+                    <span v-if="session_stats === 'on'" class="rack__session-count"
+                        >{{ session_count }} {{ session_count === 1 ? 'session' : 'sessions' }}</span
+                    ></span
+                >
+                <button
+                    type="button"
+                    class="fui-btn rack__icon rack__settings-button"
+                    :aria-label="settings_label"
+                    :title="settings_label"
+                    @click="open_settings()"
+                >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCog" /></svg>Settings
+                    <span
+                        v-if="update_note"
+                        :class="['rack__update-dot', 'rack__update-dot--' + update_note.level]"
+                        aria-hidden="true"
+                    ></span>
+                </button>
+                <button
+                    type="button"
+                    class="fui-btn rack__icon"
+                    :aria-pressed="settings_open"
+                    :aria-expanded="settings_open"
+                    aria-label="Quick view"
+                    title="Quick view"
+                    aria-controls="rack-settings"
+                    @click="settings_open = !settings_open"
+                >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiTuneVariant" /></svg>
+                </button>
+                <button
+                    v-if="closed_view"
+                    type="button"
+                    :class="['fui-btn', { 'rack__restore-btn': (closed_view.restorable?.count ?? 0) > 0 }]"
+                    :aria-pressed="closed_view.open"
+                    :aria-expanded="closed_view.open"
+                    :disabled="frozen"
+                    :title="closed_button_title"
+                    @click="send('closed')"
+                >
+                    {{ closed_button_label }}
+                </button>
+            </header>
 
-        <section v-if="payload?.reachable && (summary_counts || weekly_profiles.length)" class="rack__attention" aria-label="Rack summary">
-            <p v-if="summary_counts" class="rack__summary-copy">{{ summary_counts }}</p>
-            <aside v-if="weekly_profiles.length" class="rack__weekly" aria-label="Weekly allowance used by active profiles">
-                <div class="rack__weekly-label">Weekly used
-                    <button class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
-                </div>
-                <div class="rack__weekly-profiles">
-                    <div v-for="profile in weekly_profiles" :key="profile.id"
-                        :class="['rack__weekly-profile', { 'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT, 'rack__weekly-profile--out': is_out(profile) }]"
-                        :title="weekly_title(profile)" :aria-label="weekly_title(profile)">
-                        <span>{{ profile.label }}</span><b>{{ is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%` }}</b>
-                        <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
+            <section
+                v-if="payload?.reachable && (summary_counts || weekly_profiles.length)"
+                class="rack__attention"
+                aria-label="Rack summary"
+            >
+                <p v-if="summary_counts" class="rack__summary-copy">{{ summary_counts }}</p>
+                <aside v-if="weekly_profiles.length" class="rack__weekly" aria-label="Weekly allowance used by active profiles">
+                    <div class="rack__weekly-label">
+                        Weekly used
+                        <button class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
                     </div>
-                </div>
-            </aside>
-        </section>
-
-        <section v-show="settings_open" id="rack-settings" class="rack__settings" aria-label="Quick view" @keydown.esc="settings_open = false">
-            <strong>Quick view</strong>
-            <div v-if="update_note" :class="['rack__update', `rack__update--${update_note.level}`]" role="status">
-                <span class="rack__update-text">{{ notice_line(update_note) }}</span>
-                <button type="button" class="fui-btn"
-                    :title="update_note.action === 'reload'
-                        ? 'The bridge now serves a newer build of this page. Reload to use it: sessions keep running.'
-                        : 'Open the Settings page at SETUP: the update card'"
-                    @click="act_on_update">{{ update_note.action === 'reload' ? 'RELOAD' : 'OPEN' }}</button>
-            </div>
-            <div v-if="!settings_window" class="rack__render">
-                <span>Launch</span>
-                <button type="button" class="fui-btn" :aria-expanded="directories_open"
-                    title="The directories on the launch row: names, paths and the default"
-                    @click="directories_open = !directories_open">EDIT DIRECTORIES</button>
-                <button v-if="profiles.length" type="button" class="fui-btn" :aria-expanded="profiles_open"
-                    title="Pause a profile to hide its chip and keep AUTO off it"
-                    @click="profiles_open = !profiles_open">MANAGE PROFILES</button>
-            </div>
-            <div v-if="directories_open || profiles_open" ref="launch_setup" class="rack__launch-setup">
-            <LaunchDirectorySettings v-if="directories_open" :view="payload?.launch_directories" :disabled="frozen || !payload?.reachable"
-                @save="(value) => send('directories', undefined, value)" />
-            <section v-if="profiles_open" class="rack__profiles" aria-label="Launch profiles">
-                <p>Pause to hide a profile from Launch and exclude it from Auto. Existing sessions stay available.</p>
-                <div v-for="profile in profiles" :key="profile.id" class="rack__profile-setting">
-                    <span>{{ profile.label }} <small>{{ profile_paused(profile) ? 'Paused' : profile.kind }}</small></span>
-                    <button type="button" class="fui-btn" :disabled="frozen || !payload?.reachable || !payload?.profile_availability?.state || payload.profile_availability.saving"
-                        :aria-label="`${profile_paused(profile) ? 'Resume' : 'Pause'} ${profile.label}`" @click="toggle_profile(profile)">{{ profile_paused(profile) ? 'Resume' : 'Pause' }}</button>
-                </div>
-                <p v-if="payload?.profile_availability?.error || payload?.profile_availability?.state?.error" role="alert">{{ payload.profile_availability.error || payload.profile_availability.state?.error }}</p>
-                <p v-else-if="!payload?.profile_availability?.state">Reading profile availability…</p>
-                <p v-else-if="payload.profile_availability.saved" role="status">Saved</p>
-            </section>
-            </div>
-            <div class="rack__render">
-                <label for="rack-view">Session view</label>
-                <select id="rack-view" v-model="session_view" class="rack__render-select">
-                    <option value="list">List</option><option value="graph">Graph</option>
-                </select>
-            </div>
-            <div class="rack__render">
-                <label for="rack-density">Density</label>
-                <select id="rack-density" v-model="density" class="rack__render-select">
-                    <option value="comfortable">Comfortable</option><option value="compact">Compact</option><option value="dense">Extra compact</option>
-                </select>
-            </div>
-            <div class="rack__render">
-                <label for="rack-stats" title="Show counts in the header, groups and directories">Session stats</label>
-                <select id="rack-stats" v-model="session_stats" class="rack__render-select">
-                    <option value="off">Off</option><option value="on">On</option>
-                </select>
-            </div>
-            <QuickTerminal v-if="settings_open && render_options" :options="render_options" :embedded="!settings_window"
-                @change="emit('update:render_options', $event)" />
-            <!-- Keep host controls mounted while Settings is closed. -->
-            <slot name="settings" :open="settings_open" />
-            <div class="rack__tools">
-                <button type="button" class="fui-btn" @click="open_settings('appearance')">Terminal</button>
-                <button type="button" class="fui-btn" @click="open_settings('help')">Help &amp; tools</button>
-                <button type="button" class="fui-btn rack__icon" @click="open_office"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiOfficeBuildingOutline" /></svg>Office</button>
-                <button type="button" class="fui-btn" @click="open_diagram">Diagram</button>
-            </div>
-        </section>
-
-        <!-- ↺ CLOSED: one press per row reopens it (`POST /reopen`) and focuses it.
-             Rows the bridge cannot reopen stay, disabled, their reason in the title. -->
-        <section v-if="closed_view?.open" class="rack__closed" aria-label="Sessions that can come back">
-            <!-- AFTER REBOOT: what was running when the machine went down. A reboot is never a close,
-                 so these are their own band, first, with RESTORE ALL (armed: it starts every agent). -->
-            <template v-if="restorable_view && (restorable_view.rows === null || restorable_rows.length > 0 || restorable_view.restoring)">
-                <div class="rack__closed-head">
-                    <span class="fui-techtext">AFTER REBOOT</span>
-                    <button type="button"
-                        :class="['fui-btn', 'rack__restore-all', { 'row__btn--armed': restorable_all_armed_now }]"
-                        :disabled="frozen || closed_busy || restorable_ok === 0"
-                        :title="`Restore all ${restorable_ok} — each resumes its conversation where it can, on its own account`"
-                        :aria-label="`Restore all ${restorable_ok} sessions${restorable_all_armed_now ? ' — confirm' : ''}`"
-                        @click="press_restore_all">{{ restorable_view.restoring === '*' ? 'RESTORING…' : restorable_all_armed_now ? `RESTORE ${restorable_ok}?` : 'RESTORE ALL' }}</button>
-                    <button type="button" class="fui-btn rack__icon"
-                        :disabled="frozen || closed_busy || restorable_rows.length === 0"
-                        title="Stop offering these — the records are dropped, nothing is started"
-                        aria-label="Dismiss every restore"
-                        @click="send('restore_forget')">✕</button>
-                </div>
-                <p v-if="restorable_view.rows === null" class="rack__closed-note fui-techtext">reading…</p>
-                <ul v-else class="rack__closed-list">
-                    <li v-for="row in restorable_rows" :key="row.session">
-                        <button
-                            type="button"
-                            :class="['closed', { 'closed--busy': restorable_view.restoring === row.session }]"
-                            :disabled="frozen || !row.ok || closed_busy"
-                            :title="row.title"
-                            :aria-label="row.title"
-                            @click="send('restore', undefined, row.session)"
+                    <div class="rack__weekly-profiles">
+                        <div
+                            v-for="profile in weekly_profiles"
+                            :key="profile.id"
+                            :class="[
+                                'rack__weekly-profile',
+                                {
+                                    'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT,
+                                    'rack__weekly-profile--out': is_out(profile),
+                                },
+                            ]"
+                            :title="weekly_title(profile)"
+                            :aria-label="weekly_title(profile)"
                         >
-                            <span class="closed__glyph" aria-hidden="true">{{ restorable_view.restoring === row.session ? '…' : row.resumable ? '↺' : '+' }}</span>
-                            <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
-                                :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><span
-                                v-if="leadless_held.get(row.session)"
-                                :class="['fui-tag', 'closed__stall', { 'fui-tag--warn': hold_blocks(leadless_held.get(row.session)!) }]"
-                                :title="held_title(leadless_held.get(row.session)!, now_s)">{{ held_label(leadless_held.get(row.session)!, now_s) }}</span>{{ row.name }}</span>
-                            <span v-if="row.place" class="closed__place">{{ row.place }}</span>
-                            <span class="closed__ago">{{ row.ago }}</span>
-                        </button>
-                    </li>
-                </ul>
-                <div v-if="closed_view.count > 0" class="rack__closed-head"><span class="fui-techtext">CLOSED</span></div>
-            </template>
-            <template v-if="closed_view.count > 0 || !restorable_view">
-            <p v-if="closed_view.rows === null" class="rack__closed-note fui-techtext">reading…</p>
-            <p v-else-if="closed_rows.length === 0" class="rack__closed-note fui-techtext">nothing to reopen</p>
-            <ul v-else class="rack__closed-list">
-                <li v-for="row in closed_rows" :key="row.id">
+                            <span>{{ profile.label }}</span><b>{{
+                                is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%`
+                            }}</b>
+                            <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
+                        </div>
+                    </div>
+                </aside>
+            </section>
+
+            <section
+                v-show="settings_open"
+                id="rack-settings"
+                class="rack__settings"
+                aria-label="Quick view"
+                @keydown.esc="settings_open = false"
+            >
+                <strong>Quick view</strong>
+                <div v-if="update_note" :class="['rack__update', `rack__update--${update_note.level}`]" role="status">
+                    <span class="rack__update-text">{{ notice_line(update_note) }}</span>
                     <button
                         type="button"
-                        :class="['closed', { 'closed--busy': closed_view.reopening === row.id }]"
-                        :disabled="frozen || !row.ok || closed_busy"
-                        :title="row.title"
-                        :aria-label="row.title"
-                        @click="send('reopen', undefined, row.id)"
+                        class="fui-btn"
+                        :title="
+                            update_note.action === 'reload'
+                                ? 'The bridge now serves a newer build of this page. Reload to use it: sessions keep running.'
+                                : 'Open the Settings page at SETUP: the update card'
+                        "
+                        @click="act_on_update"
                     >
-                        <span class="closed__glyph" aria-hidden="true">{{ closed_view.reopening === row.id ? '…' : row.resumable ? '↺' : '+' }}</span>
-                        <span class="closed__name"><span v-if="leadless_stalled.get(row.session)" class="fui-tag fui-tag--warn closed__stall"
-                            :title="stalled_title(leadless_stalled.get(row.session)!, now_s)">LEAD STALLED</span><span
-                            v-if="leadless_held.get(row.session)"
-                            :class="['fui-tag', 'closed__stall', { 'fui-tag--warn': hold_blocks(leadless_held.get(row.session)!) }]"
-                            :title="held_title(leadless_held.get(row.session)!, now_s)">{{ held_label(leadless_held.get(row.session)!, now_s) }}</span><svg v-if="row.starred" class="closed__star" viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ row.name }}</span>
-                        <span v-if="row.place" class="closed__place">{{ row.place }}</span>
-                        <span class="closed__ago">{{ row.ago }}</span>
+                        {{ update_note.action === 'reload' ? 'RELOAD' : 'OPEN' }}
                     </button>
-                </li>
-            </ul>
-            </template>
-        </section>
+                </div>
+                <div v-if="!settings_window" class="rack__render">
+                    <span>Launch</span>
+                    <button
+                        type="button"
+                        class="fui-btn"
+                        :aria-expanded="directories_open"
+                        title="The directories on the launch row: names, paths and the default"
+                        @click="directories_open = !directories_open"
+                    >
+                        EDIT DIRECTORIES
+                    </button>
+                    <button
+                        v-if="profiles.length"
+                        type="button"
+                        class="fui-btn"
+                        :aria-expanded="profiles_open"
+                        title="Pause a profile to hide its chip and keep AUTO off it"
+                        @click="profiles_open = !profiles_open"
+                    >
+                        MANAGE PROFILES
+                    </button>
+                </div>
+                <div v-if="directories_open || profiles_open" ref="launch_setup" class="rack__launch-setup">
+                    <LaunchDirectorySettings
+                        v-if="directories_open"
+                        :view="payload?.launch_directories"
+                        :disabled="frozen || !payload?.reachable"
+                        @save="(value) => send('directories', undefined, value)"
+                    />
+                    <section v-if="profiles_open" class="rack__profiles" aria-label="Launch profiles">
+                        <p>Pause to hide a profile from Launch and exclude it from Auto. Existing sessions stay available.</p>
+                        <div v-for="profile in profiles" :key="profile.id" class="rack__profile-setting">
+                            <span
+                                >{{ profile.label }} <small>{{ profile_paused(profile) ? 'Paused' : profile.kind }}</small></span
+                            >
+                            <button
+                                type="button"
+                                class="fui-btn"
+                                :disabled="
+                                    frozen ||
+                                    !payload?.reachable ||
+                                    !payload?.profile_availability?.state ||
+                                    payload.profile_availability.saving
+                                "
+                                :aria-label="`${profile_paused(profile) ? 'Resume' : 'Pause'} ${profile.label}`"
+                                @click="toggle_profile(profile)"
+                            >
+                                {{ profile_paused(profile) ? 'Resume' : 'Pause' }}
+                            </button>
+                        </div>
+                        <p v-if="payload?.profile_availability?.error || payload?.profile_availability?.state?.error" role="alert">
+                            {{ payload.profile_availability.error || payload.profile_availability.state?.error }}
+                        </p>
+                        <p v-else-if="!payload?.profile_availability?.state">Reading profile availability…</p>
+                        <p v-else-if="payload.profile_availability.saved" role="status">Saved</p>
+                    </section>
+                </div>
+                <div class="rack__render">
+                    <label for="rack-view">Session view</label>
+                    <select id="rack-view" v-model="session_view" class="rack__render-select">
+                        <option value="list">List</option>
+                        <option value="graph">Graph</option>
+                    </select>
+                </div>
+                <div class="rack__render">
+                    <label for="rack-density">Density</label>
+                    <select id="rack-density" v-model="density" class="rack__render-select">
+                        <option value="comfortable">Comfortable</option>
+                        <option value="compact">Compact</option>
+                        <option value="dense">Extra compact</option>
+                    </select>
+                </div>
+                <div class="rack__render">
+                    <label for="rack-stats" title="Show counts in the header, groups and directories">Session stats</label>
+                    <select id="rack-stats" v-model="session_stats" class="rack__render-select">
+                        <option value="off">Off</option>
+                        <option value="on">On</option>
+                    </select>
+                </div>
+                <QuickTerminal
+                    v-if="settings_open && render_options"
+                    :options="render_options"
+                    :embedded="!settings_window"
+                    @change="emit('update:render_options', $event)"
+                />
+                <!-- Keep host controls mounted while Settings is closed. -->
+                <slot name="settings" :open="settings_open" />
+                <div class="rack__tools">
+                    <button type="button" class="fui-btn" @click="open_settings('appearance')">Terminal</button>
+                    <button type="button" class="fui-btn" @click="open_settings('help')">Help &amp; tools</button>
+                    <button type="button" class="fui-btn rack__icon" @click="open_office">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiOfficeBuildingOutline" /></svg>Office
+                    </button>
+                    <button type="button" class="fui-btn" @click="open_diagram">Diagram</button>
+                </div>
+            </section>
 
-        <!-- LAUNCH: the rack's one way to start an agent, in three presses:
+            <!-- ↺ CLOSED: one press per row reopens it (`POST /reopen`) and focuses it.
+             Rows the bridge cannot reopen stay, disabled, their reason in the title. -->
+            <section v-if="closed_view?.open" class="rack__closed" aria-label="Sessions that can come back">
+                <!-- AFTER REBOOT: what was running when the machine went down. A reboot is never a close,
+                 so these are their own band, first, with RESTORE ALL (armed: it starts every agent). -->
+                <template
+                    v-if="restorable_view && (restorable_view.rows === null || restorable_rows.length > 0 || restorable_view.restoring)"
+                >
+                    <div class="rack__closed-head">
+                        <span class="fui-techtext">AFTER REBOOT</span>
+                        <button
+                            type="button"
+                            :class="['fui-btn', 'rack__restore-all', { 'row__btn--armed': restorable_all_armed_now }]"
+                            :disabled="frozen || closed_busy || restorable_ok === 0"
+                            :title="`Restore all ${restorable_ok} — each resumes its conversation where it can, on its own account`"
+                            :aria-label="`Restore all ${restorable_ok} sessions${restorable_all_armed_now ? ' — confirm' : ''}`"
+                            @click="press_restore_all"
+                        >
+                            {{
+                                restorable_view.restoring === '*'
+                                    ? 'RESTORING…'
+                                    : restorable_all_armed_now
+                                      ? `RESTORE ${restorable_ok}?`
+                                      : 'RESTORE ALL'
+                            }}
+                        </button>
+                        <button
+                            type="button"
+                            class="fui-btn rack__icon"
+                            :disabled="frozen || closed_busy || restorable_rows.length === 0"
+                            title="Stop offering these — the records are dropped, nothing is started"
+                            aria-label="Dismiss every restore"
+                            @click="send('restore_forget')"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                    <p v-if="restorable_view.rows === null" class="rack__closed-note fui-techtext">reading…</p>
+                    <ul v-else class="rack__closed-list">
+                        <li v-for="row in restorable_rows" :key="row.session">
+                            <ClosedSessionButton
+                                :row="row"
+                                :busy="restorable_view.restoring === row.session"
+                                :disabled="frozen || closed_busy"
+                                :stalled="leadless_stalled.get(row.session)"
+                                :held="leadless_held.get(row.session)"
+                                :now="now_s"
+                                @click="send('restore', undefined, row.session)"
+                            />
+                        </li>
+                    </ul>
+                    <div v-if="closed_view.count > 0" class="rack__closed-head"><span class="fui-techtext">CLOSED</span></div>
+                </template>
+                <template v-if="closed_view.count > 0 || !restorable_view">
+                    <p v-if="closed_view.rows === null" class="rack__closed-note fui-techtext">reading…</p>
+                    <p v-else-if="closed_rows.length === 0" class="rack__closed-note fui-techtext">nothing to reopen</p>
+                    <ul v-else class="rack__closed-list">
+                        <li v-for="row in closed_rows" :key="row.id">
+                            <ClosedSessionButton
+                                :row="row"
+                                :busy="closed_view.reopening === row.id"
+                                :disabled="frozen || closed_busy"
+                                :stalled="leadless_stalled.get(row.session)"
+                                :held="leadless_held.get(row.session)"
+                                :now="now_s"
+                                @click="send('reopen', undefined, row.id)"
+                            />
+                        </li>
+                    </ul>
+                </template>
+            </section>
+
+            <!-- LAUNCH: the rack's one way to start an agent, in three presses:
              directory, profile, place. The row is one button per launch directory;
              a press picks WHERE and opens the profile chips under it (`pick_directory`).
              The buttons share the row and wrap when the names outgrow it. ✎ opens Directories. A bridge that names no directories
@@ -2115,520 +2374,750 @@ onUnmounted(() => {
              account is struck through. AUTO, first where the bridge can pick,
              reads where it would land (`→ A`); while its fork is open that
              chip is outlined dashed. -->
-        <section class="rack__create" aria-label="New session">
-        <div v-if="directory_state" class="rack__projects" role="group" aria-label="New session in a directory">
-            <button v-for="directory in directory_state.directories" :key="directory.path" type="button"
-                class="fui-btn rack__project" :aria-expanded="directory_open(directory.path)" aria-controls="rack-launch-options"
-                :aria-label="`New session in ${directory.label}`"
-                :title="`New session in ${directory.path}${directory.path === directory_state.default_path ? ' · default' : ''}`"
-                :disabled="frozen" @click="pick_directory(directory.path, $event)"><span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span><span class="rack__project-name">{{ directory.label }}</span></button>
-            <button type="button" class="fui-btn rack__icon rack__project-edit"
-                :aria-expanded="settings_window ? undefined : settings_open && directories_open"
-                aria-label="Manage launch directories" title="Manage launch directories"
-                @click="toggle_launch_setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg>Manage</button>
-        </div>
-        <button v-else type="button" class="rack__create-toggle" :aria-expanded="launch_open" aria-controls="rack-launch-options"
-            :disabled="frozen" @click="toggle_launch"><span>+ New session</span><span aria-hidden="true">{{ launch_open ? '▾' : '▸' }}</span></button>
-        <div v-show="launch_open" id="rack-launch-options" class="rack__launch-options">
-        <p v-if="directory_state && !payload?.launch_cwd" class="rack__project-note">Reload the parent app to launch in a selected directory.</p>
-        <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">All profiles are paused. <button type="button" class="fui-btn" @click="manage_profiles">Manage profiles</button></p>
-        <div class="rack__launch" role="group" aria-label="Launch an agent">
-
-            <span
-                v-for="chip in launch_chips"
-                :key="chip.key"
-                :class="['rack__launch-slot', { 'rack__launch-slot--open': fork_key === chip.key }]"
-                @keydown.esc="on_fork_esc"
-            >
-                <button
-                    type="button"
-                    :class="['fui-tag', 'rack__chip', {
-                        'rack__chip--new': chip.kind === 'new',
-                        'rack__chip--on': chip_on(chip),
-                        'rack__chip--spent': chip.profile !== null && is_spent(chip.profile),
-                        'rack__chip--auto-target': is_auto_target(chip),
-                    }]"
-                    :disabled="frozen || !chip_launchable(chip)"
-                    :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
-                    :title="chip_title(chip)"
-                    @click="on_chip(chip, $event)"
-                >
-                    <template v-if="chip.profile">
-                        <span class="rack__chip-head">
-                            <span class="rack__chip-label">{{ chip.profile.label }}<span v-if="chip.profile.hooks_ok === false" class="rack__chip-warn" aria-hidden="true">!</span></span>
-                            <span
-                                v-if="is_out(chip.profile)"
-                                class="rack__chip-week rack__chip-week--out"
-                                :aria-label="`${chip.profile.label} is out: ${standing_reason(chip.profile.standing!)}`"
-                            >OUT</span>
-                            <span
-                                v-else-if="weekly(chip.profile) !== null"
-                                :class="['rack__chip-week', { 'rack__chip-week--warn': weekly(chip.profile)! >= USAGE_WARN_PCT }]"
-                                :aria-label="`${chip.profile.label} weekly usage ${Math.round(weekly(chip.profile)!)}%`"
-                            >{{ Math.round(weekly(chip.profile)!) }}%</span>
-                        </span>
-                        <span
-                            v-if="!is_out(chip.profile) && five_hour(chip.profile) !== null"
-                            :class="['fui-meter', 'rack__chip-meter', { 'fui-meter--warn': five_hour(chip.profile)! >= USAGE_WARN_PCT }]"
-                            role="meter"
-                            :aria-label="`${chip.profile.label} 5-hour usage`"
-                            :aria-valuenow="Math.round(five_hour(chip.profile)!)"
-                            aria-valuemin="0"
-                            aria-valuemax="100"
+            <section class="rack__create" aria-label="New session">
+                <div v-if="directory_state" class="rack__projects" role="group" aria-label="New session in a directory">
+                    <button
+                        v-for="directory in directory_state.directories"
+                        :key="directory.path"
+                        type="button"
+                        class="fui-btn rack__project"
+                        :aria-expanded="directory_open(directory.path)"
+                        aria-controls="rack-launch-options"
+                        :aria-label="`New session in ${directory.label}`"
+                        :title="`New session in ${directory.path}${directory.path === directory_state.default_path ? ' · default' : ''}`"
+                        :disabled="frozen"
+                        @click="pick_directory(directory.path, $event)"
+                    >
+                        <span aria-hidden="true">{{ directory.path === directory_state.default_path ? '★' : '+' }}</span><span
+                            class="rack__project-name"
+                            >{{ directory.label }}</span
                         >
-                            <i class="fui-meter__fill" :style="{ width: `${five_hour(chip.profile)}%` }" />
-                        </span>
-                    </template>
-                    <template v-else-if="chip.kind === 'auto'">
-                        <span class="rack__chip-head"><span class="rack__chip-label">AUTO</span></span>
-                        <span
-                            :class="['rack__chip-target', { 'rack__chip-week--warn': auto_pick?.spent }]"
-                            :aria-label="auto_pick?.id ? `AUTO would launch ${auto_pick.label}` : 'AUTO has nothing to launch'"
-                        >→ {{ auto_pick?.label ?? '—' }}</span>
-                    </template>
-                    <template v-else>+ NEW</template>
+                    </button>
+                    <button
+                        type="button"
+                        class="fui-btn rack__icon rack__project-edit"
+                        :aria-expanded="settings_window ? undefined : settings_open && directories_open"
+                        aria-label="Manage launch directories"
+                        title="Manage launch directories"
+                        @click="toggle_launch_setup"
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPencilOutline" /></svg>Manage
+                    </button>
+                </div>
+                <button
+                    v-else
+                    type="button"
+                    class="rack__create-toggle"
+                    :aria-expanded="launch_open"
+                    aria-controls="rack-launch-options"
+                    :disabled="frozen"
+                    @click="toggle_launch"
+                >
+                    <span>+ New session</span><span aria-hidden="true">{{ launch_open ? '▾' : '▸' }}</span>
                 </button>
-                <!-- The fork: WHERE the agent works. 🏝 is the row's own island
+                <div v-show="launch_open" id="rack-launch-options" class="rack__launch-options">
+                    <p v-if="directory_state && !payload?.launch_cwd" class="rack__project-note">
+                        Reload the parent app to launch in a selected directory.
+                    </p>
+                    <p v-if="profiles.length && !available_profiles.length" class="rack__project-note">
+                        All profiles are paused. <button type="button" class="fui-btn" @click="manage_profiles">Manage profiles</button>
+                    </p>
+                    <div class="rack__launch" role="group" aria-label="Launch an agent">
+                        <span
+                            v-for="chip in launch_chips"
+                            :key="chip.key"
+                            :class="['rack__launch-slot', { 'rack__launch-slot--open': fork_key === chip.key }]"
+                            @keydown.esc="on_fork_esc"
+                        >
+                            <button
+                                type="button"
+                                :class="[
+                                    'fui-tag',
+                                    'rack__chip',
+                                    {
+                                        'rack__chip--new': chip.kind === 'new',
+                                        'rack__chip--on': chip_on(chip),
+                                        'rack__chip--spent': chip.profile !== null && is_spent(chip.profile),
+                                        'rack__chip--auto-target': is_auto_target(chip),
+                                    },
+                                ]"
+                                :disabled="frozen || !chip_launchable(chip)"
+                                :aria-expanded="chip_forks(chip) ? fork_key === chip.key : undefined"
+                                :title="chip_title(chip)"
+                                @click="on_chip(chip, $event)"
+                            >
+                                <template v-if="chip.profile">
+                                    <span class="rack__chip-head">
+                                        <span class="rack__chip-label"
+                                            >{{ chip.profile.label
+                                            }}<span v-if="chip.profile.hooks_ok === false" class="rack__chip-warn" aria-hidden="true"
+                                                >!</span
+                                            ></span
+                                        >
+                                        <span
+                                            v-if="is_out(chip.profile)"
+                                            class="rack__chip-week rack__chip-week--out"
+                                            :aria-label="`${chip.profile.label} is out: ${standing_reason(chip.profile.standing!)}`"
+                                            >OUT</span
+                                        >
+                                        <span
+                                            v-else-if="weekly(chip.profile) !== null"
+                                            :class="[
+                                                'rack__chip-week',
+                                                { 'rack__chip-week--warn': weekly(chip.profile)! >= USAGE_WARN_PCT },
+                                            ]"
+                                            :aria-label="`${chip.profile.label} weekly usage ${Math.round(weekly(chip.profile)!)}%`"
+                                            >{{ Math.round(weekly(chip.profile)!) }}%</span
+                                        >
+                                    </span>
+                                    <span
+                                        v-if="!is_out(chip.profile) && five_hour(chip.profile) !== null"
+                                        :class="[
+                                            'fui-meter',
+                                            'rack__chip-meter',
+                                            { 'fui-meter--warn': five_hour(chip.profile)! >= USAGE_WARN_PCT },
+                                        ]"
+                                        role="meter"
+                                        :aria-label="`${chip.profile.label} 5-hour usage`"
+                                        :aria-valuenow="Math.round(five_hour(chip.profile)!)"
+                                        aria-valuemin="0"
+                                        aria-valuemax="100"
+                                    >
+                                        <i class="fui-meter__fill" :style="{ width: `${five_hour(chip.profile)}%` }" />
+                                    </span>
+                                </template>
+                                <template v-else-if="chip.kind === 'auto'">
+                                    <span class="rack__chip-head"><span class="rack__chip-label">AUTO</span></span>
+                                    <span
+                                        :class="['rack__chip-target', { 'rack__chip-week--warn': auto_pick?.spent }]"
+                                        :aria-label="auto_pick?.id ? `AUTO would launch ${auto_pick.label}` : 'AUTO has nothing to launch'"
+                                        >→ {{ auto_pick?.label ?? '—' }}</span
+                                    >
+                                </template>
+                                <template v-else>+ NEW</template>
+                            </button>
+                            <!-- The fork: WHERE the agent works. 🏝 is the row's own island
                      drawing (`IslandGlyph.vue`) — what you press is what the
                      row then wears. -->
-                <span v-if="fork_key === chip.key" class="rack__fork">
-                    <button
-                        type="button"
-                        class="rack__fork-btn rack__fork-main"
-                        :disabled="frozen"
-                        :title="main_title(chip)"
-                        @click="launch_main(chip)"
-                    >{{ launch_directory ? 'HERE' : 'MAIN' }}</button>
-                    <button
-                        v-if="worktrees_available"
-                        type="button"
-                        class="rack__fork-btn rack__fork-island"
-                        :disabled="frozen || !island_launch"
-                        :title="island_title(chip)"
-                        :aria-label="island_title(chip)"
-                        @click="launch_island(chip)"
-                    ><IslandGlyph /></button>
-                    <button
-                        v-if="chip_offers_lead(chip)"
-                        type="button"
-                        class="rack__fork-btn"
-                        :disabled="frozen || !repository_launch"
-                        :title="lead_title(chip)"
-                        @click="launch_lead(chip)"
-                    >LEAD</button>
-                    <!-- Only while the operator has the script runner on, on an eligible chip: `chip_offers_runner`. -->
-                    <button
-                        v-if="chip_offers_runner(chip)"
-                        type="button"
-                        class="rack__fork-btn"
-                        :disabled="frozen"
-                        :title="runner_title(chip)"
-                        @click="launch_runner(chip)"
-                    >RUNNER</button>
-                    <!-- Only where LEAD and RUNNER both are: `launch-fork.ts`. -->
-                    <button
-                        v-if="chip_offers_lead_runner(chip)"
-                        type="button"
-                        class="rack__fork-btn"
-                        :disabled="frozen || !repository_launch"
-                        :title="lead_runner_title(chip)"
-                        @click="launch_lead(chip, true)"
-                    >LEAD+RUNNER</button>
-                </span>
-            </span>
-        </div>
+                            <span v-if="fork_key === chip.key" class="rack__fork">
+                                <button
+                                    type="button"
+                                    class="rack__fork-btn rack__fork-main"
+                                    :disabled="frozen"
+                                    :title="main_title(chip)"
+                                    @click="launch_main(chip)"
+                                >
+                                    {{ launch_directory ? 'HERE' : 'MAIN' }}
+                                </button>
+                                <button
+                                    v-if="worktrees_available"
+                                    type="button"
+                                    class="rack__fork-btn rack__fork-island"
+                                    :disabled="frozen || !island_launch"
+                                    :title="island_title(chip)"
+                                    :aria-label="island_title(chip)"
+                                    @click="launch_island(chip)"
+                                >
+                                    <IslandGlyph />
+                                </button>
+                                <button
+                                    v-if="chip_offers_lead(chip)"
+                                    type="button"
+                                    class="rack__fork-btn"
+                                    :disabled="frozen || !repository_launch"
+                                    :title="lead_title(chip)"
+                                    @click="launch_lead(chip)"
+                                >
+                                    LEAD
+                                </button>
+                                <!-- Only while the operator has the script runner on, on an eligible chip: `chip_offers_runner`. -->
+                                <button
+                                    v-if="chip_offers_runner(chip)"
+                                    type="button"
+                                    class="rack__fork-btn"
+                                    :disabled="frozen"
+                                    :title="runner_title(chip)"
+                                    @click="launch_runner(chip)"
+                                >
+                                    RUNNER
+                                </button>
+                                <!-- Only where LEAD and RUNNER both are: `launch-fork.ts`. -->
+                                <button
+                                    v-if="chip_offers_lead_runner(chip)"
+                                    type="button"
+                                    class="rack__fork-btn"
+                                    :disabled="frozen || !repository_launch"
+                                    :title="lead_runner_title(chip)"
+                                    @click="launch_lead(chip, true)"
+                                >
+                                    LEAD+RUNNER
+                                </button>
+                            </span>
+                        </span>
+                    </div>
 
-        <p v-if="launch_note && fork_key !== null" class="rack__project-note">{{ launch_note }}</p>
-        </div>
-        </section>
+                    <p v-if="launch_note && fork_key !== null" class="rack__project-note">{{ launch_note }}</p>
+                </div>
+            </section>
 
-        <!-- A launch that did not go as asked. Expires on its own; the rack
+            <!-- A launch that did not go as asked. Expires on its own; the rack
              keeps working around it. -->
-        <div v-if="session_view === 'list'" class="rack__search">
-            <input v-model="session_search" type="search" aria-label="Find a session by name or by what was said"
-                placeholder="Find a session — name or chat…" autocomplete="off" spellcheck="false"
-                @keydown.enter="open_history?.(session_search)"
-                @keydown.esc.stop="session_search = ''" />
-            <button v-if="open_history && session_search.trim()" class="fui-btn" type="button"
-                title="Search all conversations, including closed sessions (Enter)"
-                @click="open_history(session_search)">Search history</button>
-            <!-- ★ N: only the starred sessions. Drawn only while something is starred. -->
-            <button v-if="starred_total" type="button"
-                :class="['fui-btn', 'rack__icon', 'rack__star-filter', { 'rack__star-filter--on': starred_only }]"
-                :aria-pressed="starred_only"
-                :title="star_filter_title(starred_total, starred_only)"
-                :aria-label="star_filter_title(starred_total, starred_only)"
-                @click="starred_only = !starred_only"
-            ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ starred_total }}</button>
-            <span v-if="session_search.trim()" class="fui-techtext" role="status" :title="chat_status_title">
-                {{ shown_rows.filter(row => row.kind === 'session').length }} shown<template
-                    v-if="chat_state === 'pending'"> · chat…</template><template
-                    v-else-if="chat_state === 'error'"> · chat ✗</template>
-            </span>
-        </div>
+            <div v-if="session_view === 'list'" class="rack__search">
+                <input
+                    v-model="session_search"
+                    type="search"
+                    aria-label="Find a session by name or by what was said"
+                    placeholder="Find a session — name or chat…"
+                    autocomplete="off"
+                    spellcheck="false"
+                    @keydown.enter="open_history?.(session_search)"
+                    @keydown.esc.stop="session_search = ''"
+                />
+                <button
+                    v-if="open_history && session_search.trim()"
+                    class="fui-btn"
+                    type="button"
+                    title="Search all conversations, including closed sessions (Enter)"
+                    @click="open_history(session_search)"
+                >
+                    Search history
+                </button>
+                <!-- ★ N: only the starred sessions. Drawn only while something is starred. -->
+                <button
+                    v-if="starred_total"
+                    type="button"
+                    :class="['fui-btn', 'rack__icon', 'rack__star-filter', { 'rack__star-filter--on': starred_only }]"
+                    :aria-pressed="starred_only"
+                    :title="star_filter_title(starred_total, starred_only)"
+                    :aria-label="star_filter_title(starred_total, starred_only)"
+                    @click="starred_only = !starred_only"
+                >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>{{ starred_total }}
+                </button>
+                <span v-if="session_search.trim()" class="fui-techtext" role="status" :title="chat_status_title">
+                    {{ shown_rows.filter((row) => row.kind === 'session').length }} shown<template v-if="chat_state === 'pending'">
+                        · chat…</template
+                    ><template v-else-if="chat_state === 'error'"> · chat ✗</template>
+                </span>
+            </div>
 
-        <slot name="inspector" />
+            <slot name="inspector" />
 
-        <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
-            {{ payload.launch_notice }}
-        </p>
+            <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
+                {{ payload.launch_notice }}
+            </p>
 
-
-        <!-- Frozen: the main window is not servicing the rack, so the poller that
+            <!-- Frozen: the main window is not servicing the rack, so the poller that
              fills this list has stopped. Saying so (and disabling the buttons)
              beats silently swallowing a KILL click. -->
-        <p v-if="frozen" class="fui-callout fui-callout--warn rack__frozen">
-            the main window is not servicing the rack: list frozen
-        </p>
+            <p v-if="frozen" class="fui-callout fui-callout--warn rack__frozen">the main window is not servicing the rack: list frozen</p>
 
-        <p v-if="!payload" class="rack__empty fui-techtext">connecting to the bridge…</p>
+            <p v-if="!payload" class="rack__empty fui-techtext">connecting to the bridge…</p>
 
-        <!-- The gate outranks `reachable`: a shut gate rejects before any
+            <!-- The gate outranks `reachable`: a shut gate rejects before any
              network I/O, so "bridge not running" would be a claim about a
              machine nothing has spoken to. See `access_view`. -->
-        <div
-            v-else-if="access_view"
-            class="fui-callout fui-callout--warn rack__access"
-            :title="access_view.why ?? undefined"
-        >
-            <span class="fui-techtext rack__access-head">{{ access_view.head }}</span>
-            <span v-if="access_view.detail" class="rack__access-detail">{{ access_view.detail }}</span>
-            <button
-                v-if="access_view.retry"
-                type="button"
-                class="rack__new rack__access-btn"
+            <div v-else-if="access_view" class="fui-callout fui-callout--warn rack__access" :title="access_view.why ?? undefined">
+                <span class="fui-techtext rack__access-head">{{ access_view.head }}</span>
+                <span v-if="access_view.detail" class="rack__access-detail">{{ access_view.detail }}</span>
+                <button
+                    v-if="access_view.retry"
+                    type="button"
+                    class="rack__new rack__access-btn"
+                    :disabled="frozen"
+                    @click="send('connect')"
+                >
+                    {{ access_view.retry }}
+                </button>
+            </div>
+
+            <p v-else-if="!payload.reachable" class="rack__empty fui-techtext rack__empty--warn">bridge not running</p>
+
+            <AgentSessionGraph
+                v-else-if="session_view === 'graph'"
+                :sessions="payload.sessions"
+                :focused="payload.focused"
                 :disabled="frozen"
-                @click="send('connect')"
-            >
-                {{ access_view.retry }}
-            </button>
-        </div>
+                :groups="payload.task_groups"
+                @control="(id, action) => send('group_control', id, action)"
+                @select="send('select', $event)"
+            />
 
-        <p v-else-if="!payload.reachable" class="rack__empty fui-techtext rack__empty--warn">
-            bridge not running
-        </p>
-
-        <AgentSessionGraph v-else-if="session_view === 'graph'" :sessions="payload.sessions"
-            :focused="payload.focused" :disabled="frozen" :groups="payload.task_groups"
-            @control="(id, action) => send('group_control', id, action)" @select="send('select', $event)" />
-
-        <!-- THE LEDGER GRID. The list is the grid and every session row a
+            <!-- THE LEDGER GRID. The list is the grid and every session row a
              subgrid, so the trailing CTX and PROFILE columns are shared by every
              row: a value there sits at one x however much the row carries before
              it. Action placement: owned by `AgentRackComponent.vue` — see the `.row__actions` note there. -->
-        <ul
-            v-else
-            :class="['rack__list', { 'rack__list--emoji': use_state_emoji, 'rack__list--profiles': show_who_column }]"
-            :style="{ '--rack-profile-chars': profile_column_chars }"
-        >
-            <!-- Keyed by identity, held in order while renaming: owned by
-                 `multi-terminal-layout.ts` `hold_row_order`. -->
-            <li
-                v-for="row in shown_rows"
-                :key="rack_row_key(row)"
-                :class="['row', `row--${row.kind}`, { 'row--directory': is_directory_heading(row), 'row--service': shows_service_mark(row.session, row.state), 'row--focused': row.focused, 'row--dim': row.dim, 'row--frozen': frozen, 'row--child': (row.depth ?? 0) > 0, 'row--family': (row.child_count ?? 0) > 0 }]"
-                :style="family_depth_style(row)"
-                @click="row.kind === 'session' && !row.dim && row.session && editing !== row.session ? send('select', row.session) : null"
-                @contextmenu="row.kind === 'session' && !row.dim && row.session
-                    ? ($event.preventDefault(), start_rename(row.session))
-                    : null"
+            <ul
+                v-else
+                :class="['rack__list', { 'rack__list--emoji': use_state_emoji, 'rack__list--profiles': show_who_column }]"
+                :style="{ '--rack-profile-chars': profile_column_chars }"
             >
-                <template v-if="row.kind === 'session'">
-                    <span class="mark">
-                        <span
-                            :class="dot_class(row)"
-                            :style="dot_style(row)"
-                            :title="mark_title(row)"
-                            :aria-label="mark_title(row)"
-                            role="img"
-                        >{{ dot_glyph(row) }}</span>
-                        <!-- Laya's verdict: the turn ended, planned work did not.
+                <!-- Keyed by identity, held in order while renaming: owned by
+                 `multi-terminal-layout.ts` `hold_row_order`. -->
+                <li
+                    v-for="row in shown_rows"
+                    :key="rack_row_key(row)"
+                    :class="[
+                        'row',
+                        `row--${row.kind}`,
+                        {
+                            'row--directory': is_directory_heading(row),
+                            'row--service': shows_service_mark(row.session, row.state),
+                            'row--focused': row.focused,
+                            'row--dim': row.dim,
+                            'row--frozen': frozen,
+                            'row--child': (row.depth ?? 0) > 0,
+                            'row--family': (row.child_count ?? 0) > 0,
+                        },
+                    ]"
+                    :style="family_depth_style(row)"
+                    @click="
+                        row.kind === 'session' && !row.dim && row.session && editing !== row.session ? send('select', row.session) : null
+                    "
+                    @contextmenu="
+                        row.kind === 'session' && !row.dim && row.session ? ($event.preventDefault(), start_rename(row.session)) : null
+                    "
+                >
+                    <template v-if="row.kind === 'session'">
+                        <span class="mark">
+                            <span
+                                :class="dot_class(row)"
+                                :style="dot_style(row)"
+                                :title="mark_title(row)"
+                                :aria-label="mark_title(row)"
+                                role="img"
+                                >{{ dot_glyph(row) }}</span
+                            >
+                            <!-- Laya's verdict: the turn ended, planned work did not.
                              `.stop`, or the click also selects the row. -->
-                        <button
-                            v-if="row.session && shows_open_work(row)"
-                            type="button"
-                            class="mark__open-work"
-                            :title="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
-                            :aria-label="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
-                            :aria-expanded="open_work_menu === row.session"
-                            :disabled="frozen"
-                            @click.stop="toggle_open_work_menu(row)"
-                        >{{ OPEN_WORK_BADGE }}</button>
-                        <!-- Its children still work: ⏳ in place of ⚠️ (attention.py § 1). -->
-                        <span
-                            v-else-if="row.session && shows_open_work_waiting(row)"
-                            class="mark__open-work"
-                            role="img"
-                            :title="open_work_children_title(row.open_work?.children ?? 0)"
-                            :aria-label="open_work_children_title(row.open_work?.children ?? 0)"
-                        >{{ OPEN_WORK_WAITING_BADGE }}</span>
-                        <span
-                            v-if="row.stuck && shows_stuck(row)"
-                            class="mark__stuck"
-                            role="img"
-                            :title="stuck_title(row.stuck)"
-                            :aria-label="stuck_title(row.stuck)"
-                        >{{ STUCK_BADGE }}</span>
-                        <span v-if="row.session && open_work_menu === row.session" class="mark__answers" @click.stop>
-                            <button type="button" class="fui-btn rack__icon mark__answer"
-                                title="Seen, not now — its repeats stay quiet until you next prompt this session"
-                                aria-label="Seen, not now"
-                                @click.stop="answer_open_work(row, 'snooze_open_work')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPause" /></svg></button>
-                            <button type="button" class="fui-btn rack__icon mark__answer"
-                                :title="row.open_work?.graded
-                                    ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
-                                    : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'"
-                                aria-label="Not open, Laya was wrong"
-                                @click.stop="answer_open_work(row, 'dismiss_open_work')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg></button>
-                            <button v-if="!row.open_work?.graded" type="button" class="fui-btn rack__icon mark__answer"
-                                title="Still open — Laya was right; keeps the ⚠️ and grades it OPEN"
-                                aria-label="Still open, Laya was right"
-                                @click.stop="answer_open_work(row, 'confirm_open_work')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCheck" /></svg></button>
+                            <button
+                                v-if="row.session && shows_open_work(row)"
+                                type="button"
+                                class="mark__open-work"
+                                :title="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
+                                :aria-label="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
+                                :aria-expanded="open_work_menu === row.session"
+                                :disabled="frozen"
+                                @click.stop="toggle_open_work_menu(row)"
+                            >
+                                {{ OPEN_WORK_BADGE }}
+                            </button>
+                            <!-- Its children still work: ⏳ in place of ⚠️ (attention.py § 1). -->
+                            <span
+                                v-else-if="row.session && shows_open_work_waiting(row)"
+                                class="mark__open-work"
+                                role="img"
+                                :title="open_work_children_title(row.open_work?.children ?? 0)"
+                                :aria-label="open_work_children_title(row.open_work?.children ?? 0)"
+                                >{{ OPEN_WORK_WAITING_BADGE }}</span
+                            >
+                            <span
+                                v-if="row.stuck && shows_stuck(row)"
+                                class="mark__stuck"
+                                role="img"
+                                :title="stuck_title(row.stuck)"
+                                :aria-label="stuck_title(row.stuck)"
+                                >{{ STUCK_BADGE }}</span
+                            >
+                            <span v-if="row.session && open_work_menu === row.session" class="mark__answers" @click.stop>
+                                <button
+                                    type="button"
+                                    class="fui-btn rack__icon mark__answer"
+                                    title="Seen, not now — its repeats stay quiet until you next prompt this session"
+                                    aria-label="Seen, not now"
+                                    @click.stop="answer_open_work(row, 'snooze_open_work')"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPause" /></svg>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="fui-btn rack__icon mark__answer"
+                                    :title="
+                                        row.open_work?.graded
+                                            ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
+                                            : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
+                                    "
+                                    aria-label="Not open, Laya was wrong"
+                                    @click.stop="answer_open_work(row, 'dismiss_open_work')"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg>
+                                </button>
+                                <button
+                                    v-if="!row.open_work?.graded"
+                                    type="button"
+                                    class="fui-btn rack__icon mark__answer"
+                                    title="Still open — Laya was right; keeps the ⚠️ and grades it OPEN"
+                                    aria-label="Still open, Laya was right"
+                                    @click.stop="answer_open_work(row, 'confirm_open_work')"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCheck" /></svg>
+                                </button>
+                            </span>
                         </span>
-                    </span>
 
-                    <span class="row__main">
-                        <!-- Family depth indents the row's LEADING part, never the row: a
+                        <span class="row__main">
+                            <!-- Family depth indents the row's LEADING part, never the row: a
                              padded row would shift its trailing columns too. The mark steps
                              right `--rack-depth-mark-step` a level, by `translate` — the mark
                              track is `auto` and shared through the subgrid, so a margin on one
                              child's mark would widen it for every row and move the lead's mark
                              with it. This spacer clears that step plus `--rack-depth-name-step`,
                              so a name keeps its family indent past its own mark. -->
-                        <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
-                        <!-- The fold: one glyph button; its count lives in the folded line (`FamilyFoldLine.vue`).
+                            <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
+                            <!-- The fold: one glyph button; its count lives in the folded line (`FamilyFoldLine.vue`).
                              ← folds and → opens while it has focus, as in a tree. -->
-                        <button v-if="row.node_id && row.child_count" type="button"
-                            :class="['fui-btn', 'rack__icon', 'row__family-toggle', { 'row__family-toggle--folded': is_folded(row) }]"
-                            :aria-expanded="!is_folded(row)"
-                            :title="`${fold_word(row)} (${is_folded(row) ? '→' : '←'})`"
-                            :aria-label="`${fold_word(row)}: ${row.auto_name || row.session}`"
-                            aria-keyshortcuts="ArrowLeft ArrowRight"
-                            @click.stop="toggle_family(row)"
-                            @keydown.left.stop.prevent="!is_folded(row) && toggle_family(row)"
-                            @keydown.right.stop.prevent="is_folded(row) && toggle_family(row)"
-                        ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg><kbd
-                            class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd></button>
-                        <span v-if="row.child_count && row.attention_count && !is_folded(row)" class="fui-tag"
-                            :title="'Sessions in this family waiting for you'">{{ row.attention_count }} need you</span>
-                        <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
-                        </span>
-                        <span v-if="step_warning_of(row)" class="fui-tag row__step-limit" role="status"
-                            :title="step_warning_of(row)!.title" :aria-label="step_warning_of(row)!.title"
-                        >STEP LIMIT · {{ step_warning_of(row)!.count }}</span>
-                        <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
+                            <button
+                                v-if="row.node_id && row.child_count"
+                                type="button"
+                                :class="['fui-btn', 'rack__icon', 'row__family-toggle', { 'row__family-toggle--folded': is_folded(row) }]"
+                                :aria-expanded="!is_folded(row)"
+                                :title="`${fold_word(row)} (${is_folded(row) ? '→' : '←'})`"
+                                :aria-label="`${fold_word(row)}: ${row.auto_name || row.session}`"
+                                aria-keyshortcuts="ArrowLeft ArrowRight"
+                                @click.stop="toggle_family(row)"
+                                @keydown.left.stop.prevent="!is_folded(row) && toggle_family(row)"
+                                @keydown.right.stop.prevent="is_folded(row) && toggle_family(row)"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg
+                                ><kbd class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd>
+                            </button>
+                            <span
+                                v-if="row.child_count && row.attention_count && !is_folded(row)"
+                                class="fui-tag"
+                                :title="'Sessions in this family waiting for you'"
+                                >{{ row.attention_count }} need you</span
+                            >
+                            <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
+                            </span>
+                            <span
+                                v-if="step_warning_of(row)"
+                                class="fui-tag row__step-limit"
+                                role="status"
+                                :title="step_warning_of(row)!.title"
+                                :aria-label="step_warning_of(row)!.title"
+                                >STEP LIMIT · {{ step_warning_of(row)!.count }}</span
+                            >
+                            <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
                              bridge/tldrack/lead/stall.py — see the note there. -->
-                        <span v-if="stall_of(row)" class="fui-tag fui-tag--warn" role="status"
-                            :title="stalled_title(stall_of(row)!, now_s)"
-                            :aria-label="stalled_title(stall_of(row)!, now_s)">LEAD STALLED</span>
-                        <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
+                            <span
+                                v-if="stall_of(row)"
+                                class="fui-tag fui-tag--warn"
+                                role="status"
+                                :title="stalled_title(stall_of(row)!, now_s)"
+                                :aria-label="stalled_title(stall_of(row)!, now_s)"
+                                >LEAD STALLED</span
+                            >
+                            <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
                              § A HELD RUN — see the note there. Amber while a person is waited on. -->
-                        <span v-if="hold_of(row)" :class="['fui-tag', { 'fui-tag--warn': hold_blocks(hold_of(row)!) }]" role="status"
-                            :title="held_title(hold_of(row)!, now_s)"
-                            :aria-label="held_title(hold_of(row)!, now_s)">{{ held_label(hold_of(row)!, now_s) }}</span>
-                        <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
+                            <span
+                                v-if="hold_of(row)"
+                                :class="['fui-tag', { 'fui-tag--warn': hold_blocks(hold_of(row)!) }]"
+                                role="status"
+                                :title="held_title(hold_of(row)!, now_s)"
+                                :aria-label="held_title(hold_of(row)!, now_s)"
+                                >{{ held_label(hold_of(row)!, now_s) }}</span
+                            >
+                            <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
 
-                        <!-- Inline rename. `.stop` on click and keydown is load-bearing:
+                            <!-- Inline rename. `.stop` on click and keydown is load-bearing:
                              without it, typing or clicking in the field bubbles to the
                              row's @click and re-points the live terminal mid-edit.
                              A FUNCTION ref, not `ref="…"` — a string ref inside v-for
                              collects into an array, so `.select()` would be undefined. -->
-                        <input
-                            v-if="editing === row.session"
-                            :ref="(el) => { rename_input = el as HTMLInputElement | null; }"
-                            v-model="draft"
-                            class="row__rename"
-                            :class="{ 'row__rename--bad': rename_error }"
-                            spellcheck="false"
-                            autocomplete="off"
-                            :aria-label="`Rename session ${row.session}`"
-                            @click.stop
-                            @keydown.stop="on_rename_key"
-                            @focus="on_rename_focus"
-                            @blur="on_rename_blur"
-                            @input="rename_error = null"
-                        />
-                        <!-- The name switches, then renames: owned by `on_name_click` — see the
+                            <input
+                                v-if="editing === row.session"
+                                :ref="
+                                    (el) => {
+                                        rename_input = el as HTMLInputElement | null;
+                                    }
+                                "
+                                v-model="draft"
+                                class="row__rename"
+                                :class="{ 'row__rename--bad': rename_error }"
+                                spellcheck="false"
+                                autocomplete="off"
+                                :aria-label="`Rename session ${row.session}`"
+                                @click.stop
+                                @keydown.stop="on_rename_key"
+                                @focus="on_rename_focus"
+                                @blur="on_rename_blur"
+                                @input="rename_error = null"
+                            />
+                            <!-- The name switches, then renames: owned by `on_name_click` — see the
                              note there. `.stop` keeps the press from also reaching the row. Only a
                              session `/spawn` is still building disables it; a loading pane must
                              still take the press it queues. -->
-                        <template v-else>
-                            <span v-if="row.focused" class="row__mark" aria-hidden="true">▶</span>
-                            <button
-                                v-if="can_rename(row)"
-                                type="button"
-                                class="row__name"
-                                :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
-                                :disabled="frozen || row.session === payload?.spawning"
-                                :title="name_title(row)"
-                                :aria-label="name_locked(row) ? name_title(row) : name_renames(row) ? `Rename session ${row.session}` : `Show session ${row.session} in the terminal`"
-                                @click.stop="on_name_click(row, $event)"
-                            >{{ row.auto_name || row.session }}</button>
-                            <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
-                            <span v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked" class="fui-tag fui-tag--warn">{{ row_groups.get(row.node_id)!.blocked }} blocked</span>
-                            <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
-                            </span>
-                            <span v-if="row.paused" class="row__pause-mark" role="img"
-                                :title="paused_title(row.paused_until)" :aria-label="paused_title(row.paused_until)">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
-                            </span>
-                            <!-- Beside the NAME, not out by the actions: the point is
+                            <template v-else>
+                                <span v-if="row.focused" class="row__mark" aria-hidden="true">▶</span>
+                                <button
+                                    v-if="can_rename(row)"
+                                    type="button"
+                                    class="row__name"
+                                    :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
+                                    :disabled="frozen || row.session === payload?.spawning"
+                                    :title="name_title(row)"
+                                    :aria-label="
+                                        name_locked(row)
+                                            ? name_title(row)
+                                            : name_renames(row)
+                                              ? `Rename session ${row.session}`
+                                              : `Show session ${row.session} in the terminal`
+                                    "
+                                    @click.stop="on_name_click(row, $event)"
+                                >
+                                    {{ row.auto_name || row.session }}
+                                </button>
+                                <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                <span
+                                    v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked"
+                                    class="fui-tag fui-tag--warn"
+                                    >{{ row_groups.get(row.node_id)!.blocked }} blocked</span
+                                >
+                                <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
+                                </span>
+                                <span
+                                    v-if="row.paused"
+                                    class="row__pause-mark"
+                                    role="img"
+                                    :title="paused_title(row.paused_until)"
+                                    :aria-label="paused_title(row.paused_until)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
+                                </span>
+                                <!-- Beside the NAME, not out by the actions: the point is
                                  to read "this agent is not in your checkout" with the
                                  name it belongs to. Owner: `IslandMark.vue`. -->
-                            <IslandMark v-if="row.island" :island="row.island" />
-                            <span v-if="mission_title(row.session)" class="row__mission"
-                                :title="mission_title(row.session) ?? undefined"
-                                :aria-label="mission_title(row.session) ?? undefined">◆</span>
-                            <!-- The count, beside the mission it may serve; its open item is the title.
+                                <IslandMark v-if="row.island" :island="row.island" />
+                                <span
+                                    v-if="mission_title(row.session)"
+                                    class="row__mission"
+                                    :title="mission_title(row.session) ?? undefined"
+                                    :aria-label="mission_title(row.session) ?? undefined"
+                                    >◆</span
+                                >
+                                <!-- The count, beside the mission it may serve; its open item is the title.
                                  Chosen by `terminal-status-logic.ts::parse_row_progress`. -->
-                            <span v-if="role_segment(row, 'progress')" class="row__progress" role="img"
-                                :title="role_segment(row, 'progress')!.title"
-                                :aria-label="role_segment(row, 'progress')!.title">{{ role_segment(row, 'progress')!.text }}</span>
-                            <span v-if="detail_segments(row).length" class="row__text">
-                                <!-- The unusual model, inline ONLY while the rack is
+                                <span
+                                    v-if="role_segment(row, 'progress')"
+                                    class="row__progress"
+                                    role="img"
+                                    :title="role_segment(row, 'progress')!.title"
+                                    :aria-label="role_segment(row, 'progress')!.title"
+                                    >{{ role_segment(row, 'progress')!.text }}</span
+                                >
+                                <span v-if="detail_segments(row).length" class="row__text">
+                                    <!-- The unusual model, inline ONLY while the rack is
                                      too narrow for the MODEL readout (`.row__model`). -->
-                                <span v-if="role_segment(row, 'model')" class="row__model-inline">{{ role_segment(row, 'model')!.text }}<template v-if="detail_segments(row).length">{{ ' · ' }}</template></span>
-                                <template v-for="(segment, s) in detail_segments(row)" :key="s">
-                                    <span v-if="s > 0">{{ ' · ' }}</span>
-                                    <span
-                                        v-if="segment.tone"
-                                        :class="['row__ctx', `row__ctx--${segment.tone}`]"
-                                        :title="segment.title"
-                                    >{{ segment.text }}</span>
-                                    <span v-else-if="segment.title" :title="segment.title">{{ segment.text }}</span>
-                                    <template v-else>{{ segment.text }}</template>
-                                </template>
-                            </span>
-                        </template>
-
-                        <span v-if="(row.actions.length || (row.node_id && row_groups.has(row.node_id))) && editing !== row.session" class="row__actions">
-                            <button
-                                v-if="shows_star(row)"
-                                type="button"
-                                :class="['row__star', 'rack__icon', { 'row__star--on': row.starred }]"
-                                :disabled="frozen"
-                                :aria-pressed="row.starred === true"
-                                :title="star_title(row.starred === true)"
-                                :aria-label="star_title(row.starred === true)"
-                                @click.stop="toggle_star(row)"
-                            ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="row.starred ? mdiStar : mdiStarOutline" /></svg></button>
-                            <!-- ⏸: a paused row resumes in one press; any other opens how long. -->
-                            <button
-                                v-if="shows_pause(row) && row.paused"
-                                type="button"
-                                class="row__star row__pause row__pause--on rack__icon"
-                                :disabled="frozen"
-                                aria-pressed="true"
-                                :title="pause_button_title(true)"
-                                :aria-label="pause_button_title(true)"
-                                @click.stop="resume_session(row)"
-                            ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg></button>
-                            <template v-else-if="shows_pause(row)">
-                                <button
-                                    type="button"
-                                    class="row__star row__pause rack__icon"
-                                    :disabled="frozen"
-                                    aria-pressed="false"
-                                    :popovertarget="pause_panel_prefix + row.session"
-                                    :title="pause_button_title(false)"
-                                    :aria-label="pause_button_title(false)"
-                                    @click.stop
-                                ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircleOutline" /></svg></button>
-                                <div :id="pause_panel_prefix + row.session" popover="auto" role="menu"
-                                    :aria-label="`Pause ${row.auto_name || row.session}`" class="pause-menu" @click.stop @contextmenu.stop>
-                                    <strong>PAUSE</strong>
-                                    <button v-for="choice in PAUSE_CHOICES" :key="choice.key" type="button" role="menuitem"
-                                        class="pause-menu__choice" :disabled="frozen"
-                                        @click.stop="pause_session(row, choice.key, $event)">{{ choice.label }}</button>
-                                </div>
+                                    <span v-if="role_segment(row, 'model')" class="row__model-inline"
+                                        >{{ role_segment(row, 'model')!.text
+                                        }}<template v-if="detail_segments(row).length">{{ ' · ' }}</template></span
+                                    >
+                                    <template v-for="(segment, s) in detail_segments(row)" :key="s">
+                                        <span v-if="s > 0">{{ ' · ' }}</span>
+                                        <span
+                                            v-if="segment.tone"
+                                            :class="['row__ctx', `row__ctx--${segment.tone}`]"
+                                            :title="segment.title"
+                                            >{{ segment.text }}</span
+                                        >
+                                        <span v-else-if="segment.title" :title="segment.title">{{ segment.text }}</span>
+                                        <template v-else>{{ segment.text }}</template>
+                                    </template>
+                                </span>
                             </template>
-                            <!-- PR / CLEAN. Deliberately NOT a `RackActionId`: that union
+
+                            <span
+                                v-if="(row.actions.length || (row.node_id && row_groups.has(row.node_id))) && editing !== row.session"
+                                class="row__actions"
+                            >
+                                <button
+                                    v-if="shows_star(row)"
+                                    type="button"
+                                    :class="['row__star', 'rack__icon', { 'row__star--on': row.starred }]"
+                                    :disabled="frozen"
+                                    :aria-pressed="row.starred === true"
+                                    :title="star_title(row.starred === true)"
+                                    :aria-label="star_title(row.starred === true)"
+                                    @click.stop="toggle_star(row)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="row.starred ? mdiStar : mdiStarOutline" /></svg>
+                                </button>
+                                <!-- ⏸: a paused row resumes in one press; any other opens how long. -->
+                                <button
+                                    v-if="shows_pause(row) && row.paused"
+                                    type="button"
+                                    class="row__star row__pause row__pause--on rack__icon"
+                                    :disabled="frozen"
+                                    aria-pressed="true"
+                                    :title="pause_button_title(true)"
+                                    :aria-label="pause_button_title(true)"
+                                    @click.stop="resume_session(row)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
+                                </button>
+                                <template v-else-if="shows_pause(row)">
+                                    <button
+                                        type="button"
+                                        class="row__star row__pause rack__icon"
+                                        :disabled="frozen"
+                                        aria-pressed="false"
+                                        :popovertarget="pause_panel_prefix + row.session"
+                                        :title="pause_button_title(false)"
+                                        :aria-label="pause_button_title(false)"
+                                        @click.stop
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircleOutline" /></svg>
+                                    </button>
+                                    <div
+                                        :id="pause_panel_prefix + row.session"
+                                        popover="auto"
+                                        role="menu"
+                                        :aria-label="`Pause ${row.auto_name || row.session}`"
+                                        class="pause-menu"
+                                        @click.stop
+                                        @contextmenu.stop
+                                    >
+                                        <strong>PAUSE</strong>
+                                        <button
+                                            v-for="choice in PAUSE_CHOICES"
+                                            :key="choice.key"
+                                            type="button"
+                                            role="menuitem"
+                                            class="pause-menu__choice"
+                                            :disabled="frozen"
+                                            @click.stop="pause_session(row, choice.key, $event)"
+                                        >
+                                            {{ choice.label }}
+                                        </button>
+                                    </div>
+                                </template>
+                                <!-- PR / CLEAN. Deliberately NOT a `RackActionId`: that union
                                  is the per-row action set, where `kill` must stay last
                                  (pinned by a test). Only this surface needs it.
                                  Label, title and press: `rack-view.ts::worktree_button_view`. -->
-                            <button
-                                v-if="row.session && worktree_buttons.get(row.session)
-                                    && !create_view(row.session)"
-                                :class="['row__btn', 'row__btn--pr', {
-                                    'row__btn--armed': worktree_armed(row.session),
-                                    'row__btn--pr-open': worktree_buttons.get(row.session)!.tone === 'open',
-                                    'row__btn--danger': worktree_buttons.get(row.session)!.tone === 'error',
-                                }]"
-                                :disabled="frozen || worktree_buttons.get(row.session)!.press === 'none'"
-                                :title="worktree_buttons.get(row.session)!.title"
-                                @click.stop="on_worktree_click(row.session)"
-                            >{{ worktree_buttons.get(row.session)!.label }}</button>
-                            <template v-if="row.node_id && row_groups.has(row.node_id)">
-                                <button type="button" class="row__btn" :popovertarget="pr_panel_prefix + row.node_id"
-                                    aria-label="Worker pull requests" title="Worker pull requests" @click.stop>PRs</button>
-                                <div :id="pr_panel_prefix + row.node_id" popover="auto" role="region"
-                                    aria-label="Worker pull requests" class="worker-prs" @click.stop @contextmenu.stop>
-                                    <strong>Worker pull requests</strong>
-                                    <TaskGroupBar v-for="group in row_groups.get(row.node_id)!.groups" :key="group.id"
-                                        :group="group" :disabled="frozen" expanded
-                                        @control="(id, action) => send('group_control', id, action)" />
-                                </div>
-                            </template>
-                            <template v-for="action in visible_actions(row)" :key="action">
-                                <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
+                                <button
+                                    v-if="row.session && worktree_buttons.get(row.session) && !create_view(row.session)"
+                                    :class="[
+                                        'row__btn',
+                                        'row__btn--pr',
+                                        {
+                                            'row__btn--armed': worktree_armed(row.session),
+                                            'row__btn--pr-open': worktree_buttons.get(row.session)!.tone === 'open',
+                                            'row__btn--danger': worktree_buttons.get(row.session)!.tone === 'error',
+                                        },
+                                    ]"
+                                    :disabled="frozen || worktree_buttons.get(row.session)!.press === 'none'"
+                                    :title="worktree_buttons.get(row.session)!.title"
+                                    @click.stop="on_worktree_click(row.session)"
+                                >
+                                    {{ worktree_buttons.get(row.session)!.label }}
+                                </button>
+                                <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                    <button
+                                        type="button"
+                                        class="row__btn"
+                                        :popovertarget="pr_panel_prefix + row.node_id"
+                                        aria-label="Worker pull requests"
+                                        title="Worker pull requests"
+                                        @click.stop
+                                    >
+                                        PRs
+                                    </button>
+                                    <div
+                                        :id="pr_panel_prefix + row.node_id"
+                                        popover="auto"
+                                        role="region"
+                                        aria-label="Worker pull requests"
+                                        class="worker-prs"
+                                        @click.stop
+                                        @contextmenu.stop
+                                    >
+                                        <strong>Worker pull requests</strong>
+                                        <TaskGroupBar
+                                            v-for="group in row_groups.get(row.node_id)!.groups"
+                                            :key="group.id"
+                                            :group="group"
+                                            :disabled="frozen"
+                                            expanded
+                                            @control="(id, action) => send('group_control', id, action)"
+                                        />
+                                    </div>
+                                </template>
+                                <template v-for="action in visible_actions(row)" :key="action">
+                                    <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
                                      Not a `RackActionId` for the PR button's reason above. -->
-                                <button
-                                    v-if="can_label(row, profiles)"
-                                    type="button"
-                                    class="row__btn row__btn--label rack__icon"
-                                    :title="label_title(row)"
-                                    :aria-label="label_title(row)"
-                                    @click.stop="open_label(row)"
-                                ><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiThumbsUpDown" /></svg></button>
-                                <button
-                                    :class="['row__btn', 'row__btn--danger', { 'row__btn--armed': armed_kill === row.session }]"
-                                    :disabled="frozen"
-                                    :title="action_title(row)"
-                                    @click.stop="on_kill_click(row)"
-                                >{{ armed_kill === row.session ? 'CLOSE?' : '✕' }}</button>
-                            </template>
+                                    <button
+                                        v-if="can_label(row, profiles)"
+                                        type="button"
+                                        class="row__btn row__btn--label rack__icon"
+                                        :title="label_title(row)"
+                                        :aria-label="label_title(row)"
+                                        @click.stop="open_label(row)"
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiThumbsUpDown" /></svg>
+                                    </button>
+                                    <button
+                                        :class="['row__btn', 'row__btn--danger', { 'row__btn--armed': armed_kill === row.session }]"
+                                        :disabled="frozen"
+                                        :title="action_title(row)"
+                                        @click.stop="on_kill_click(row)"
+                                    >
+                                        {{ armed_kill === row.session ? 'CLOSE?' : '✕' }}
+                                    </button>
+                                </template>
+                            </span>
                         </span>
-                    </span>
 
-                    <!-- CTX: context left, the number only — the column says what
+                        <!-- CTX: context left, the number only — the column says what
                          it is, the title says it in words. Amber ≤25, red ≤10. -->
-                    <span
-                        v-if="!shows_service_mark(row.session, row.state) && role_segment(row, 'context')"
-                        :class="['row__ctx-col', `row__ctx--${role_segment(row, 'context')!.tone}`]"
-                        :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
-                    >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span>
-                    <span v-else-if="!shows_service_mark(row.session, row.state)" class="row__ctx-col" />
-
-                    <!-- PROFILE: every row, so the column reads top to bottom;
-                         `—` is "no account on record", never a blank. -->
-                    <span v-if="show_who_column && !shows_service_mark(row.session, row.state)" class="row__who">
-                        <!-- MODEL: every live row, when the rack is wide enough
-                             (the container query on `.row__model`). -->
-                        <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{ row_model(row) }}</span>
                         <span
-                            v-if="show_profile_column"
-                            :class="['row__profile', { 'row__profile--none': !row_profile_label(row) }]"
-                            :title="row_profile_label(row) ? `Launched as ${row_profile_label(row)}` : 'Launched outside the rack — account unknown'"
-                        >{{ row_profile_label(row) ?? '—' }}</span>
-                    </span>
+                            v-if="!shows_service_mark(row.session, row.state) && role_segment(row, 'context')"
+                            :class="['row__ctx-col', `row__ctx--${role_segment(row, 'context')!.tone}`]"
+                            :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
+                            >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span
+                        >
+                        <span v-else-if="!shows_service_mark(row.session, row.state)" class="row__ctx-col" />
 
-                    <!-- THE SECOND LINE: one slot under the name for whatever the
+                        <!-- PROFILE: every row, so the column reads top to bottom;
+                         `—` is "no account on record", never a blank. -->
+                        <span v-if="show_who_column && !shows_service_mark(row.session, row.state)" class="row__who">
+                            <!-- MODEL: every live row, when the rack is wide enough
+                             (the container query on `.row__model`). -->
+                            <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{ row_model(row) }}</span>
+                            <span
+                                v-if="show_profile_column"
+                                :class="['row__profile', { 'row__profile--none': !row_profile_label(row) }]"
+                                :title="
+                                    row_profile_label(row)
+                                        ? `Launched as ${row_profile_label(row)}`
+                                        : 'Launched outside the rack — account unknown'
+                                "
+                                >{{ row_profile_label(row) ?? '—' }}</span
+                            >
+                        </span>
+
+                        <!-- THE SECOND LINE: one slot under the name for whatever the
                          row has to say at length — the rename error, the attention
                          message, the cut-off reason, or create progress. A long
                          string squeezed into the row strip would ellipsize the
                          name exactly when you most want to read it. -->
-                    <span v-if="editing === row.session && rename_error" class="row__line2 row__rename-error">{{ rename_error }}</span>
-                    <!-- A search found this row by what was SAID in it: the line that matched, its
+                        <span v-if="editing === row.session && rename_error" class="row__line2 row__rename-error">{{ rename_error }}</span>
+                        <!-- A search found this row by what was SAID in it: the line that matched, its
                          terms marked. Ahead of the rest while the box has text, because it is the
                          one thing that says why this row is here. Text nodes and marks only. -->
-                    <span v-else-if="chat_hit(row)" class="row__line2 row__said" :title="chat_hit_title(chat_hit(row)!)">
-                        <template v-for="(part, i) in highlight_terms(focus_snippet(chat_hit(row)!.snippet, session_search), session_search)"
-                            :key="i"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template>
-                    </span>
-                    <template v-else-if="create_view(row.session)">
-                        <!-- Create progress. A determinate `.fui-meter`, because the
+                        <span v-else-if="chat_hit(row)" class="row__line2 row__said" :title="chat_hit_title(chat_hit(row)!)">
+                            <template
+                                v-for="(part, i) in highlight_terms(focus_snippet(chat_hit(row)!.snippet, session_search), session_search)"
+                                :key="i"
+                                ><mark v-if="part.match">{{ part.text }}</mark
+                                ><template v-else>{{ part.text }}</template></template
+                            >
+                        </span>
+                        <template v-else-if="create_view(row.session)">
+                            <!-- Create progress. A determinate `.fui-meter`, because the
                              step count is known — a ratio against a limit is what that
                              primitive is for, and it replaces the progress SENTENCE
                              rather than sitting beside one.
@@ -2637,153 +3126,192 @@ onUnmounted(() => {
                              communicates nothing (WCAG 2.2.2). It stops dead when the
                              step lands. Do NOT delete it as ambient motion. Owner:
                              styles/fui-panel.css — see the note there. -->
-                        <span class="row__line2 row__creating fui-techtext">
-                            creating · {{ create_view(row.session)!.label }}
-                        </span>
-                        <span
-                            class="row__line2 fui-meter fui-meter--march row__creating-meter"
-                            role="progressbar"
-                            :aria-label="`Creating worktree: step ${create_view(row.session)!.step_index} of ${create_view(row.session)!.step_total}`"
-                            :aria-valuenow="create_view(row.session)!.step_index"
-                            :aria-valuemin="1"
-                            :aria-valuemax="create_view(row.session)!.step_total"
-                        >
-                            <i
-                                class="fui-meter__fill"
-                                :style="{ width: `${(create_view(row.session)!.step_index / create_view(row.session)!.step_total) * 100}%` }"
-                            />
-                        </span>
-                    </template>
-                    <!-- A create that failed. Terminal, but not permanent: the
+                            <span class="row__line2 row__creating fui-techtext"> creating · {{ create_view(row.session)!.label }} </span>
+                            <span
+                                class="row__line2 fui-meter fui-meter--march row__creating-meter"
+                                role="progressbar"
+                                :aria-label="`Creating worktree: step ${create_view(row.session)!.step_index} of ${create_view(row.session)!.step_total}`"
+                                :aria-valuenow="create_view(row.session)!.step_index"
+                                :aria-valuemin="1"
+                                :aria-valuemax="create_view(row.session)!.step_total"
+                            >
+                                <i
+                                    class="fui-meter__fill"
+                                    :style="{
+                                        width: `${(create_view(row.session)!.step_index / create_view(row.session)!.step_total) * 100}%`,
+                                    }"
+                                />
+                            </span>
+                        </template>
+                        <!-- A create that failed. Terminal, but not permanent: the
                          plugin expires these, and pressing 🏝 on the same branch
                          clears it at once. -->
-                    <span v-else-if="create_failure(row.session)" class="row__line2 row__create-error">
-                        {{ create_failure(row.session) }}
-                    </span>
-                    <span v-else-if="role_segment(row, 'message')" class="row__line2 row__ask" :title="role_segment(row, 'message')!.text">
-                        {{ role_segment(row, 'message')!.text }}
-                    </span>
-                    <span v-else-if="cut_off(row)" class="row__line2 row__cut">{{ dot_title(row) }}</span>
-                    <!-- The suggested next step's chip: a SUGGESTION, never an act. A click opens
+                        <span v-else-if="create_failure(row.session)" class="row__line2 row__create-error">
+                            {{ create_failure(row.session) }}
+                        </span>
+                        <span
+                            v-else-if="role_segment(row, 'message')"
+                            class="row__line2 row__ask"
+                            :title="role_segment(row, 'message')!.text"
+                        >
+                            {{ role_segment(row, 'message')!.text }}
+                        </span>
+                        <span v-else-if="cut_off(row)" class="row__line2 row__cut">{{ dot_title(row) }}</span>
+                        <!-- The suggested next step's chip: a SUGGESTION, never an act. A click opens
                          the row (it bubbles to the row's select), which shows the card. -->
-                    <span
-                        v-else-if="next_chip(row)"
-                        class="row__line2 row__next"
-                        :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
-                    >{{ next_chip(row) }}</span>
-                    <!-- An opened LEAD's open decisions: the canvas pane's slot when one is
+                        <span
+                            v-else-if="next_chip(row)"
+                            class="row__line2 row__next"
+                            :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
+                            >{{ next_chip(row) }}</span
+                        >
+                        <!-- An opened LEAD's open decisions: the canvas pane's slot when one is
                          mounted (`lead_decisions_target`), else right under the row. Ahead of
                          the next-step card: a decision is the operator's to make. -->
-                    <Teleport
-                        v-if="row.focused && lead_card"
-                        defer
-                        :to="lead_decisions_target || 'body'"
-                        :disabled="!lead_decisions_target"
-                    >
-                        <LeadDecisionsCard
-                            :class="{ row__card: !lead_decisions_target }"
-                            :run="lead_card.run"
-                            :decisions="lead_card.decisions"
-                            :frozen="frozen"
-                            @decide="send_decision"
-                            @pop_out="open_decisions_window"
-                        />
-                    </Teleport>
-                    <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after
+                        <Teleport
+                            v-if="row.focused && lead_card"
+                            defer
+                            :to="lead_decisions_target || 'body'"
+                            :disabled="!lead_decisions_target"
+                        >
+                            <LeadDecisionsCard
+                                :class="{ row__card: !lead_decisions_target }"
+                                :run="lead_card.run"
+                                :decisions="lead_card.decisions"
+                                :frozen="frozen"
+                                @decide="send_decision"
+                                @pop_out="open_decisions_window"
+                            />
+                        </Teleport>
+                        <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after
                          the decisions, which are the operator's to make. ONLY there: unlike the two
                          cards beside it, it never falls back under the row. A decision or a next
                          step is a thing to act on and has to be reachable everywhere; a plan is a
                          readout, and the session list is not where the operator wants it. -->
-                    <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
-                        <PlanCard :card="plan_view" :origin="bridge_origin()" />
-                    </Teleport>
-                    <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
-                        <PlanPick />
-                    </Teleport>
-                    <!-- The OPENED row's card: in the canvas pane when one is
+                        <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
+                            <PlanCard :card="plan_view" :origin="bridge_origin()" />
+                        </Teleport>
+                        <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
+                            <PlanPick />
+                        </Teleport>
+                        <!-- The OPENED row's card: in the canvas pane when one is
                          mounted (`next_step_target`), else right under the row. A `none`
                          shows its reason here only. -->
-                    <Teleport
-                        v-if="row.focused && row.next_step"
-                        defer
-                        :to="next_step_target || 'body'"
-                        :disabled="!next_step_target"
-                    >
-                        <NextStepCard
-                            :class="{ row__card: !next_step_target }"
-                            :step="row.next_step"
-                            :press="next_step_press(row)"
-                            @do="do_next_step(row)"
-                            @dismiss="dismiss_next_step(row)"
-                        />
-                    </Teleport>
-                </template>
-                <!-- The COMPLETE band's head folds it. Folded, it still counts what
+                        <Teleport v-if="row.focused && row.next_step" defer :to="next_step_target || 'body'" :disabled="!next_step_target">
+                            <NextStepCard
+                                :class="{ row__card: !next_step_target }"
+                                :step="row.next_step"
+                                :press="next_step_press(row)"
+                                @do="do_next_step(row)"
+                                @dismiss="dismiss_next_step(row)"
+                            />
+                        </Teleport>
+                    </template>
+                    <!-- The COMPLETE band's head folds it. Folded, it still counts what
                      it holds, so a finished session is never silently gone. Its
                      CLOSE ALL sits here, on the band it empties, never in the rack's
                      head: a control appears with its subject. -->
-                <div
-                    v-else-if="row.kind === 'cohort' && row.complete"
-                    class="row__complete-head"
-                >
+                    <div v-else-if="row.kind === 'cohort' && row.complete" class="row__complete-head">
+                        <button
+                            type="button"
+                            class="row__fold"
+                            :aria-expanded="complete_open"
+                            :title="
+                                complete_open
+                                    ? 'Fold the finished sessions: Laya judged them done and none has a worktree'
+                                    : 'Show the finished sessions: Laya judged them done and none has a worktree'
+                            "
+                            @click.stop="toggle_complete"
+                        >
+                            <span>{{ band_label(row) }}</span>
+                            <span aria-hidden="true">{{ complete_open ? '▾' : '▸' }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            :class="['fui-btn', 'row__btn', 'row__btn--danger', { 'row__btn--armed': complete_delete_armed }]"
+                            :disabled="frozen || !payload?.reachable || !complete_sessions.length"
+                            :title="`Close all ${complete_sessions.length} finished sessions, including rows hidden by search or +N MORE — press twice. Reopen from CLOSED.`"
+                            :aria-label="`Close all ${complete_sessions.length} finished sessions${complete_delete_armed ? ' — confirm' : ''}`"
+                            @click.stop="delete_all_complete"
+                        >
+                            {{ complete_delete_armed ? `CLOSE ${complete_sessions.length}?` : 'CLOSE ALL' }}
+                        </button>
+                    </div>
                     <button
+                        v-else-if="is_directory_heading(row)"
+                        type="button"
+                        class="row__directory-toggle"
+                        :aria-expanded="directory_expanded(row)"
+                        :disabled="filter_active"
+                        :title="`${directory_expanded(row) ? 'Collapse' : 'Expand'} ${row.text}`"
+                        @click.stop="toggle_directory(row)"
+                    >
+                        <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
+                        <span class="row__directory-name">{{ row.text }}</span><span
+                            v-if="session_stats === 'on'"
+                            class="row__directory-count"
+                            >{{ row.cohort_count }}</span
+                        >
+                    </button>
+                    <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
+                    <button
+                        v-else-if="row.kind === 'cohort' && row.cohort === PAUSED_COHORT_LABEL"
                         type="button"
                         class="row__fold"
-                        :aria-expanded="complete_open"
-                        :title="complete_open
-                            ? 'Fold the finished sessions: Laya judged them done and none has a worktree'
-                            : 'Show the finished sessions: Laya judged them done and none has a worktree'"
-                        @click.stop="toggle_complete"
+                        :aria-expanded="paused_expanded"
+                        :disabled="filter_active"
+                        :title="
+                            paused_expanded
+                                ? 'Fold the paused sessions: set aside until you come back to them'
+                                : 'Show the paused sessions: set aside until you come back to them'
+                        "
+                        @click.stop="paused_open = !paused_open"
                     >
-                        <span>{{ band_label(row) }}</span>
-                        <span aria-hidden="true">{{ complete_open ? '▾' : '▸' }}</span>
+                        <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
                     </button>
                     <button
+                        v-else-if="row.kind === 'cohort' && row.cohort === 'Services'"
                         type="button"
-                        :class="['fui-btn', 'row__btn', 'row__btn--danger', { 'row__btn--armed': complete_delete_armed }]"
-                        :disabled="frozen || !payload?.reachable || !complete_sessions.length"
-                        :title="`Close all ${complete_sessions.length} finished sessions, including rows hidden by search or +N MORE — press twice. Reopen from CLOSED.`"
-                        :aria-label="`Close all ${complete_sessions.length} finished sessions${complete_delete_armed ? ' — confirm' : ''}`"
-                        @click.stop="delete_all_complete"
-                    >{{ complete_delete_armed ? `CLOSE ${complete_sessions.length}?` : 'CLOSE ALL' }}</button>
-                </div>
-                <button v-else-if="is_directory_heading(row)" type="button" class="row__directory-toggle"
-                    :aria-expanded="directory_expanded(row)" :disabled="filter_active"
-                    :title="`${directory_expanded(row) ? 'Collapse' : 'Expand'} ${row.text}`"
-                    @click.stop="toggle_directory(row)">
-                    <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
-                    <span class="row__directory-name">{{ row.text }}</span><span v-if="session_stats === 'on'" class="row__directory-count">{{ row.cohort_count }}</span>
-                </button>
-                <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
-                <button v-else-if="row.kind === 'cohort' && row.cohort === PAUSED_COHORT_LABEL" type="button"
-                    class="row__fold" :aria-expanded="paused_expanded"
-                    :disabled="filter_active"
-                    :title="paused_expanded
-                        ? 'Fold the paused sessions: set aside until you come back to them'
-                        : 'Show the paused sessions: set aside until you come back to them'"
-                    @click.stop="paused_open = !paused_open">
-                    <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
-                </button>
-                <button v-else-if="row.kind === 'cohort' && row.cohort === 'Services'" type="button"
-                    class="row__fold" :aria-expanded="services_expanded"
-                    :disabled="filter_active"
-                    @click.stop="services_open = !services_open">
-                    <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ services_expanded ? '▾' : '▸' }}</span>
-                </button>
-                <span v-else class="row__text">{{ row.kind === 'cohort' ? band_label(row) : row.text }}</span>
-                <FamilyFoldLine v-if="row.kind === 'session' && row.node_id && fold_readouts.has(row.node_id)"
-                    class="row__line2" :readout="fold_readouts.get(row.node_id)!" />
-            </li>
-        </ul>
+                        class="row__fold"
+                        :aria-expanded="services_expanded"
+                        :disabled="filter_active"
+                        @click.stop="services_open = !services_open"
+                    >
+                        <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ services_expanded ? '▾' : '▸' }}</span>
+                    </button>
+                    <span v-else class="row__text">{{ row.kind === 'cohort' ? band_label(row) : row.text }}</span>
+                    <FamilyFoldLine
+                        v-if="row.kind === 'session' && row.node_id && fold_readouts.has(row.node_id)"
+                        class="row__line2"
+                        :readout="fold_readouts.get(row.node_id)!"
+                    />
+                </li>
+            </ul>
 
-        <MissionBar v-if="missions" :missions="missions" :sessions="mission_sessions"
-            :focused="mission_focused" :disabled="frozen" @act="send_mission" />
-
+            <MissionBar
+                v-if="missions"
+                :missions="missions"
+                :sessions="mission_sessions"
+                :focused="mission_focused"
+                :disabled="frozen"
+                @act="send_mission"
+            />
         </div>
         <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
-        <SharedMemoryBar v-if="payload?.memory" :memory="payload.memory" :disabled="frozen" :reveal="memory_reveal" @act="(press) => send('memory', undefined, press)" />
+        <SharedMemoryBar
+            v-if="payload?.memory"
+            :memory="payload.memory"
+            :disabled="frozen"
+            :reveal="memory_reveal"
+            @act="(press) => send('memory', undefined, press)"
+        />
         <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
-        <TrialArmsBar v-if="payload?.trial_arms" :trial="payload.trial_arms" :disabled="frozen" @act="(press) => send('trial', undefined, press)" />
+        <TrialArmsBar
+            v-if="payload?.trial_arms"
+            :trial="payload.trial_arms"
+            :disabled="frozen"
+            @act="(press) => send('trial', undefined, press)"
+        />
         <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
         <ScriptRunsBar
             v-if="payload?.script_runs"
@@ -2804,12 +3332,15 @@ onUnmounted(() => {
                 :title="devices_open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'"
                 @click="send('devices')"
             >
-                <span>DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span>
+                <span
+                    >DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span
+                >
                 <span
                     v-if="devices_flag"
                     :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_flag.bad }]"
                     :title="devices_flag.title"
-                >{{ devices_flag.text }}</span>
+                    >{{ devices_flag.text }}</span
+                >
                 <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
             </button>
             <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
@@ -2830,13 +3361,20 @@ onUnmounted(() => {
                     <template v-for="meter in device.meters" :key="meter.label">
                         <span class="device__kind">{{ meter.label }}</span>
                         <span class="device__value">{{ meter.text }}</span>
-                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{ meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`) }}</span>
-                        <span :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]" aria-hidden="true">
+                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{
+                            meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`)
+                        }}</span>
+                        <span
+                            :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]"
+                            aria-hidden="true"
+                        >
                             <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
                         </span>
                         <!-- Always a cell, empty without a readout: the grid places a meter's cells by count. -->
                         <span :class="['device__side', { 'device__side--warn': meter.side?.warn, 'device__side--bad': meter.side?.bad }]">
-                            <template v-if="meter.side"><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template>
+                            <template v-if="meter.side"
+                                ><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template
+                            >
                         </span>
                     </template>
                     <button
@@ -2857,8 +3395,12 @@ onUnmounted(() => {
                             <span>{{ row.text }}</span>
                         </li>
                         <li v-if="device.memory.more" class="device__memory-more">+{{ device.memory.more }} MORE</li>
-                        <li v-if="device.memory.orphans" class="device__memory-orphans"
-                            :title="device.memory.orphans.title" :aria-label="device.memory.orphans.title">
+                        <li
+                            v-if="device.memory.orphans"
+                            class="device__memory-orphans"
+                            :title="device.memory.orphans.title"
+                            :aria-label="device.memory.orphans.title"
+                        >
                             <span>ORPHANS</span>
                             <span>{{ device.memory.orphans.text }}</span>
                         </li>
@@ -2874,9 +3416,13 @@ onUnmounted(() => {
                         >
                             <span aria-hidden="true">{{ jobs_open ? '▾' : '▸' }}</span>
                             <span class="device__jobs-kind">PROCESSES</span>
-                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.jobs.failed }]">{{ device.jobs.summary }}</span>
+                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.jobs.failed }]">{{
+                                device.jobs.summary
+                            }}</span>
                         </button>
-                        <p v-if="jobs_open && !device.jobs.failed" class="device__jobs-note">Live processes grouped by task; queued work is not shown.</p>
+                        <p v-if="jobs_open && !device.jobs.failed" class="device__jobs-note">
+                            Live processes grouped by task; queued work is not shown.
+                        </p>
                         <ul v-if="jobs_open && device.jobs.rows.length" class="device__jobs">
                             <li v-for="job in device.jobs.rows" :key="job.key" :class="['job', `job--${job.tone}`]">
                                 <button
@@ -2893,8 +3439,13 @@ onUnmounted(() => {
                                     <span class="job__chev" aria-hidden="true">{{ expanded_jobs.has(job.key) ? '▾' : '▸' }}</span>
                                 </button>
                                 <ul v-if="expanded_jobs.has(job.key)" class="job__groups">
-                                    <li v-for="group in job.groups" :key="group.key" :class="{ 'job__group--held': group.held }"
-                                        :title="group.title" :aria-label="group.title">
+                                    <li
+                                        v-for="group in job.groups"
+                                        :key="group.key"
+                                        :class="{ 'job__group--held': group.held }"
+                                        :title="group.title"
+                                        :aria-label="group.title"
+                                    >
                                         <span class="job__group-name">{{ group.name }}</span>
                                         <span>{{ group.text }}</span>
                                     </li>
@@ -2905,7 +3456,9 @@ onUnmounted(() => {
                     </template>
                     <p v-if="device.lease" class="device__lease" :title="device.lease.title" :aria-label="device.lease.title">
                         <span class="device__jobs-kind">LEASE</span>
-                        <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.lease.warn }]">{{ device.lease.summary }}</span>
+                        <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.lease.warn }]">{{
+                            device.lease.summary
+                        }}</span>
                     </p>
                 </li>
             </ul>
@@ -2929,21 +3482,39 @@ onUnmounted(() => {
     padding: 14px 12px;
     gap: 10px;
     overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --fui-glass-fill: var(--rack-surface);
     color: var(--rack-text);
 }
 
-.rack__search { display: flex; align-items: center; gap: 8px; }
+.rack__search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
 .rack__search input {
-    width: 100%; min-width: 0; min-height: 30px; padding: 5px 8px;
-    font: inherit; font-size: 13px; color: var(--rack-text);
-    background: var(--rack-raised); border: 1px solid rgba(147, 255, 212, 0.2);
+    width: 100%;
+    min-width: 0;
+    min-height: 30px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--rack-text);
+    background: var(--rack-raised);
+    border: 1px solid rgba(147, 255, 212, 0.2);
     border-radius: 2px;
 }
-.rack__search input::placeholder { color: var(--rack-muted); }
-.rack__search input:focus-visible { outline: 1px solid var(--color-accent-green, #93ffd4); }
-.rack__search span { flex-shrink: 0; color: var(--rack-muted); font-size: 11px; }
+.rack__search input::placeholder {
+    color: var(--rack-muted);
+}
+.rack__search input:focus-visible {
+    outline: 1px solid var(--color-accent-green, #93ffd4);
+}
+.rack__search span {
+    flex-shrink: 0;
+    color: var(--rack-muted);
+    font-size: 11px;
+}
 
 .rack__head {
     display: flex;
@@ -2977,23 +3548,69 @@ onUnmounted(() => {
     font-size: 13px;
     letter-spacing: 0.1em;
 }
-.rack__new:hover:not(:disabled) { background: rgba(66, 255, 168, 0.14); }
-.rack__new:active:not(:disabled) { transform: translateY(1px); }
+.rack__new:hover:not(:disabled) {
+    background: rgba(66, 255, 168, 0.14);
+}
+.rack__new:active:not(:disabled) {
+    transform: translateY(1px);
+}
 
 /* LAUNCH chips. `.fui-tag` shape in neutral ink — the open one takes the
    create accent's border, which is chrome (what the press will do), not a hue
    per profile. The meter sits under the label inside the chip so the column
    never reflows as usage moves. */
-.rack__settings { flex: 0 0 auto; display: grid; gap: 10px; padding: 8px 10px; border-bottom: 1px solid rgba(180, 190, 200, 0.3); }
+.rack__settings {
+    flex: 0 0 auto;
+    display: grid;
+    gap: 10px;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(180, 190, 200, 0.3);
+}
 /* The launch row. Each directory takes its name's width and the row's spare room; a name
    wraps to a new line before it is cut, and only a name wider than the rack is cut. */
-.rack__projects { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
-.rack__project { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 64px; max-width: 100%; min-height: 38px; }
-.rack__project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rack__project-edit { flex: 0 0 auto; min-width: 38px; min-height: 38px; }
-.rack__project-note { margin: 4px 10px; font-size: 0.8rem; }
-.rack__launch-setup { display: grid; gap: 10px; min-width: 0; }
-@media (pointer: coarse) { .rack__project, .rack__project-edit { min-height: 44px; min-width: 44px; } }
+.rack__projects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.rack__project {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 64px;
+    max-width: 100%;
+    min-height: 38px;
+}
+.rack__project-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.rack__project-edit {
+    flex: 0 0 auto;
+    min-width: 38px;
+    min-height: 38px;
+}
+.rack__project-note {
+    margin: 4px 10px;
+    font-size: 0.8rem;
+}
+.rack__launch-setup {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+@media (pointer: coarse) {
+    .rack__project,
+    .rack__project-edit {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
 .rack__launch {
     position: relative;
     z-index: 4;
@@ -3003,8 +3620,16 @@ onUnmounted(() => {
     gap: 6px;
     flex: 0 0 auto;
 }
-.rack__launch-slot { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.rack__launch-slot--open { flex-basis: 100%; padding: 8px 0; }
+.rack__launch-slot {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+.rack__launch-slot--open {
+    flex-basis: 100%;
+    padding: 8px 0;
+}
 .rack__chip {
     flex-direction: column;
     align-items: stretch;
@@ -3015,32 +3640,72 @@ onUnmounted(() => {
     border-color: rgba(244, 247, 255, 0.28);
     font-size: 0.72rem;
 }
-.rack__chip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
+.rack__chip:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+}
 .rack__chip--on {
     color: #f4f7ff;
     border-color: #42ffa8;
     background: rgba(66, 255, 168, 0.1);
 }
-.rack__chip:focus-visible { outline: 1px solid #42ffa8; outline-offset: 2px; }
-.rack__chip-warn { margin-left: 4px; color: #f8c146; }
-.rack__chip-meter { height: 3px; min-width: 28px; }
+.rack__chip:focus-visible {
+    outline: 1px solid #42ffa8;
+    outline-offset: 2px;
+}
+.rack__chip-warn {
+    margin-left: 4px;
+    color: #f8c146;
+}
+.rack__chip-meter {
+    height: 3px;
+    min-width: 28px;
+}
 /* The WEEKLY readout is the number, the 5-hour window the bar under it: two
    different windows, so neither restates the other. Amber at the warn line is
    the only colour (the hue contract above); a spent account dims as a whole. */
-.rack__chip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.rack__chip-week { font-size: 0.68rem; font-variant-numeric: tabular-nums; color: var(--rack-text); }
-.rack__chip-week--warn { color: #f8c146; opacity: 1; }
+.rack__chip-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+}
+.rack__chip-week {
+    font-size: 0.68rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--rack-text);
+}
+.rack__chip-week--warn {
+    color: #f8c146;
+    opacity: 1;
+}
 /* The offline red (`.device--bad`): not a level of usage, an account that runs nothing. */
-.rack__chip-week--out { color: #ff7b72; letter-spacing: 0.06em; }
-.rack__chip--spent .rack__chip-label { text-decoration: line-through; opacity: 0.55; }
+.rack__chip-week--out {
+    color: #ff7b72;
+    letter-spacing: 0.06em;
+}
+.rack__chip--spent .rack__chip-label {
+    text-decoration: line-through;
+    opacity: 0.55;
+}
 /* AUTO: its second line is WHERE it lands, not a usage reading. Amber only
    when every account is spent and it is pointing at the soonest reset. */
-.rack__chip-target { font-size: 0.68rem; opacity: 0.8; white-space: nowrap; }
+.rack__chip-target {
+    font-size: 0.68rem;
+    opacity: 0.8;
+    white-space: nowrap;
+}
 /* The chip AUTO lands on: a dashed outline in the same create accent, so it
    reads as "this one, by AUTO" beside AUTO's own solid accent. */
-.rack__chip--auto-target { border-style: dashed; border-color: rgba(66, 255, 168, 0.6); }
+.rack__chip--auto-target {
+    border-style: dashed;
+    border-color: rgba(66, 255, 168, 0.6);
+}
 /* The lone `+ NEW` chip (fewer than two profiles) reads as the create button it is. */
-.rack__chip--new { color: #42ffa8; border-color: currentColor; letter-spacing: 0.1em; }
+.rack__chip--new {
+    color: #42ffa8;
+    border-color: currentColor;
+    letter-spacing: 0.1em;
+}
 
 /* The selected profile expands in flow so its choices never cover search or sessions. */
 .rack__fork {
@@ -3065,12 +3730,23 @@ onUnmounted(() => {
     font-size: 0.72rem;
     letter-spacing: 0.1em;
 }
-.rack__fork-btn:hover:not(:disabled) { background: rgba(66, 255, 168, 0.14); }
-.rack__fork-btn:focus-visible { outline: 1px solid #42ffa8; outline-offset: 2px; }
+.rack__fork-btn:hover:not(:disabled) {
+    background: rgba(66, 255, 168, 0.14);
+}
+.rack__fork-btn:focus-visible {
+    outline: 1px solid #42ffa8;
+    outline-offset: 2px;
+}
 /* The island wears the row mark's mint, so the press and the mark it leaves match. */
-.rack__fork-island { color: var(--color-accent-green, #93ffd4); }
+.rack__fork-island {
+    color: var(--color-accent-green, #93ffd4);
+}
 
-.rack__notice { flex: 0 0 auto; margin: 0; font-size: 12px; }
+.rack__notice {
+    flex: 0 0 auto;
+    margin: 0;
+    font-size: 12px;
+}
 
 /* The PROFILE column. Unboxed mono ink, no hue (a profile is identity, not
    state), sized to the longest label the bridge lists — `ch` plus the
@@ -3088,21 +3764,36 @@ onUnmounted(() => {
     color: var(--rack-muted);
     font-weight: 600;
 }
-.row__profile--none { opacity: 0.25; }
+.row__profile--none {
+    opacity: 0.25;
+}
 
 /* The trailing cell: MODEL then PROFILE, right-aligned, so the profile labels'
    right edge (fixed min-width) and the model's right edge each sit at one x. */
-.row__who { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; }
+.row__who {
+    display: flex;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: 8px;
+}
 /* MODEL beside the account — only when the list is wide enough to spare it.
    Narrower, the name keeps the width and only an UNUSUAL model prints, inline
    (`.row__model-inline`; `usual_model_label` owns which). Sentence case, as the
    model is named everywhere else. */
-.row__model { display: none; font-size: 0.68rem; white-space: nowrap; color: var(--rack-muted); }
-@container rack-list (min-width: 440px) {
-    .row__model { display: inline; }
-    .row__model-inline { display: none; }
+.row__model {
+    display: none;
+    font-size: 0.68rem;
+    white-space: nowrap;
+    color: var(--rack-muted);
 }
-
+@container rack-list (min-width: 440px) {
+    .row__model {
+        display: inline;
+    }
+    .row__model-inline {
+        display: none;
+    }
+}
 
 /* Render controls (FONT / RENDER / FAMILY, behind the head's ⚙). */
 .rack__render {
@@ -3123,32 +3814,71 @@ onUnmounted(() => {
 }
 /* The dropdown list itself is painted by the OS, which ignores the control's
    colors — without this it opens as white-on-white inside the dark panel. */
-.rack__render-select option { background: var(--rack-raised); color: var(--rack-text); }
+.rack__render-select option {
+    background: var(--rack-raised);
+    color: var(--rack-text);
+}
 
-.rack__empty { opacity: 0.6; font-size: 14px; }
-.rack__empty--warn { color: #ffd54f; opacity: 0.95; }
+.rack__empty {
+    opacity: 0.6;
+    font-size: 14px;
+}
+.rack__empty--warn {
+    color: #ffd54f;
+    opacity: 0.95;
+}
 
 /* Stacked rather than inline: `denied` carries Chrome's full settings path, and
    that string has to WRAP and stay readable — it is the only instruction on the
    one branch with no button to press. */
-.rack__access { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.rack__access-head { font-size: 12px; letter-spacing: 0.08em; }
-.rack__access-detail { font-size: 12px; opacity: 0.85; line-height: 1.45; }
+.rack__access {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.rack__access-head {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+}
+.rack__access-detail {
+    font-size: 12px;
+    opacity: 0.85;
+    line-height: 1.45;
+}
 /* Borrows `.rack__new`'s shape (that class IS the rack's button primitive) and
    recolours to the warn amber
    it sits inside. Green there means "bring a session into being"; this asks for
    a permission, which is the callout's business, not a creation. */
-.rack__access-btn { align-self: flex-start; margin-top: 2px; color: #ffd54f; }
-.rack__access-btn:hover:not(:disabled) { background: rgba(255, 213, 79, 0.14); }
+.rack__access-btn {
+    align-self: flex-start;
+    margin-top: 2px;
+    color: #ffd54f;
+}
+.rack__access-btn:hover:not(:disabled) {
+    background: rgba(255, 213, 79, 0.14);
+}
 
 /* Frozen state (a satellite window only). The list is still worth reading (it's the last
    good snapshot), so it stays legible; only the ACTIONS go dead, because there
    is nothing on the other end to service them. */
-.rack__frozen { flex: 0 0 auto; margin: 0; }
-.row--frozen.row--session { cursor: not-allowed; }
-.row--frozen.row--session:hover { background: none; }
-.rack button:disabled { cursor: not-allowed; opacity: 0.4; }
-.rack button:disabled:hover { background: transparent; }
+.rack__frozen {
+    flex: 0 0 auto;
+    margin: 0;
+}
+.row--frozen.row--session {
+    cursor: not-allowed;
+}
+.row--frozen.row--session:hover {
+    background: none;
+}
+.rack button:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+}
+.rack button:disabled:hover {
+    background: transparent;
+}
 
 .rack__list {
     list-style: none;
@@ -3177,15 +3907,37 @@ onUnmounted(() => {
     --rack-depth-mark-step: 9px;
     --rack-depth-name-step: 14px;
 }
-.rack__list--profiles { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.rack__list--emoji { --rack-mark-w: 24px; }
+.rack__list--profiles {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.rack__list--emoji {
+    --rack-mark-w: 24px;
+}
 
 /* ↺ CLOSED: under the head, above LAUNCH — the undo sits next to where you look
    first. Capped so a long list scrolls instead of pushing the rack off. */
-.rack__closed { flex: 0 0 auto; max-height: 30%; overflow-y: auto; padding: 0 6px; }
-.rack__closed-note { margin: 0; font-size: 12px; opacity: 0.6; }
-.rack__closed-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 2px; font-weight: 700; font-size: 12px; }
-.rack__closed-head .fui-techtext { flex: 1 1 auto; }
+.rack__closed {
+    flex: 0 0 auto;
+    max-height: 30%;
+    overflow-y: auto;
+    padding: 0 6px;
+}
+.rack__closed-note {
+    margin: 0;
+    font-size: 12px;
+    opacity: 0.6;
+}
+.rack__closed-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 2px;
+    font-weight: 700;
+    font-size: 12px;
+}
+.rack__closed-head .fui-techtext {
+    flex: 1 1 auto;
+}
 /* A reboot's offer is the one the operator came for, so it is the bright one: the ↺ glyph's own
    green (`.closed__glyph`), until it is taken or dismissed. Armed turns it amber (`.row__btn--armed`, later). */
 .rack__restore-btn,
@@ -3194,33 +3946,14 @@ onUnmounted(() => {
     border-color: rgba(147, 255, 212, 0.55);
     background: rgba(147, 255, 212, 0.1);
 }
-.rack__closed-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.closed {
-    display: grid;
-    grid-template-columns: 1.2em minmax(0, 1fr) auto auto;
-    align-items: center;
-    column-gap: 10px;
-    width: 100%;
-    min-height: 28px;
-    padding: 2px 6px;
-    background: transparent;
-    border: 1px solid transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
+.rack__closed-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
-.closed:hover:not(:disabled),
-.closed:focus-visible { border-color: rgba(147, 255, 212, 0.4); background: rgba(147, 255, 212, 0.06); }
-.closed:disabled { cursor: default; opacity: 0.45; }
-.closed--busy:disabled { opacity: 1; }
-.closed__glyph { color: var(--color-accent-green, #93ffd4); text-align: center; }
-.closed__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.closed__place { opacity: 0.55; font-size: 11.5px; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.closed__ago { opacity: 0.55; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-/* Inside the name cell, ahead of the name: the grid keeps its four columns and the ellipsis cuts the name, never the tag. */
-.closed__stall { margin-right: 6px; }
 
 /* DEVICES: pinned under the list (the list is the flex-grow item), so it sits
    in the space a short rack leaves empty and is on screen however long the list is.
@@ -3228,8 +3961,20 @@ onUnmounted(() => {
    small window, and uncapped it took the list's whole height (the list shrinks to nothing
    before a `flex: 0 0 auto` neighbour gives up a pixel). Never `flex-shrink`: against a long
    list the section would give up its own rows first. The head stays put while it scrolls. */
-.rack__devices { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-.rack__devices-wait { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.55; }
+.rack__devices {
+    flex: 0 0 auto;
+    max-height: 45%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.rack__devices-wait {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 11.5px;
+    opacity: 0.55;
+}
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
    MEMORY, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
@@ -3274,17 +4019,39 @@ onUnmounted(() => {
     border-bottom: 1px solid var(--rack-raised);
 }
 /* After the shared rule: an opaque head, so the rows scroll under it (`.rack__devices`). */
-.rack__devices-head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
+.rack__devices-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: 0 0 auto;
+    background: var(--rack-surface);
+}
 /* A closed section's alarm sits against the arrow and is the one part of the head that gives way: the label and
    the arrow keep their width, and a narrow rack clips the flag's tail (the device's name, never the number). */
-.rack__devices-head > span { flex: 0 0 auto; }
+.rack__devices-head > span {
+    flex: 0 0 auto;
+}
 .rack__devices-head > .rack__devices-flag {
-    flex: 0 1 auto; min-width: 0; margin-left: auto; margin-right: 10px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    margin-right: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--fui-warn, #f8c146);
 }
-.rack__devices-head > .rack__devices-flag--bad { color: var(--fui-bad, #ff7b72); }
-.rack__devices-list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 6px; }
+.rack__devices-head > .rack__devices-flag--bad {
+    color: var(--fui-bad, #ff7b72);
+}
+.rack__devices-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
 /* name | CPU/RAM | value | % | meter | GPU/SWAP — one row per meter, the name spanning them. The last cell is
    the row's second readout (`device-readout.ts` `DeviceSide`): it takes its text's width, the bar gives way. */
 .device {
@@ -3296,7 +4063,9 @@ onUnmounted(() => {
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
 }
-.device--has-memory { grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 28px; }
+.device--has-memory {
+    grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 28px;
+}
 .device__memory-toggle {
     grid-column: 7;
     align-self: stretch;
@@ -3310,38 +4079,129 @@ onUnmounted(() => {
     opacity: 0.65;
 }
 .device__memory-toggle:hover,
-.device__memory-toggle:focus-visible { opacity: 1; }
-@media (pointer: coarse) {
-    .device--has-memory { grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 44px; }
-    .device__memory-toggle { min-height: 44px; }
+.device__memory-toggle:focus-visible {
+    opacity: 1;
 }
-.device__name { display: flex; align-items: center; gap: 6px; min-width: 0; align-self: start; padding-top: 1px; }
-.device__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0.04em; }
-.device__dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-green, #93ffd4); }
-.device--wait .device__dot { background: rgba(244, 247, 255, 0.35); }
-.device--bad .device__dot { background: #ff7b72; }
+@media (pointer: coarse) {
+    .device--has-memory {
+        grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 44px;
+    }
+    .device__memory-toggle {
+        min-height: 44px;
+    }
+}
+.device__name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    align-self: start;
+    padding-top: 1px;
+}
+.device__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    letter-spacing: 0.04em;
+}
+.device__dot {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-accent-green, #93ffd4);
+}
+.device--wait .device__dot {
+    background: rgba(244, 247, 255, 0.35);
+}
+.device--bad .device__dot {
+    background: #ff7b72;
+}
 .device--wait .device__value,
 .device--wait .device__pct,
-.device--wait .device__meter { opacity: 0.5; }
-.device__status { font-size: 11px; letter-spacing: 0.06em; opacity: 0.6; }
-.device--bad .device__status { color: #ff7b72; opacity: 0.9; }
-.device__kind { font-size: 11px; letter-spacing: 0.06em; opacity: 0.55; }
-.device__value { text-align: right; white-space: nowrap; }
-.device__pct { text-align: right; min-width: 3.2em; opacity: 0.8; }
-.device__pct--warn { color: #f8c146; opacity: 1; }
-.device__meter { height: 3px; }
-.device__side { text-align: right; white-space: nowrap; font-size: 11.5px; opacity: 0.8; }
-.device__side--warn { color: #f8c146; opacity: 1; }
+.device--wait .device__meter {
+    opacity: 0.5;
+}
+.device__status {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    opacity: 0.6;
+}
+.device--bad .device__status {
+    color: #ff7b72;
+    opacity: 0.9;
+}
+.device__kind {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    opacity: 0.55;
+}
+.device__value {
+    text-align: right;
+    white-space: nowrap;
+}
+.device__pct {
+    text-align: right;
+    min-width: 3.2em;
+    opacity: 0.8;
+}
+.device__pct--warn {
+    color: #f8c146;
+    opacity: 1;
+}
+.device__meter {
+    height: 3px;
+}
+.device__side {
+    text-align: right;
+    white-space: nowrap;
+    font-size: 11.5px;
+    opacity: 0.8;
+}
+.device__side--warn {
+    color: #f8c146;
+    opacity: 1;
+}
 /* A disk's second step, after the amber every meter has: after the `--warn` rules, so it wins where both are set. */
 .device__pct--bad,
-.device__side--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
-.device--wait .device__side { opacity: 0.5; }
+.device__side--bad {
+    color: var(--fui-bad, #ff7b72);
+    opacity: 1;
+}
+.device--wait .device__side {
+    opacity: 0.5;
+}
 /* Who holds that memory: a ranking under the meters, on the row's whole width. */
-.device__memory { grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 0 0 0 13px; display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; opacity: 0.8; }
-.device__memory li { display: flex; justify-content: space-between; gap: 8px; }
-.device__memory-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.device__memory-more { opacity: 0.6; letter-spacing: 0.06em; }
-.device__memory-orphans { color: #f8c146; letter-spacing: 0.04em; }
+.device__memory {
+    grid-column: 1 / -1;
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0 0 0 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11.5px;
+    opacity: 0.8;
+}
+.device__memory li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+}
+.device__memory-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.device__memory-more {
+    opacity: 0.6;
+    letter-spacing: 0.06em;
+}
+.device__memory-orphans {
+    color: #f8c146;
+    letter-spacing: 0.04em;
+}
 /* What a compute host runs: one closed line naming its busy jobs, opening to a row per job, each opening to its
    processes. Running wears the rack's green, held the amber every wait wears, idle stays quiet. */
 .device__jobs-head {
@@ -3361,15 +4221,53 @@ onUnmounted(() => {
     opacity: 0.8;
 }
 .device__jobs-head:hover,
-.device__jobs-head:focus-visible { opacity: 1; }
-.device__jobs-kind { letter-spacing: 0.06em; opacity: 0.55; }
-.device__jobs-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.device__jobs-summary--failed { color: #f8c146; letter-spacing: 0.04em; }
-.device__jobs-note { grid-column: 1 / -1; margin: 0; padding-left: 13px; font: 0.78rem system-ui, sans-serif; }
+.device__jobs-head:focus-visible {
+    opacity: 1;
+}
+.device__jobs-kind {
+    letter-spacing: 0.06em;
+    opacity: 0.55;
+}
+.device__jobs-summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.device__jobs-summary--failed {
+    color: #f8c146;
+    letter-spacing: 0.04em;
+}
+.device__jobs-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding-left: 13px;
+    font:
+        0.78rem system-ui,
+        sans-serif;
+}
 /* This machine's resource lease: who holds the GPU's GB budget, the subscription login and the CPU. A readout, not a
    control, so it is the JOBS line's look without its button; amber when a slot is full or has work waiting. */
-.device__lease { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0; min-height: 22px; padding: 0 0 0 13px; font-size: 11.5px; opacity: 0.8; }
-.device__jobs { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0 0 0 13px; display: flex; flex-direction: column; font-size: 11.5px; }
+.device__lease {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    min-height: 22px;
+    padding: 0 0 0 13px;
+    font-size: 11.5px;
+    opacity: 0.8;
+}
+.device__jobs {
+    grid-column: 1 / -1;
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 13px;
+    display: flex;
+    flex-direction: column;
+    font-size: 11.5px;
+}
 .job__head {
     display: grid;
     grid-template-columns: 7ch minmax(0, 1fr) auto 1em;
@@ -3385,25 +4283,74 @@ onUnmounted(() => {
     text-align: left;
     cursor: pointer;
 }
-.job__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0.04em; }
-.job__text { white-space: nowrap; opacity: 0.8; }
-.job__chev { opacity: 0.45; }
+.job__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    letter-spacing: 0.04em;
+}
+.job__text {
+    white-space: nowrap;
+    opacity: 0.8;
+}
+.job__chev {
+    opacity: 0.45;
+}
 .job__head:hover .job__chev,
-.job__head:focus-visible .job__chev { opacity: 1; }
-.job--run .job__status { color: var(--color-accent-green, #93ffd4); }
-.job--held { color: #f8c146; }
+.job__head:focus-visible .job__chev {
+    opacity: 1;
+}
+.job--run .job__status {
+    color: var(--color-accent-green, #93ffd4);
+}
+.job--held {
+    color: #f8c146;
+}
 .job--idle .job__head,
-.job--other .job__head { opacity: 0.6; }
-.job__groups { list-style: none; margin: 0 0 4px; padding: 0 0 0 calc(7ch + 6px); display: flex; flex-direction: column; gap: 1px; opacity: 0.8; }
-.job__groups li { display: flex; justify-content: space-between; gap: 8px; }
-.job__group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job__group--held { color: #f8c146; }
+.job--other .job__head {
+    opacity: 0.6;
+}
+.job__groups {
+    list-style: none;
+    margin: 0 0 4px;
+    padding: 0 0 0 calc(7ch + 6px);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    opacity: 0.8;
+}
+.job__groups li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+}
+.job__group-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.job__group--held {
+    color: #f8c146;
+}
 @media (pointer: coarse) {
     .device__jobs-head,
-    .job__head { min-height: 44px; }
+    .job__head {
+        min-height: 44px;
+    }
 }
-.row__mission { flex: 0 0 auto; color: var(--color-accent-green, #93ffd4); font-size: 10px; }
-.row__progress { flex: 0 0 auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--rack-muted); white-space: nowrap; }
+.row__mission {
+    flex: 0 0 auto;
+    color: var(--color-accent-green, #93ffd4);
+    font-size: 10px;
+}
+.row__progress {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--rack-muted);
+    white-space: nowrap;
+}
 
 .row {
     grid-column: 1 / -1;
@@ -3424,16 +4371,24 @@ onUnmounted(() => {
     cursor: pointer;
 }
 /* A hairline between neighbours instead of a box round every name. */
-.row--session + .row--session { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035); }
-.row--session:hover { background: rgba(255, 255, 255, 0.06); }
+.row--session + .row--session {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+.row--session:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
 .row--focused {
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: -1px;
     border-left-color: var(--color-accent-green, #93ffd4);
     background: rgba(147, 255, 212, 0.08);
 }
-.row--dim { opacity: 0.55; }
-.row__main:has(.row__step-limit) .row__name { flex-basis: min(15ch, 80%); }
+.row--dim {
+    opacity: 0.55;
+}
+.row__main:has(.row__step-limit) .row__name {
+    flex-basis: min(15ch, 80%);
+}
 .row__step-limit {
     order: 2;
     background: #481c25;
@@ -3445,10 +4400,22 @@ onUnmounted(() => {
     outline-offset: -1px;
     background-color: #ff526214;
 }
-.row--focused:has(.row__step-limit) { background-color: #ff52622b; }
+.row--focused:has(.row__step-limit) {
+    background-color: #ff52622b;
+}
 /* Note lines are context, not targets — indented and never clickable. */
-.row--note { padding-left: calc(var(--rack-mark-w) + 17px + var(--rack-depth-indent)); font-size: 12.5px; opacity: 0.5; cursor: default; }
-.row--overflow, .row--empty { opacity: 0.5; font-style: italic; cursor: default; }
+.row--note {
+    padding-left: calc(var(--rack-mark-w) + 17px + var(--rack-depth-indent));
+    font-size: 12.5px;
+    opacity: 0.5;
+    cursor: default;
+}
+.row--overflow,
+.row--empty {
+    opacity: 0.5;
+    font-style: italic;
+    cursor: default;
+}
 /* The state marks carry urgency within each directory. */
 .row--cohort {
     cursor: default;
@@ -3459,13 +4426,30 @@ onUnmounted(() => {
     font-size: 12px;
     letter-spacing: 0.02em;
 }
-.row--cohort:first-child { margin-top: 0; }
+.row--cohort:first-child {
+    margin-top: 0;
+}
 /* The COMPLETE band's head: a fold button that keeps the head's look, then CLOSE ALL. */
-.row__complete-head { display: flex; align-items: center; gap: 8px; width: 100%; }
-.row__complete-head .row__fold { flex: 1; min-width: 0; min-height: 28px; }
-.row__complete-head .row__btn { flex: 0 0 auto; min-height: 28px; }
+.row__complete-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+}
+.row__complete-head .row__fold {
+    flex: 1;
+    min-width: 0;
+    min-height: 28px;
+}
+.row__complete-head .row__btn {
+    flex: 0 0 auto;
+    min-height: 28px;
+}
 @media (pointer: coarse) {
-    .row__complete-head .row__fold, .row__complete-head .row__btn { min-height: 44px; }
+    .row__complete-head .row__fold,
+    .row__complete-head .row__btn {
+        min-height: 44px;
+    }
 }
 .row__fold {
     display: flex;
@@ -3482,25 +4466,89 @@ onUnmounted(() => {
     cursor: pointer;
 }
 
-.row__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 /* The name cell uses all remaining width; controls overlay it only while interacting. */
-.row__main { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; min-width: 0; }
-.row--service .row__main { grid-column: 2 / -1; }
-.row--service .row__name { flex: 0 1 auto; overflow-wrap: anywhere; white-space: normal; }
-.row--session { min-height: 30px; }
-.rack--compact .row--session { padding-top: 3px; padding-bottom: 3px; }
-.rack--compact .row__main { row-gap: 1px; }
-.rack--compact .row--cohort { margin-top: 4px; padding-top: 4px; padding-bottom: 4px; }
-.rack--compact .rack__body { gap: 8px; }
-.rack--compact .rack__attention { padding-top: 2px; padding-bottom: 4px; }
-@media (pointer: coarse) { .rack--compact .row--session { min-height: 44px; } }
-.row__indent { flex: 0 0 auto; width: var(--rack-depth-indent); text-align: right; color: var(--family-color); }
+.row__main {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 7px;
+    min-width: 0;
+}
+.row--service .row__main {
+    grid-column: 2 / -1;
+}
+.row--service .row__name {
+    flex: 0 1 auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.row--session {
+    min-height: 30px;
+}
+.rack--compact .row--session {
+    padding-top: 3px;
+    padding-bottom: 3px;
+}
+.rack--compact .row__main {
+    row-gap: 1px;
+}
+.rack--compact .row--cohort {
+    margin-top: 4px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+.rack--compact .rack__body {
+    gap: 8px;
+}
+.rack--compact .rack__attention {
+    padding-top: 2px;
+    padding-bottom: 4px;
+}
+@media (pointer: coarse) {
+    .rack--compact .row--session {
+        min-height: 44px;
+    }
+}
+.row__indent {
+    flex: 0 0 auto;
+    width: var(--rack-depth-indent);
+    text-align: right;
+    color: var(--family-color);
+}
 /* After the name: muted and smaller, so the name is what the eye lands on. */
-.row--session .row__text { flex-basis: 100%; order: 3; font-size: 12px; color: var(--rack-muted); }
-.row--service .row__text { flex: 0 1 auto; order: 0; white-space: normal; overflow-wrap: anywhere; }
-.row--session .row__text:empty { display: none; }
-.row__ctx-col:empty { min-width: 0; }
-.row__ctx-col { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; min-width: 4ch; white-space: nowrap; }
+.row--session .row__text {
+    flex-basis: 100%;
+    order: 3;
+    font-size: 12px;
+    color: var(--rack-muted);
+}
+.row--service .row__text {
+    flex: 0 1 auto;
+    order: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.row--session .row__text:empty {
+    display: none;
+}
+.row__ctx-col:empty {
+    min-width: 0;
+}
+.row__ctx-col {
+    text-align: right;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    min-width: 4ch;
+    white-space: nowrap;
+}
 
 /* The session name, boxed: the rename door. Same frame and padding as the
    `.row__rename` input it turns into, so a click swaps one for the other
@@ -3528,8 +4576,12 @@ onUnmounted(() => {
 }
 /* The box and the text cursor say "this press edits", so only the door wears them
    (`name_renames`): on every other row the name is one more place to press the row. */
-.row__name--door { cursor: text; }
-.row--session:hover .row__name--door { border-color: rgba(244, 247, 255, 0.22); }
+.row__name--door {
+    cursor: text;
+}
+.row--session:hover .row__name--door {
+    border-color: rgba(244, 247, 255, 0.22);
+}
 .row__name--door:hover:not(:disabled),
 .row__name:focus-visible {
     border-color: var(--color-accent-green, #93ffd4);
@@ -3537,15 +4589,27 @@ onUnmounted(() => {
     outline: none;
 }
 /* A dead row's name: nothing to rename, so no box. */
-.row__name--static { border-color: transparent; cursor: inherit; }
+.row__name--static {
+    border-color: transparent;
+    cursor: inherit;
+}
 /* Locked while the session is still starting (`name_locked`): the box stays
    drawn so nothing moves when it unlocks, but reads as not-yet. Scoped under
    `.rack` in front to outrank `.rack button:disabled`'s not-allowed cursor. */
-.rack .row__name--locked { border-style: dashed; opacity: 0.55; cursor: progress; }
-.row__mark { flex: 0 0 auto; color: var(--color-accent-green, #93ffd4); }
+.rack .row__name--locked {
+    border-style: dashed;
+    opacity: 0.55;
+    cursor: progress;
+}
+.row__mark {
+    flex: 0 0 auto;
+    color: var(--color-accent-green, #93ffd4);
+}
 /* The operator's star. `--rack-star` is used for nothing else on this page: every other hue here
    is the rack's reading of a session, and this one mark is the operator's own. */
-.rack { --rack-star: #ff9ad5; }
+.rack {
+    --rack-star: #ff9ad5;
+}
 .row__star {
     display: inline-flex;
     flex: 0 0 auto;
@@ -3558,10 +4622,20 @@ onUnmounted(() => {
     border-radius: 2px;
     color: var(--rack-muted);
 }
-.row__star--on { color: var(--rack-star); }
-.row__star:hover:not(:disabled), .row__star:focus-visible { color: var(--rack-star); border-color: currentColor; outline: none; }
+.row__star--on {
+    color: var(--rack-star);
+}
+.row__star:hover:not(:disabled),
+.row__star:focus-visible {
+    color: var(--rack-star);
+    border-color: currentColor;
+    outline: none;
+}
 @media (pointer: coarse) {
-    .row__star { width: 44px; height: 32px; }
+    .row__star {
+        width: 44px;
+        height: 32px;
+    }
 }
 .rack__star-filter {
     flex: 0 0 auto;
@@ -3572,16 +4646,28 @@ onUnmounted(() => {
     color: var(--rack-star);
     font-variant-numeric: tabular-nums;
 }
-.rack__star-filter--on { border-color: var(--rack-star); background: color-mix(in srgb, var(--rack-star) 16%, transparent); }
-@media (pointer: coarse) {
-    .rack__star-filter { min-width: 44px; min-height: 44px; }
+.rack__star-filter--on {
+    border-color: var(--rack-star);
+    background: color-mix(in srgb, var(--rack-star) 16%, transparent);
 }
-.closed__star { width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; fill: var(--rack-star); }
+@media (pointer: coarse) {
+    .rack__star-filter {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
 /* Context left: muted while there's room, the armed-✕ amber at ≤25%, the danger
    red at ≤10% (thresholds: multi-terminal-layout.ts). */
-.row__ctx--normal { opacity: 0.6; }
-.row__ctx--low { color: #f8c146; }
-.row__ctx--critical { color: #ff7b72; font-weight: 600; }
+.row__ctx--normal {
+    opacity: 0.6;
+}
+.row__ctx--low {
+    color: #f8c146;
+}
+.row__ctx--critical {
+    color: #ff7b72;
+    font-weight: 600;
+}
 
 /* Inline rename field. Sharp cells + mint rule, the same FUI vocabulary the
    rest of the rack uses; `font: inherit` keeps it on the mono grid so the row
@@ -3600,10 +4686,14 @@ onUnmounted(() => {
     font-size: 14px;
     outline: none;
 }
-.row__rename:focus { background: rgba(147, 255, 212, 0.12); }
+.row__rename:focus {
+    background: rgba(147, 255, 212, 0.12);
+}
 /* Amber, not red: the name is not accepted YET, but nothing has failed and
    nothing was destroyed — matching the DETACHED tag's warn hue. */
-.row__rename--bad { border-color: #f8c146; }
+.row__rename--bad {
+    border-color: #f8c146;
+}
 
 /* The second line: under the NAME, out to the row's end. */
 .row__line2 {
@@ -3616,16 +4706,26 @@ onUnmounted(() => {
     padding-bottom: 2px;
 }
 /* What the row SAID that the search matched. The marks are chrome mint, never a state hue. */
-.row__said { opacity: 0.9; }
-.row__said::before { content: '“ '; opacity: 0.5; }
+.row__said {
+    opacity: 0.9;
+}
+.row__said::before {
+    content: '“ ';
+    opacity: 0.5;
+}
 .row__said mark {
     background: rgba(147, 255, 212, 0.18);
     color: var(--color-accent-green, #93ffd4);
     border-radius: 2px;
 }
 /* Why the agent wants you — the reason this row is at the top. */
-.row__ask { opacity: 0.9; }
-.row__ask::before { content: '↳ '; opacity: 0.5; }
+.row__ask {
+    opacity: 0.9;
+}
+.row__ask::before {
+    content: '↳ ';
+    opacity: 0.5;
+}
 /* The suggested next step's chip: chrome mint, never a state hue (the rack's hue contract). */
 .row__next {
     color: var(--color-accent-green, #93ffd4);
@@ -3639,7 +4739,9 @@ onUnmounted(() => {
     margin: 2px 0 4px;
 }
 /* A cut-off turn's reason (🪫 / 🔋 / 🛑), in the armed amber: look at this. */
-.row__cut { color: #f8c146; }
+.row__cut {
+    color: #f8c146;
+}
 
 .row__rename-error {
     color: #f8c146;
@@ -3650,13 +4752,29 @@ onUnmounted(() => {
 /* Colour is bound inline from display_state_color_css (see dot_style), so this
    surface cannot drift from any other that draws a state. Only the pulse lives
    here. */
-.dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: #6b7683; }
-.dot--fresh { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
+.dot {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #6b7683;
+}
+.dot--fresh {
+    background: transparent;
+    box-shadow: inset 0 0 0 2px currentColor;
+}
 /* Emoji remain the visible state label; their title and accessible name carry the words. */
 /* The state mark plus, on a finished turn with work left, Laya's ⚠️ pinned to
    its lower-right corner — it rides the mark rather than taking a column, so
    names stay aligned whether or not a row carries it. */
-.mark { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--rack-mark-w); translate: calc(var(--rack-depth, 0) * var(--rack-depth-mark-step)) 0; }
+.mark {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--rack-mark-w);
+    translate: calc(var(--rack-depth, 0) * var(--rack-depth-mark-step)) 0;
+}
 .mark__open-work {
     position: absolute;
     right: -4px;
@@ -3669,8 +4787,12 @@ onUnmounted(() => {
     line-height: 1;
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
 }
-.mark__open-work:disabled { cursor: default; }
-span.mark__open-work { cursor: default; }
+.mark__open-work:disabled {
+    cursor: default;
+}
+span.mark__open-work {
+    cursor: default;
+}
 /* stuck.py's 🧱 rides the upper-right corner, opposite the ⚠️, so a row can carry both. */
 .mark__stuck {
     position: absolute;
@@ -3690,8 +4812,17 @@ span.mark__open-work { cursor: default; }
     display: inline-flex;
     gap: 4px;
 }
-.mark__answer { min-width: 28px; min-height: 28px; padding: 0; }
-@media (hover: none) { .mark__answer { min-width: 44px; min-height: 44px; } }
+.mark__answer {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+}
+@media (hover: none) {
+    .mark__answer {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
 .glyph {
     flex: 0 0 auto;
     width: var(--rack-mark-w);
@@ -3704,10 +4835,30 @@ span.mark__open-work { cursor: default; }
    you; background breathes, shallower and at half the rate — work still
    running, so don't close it. Periods ride `dot_style` (state_pulse_period_ms);
    these are fallbacks. */
-.mark--attention { animation: rack-pulse 1.6s ease-in-out infinite; }
-@keyframes rack-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-.mark--background { animation: rack-breathe 3.2s ease-in-out infinite; }
-@keyframes rack-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.mark--attention {
+    animation: rack-pulse 1.6s ease-in-out infinite;
+}
+@keyframes rack-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.35;
+    }
+}
+.mark--background {
+    animation: rack-breathe 3.2s ease-in-out infinite;
+}
+@keyframes rack-breathe {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.55;
+    }
+}
 
 /* ── Worktree create progress ──────────────────────────────────────────────
    Both readouts ride `.row__line2`, like a rename validation message. */
@@ -3751,59 +4902,159 @@ span.mark__open-work { cursor: default; }
 
 /* Full-width names at rest. Absolute controls cannot resize a row on hover, focus or arming.
    Touch keeps controls below the name; starred rows retain an independent visible mark. */
-.row__actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 3;
-    display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 5px;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent); border-radius: 5px;
-    background: var(--rack-raised); box-shadow: 0 2px 8px #0005; opacity: 0; pointer-events: none; }
-.row:hover .row__actions, .row:focus-within .row__actions, .row__actions:has(.row__btn--armed, :popover-open) { opacity: 1; pointer-events: auto; }
-.row__lead-mark, .row__star-mark, .row__pause-mark { display: inline-flex; flex: 0 0 auto; }
-.row__star-mark { color: var(--rack-star); }
-.row__lead-mark svg, .row__star-mark svg, .row__pause-mark svg { width: 12px; height: 12px; fill: currentColor; }
+.row__actions {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 5px;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
+    border-radius: 5px;
+    background: var(--rack-raised);
+    box-shadow: 0 2px 8px #0005;
+    opacity: 0;
+    pointer-events: none;
+}
+.row:hover .row__actions,
+.row:focus-within .row__actions,
+.row__actions:has(.row__btn--armed, :popover-open) {
+    opacity: 1;
+    pointer-events: auto;
+}
+.row__lead-mark,
+.row__star-mark,
+.row__pause-mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+}
+.row__star-mark {
+    color: var(--rack-star);
+}
+.row__lead-mark svg,
+.row__star-mark svg,
+.row__pause-mark svg {
+    width: 12px;
+    height: 12px;
+    fill: currentColor;
+}
 /* The operator's pause: their own mark like the star, so it takes the star's hue, quieter. */
-.rack { --rack-pause: color-mix(in srgb, var(--rack-star) 70%, var(--rack-muted)); }
-.row__pause-mark { color: var(--rack-pause); }
-.row__pause--on, .row__pause:hover:not(:disabled), .row__pause:focus-visible { color: var(--rack-pause); }
+.rack {
+    --rack-pause: color-mix(in srgb, var(--rack-star) 70%, var(--rack-muted));
+}
+.row__pause-mark {
+    color: var(--rack-pause);
+}
+.row__pause--on,
+.row__pause:hover:not(:disabled),
+.row__pause:focus-visible {
+    color: var(--rack-pause);
+}
+.pause-menu,
+.worker-prs {
+    box-sizing: border-box;
+    background: var(--rack-raised);
+    color: var(--rack-text);
+    border: 1px solid var(--rack-muted);
+    border-radius: 6px;
+    box-shadow: 0 4px 18px #0006;
+}
 .pause-menu {
-    box-sizing: border-box; min-width: 11rem; padding: 8px;
-    background: var(--rack-raised); color: var(--rack-text); border: 1px solid var(--rack-muted);
-    border-radius: 6px; box-shadow: 0 4px 18px #0006;
+    min-width: 11rem;
+    padding: 8px;
 }
 /* Only while open: a `display` on the closed popover would beat the browser's own `display: none`
    and leave every row's menu drawn over the rack. */
-.pause-menu:popover-open { display: flex; flex-direction: column; gap: 2px; }
-.pause-menu strong { font-size: 0.7rem; letter-spacing: 0.12em; color: var(--rack-muted); padding: 2px 6px 4px; }
-.pause-menu__choice {
-    text-align: left; padding: 6px; cursor: pointer; color: inherit; background: transparent;
-    border: 1px solid transparent; border-radius: 3px; font: inherit;
+.pause-menu:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
-.pause-menu__choice:hover:not(:disabled), .pause-menu__choice:focus-visible { border-color: currentColor; outline: none; }
-@media (pointer: coarse) { .pause-menu__choice { padding: 10px 6px; } }
+.pause-menu strong {
+    font-size: 0.7rem;
+    letter-spacing: 0.12em;
+    color: var(--rack-muted);
+    padding: 2px 6px 4px;
+}
+.pause-menu__choice {
+    text-align: left;
+    padding: 6px;
+    cursor: pointer;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    font: inherit;
+}
+.pause-menu__choice:hover:not(:disabled),
+.pause-menu__choice:focus-visible {
+    border-color: currentColor;
+    outline: none;
+}
+@media (pointer: coarse) {
+    .pause-menu__choice {
+        padding: 10px 6px;
+    }
+}
 @supports (position-area: bottom) {
-    .pause-menu { inset: auto; margin: 4px 0; position-area: bottom span-left;
-        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+    .pause-menu,
+    .worker-prs {
+        inset: auto;
+        margin: 4px 0;
+        position-try-fallbacks:
+            flip-block,
+            flip-inline,
+            flip-block flip-inline;
+    }
+    .pause-menu {
+        position-area: bottom span-left;
+    }
+    .worker-prs {
+        position-area: bottom span-right;
+    }
 }
 @media (hover: none) {
-    .row__actions { position: static; transform: none; flex: 0 0 100%; justify-content: flex-end;
-        opacity: 1; pointer-events: auto; background: transparent; border: 0; box-shadow: none; padding: 2px 0; }
+    .row__actions {
+        position: static;
+        transform: none;
+        flex: 0 0 100%;
+        justify-content: flex-end;
+        opacity: 1;
+        pointer-events: auto;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+        padding: 2px 0;
+    }
 }
 
 .worker-prs {
-    box-sizing: border-box; width: min(22rem, calc(100vw - 16px)); max-height: min(50dvh, 26rem);
-    padding: 12px; overflow: auto; white-space: normal; overflow-wrap: anywhere;
-    background: var(--rack-raised); color: var(--rack-text); border: 1px solid var(--rack-muted);
-    border-radius: 6px; box-shadow: 0 4px 18px #0006;
-}
-@supports (position-area: bottom) {
-    .worker-prs { inset: auto; margin: 4px 0; position-area: bottom span-right;
-        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+    width: min(22rem, calc(100vw - 16px));
+    max-height: min(50dvh, 26rem);
+    padding: 12px;
+    overflow: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* PR / CLEAN sit in the same row strip as ✕ but act on the BRANCH (push it,
    or clear it away once landed), so they get their own hue rather than the blue
    the session actions share. */
-.row__btn--pr { color: #8cd9b0; letter-spacing: 0.06em; }
-.row__btn--pr-open { color: #42ffa8; }
-.row__btn--pr:disabled { opacity: 0.7; cursor: default; }
+.row__btn--pr {
+    color: #8cd9b0;
+    letter-spacing: 0.06em;
+}
+.row__btn--pr-open {
+    color: #42ffa8;
+}
+.row__btn--pr:disabled {
+    opacity: 0.7;
+    cursor: default;
+}
 
 .row__btn {
     cursor: pointer;
@@ -3815,8 +5066,13 @@ span.mark__open-work { cursor: default; }
     font: inherit;
     font-size: 12px;
 }
-.row__btn:hover { background: rgba(121, 192, 255, 0.16); }
-.row__btn--danger { color: #ff7b72; border-color: rgba(255, 123, 114, 0.4); }
+.row__btn:hover {
+    background: rgba(121, 192, 255, 0.16);
+}
+.row__btn--danger {
+    color: #ff7b72;
+    border-color: rgba(255, 123, 114, 0.4);
+}
 
 /* Armed ✕: the same amber as every armed `CONFIRM?`, so an armed
    control looks identical wherever it appears in this window. Declared AFTER
@@ -3828,64 +5084,268 @@ span.mark__open-work { cursor: default; }
 }
 /* Needs the same specificity as `.row__btn:hover` above, or the armed button
    reverts to the blue hover the moment you move to click it. */
-.row__btn--armed:hover { background: rgba(248, 193, 70, 0.24); }
-.row__btn--danger:hover { background: rgba(255, 123, 114, 0.16); }
-.rack :deep(.fui-btn:not(.row__btn)) { border: 1px solid color-mix(in srgb, var(--rack-muted) 32%, transparent); border-radius: 5px; background: transparent; color: var(--rack-text); padding: 5px 8px; font: inherit; font-size: 12px; cursor: pointer; }
-.rack :deep(.fui-btn:not(.row__btn):hover:not(:disabled)) { background: var(--rack-raised); }
-.rack :deep(.fui-btn:disabled) { opacity: 0.4; cursor: not-allowed; }
-.rack .rack__project { padding: 8px 10px; font-size: 14px; font-weight: 550; background: var(--rack-raised); }
-.rack .rack__project-edit { gap: 5px; color: var(--rack-muted); }
-.rack :is(.rack__project, .rack__project-edit, .rack__settings .fui-btn)[aria-expanded="true"] { background: var(--rack-raised); border-color: var(--rack-text); color: var(--rack-text); }
-.rack__search input { border-radius: 5px; min-height: 36px; }
+.row__btn--armed:hover {
+    background: rgba(248, 193, 70, 0.24);
+}
+.row__btn--danger:hover {
+    background: rgba(255, 123, 114, 0.16);
+}
+.rack :deep(.fui-btn:not(.row__btn)) {
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 32%, transparent);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--rack-text);
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.rack :deep(.fui-btn:not(.row__btn):hover:not(:disabled)) {
+    background: var(--rack-raised);
+}
+.rack :deep(.fui-btn:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+.rack .rack__project {
+    padding: 8px 10px;
+    font-size: 14px;
+    font-weight: 550;
+    background: var(--rack-raised);
+}
+.rack .rack__project-edit {
+    gap: 5px;
+    color: var(--rack-muted);
+}
+.rack :is(.rack__project, .rack__project-edit, .rack__settings .fui-btn)[aria-expanded='true'] {
+    background: var(--rack-raised);
+    border-color: var(--rack-text);
+    color: var(--rack-text);
+}
+.rack__search input {
+    border-radius: 5px;
+    min-height: 36px;
+}
 /* Settings and launch choices may grow; the device readout owns a separate visible region. */
-.rack__body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.rack__head, .rack__search, .rack__attention, .rack__create { flex-shrink: 0; }
-.rack__session-count { font-size: 12px; font-weight: 400; color: var(--rack-muted); margin-left: 8px; }
-.rack__attention { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; padding: 8px 2px 12px; }
-.rack__summary-copy { flex: 1 1 164px; min-width: 0; margin: 0; color: var(--rack-muted); font-size: 12px; }
-.rack__weekly { flex: 1 1 142px; min-width: 0; max-width: 260px; }
-.rack__weekly-label { display: block; margin-bottom: 7px; color: var(--rack-muted); font-size: 11px; }
-.rack__weekly-profiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
-.rack__weekly-profile { display: flex; align-items: baseline; gap: 5px; min-width: 0; color: var(--rack-muted); font-size: 11px; }
-.rack__weekly-profile span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rack__weekly-profile b { margin-left: auto; color: var(--rack-text); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
-.rack__weekly-profile--warn b { color: var(--fui-warn, #f8c146); }
-.rack__weekly-profile--out b { color: #ff7b72; }
+.rack__body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+.rack__head,
+.rack__search,
+.rack__attention,
+.rack__create {
+    flex-shrink: 0;
+}
+.rack__session-count {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--rack-muted);
+    margin-left: 8px;
+}
+.rack__attention {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 8px 2px 12px;
+}
+.rack__summary-copy {
+    flex: 1 1 164px;
+    min-width: 0;
+    margin: 0;
+    color: var(--rack-muted);
+    font-size: 12px;
+}
+.rack__weekly {
+    flex: 1 1 142px;
+    min-width: 0;
+    max-width: 260px;
+}
+.rack__weekly-label {
+    display: block;
+    margin-bottom: 7px;
+    color: var(--rack-muted);
+    font-size: 11px;
+}
+.rack__weekly-profiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+}
+.rack__weekly-profile {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    color: var(--rack-muted);
+    font-size: 11px;
+}
+.rack__weekly-profile span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.rack__weekly-profile b {
+    margin-left: auto;
+    color: var(--rack-text);
+    font-weight: 600;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.rack__weekly-profile--warn b {
+    color: var(--fui-warn, #f8c146);
+}
+.rack__weekly-profile--out b {
+    color: #ff7b72;
+}
 /* With no summary beside it the allowance has the row to itself: one line of profiles, not two.
    Each number sits against its own label there. Pushed to its cell's far edge, as in the two
    narrow columns, it lands beside the NEXT profile's label and reads as that one's. */
-.rack__weekly:only-child { max-width: none; }
-.rack__weekly:only-child .rack__weekly-profiles { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
-.rack__weekly:only-child .rack__weekly-profile b { margin-left: 0; }
-.rack__create-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent); border-radius: 6px; background: var(--rack-raised); color: var(--rack-text); font: inherit; cursor: pointer; }
-.rack__launch-options { padding: 10px 2px 4px; }
-.rack__profiles { padding: 8px; background: var(--rack-raised); border-radius: 6px; }
-.rack__profiles p { font-size: 12px; margin: 5px 0 10px; }
-.rack__profile-setting { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
-.rack__profile-setting small { margin-left: 6px; color: var(--rack-muted); }
-.rack__devices { max-height: 35%; min-height: 36px; }
+.rack__weekly:only-child {
+    max-width: none;
+}
+.rack__weekly:only-child .rack__weekly-profiles {
+    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+}
+.rack__weekly:only-child .rack__weekly-profile b {
+    margin-left: 0;
+}
+.rack__create-toggle {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
+    border-radius: 6px;
+    background: var(--rack-raised);
+    color: var(--rack-text);
+    font: inherit;
+    cursor: pointer;
+}
+.rack__launch-options {
+    padding: 10px 2px 4px;
+}
+.rack__profiles {
+    padding: 8px;
+    background: var(--rack-raised);
+    border-radius: 6px;
+}
+.rack__profiles p {
+    font-size: 12px;
+    margin: 5px 0 10px;
+}
+.rack__profile-setting {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+}
+.rack__profile-setting small {
+    margin-left: 6px;
+    color: var(--rack-muted);
+}
+.rack__devices {
+    max-height: 35%;
+    min-height: 36px;
+}
 /* A directory heading starts where its rows' marks start and ends where their last column ends,
    a size above the session names it gathers. The toggle's own padding is taken back on both sides. */
-.rack .row--directory { margin-top: 0; padding: 4px 6px; border-bottom: 0;
-    color: var(--color-accent-green, #a9e2c9); font-size: 17px; font-weight: 600; }
-.row__directory-toggle { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0;
-    padding: 4px 6px; margin: 0 -6px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.row__directory-toggle:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); box-shadow: inset 2px 0 currentColor; }
-.row__directory-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row__directory-count { margin-left: auto; font-size: 12px; opacity: 0.75; }
-.row__directory-arrow { width: 10px; opacity: 0.85; }
-@media (pointer: coarse) { .row__directory-toggle { min-height: 40px; } }
-.row__name { font-size: 15px; font-weight: 550; }
-.row__who, .row__ctx-col { font-size: 11px; }
-.row__who { color: var(--rack-muted); }
-.rack :is(button, input):focus-visible { outline: 2px solid var(--color-accent-green, #93ffd4); outline-offset: 2px; }
-@media (pointer: coarse) { .rack__create-toggle, .rack__profile-setting button { min-height: 44px; } }
+.rack .row--directory {
+    margin-top: 0;
+    padding: 4px 6px;
+    border-bottom: 0;
+    color: var(--color-accent-green, #a9e2c9);
+    font-size: 17px;
+    font-weight: 600;
+}
+.row__directory-toggle {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 4px 6px;
+    margin: 0 -6px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.row__directory-toggle:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    box-shadow: inset 2px 0 currentColor;
+}
+.row__directory-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.row__directory-count {
+    margin-left: auto;
+    font-size: 12px;
+    opacity: 0.75;
+}
+.row__directory-arrow {
+    width: 10px;
+    opacity: 0.85;
+}
+@media (pointer: coarse) {
+    .row__directory-toggle {
+        min-height: 40px;
+    }
+}
+.row__name {
+    font-size: 15px;
+    font-weight: 550;
+}
+.row__who,
+.row__ctx-col {
+    font-size: 11px;
+}
+.row__who {
+    color: var(--rack-muted);
+}
+.rack :is(button, input):focus-visible {
+    outline: 2px solid var(--color-accent-green, #93ffd4);
+    outline-offset: 2px;
+}
+@media (pointer: coarse) {
+    .rack__create-toggle,
+    .rack__profile-setting button {
+        min-height: 44px;
+    }
+}
 @media (hover: hover) and (pointer: fine) {
-    .rack--dense .row--session { min-height: 26px; padding-block: 1px; row-gap: 2px; }
-    .rack--dense .row--cohort { margin-top: 2px; padding-block: 2px; }
-    .rack--dense .row__directory-toggle { padding-block: 1px; }
-    .rack--dense .row__family-toggle { min-height: 24px; }
-    .rack--dense .row--session:not(.row--service, .row--focused) .row__main > .row__text { display: none; }
+    .rack--dense .row--session {
+        min-height: 26px;
+        padding-block: 1px;
+        row-gap: 2px;
+    }
+    .rack--dense .row--cohort {
+        margin-top: 2px;
+        padding-block: 2px;
+    }
+    .rack--dense .row__directory-toggle {
+        padding-block: 1px;
+    }
+    .rack--dense .row__family-toggle {
+        min-height: 24px;
+    }
+    .rack--dense .row--session:not(.row--service, .row--focused) .row__main > .row__text {
+        display: none;
+    }
 }
 </style>
 
@@ -3896,39 +5356,151 @@ span.mark__open-work { cursor: default; }
 .row:is(.row--family, .row--child):not(.row--focused) {
     border-left-color: color-mix(in srgb, var(--family-color) 56%, transparent);
 }
-.row--family { border-top: 1px solid color-mix(in srgb, var(--family-color) 22%, transparent); }
-.row__family-toggle { flex-shrink: 0; cursor: pointer; min-width: 28px; min-height: 28px; padding: 0 4px; gap: 2px; }
-.row__family-toggle .fui-key { margin-left: 0; }
-.row__family-toggle--folded { color: var(--color-accent-green, #93ffd4); }
-@media (pointer: coarse) { .row__family-toggle { min-width: 44px; min-height: 44px; } }
-.rack__head > [aria-pressed="true"] { border-color: var(--color-accent-green, #93ffd4); }
-.rack__icon { display: inline-flex; align-items: center; justify-content: center; }
+.row--family {
+    border-top: 1px solid color-mix(in srgb, var(--family-color) 22%, transparent);
+}
+.row__family-toggle {
+    flex-shrink: 0;
+    cursor: pointer;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 4px;
+    gap: 2px;
+}
+.row__family-toggle .fui-key {
+    margin-left: 0;
+}
+.row__family-toggle--folded {
+    color: var(--color-accent-green, #93ffd4);
+}
+@media (pointer: coarse) {
+    .row__family-toggle {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
+.rack__head > [aria-pressed='true'] {
+    border-color: var(--color-accent-green, #93ffd4);
+}
+.rack__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
 /* The ⚙'s update dot (`update_note`). Colour is the level, and never the only signal: the button's
    name and the tray's line say it in words. BUSY blinks in two held states, and only while the
    page's motion is on (`.fui-motion-off`: owned by styles/fui-panel.css — see the note there). */
-.rack__head > .rack__icon { position: relative; }
-.rack__update-dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--rack-surface); background: var(--color-accent-green, #93ffd4); }
-.rack__update-dot--held { background: var(--fui-warn, #f8c146); }
-html:not(.fui-motion-off) .rack__update-dot--busy { animation: rack-update-busy 1.2s steps(2, jump-none) infinite; }
-@keyframes rack-update-busy { from { opacity: 1; } to { opacity: 0.3; } }
-.rack__update { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--color-accent-green, #93ffd4) 45%, transparent); border-radius: 3px; font-size: 12px; }
-.rack__update--held { border-color: color-mix(in srgb, var(--fui-warn, #f8c146) 55%, transparent); }
-.rack__update-text { min-width: 0; overflow-wrap: anywhere; letter-spacing: 0.02em; }
-.rack__update .fui-btn { flex: 0 0 auto; }
-.rack__icon svg { width: 14px; height: 14px; fill: currentColor; }
-/* LABEL: a glyph sized to sit level with the ✕ text beside it. */
-.rack__icon.row__btn--label svg { width: 12px; height: 12px; }
-
-.rack .rack__head { gap: 6px; }
-.rack .rack__head .rack__icon { min-height: 32px; min-width: 32px; gap: 6px; border-radius: 7px; }
-.rack .rack__head .rack__settings-button {
-    background: #224538; border-color: #558878; color: #b2f6df; padding-inline: 10px;
-    font: 600 14px/1.25 system-ui; text-transform: none; letter-spacing: normal;
+.rack__head > .rack__icon {
+    position: relative;
 }
-.rack .rack__weekly-label, .rack__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
-.rack__tools { justify-content: start; }
-.rack .rack__weekly-profile { position: relative; padding-bottom: 5px; }
-.rack__weekly-profile i { position: absolute; bottom: 0; left: 0; height: 3px; background: #88d9bf; border-radius: 4px; }
-.rack .rack__settings { background: var(--rack-base); border-radius: 10px; padding: 14px; font-size: 14px; }
-@media (pointer: coarse) { .rack .rack__head .rack__icon { min-height: 44px; min-width: 44px; } }
+.rack__update-dot {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid var(--rack-surface);
+    background: var(--color-accent-green, #93ffd4);
+}
+.rack__update-dot--held {
+    background: var(--fui-warn, #f8c146);
+}
+html:not(.fui-motion-off) .rack__update-dot--busy {
+    animation: rack-update-busy 1.2s steps(2, jump-none) infinite;
+}
+@keyframes rack-update-busy {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0.3;
+    }
+}
+.rack__update {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid color-mix(in srgb, var(--color-accent-green, #93ffd4) 45%, transparent);
+    border-radius: 3px;
+    font-size: 12px;
+}
+.rack__update--held {
+    border-color: color-mix(in srgb, var(--fui-warn, #f8c146) 55%, transparent);
+}
+.rack__update-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    letter-spacing: 0.02em;
+}
+.rack__update .fui-btn {
+    flex: 0 0 auto;
+}
+.rack__icon svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
+/* LABEL: a glyph sized to sit level with the ✕ text beside it. */
+.rack__icon.row__btn--label svg {
+    width: 12px;
+    height: 12px;
+}
+
+.rack .rack__head {
+    gap: 6px;
+}
+.rack .rack__head .rack__icon {
+    min-height: 32px;
+    min-width: 32px;
+    gap: 6px;
+    border-radius: 7px;
+}
+.rack .rack__head .rack__settings-button {
+    background: #224538;
+    border-color: #558878;
+    color: #b2f6df;
+    padding-inline: 10px;
+    font: 600 14px/1.25 system-ui;
+    text-transform: none;
+    letter-spacing: normal;
+}
+.rack .rack__weekly-label,
+.rack__tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+.rack__tools {
+    justify-content: start;
+}
+.rack .rack__weekly-profile {
+    position: relative;
+    padding-bottom: 5px;
+}
+.rack__weekly-profile i {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: #88d9bf;
+    border-radius: 4px;
+}
+.rack .rack__settings {
+    background: var(--rack-base);
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 14px;
+}
+@media (pointer: coarse) {
+    .rack .rack__head .rack__icon {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
 </style>

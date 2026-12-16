@@ -18,12 +18,18 @@
                     :aria-expanded="b.expanded"
                     :title="b.title"
                     @click.stop="b.press"
-                >{{ b.label }}</button>
+                >
+                    {{ b.label }}
+                </button>
                 <p v-else-if="b.kind === 'woke'" class="lr-wake" :title="b.note.title">
-                    <span class="lr-wake__tag">{{ b.note.tag }}</span>{{ b.note.line }}.<template v-if="b.ask_follows"> Your last prompt:</template>
+                    <span class="lr-wake__tag">{{ b.note.tag }}</span>{{ b.note.line }}.<template v-if="b.ask_follows">
+                        Your last prompt:</template
+                    >
                 </p>
                 <article v-else class="lc-msg" :class="b.variant ? `lc-msg--${b.variant}` : ''">
-                    <p class="lc-head" :title="b.title">{{ b.head }}<span v-if="b.age" class="lc-age"> · {{ b.age }}</span></p>
+                    <p class="lc-head" :title="b.title">
+                        {{ b.head }}<span v-if="b.age" class="lc-age"> · {{ b.age }}</span>
+                    </p>
                     <AgentMessage :text="b.text" mode="full" :whole="b.whole" />
                 </article>
             </template>
@@ -88,8 +94,18 @@ import {
  * conversation, so nothing is looked up: the reader draws its request and the closing, and says why that is all.
  */
 const props = withDefaults(
-    defineProps<{ text: string; read?: ReviewRead | null; at: string | null; open: boolean; turn?: HistoryTurn | null; joining?: boolean; now?: number; part?: 'whole' | 'turn'; written?: string | null }>(),
-    { read: null, turn: undefined, joining: false, now: undefined, part: 'whole', written: null },
+    defineProps<{
+        text: string;
+        read?: ReviewRead | null;
+        at: string | null;
+        open: boolean;
+        turn?: HistoryTurn | null;
+        joining?: boolean;
+        now?: number;
+        part?: 'whole' | 'turn';
+        written?: string | null;
+    }>(),
+    { read: null, turn: undefined, joining: false, now: undefined, part: 'whole', written: null }
 );
 const emit = defineEmits<{ found: [found: FoundHead] }>();
 const context = ref<TurnContext | null>(null);
@@ -100,13 +116,17 @@ const show_earlier = ref(false);
 const show_turn = ref(false);
 const show_read = ref(false);
 
-const linked = computed(() => (context_source(props.turn, false) === 'linked' ? props.turn ?? null : null));
+const linked = computed(() => (context_source(props.turn, false) === 'linked' ? (props.turn ?? null) : null));
 const linked_tail = computed(() => linked.value?.closing_tail ?? null);
 const layout = computed(() => {
     const current = context.value;
     if (!current?.ok) return null;
     const turn = linked.value;
-    return reader_layout(current.messages, current.closing_seq, turn ? { request_seq: turn.request?.seq ?? null, ask: turn.ask ?? undefined } : {});
+    return reader_layout(
+        current.messages,
+        current.closing_seq,
+        turn ? { request_seq: turn.request?.seq ?? null, ask: turn.ask ?? undefined } : {}
+    );
 });
 /** The reply Laya read: what the message is looked up by and measured against. A state that holds a request opens
  *  with it, so its whole text would find the operator's prompt, not the closing. */
@@ -130,7 +150,16 @@ const REVEAL_PAGES = 3;
 type Block =
     | { kind: 'more'; key: string; label: string; title?: string; expanded?: boolean; loads: boolean; press: () => void }
     | { kind: 'woke'; key: string; note: WakeNote; ask_follows: boolean }
-    | { kind: 'msg'; key: string; head: string; age: string | null; title?: string; variant?: 'ask' | 'closing'; text: string; whole?: boolean };
+    | {
+          kind: 'msg';
+          key: string;
+          head: string;
+          age: string | null;
+          title?: string;
+          variant?: 'ask' | 'closing';
+          text: string;
+          whole?: boolean;
+      };
 
 const LOAD_TITLE = 'Load the previous 30 messages';
 /** "Graded" on this page means the operator's grade, so the message Laya scored never says it. */
@@ -145,8 +174,29 @@ const blocks = computed<Block[]>(() => {
     const current = context.value;
     const at = layout.value;
     if (props.written !== null) {
-        const closing: Block = { kind: 'msg', key: 'closing', head: READ_HEAD, title: CLOSING_TITLE, age: null, variant: 'closing', text: props.text };
-        return props.written ? [{ kind: 'msg', key: 'ask', head: 'REQUEST · AS WRITTEN', title: WRITTEN_TITLE, age: null, variant: 'ask', text: props.written }, closing] : [closing];
+        const closing: Block = {
+            kind: 'msg',
+            key: 'closing',
+            head: READ_HEAD,
+            title: CLOSING_TITLE,
+            age: null,
+            variant: 'closing',
+            text: props.text,
+        };
+        return props.written
+            ? [
+                  {
+                      kind: 'msg',
+                      key: 'ask',
+                      head: 'REQUEST · AS WRITTEN',
+                      title: WRITTEN_TITLE,
+                      age: null,
+                      variant: 'ask',
+                      text: props.written,
+                  },
+                  closing,
+              ]
+            : [closing];
     }
     if (!current) return [];
     if (!current.ok || !at) {
@@ -154,18 +204,45 @@ const blocks = computed<Block[]>(() => {
         // it read ahead of it.
         const tail = linked_tail.value;
         const asked = props.read?.request;
-        const request: Block[] = !tail && asked ? [{ kind: 'msg', key: 'ask', head: REQUEST_READ_HEAD, title: REQUEST_READ_TITLE, age: null, variant: 'ask', text: asked }] : [];
-        return [...request, { kind: 'msg', key: 'closing', head: tail ? closing_head.value : READ_HEAD, title: CLOSING_TITLE, age: null, variant: 'closing', text: tail ?? reply.value }];
+        const request: Block[] =
+            !tail && asked
+                ? [{ kind: 'msg', key: 'ask', head: REQUEST_READ_HEAD, title: REQUEST_READ_TITLE, age: null, variant: 'ask', text: asked }]
+                : [];
+        return [
+            ...request,
+            {
+                kind: 'msg',
+                key: 'closing',
+                head: tail ? closing_head.value : READ_HEAD,
+                title: CLOSING_TITLE,
+                age: null,
+                variant: 'closing',
+                text: tail ?? reply.value,
+            },
+        ];
     }
     const turn = linked.value;
     // The turn's opener heads by its turn's origin, not its role: owned by turn-context.ts `role_head` — see the note there.
     const msg = (m: ReaderMessage): Block => ({
-        kind: 'msg', key: `m${m.seq}`, age: age_of(m.ts), text: m.text, whole: true,
+        kind: 'msg',
+        key: `m${m.seq}`,
+        age: age_of(m.ts),
+        text: m.text,
+        whole: true,
         head: role_head(m.role, turn && m.seq === turn.request?.seq ? turn.woke_by : null),
     });
     const out: Block[] = [];
     const ask: Block | null = at.ask
-        ? { kind: 'msg', key: 'ask', head: 'YOU ASKED', title: 'The request this turn answered', age: age_of(at.ask.ts), variant: 'ask', text: at.ask.text, whole: true }
+        ? {
+              kind: 'msg',
+              key: 'ask',
+              head: 'YOU ASKED',
+              title: 'The request this turn answered',
+              age: age_of(at.ask.ts),
+              variant: 'ask',
+              text: at.ask.text,
+              whole: true,
+          }
         : null;
     const woke = (ask_follows: boolean): Block[] => {
         const note = wake_note(turn?.woke_by, turn?.request?.text);
@@ -176,18 +253,34 @@ const blocks = computed<Block[]>(() => {
     if (whole && show_earlier.value) {
         // In time order: what came before the ask, the ask, the agent's earlier answers to it, then what woke this turn.
         if (hidden_earlier.value > 0) {
-            out.push({ kind: 'more', key: 'earlier', label: busy.value ? 'Loading…' : `⋯ ${count_of(hidden_earlier.value, 'earlier message')}`, title: LOAD_TITLE, loads: true, press: () => void earlier() });
+            out.push({
+                kind: 'more',
+                key: 'earlier',
+                label: busy.value ? 'Loading…' : `⋯ ${count_of(hidden_earlier.value, 'earlier message')}`,
+                title: LOAD_TITLE,
+                loads: true,
+                press: () => void earlier(),
+            });
         }
         out.push(...at.earlier.map(msg), ...(ask ? [ask] : []), ...at.after_ask.map(msg), ...woke(false));
     } else if (whole) {
         if (at.earlier_count > 0) {
-            out.push({ kind: 'more', key: 'reveal', label: `⋯ ${count_of(at.earlier_count, 'earlier message')}`, loads: false, press: () => void reveal_earlier() });
+            out.push({
+                kind: 'more',
+                key: 'reveal',
+                label: `⋯ ${count_of(at.earlier_count, 'earlier message')}`,
+                loads: false,
+                press: () => void reveal_earlier(),
+            });
         }
         out.push(...woke(ask !== null), ...(ask ? [ask] : []));
     }
     if (at.in_turn_count > 0) {
         out.push({
-            kind: 'more', key: 'turn', expanded: show_turn.value, loads: false,
+            kind: 'more',
+            key: 'turn',
+            expanded: show_turn.value,
+            loads: false,
             label: `${show_turn.value ? '▾' : '⋯'} ${count_of(at.in_turn_count, 'message')} in this turn`,
             press: () => (show_turn.value = !show_turn.value),
         });
@@ -195,12 +288,28 @@ const blocks = computed<Block[]>(() => {
     if (show_turn.value) {
         const missing = at.in_turn_count - at.in_turn.length;
         if (missing > 0) {
-            out.push({ kind: 'more', key: 'turn-rest', label: busy.value ? 'Loading…' : `⋯ ${count_of(missing, 'more message')} in this turn`, title: LOAD_TITLE, loads: true, press: () => void earlier() });
+            out.push({
+                kind: 'more',
+                key: 'turn-rest',
+                label: busy.value ? 'Loading…' : `⋯ ${count_of(missing, 'more message')} in this turn`,
+                title: LOAD_TITLE,
+                loads: true,
+                press: () => void earlier(),
+            });
         }
         out.push(...at.in_turn.map(msg));
     }
     // part 'turn': the turn's own line right above already says Agent and its age.
-    out.push({ kind: 'msg', key: 'closing', head: closing_head.value, title: CLOSING_TITLE, age: whole ? age_of(at.closing?.ts) : null, variant: 'closing', text: closing_text.value, whole: at.closing !== null });
+    out.push({
+        kind: 'msg',
+        key: 'closing',
+        head: closing_head.value,
+        title: CLOSING_TITLE,
+        age: whole ? age_of(at.closing?.ts) : null,
+        variant: 'closing',
+        text: closing_text.value,
+        whole: at.closing !== null,
+    });
     return out;
 });
 
@@ -227,7 +336,8 @@ async function load(): Promise<void> {
     const token = ++generation;
     loading.value = true;
     error.value = '';
-    const found = source === 'linked' && props.turn ? await load_linked_context(props.turn) : await load_turn_context(reply.value, props.at);
+    const found =
+        source === 'linked' && props.turn ? await load_linked_context(props.turn) : await load_turn_context(reply.value, props.at);
     if (token !== generation) return;
     context.value = found;
     loading.value = false;
@@ -299,13 +409,22 @@ watch(identity, () => {
     if (props.open) void load();
 });
 // A reader that waited on the join loads once it lands, linked or not (a link that landed has already restarted it).
-watch(() => props.joining, (now_joining) => {
-    if (!now_joining && waiting) void load();
+watch(
+    () => props.joining,
+    (now_joining) => {
+        if (!now_joining && waiting) void load();
+    }
+);
+watch(
+    () => props.open,
+    (wanted) => {
+        if (wanted && !context.value && !loading.value) void load();
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => {
+    generation++;
 });
-watch(() => props.open, (wanted) => {
-    if (wanted && !context.value && !loading.value) void load();
-}, { immediate: true });
-onBeforeUnmount(() => { generation++; });
 </script>
 
 <style scoped>

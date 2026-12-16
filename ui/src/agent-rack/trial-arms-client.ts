@@ -105,8 +105,7 @@ export function parse_trial_action(value: unknown): TrialAction | null {
 
 type Raw = Record<string, unknown>;
 const is_object = (value: unknown): value is Raw => typeof value === 'object' && value !== null && !Array.isArray(value);
-const count = (value: unknown): number | null =>
-    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+const count = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 /** A figure the bridge may leave null: a number at or above zero, else null. */
 const figure = (value: unknown): Figure => count(value);
 
@@ -193,11 +192,7 @@ export function parse_trial_report(body: unknown): TrialReport | null {
 }
 
 /** `ok` with a report, `off` (403: the switch went off), `missing` (404: a bridge before the route), or a failure. */
-export type TrialRead =
-    | { kind: 'ok'; report: TrialReport }
-    | { kind: 'off' }
-    | { kind: 'missing' }
-    | { kind: 'failed'; error: string };
+export type TrialRead = { kind: 'ok'; report: TrialReport } | { kind: 'off' } | { kind: 'missing' } | { kind: 'failed'; error: string };
 
 function error_of(body: unknown, fallback: string): string {
     const said = is_object(body) && typeof body.error === 'string' ? body.error : fallback;
@@ -207,7 +202,7 @@ function error_of(body: unknown, fallback: string): string {
 export async function fetch_trial_arms(
     base_url: BaseUrl,
     fetch_impl: NonNullable<PollerIoDeps['fetch_impl']>,
-    sample: TrialSample,
+    sample: TrialSample
 ): Promise<TrialRead> {
     let response: Response;
     try {

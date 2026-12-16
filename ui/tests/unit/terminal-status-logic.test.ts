@@ -142,7 +142,7 @@ test('upgrades commit instantly; downgrades wait out the debounce', () => {
 });
 
 test('flapping resets the downgrade hold', () => {
-    let { tracker } = run(new_tracker(), ['busy', 'free', 'busy', 'free']);
+    const { tracker } = run(new_tracker(), ['busy', 'free', 'busy', 'free']);
     assert.equal(display_state(tracker), 'busy'); // never saw 2 consecutive frees
 });
 
@@ -153,11 +153,10 @@ test('attention fires once after debounce_polls consecutive polls', () => {
 });
 
 test('busy→free while unwatched raises done until mark_seen', () => {
-    let { tracker, fired_done } = run(new_tracker(), ['busy', 'free', 'free'], { watching: false });
+    const { tracker, fired_done } = run(new_tracker(), ['busy', 'free', 'free'], { watching: false });
     assert.equal(fired_done, 1);
     assert.equal(display_state(tracker), 'done');
-    tracker = mark_seen(tracker);
-    assert.equal(display_state(tracker), 'free');
+    assert.equal(display_state(mark_seen(tracker)), 'free');
 });
 
 test('busy→free while watching never raises done', () => {

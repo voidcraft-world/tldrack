@@ -84,11 +84,11 @@ describe('the door to the window', () => {
         assert.equal(pages.DECISIONS_PAGE, 'decisions.html');
         const read = (path: string): string => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
         const card = read('agent-rack/LeadDecisionsCard.vue');
-        assert.match(card, /v-if="!reader"[\s\S]{0,400}emit\('pop_out'\)[\s\S]{0,40}>POP OUT</);
+        assert.match(card, /v-if="!reader"[\s\S]{0,400}emit\('pop_out'\)[\s\S]{0,40}>\s*POP OUT\s*</);
         const rack = read('agent-rack/AgentRackComponent.vue');
         assert.match(rack, /@pop_out="open_decisions_window"/);
         assert.match(rack, /new URL\(DECISIONS_PAGE, window\.location\.href\)/);
-        assert.match(read('decisions/DecisionsPage.vue'), /<LeadDecisionsCard reader /);
+        assert.match(read('decisions/DecisionsPage.vue'), /<LeadDecisionsCard\s+reader\s/);
     });
 
     test('the window answers through the rack\'s own verbs: it posts nothing of its own', () => {

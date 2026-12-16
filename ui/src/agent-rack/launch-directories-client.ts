@@ -1,6 +1,7 @@
 /** Directory Settings travel with the rack surface, including framed and bus mounts. Launches
  * still go to their existing pane owner; only the selected cwd is added to the `new` argument. */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
+import { launch_settings_request } from './launch-settings-request.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { watch_page_return, type PageReturn } from './page-return.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';
@@ -40,7 +41,7 @@ export function with_launch_directories(
     base: RackTransport,
     base_url: BaseUrl,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args),
-    env: LaunchDirectoriesEnv = {},
+    env: LaunchDirectoriesEnv = {}
 ): RackTransport {
     const watch_return = env.watch_return ?? ((on_return) => watch_page_return(on_return));
     const now = env.now ?? (() => Date.now());
@@ -71,25 +72,24 @@ export function with_launch_directories(
         checked = now();
         emit();
         try {
-            const response = await fetch_impl(base_url('/launch-directories'), {
-                ...(saving ? { method: 'POST', body: value, headers: { 'Content-Type': 'application/json' } } : {}),
-                signal: AbortSignal.timeout(5000),
+            const data = await launch_settings_request(fetch_impl, base_url('/launch-directories'), value, launch_directories_schema, {
+                restart: 'Restart the bridge to configure launch directories',
+                failed: 'Could not load launch directories',
+                invalid: 'The bridge returned invalid launch directories',
             });
-            if (!response.ok) {
-                if (response.status === 404) throw new Error('Restart the bridge to configure launch directories');
-                const body = await response.json().catch(() => null);
-                throw new Error(typeof body?.error === 'string' ? body.error : 'Could not load launch directories');
-            }
-            const parsed = launch_directories_schema.safeParse(await response.json());
-            if (!parsed.success) throw new Error('The bridge returned invalid launch directories');
             if (version === generation) {
-                view = { state: parsed.data, saving: false, error: null, saved: saving || view.saved };
+                view = { state: data, saving: false, error: null, saved: saving || view.saved };
                 owed = false;
             }
         } catch (error) {
             if (!saving) owed = true;
-            if (version === generation) view = { ...view, saving: false, saved: false,
-                error: error instanceof Error ? error.message.slice(0, 240) : 'Launch directories are unavailable' };
+            if (version === generation)
+                view = {
+                    ...view,
+                    saving: false,
+                    saved: false,
+                    error: error instanceof Error ? error.message.slice(0, 240) : 'Launch directories are unavailable',
+                };
         } finally {
             if (!saving) reading = false;
             emit();

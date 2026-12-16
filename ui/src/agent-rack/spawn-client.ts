@@ -98,8 +98,13 @@ export function parse_launch_request(value: string): LaunchRequest | null {
     if (candidate.profile !== null && typeof candidate.profile !== 'string') return null;
     const request: LaunchRequest = { profile: candidate.profile };
     if (candidate.cwd !== undefined) {
-        if (typeof candidate.cwd !== 'string' || !candidate.cwd.startsWith('/') || candidate.cwd.length > 4096
-            || /[\x00-\x1f\x7f]/.test(candidate.cwd)) return null;
+        if (
+            typeof candidate.cwd !== 'string' ||
+            !candidate.cwd.startsWith('/') ||
+            candidate.cwd.length > 4096 ||
+            /[\x00-\x1f\x7f]/.test(candidate.cwd)
+        )
+            return null;
         request.cwd = candidate.cwd;
     }
     if (candidate.runner_trial !== undefined) {
@@ -118,7 +123,7 @@ export interface SpawnOutcome {
 export async function spawn_session(
     base_url: BaseUrl,
     request: SpawnRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<SpawnOutcome> {
     try {
         const response = await fetch_impl(base_url('/spawn'), {
@@ -191,11 +196,7 @@ interface LaunchChoice {
 
 /** AUTO when asked for and the bridge can pick, else `profile` when it is
  *  launchable, else the default, else the first launchable one. */
-function choose_launch(
-    profile: string | null,
-    profiles: readonly ProfileInfo[],
-    pick: LaunchPick | undefined,
-): LaunchChoice | null {
+function choose_launch(profile: string | null, profiles: readonly ProfileInfo[], pick: LaunchPick | undefined): LaunchChoice | null {
     if (profile === AUTO_PROFILE_ID && pick?.id) {
         // The bridge re-picks on arrival; the current pick is only the row's
         // best guess until the snapshot names the real profile.

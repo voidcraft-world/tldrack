@@ -9,13 +9,19 @@ export const ACTIVITY_HISTORIES: InjectionKey<ReadonlyMap<string, ActivityHistor
 export function provide_activity_history(scope: string) {
     const key = 'tldrack:activity-history:v1:' + scope;
     let raw = null;
-    try { raw = sessionStorage.getItem(key); } catch { /* Storage blocked. */ }
+    try {
+        raw = sessionStorage.getItem(key);
+    } catch {
+        /* Storage blocked. */
+    }
     const histories = shallowReactive(restore_histories(raw));
     provide(ACTIVITY_HISTORIES, histories);
     function save(): void {
         try {
             sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(histories)));
-        } catch { /* Storage blocked or full. The live map still works. */ }
+        } catch {
+            /* Storage blocked or full. The live map still works. */
+        }
     }
     window.addEventListener('pagehide', save);
     onBeforeUnmount(() => {

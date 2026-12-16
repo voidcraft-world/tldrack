@@ -19,7 +19,6 @@ export function create_bus_transport(): RackTransport {
     const bus = useWindowBus();
     return {
         send: (action, session, value) => bus.post(COMPANION_BUS.RACK_ACTION, { action, session, value }),
-        subscribe: (on_payload) =>
-            bus.on(COMPANION_BUS.RACK_DATA, (payload) => on_payload(payload as RackPayload)),
+        subscribe: (on_payload) => bus.on(COMPANION_BUS.RACK_DATA, (payload) => on_payload(payload as RackPayload)),
     };
 }

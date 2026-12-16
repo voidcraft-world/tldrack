@@ -31,7 +31,13 @@ export function switch_notes(view: FeaturesView | null, problem: SwitchProblem |
     if (write_error) out.push({ key: 'write', tone: 'bad', label: 'NOT SAVED', text: write_error });
     if (problem) {
         // With a list on screen the list is the last good answer, and the note says it was not read again.
-        out.push({ key: 'problem', tone: problem.restart ? 'warn' : 'bad', urgent: true, label: view ? 'NOT RE-READ' : 'NO SWITCHES', text: problem.text });
+        out.push({
+            key: 'problem',
+            tone: problem.restart ? 'warn' : 'bad',
+            urgent: true,
+            label: view ? 'NOT RE-READ' : 'NO SWITCHES',
+            text: problem.text,
+        });
     }
     if (view?.error) out.push({ key: 'file', tone: 'warn', urgent: true, label: 'SWITCHES FILE', text: view.error });
     if (view?.unreadable) {

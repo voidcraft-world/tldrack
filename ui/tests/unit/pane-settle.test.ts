@@ -30,7 +30,7 @@ function harness(grace = 800, cap = 8000) {
     const timers = fake_timers();
     let changes = 0;
     const settle = create_pane_settle({
-        on_change: () => void changes++,
+        on_change: () => { changes++; },
         grace_ms: () => grace,
         cap_ms: () => cap,
         timers,

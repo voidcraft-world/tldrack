@@ -56,7 +56,14 @@ import { OFFICE_CHROME, dispose_sprite, nameplate_sprite, text_texture, type Lab
 import { resource_readout, type OfficeResources } from './office-resources.ts';
 import { OfficeIsland, OFFICE_ISLAND_LIFT, OFFICE_WATER_LEVEL, WATER_WRAP_S, float_phase, island_float } from './office-island.ts';
 import { island_status } from './island-status.ts';
-import { OFFICE_GEOMETRY, waiting_words, type OfficeBandKey, type OfficeDesk, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
+import {
+    OFFICE_GEOMETRY,
+    waiting_words,
+    type OfficeBandKey,
+    type OfficeDesk,
+    type OfficeLayout,
+    type OfficeRoom,
+} from './agent-office-logic.ts';
 import type { BoardLine, OfficeMachine } from './office-board.ts';
 import { OfficeDeviceBench } from './office-device-bench.ts';
 
@@ -242,8 +249,10 @@ class OfficeRig {
     private label_lines = 1;
     private label_alpha = 1;
     private label_target_alpha = 1;
-    private readonly leader = new Line(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3)),
-        new LineBasicMaterial({ color: PALETTE.chrome, transparent: true, opacity: 0.5, depthWrite: false }));
+    private readonly leader = new Line(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3)),
+        new LineBasicMaterial({ color: PALETTE.chrome, transparent: true, opacity: 0.5, depthWrite: false })
+    );
     private island: OfficeIsland | null = null;
     private label_key = '';
     private screen_key = '';
@@ -260,7 +269,7 @@ class OfficeRig {
         kind: OfficeDesk['agent']['kind'],
         parts: OfficeParts,
         shared: { hitbox: MeshBasicMaterial },
-        floating_names: boolean,
+        floating_names: boolean
     ) {
         this.session = session;
         this.kind = kind;
@@ -446,11 +455,17 @@ class OfficeRig {
         const label_key = `${agent.emoji}|${agent.label}|${doing}|${this.state_hex}|${agent.lead}|${agent.focused}|${island?.label ?? ''}`;
         if (this.floating_names && label_key !== this.label_key) {
             this.label_key = label_key;
-            this.set_nameplate([
-                { text: `${agent.focused ? '▸ ' : agent.lead ? '★ ' : ''}${agent.emoji ? `${agent.emoji} ` : ''}${agent.label}`, color: session_label_color(agent.session) },
-                ...(doing ? [{ text: `● ${doing}`, color: hex_css(this.state_hex) }] : []),
-                ...(island ? [{ text: island.label, color: island.color }] : []),
-            ], agent.focused);
+            this.set_nameplate(
+                [
+                    {
+                        text: `${agent.focused ? '▸ ' : agent.lead ? '★ ' : ''}${agent.emoji ? `${agent.emoji} ` : ''}${agent.label}`,
+                        color: session_label_color(agent.session),
+                    },
+                    ...(doing ? [{ text: `● ${doing}`, color: hex_css(this.state_hex) }] : []),
+                    ...(island ? [{ text: island.label, color: island.color }] : []),
+                ],
+                agent.focused
+            );
         }
         this.set_hovered(this.hovered, agent.focused);
     }
@@ -480,8 +495,11 @@ class OfficeRig {
     }
 
     label_anchor(target: Vector3): Vector3 {
-        target.set(0, this.kind === 'service' ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.5,
-            this.kind === 'service' ? 0 : this.robot.position.z);
+        target.set(
+            0,
+            this.kind === 'service' ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.5,
+            this.kind === 'service' ? 0 : this.robot.position.z
+        );
         return this.deck.localToWorld(target);
     }
 
@@ -494,10 +512,19 @@ class OfficeRig {
         if (!this.nameplate.visible) this.leader.visible = false;
         if (!this.nameplate.visible || Math.abs(ndc.x) > 1.4 || Math.abs(ndc.y) > 1.4) return null;
         const world_scale = this.root.getWorldScale(new Vector3());
-        const pixels = height * camera.projectionMatrix.elements[5] / (2 * depth);
-        const w = this.label_size.x * world_scale.x * pixels, h = this.label_size.y * world_scale.y * pixels;
-        return { session: this.session, depth, focused: this.focused, lines: this.label_lines,
-            left: (ndc.x + 1) * width / 2 - w / 2, top: (1 - ndc.y) * height / 2 - h / 2, width: w, height: h };
+        const pixels = (height * camera.projectionMatrix.elements[5]) / (2 * depth);
+        const w = this.label_size.x * world_scale.x * pixels,
+            h = this.label_size.y * world_scale.y * pixels;
+        return {
+            session: this.session,
+            depth,
+            focused: this.focused,
+            lines: this.label_lines,
+            left: ((ndc.x + 1) * width) / 2 - w / 2,
+            top: ((1 - ndc.y) * height) / 2 - h / 2,
+            width: w,
+            height: h,
+        };
     }
 
     /** Conservative projected bounds include the desk, robot (standing, and at the top of a hop), and enlarged monitor. */
@@ -505,21 +532,34 @@ class OfficeRig {
         const service = this.kind === 'service';
         const half_width = service ? OFFICE_GEOMETRY.server_width / 2 : this.idle ? 0.35 : OFFICE_GEOMETRY.desk_width / 2;
         const back = service ? -OFFICE_GEOMETRY.server_depth / 2 : this.idle ? this.robot.position.z - 0.25 : -1.5;
-        const front = service ? OFFICE_GEOMETRY.server_depth / 2 : this.idle ? this.robot.position.z + 0.25 : OFFICE_GEOMETRY.desk_depth / 2;
+        const front = service
+            ? OFFICE_GEOMETRY.server_depth / 2
+            : this.idle
+              ? this.robot.position.z + 0.25
+              : OFFICE_GEOMETRY.desk_depth / 2;
         const top = service ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.6 + (this.waiting ? OFFICE_MOTION.hop_height : 0);
-        let left = Infinity, right = -Infinity, bottom = -Infinity, upper = Infinity;
+        let left = Infinity,
+            right = -Infinity,
+            bottom = -Infinity,
+            upper = Infinity;
         const corners: Vector3[] = [];
-        for (const x of [-half_width, half_width]) for (const y of [0, top]) for (const z of [back, front]) {
-            corners.push(this.deck.localToWorld(new Vector3(x, y, z)));
-        }
-        const depths = corners.map(point => -point.clone().applyMatrix4(camera.matrixWorldInverse).z);
-        if (depths.every(depth => depth <= camera.near || depth >= camera.far)) return null;
+        for (const x of [-half_width, half_width])
+            for (const y of [0, top])
+                for (const z of [back, front]) {
+                    corners.push(this.deck.localToWorld(new Vector3(x, y, z)));
+                }
+        const depths = corners.map((point) => -point.clone().applyMatrix4(camera.matrixWorldInverse).z);
+        if (depths.every((depth) => depth <= camera.near || depth >= camera.far)) return null;
         // A model crossing the near plane can cover the viewport: disallow growth until clear.
-        if (depths.some(depth => depth <= camera.near)) return { left: 0, top: 0, width, height };
+        if (depths.some((depth) => depth <= camera.near)) return { left: 0, top: 0, width, height };
         for (const corner of corners) {
             const point = corner.project(camera);
-            const px = (point.x + 1) * width / 2, py = (1 - point.y) * height / 2;
-            left = Math.min(left, px); right = Math.max(right, px); upper = Math.min(upper, py); bottom = Math.max(bottom, py);
+            const px = ((point.x + 1) * width) / 2,
+                py = ((1 - point.y) * height) / 2;
+            left = Math.min(left, px);
+            right = Math.max(right, px);
+            upper = Math.min(upper, py);
+            bottom = Math.max(bottom, py);
         }
         return { left, top: upper, width: right - left, height: bottom - upper };
     }
@@ -527,8 +567,8 @@ class OfficeRig {
     apply_label(placement: LabelPlacement, camera: PerspectiveCamera, width: number, height: number): void {
         if (!this.nameplate) return;
         const point = this.deck.localToWorld(this.label_origin.clone()).project(camera);
-        point.x += placement.dx * 2 / width;
-        point.y -= placement.dy * 2 / height;
+        point.x += (placement.dx * 2) / width;
+        point.y -= (placement.dy * 2) / height;
         this.nameplate.position.copy(this.deck.worldToLocal(point.unproject(camera)));
         this.nameplate.scale.set(this.label_size.x * placement.scale, this.label_size.y * placement.scale, 1);
         this.label_target_alpha = placement.opacity;
@@ -544,7 +584,9 @@ class OfficeRig {
         }
     }
 
-    pick_label(): Sprite | null { return this.nameplate?.visible && this.label_alpha >= 0.5 ? this.nameplate : null; }
+    pick_label(): Sprite | null {
+        return this.nameplate?.visible && this.label_alpha >= 0.5 ? this.nameplate : null;
+    }
 
     tick(now_ms: number, delta_ms: number): void {
         // Like spatial portal titles, fade only material uniforms, never rebuild text to animate it.
@@ -667,8 +709,10 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group
         }
         if (i > 0) {
             const edge = local_x - band.width / 2;
-            const divider_geometry = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(
-                [edge, 0.006, local_z - band.depth / 2, edge, 0.006, local_z + band.depth / 2], 3));
+            const divider_geometry = new BufferGeometry().setAttribute(
+                'position',
+                new Float32BufferAttribute([edge, 0.006, local_z - band.depth / 2, edge, 0.006, local_z + band.depth / 2], 3)
+            );
             const divider = new Line(divider_geometry, chrome);
             divider.name = 'band-divider';
             group.add(divider);
@@ -691,8 +735,7 @@ function build_room(room: OfficeRoom, chrome: LineBasicMaterial): { group: Group
         const icon_material = new MeshBasicMaterial({ map: icon.texture, transparent: true, depthWrite: false });
         const mark = floor_label(service_icon_size, service_icon_size / icon.aspect, icon_material);
         mark.name = 'services-floor-icon';
-        mark.position.set(room.width / 2 - 0.25 - service_icon_size / 2, 0.011,
-            room.depth / 2 - OFFICE_GEOMETRY.label_strip / 2);
+        mark.position.set(room.width / 2 - 0.25 - service_icon_size / 2, 0.011, room.depth / 2 - OFFICE_GEOMETRY.label_strip / 2);
         group.add(mark);
         owned.push(mark.geometry, icon.texture, icon_material);
     }
@@ -813,13 +856,18 @@ class FloorReadout {
     private key = '';
     private aspect = 1;
     // Over a pool it lies on: two transparent planes this close have no reliable depth order.
-    constructor() { this.mesh.renderOrder = 1; }
+    constructor() {
+        this.mesh.renderOrder = 1;
+    }
     update(lines: string[], width: number, height: number): void {
         const key = lines.join('\n');
         if (key !== this.key) {
             this.key = key;
             this.mesh.material.map?.dispose();
-            const text = text_texture(lines.map(text => ({ text, color: PALETTE.text_dim })), { px: 48 });
+            const text = text_texture(
+                lines.map((text) => ({ text, color: PALETTE.text_dim })),
+                { px: 48 }
+            );
             this.mesh.material.map = text.texture;
             this.mesh.material.needsUpdate = true;
             this.aspect = text.aspect;
@@ -906,7 +954,7 @@ export class AgentOfficeScene {
                 rig.update(desk);
             }
         }
-        for (const [session, rig] of [...this.rigs]) {
+        for (const [session, rig] of this.rigs) {
             if (seen.has(session)) continue;
             this.group.remove(rig.root);
             rig.dispose();
@@ -928,11 +976,17 @@ export class AgentOfficeScene {
      */
     frame_points(layout: OfficeLayout): { x: number; y: number; z: number }[] {
         if (!layout.rooms.length) return [];
-        const points = layout.rooms.flatMap((room) => [-1, 1].flatMap((side) => {
-            const x = room.x + (side * room.width) / 2;
-            const back = room.z - room.depth / 2;
-            return [{ x, y: 0, z: room.z + room.depth / 2 }, { x, y: 0, z: back }, { x, y: NAMEPLATE_TOP, z: back }];
-        }));
+        const points = layout.rooms.flatMap((room) =>
+            [-1, 1].flatMap((side) => {
+                const x = room.x + (side * room.width) / 2;
+                const back = room.z - room.depth / 2;
+                return [
+                    { x, y: 0, z: room.z + room.depth / 2 },
+                    { x, y: 0, z: back },
+                    { x, y: NAMEPLATE_TOP, z: back },
+                ];
+            })
+        );
         // The totals line lies flat on the ground past the front edge: its width is its scale's x, its depth the y.
         const total = this.readouts.get('total')?.mesh;
         if (total) {
@@ -946,7 +1000,8 @@ export class AgentOfficeScene {
         if (width <= 0 || height <= 0) return;
         camera.updateMatrixWorld();
         this.group.updateMatrixWorld(true);
-        const anchors: LabelAnchor[] = [], models: LabelRect[] = [];
+        const anchors: LabelAnchor[] = [],
+            models: LabelRect[] = [];
         for (const rig of this.rigs.values()) {
             const anchor = rig.project_label(camera, width, height);
             if (anchor) anchors.push(anchor);
@@ -962,34 +1017,65 @@ export class AgentOfficeScene {
 
     update_resources(layout: OfficeLayout, resources?: OfficeResources): void {
         const seen = new Set<string>();
-        const rows = new Map(resources?.sessions.map(row => [row.session, row]) ?? []);
+        const rows = new Map(resources?.sessions.map((row) => [row.session, row]) ?? []);
         const paint = (key: string, lines: string[], x: number, z: number, width: number, height: number, y = 0.018): void => {
             seen.add(key);
             let readout = this.readouts.get(key);
-            if (!readout) { readout = new FloorReadout(); this.readouts.set(key, readout); this.group.add(readout.mesh); }
+            if (!readout) {
+                readout = new FloorReadout();
+                this.readouts.set(key, readout);
+                this.group.add(readout.mesh);
+            }
             readout.update(lines, width, height);
             readout.mesh.position.set(x, y, z);
         };
-        const all = layout.rooms.flatMap(room => room.desks);
+        const all = layout.rooms.flatMap((room) => room.desks);
         if (resources) {
             for (const room of layout.rooms) {
                 for (const desk of room.desks) {
                     const row = rows.get(desk.agent.session);
                     // An island's pool reaches under this spot (`office-island.ts` `OFFICE_POOL`): its readout lies on the water.
-                    paint(`desk:${desk.agent.session}`, resource_readout(row ? [row] : [], 1, resources.stale).split(' · '),
-                        desk.x, desk.z - desk.facing * (desk.agent.kind === 'service' ? -0.85 : 1.8), 1.85, 0.6,
-                        desk.agent.island ? OFFICE_WATER_LEVEL + 0.006 : undefined);
+                    paint(
+                        `desk:${desk.agent.session}`,
+                        resource_readout(row ? [row] : [], 1, resources.stale).split(' · '),
+                        desk.x,
+                        desk.z - desk.facing * (desk.agent.kind === 'service' ? -0.85 : 1.8),
+                        1.85,
+                        0.6,
+                        desk.agent.island ? OFFICE_WATER_LEVEL + 0.006 : undefined
+                    );
                 }
-                const room_rows = room.desks.flatMap(desk => rows.get(desk.agent.session) ?? []);
-                paint(`room:${room.key}`, [resource_readout(room_rows, room.desks.length, resources.stale)],
-                    room.x, room.z + room.depth / 2 - 0.14, room.width - 0.4, 0.3);
+                const room_rows = room.desks.flatMap((desk) => rows.get(desk.agent.session) ?? []);
+                paint(
+                    `room:${room.key}`,
+                    [resource_readout(room_rows, room.desks.length, resources.stale)],
+                    room.x,
+                    room.z + room.depth / 2 - 0.14,
+                    room.width - 0.4,
+                    0.3
+                );
             }
-            if (all.length) paint('total', [`ALL SECTIONS · ${resource_readout(all.flatMap(desk => rows.get(desk.agent.session) ?? []), all.length, resources.stale)}`],
-                0, layout.depth / 2 + 0.7, Math.max(8, layout.width), 0.6);
+            if (all.length)
+                paint(
+                    'total',
+                    [
+                        `ALL SECTIONS · ${resource_readout(
+                            all.flatMap((desk) => rows.get(desk.agent.session) ?? []),
+                            all.length,
+                            resources.stale
+                        )}`,
+                    ],
+                    0,
+                    layout.depth / 2 + 0.7,
+                    Math.max(8, layout.width),
+                    0.6
+                );
         }
         for (const [key, readout] of this.readouts) {
             if (seen.has(key)) continue;
-            this.group.remove(readout.mesh); readout.dispose(); this.readouts.delete(key);
+            this.group.remove(readout.mesh);
+            readout.dispose();
+            this.readouts.delete(key);
         }
     }
 

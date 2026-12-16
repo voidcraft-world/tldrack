@@ -23,9 +23,7 @@ export function star_value(starred: boolean): string {
 
 /** The wish a `'star'` action carries, or null for anything else: the value crossed a transport. */
 export function parse_star_value(value: unknown): boolean | null {
-    return typeof value === 'string' && Object.hasOwn(STAR_VALUES, value)
-        ? STAR_VALUES[value as keyof typeof STAR_VALUES]
-        : null;
+    return typeof value === 'string' && Object.hasOwn(STAR_VALUES, value) ? STAR_VALUES[value as keyof typeof STAR_VALUES] : null;
 }
 
 /** The rows these tests read: a row's kind and its star. */

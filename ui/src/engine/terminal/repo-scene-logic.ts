@@ -174,7 +174,10 @@ export function build_repo_layout(view: RepoPayload): RepoLayout {
     let base: RepoPayload['islands'][number] | null = null;
     let unplaced = 0;
     const members: Record<RepoPlotBand, RepoPayload['islands'][number][]> = {
-        needs_you: [], in_use: [], absorbed: [], clean: [],
+        needs_you: [],
+        in_use: [],
+        absorbed: [],
+        clean: [],
     };
     for (const island of view.islands) {
         const band = plot_band(island.band);
@@ -189,10 +192,13 @@ export function build_repo_layout(view: RepoPayload): RepoLayout {
         ...(base ? [{ width: g.base_width, depth: g.base_depth }] : []),
         ...(not_shown > 0 ? [{ width: g.overflow_width, depth: g.label_strip }] : []),
     ];
-    const front = front_items.length === 0 ? { width: 0, depth: 0 } : {
-        width: front_items.reduce((sum, item) => sum + item.width, 0) + (front_items.length - 1) * g.base_gap,
-        depth: g.base_gap + Math.max(...front_items.map((item) => item.depth)),
-    };
+    const front =
+        front_items.length === 0
+            ? { width: 0, depth: 0 }
+            : {
+                  width: front_items.reduce((sum, item) => sum + item.width, 0) + (front_items.length - 1) * g.base_gap,
+                  depth: g.base_gap + Math.max(...front_items.map((item) => item.depth)),
+              };
 
     // ── the plots, in a local frame: their front line at z = 0, the first at x = 0 ──
     const counts = REPO_PLOT_ORDER.map((band) => members[band].length);
@@ -309,8 +315,7 @@ export function repo_island_tone(band: RepoBand, state: TerminalDisplayState | n
         case 'in_use':
             return display_state_color_css(state ?? 'unknown');
         default: {
-            const unhandled: never = band;
-            void unhandled;
+            band satisfies never;
             return ISLAND_HUES.unknown;
         }
     }

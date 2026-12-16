@@ -2,7 +2,15 @@
     <section class="fui-panel st-card" aria-labelledby="st-laya-title">
         <div class="st-card__head">
             <h2 id="st-laya-title" class="fui-techtext st-card__title" :title="ABOUT">LAYA</h2>
-            <button v-if="view" type="button" class="ly-tag" :aria-expanded="open" :aria-controls="open ? 'st-laya-line' : undefined" :title="view.line" @click="open = !open">
+            <button
+                v-if="view"
+                type="button"
+                class="ly-tag"
+                :aria-expanded="open"
+                :aria-controls="open ? 'st-laya-line' : undefined"
+                :title="view.line"
+                @click="open = !open"
+            >
                 <span class="fui-tag" :class="TAG_CLASS[view.tone]">{{ view.tag }}</span>
             </button>
             <span v-else-if="card?.kind === 'off'" class="sd-chip" :title="OFF_TIP">OFF</span>
@@ -92,7 +100,8 @@ const INSTALL = 'install';
 const INSTALL_COSTS = `Downloads ${LAYA_DOWNLOAD}: the runtime, then the base model.`;
 /** One hue per meaning: green ready, amber still to install, red failed. A state that ends by itself has none. */
 const TAG_CLASS: Readonly<Record<LayaTone, string>> = { ok: 'fui-tag--ok', warn: 'fui-tag--warn', fail: 'sd-tag--bad', busy: '', idle: '' };
-const ABOUT = 'The local review model, a plugin of the bridge. It reads a finished turn and marks the row ✅ done or ⚠️ needs you. Nothing it reads leaves this machine.';
+const ABOUT =
+    'The local review model, a plugin of the bridge. It reads a finished turn and marks the row ✅ done or ⚠️ needs you. Nothing it reads leaves this machine.';
 const OFF_TIP = 'The laya plugin is off on this bridge. Switch it on under PLUGINS; it mounts at the bridge’s next start.';
 
 const card = ref<LayaCard | null>(null);

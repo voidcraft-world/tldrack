@@ -194,9 +194,7 @@ export function normalize_remote_origin(candidate: unknown, allowed_hosts: reado
  * No pin: the origin was not named by a URL parameter, so there is nothing an attacker could
  * have chosen. Cleartext is still loopback only, the same rule `normalize_remote_origin` keeps.
  */
-export function same_origin_config(
-    location: { protocol: string; hostname: string; port: string; origin: string },
-): RemoteConfig | null {
+export function same_origin_config(location: { protocol: string; hostname: string; port: string; origin: string }): RemoteConfig | null {
     if (location.protocol !== 'https:' && !(location.protocol === 'http:' && is_loopback_host(location.hostname))) {
         return null;
     }
@@ -231,7 +229,7 @@ export function same_origin_config(
 export function page_bridge_origin(
     location: { protocol: string; origin: string; search: string },
     allowed_hosts: readonly string[],
-    remembered: RemoteConfig | null = null,
+    remembered: RemoteConfig | null = null
 ): string | null {
     let named: string | null = null;
     try {
@@ -355,7 +353,7 @@ export function load_remote_config(allowed_hosts: readonly string[]): RemoteConf
  *  the bridge this device's rack remembers. */
 export function resolve_page_bridge(
     location: { protocol: string; origin: string; search: string },
-    allowed_hosts: readonly string[],
+    allowed_hosts: readonly string[]
 ): string | null {
     return page_bridge_origin(location, allowed_hosts, load_remote_config(allowed_hosts));
 }

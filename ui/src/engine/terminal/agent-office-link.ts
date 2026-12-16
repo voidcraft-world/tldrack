@@ -162,7 +162,10 @@ const office_worktree_schema = z.object({
     pr_url: z.string().max(2048).nullable().transform(web_url),
     pr_error: z.string().max(8192).nullable(),
     landed: z.boolean().nullable().optional(),
-    landing: z.object({ how: z.enum(LANDING_HOWS), pr: z.number().int().nullable() }).nullable().optional(),
+    landing: z
+        .object({ how: z.enum(LANDING_HOWS), pr: z.number().int().nullable() })
+        .nullable()
+        .optional(),
     cleanup_status: z.enum(['running', 'error']).nullable().optional(),
     cleanup_error: z.string().max(8192).nullable().optional(),
 });
@@ -236,7 +239,9 @@ export function parse_office_session(raw: unknown): RackSession | null {
         session,
         state,
         live,
-        ...(typeof row.created_at === 'number' && Number.isSafeInteger(row.created_at) && row.created_at > 0 ? { created_at: row.created_at } : {}),
+        ...(typeof row.created_at === 'number' && Number.isSafeInteger(row.created_at) && row.created_at > 0
+            ? { created_at: row.created_at }
+            : {}),
         ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(auto_name ? { auto_name } : {}),
         ...(status_emoji ? { status_emoji } : {}),
@@ -358,7 +363,7 @@ export function office_rack(payload: OfficeSource): OfficeRack {
         machines: office_machines(payload.devices ?? [], payload.devices_history),
     });
     return {
-        sessions: payload.sessions.map(entry => office_session(entry, undefined, waiting_decisions(payload.lead, entry.lead))),
+        sessions: payload.sessions.map((entry) => office_session(entry, undefined, waiting_decisions(payload.lead, entry.lead))),
         focused: payload.focused,
         reachable: payload.reachable,
         frozen: payload.attached === false,
@@ -414,7 +419,8 @@ export function create_office_relay(opts: {
 }): { push: (payload: OfficeSource) => void; dispose: () => void } {
     const now = opts.now ?? (() => Date.now());
     const channel: OfficeChannel | null =
-        opts.channel ?? (typeof BroadcastChannel === 'undefined' ? null : (new BroadcastChannel(OFFICE_CHANNEL) as unknown as OfficeChannel));
+        opts.channel ??
+        (typeof BroadcastChannel === 'undefined' ? null : (new BroadcastChannel(OFFICE_CHANNEL) as unknown as OfficeChannel));
     let last_hello = Number.NEGATIVE_INFINITY;
     // The raw payload, projected only when relayed: a rack with no office open pays nothing.
     let last: OfficeSource | null = null;

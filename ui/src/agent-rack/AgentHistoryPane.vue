@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-    conversation_label, highlight_parts, history_status, read_conversation, refresh_history, search_history,
-    type HistoryConversation, type HistoryHit, type HistorySearch,
+    conversation_label,
+    highlight_parts,
+    history_status,
+    read_conversation,
+    refresh_history,
+    search_history,
+    type HistoryConversation,
+    type HistoryHit,
+    type HistorySearch,
 } from './history-client.ts';
 
 const props = defineProps<{ bridge_origin: string; initial_query?: string }>();
@@ -150,8 +157,14 @@ onBeforeUnmount(() => {
 <template>
     <section class="history fui-panel" aria-label="Conversation history">
         <form class="history__bar" role="search" @submit.prevent="search()">
-            <input v-model="query" class="history__search" type="search" maxlength="300"
-                placeholder="Search conversations…" aria-label="Search conversation text" />
+            <input
+                v-model="query"
+                class="history__search"
+                type="search"
+                maxlength="300"
+                placeholder="Search conversations…"
+                aria-label="Search conversation text"
+            />
             <button type="submit" class="history__button">Find</button>
             <button type="button" class="fui-close" aria-label="Close history" @click="emit('close')">✕</button>
         </form>
@@ -159,7 +172,9 @@ onBeforeUnmount(() => {
             <button v-if="scope !== null" class="history__button" @click="scope = null">This conversation ×</button>
             <span v-else class="fui-techtext">All conversations</span>
             <span :title="`Indexed ${stamp(indexed_at)} · automatic refresh every 15 minutes`">Indexed {{ stamp(indexed_at) }}</span>
-            <button class="history__button" :disabled="refreshing" @click="update_index">{{ refreshing ? 'Refreshing…' : 'Refresh index' }}</button>
+            <button class="history__button" :disabled="refreshing" @click="update_index">
+                {{ refreshing ? 'Refreshing…' : 'Refresh index' }}
+            </button>
             <span v-if="refresh_note" role="status">{{ refresh_note }}</span>
         </div>
         <div class="history__body" :class="{ 'history__body--reading': reading }">
@@ -167,64 +182,228 @@ onBeforeUnmount(() => {
                 <p v-if="error" class="fui-callout fui-callout--warn" role="alert">{{ error }}</p>
                 <p v-if="searching" role="status">Searching…</p>
                 <p v-else-if="result?.hits.length === 0">{{ query.trim() ? 'No matching messages.' : 'No indexed conversations yet.' }}</p>
-                <button v-for="hit in result?.hits ?? []" :key="`${hit.file_id}:${hit.seq}`"
-                    class="history__hit" :class="{ 'history__hit--selected': conversation?.session.file_id === hit.file_id && chosen_seq === hit.seq }"
-                    @click="choose(hit)">
+                <button
+                    v-for="hit in result?.hits ?? []"
+                    :key="`${hit.file_id}:${hit.seq}`"
+                    class="history__hit"
+                    :class="{ 'history__hit--selected': conversation?.session.file_id === hit.file_id && chosen_seq === hit.seq }"
+                    @click="choose(hit)"
+                >
                     <strong>{{ conversation_label(hit) }}</strong>
                     <small>{{ hit.profile || hit.source }} · {{ hit.kind }} · {{ stamp(hit.ts) }}</small>
-                    <span class="history__snippet"><template v-for="(part, i) in highlight_parts(hit.snippet, query)" :key="i"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+                    <span class="history__snippet"
+                        ><template v-for="(part, i) in highlight_parts(hit.snippet, query)" :key="i"
+                            ><mark v-if="part.match">{{ part.text }}</mark
+                            ><template v-else>{{ part.text }}</template></template
+                        ></span
+                    >
                 </button>
-                <button v-if="result?.next_offset != null" class="history__button" :disabled="searching" @click="search(result.next_offset)">More results</button>
+                <button
+                    v-if="result?.next_offset != null"
+                    class="history__button"
+                    :disabled="searching"
+                    @click="search(result.next_offset)"
+                >
+                    More results
+                </button>
             </div>
             <div v-if="reading" class="history__reader" :aria-busy="loading">
                 <div class="history__reader-head">
                     <button class="history__button" @click="reading = false">← Results</button>
                     <strong v-if="conversation">{{ conversation_label(conversation.session) }}</strong>
-                    <button v-if="conversation && scope === null" class="history__button" @click="scope = conversation.session.file_id">Search this conversation</button>
+                    <button v-if="conversation && scope === null" class="history__button" @click="scope = conversation.session.file_id">
+                        Search this conversation
+                    </button>
                 </div>
                 <p v-if="detail_error" class="fui-callout fui-callout--warn" role="alert">{{ detail_error }}</p>
                 <p v-if="loading" role="status">Loading conversation…</p>
                 <div v-if="conversation" ref="page" class="history__messages">
                     <p v-if="conversation.session.cwd" class="history__path">{{ conversation.session.cwd }}</p>
-                    <button v-if="conversation.before !== null" class="history__button" @click="open_conversation(conversation.session.file_id, 'before', conversation.before)">Earlier messages</button>
-                    <article v-for="message in conversation.messages" :key="message.seq" :data-seq="message.seq"
-                        :class="{ 'history__message--selected': message.seq === chosen_seq }">
-                        <header><span class="fui-techtext">{{ message.role }}</span><time>{{ stamp(message.ts) }}</time></header>
-                        <div class="history__text"><template v-for="(part, i) in highlight_parts(message.text, query)" :key="i"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></div>
+                    <button
+                        v-if="conversation.before !== null"
+                        class="history__button"
+                        @click="open_conversation(conversation.session.file_id, 'before', conversation.before)"
+                    >
+                        Earlier messages
+                    </button>
+                    <article
+                        v-for="message in conversation.messages"
+                        :key="message.seq"
+                        :data-seq="message.seq"
+                        :class="{ 'history__message--selected': message.seq === chosen_seq }"
+                    >
+                        <header>
+                            <span class="fui-techtext">{{ message.role }}</span><time>{{ stamp(message.ts) }}</time>
+                        </header>
+                        <div class="history__text">
+                            <template v-for="(part, i) in highlight_parts(message.text, query)" :key="i"
+                                ><mark v-if="part.match">{{ part.text }}</mark
+                                ><template v-else>{{ part.text }}</template></template
+                            >
+                        </div>
                     </article>
                     <p v-if="conversation.messages.length === 0">This conversation has no indexed messages.</p>
-                    <button v-if="conversation.after !== null" class="history__button" @click="open_conversation(conversation.session.file_id, 'after', conversation.after)">Later messages</button>
+                    <button
+                        v-if="conversation.after !== null"
+                        class="history__button"
+                        @click="open_conversation(conversation.session.file_id, 'after', conversation.after)"
+                    >
+                        Later messages
+                    </button>
                 </div>
             </div>
         </div>
-        <footer class="history__limit">Indexed conversation text; tool output is excluded and messages over 20,000 characters are clipped.</footer>
+        <footer class="history__limit">
+            Indexed conversation text; tool output is excluded and messages over 20,000 characters are clipped.
+        </footer>
     </section>
 </template>
 
 <style scoped>
-.history { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--rack-base, #181a1d); color: var(--fui-text, #e4e7eb); font-family: Roboto, sans-serif; font-size: 0.85rem; }
-.history__bar, .history__meta, .history__reader-head { display: flex; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--rack-border, #373a40); }
-.history__meta { flex-wrap: wrap; color: var(--fui-muted, #adb2bc); font-size: 0.78rem; }
-.history__search { flex: 1; min-width: 0; padding: 8px; color: inherit; background: transparent; border: 1px solid var(--rack-border, #373a40); font: inherit; }
-.history__button { padding: 4px 8px; min-height: 28px; color: inherit; background: transparent; border: 1px solid var(--rack-border, #373a40); font: inherit; cursor: pointer; }
-.history__button:hover, .history__hit:hover { background: #ffffff0d; }
-.history__button:disabled { opacity: 0.5; cursor: default; }
-.history__body { display: flex; flex: 1; min-height: 0; }
-.history__results { flex: 1; min-width: 0; overflow: auto; }
-.history__body--reading .history__results { flex: 0 0 32%; }
-.history__hit { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; padding: 12px; border: 0; border-bottom: 1px solid var(--rack-border, #373a40); color: inherit; background: transparent; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
-.history__hit small, article header, .history__path { color: var(--fui-muted, #adb2bc); font-size: 0.78rem; }
-.history__reader { flex: 1; display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--rack-border, #373a40); }
-.history__reader-head { flex-wrap: wrap; }
-.history__reader-head strong { flex: 1; overflow-wrap: anywhere; }
-.history__messages { overflow: auto; padding: 12px; }
-.history__path { overflow-wrap: anywhere; }
-article { padding: 12px 8px; border-bottom: 1px solid var(--rack-border, #373a40); }
-article header { display: flex; gap: 12px; margin-bottom: 8px; }
-.history__text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; user-select: text; }
-.history__hit--selected, .history__message--selected { box-shadow: inset 2px 0 var(--fui-accent, #a9bacd); }
-mark { background: #f8c14640; color: inherit; }
-.history__limit { padding: 6px 8px; font-size: 0.78rem; color: var(--fui-muted, #adb2bc); border-top: 1px solid var(--rack-border, #373a40); }
-@media (max-width: 900px) { .history__body--reading .history__results { display: none; } }
-@media (pointer: coarse) { .history__button, .history .fui-close { min-height: 44px; min-width: 44px; } }
+.history {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--rack-base, #181a1d);
+    color: var(--fui-text, #e4e7eb);
+    font-family: Roboto, sans-serif;
+    font-size: 0.85rem;
+}
+.history__bar,
+.history__meta,
+.history__reader-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border-bottom: 1px solid var(--rack-border, #373a40);
+}
+.history__meta {
+    flex-wrap: wrap;
+    color: var(--fui-muted, #adb2bc);
+    font-size: 0.78rem;
+}
+.history__search {
+    flex: 1;
+    min-width: 0;
+    padding: 8px;
+    color: inherit;
+    background: transparent;
+    border: 1px solid var(--rack-border, #373a40);
+    font: inherit;
+}
+.history__button {
+    padding: 4px 8px;
+    min-height: 28px;
+    color: inherit;
+    background: transparent;
+    border: 1px solid var(--rack-border, #373a40);
+    font: inherit;
+    cursor: pointer;
+}
+.history__button:hover,
+.history__hit:hover {
+    background: #ffffff0d;
+}
+.history__button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.history__body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.history__results {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+.history__body--reading .history__results {
+    flex: 0 0 32%;
+}
+.history__hit {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    text-align: left;
+    padding: 12px;
+    border: 0;
+    border-bottom: 1px solid var(--rack-border, #373a40);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.history__hit small,
+article header,
+.history__path {
+    color: var(--fui-muted, #adb2bc);
+    font-size: 0.78rem;
+}
+.history__reader {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-left: 1px solid var(--rack-border, #373a40);
+}
+.history__reader-head {
+    flex-wrap: wrap;
+}
+.history__reader-head strong {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.history__messages {
+    overflow: auto;
+    padding: 12px;
+}
+.history__path {
+    overflow-wrap: anywhere;
+}
+article {
+    padding: 12px 8px;
+    border-bottom: 1px solid var(--rack-border, #373a40);
+}
+article header {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+.history__text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+    user-select: text;
+}
+.history__hit--selected,
+.history__message--selected {
+    box-shadow: inset 2px 0 var(--fui-accent, #a9bacd);
+}
+mark {
+    background: #f8c14640;
+    color: inherit;
+}
+.history__limit {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    color: var(--fui-muted, #adb2bc);
+    border-top: 1px solid var(--rack-border, #373a40);
+}
+@media (max-width: 900px) {
+    .history__body--reading .history__results {
+        display: none;
+    }
+}
+@media (pointer: coarse) {
+    .history__button,
+    .history .fui-close {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
 </style>

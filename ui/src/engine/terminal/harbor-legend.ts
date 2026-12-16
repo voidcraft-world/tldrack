@@ -21,15 +21,7 @@
 import type { HarborView } from './harbor-types.ts';
 
 /** Which glyph the panel draws beside the row — one per mark on the water. */
-export type LegendGlyph =
-    | 'main'
-    | 'flag'
-    | 'lamp'
-    | 'grass'
-    | 'atoll'
-    | 'tick'
-    | 'shoal'
-    | 'buoy';
+export type LegendGlyph = 'main' | 'flag' | 'lamp' | 'grass' | 'atoll' | 'tick' | 'shoal' | 'buoy';
 
 export interface LegendRow {
     id: string;
@@ -116,7 +108,7 @@ const ROWS: readonly Omit<LegendRow, 'count'>[] = [
         id: 'buoy',
         glyph: 'buoy',
         label: 'BUOY',
-        meaning: 'A buoy: a branch that lives only on the remote and has NOT landed. Someone\'s work — never auto-deleted.',
+        meaning: "A buoy: a branch that lives only on the remote and has NOT landed. Someone's work — never auto-deleted.",
     },
 ];
 
@@ -139,7 +131,5 @@ export function legend_rows(view: Pick<HarborView, 'counts' | 'islands' | 'remot
         shoal: landed_remote,
         buoy: view.remote_branches.length - landed_remote,
     };
-    return ROWS
-        .map((row) => ({ ...row, count: counts[row.id] ?? null }))
-        .filter((row) => row.count === null || row.count > 0);
+    return ROWS.map((row) => ({ ...row, count: counts[row.id] ?? null })).filter((row) => row.count === null || row.count > 0);
 }

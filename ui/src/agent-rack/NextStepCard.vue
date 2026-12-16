@@ -27,10 +27,19 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
                 <span class="next__reason">{{ step.reason }}</span>
                 <span
                     class="next__source"
-                    :title="step.source === 'model' ? `Suggested by ${step.model_version}; the quote is checked word for word against the agent's message` : `Decided by a rule (${step.model_version}) from the session's state`"
-                >{{ step.source === 'model' ? 'AI' : 'RULE' }}</span>
+                    :title="
+                        step.source === 'model'
+                            ? `Suggested by ${step.model_version}; the quote is checked word for word against the agent's message`
+                            : `Decided by a rule (${step.model_version}) from the session's state`
+                    "
+                    >{{ step.source === 'model' ? 'AI' : 'RULE' }}</span
+                >
             </header>
-            <p v-if="step.evidence" class="next__evidence" :title="step.source === 'model' ? 'Quoted from the agent’s closing message' : 'The runtime fact that decided it'">
+            <p
+                v-if="step.evidence"
+                class="next__evidence"
+                :title="step.source === 'model' ? 'Quoted from the agent’s closing message' : 'The runtime fact that decided it'"
+            >
                 <mark v-if="step.source === 'model'" class="next__quote">{{ step.evidence }}</mark>
                 <span v-else class="next__fact">{{ step.evidence }}</span>
             </p>
@@ -42,13 +51,17 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
                     :disabled="press.disabled"
                     :title="press.title"
                     @click.stop="emit('do')"
-                >{{ press.label }}</button>
+                >
+                    {{ press.label }}
+                </button>
                 <button
                     type="button"
                     class="next__dismiss"
                     title="Hide this suggestion until the session moves on"
                     @click.stop="emit('dismiss')"
-                >DISMISS</button>
+                >
+                    DISMISS
+                </button>
             </div>
         </template>
         <p v-else class="next__none" :title="`No suggested click: ${step.reason}`">
@@ -118,8 +131,12 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
     padding: 0 2px;
     border-radius: 2px;
 }
-.next__quote::before { content: '“'; }
-.next__quote::after { content: '”'; }
+.next__quote::before {
+    content: '“';
+}
+.next__quote::after {
+    content: '”';
+}
 .next__fact {
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
     font-size: 0.78rem;
@@ -145,7 +162,9 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
     background: var(--color-accent-green, #93ffd4) !important;
     border: 1px solid var(--color-accent-green, #93ffd4);
 }
-.next__do:hover:not(:disabled) { filter: brightness(1.08); }
+.next__do:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
 /* The control's own arm, in the rack's armed amber — the second press fires it. */
 .next__do--armed {
     color: #f8c146;
@@ -160,7 +179,9 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
     color: var(--rack-muted, #b5bdc6);
     border: 1px solid rgba(181, 189, 198, 0.3);
 }
-.next__dismiss:hover { background: rgba(181, 189, 198, 0.12); }
+.next__dismiss:hover {
+    background: rgba(181, 189, 198, 0.12);
+}
 .next__none {
     margin: 0;
     min-width: 0;
@@ -169,8 +190,13 @@ const emit = defineEmits<{ (event: 'do'): void; (event: 'dismiss'): void }>();
     white-space: nowrap;
     color: var(--rack-muted, #b5bdc6);
 }
-.next__glyph { margin-right: 6px; opacity: 0.7; }
+.next__glyph {
+    margin-right: 6px;
+    opacity: 0.7;
+}
 @media (hover: none) {
-    .next__acts button { min-height: 44px; }
+    .next__acts button {
+        min-height: 44px;
+    }
 }
 </style>

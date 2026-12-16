@@ -40,12 +40,7 @@
 import { z } from 'zod';
 import { HARBOR_FLAGS } from '../../config/harbor-flags.ts';
 import { REPO_KEY } from '../../agent-rack/worktree-client.ts';
-import {
-    cleanup_item_count,
-    island_action_availability,
-    plan_absorbed,
-    plan_cleanup,
-} from './harbor-logic.ts';
+import { cleanup_item_count, island_action_availability, plan_absorbed, plan_cleanup } from './harbor-logic.ts';
 import type { CleanupPlan, HarborActionId, HarborView, IslandView } from './harbor-types.ts';
 
 /** Every bound the payload and the request hold to. `build_repo_payload` clips to these. */
@@ -88,45 +83,53 @@ const name = z.string().max(REPO_LIMITS.name);
 const text = z.string().max(REPO_LIMITS.text);
 const count = z.number().int().nonnegative();
 
-const repo_island_schema = z.object({
-    key: z.string().max(REPO_LIMITS.name + 16),
-    branch: name,
-    band: z.enum(REPO_BANDS),
-    verdict: text,
-    agents: count,
-    pr_number: count.nullable(),
-    pr_state: z.enum(['open', 'merged', 'closed']).nullable(),
-    has_worktree: z.boolean(),
-}).strict();
+const repo_island_schema = z
+    .object({
+        key: z.string().max(REPO_LIMITS.name + 16),
+        branch: name,
+        band: z.enum(REPO_BANDS),
+        verdict: text,
+        agents: count,
+        pr_number: count.nullable(),
+        pr_state: z.enum(['open', 'merged', 'closed']).nullable(),
+        has_worktree: z.boolean(),
+    })
+    .strict();
 
-const repo_verb_schema = z.object({
-    id: z.enum(REPO_VERB_IDS),
-    count,
-    ok: z.boolean(),
-    why: text.nullable(),
-    running: z.boolean(),
-}).strict();
+const repo_verb_schema = z
+    .object({
+        id: z.enum(REPO_VERB_IDS),
+        count,
+        ok: z.boolean(),
+        why: text.nullable(),
+        running: z.boolean(),
+    })
+    .strict();
 
-const repo_refusal_schema = z.object({
-    reason: text,
-    count,
-    sample: z.array(name).max(REPO_LIMITS.refused_sample),
-}).strict();
+const repo_refusal_schema = z
+    .object({
+        reason: text,
+        count,
+        sample: z.array(name).max(REPO_LIMITS.refused_sample),
+    })
+    .strict();
 
-const repo_plan_schema = z.object({
-    verb: z.enum(REPO_PLAN_VERBS),
-    /** `cleanup_item_count` of the whole plan: the number on the button and the confirm. */
-    total: count,
-    remove_worktrees: z.array(name).max(REPO_LIMITS.plan_items),
-    /** Outside the managed root: the directory that goes is what the sheet lists. */
-    remove_outside: z.array(z.object({ branch: name, path_label: text }).strict()).max(REPO_LIMITS.plan_items),
-    delete_branches: z.array(name).max(REPO_LIMITS.plan_items),
-    /** Path labels of the stale records the last step drops. */
-    prune: z.array(text).max(REPO_LIMITS.plan_items),
-    refused: z.array(repo_refusal_schema).max(REPO_LIMITS.refused_groups),
-    /** A list above was cut at `REPO_LIMITS.plan_items`; `total` is still whole. */
-    truncated: z.boolean(),
-}).strict();
+const repo_plan_schema = z
+    .object({
+        verb: z.enum(REPO_PLAN_VERBS),
+        /** `cleanup_item_count` of the whole plan: the number on the button and the confirm. */
+        total: count,
+        remove_worktrees: z.array(name).max(REPO_LIMITS.plan_items),
+        /** Outside the managed root: the directory that goes is what the sheet lists. */
+        remove_outside: z.array(z.object({ branch: name, path_label: text }).strict()).max(REPO_LIMITS.plan_items),
+        delete_branches: z.array(name).max(REPO_LIMITS.plan_items),
+        /** Path labels of the stale records the last step drops. */
+        prune: z.array(text).max(REPO_LIMITS.plan_items),
+        refused: z.array(repo_refusal_schema).max(REPO_LIMITS.refused_groups),
+        /** A list above was cut at `REPO_LIMITS.plan_items`; `total` is still whole. */
+        truncated: z.boolean(),
+    })
+    .strict();
 
 /**
  * What a finished walk DID, by kind: the steps that came back ok, never what was planned. Set by
@@ -135,67 +138,80 @@ const repo_plan_schema = z.object({
  * `branches`; `records` is what a prune dropped; `archived` the forced deletes, each tip pinned
  * first. Bounded by the walk itself: no more steps did something than were done.
  */
-const repo_did_schema = z.object({
-    worktrees: count.max(REPO_LIMITS.walk_count),
-    branches: count.max(REPO_LIMITS.walk_count),
-    records: count.max(REPO_LIMITS.walk_count),
-    archived: count.max(REPO_LIMITS.walk_count),
-}).strict().refine((did) => did.archived <= did.branches, { message: 'archived counts forced deletes, so never more than branches' });
+const repo_did_schema = z
+    .object({
+        worktrees: count.max(REPO_LIMITS.walk_count),
+        branches: count.max(REPO_LIMITS.walk_count),
+        records: count.max(REPO_LIMITS.walk_count),
+        archived: count.max(REPO_LIMITS.walk_count),
+    })
+    .strict()
+    .refine((did) => did.archived <= did.branches, { message: 'archived counts forced deletes, so never more than branches' });
 
-const repo_progress_schema = z.object({
-    verb: z.enum(REPO_WALK_VERBS),
-    done: count,
-    total: count,
-    failures: z.array(z.object({ label: text, error: text }).strict()).max(REPO_LIMITS.failures),
-    /** Additive: optional, so a host that predates it still parses. */
-    did: repo_did_schema.optional(),
-}).strict().refine(
-    (progress) => progress.did === undefined || progress.did.worktrees + progress.did.branches <= progress.done,
-    { message: 'a walk did no more than it walked' },
-);
+const repo_progress_schema = z
+    .object({
+        verb: z.enum(REPO_WALK_VERBS),
+        done: count,
+        total: count,
+        failures: z.array(z.object({ label: text, error: text }).strict()).max(REPO_LIMITS.failures),
+        /** Additive: optional, so a host that predates it still parses. */
+        did: repo_did_schema.optional(),
+    })
+    .strict()
+    .refine((progress) => progress.did === undefined || progress.did.worktrees + progress.did.branches <= progress.done, {
+        message: 'a walk did no more than it walked',
+    });
 
-const repo_archived_schema = z.object({
-    branch: name,
-    sha: z.string().max(64),
-    subject: text,
-    age_days: count.nullable(),
-}).strict();
+const repo_archived_schema = z
+    .object({
+        branch: name,
+        sha: z.string().max(64),
+        subject: text,
+        age_days: count.nullable(),
+    })
+    .strict();
 
-export const repo_payload_schema = z.object({
-    /** The repository shown; null = the plugin's default and it never named itself. */
-    repo: z.string().regex(REPO_KEY).nullable(),
-    repos: z.array(z.object({ key: z.string().regex(REPO_KEY), label: name }).strict()).max(REPO_LIMITS.repos),
-    status: z.enum(REPO_STATUSES),
-    error: text.nullable(),
-    base: name,
-    /** The base's own `behind` vs its upstream; > 0 keeps CLEANUP off. */
-    base_behind_remote: count.nullable(),
-    counts: z.object({
-        clean: count,
-        absorbed: count,
-        needs_you: count,
-        in_use: count,
-        prunable: count,
-        archived: count,
-    }).strict(),
-    islands: z.array(repo_island_schema).max(REPO_LIMITS.islands),
-    /** Islands that exist and are not in `islands`. */
-    overflow: count,
-    verbs: z.array(repo_verb_schema).max(REPO_VERB_IDS.length),
-    plan: repo_plan_schema.nullable(),
-    progress: repo_progress_schema.nullable(),
-    archived: z.array(repo_archived_schema).max(REPO_LIMITS.archived),
-    fetch: z.object({
-        running: z.boolean(),
-        /** The step's label (`FETCH`, `PRS`) while running. */
-        step: name.nullable(),
-        /** Unix seconds of the last fetch. */
-        at: z.number().nonnegative().nullable(),
+export const repo_payload_schema = z
+    .object({
+        /** The repository shown; null = the plugin's default and it never named itself. */
+        repo: z.string().regex(REPO_KEY).nullable(),
+        repos: z.array(z.object({ key: z.string().regex(REPO_KEY), label: name }).strict()).max(REPO_LIMITS.repos),
+        status: z.enum(REPO_STATUSES),
         error: text.nullable(),
-    }).strict(),
-    /** The last press that did not happen, in one line: a refusal or a failed POST. */
-    notice: text.nullable(),
-}).strict();
+        base: name,
+        /** The base's own `behind` vs its upstream; > 0 keeps CLEANUP off. */
+        base_behind_remote: count.nullable(),
+        counts: z
+            .object({
+                clean: count,
+                absorbed: count,
+                needs_you: count,
+                in_use: count,
+                prunable: count,
+                archived: count,
+            })
+            .strict(),
+        islands: z.array(repo_island_schema).max(REPO_LIMITS.islands),
+        /** Islands that exist and are not in `islands`. */
+        overflow: count,
+        verbs: z.array(repo_verb_schema).max(REPO_VERB_IDS.length),
+        plan: repo_plan_schema.nullable(),
+        progress: repo_progress_schema.nullable(),
+        archived: z.array(repo_archived_schema).max(REPO_LIMITS.archived),
+        fetch: z
+            .object({
+                running: z.boolean(),
+                /** The step's label (`FETCH`, `PRS`) while running. */
+                step: name.nullable(),
+                /** Unix seconds of the last fetch. */
+                at: z.number().nonnegative().nullable(),
+                error: text.nullable(),
+            })
+            .strict(),
+        /** The last press that did not happen, in one line: a refusal or a failed POST. */
+        notice: text.nullable(),
+    })
+    .strict();
 
 export type RepoPayload = z.infer<typeof repo_payload_schema>;
 export type RepoIsland = RepoPayload['islands'][number];
@@ -240,11 +256,17 @@ const repo_request_schema = z.discriminatedUnion('verb', [
     z.object({ verb: z.literal('cleanup') }).strict(),
     z.object({ verb: z.literal('absorbed') }).strict(),
     z.object({ verb: z.literal('prune') }).strict(),
-    z.object({
-        verb: z.literal('restore'),
-        // A name that starts with `-` is an option to git, never a branch.
-        branch: z.string().min(1).max(REPO_LIMITS.name).refine((value) => !value.startsWith('-')),
-    }).strict(),
+    z
+        .object({
+            verb: z.literal('restore'),
+            // A name that starts with `-` is an option to git, never a branch.
+            branch: z
+                .string()
+                .min(1)
+                .max(REPO_LIMITS.name)
+                .refine((value) => !value.startsWith('-')),
+        })
+        .strict(),
 ]);
 
 export type RepoRequest = z.infer<typeof repo_request_schema>;
@@ -321,7 +343,7 @@ export function repo_verb_availability(
     view: HarborView,
     verb: RepoVerbId,
     walking: RepoWalkVerb | null,
-    now_s: number,
+    now_s: number
 ): { ok: boolean; why: string | null } {
     if (walking !== null) return { ok: false, why: `${VERB_LABEL[walking]} is running` };
     const answer = island_action_availability(view, null, AVAILABILITY_ID[verb], now_s);
@@ -403,23 +425,24 @@ export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): R
     const verbs: RepoVerb[] = REPO_VERB_IDS.map((id) => {
         const { ok, why } = repo_verb_availability(view, id, extra.walking, extra.now_s);
         // CLEANUP counts PRUNE as one item, whatever it drops; PRUNE's own button counts the records.
-        const verb_count = id === 'fetch' ? 0
-            : id === 'prune' ? view.counts.prunable
-                : cleanup_item_count(plan_for_verb(view, id));
+        const verb_count = id === 'fetch' ? 0 : id === 'prune' ? view.counts.prunable : cleanup_item_count(plan_for_verb(view, id));
         const running = id === 'fetch' ? view.fetch.running || extra.fetch_posting : extra.walking === id;
         return { id, count: verb_count, ok, why: clip_null(why, REPO_LIMITS.text), running };
     });
 
-    const progress = extra.progress === null ? null : {
-        verb: extra.progress.verb,
-        done: extra.progress.done,
-        total: extra.progress.total,
-        failures: extra.progress.failures.slice(0, REPO_LIMITS.failures).map((failure) => ({
-            label: clip(failure.label, REPO_LIMITS.text),
-            error: clip(failure.error, REPO_LIMITS.text),
-        })),
-        ...(extra.progress.did === undefined ? {} : { did: did_of(extra.progress.did) }),
-    };
+    const progress =
+        extra.progress === null
+            ? null
+            : {
+                  verb: extra.progress.verb,
+                  done: extra.progress.done,
+                  total: extra.progress.total,
+                  failures: extra.progress.failures.slice(0, REPO_LIMITS.failures).map((failure) => ({
+                      label: clip(failure.label, REPO_LIMITS.text),
+                      error: clip(failure.error, REPO_LIMITS.text),
+                  })),
+                  ...(extra.progress.did === undefined ? {} : { did: did_of(extra.progress.did) }),
+              };
 
     return {
         repo: extra.repo,

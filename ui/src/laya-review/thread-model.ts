@@ -70,7 +70,10 @@ export function thread_key(row: Pick<ReviewRecentRow, 'decision_id' | 'conversat
 }
 
 /** Every row's identity: its thread, or its unlinked run (rack name + gap, walked newest first). */
-export function row_identities(rows: readonly ReviewRecentRow[], join: HistoryThreads | null): Map<string, { identity: string; kind: BandKind }> {
+export function row_identities(
+    rows: readonly ReviewRecentRow[],
+    join: HistoryThreads | null
+): Map<string, { identity: string; kind: BandKind }> {
     const out = new Map<string, { identity: string; kind: BandKind }>();
     const loose = new Map<string, ReviewRecentRow[]>();
     for (const row of rows) {
@@ -98,7 +101,11 @@ export function row_identities(rows: readonly ReviewRecentRow[], join: HistoryTh
 
 /** Per identity, the rack name it was the NEWER conversation in: the earliest-started conversation of a rack name is
  *  the one it was not new in. Unlinked runs neither mark nor get marked, since nothing says they differ. */
-function new_in_rack(rows: readonly ReviewRecentRow[], ids: Map<string, { identity: string; kind: BandKind }>, join: HistoryThreads | null): Map<string, string> {
+function new_in_rack(
+    rows: readonly ReviewRecentRow[],
+    ids: Map<string, { identity: string; kind: BandKind }>,
+    join: HistoryThreads | null
+): Map<string, string> {
     const start = new Map<string, number>();
     const by_rack = new Map<string, Set<string>>();
     for (const row of rows) {
@@ -134,18 +141,25 @@ export function thread_bands(rows: readonly ReviewRecentRow[], join: HistoryThre
     });
     const bands = [...groups].map(([identity, list]): ThreadBand => {
         const kind = (ids.get(list[0].decision_id) as { kind: BandKind }).kind;
-        const thread = kind === 'thread' ? join?.threads[identity.slice(2)] ?? null : null;
+        const thread = kind === 'thread' ? (join?.threads[identity.slice(2)] ?? null) : null;
         const times = list.map(at_ms);
         return {
-            key: identity, identity, kind, thread,
+            key: identity,
+            identity,
+            kind,
+            thread,
             // Oldest first: a conversation reads in the order it happened. sort() is stable, so a tie keeps the server's order.
             rows: [...list].sort((a, b) => at_ms(a) - at_ms(b)),
             subject: list.reduce((newest, r) => (at_ms(r) >= at_ms(newest) ? r : newest)).subject ?? null,
             new_in_rack: marks.get(identity) ?? null,
-            indexing: join !== null && (kind === 'thread' ? thread === null : list.some((r) => {
-                const turn = join?.decisions[r.decision_id];
-                return turn !== undefined && awaits_ingest(turn, 'decision');
-            })),
+            indexing:
+                join !== null &&
+                (kind === 'thread'
+                    ? thread === null
+                    : list.some((r) => {
+                          const turn = join?.decisions[r.decision_id];
+                          return turn !== undefined && awaits_ingest(turn, 'decision');
+                      })),
             span: [Math.min(...times), Math.max(...times)],
         };
     });
@@ -211,7 +225,7 @@ export function band_holding(bands: readonly Pick<ThreadBand, 'rows' | 'key'>[],
  *  conversation that held it, if it is still here; else the same place in the list. */
 export function pager_at(
     bands: readonly Pick<ThreadBand, 'rows' | 'key'>[],
-    place: { cursor: string | null; ids: readonly string[]; key: string | null; last: number },
+    place: { cursor: string | null; ids: readonly string[]; key: string | null; last: number }
 ): number {
     const own = place.cursor === null ? -1 : band_holding(bands, [place.cursor], null);
     if (own >= 0) return own;
@@ -246,7 +260,10 @@ export type AfterGrade =
 /** Forward from a grade, on the page as it is now: null when nothing lies ahead on it, so the caller loads an older
  *  page and asks again (that page's turns of the graded conversation join it, so it is checked first), then settles
  *  for `left_after_grade`. */
-export function after_grade(bands: readonly Pick<ThreadBand, 'rows' | 'key'>[], graded: GradedAt): Extract<AfterGrade, { kind: 'same' | 'next' }> | null {
+export function after_grade(
+    bands: readonly Pick<ThreadBand, 'rows' | 'key'>[],
+    graded: GradedAt
+): Extract<AfterGrade, { kind: 'same' | 'next' }> | null {
     const here = band_holding(bands, graded.ids, graded.key);
     const row = here >= 0 ? next_todo(bands[here], graded.row) : null;
     if (row) return { kind: 'same', band: here, row };
@@ -257,7 +274,10 @@ export function after_grade(bands: readonly Pick<ThreadBand, 'rows' | 'key'>[], 
 
 /** Once nothing lies ahead: the nearest earlier conversation with a turn to grade, or none. `held`: the graded
  *  conversation is still on the page, so the pager stays on it rather than sliding to a neighbour. */
-export function left_after_grade(bands: readonly Pick<ThreadBand, 'rows' | 'key'>[], graded: GradedAt): Extract<AfterGrade, { kind: 'behind' | 'none' }> {
+export function left_after_grade(
+    bands: readonly Pick<ThreadBand, 'rows' | 'key'>[],
+    graded: GradedAt
+): Extract<AfterGrade, { kind: 'behind' | 'none' }> {
     const here = band_holding(bands, graded.ids, graded.key);
     const behind = todo_behind(bands, here >= 0 ? here : graded.at);
     return behind === null ? { kind: 'none', held: here >= 0 } : { kind: 'behind', band: behind, held: here >= 0 };
@@ -267,7 +287,8 @@ export function left_after_grade(bands: readonly Pick<ThreadBand, 'rows' | 'key'
 export function after_grade_text(graded: string, step: AfterGrade): string {
     if (step.kind === 'same') return graded;
     if (step.kind === 'next') return `${graded}. That conversation is done: here is the next one${step.back ? ' (← goes back)' : ''}`;
-    if (step.kind === 'behind' && !step.held) return `${graded}. That conversation is done, and nothing lies ahead: here is an earlier one with turns to grade`;
+    if (step.kind === 'behind' && !step.held)
+        return `${graded}. That conversation is done, and nothing lies ahead: here is an earlier one with turns to grade`;
     return `${graded}. ${end_text(step.kind === 'behind')}`;
 }
 
@@ -315,8 +336,14 @@ export function turn_groups(band: Pick<ThreadBand, 'rows' | 'thread'>, join: His
         const ordinal = ask && turn?.human_ordinal ? turn.human_ordinal : null;
         const skipped = last && ordinal !== null && file === last.file ? Math.max(0, ordinal - last.ordinal - 1) : 0;
         out.push({
-            key, anchor, by: ask ? 'you' : 'other', woke_by: ask ? null : turn?.woke_by ?? null,
-            ordinal, of: ordinal !== null ? band.thread?.human_turns ?? null : null, skipped, rows: [row],
+            key,
+            anchor,
+            by: ask ? 'you' : 'other',
+            woke_by: ask ? null : (turn?.woke_by ?? null),
+            ordinal,
+            of: ordinal !== null ? (band.thread?.human_turns ?? null) : null,
+            skipped,
+            rows: [row],
         });
         if (ordinal !== null && file !== null) last = { file, ordinal };
     }
@@ -340,7 +367,10 @@ export function group_head(group: Pick<TurnGroup, 'by' | 'ordinal' | 'of' | 'wok
 
 /** What the join is asked about for a page of rows: every verdict, and every raw conversation (for a fresh verdict the
  *  links have not reached, its thread). */
-export function threads_ask_of(rows: readonly Pick<ReviewRecentRow, 'decision_id' | 'conversation'>[]): { decisions: string[]; conversations: string[] } {
+export function threads_ask_of(rows: readonly Pick<ReviewRecentRow, 'decision_id' | 'conversation'>[]): {
+    decisions: string[];
+    conversations: string[];
+} {
     const conversations = new Set<string>();
     for (const row of rows) if (row.conversation) conversations.add(row.conversation);
     return { decisions: rows.map((row) => row.decision_id), conversations: [...conversations] };
@@ -395,7 +425,10 @@ export interface HeadTag {
 const TAG_WORDS: Readonly<Record<HeadTagId, { word: string; means: string }>> = {
     new: { word: 'NEW', means: 'its rack name held a different conversation earlier on this page' },
     resumed: { word: 'RESUMED', means: 'resumed in a new session file; it still reads as one thread' },
-    indexing: { word: 'INDEXING', means: 'the session ledger has not caught up with this turn yet; it was asked to, and the head fills in within a minute' },
+    indexing: {
+        word: 'INDEXING',
+        means: 'the session ledger has not caught up with this turn yet; it was asked to, and the head fills in within a minute',
+    },
     unlinked: { word: 'NOT LINKED', means: 'not matched to a conversation, so grouped by rack name, at most 30 minutes between turns' },
 };
 
@@ -453,16 +486,22 @@ function first_line(text: string | null | undefined): string | null {
 /** The ledger's title, else what the needle found, else the first prompt's first line, else the rack name (with its
  *  time span, for an unlinked run), else `Conversation`. */
 export function band_title(source: HeadSource, found: FoundHead | null | undefined, now_ms: number): string {
-    const named = source.thread?.title?.trim() || found?.title?.trim() || first_line(source.thread?.first_user?.text) || first_line(found?.first_user);
+    const named =
+        source.thread?.title?.trim() ||
+        found?.title?.trim() ||
+        first_line(source.thread?.first_user?.text) ||
+        first_line(found?.first_user);
     if (named) return named;
-    if (source.kind === 'unlinked' && source.span) return `${source.subject ?? 'A session'}, ${clock_span(source.span[0], source.span[1], now_ms)}`;
+    if (source.kind === 'unlinked' && source.span)
+        return `${source.subject ?? 'A session'}, ${clock_span(source.span[0], source.span[1], now_ms)}`;
     return source.subject?.trim() || 'Conversation';
 }
 
 function head_tags(source: HeadSource, join_ok: boolean): HeadTag[] {
     const tags: HeadTag[] = [];
     // The rack name prints beside the tag already, so it is said once; the tip names it.
-    if (source.new_in_rack) tags.push({ ...tag('new'), title: `A new conversation: ${source.new_in_rack} held a different one earlier on this page` });
+    if (source.new_in_rack)
+        tags.push({ ...tag('new'), title: `A new conversation: ${source.new_in_rack} held a different one earlier on this page` });
     if (source.thread && source.thread.resumed > 0) tags.push(tag('resumed', `${source.thread.resumed}×`));
     if (source.indexing) tags.push(tag('indexing'));
     else if (source.kind === 'unlinked' && join_ok) tags.push(tag('unlinked'));
@@ -480,13 +519,17 @@ export function band_head(band: ThreadBand, ctx: { now: number; join_ok: boolean
     const n = band.rows.length;
     const todo = band.rows.filter((r) => operator_verdict(r) === null).length;
     const started = ts_age_text(band.thread?.started_at, ctx.now);
-    const meta = [`${n} turn${n === 1 ? '' : 's'}`, todo ? `${todo} to grade` : null, started ? `started ${started}` : null].filter(Boolean).join(' · ');
+    const meta = [`${n} turn${n === 1 ? '' : 's'}`, todo ? `${todo} to grade` : null, started ? `started ${started}` : null]
+        .filter(Boolean)
+        .join(' · ');
     const prompts = band.thread?.human_turns;
     const meta_title = [
         `${n} judged turn${n === 1 ? '' : 's'} on this page`,
         prompts !== null && prompts !== undefined ? `${prompts} prompt${prompts === 1 ? '' : 's'} in the conversation` : null,
         where_title(band.thread),
-    ].filter(Boolean).join(' · ');
+    ]
+        .filter(Boolean)
+        .join(' · ');
     return head_of(band, ctx, meta, meta_title);
 }
 
@@ -496,7 +539,12 @@ export function band_head(band: ThreadBand, ctx: { now: number; join_ok: boolean
  * mismatch the operator then grades against. The conversation's first ask stands in only when the join has no ask
  * for the turn (an agent or the rack typed every prompt before it).
  */
-export function turn_head(source: HeadSource, turn: HistoryTurn | null | undefined, at: string | null, ctx: { now: number; join_ok: boolean; found?: FoundHead | null }): ThreadHead {
+export function turn_head(
+    source: HeadSource,
+    turn: HistoryTurn | null | undefined,
+    at: string | null,
+    ctx: { now: number; join_ok: boolean; found?: FoundHead | null }
+): ThreadHead {
     const ordinal = turn?.human_ordinal;
     const of = source.thread?.human_turns;
     const which = ordinal ? (of && of >= ordinal ? `turn ${ordinal} of ${of}` : `turn ${ordinal}`) : null;
@@ -519,7 +567,12 @@ export function turn_head(source: HeadSource, turn: HistoryTurn | null | undefin
 const FIRST_LABEL = 'You, first';
 const FIRST_TITLE = 'The first thing you asked in this conversation';
 
-function head_of(source: HeadSource, ctx: { now: number; join_ok: boolean; found?: FoundHead | null }, meta: string, meta_title: string): ThreadHead {
+function head_of(
+    source: HeadSource,
+    ctx: { now: number; join_ok: boolean; found?: FoundHead | null },
+    meta: string,
+    meta_title: string
+): ThreadHead {
     return {
         monogram: monogram(source),
         hue: thread_hue(source.identity),
@@ -544,7 +597,7 @@ export function card_source(key: string, turn: HistoryTurn | null | undefined, j
     return {
         identity: thread_id ? `t:${thread_id}` : `card:${key}`,
         kind: thread_id ? 'thread' : 'unlinked',
-        thread: thread_id ? join?.threads[thread_id] ?? null : null,
+        thread: thread_id ? (join?.threads[thread_id] ?? null) : null,
         subject: null,
         new_in_rack: null,
         indexing: !!turn && awaits_ingest(turn, 'key'),
@@ -557,7 +610,7 @@ export function card_source(key: string, turn: HistoryTurn | null | undefined, j
 /** A row's preview: the agent's own closing message when linked (its end, cut at a line), else the reply Laya read
  *  (its whole text from an older bridge, or a verdict that did not split it). */
 export function preview_text(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: HistoryTurn | null | undefined): string {
-    return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : row.read?.reply ?? row.text;
+    return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : (row.read?.reply ?? row.text);
 }
 
 // ── EXPLAIN ──────────────────────────────────────────────────────────────────
@@ -569,10 +622,13 @@ export type JoinState = 'loading' | 'ok' | 'old_bridge' | 'unavailable';
 export function explain_bands(bands: readonly HeadSource[], join: JoinState, order: ReviewRecentOrder): string[] {
     if (!bands.length) return [];
     const lines: string[] = [];
-    if (join === 'old_bridge') lines.push('This bridge predates thread links, so turns group by rack name, at most 30 minutes apart: restart the bridge.');
+    if (join === 'old_bridge')
+        lines.push('This bridge predates thread links, so turns group by rack name, at most 30 minutes apart: restart the bridge.');
     else if (join === 'unavailable') lines.push('Thread links did not load, so turns group by rack name, at most 30 minutes apart.');
-    lines.push('One conversation at a time: ◀ ▶ (or ← →) move to the previous or next one without grading, and the counter lists them all. ' +
-        'Its turns read oldest first, under the prompt each one answered; grading its last open turn moves on to the next conversation with turns to grade.');
+    lines.push(
+        'One conversation at a time: ◀ ▶ (or ← →) move to the previous or next one without grading, and the counter lists them all. ' +
+            'Its turns read oldest first, under the prompt each one answered; grading its last open turn moves on to the next conversation with turns to grade.'
+    );
     if (order === 'edge') lines.push('EDGE orders the conversations by their turn nearest a cut.');
     const shown = new Set<HeadTagId>();
     for (const band of bands) for (const t of head_tags(band, join === 'ok')) shown.add(t.id);

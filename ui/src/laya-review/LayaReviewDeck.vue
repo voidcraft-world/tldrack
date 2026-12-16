@@ -13,7 +13,11 @@
                 class="board-btn"
                 :class="{ 'is-on': prefs.explain }"
                 :aria-pressed="prefs.explain"
-                :title="prefs.explain ? 'Hide the explanations under every readout, card and button' : 'Explain every readout, card and button in words'"
+                :title="
+                    prefs.explain
+                        ? 'Hide the explanations under every readout, card and button'
+                        : 'Explain every readout, card and button in words'
+                "
                 @click="prefs.explain = !prefs.explain"
             >
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>EXPLAIN
@@ -53,7 +57,9 @@
                 </button>
             </nav>
             <LayaUndoButton v-if="stats && view === 'deck'" class="lr-undo--head" :disabled="!can_undo" :title="undo_title" @undo="undo" />
-            <p v-if="view === 'recent' || three_way" class="lr-question">Is this turn done, done with an answer for you to read, still working, or waiting on you?</p>
+            <p v-if="view === 'recent' || three_way" class="lr-question">
+                Is this turn done, done with an answer for you to read, still working, or waiting on you?
+            </p>
             <p v-else-if="stats?.question" class="lr-question">{{ stats.question }}</p>
         </header>
 
@@ -112,8 +118,8 @@
                     :title="o.title"
                     @click="set_deal(o.deal)"
                 >
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                    {{ o.label }}<span class="fui-count lr-count">{{ o.waiting }}</span>
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span> {{ o.label
+                    }}<span class="fui-count lr-count">{{ o.waiting }}</span>
                 </button>
             </nav>
             <p v-if="prefs.explain && stats" class="lr-explain lr-explain--line">{{ explain_deal(stats, deal) }}</p>
@@ -129,8 +135,8 @@
                     :disabled="in_flight"
                     @click="switch_surface(s.surface)"
                 >
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                    {{ s.label || surface_label(s.surface) }}<span class="fui-count lr-count">{{ s.to_review }}</span>
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span> {{ s.label || surface_label(s.surface)
+                    }}<span class="fui-count lr-count">{{ s.to_review }}</span>
                 </button>
             </nav>
 
@@ -154,9 +160,18 @@
                         <span class="fui-tag fui-tag--warn" :title="RETEST_NOTE">RETEST · BLIND</span>
                         <span v-if="retest.truncated" class="fui-tag" :title="tail_title(retest)">TAIL</span>
                     </div>
-                    <div v-if="!show_conversation" ref="text_el" class="lr-text" tabindex="0"><LayaReadText :text="retest.text" :read="retest.read ?? null" /></div>
+                    <div v-if="!show_conversation" ref="text_el" class="lr-text" tabindex="0">
+                        <LayaReadText :text="retest.text" :read="retest.read ?? null" />
+                    </div>
                     <FuiDisclosure v-model="show_conversation">Conversation · your ask, the turn, its closing</FuiDisclosure>
-                    <LayaConversation :key="retest.item_id" :text="retest.text" :read="retest.read ?? null" :at="retest.at" :open="show_conversation" :turn="null" />
+                    <LayaConversation
+                        :key="retest.item_id"
+                        :text="retest.text"
+                        :read="retest.read ?? null"
+                        :at="retest.at"
+                        :open="show_conversation"
+                        :turn="null"
+                    />
                 </article>
 
                 <div class="lr-side">
@@ -164,7 +179,12 @@
                         <p class="lr-explain lr-explain--line">{{ RETEST_NOTE }}</p>
                     </section>
                     <div class="lr-bar">
-                        <div class="lr-actions" :class="{ 'lr-actions--four': retest_bar.length > 3 }" role="group" aria-label="Answer again">
+                        <div
+                            class="lr-actions"
+                            :class="{ 'lr-actions--four': retest_bar.length > 3 }"
+                            role="group"
+                            aria-label="Answer again"
+                        >
                             <button
                                 v-for="c in retest_bar"
                                 :key="c.id"
@@ -175,7 +195,9 @@
                                 @click="answer_retest(c)"
                             >
                                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                <span>{{ c.label }}<kbd class="fui-key">{{ c.key }}</kbd></span>
+                                <span
+                                    >{{ c.label }}<kbd class="fui-key">{{ c.key }}</kbd></span
+                                >
                                 <span v-if="prefs.explain" class="lr-act__cap">{{ c.caption }}</span>
                             </button>
                         </div>
@@ -198,7 +220,9 @@
             </PanelDownState>
 
             <PanelDownState v-else-if="!card && deal === null && stats.to_review === 0" head="ALL REVIEWED">
-                <template #why>{{ stats.reviewed }} answered · {{ stats.agree }} agree · {{ stats.flip }} flip · {{ stats.skip }} skip</template>
+                <template #why
+                    >{{ stats.reviewed }} answered · {{ stats.agree }} agree · {{ stats.flip }} flip · {{ stats.skip }} skip</template
+                >
                 <template v-if="sources_note" #how>{{ sources_note }}</template>
             </PanelDownState>
 
@@ -216,25 +240,42 @@
             <!-- Wide, the card reads on the left and what it is judged against, with the answers, rides beside it; narrow,
                  `.lr-side` dissolves (`display: contents`) so the answer bar can pin to the bottom of the whole play area. -->
             <div v-else class="lr-play">
-                <article class="fui-panel lr-card" :class="card_head ? ['lr-card--thread', `lr-hue-${card_head.hue}`] : []" :aria-label="`${stratum.label} card`">
+                <article
+                    class="fui-panel lr-card"
+                    :class="card_head ? ['lr-card--thread', `lr-hue-${card_head.hue}`] : []"
+                    :aria-label="`${stratum.label} card`"
+                >
                     <span class="fui-corner tl"></span>
                     <span class="fui-corner br"></span>
 
                     <!-- The card's conversation, found by its state key (`k=`): the same head a RECENT band wears. -->
                     <LayaThreadHeader v-if="card_head" class="lr-card__head" :head="card_head">
                         <template #tags>
-                            <span v-for="t in card_tags" :key="t.text" class="fui-tag" :class="{ 'fui-tag--warn': t.warn }" :title="t.title">{{ t.text }}</span>
+                            <span
+                                v-for="t in card_tags"
+                                :key="t.text"
+                                class="fui-tag"
+                                :class="{ 'fui-tag--warn': t.warn }"
+                                :title="t.title"
+                                >{{ t.text }}</span
+                            >
                         </template>
                     </LayaThreadHeader>
                     <div v-else class="lr-card__tags">
-                        <span v-for="t in card_tags" :key="t.text" class="fui-tag" :class="{ 'fui-tag--warn': t.warn }" :title="t.title">{{ t.text }}</span>
+                        <span v-for="t in card_tags" :key="t.text" class="fui-tag" :class="{ 'fui-tag--warn': t.warn }" :title="t.title">{{
+                            t.text
+                        }}</span>
                     </div>
 
                     <!-- Rendered by AgentMessage through LayaReadText (sanitized markdown: owned by agent-markdown.ts — see the note there), never v-html here. -->
                     <!-- A golden card has no conversation to fold: its reader is always open, on the case's own request and closing. -->
-                    <div v-if="!show_conversation && !card.golden" ref="text_el" class="lr-text" tabindex="0"><LayaReadText :text="card.text" :read="card.read ?? null" /></div>
+                    <div v-if="!show_conversation && !card.golden" ref="text_el" class="lr-text" tabindex="0">
+                        <LayaReadText :text="card.text" :read="card.read ?? null" />
+                    </div>
 
-                    <FuiDisclosure v-if="!card.golden" v-model="show_conversation">Conversation · your ask, the turn, its closing</FuiDisclosure>
+                    <FuiDisclosure v-if="!card.golden" v-model="show_conversation"
+                        >Conversation · your ask, the turn, its closing</FuiDisclosure
+                    >
                     <LayaConversation
                         :key="card.item_id"
                         :text="card.text"
@@ -249,10 +290,14 @@
 
                     <!-- A wave: the other turn ends one answer grades, oldest first, so the operator sees what they label. -->
                     <template v-if="card.wave">
-                        <FuiDisclosure v-model="show_wave">Wave · the other {{ card.wave.members.length }} turn ends this answer grades</FuiDisclosure>
+                        <FuiDisclosure v-model="show_wave"
+                            >Wave · the other {{ card.wave.members.length }} turn ends this answer grades</FuiDisclosure
+                        >
                         <ol v-if="show_wave" class="lr-wave" :aria-label="`The other ${card.wave.members.length} turn ends`">
                             <li v-for="m in card.wave.members" :key="m.key" class="lr-wave__turn">
-                                <span class="lr-label" :title="`${m.at} · ${stratum_label(m.stratum).label}`">LAYA {{ m.p.toFixed(2) }}</span>
+                                <span class="lr-label" :title="`${m.at} · ${stratum_label(m.stratum).label}`"
+                                    >LAYA {{ m.p.toFixed(2) }}</span
+                                >
                                 <p class="lr-wave__text">{{ m.text_chars > m.text.length ? '…' : '' }}{{ m.text }}</p>
                             </li>
                         </ol>
@@ -289,7 +334,11 @@
                             :item_key="card.key"
                             :marked="card.great_example ?? false"
                             :disabled="in_flight"
-                            @saved="(marked) => { card.great_example = marked; }"
+                            @saved="
+                                (marked) => {
+                                    card.great_example = marked;
+                                }
+                            "
                         />
                         <!-- A four-way surface answers DONE · READ · RUNNING · NEEDS YOU (`review-deck-model.ts` `is_three_way`). -->
                         <div v-if="three_way" class="lr-actions lr-actions--four" role="group" aria-label="Answer">
@@ -303,7 +352,9 @@
                                 @click="answer_verdict(v.verdict)"
                             >
                                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                <span>{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span>
+                                <span
+                                    >{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span
+                                >
                                 <span v-if="prefs.explain" class="lr-act__cap">{{ verdict_caption(card, v.verdict) }}</span>
                             </button>
                         </div>
@@ -356,30 +407,28 @@
             <p v-if="stats" class="lr-explain">{{ stats.question }} {{ explain_verdicts(stats.surface) }}</p>
             <section class="fui-callout lr-legend__body" aria-label="Review legend">
                 <p>
-                    <strong>This review</strong> checks one yes/no question at a time. Laya can also choose
-                    between options and assign scores; this page does not review those.
+                    <strong>This review</strong> checks one yes/no question at a time. Laya can also choose between options and assign
+                    scores; this page does not review those.
                 </p>
                 <p v-if="view === 'recent' || three_way">
-                    <strong>DONE</strong>: the turn finished its task and you can close it without reading it.
-                    <strong>📖 READ</strong>: the agent is done, but its answer is for you to read (a question it
-                    answered, a finding). <strong>RUNNING</strong>: work remains, but the agent is waiting on its own
-                    agents or jobs. <strong>NEEDS YOU</strong>: it needs your answer, decision, permission, or help
-                    with a blocker. These are your grades, not four categories the current open-work model
+                    <strong>DONE</strong>: the turn finished its task and you can close it without reading it. <strong>📖 READ</strong>: the
+                    agent is done, but its answer is for you to read (a question it answered, a finding). <strong>RUNNING</strong>: work
+                    remains, but the agent is waiting on its own agents or jobs. <strong>NEEDS YOU</strong>: it needs your answer, decision,
+                    permission, or help with a blocker. These are your grades, not four categories the current open-work model
                     distinguishes: it reads DONE and READ as done.
                 </p>
                 <p v-if="view === 'recent'">
-                    <strong>LAYA’s number</strong> is its score for “yes,” not a task completion percentage;
-                    the threshold turns that score into a flag.
+                    <strong>LAYA’s number</strong> is its score for “yes,” not a task completion percentage; the threshold turns that score
+                    into a flag.
                 </p>
                 <p v-if="view === 'recent'">
-                    <strong>EDGE</strong> ranks every verdict Laya has kept by how close its score sits to a cut, so
-                    the turns one nudge from another mark come first; a tag such as <strong>0.02 FROM ⚠️</strong>
-                    marks a near miss in either order. The rack draws a ⚠️ on a row that is waiting on its own jobs
-                    or child sessions as ⏳, so a warning here may have reached you as ⏳.
+                    <strong>EDGE</strong> ranks every verdict Laya has kept by how close its score sits to a cut, so the turns one nudge
+                    from another mark come first; a tag such as <strong>0.02 FROM ⚠️</strong>
+                    marks a near miss in either order. The rack draws a ⚠️ on a row that is waiting on its own jobs or child sessions as ⏳,
+                    so a warning here may have reached you as ⏳.
                 </p>
                 <p v-if="view === 'recent'">
-                    <strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter open ·
-                    E edge.
+                    <strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter open · E edge.
                 </p>
                 <template v-if="view === 'deck'">
                     <p><strong>The kinds of card</strong> (DEAL deals one kind; ALL mixes them):</p>
@@ -394,18 +443,18 @@
                         </template>
                     </dl>
                     <p>
-                        <strong>Keys:</strong> {{ three_way ? 'D done · B read · R running · N needs you' : 'A agree · F flip' }} · S skip · U
-                        undo. <strong>UNDO</strong> takes back your last answer and deals that card again.
+                        <strong>Keys:</strong> {{ three_way ? 'D done · B read · R running · N needs you' : 'A agree · F flip' }} · S skip ·
+                        U undo. <strong>UNDO</strong> takes back your last answer and deals that card again.
                     </p>
                     <p v-if="stats?.retest">
                         <strong>RETEST · BLIND</strong>: about {{ stats.retest.percent }} in 100 cards you graded come back once,
-                        {{ stats.retest.after_days }} or more days later, with only their text. Your second answer never changes
-                        the first: the two are compared as <strong>κ SELF</strong>, how far you agree with yourself.
+                        {{ stats.retest.after_days }} or more days later, with only their text. Your second answer never changes the first:
+                        the two are compared as <strong>κ SELF</strong>, how far you agree with yourself.
                     </p>
                 </template>
                 <p>
-                    Your corrections improve training and evaluation; a review answer does not resume an agent
-                    or complete its work. Reviews load only through your local Laya bridge plugin.
+                    Your corrections improve training and evaluation; a review answer does not resume an agent or complete its work. Reviews
+                    load only through your local Laya bridge plugin.
                 </p>
             </section>
         </details>
@@ -428,7 +477,15 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { HistoryThreads, HistoryTurn } from '@tldrack/schemas/agent-history.ts';
-import type { ReviewAnswer, ReviewAnswerRequest, ReviewCard, ReviewQueue, ReviewRecentOrder, ReviewRetestCard, ReviewStats } from '@tldrack/schemas/laya-review.ts';
+import type {
+    ReviewAnswer,
+    ReviewAnswerRequest,
+    ReviewCard,
+    ReviewQueue,
+    ReviewRecentOrder,
+    ReviewRetestCard,
+    ReviewStats,
+} from '@tldrack/schemas/laya-review.ts';
 
 import PanelDownState from './PanelDownState.vue';
 import FuiDisclosure from './FuiDisclosure.vue';
@@ -581,12 +638,12 @@ const sources_note = computed(() =>
     Object.entries(sources.value)
         .filter(([, state]) => state !== 'ok')
         .map(([name, state]) => `${name} ${state.replaceAll('_', ' ')}`)
-        .join(' · '),
+        .join(' · ')
 );
 
 const can_undo = computed(() => !in_flight.value && undo_target(undo_stack.value, stats.value) !== null);
 const undo_title = computed(() =>
-    undo_stack.value.length > 0 ? 'Take back this page’s last answer' : 'Take back the last answer recorded for this surface',
+    undo_stack.value.length > 0 ? 'Take back this page’s last answer' : 'Take back the last answer recorded for this surface'
 );
 
 function can_answer(kind: ReviewAnswer): boolean {
@@ -625,7 +682,15 @@ const card_tags = computed(() => {
         { text: stratum_tag_text(c), title: card_title(c), warn: false },
         ...(c.wave ? [{ ...wave_tag(c.wave), warn: true }] : []),
         ...(near ? [{ ...near, warn: false }] : []),
-        ...(trained_tag(c) ? [{ text: 'TRAINED', title: 'The served fine-tune trained on this text, so its score here is not a held-out measurement', warn: true }] : []),
+        ...(trained_tag(c)
+            ? [
+                  {
+                      text: 'TRAINED',
+                      title: 'The served fine-tune trained on this text, so its score here is not a held-out measurement',
+                      warn: true,
+                  },
+              ]
+            : []),
         ...(c.truncated ? [{ text: 'TAIL', title: tail_title(c), warn: false }] : []),
     ];
 });
@@ -661,7 +726,10 @@ async function join_cards(): Promise<void> {
     stop_card_fresh();
     stop_card_fresh = freshen_threads(ask, got.data, (data) => (card_join.value = merge_threads(card_join.value, data)));
 }
-watch(() => cards.value.map((c) => c.key).join(','), () => void join_cards());
+watch(
+    () => cards.value.map((c) => c.key).join(','),
+    () => void join_cards()
+);
 
 // ── the queue ───────────────────────────────────────────────────────────────
 
@@ -676,7 +744,11 @@ function take_queue(queue: ReviewQueue): void {
 /** Standalone, the address bar keeps the surface, the view, DEAL and the RECENT order, so a bookmark reopens exactly this page. */
 function keep_address(at: string | null, shown: LayaReviewView): void {
     if (!props.embedded) {
-        window.history.replaceState(null, '', laya_review_href(at ?? undefined, shown, { ...deal_query(deal.value), order: order.value, session: session.value }));
+        window.history.replaceState(
+            null,
+            '',
+            laya_review_href(at ?? undefined, shown, { ...deal_query(deal.value), order: order.value, session: session.value })
+        );
     }
 }
 
@@ -834,48 +906,63 @@ async function press<T>(post: () => Promise<T>, settle: (got: T) => void): Promi
 }
 
 function submit(current: ReviewCard, request: ReviewAnswerRequest): Promise<void> {
-    return press(() => post_review_answer(request), (got) => {
-        if (got.ok) {
-            drop(current.item_id);
-            const done = got.data.answer;
-            if (done) {
-                const entry = { answer_id: done.answer_id, surface: current.surface, item_id: current.item_id, wave: Boolean(done.wave_id) };
-                undo_stack.value = [...undo_stack.value, entry];
+    return press(
+        () => post_review_answer(request),
+        (got) => {
+            if (got.ok) {
+                drop(current.item_id);
+                const done = got.data.answer;
+                if (done) {
+                    const entry = {
+                        answer_id: done.answer_id,
+                        surface: current.surface,
+                        item_id: current.item_id,
+                        wave: Boolean(done.wave_id),
+                    };
+                    undo_stack.value = [...undo_stack.value, entry];
+                }
+                if (got.data.stats) put_stats(got.data.stats);
+                if (current.wave) status_line.value = { ok: true, text: `Graded ×${current.wave.n}` };
+            } else if (got.code === 'already_answered' || got.code === 'unknown_item') {
+                drop(current.item_id);
+                if (got.body?.stats) put_stats(got.body.stats);
+                status_line.value = { ok: false, text: got.error };
+            } else if ((got.code === 'reference_changed' || got.code === 'wave_changed') && got.body?.card) {
+                // The label AGREE would have recorded, or the wave it grades, moved under the operator: deal the fresh card.
+                const fresh = got.body.card;
+                cards.value = [fresh, ...cards.value.filter((c) => c.item_id !== current.item_id && c.item_id !== fresh.item_id)];
+                status_line.value = { ok: false, text: got.error };
+            } else {
+                status_line.value = { ok: false, text: fail_text(got) };
             }
-            if (got.data.stats) put_stats(got.data.stats);
-            if (current.wave) status_line.value = { ok: true, text: `Graded ×${current.wave.n}` };
-        } else if (got.code === 'already_answered' || got.code === 'unknown_item') {
-            drop(current.item_id);
-            if (got.body?.stats) put_stats(got.body.stats);
-            status_line.value = { ok: false, text: got.error };
-        } else if ((got.code === 'reference_changed' || got.code === 'wave_changed') && got.body?.card) {
-            // The label AGREE would have recorded, or the wave it grades, moved under the operator: deal the fresh card.
-            const fresh = got.body.card;
-            cards.value = [fresh, ...cards.value.filter((c) => c.item_id !== current.item_id && c.item_id !== fresh.item_id)];
-            status_line.value = { ok: false, text: got.error };
-        } else {
-            status_line.value = { ok: false, text: fail_text(got) };
         }
-    });
+    );
 }
 
 /** A retest's answer: recorded beside the label it re-tests, never over it (`review_log.py`: RETEST). */
 function answer_retest(choice: RetestChoice): Promise<void> {
     const current = retest.value;
     if (!current || in_flight.value) return Promise.resolve();
-    return press(() => post_review_retest(retest_request(current, choice)), (got) => {
-        if (got.ok) {
-            drop(current.item_id);
-            const done = got.data.retest;
-            if (done) undo_stack.value = [...undo_stack.value, { answer_id: done.answer_id, surface: current.surface, item_id: current.item_id, retest: true }];
-            if (got.data.stats) put_stats(got.data.stats);
-            return;
+    return press(
+        () => post_review_retest(retest_request(current, choice)),
+        (got) => {
+            if (got.ok) {
+                drop(current.item_id);
+                const done = got.data.retest;
+                if (done)
+                    undo_stack.value = [
+                        ...undo_stack.value,
+                        { answer_id: done.answer_id, surface: current.surface, item_id: current.item_id, retest: true },
+                    ];
+                if (got.data.stats) put_stats(got.data.stats);
+                return;
+            }
+            // Stale, already retested or not due: the label moved, or another tab answered it, so this card is spent.
+            const spent = got.code === 'retest_stale' || got.code === 'already_retested' || got.code === 'not_due';
+            if (spent) drop(current.item_id);
+            status_line.value = { ok: false, text: spent ? got.error : fail_text(got) };
         }
-        // Stale, already retested or not due: the label moved, or another tab answered it, so this card is spent.
-        const spent = got.code === 'retest_stale' || got.code === 'already_retested' || got.code === 'not_due';
-        if (spent) drop(current.item_id);
-        status_line.value = { ok: false, text: spent ? got.error : fail_text(got) };
-    });
+    );
 }
 
 async function undo(): Promise<void> {
@@ -954,7 +1041,7 @@ watch(
         if (loading.value || in_flight.value) return;
         if (down.value || !stats.value) reload();
         else void refill(true);
-    },
+    }
 );
 
 // ── keys ────────────────────────────────────────────────────────────────────
@@ -992,7 +1079,7 @@ watch(
         save_review_prefs(next);
         if (!props.embedded) document.documentElement.dataset.lrTheme = next.theme;
     },
-    { deep: true, immediate: true },
+    { deep: true, immediate: true }
 );
 
 // A new card starts at its first line, not where the last one was scrolled to.
@@ -1001,7 +1088,7 @@ watch(
     async () => {
         await nextTick();
         if (text_el.value) text_el.value.scrollTop = 0;
-    },
+    }
 );
 
 onMounted(() => {
@@ -1050,7 +1137,11 @@ onBeforeUnmount(() => {
     background: var(--lr-bg);
 }
 
-.lr-legend summary { cursor: pointer; padding: 10px 0; color: var(--lr-ink-2); }
+.lr-legend summary {
+    cursor: pointer;
+    padding: 10px 0;
+    color: var(--lr-ink-2);
+}
 .lr-head {
     row-gap: 10px;
 }

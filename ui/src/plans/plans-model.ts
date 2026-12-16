@@ -69,7 +69,7 @@ export function plan_tiles(
     plans: PlansState | null | undefined,
     lead: LeadState | null | undefined,
     sessions: readonly PlanSessionRow[],
-    now: number,
+    now: number
 ): { running: PlanTile[]; finished: PlanTile[] } {
     const by_lineage = new Map(sessions.flatMap((row) => (row.lineage?.id ? [[row.lineage.id, row] as const] : [])));
     const live = new Set(sessions.map((row) => row.session));
@@ -78,18 +78,23 @@ export function plan_tiles(
         const card = plan_card({ run, own_step: null, plan });
         if (!card || card.kind !== 'plan') return [];
         const led = run ? [run.lead_session, ...run.steps.filter((step) => step.worker_live).map((step) => step.worker_session)] : [];
-        const following = plan.followers.flatMap((id) => (by_lineage.has(id) ? [by_lineage.get(id)!.session] : []));
+        const following = plan.followers.flatMap((id) => {
+            const follower = by_lineage.get(id);
+            return follower ? [follower.session] : [];
+        });
         const on_it = [...new Set([...led, ...following].filter((name): name is string => !!name && live.has(name)))];
         const { progress } = plan.view;
-        return [{
-            plan,
-            card,
-            finished: progress.owed > 0 && progress.done >= progress.owed,
-            ...place_of(plan.path),
-            pushed: ago(now - plan.synced_at),
-            on_it,
-            run,
-        }];
+        return [
+            {
+                plan,
+                card,
+                finished: progress.owed > 0 && progress.done >= progress.owed,
+                ...place_of(plan.path),
+                pushed: ago(now - plan.synced_at),
+                on_it,
+                run,
+            },
+        ];
     });
     return { running: tiles.filter((tile) => !tile.finished), finished: tiles.filter((tile) => tile.finished) };
 }

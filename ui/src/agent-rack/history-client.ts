@@ -1,20 +1,17 @@
 import { z } from 'zod';
-import {
-    history_conversation_schema,
-    history_search_schema,
-    type HistorySession,
-} from '@tldrack/schemas/agent-history.ts';
+import { history_conversation_schema, history_search_schema, type HistorySession } from '@tldrack/schemas/agent-history.ts';
 
 export type { HistoryConversation, HistoryHit, HistorySearch } from '@tldrack/schemas/agent-history.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-async function request<T>(origin: string, path: string, schema: z.ZodType<T>, signal: AbortSignal,
-    init: RequestInit = {}): Promise<T> {
+async function request<T>(origin: string, path: string, schema: z.ZodType<T>, signal: AbortSignal, init: RequestInit = {}): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${origin.replace(/\/+$/, '')}${path}`, {
-            ...init, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+            ...init,
+            cache: 'no-store',
+            signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
         });
     } catch (exc) {
         if (signal.aborted) throw exc;
@@ -36,8 +33,12 @@ export function search_history(origin: string, query: string, offset: number, fi
     return request(origin, `/ledger/search?${params}`, history_search_schema, signal);
 }
 
-export function read_conversation(origin: string, file_id: number,
-    anchor: { mode: 'around' | 'before' | 'after'; seq: number } | null, signal: AbortSignal) {
+export function read_conversation(
+    origin: string,
+    file_id: number,
+    anchor: { mode: 'around' | 'before' | 'after'; seq: number } | null,
+    signal: AbortSignal
+) {
     const params = new URLSearchParams({ file_id: String(file_id) });
     if (anchor) params.set(anchor.mode, String(anchor.seq));
     return request(origin, `/ledger/conversation?${params}`, history_conversation_schema, signal);
@@ -45,17 +46,26 @@ export function read_conversation(origin: string, file_id: number,
 
 export function refresh_history(origin: string, signal: AbortSignal) {
     return request(origin, '/ledger/ingest', z.object({ queued: z.boolean() }), signal, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
     });
 }
 
 export function history_status(origin: string, signal: AbortSignal) {
-    return request(origin, '/ledger/status', z.object({
-        scheduler: z.object({
-            child_running: z.boolean(),
-            last: z.object({ started_at: z.number(), exit: z.number().nullable() }).nullable(),
-        }).optional(),
-    }), signal);
+    return request(
+        origin,
+        '/ledger/status',
+        z.object({
+            scheduler: z
+                .object({
+                    child_running: z.boolean(),
+                    last: z.object({ started_at: z.number(), exit: z.number().nullable() }).nullable(),
+                })
+                .optional(),
+        }),
+        signal
+    );
 }
 
 export function conversation_label(session: HistorySession): string {

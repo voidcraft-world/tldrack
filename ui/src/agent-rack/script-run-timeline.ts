@@ -19,15 +19,24 @@
  * is drawn on the browser's. `clock_offset_s` (bridge minus page, measured at a ring read by the client) is added to
  * the page's `now` before any age is worked out, so a phone whose clock is a minute off still shows `41 s` in a wait.
  */
-import type {
-    ScriptRun,
-    ScriptRunCall,
-    ScriptRunEvent,
-    ScriptRunGroup,
-    ScriptRunTarget,
-} from '@tldrack/schemas/script-runs.ts';
+import type { ScriptRun, ScriptRunCall, ScriptRunEvent, ScriptRunGroup, ScriptRunTarget } from '@tldrack/schemas/script-runs.ts';
 
 import { format_bytes } from '../utils/format-bytes.ts';
+
+/** The list and its open timeline use the same rack context and send the same actions. */
+export interface ScriptRunContext {
+    /** Every live rack row: its tmux name → the name its row wears. */
+    labels: Readonly<Record<string, string>>;
+    /** The MEMORY section is drawn, so a rack-scope key can open in it. */
+    memory_drawn: boolean;
+    disabled?: boolean;
+}
+
+export interface ScriptRunEvents {
+    act: [value: string];
+    select: [session: string];
+    open_key: [key: string];
+}
 
 // ── groups: glyph, word, hue ─────────────────────────────────────────────────
 
@@ -127,7 +136,8 @@ export function target_text(target: ScriptRunTarget | null): string {
     if (target.sessions) parts.push(target.sessions.join(', ') + (target.more ? ` +${target.more}` : ''));
     if (target.session) parts.push(target.session);
     if (target.key) parts.push(target.scope && target.scope !== 'rack' ? `${target.scope}:${target.key}` : target.key);
-    else if (target.prefix !== undefined) parts.push(`${target.scope && target.scope !== 'rack' ? `${target.scope}:` : ''}${target.prefix}*`);
+    else if (target.prefix !== undefined)
+        parts.push(`${target.scope && target.scope !== 'rack' ? `${target.scope}:` : ''}${target.prefix}*`);
     else if (target.scope && !target.key) parts.push(`${target.scope}:*`);
     if (target.mission) parts.push(target.mission);
     if (target.plugin) parts.push(target.path ? `${target.plugin}/${target.path}` : target.plugin);
@@ -255,7 +265,7 @@ export function lane_tracks(intervals: ReadonlyArray<readonly [number, number]>,
             return ends.length - 1;
         }
         const last = ends.length - 1;
-        ends[last] = Math.max(ends[last]!, end);
+        ends[last] = Math.max(ends[last], end);
         return last;
     });
 }
@@ -271,7 +281,8 @@ export function lane_ticks(span_ms: number): LaneTick[] {
     const step = [1, 2, 5, 10].map((m) => m * power).find((candidate) => candidate >= rough) ?? 10 * power;
     const ticks: LaneTick[] = [];
     // The lane's end is labelled on its own (its length), so a tick too near it would print over that label.
-    for (let at = step; at < span_ms * (1 - TICK_END_CLEAR); at += step) ticks.push({ left_pct: (at / span_ms) * 100, label: format_ms(at) });
+    for (let at = step; at < span_ms * (1 - TICK_END_CLEAR); at += step)
+        ticks.push({ left_pct: (at / span_ms) * 100, label: format_ms(at) });
     return ticks;
 }
 
@@ -351,7 +362,7 @@ export function lane_layout({ run, events, now_s }: LaneInput): Lane {
     // mark takes the next track rather than hiding beneath it (a burst of fast reads before a long wait).
     const min_ms = (span_ms * TIMELINE_MIN_WIDTH_PCT) / 100;
     const tracks = lane_tracks(calls.map((call) => [call.start, Math.max(call.end, call.start + min_ms)] as const));
-    const bars = calls.map((call, i) => call.build(tracks[i]!));
+    const bars = calls.map((call, i) => call.build(tracks[i]));
     return { span_ms, tracks: Math.max(1, ...tracks.map((track) => track + 1)), bars, ticks: lane_ticks(span_ms) };
 }
 
@@ -359,7 +370,10 @@ function bar_box(start_ms: number, ms: number, span_ms: number): { left_pct: num
     const left = Math.min(100, (start_ms / span_ms) * 100);
     const width = Math.max(TIMELINE_MIN_WIDTH_PCT, (ms / span_ms) * 100);
     // A bar at the right edge stays inside the lane.
-    return { left_pct: Math.min(left, 100 - TIMELINE_MIN_WIDTH_PCT), width_pct: Math.min(width, 100 - Math.min(left, 100 - TIMELINE_MIN_WIDTH_PCT)) };
+    return {
+        left_pct: Math.min(left, 100 - TIMELINE_MIN_WIDTH_PCT),
+        width_pct: Math.min(width, 100 - Math.min(left, 100 - TIMELINE_MIN_WIDTH_PCT)),
+    };
 }
 
 // ── what it touched ──────────────────────────────────────────────────────────
@@ -400,7 +414,15 @@ export function touched(events: readonly ScriptRunEvent[]): Touched {
         const scope = target.scope ?? 'rack';
         const key = target.key ?? (target.prefix !== undefined ? `${target.prefix}*` : '*');
         const id = `${scope}\u0000${key}`;
-        const entry = keys.get(id) ?? { scope, key, read: false, written: false, deleted: false, rev: null, openable: scope === 'rack' && target.key !== undefined };
+        const entry = keys.get(id) ?? {
+            scope,
+            key,
+            read: false,
+            written: false,
+            deleted: false,
+            rev: null,
+            openable: scope === 'rack' && target.key !== undefined,
+        };
         if (event.verb === 'get' || event.verb === 'list') entry.read = true;
         if (event.verb === 'set') {
             entry.written = true;
