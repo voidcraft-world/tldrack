@@ -3,6 +3,8 @@
   "envelope": {
     "sessions": "always",
     "bridge": "always",
+    "session_inspector": "always",
+    "incident_capture": "always",
     "plugins": "when at least one plugin is mounted",
     "plugin_diagnostics": "when the plugin registry keeps diagnostics (the core's loader does)",
     "usage_limits": "after the first statusline report that carries usage windows (usage.py)",
@@ -94,6 +96,7 @@
       "/features",
       "/pane-buttons",
       "/update",
+      "/diagnostics",
       "/doctor",
       "/ws",
       "/events",

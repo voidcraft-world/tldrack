@@ -98,7 +98,9 @@ class StuckDetector:
             self._progress[session] = self._clock()
             self._turn_at[session] = self._wall()
 
-    def evaluate(self, session: str, state: object, events: Mapping[str, Mapping]) -> dict | None:
+    def evaluate(
+        self, session: str, state: object, events: Mapping[str, Mapping], *, inputs: dict[str, tuple[int, float]] | None = None
+    ) -> dict | None:
         """The row's `stuck` field right now. A busy row never heard from starts its clock here, so
         an arbiter-only busy (an account with no hooks) is judged from when it was first seen."""
         now = self._clock()
@@ -111,7 +113,10 @@ class StuckDetector:
                 return None
             since = self._turn_at.get(session)
             quiet = now - self._progress.setdefault(session, now)
-        reading = stuck_reading(state, repeat_failures(events, since), quiet)
+        failures = repeat_failures(events, since)
+        reading = stuck_reading(state, failures, quiet)
+        if inputs is not None and reading is not None:
+            inputs[session] = (failures, quiet)
         newly = None
         with self._lock:
             if reading is None:

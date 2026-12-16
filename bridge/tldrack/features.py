@@ -134,6 +134,8 @@ CODE_WATCH, PUBLIC_STATUS, LEDGER_INGEST = "code_watch", "public_status", "ledge
 UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
+SESSION_INSPECTOR = "session_inspector"
+INCIDENT_CAPTURE = "incident_capture"
 
 
 @dataclass(frozen=True)
@@ -210,6 +212,25 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "A table in the rack's database, written only when an agent records a note. The open MEMORY section rereads every 5 s.",
         "`/memory` refuses every read and write and stores nothing; there is no MEMORY section. Notes already "
         "stored stay on disk for when it is back on.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        SESSION_INSPECTOR,
+        BRIDGE,
+        "Session inspector",
+        "Shows the execution chain and explains the selected session’s state from hooks, the index and observed work.",
+        "One request per inspection. A live Claude session can read the process tree on demand.",
+        "Live explanations and execution chains are hidden. Incident capture has its own switch.",
+        lite=True,
+    ),
+    Feature(
+        INCIDENT_CAPTURE,
+        BRIDGE,
+        "Incident capture",
+        "Records stuck sessions, stalled wakes and lasting state disagreements for replay. Excludes prompts and commands.",
+        "Up to 16 incidents across the rack in bridge memory. No disk writes or background polling.",
+        "Stops collection and clears the incidents immediately. Restarting the bridge also clears them.",
         lite=True,
         default=False,
     ),

@@ -150,31 +150,41 @@ class ShellBacking:
 def decide_correction(
     current: Mapping | None, entry: IndexEntry, now: float, shells: int = 0, unbacked: bool = False
 ) -> str | None:
-    """The state to write for one row, or None to leave it. Pure.
+    """The state to write for one row, or None to leave it."""
+    return correction(current, entry, now, shells, unbacked)[0]
 
-    `current` is `StatusStore.versions()[session]` (`state`, `wall_at`, `seq`),
-    or None when the store has never heard of the session. `now` is epoch
-    seconds, the same clock as `entry.status_at` and `wall_at`.
-    """
+
+def correction(
+    current: Mapping | None, entry: IndexEntry, now: float, shells: int = 0, unbacked: bool = False
+) -> tuple[str | None, str]:
+    """One rule for both the write and its explanation. Only a winning write keeps the reason."""
     if now - entry.status_at < HOLD_SECONDS:
-        return None
+        return None, "The new index reading is still settling."
     verdict = index_verdict(entry, shells, unbacked)
+    reason = f"The session index reported {verdict}."
+    if verdict != entry.state:
+        reason = (
+            "The turn ended with work processes still running."
+            if verdict == "background"
+            else "The index still showed a job, but repeated checks found no work process."
+        )
     if current is None:
-        return verdict
+        return verdict, reason
     stored = current.get("state")
     wall_at = current.get("wall_at")
     hook_newer = isinstance(wall_at, (int, float)) and not isinstance(wall_at, bool) and entry.status_at <= wall_at
     if verdict == "busy" and stored in TURN_OVER_STATES and hook_newer:
         if now - wall_at < HOLD_SECONDS:
-            return None
+            return None, "The end of the turn is still settling."
         verdict = "background"
+        reason = "The turn ended while the index continued to report activity."
     if stored == verdict:
-        return None
+        return None, "The existing state agrees with the latest check."
     if stored in TURN_OVER_STATES and verdict in TURN_OVER_STATES:
-        return verdict
+        return verdict, reason
     if hook_newer:
-        return None
-    return verdict
+        return None, "The stored report is at least as recent as the index reading."
+    return verdict, reason
 
 
 def refine_turn_end(state: str, event: str, evidence: Callable[[], tuple[int, int]]) -> str:
@@ -287,6 +297,16 @@ class StateArbiter:
         handler a test built never reads this machine's real Claude sessions."""
         return self._reader.parked_pane(conversation) if self._thread is not None else None
 
+    def observation(self, session: str) -> tuple[IndexEntry | None, int | None, bool, float | None]:
+        """One tick, including an unavailable process count when the table read failed."""
+        with self._lock:
+            return (
+                self._last_index.get(session),
+                self._last_work.get(session),
+                session in self._last_unbacked,
+                self._last_read_at,
+            )
+
     def last_index(self) -> dict[str, IndexEntry]:
         """The most recent read — `/restore` asks it which conversations are open."""
         with self._lock:
@@ -358,8 +378,8 @@ class StateArbiter:
             if read is None and entry.state == "free":
                 continue  # rule 7: no count is not a zero
             current = versions.get(session)
-            state = decide_correction(current, entry, now, work.get(session, 0), session in unbacked)
-            if state is not None and self._write(session, current, state, message_for(entry, state)):
+            state, reason = correction(current, entry, now, work.get(session, 0), session in unbacked)
+            if state is not None and self._write(session, current, state, message_for(entry, state), reason):
                 written.append((session, state))
         written.extend(self._release_departed(index, versions))
         changed = self._note_visible_work(work)
@@ -380,7 +400,7 @@ class StateArbiter:
             print(f"tldrack: state arbiter settle pass failed ({err})")
             return False
 
-    def _write(self, session: str, current: Mapping | None, state: str, message: str | None) -> bool:
+    def _write(self, session: str, current: Mapping | None, state: str, message: str | None, reason: str) -> bool:
         activity = activity_for(state)
         previous = self._store.correct(
             session,
@@ -388,6 +408,7 @@ class StateArbiter:
             state,
             message,
             activity=activity,
+            reason=reason,
         )
         if previous is None:
             return False  # a hook landed between the read and the write — it wins
@@ -414,7 +435,7 @@ class StateArbiter:
             del self._seen[session]
             current = versions.get(session)
             if current is not None and current.get("state") == "background":
-                if self._write(session, current, "free", None):
+                if self._write(session, current, "free", None, "The indexed agent exited."):
                     released.append((session, "free"))
         return released
 
