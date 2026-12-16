@@ -752,3 +752,9 @@ test('progress rides onto the rack session from a plan, else tasks, else not at 
     assert.equal('progress' in to_rack_session(row({ session: 'e', tasks: { done: 0, total: 0, current: null } })), false);
     assert.equal('progress' in to_rack_session(row({ session: 'n', tasks: null })), false);
 });
+
+test('an inspector is offered only on a bridge advertising it', () => {
+    const diagnostics = { mode: 'both' as const, ended: ['gone'] };
+    assert.deepEqual(build_rack_payload({ ...COMMON, diagnostics }).diagnostics, diagnostics);
+    assert.equal('diagnostics' in build_rack_payload(COMMON), false);
+});

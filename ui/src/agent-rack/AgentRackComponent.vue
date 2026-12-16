@@ -2264,6 +2264,8 @@ onUnmounted(() => {
             </span>
         </div>
 
+        <slot name="inspector" />
+
         <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
             {{ payload.launch_notice }}
         </p>

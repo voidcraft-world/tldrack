@@ -750,3 +750,18 @@ test('an owner that never says it is hidden never rests', async () => {
     await p.timed_tick();
     assert.equal(p.polls(), before + 2);
 });
+
+test('diagnostics are opt-in by capability and retain ended names only for incident lookup', async () => {
+    const h = harness();
+    const sessions = [status({ session: 'active' }), status({ session: 'old', live: false })];
+    for (const [live, capture, mode] of [
+        [true, true, 'both'], [true, false, 'live'], [false, true, 'capture'], [false, false, null],
+        ['true', 1, null], [undefined, undefined, null],
+    ] as const) {
+        h.set_routes({ '/snapshot': { body: { sessions, session_inspector: live, incident_capture: capture } } });
+        await h.ingestor.tick();
+        assert.deepEqual(h.last().diagnostics, mode ? { mode, ended: capture ? ['old'] : [] } : undefined);
+        assert.deepEqual(h.last().sessions.map(row => row.session), ['active']);
+    }
+    assert.equal(h.calls.some(path => path.startsWith('/diagnostics')), false);
+});

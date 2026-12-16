@@ -67,6 +67,8 @@ interface SnapshotBody {
     restorable?: unknown;
     next_step?: unknown;
     plugins?: unknown;
+    session_inspector?: unknown;
+    incident_capture?: unknown;
 }
 
 /** Every top-level key beside `sessions`, parsed once. Null is "absent or malformed": each
@@ -84,11 +86,12 @@ interface SnapshotExtras {
     next_step_mode: NextStepMode | null;
     /** The mounted plugins' names (`parse_plugin_names`). */
     plugins: string[] | null;
+    diagnostics: NonNullable<PortSnapshot['diagnostics']>['mode'] | null;
 }
 
 const NO_EXTRAS: SnapshotExtras = {
     bridge: null, usage: null, profiles: null, launch_pick: null, closed: null, restorable: null, next_step_mode: null,
-    plugins: null,
+    plugins: null, diagnostics: null,
 };
 
 /** An additive count key: a positive integer, else null (absent at 0 on the bridge). */
@@ -98,6 +101,8 @@ function positive_count(value: unknown): number | null {
 
 function parse_snapshot_extras(body: SnapshotBody): SnapshotExtras {
     const next_step = next_step_mode_schema.safeParse(body.next_step);
+    const live = body.session_inspector === true;
+    const capture = body.incident_capture === true;
     return {
         bridge: parse_bridge(body.bridge),
         usage: parse_usage_limits(body.usage_limits),
@@ -107,6 +112,7 @@ function parse_snapshot_extras(body: SnapshotBody): SnapshotExtras {
         restorable: positive_count(body.restorable),
         next_step_mode: next_step.success ? next_step.data.mode : null,
         plugins: parse_plugin_names(body.plugins),
+        diagnostics: live && capture ? 'both' : live ? 'live' : capture ? 'capture' : null,
     };
 }
 /** Client-side ticker cache size — also the /activity fetch limit. */
@@ -660,6 +666,10 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (restorable !== null) last_snapshot.restorable = restorable;
         if (next_step_mode !== null) last_snapshot.next_step_mode = next_step_mode;
         if (plugins !== null) last_snapshot.plugins = plugins;
+        if (extras.diagnostics) {
+            const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter(row => row.live === false).map(row => row.session);
+            last_snapshot.diagnostics = { mode: extras.diagnostics, ended };
+        }
         deps.on_snapshot(last_snapshot);
     }
 

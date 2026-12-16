@@ -1042,6 +1042,8 @@ export interface PortSnapshotRow extends SessionStatus {
 /** Everything one bridge port reported on a tick — the unit every rack surface
  *  renders from, whichever ingestor produced it. */
 export interface PortSnapshot {
+    /** The inspector also offers recent ended sessions, even when the rack hides them. */
+    diagnostics?: { mode: 'live' | 'capture' | 'both'; ended: string[] };
     reachable: boolean;
     sessions: PortSnapshotRow[];
     /** Bridge self-identity (pid / uptime / launched-by). Null when the bridge
