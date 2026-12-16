@@ -123,6 +123,11 @@ the bridge's memory slope was 1.0 MiB an hour in one run and 8.1 in the next, ag
 
 WHEN IT IS NOT FLAT, the run keeps its evidence, because the sealed rack's root goes when the rack stops.
 
+- On Linux, pass `--stacks` to try one native thread trace with peadar/pstack after a failed verdict.
+  The tracer may pause the sealed bridge. It gets five seconds and only the permissions it already
+  has. An absent or incompatible tracer, denied access or timeout leaves the verdict alone. Only the
+  local `result.json` gets frame names (up to 32 threads × 16 frames), never arguments, source paths,
+  thread names or the tracer's raw output. The normal soak never runs a tracer.
 - A churn request that got no answer is recorded by kind (`failure_kind`): `timed out` (no answer in
   `HTTP_TIMEOUT`), `refused` (nothing listened), `reset or closed early` (the bridge dropped the
   connection), or the HTTP status it did answer. Each failure carries its route, its round and its
@@ -972,6 +977,50 @@ def copy_capped(source: Path, copy: Path, cap: int) -> int:
     return left_out
 
 
+def native_frames(output: bytes) -> list[list[str]]:
+    """Keep only plain function symbols from pstack's numbered native frames, innermost first."""
+    threads: list[list[str]] = []
+    for line in output.splitlines():
+        if line.startswith(b"#0 "):
+            if len(threads) >= 32:
+                break
+            threads.append([])
+        if threads and len(threads[-1]) < 16:
+            match = re.match(rb"^#[0-9]+ +0x[0-9a-fA-F]+ in ([a-zA-Z_][a-zA-Z_0-9]{0,95})[*!%]*\(", line)
+            if match:
+                threads[-1].append(match[1].decode("ascii"))
+    return [stack for stack in threads if stack]
+
+
+def bridge_stacks(rack: dev_rack.Rack, sampled_pid: float | None) -> dict:
+    """Best effort after a failed verdict. Recheck the sealed listener against the last sample
+    immediately before tracing. No PID from a command line, agent or live rack is a target."""
+    if sys.platform != "linux":
+        return {"status": "unsupported"}
+    try:
+        dev_rack.refuse_live_ports(rack.port, rack.status_port)
+        dev_rack.require_own(rack)
+        pid = dev_rack._listener_pid(rack.status_port)
+        if pid is None or pid <= 1 or pid != sampled_pid:
+            return {"status": "unverified"}
+        trace = subprocess.run(
+            ["pstack", "-s", "-n", "-M", "16", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except dev_rack.RackError:
+        return {"status": "unverified"}
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout"}
+    except OSError:
+        return {"status": "unavailable"}
+    frames = native_frames(trace.stdout) if trace.returncode == 0 else []
+    return {"status": "captured", "threads": frames} if frames else {"status": "unavailable"}
+
+
 def keep_evidence(root: Path, under: Path, result: Mapping[str, object], stamp: str | None = None) -> dict[str, object]:
     """Copy every `*.log` under a sealed rack's `root` into a fresh `<under>/<UTC time>/rack/`, and the
     whole `result` beside it as `result.json`, then remove all but the newest `KEEP_RUNS` there; what was
@@ -1033,6 +1082,7 @@ def run(
     readers: int = DEFAULT_READERS,
     options: speed.RackOptions | None = None,
     keep_under: Path | None = None,
+    stacks: bool = False,
     say: Callable[[str], None] = print,
 ) -> dict[str, object]:
     """Start a sealed rack, churn it for `seconds`, stop it; the whole result. A run that is not flat
@@ -1091,7 +1141,12 @@ def run(
         }
         if lines:
             try:
-                result["kept"] = keep_evidence(Path(rack.root), keep_under or state_dir() / KEEP_FOLDER, result)
+                local = result.copy()
+                if stacks and not leaked:
+                    evidence = bridge_stacks(rack, samples[-1].get("bridge.pid") if samples else None)
+                    local["bridge_stacks"] = evidence
+                    say(f"soak: native stacks {evidence['status']}")
+                result["kept"] = keep_evidence(Path(rack.root), keep_under or state_dir() / KEEP_FOLDER, local)
                 say(f"soak: the rack's logs are kept in <state>/{result['kept']['dir']}")
             except OSError as exc:
                 lines.append(f"the rack's logs could not be kept: {exc}")
@@ -1125,6 +1180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     length.add_argument("--minutes", type=float, help="how long, for a short run")
     parser.add_argument("--rate", type=float, default=DEFAULT_RATE, help="fake agents a minute (default %(default)s)")
     parser.add_argument("--readers", type=int, default=DEFAULT_READERS, help="/events readers a round (default %(default)s)")
+    parser.add_argument("--stacks", action="store_true", help="on Linux, try pstack on the sealed bridge after a failed verdict")
     parser.add_argument("--json", action="store_true", help="print the whole result as JSON")
     parser.add_argument("--port", type=int, default=dev_rack.DEV_PORT)
     parser.add_argument("--status-port", type=int, default=dev_rack.DEV_STATUS_PORT)
@@ -1146,7 +1202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         which = "this checkout's own" if own else Path(tldrack[0]).name
         say(f"soak: the bridge is {which}")
         options = speed.RackOptions(tldrack=tldrack, port=args.port, status_port=args.status_port)
-        result = run(seconds, rate=args.rate, readers=args.readers, options=options, say=say)
+        result = run(seconds, rate=args.rate, readers=args.readers, options=options, stacks=args.stacks, say=say)
     except (SoakError, speed.SpeedError, dev_rack.RackError) as exc:
         print(f"soak: could not run: {exc}")
         return 1
