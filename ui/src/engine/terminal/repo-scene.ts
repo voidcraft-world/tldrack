@@ -173,11 +173,11 @@ export class RepoScene {
             seen.add(slot.key);
             this.place_island(slot, states.get(slot.key) ?? null);
         }
-        for (const [key, drawing] of [...this.islands]) {
+        for (const [key, drawing] of this.islands) {
             if (!seen.has(key)) this.remove_island(key, drawing);
         }
         this.prune(this.tones, new Set([...this.islands.values()].map((drawing) => drawing.hull.material)));
-        this.prune(this.lamps, new Set([...this.islands.values()].flatMap((drawing) => drawing.lamp ? [drawing.lamp.material] : [])));
+        this.prune(this.lamps, new Set([...this.islands.values()].flatMap((drawing) => (drawing.lamp ? [drawing.lamp.material] : []))));
 
         this.update_waters(layout);
         this.update_texts(layout.texts);
@@ -194,7 +194,11 @@ export class RepoScene {
         if (!layout.islands.length) return [];
         const w = layout.width / 2;
         const d = layout.depth / 2;
-        return [-w, w].flatMap((x) => [{ x, y: 0, z: d }, { x, y: 0, z: -d }, { x, y: NAME_TOP, z: -d }]);
+        return [-w, w].flatMap((x) => [
+            { x, y: 0, z: d },
+            { x, y: 0, z: -d },
+            { x, y: NAME_TOP, z: -d },
+        ]);
     }
 
     /** The island key under a ray (its hull or its name), or null. */
@@ -228,9 +232,9 @@ export class RepoScene {
     }
 
     dispose(): void {
-        for (const [key, drawing] of [...this.islands]) this.remove_island(key, drawing);
-        for (const [key, water] of [...this.waters]) this.remove_water(key, water);
-        for (const [key, text] of [...this.texts]) this.remove_text(key, text);
+        for (const [key, drawing] of this.islands) this.remove_island(key, drawing);
+        for (const [key, water] of this.waters) this.remove_water(key, water);
+        for (const [key, text] of this.texts) this.remove_text(key, text);
         for (const material of this.tones.values()) material.dispose();
         for (const material of this.lamps.values()) material.dispose();
         this.tones.clear();
@@ -284,7 +288,7 @@ export class RepoScene {
             drawing.lamp.position.set(
                 slot.x + slot.width / 2 - LAMP_INSET * sx,
                 OFFICE_ISLAND_LIFT + LAMP_SIZE / 2,
-                slot.z - slot.depth / 2 + LAMP_INSET * sz,
+                slot.z - slot.depth / 2 + LAMP_INSET * sz
             );
         } else if (drawing.lamp) {
             this.group.remove(drawing.lamp);
@@ -326,7 +330,7 @@ export class RepoScene {
 
     /** Free every cached material no drawing still uses. */
     private prune<K>(cache: Map<K, MeshBasicMaterial>, used: ReadonlySet<MeshBasicMaterial>): void {
-        for (const [key, material] of [...cache]) {
+        for (const [key, material] of cache) {
             if (used.has(material)) continue;
             material.dispose();
             cache.delete(key);
@@ -356,30 +360,30 @@ export class RepoScene {
             const first = layout.islands.find((slot) => slot.band === plot.band);
             if (plot.width === 0 || !first) continue;
             seen.add(plot.band);
-            const water = this.water(plot.band, plot_pool(plot), REPO_HULL.radius, {
-                u_origin: { value: new Vector2() },
-                u_step: { value: new Vector2(REPO_GEOMETRY.pitch_x, -REPO_GEOMETRY.pitch_z) },
-                u_grid: { value: new Vector2() },
-                u_hull_half: { value: new Vector2(REPO_HULL.x, REPO_GEOMETRY.island_depth / 2) },
-            }, PLOT_SHORE);
+            const water = this.water(
+                plot.band,
+                plot_pool(plot),
+                REPO_HULL.radius,
+                {
+                    u_origin: { value: new Vector2() },
+                    u_step: { value: new Vector2(REPO_GEOMETRY.pitch_x, -REPO_GEOMETRY.pitch_z) },
+                    u_grid: { value: new Vector2() },
+                    u_hull_half: { value: new Vector2(REPO_HULL.x, REPO_GEOMETRY.island_depth / 2) },
+                },
+                PLOT_SHORE
+            );
             const uniforms = water.mesh.material.uniforms;
             uniforms.u_origin.value.set(first.x - plot.x, first.z - plot.z);
             uniforms.u_grid.value.set(plot.columns, plot.shown);
             water.mesh.position.set(plot.x, OFFICE_WATER_LEVEL, plot.z);
         }
-        for (const [key, water] of [...this.waters]) {
+        for (const [key, water] of this.waters) {
             if (!seen.has(key)) this.remove_water(key, water);
         }
     }
 
     /** The band's water, made on first use; a new size swaps its plane, the material stays. */
-    private water(
-        band: string,
-        pool: IslandBox,
-        hull_radius: number,
-        uniforms: Record<string, { value: unknown }>,
-        shore?: string,
-    ): Water {
+    private water(band: string, pool: IslandBox, hull_radius: number, uniforms: Record<string, { value: unknown }>, shore?: string): Water {
         const size_key = `${pool.x}|${pool.z_front}|${pool.z_back}`;
         let water = this.waters.get(band);
         if (!water) {
@@ -427,7 +431,7 @@ export class RepoScene {
             }
             text.sprite.position.set(slot.x, OFFICE_WATER_LEVEL + text.sprite.scale.y / 2 + 0.05, slot.z);
         }
-        for (const [key, text] of [...this.texts]) {
+        for (const [key, text] of this.texts) {
             if (!seen.has(key)) this.remove_text(key, text);
         }
     }

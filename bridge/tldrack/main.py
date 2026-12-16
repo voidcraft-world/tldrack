@@ -2210,6 +2210,24 @@ def build_status_handler(
             if name not in holding:
                 forget_reported(name)
 
+    def forget_ended_session(session: str, *, killed: bool) -> None:
+        # The store's clear first: OpenWorkReactions.landed owns why.
+        store.void_open_work(session)
+        verdict_left_row(session, "expired")
+        session_ended(session)
+        if auto_names is not None:
+            auto_names.forget(session)
+        if stars is not None:  # a no-op when `file_close` took it into the closed entry
+            stars.forget(session)
+        if pauses is not None:
+            pauses.forget(session)
+        if killed and missions is not None:
+            missions.forget(session)
+        if killed and next_steps is not None:  # held for the press that killed it (next_step.py `forget`)
+            next_steps.forget(session)
+        if work_trees is not None:
+            work_trees.forget(session)
+
     def kill_session_now(session: str, by: str) -> tuple[int, dict]:
         """Kill ONE tmux session and forget it in every store a close owes. POST /kill-session and
         the LEAD's verified close (lead/close.py) both end a session here, so neither can skip one."""
@@ -2239,36 +2257,11 @@ def build_status_handler(
             forget_attention(session)
             # A prompt nobody will send; the sent pictures stay with the ended row (`forget_reported`).
             prompt_images.clear_drafts(session)
-            # The store's clear first: OpenWorkReactions.landed owns why.
-            store.void_open_work(session)
-            verdict_left_row(session, "expired")
-            session_ended(session)
-            if auto_names is not None:
-                auto_names.forget(session)
-            if stars is not None:  # a no-op when `file_close` took it into the closed entry
-                stars.forget(session)
-            if pauses is not None:
-                pauses.forget(session)
-            if missions is not None:
-                missions.forget(session)
-            if next_steps is not None:  # held for the press that killed it (next_step.py `forget`)
-                next_steps.forget(session)
-            if work_trees is not None:
-                work_trees.forget(session)
+            forget_ended_session(session, killed=True)
             notify_snapshot()
             return 200, {"ok": True, "killed": True}
         if "can't find session" in stderr or "no server running" in stderr:
-            store.void_open_work(session)
-            verdict_left_row(session, "expired")
-            session_ended(session)
-            if auto_names is not None:
-                auto_names.forget(session)
-            if stars is not None:
-                stars.forget(session)
-            if pauses is not None:
-                pauses.forget(session)
-            if work_trees is not None:
-                work_trees.forget(session)
+            forget_ended_session(session, killed=False)
             # Already gone (or no tmux server at all) — the caller's goal
             # state is met, so this is success, just nothing to do.
             return 200, {"ok": True, "killed": False, "detail": "session not found"}
@@ -3013,57 +3006,43 @@ def build_status_handler(
             )
             self._send_json(status, body)
 
-        def _handle_get_profile_launch_settings(self) -> None:
+        def _profile_setting(self, read: Callable[[ProfileRegistry], dict]) -> None:
             if profiles is None:
                 self._send_json(503, {"error": "Launch profiles are unavailable"})
                 return
-            self._send_json(200, profiles.launch_settings.view())
+            self._send_json(200, read(profiles))
+
+        def _save_profile_setting(self, save: Callable[[ProfileRegistry, dict], dict], label: str) -> None:
+            if not self._origin_allowed():
+                return
+            body = self._read_json_object()
+            if body is None:
+                return
+            if profiles is None:
+                self._send_json(503, {"error": "Launch profiles are unavailable"})
+                return
+            try:
+                state = save(profiles, body)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            except OSError:
+                self._send_json(500, {"error": f"Could not save {label} to disk"})
+                return
+            notify_snapshot()
+            self._send_json(200, state)
+
+        def _handle_get_profile_launch_settings(self) -> None:
+            self._profile_setting(lambda registry: registry.launch_settings.view())
 
         def _handle_save_profile_launch_settings(self) -> None:
-            if not self._origin_allowed():
-                return
-            body = self._read_json_object()
-            if body is None:
-                return
-            if profiles is None:
-                self._send_json(503, {"error": "Launch profiles are unavailable"})
-                return
-            try:
-                state = profiles.launch_settings.save(body)
-            except ValueError as exc:
-                self._send_json(400, {"error": str(exc)})
-                return
-            except OSError:
-                self._send_json(500, {"error": "Could not save launch defaults to disk"})
-                return
-            notify_snapshot()
-            self._send_json(200, state)
+            self._save_profile_setting(lambda registry, body: registry.launch_settings.save(body), "launch defaults")
 
         def _handle_get_profile_availability(self) -> None:
-            if profiles is None:
-                self._send_json(503, {"error": "Launch profiles are unavailable"})
-                return
-            self._send_json(200, profiles.availability.view())
+            self._profile_setting(lambda registry: registry.availability.view())
 
         def _handle_save_profile_availability(self) -> None:
-            if not self._origin_allowed():
-                return
-            body = self._read_json_object()
-            if body is None:
-                return
-            if profiles is None:
-                self._send_json(503, {"error": "Launch profiles are unavailable"})
-                return
-            try:
-                state = profiles.availability.save(body)
-            except ValueError as exc:
-                self._send_json(400, {"error": str(exc)})
-                return
-            except OSError:
-                self._send_json(500, {"error": "Could not save profile availability to disk"})
-                return
-            notify_snapshot()
-            self._send_json(200, state)
+            self._save_profile_setting(lambda registry, body: registry.availability.save(body), "profile availability")
 
         def _handle_get_launch_directories(self) -> None:
             try:
@@ -6401,13 +6380,9 @@ def port_holder(port: int) -> tuple[int, str] | None:
     pid = listening_pid(port)
     if pid is None:
         return (0, "?") if port_in_use(port) else None
-    try:
-        command = subprocess.run(
-            ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5, check=False
-        ).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        command = ""
-    return pid, command
+    from tldrack.ensure import process_command
+
+    return pid, process_command(pid)
 
 
 @main.command(name="doctor")

@@ -55,7 +55,9 @@ export function restore_histories(raw: string | null): Histories {
         try {
             const result = saved.safeParse(JSON.parse(raw));
             if (result.success) return new Map(Object.entries(result.data));
-        } catch { /* Invalid tab data starts empty. */ }
+        } catch {
+            /* Invalid tab data starts empty. */
+        }
     }
     return new Map();
 }

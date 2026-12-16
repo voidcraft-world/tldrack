@@ -1,5 +1,5 @@
-type OfficePointer = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'clientX' | 'clientY' | 'button'>
-    & Partial<Pick<PointerEvent, 'ctrlKey' | 'timeStamp'>>;
+type OfficePointer = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'clientX' | 'clientY' | 'button'> &
+    Partial<Pick<PointerEvent, 'ctrlKey' | 'timeStamp'>>;
 const CLICK_SLOP_PX = 5;
 /** A finger held still this long asks for the menu: touch has no second button. */
 export const LONG_PRESS_MS = 500;
@@ -19,12 +19,23 @@ export function office_pointer_gesture(scroll_touch: boolean) {
     function down(event: OfficePointer): void {
         if (pointers.size === 0) {
             multi = false;
-            press = event.button === 0 || event.button === 2
-                ? { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
-                    menu: event.button === 2 || event.ctrlKey === true, at: event.timeStamp ?? 0 } : null;
+            press =
+                event.button === 0 || event.button === 2
+                    ? {
+                          id: event.pointerId,
+                          x: event.clientX,
+                          y: event.clientY,
+                          moved: false,
+                          menu: event.button === 2 || event.ctrlKey === true,
+                          at: event.timeStamp ?? 0,
+                      }
+                    : null;
         }
         pointers.set(event.pointerId, { y: event.clientY });
-        if (pointers.size > 1) { multi = true; press = null; }
+        if (pointers.size > 1) {
+            multi = true;
+            press = null;
+        }
     }
     function moved(event: OfficePointer): void {
         if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > CLICK_SLOP_PX) {

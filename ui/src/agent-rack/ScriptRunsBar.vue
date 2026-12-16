@@ -8,6 +8,7 @@
  *
  * EVERY NAME IS TEXT. A session name, a script's file name and an error are interpolated, never bound as HTML.
  */
+import './rack-panel-action.css';
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
@@ -25,25 +26,19 @@ import {
     run_state,
     script_name,
     state_look,
+    type ScriptRunContext,
+    type ScriptRunEvents,
 } from './script-run-timeline.ts';
 
 // The open row's timeline is drawn only once a row is opened: its own chunk.
 const ScriptRunTimeline = defineAsyncComponent(() => import('./ScriptRunTimeline.vue'));
 
-const props = defineProps<{
-    runs: ScriptRunsView;
-    /** Every live rack row: its tmux name → the name its row wears. A session listed here selects its row. */
-    labels: Readonly<Record<string, string>>;
-    /** The MEMORY section is drawn, so a rack-scope key can open in it. */
-    memory_drawn: boolean;
-    disabled?: boolean;
-}>();
-const emit = defineEmits<{
-    /** One `'script_runs'` action value (`script-runs-client.ts` `parse_script_runs_action`). */
-    act: [value: string];
-    select: [session: string];
-    open_key: [key: string];
-}>();
+const props = defineProps<
+    ScriptRunContext & {
+        runs: ScriptRunsView;
+    }
+>();
+const emit = defineEmits<ScriptRunEvents>();
 
 /** The rack rows' own hues for these meanings (`config/terminal-status-flags.ts`). */
 const RACK_HUES = { busy: display_state_color_css('busy'), done: display_state_color_css('done') };
@@ -64,13 +59,16 @@ watch(
             clock = null;
         }
     },
-    { immediate: true },
+    { immediate: true }
 );
 onBeforeUnmount(() => {
     if (clock !== null) clearInterval(clock);
 });
 // A new payload is news: read the clock with it, so a folded head's "this hour" is never a stale minute behind.
-watch(() => props.runs, () => (now_ms.value = Date.now()));
+watch(
+    () => props.runs,
+    () => (now_ms.value = Date.now())
+);
 
 const now_s = computed(() => bridge_now_s(now_ms.value, props.runs.clock_offset_s));
 
@@ -127,7 +125,7 @@ const rows = computed(() =>
                 `started ${new Date(run.started_at * 1000).toLocaleString()} · limit ${run.timeout_s} s` +
                 (totals ? ` · ${totals.calls} calls, ${totals.errors} failed` : ' · no trace reported'),
         };
-    }),
+    })
 );
 
 /** An open row whose run has left the rows drawn (paged past, or out of the ring) still draws under the list. */
@@ -156,7 +154,11 @@ function toggle_row(id: string): void {
         >
             <span class="script-runs__title">
                 SCRIPT RUNS
-                <span class="fui-tag fui-tag--warn script-runs__tag" title="The script runner is on trial: off by default, and this view may change">EXP</span>
+                <span
+                    class="fui-tag fui-tag--warn script-runs__tag"
+                    title="The script runner is on trial: off by default, and this view may change"
+                    >EXP</span
+                >
             </span>
             <span v-if="head.empty" class="script-runs__readout script-runs__readout--dim">no runs yet</span>
             <span v-else class="script-runs__readout">
@@ -165,10 +167,13 @@ function toggle_row(id: string): void {
                     class="script-runs__running"
                     :style="{ color: RACK_HUES.busy }"
                     :title="`${head.running} running now`"
-                >▶ {{ head.running }}</span>
+                    >▶ {{ head.running }}</span
+                >
                 <span :title="`${head.last_hour} started in the last hour, of ${head.total} in the ring`">{{ head.last_hour }}/h</span>
                 <span v-if="head.share !== null" class="script-runs__share" :title="head.share_title">
-                    <span class="fui-meter script-runs__share-meter" aria-hidden="true"><i class="fui-meter__fill" :style="{ width: `${head.share}%` }" /></span>
+                    <span class="fui-meter script-runs__share-meter" aria-hidden="true"
+                        ><i class="fui-meter__fill" :style="{ width: `${head.share}%` }"
+                    /></span>
                     {{ head.share }}%
                 </span>
             </span>
@@ -182,7 +187,9 @@ function toggle_row(id: string): void {
             <p v-if="runs.status !== 'loading' && !rows.length" class="script-runs__note">No script has run since the bridge started.</p>
             <ul v-if="rows.length" class="script-runs__list">
                 <li v-for="row in rows" :key="row.id" class="run" :data-state="row.state" :data-open="row.open || undefined">
-                    <span class="run__mark" :style="{ color: row.look.hue }" :title="row.look.word" :aria-label="row.look.word">{{ row.look.mark }}</span>
+                    <span class="run__mark" :style="{ color: row.look.hue }" :title="row.look.word" :aria-label="row.look.word">{{
+                        row.look.mark
+                    }}</span>
                     <button
                         v-if="row.selectable"
                         type="button"
@@ -190,8 +197,12 @@ function toggle_row(id: string): void {
                         :disabled="disabled"
                         :title="`Open ${row.label} on the rack`"
                         @click="emit('select', row.session)"
-                    >{{ row.label }}</button>
-                    <span v-else class="run__session run__session--gone" :title="`${row.session} is not on the rack now`">{{ row.label }}</span>
+                    >
+                        {{ row.label }}
+                    </button>
+                    <span v-else class="run__session run__session--gone" :title="`${row.session} is not on the rack now`">{{
+                        row.label
+                    }}</span>
                     <button
                         type="button"
                         class="run__open"
@@ -205,18 +216,39 @@ function toggle_row(id: string): void {
                         <span class="run__calls" :title="`${row.calls} rack calls${row.errors ? `, ${row.errors} failed` : ''}`">
                             ⇄{{ row.calls }}<b v-if="row.errors" class="run__errors">✕{{ row.errors }}</b>
                         </span>
-                        <span class="run__bytes" title="Bytes the rack calls returned into the script → bytes the run put in the agent's context">
+                        <span
+                            class="run__bytes"
+                            title="Bytes the rack calls returned into the script → bytes the run put in the agent's context"
+                        >
                             {{ row.kept }} → {{ row.context }}
                         </span>
                     </button>
-                    <span v-if="row.current" class="run__now" :title="`Inside ${row.current_title} now · ${row.took} of its ${row.limit} s limit`">
+                    <span
+                        v-if="row.current"
+                        class="run__now"
+                        :title="`Inside ${row.current_title} now · ${row.took} of its ${row.limit} s limit`"
+                    >
                         <span class="run__current">{{ row.current }}</span>
                         <span class="run__age">{{ row.current_age }}</span>
-                        <span class="fui-meter run__deadline" :class="{ 'fui-meter--warn': row.fraction >= 0.8 }" role="progressbar" aria-label="Elapsed against the deadline" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(row.fraction * 100)">
+                        <span
+                            class="fui-meter run__deadline"
+                            :class="{ 'fui-meter--warn': row.fraction >= 0.8 }"
+                            role="progressbar"
+                            aria-label="Elapsed against the deadline"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            :aria-valuenow="Math.round(row.fraction * 100)"
+                        >
                             <i class="fui-meter__fill" :style="{ width: `${row.fraction * 100}%` }" />
                         </span>
                     </span>
-                    <span v-else-if="row.died" class="run__now run__died" :style="{ color: row.look.hue }" :title="`The run ended inside ${row.died}`">✕ in {{ row.died }}</span>
+                    <span
+                        v-else-if="row.died"
+                        class="run__now run__died"
+                        :style="{ color: row.look.hue }"
+                        :title="`The run ended inside ${row.died}`"
+                        >✕ in {{ row.died }}</span
+                    >
                     <ScriptRunTimeline
                         v-if="row.open && runs.row"
                         class="run__detail"
@@ -247,11 +279,13 @@ function toggle_row(id: string): void {
             <button
                 v-if="runs.more"
                 type="button"
-                class="script-runs__more"
+                class="script-runs__more rack-panel-action"
                 :disabled="disabled"
                 title="Draw the next, older runs"
                 @click="emit('act', 'more')"
-            >+{{ runs.more }} MORE</button>
+            >
+                +{{ runs.more }} MORE
+            </button>
         </template>
     </section>
 </template>
@@ -273,37 +307,79 @@ function toggle_row(id: string): void {
    under it; the child combinator outranks that shared rule whichever stylesheet loads last. While a script runs, the
    head wears the busy hue's left edge, so a folded section still says "something is going". */
 .script-runs > .script-runs__head {
-    position: sticky; top: 0; z-index: 1; flex: 0 0 auto; gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: 0 0 auto;
+    gap: 8px;
     background: var(--rack-surface);
 }
 /* An inset edge, not a border: the label keeps MEMORY's alignment. */
-.script-runs > .script-runs__head[data-running] { box-shadow: inset 2px 0 0 var(--run-busy); }
-.script-runs__title { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-.script-runs__tag { font-size: 9px; padding: 0 4px; line-height: 1.5; }
-.script-runs__readout {
-    display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto;
-    overflow: hidden; white-space: nowrap;
-    font-variant-numeric: tabular-nums; letter-spacing: 0.04em; text-transform: none;
+.script-runs > .script-runs__head[data-running] {
+    box-shadow: inset 2px 0 0 var(--run-busy);
 }
-.script-runs__readout--dim { opacity: 0.55; text-transform: none; letter-spacing: 0; }
-.script-runs__running { font-weight: 700; }
-.script-runs__share { display: inline-flex; align-items: center; gap: 4px; }
-.script-runs__share-meter { width: 36px; height: 6px; --fui-meter-color: var(--color-accent-green, #93ffd4); }
-.script-runs__note { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.6; }
-.script-runs__note--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
-.script-runs__list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 2px; }
+.script-runs__title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+.script-runs__tag {
+    font-size: 9px;
+    padding: 0 4px;
+    line-height: 1.5;
+}
+.script-runs__readout {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+    text-transform: none;
+}
+.script-runs__readout--dim {
+    opacity: 0.55;
+    text-transform: none;
+    letter-spacing: 0;
+}
+.script-runs__running {
+    font-weight: 700;
+}
+.script-runs__share {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.script-runs__share-meter {
+    width: 36px;
+    height: 6px;
+    --fui-meter-color: var(--color-accent-green, #93ffd4);
+}
+.script-runs__note {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 11.5px;
+    opacity: 0.6;
+}
+.script-runs__note--bad {
+    color: var(--fui-bad, #ff7b72);
+    opacity: 1;
+}
+.script-runs__list {
+    list-style: none;
+    margin: 0;
+    padding: 0 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
 .script-runs__more {
     align-self: flex-start;
     margin: 0 6px 4px;
-    padding: 1px 6px;
-    background: transparent;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
-    border-radius: 4px;
-    color: var(--rack-muted);
-    font: inherit;
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    cursor: pointer;
 }
 
 /* One run: mark | session | the rest, which opens the row. A running row's current call and deadline meter take the
@@ -317,21 +393,48 @@ function toggle_row(id: string): void {
     font-variant-numeric: tabular-nums;
 }
 /* The rule parts an open run from the next; the last has none to part (ONE RULE PER BOUNDARY, AgentRackComponent.vue). */
-.run[data-open] { padding-bottom: 4px; }
-.run[data-open]:not(:last-child) { border-bottom: 1px solid var(--rack-raised); }
-.run__mark { text-align: center; font-weight: 700; }
-.run[data-state='running'] .run__mark { animation: run-beat 1.2s steps(2, jump-none) infinite; }
-html.fui-motion-off .run[data-state='running'] .run__mark { animation: none; }
-@keyframes run-beat { 50% { opacity: 0.35; } }
+.run[data-open] {
+    padding-bottom: 4px;
+}
+.run[data-open]:not(:last-child) {
+    border-bottom: 1px solid var(--rack-raised);
+}
+.run__mark {
+    text-align: center;
+    font-weight: 700;
+}
+.run[data-state='running'] .run__mark {
+    animation: run-beat 1.2s steps(2, jump-none) infinite;
+}
+html.fui-motion-off .run[data-state='running'] .run__mark {
+    animation: none;
+}
+@keyframes run-beat {
+    50% {
+        opacity: 0.35;
+    }
+}
 .run__session {
     max-width: 14ch;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    padding: 0; background: transparent; border: 0;
-    color: var(--rack-text); font: inherit; text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: var(--rack-text);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
 }
-.run__session:hover:not(:disabled), .run__session:focus-visible { text-decoration: underline; }
-.run__session--gone { cursor: default; opacity: 0.6; }
+.run__session:hover:not(:disabled),
+.run__session:focus-visible {
+    text-decoration: underline;
+}
+.run__session--gone {
+    cursor: default;
+    opacity: 0.6;
+}
 .run__open {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
@@ -339,14 +442,37 @@ html.fui-motion-off .run[data-state='running'] .run__mark { animation: none; }
     gap: 0 8px;
     min-width: 0;
     padding: 1px 0;
-    background: transparent; border: 0;
-    color: inherit; font: inherit; text-align: left;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
 }
-.run__open:hover:not(:disabled) .run__name, .run__open[aria-expanded='true'] .run__name { color: var(--rack-text); }
-.run__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rack-muted); font-family: var(--fui-mono); font-size: 11.5px; }
-.run__took, .run__calls, .run__bytes { white-space: nowrap; font-size: 11.5px; opacity: 0.75; }
-.run__errors { margin-left: 3px; color: var(--fui-bad, #ff7b72); font-weight: 600; }
+.run__open:hover:not(:disabled) .run__name,
+.run__open[aria-expanded='true'] .run__name {
+    color: var(--rack-text);
+}
+.run__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--rack-muted);
+    font-family: var(--fui-mono);
+    font-size: 11.5px;
+}
+.run__took,
+.run__calls,
+.run__bytes {
+    white-space: nowrap;
+    font-size: 11.5px;
+    opacity: 0.75;
+}
+.run__errors {
+    margin-left: 3px;
+    color: var(--fui-bad, #ff7b72);
+    font-weight: 600;
+}
 .run__now {
     grid-column: 2 / -1;
     display: grid;
@@ -355,20 +481,52 @@ html.fui-motion-off .run[data-state='running'] .run__mark { animation: none; }
     gap: 0 8px;
     font-size: 11.5px;
 }
-.run__current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--fui-mono); color: var(--run-busy); }
-.run__age { white-space: nowrap; color: var(--run-busy); font-variant-numeric: tabular-nums; }
-.run__deadline { height: 6px; --fui-meter-color: var(--run-busy); }
-.run__deadline.fui-meter--warn { --fui-meter-color: var(--fui-warn, #f8c146); }
-.run__died { display: block; font-family: var(--fui-mono); }
-.run__detail { grid-column: 1 / -1; margin-top: 4px; }
+.run__current {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--fui-mono);
+    color: var(--run-busy);
+}
+.run__age {
+    white-space: nowrap;
+    color: var(--run-busy);
+    font-variant-numeric: tabular-nums;
+}
+.run__deadline {
+    height: 6px;
+    --fui-meter-color: var(--run-busy);
+}
+.run__deadline.fui-meter--warn {
+    --fui-meter-color: var(--fui-warn, #f8c146);
+}
+.run__died {
+    display: block;
+    font-family: var(--fui-mono);
+}
+.run__detail {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+}
 
 /* A narrow rack (a phone, or a slim side column): the figures drop under the script's name, so nothing is clipped. */
 @container (max-width: 340px) {
-    .run__open { grid-template-columns: minmax(0, 1fr) auto; }
-    .run__calls, .run__bytes { grid-row: 2; }
-    .run__calls { grid-column: 1; justify-self: start; }
+    .run__open {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .run__calls,
+    .run__bytes {
+        grid-row: 2;
+    }
+    .run__calls {
+        grid-column: 1;
+        justify-self: start;
+    }
 }
 @media (pointer: coarse) {
-    .run__session, .run__open { min-height: 32px; }
+    .run__session,
+    .run__open {
+        min-height: 32px;
+    }
 }
 </style>

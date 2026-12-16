@@ -1,12 +1,27 @@
 import { rack_metric_event_schema, type RackMetricEvent } from '@tldrack/schemas/rack-metrics.ts';
 
 type MetricContext = Pick<RackMetricEvent, 'session' | 'state' | 'mark' | 'rack_size' | 'context_left' | 'model' | 'profile'>;
-const ACTIONS = new Set(['select', 'kill', 'rename', 'new', 'worktree', 'pr', 'cleanup', 'dismiss_open_work', 'snooze_open_work', 'confirm_open_work', 'reopen', 'restore', 'group_control', 'lead']);
+const ACTIONS = new Set([
+    'select',
+    'kill',
+    'rename',
+    'new',
+    'worktree',
+    'pr',
+    'cleanup',
+    'dismiss_open_work',
+    'snooze_open_work',
+    'confirm_open_work',
+    'reopen',
+    'restore',
+    'group_control',
+    'lead',
+]);
 
 function metric_id(): string {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
     // A page served over plain HTTP may lack randomUUID. These are deduplication ids, never auth tokens.
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
         const value = Math.floor(Math.random() * 16);
         return (char === 'x' ? value : (value & 3) | 8).toString(16);
     });
@@ -32,12 +47,30 @@ export function create_rack_metric_recorder(deps: {
     const client = id();
     let prior: { at: number; context: MetricContext } | null = null;
 
-    function record(kind: RackMetricEvent['kind'], action: RackMetricEvent['action'], context: MetricContext,
-        duration_ms = 0, reselect = false): void {
-        const parsed = rack_metric_event_schema.safeParse({ ...context, id: id(), client, at: now(),
-            kind, action, source: deps.source, duration_ms, reselect });
+    function record(
+        kind: RackMetricEvent['kind'],
+        action: RackMetricEvent['action'],
+        context: MetricContext,
+        duration_ms = 0,
+        reselect = false
+    ): void {
+        const parsed = rack_metric_event_schema.safeParse({
+            ...context,
+            id: id(),
+            client,
+            at: now(),
+            kind,
+            action,
+            source: deps.source,
+            duration_ms,
+            reselect,
+        });
         if (parsed.success) {
-            try { deps.emit(parsed.data); } catch { /* Measurement must never block a terminal action. */ }
+            try {
+                deps.emit(parsed.data);
+            } catch {
+                /* Measurement must never block a terminal action. */
+            }
         }
     }
 
@@ -54,7 +87,10 @@ export function create_rack_metric_recorder(deps: {
 
     return {
         tick,
-        stop(): void { tick(); prior = null; },
+        stop(): void {
+            tick();
+            prior = null;
+        },
         action(action: string, session?: string): void {
             if (!ACTIONS.has(action)) return;
             // No action arguments: prompts, rename values and group controls may contain prose.
@@ -68,8 +104,13 @@ export function create_rack_metric_recorder(deps: {
                 context.model = null;
                 context.profile = null;
             }
-            record(action === 'select' ? 'select' : 'action', action as RackMetricEvent['action'],
-                context, 0, action === 'select' && context.session === deps.focused());
+            record(
+                action === 'select' ? 'select' : 'action',
+                action as RackMetricEvent['action'],
+                context,
+                0,
+                action === 'select' && context.session === deps.focused()
+            );
         },
     };
 }
@@ -86,17 +127,27 @@ export function create_metric_delivery(post: (event: RackMetricEvent) => Promise
         running = true;
         try {
             while (queue.length) {
-                const event = queue[0]!;
+                const event = queue[0];
                 let ok = false;
-                try { ok = await post(event); } catch { /* Retry on the next event. */ }
+                try {
+                    ok = await post(event);
+                } catch {
+                    /* Retry on the next event. */
+                }
                 if (!ok) break;
                 if (queue[0] === event) queue.shift();
             }
-        } finally { running = false; }
+        } finally {
+            running = false;
+        }
     }
     return (value?: string | null): void => {
         let raw: unknown;
-        try { raw = JSON.parse(value ?? ''); } catch { return; }
+        try {
+            raw = JSON.parse(value ?? '');
+        } catch {
+            return;
+        }
         const parsed = rack_metric_event_schema.safeParse(raw);
         if (!parsed.success) return;
         if (queue.length >= 120) queue.splice(running ? 1 : 0, 1);

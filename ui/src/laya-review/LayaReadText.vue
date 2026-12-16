@@ -1,6 +1,10 @@
 <template>
-    <p v-if="read?.request" class="lrt-part" :title="REQUEST_TITLE"><span class="lrt-head">REQUEST · AS LAYA READ IT</span>{{ read.request }}</p>
-    <p v-if="read?.facts" class="lrt-part lrt-part--facts" :title="FACTS_TITLE"><span class="lrt-head">WHAT THE TURN DID</span>{{ read.facts }}</p>
+    <p v-if="read?.request" class="lrt-part" :title="REQUEST_TITLE">
+        <span class="lrt-head">REQUEST · AS LAYA READ IT</span>{{ read.request }}
+    </p>
+    <p v-if="read?.facts" class="lrt-part lrt-part--facts" :title="FACTS_TITLE">
+        <span class="lrt-head">WHAT THE TURN DID</span>{{ read.facts }}
+    </p>
     <AgentMessage :text="read?.reply ?? text" mode="full" />
 </template>
 

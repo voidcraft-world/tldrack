@@ -2,7 +2,13 @@
     <fieldset class="st-choice" :disabled="disabled">
         <legend class="st-sr">{{ label }}</legend>
         <label v-for="option in options" :key="option.value" :title="option.title">
-            <input type="radio" :name="name" :value="option.value" :checked="option.value === value" @change="on_change($event, option.value)" />
+            <input
+                type="radio"
+                :name="name"
+                :value="option.value"
+                :checked="option.value === value"
+                @change="on_change($event, option.value)"
+            />
             <span>{{ option.label }}</span>
         </label>
     </fieldset>

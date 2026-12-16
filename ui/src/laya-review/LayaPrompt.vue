@@ -23,14 +23,20 @@ import { computed, ref, useId, watch } from 'vue';
 
 import AgentMessage from './AgentMessage.vue';
 
-const props = withDefaults(defineProps<{ head: string; text: string; age?: string | null; other?: boolean; lines?: number; chars?: number | null }>(), {
-    age: null,
-    other: false,
-    lines: 3,
-    chars: null,
-});
+const props = withDefaults(
+    defineProps<{ head: string; text: string; age?: string | null; other?: boolean; lines?: number; chars?: number | null }>(),
+    {
+        age: null,
+        other: false,
+        lines: 3,
+        chars: null,
+    }
+);
 const expanded = ref(false);
-watch(() => props.text, () => (expanded.value = false));
+watch(
+    () => props.text,
+    () => (expanded.value = false)
+);
 const body_id = useId();
 const clipped = computed(() => props.chars !== null && props.chars > props.text.length);
 const COUNT = new Intl.NumberFormat('en-US');

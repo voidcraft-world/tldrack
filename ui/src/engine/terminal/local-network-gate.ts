@@ -158,10 +158,7 @@ export function decide_local_access(opted_in: boolean, permission: LocalNetworkP
  *
  * Pure, and exported so the tests can assert the truth table without a browser.
  */
-export function classify_access_notice(
-    state: LocalAccessState,
-    permission: LocalNetworkPermission,
-): AccessNotice | null {
+export function classify_access_notice(state: LocalAccessState, permission: LocalNetworkPermission): AccessNotice | null {
     if (state === 'locked') return 'locked';
     if (state === 'denied') return 'denied';
     // Open but unanswered: the opt-in is stored, so `local_fetch` lets the

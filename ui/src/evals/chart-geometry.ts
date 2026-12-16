@@ -18,7 +18,7 @@ export function nice_ceiling(value: number): number {
     if (!(value > 0)) return 1;
     const power = 10 ** Math.floor(Math.log10(value));
     const lead = value / power;
-    const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate >= lead - 1e-9)!;
+    const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate >= lead - 1e-9) ?? 10;
     return Number((step * power).toPrecision(12));
 }
 
@@ -56,7 +56,7 @@ export function step_path(points: readonly Point[], hold: 'before' | 'after'): s
     return points
         .map((point, i) => {
             if (i === 0) return `M${xy(point)}`;
-            const prev = points[i - 1]!;
+            const prev = points[i - 1];
             const corner: Point = hold === 'before' ? [prev[0], point[1]] : [point[0], prev[1]];
             return `L${xy(corner)}L${xy(point)}`;
         })
@@ -66,7 +66,7 @@ export function step_path(points: readonly Point[], hold: 'before' | 'after'): s
 /** A closed area between a path's points and a flat baseline at `base_y`. */
 export function area_to_baseline(path: string, points: readonly Point[], base_y: number): string {
     if (points.length === 0) return '';
-    return `${path}L${round(points.at(-1)![0])},${round(base_y)}L${round(points[0]![0])},${round(base_y)}Z`;
+    return `${path}L${round(points[points.length - 1][0])},${round(base_y)}L${round(points[0][0])},${round(base_y)}Z`;
 }
 
 /** The index of the value nearest `target`; -1 on an empty list. */

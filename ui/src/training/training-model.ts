@@ -89,7 +89,7 @@ export function rows_from_roc(roc: readonly BenchRocPoint[], n: { open: number; 
 function split(expected: readonly boolean[], p: readonly number[]): { open: number[]; done: number[] } {
     const open: number[] = [];
     const done: number[] = [];
-    expected.forEach((is_open, i) => (is_open ? open : done).push(p[i]!));
+    expected.forEach((is_open, i) => (is_open ? open : done).push(p[i]));
     return { open, done };
 }
 
@@ -191,8 +191,8 @@ export function moved_rows(rows: PairedRows, cut: number): { fixed: number; brok
     let fixed = 0;
     let broke = 0;
     rows.expected.forEach((is_open, i) => {
-        const before = rows.served[i]! >= rows.cuts.served === is_open;
-        const after = rows.candidate[i]! >= cut === is_open;
+        const before = rows.served[i] >= rows.cuts.served === is_open;
+        const after = rows.candidate[i] >= cut === is_open;
         if (after && !before) fixed += 1;
         if (before && !after) broke += 1;
     });
@@ -327,7 +327,7 @@ export function stack_dots(values: readonly number[], bins: number): { dots: Dot
         .sort((a, b) => a - b)
         .map((p): Dot => {
             const bin = Math.min(bins - 1, Math.max(0, Math.floor(p * bins)));
-            const level = heights[bin]!;
+            const level = heights[bin];
             heights[bin] = level + 1;
             return { p, bin, level };
         });
@@ -369,11 +369,25 @@ export function retrain_view(row: LayaRetrainRow | null, job: Job | null): Retra
     const open = row !== null && OPEN_STATES.includes(row.state);
     const done = row ? cycle_progress(row) : 0;
     if (job?.state === 'queued') {
-        return { action: 'none', label: `QUEUED #${job.position ?? 1}`, status: 'Waiting behind the lab job that runs now', tone: 'live', busy: true, done };
+        return {
+            action: 'none',
+            label: `QUEUED #${job.position ?? 1}`,
+            status: 'Waiting behind the lab job that runs now',
+            tone: 'live',
+            busy: true,
+            done,
+        };
     }
     if (job?.state === 'working') {
         const at = row && open && row.step ? `at ${row.step}` : 'starting';
-        return { action: 'none', label: 'RETRAINING…', status: `Running ${at} · watch ${job.session} in the rack`, tone: 'live', busy: true, done };
+        return {
+            action: 'none',
+            label: 'RETRAINING…',
+            status: `Running ${at} · watch ${job.session} in the rack`,
+            tone: 'live',
+            busy: true,
+            done,
+        };
     }
     if (row && open) {
         const where = row.step ?? 'its last step';
@@ -386,16 +400,37 @@ export function retrain_view(row: LayaRetrainRow | null, job: Job | null): Retra
         return { action: 'resume', label: 'RESUME RETRAIN', status, tone: 'warn', busy: false, done };
     }
     if (job?.state === 'failed') {
-        return { action: 'start', label: 'RETRAIN', status: `The last press exited ${job.exit_code ?? '?'} · see ${job.session}`, tone: 'warn', busy: false, done };
+        return {
+            action: 'start',
+            label: 'RETRAIN',
+            status: `The last press exited ${job.exit_code ?? '?'} · see ${job.session}`,
+            tone: 'warn',
+            busy: false,
+            done,
+        };
     }
     if (row?.state === 'done') {
         return { action: 'start', label: 'RETRAIN', status: 'The last cycle registered a @challenger', tone: 'ok', busy: false, done };
     }
     if (row?.state === 'refused') {
-        return { action: 'start', label: 'RETRAIN', status: 'The promotion gate refused the last candidate', tone: 'warn', busy: false, done };
+        return {
+            action: 'start',
+            label: 'RETRAIN',
+            status: 'The promotion gate refused the last candidate',
+            tone: 'warn',
+            busy: false,
+            done,
+        };
     }
     if (row?.state === 'abandoned') {
-        return { action: 'start', label: 'RETRAIN', status: 'The last cycle was abandoned: a step failed too often', tone: 'warn', busy: false, done };
+        return {
+            action: 'start',
+            label: 'RETRAIN',
+            status: 'The last cycle was abandoned: a step failed too often',
+            tone: 'warn',
+            busy: false,
+            done,
+        };
     }
     return { action: 'start', label: 'RETRAIN', status: 'No retrain has run on this machine yet', tone: 'idle', busy: false, done };
 }

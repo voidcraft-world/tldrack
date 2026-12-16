@@ -23,41 +23,43 @@ from collections.abc import Callable, Iterable, Mapping
 from voidcraft_world_bridge.guards import canonical_origin
 from voidcraft_world_bridge.policy import (
     CallerPolicy,
-    Refusal,
     host_hostname,
     LOOPBACK_HOSTNAMES,
     PROXY_HEADERS,
     PROXY_HEADER_PREFIXES,
 )
 
-#: Vite's default port and the fallbacks it walks when that one is taken, on either loopback name, http or https.
-DEV_PORTS = range(5173, 5180)
-DEV_ORIGINS = frozenset(
-    f"{scheme}://{host}:{port}" for scheme in ("http", "https") for host in ("localhost", "127.0.0.1") for port in DEV_PORTS
-)
 
-RefusalCheck = Callable[[Mapping[str, str] | None], Refusal | None]
+def _loopback_origins(port: int, schemes: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(f"{scheme}://{host}:{port}" for scheme in schemes for host in ("localhost", "127.0.0.1"))
+
+
+#: Vite's default port and the fallbacks it walks when that one is taken.
+DEV_PORTS = range(5173, 5180)
+DEV_ORIGINS = frozenset(origin for port in DEV_PORTS for origin in _loopback_origins(port, ("http", "https")))
 
 
 def bridge_origins(status_port: object) -> frozenset[str]:
     """The bridge's own page on its status port; empty when the host names none."""
     if not isinstance(status_port, int) or isinstance(status_port, bool) or not 0 < status_port < 65536:
         return frozenset()
-    return frozenset(f"http://{host}:{status_port}" for host in ("127.0.0.1", "localhost"))
+    return _loopback_origins(status_port, ("http",))
+
+
+def _configured_origins(raw: object, log: Callable[[str], None]) -> Iterable:
+    """A scalar string is not a list of origins, even though strings are iterable."""
+    if raw is None:
+        return ()
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, Iterable):
+        log(f"[laya] ignored allowed_origins: expected a list of origins, got {type(raw).__name__}")
+        return ()
+    return raw
 
 
 def operator_origins(raw: object, log: Callable[[str], None]) -> frozenset[str]:
-    """`context.allowed_origins` → the browser spelling of each, a bad entry dropped with one line.
-
-    Absent means none. One string is refused whole rather than read as a set of letters.
-    """
-    if raw is None:
-        return frozenset()
-    if isinstance(raw, (str, bytes)) or not isinstance(raw, Iterable):
-        log(f"[laya] ignored allowed_origins: expected a list of origins, got {type(raw).__name__}")
-        return frozenset()
+    """Keep only origins in browser spelling, logging each rejected entry."""
     kept: set[str] = set()
-    for entry in raw:
+    for entry in _configured_origins(raw, log):
         try:
             kept.add(canonical_origin(entry))
         except (TypeError, ValueError) as error:

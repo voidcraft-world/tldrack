@@ -39,7 +39,10 @@ export type RackAction =
     /** Save Settings' launch directories; handled by launch-directories-client.ts. */
     | 'directories'
     | 'profile_pause'
-    | 'select' | 'kill' | 'rename' | 'render'
+    | 'select'
+    | 'kill'
+    | 'rename'
+    | 'render'
     /** Start a session. `value` is a profile id or JSON `{profile, cwd}` when the
      *  payload advertises `launch_cwd`. `POST /spawn` on a bridge with `profiles`,
      *  legacy attach-or-create otherwise (never for an explicit directory).
@@ -179,10 +182,7 @@ export interface OverlaidRackTransport extends RackTransport {
  * payload, and it overlays there. `overlay()` returns only the keys it sets, so
  * an absent field stays absent rather than becoming an explicit `undefined`.
  */
-export function with_payload_overlay(
-    base: RackTransport,
-    overlay: () => Partial<RackPayload>,
-): OverlaidRackTransport {
+export function with_payload_overlay(base: RackTransport, overlay: () => Partial<RackPayload>): OverlaidRackTransport {
     const listeners = new Set<(payload: RackPayload) => void>();
     let last: RackPayload | null = null;
     return {

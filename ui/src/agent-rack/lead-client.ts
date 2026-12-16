@@ -389,7 +389,7 @@ export function create_decision_secret_cache(fetch_secret: () => Promise<SecretR
 
 export async function fetch_decision_secret(
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<SecretResult> {
     try {
         const response = await fetch_impl(base_url('/decision-secret'), { signal: AbortSignal.timeout(SECRET_TIMEOUT_MS) });
@@ -406,10 +406,7 @@ export async function fetch_decision_secret(
 /** One cache per bridge per document — module state IS "per document". */
 const secret_caches = new Map<string, DecisionSecretCache>();
 
-export function decision_secret_cache(
-    base_url: BaseUrl,
-    fetch_impl?: FetchImpl,
-): DecisionSecretCache {
+export function decision_secret_cache(base_url: BaseUrl, fetch_impl?: FetchImpl): DecisionSecretCache {
     const key = base_url('/decision-secret');
     let cache = secret_caches.get(key);
     if (!cache) {
@@ -423,7 +420,7 @@ export function decision_secret_cache(
 export async function with_decision_secret<T>(
     cache: DecisionSecretCache,
     send: (secret: string) => Promise<T>,
-    refused: (result: T) => boolean,
+    refused: (result: T) => boolean
 ): Promise<{ ok: true; result: T } | { ok: false; error: string }> {
     for (let attempt = 0; ; attempt += 1) {
         const secret = await cache.get();
@@ -464,7 +461,7 @@ export function decision_outcome(status: number, body: unknown): DecisionResult 
 export async function post_decision(
     base_url: BaseUrl,
     request: DecisionRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<DecisionResult> {
     const { path, body } = decision_route(request);
     const sent = await with_decision_secret(
@@ -482,7 +479,7 @@ export async function post_decision(
                 return { status: 0, body: null as unknown };
             }
         },
-        (result) => result.status === 403,
+        (result) => result.status === 403
     );
     if (!sent.ok) return { ok: false, error: sent.error, reopened: [] };
     return decision_outcome(sent.result.status, sent.result.body);
@@ -518,14 +515,12 @@ export function parse_lead_launch_request(value: unknown): LeadLaunchRequest | n
     }
 }
 
-export type LeadLaunchResult =
-    | { ok: true; session: string; profile: string; run: string | null }
-    | { ok: false; error: string };
+export type LeadLaunchResult = { ok: true; session: string; profile: string; run: string | null } | { ok: false; error: string };
 
 export async function post_lead_launch(
     base_url: BaseUrl,
     request: LeadLaunchRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<LeadLaunchResult> {
     try {
         const response = await fetch_impl(base_url('/lead/launch'), {

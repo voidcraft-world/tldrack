@@ -21,9 +21,29 @@
 </template>
 
 <style scoped>
-.island-glyph { flex: 0 0 auto; width: 30px; height: 13px; overflow: visible; }
-.island-glyph__main { fill: currentColor; opacity: 0.3; }
-.island-glyph__water { fill: none; stroke: currentColor; stroke-width: 0.9; stroke-linecap: round; opacity: 0.55; }
-.island-glyph__land, .island-glyph__flag { fill: currentColor; }
-.island-glyph__pole { stroke: currentColor; stroke-width: 1; }
+.island-glyph {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 13px;
+    overflow: visible;
+}
+.island-glyph__main {
+    fill: currentColor;
+    opacity: 0.3;
+}
+.island-glyph__water {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 0.9;
+    stroke-linecap: round;
+    opacity: 0.55;
+}
+.island-glyph__land,
+.island-glyph__flag {
+    fill: currentColor;
+}
+.island-glyph__pole {
+    stroke: currentColor;
+    stroke-width: 1;
+}
 </style>

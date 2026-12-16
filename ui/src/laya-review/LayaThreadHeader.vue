@@ -7,7 +7,14 @@
             <!-- The tags and the mono line: one flow with the title here; a caller with one line to spare (RECENT's pager
                  bar at phone width) lays them out as a row of their own. -->
             <span class="lth-sub">
-                <span v-for="t in head.tags" :key="t.id" class="fui-tag lth-tag" :class="{ 'lth-tag--new': t.id === 'new' }" :title="t.title">{{ t.text }}</span>
+                <span
+                    v-for="t in head.tags"
+                    :key="t.id"
+                    class="fui-tag lth-tag"
+                    :class="{ 'lth-tag--new': t.id === 'new' }"
+                    :title="t.title"
+                    >{{ t.text }}</span
+                >
                 <span v-if="head.subject || head.meta" class="lth-meta" :title="head.meta_title || undefined">
                     <button
                         v-if="head.subject && narrowable"
@@ -15,7 +22,9 @@
                         class="lth-rack"
                         :title="`Show only ${head.subject}’s turns`"
                         @click.stop="narrow"
-                    >{{ head.subject }}</button>
+                    >
+                        {{ head.subject }}
+                    </button>
                     <span v-else-if="head.subject" class="lth-rack lth-rack--still">{{ head.subject }}</span>
                     <span v-if="head.meta" class="lth-meta__rest">{{ head.subject ? ' · ' : '' }}{{ head.meta }}</span>
                 </span>
@@ -33,7 +42,13 @@
             @keydown.space.self.prevent="expanded = !expanded"
         >
             <span class="lth-who">{{ head.first_label }}</span>
-            <AgentMessage class="lth-first__text" :text="head.first_user" :mode="expanded ? 'full' : 'head'" :head_lines="2" :clipped="head.first_clipped" />
+            <AgentMessage
+                class="lth-first__text"
+                :text="head.first_user"
+                :mode="expanded ? 'full' : 'head'"
+                :head_lines="2"
+                :clipped="head.first_clipped"
+            />
         </div>
     </header>
 </template>
@@ -54,10 +69,16 @@ import { ref, watch } from 'vue';
 import AgentMessage from './AgentMessage.vue';
 import type { ThreadHead } from './thread-model.ts';
 
-const props = withDefaults(defineProps<{ head: ThreadHead; compact?: boolean; narrowable?: boolean }>(), { compact: false, narrowable: false });
+const props = withDefaults(defineProps<{ head: ThreadHead; compact?: boolean; narrowable?: boolean }>(), {
+    compact: false,
+    narrowable: false,
+});
 const emit = defineEmits<{ session: [name: string] }>();
 const expanded = ref(false);
-watch(() => props.head.first_user, () => (expanded.value = false));
+watch(
+    () => props.head.first_user,
+    () => (expanded.value = false)
+);
 
 function narrow(): void {
     if (props.head.subject) emit('session', props.head.subject);

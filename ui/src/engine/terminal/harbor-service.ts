@@ -162,13 +162,10 @@ export interface HarborService {
      */
     run_cleanup(
         steps: readonly CleanupStep[],
-        on_step: (progress: HarborPlanProgress, outcome: HarborStepOutcome, step: CleanupStep) => void,
+        on_step: (progress: HarborPlanProgress, outcome: HarborStepOutcome, step: CleanupStep) => void
     ): Promise<HarborPlanProgress>;
     /** SCUTTLE ALL's walk — the same one-at-a-time contract as `run_cleanup`. */
-    run_scuttle(
-        steps: readonly ScuttleStep[],
-        on_step: (progress: HarborPlanProgress) => void,
-    ): Promise<HarborPlanProgress>;
+    run_scuttle(steps: readonly ScuttleStep[], on_step: (progress: HarborPlanProgress) => void): Promise<HarborPlanProgress>;
 }
 
 /**
@@ -188,11 +185,19 @@ function agents_signature(agents: LiveAgent[] | null): string {
 
 /** `ActionResult` → the harbor's outcome shape, undefined keys dropped so a
  *  serialized outcome never carries `"error": undefined`. */
-function outcome_of(result: ActionResult & {
-    needs_force?: boolean; ahead?: number; blocked?: string[]; conflicts?: string[];
-    adopted?: string[]; needs_rebase?: boolean; needs_adopt?: boolean;
-    advanced?: number; autostashed?: boolean;
-}): HarborActionOutcome {
+function outcome_of(
+    result: ActionResult & {
+        needs_force?: boolean;
+        ahead?: number;
+        blocked?: string[];
+        conflicts?: string[];
+        adopted?: string[];
+        needs_rebase?: boolean;
+        needs_adopt?: boolean;
+        advanced?: number;
+        autostashed?: boolean;
+    }
+): HarborActionOutcome {
     const outcome: HarborActionOutcome = { ok: result.ok };
     if (result.error !== undefined) outcome.error = result.error;
     if (result.status !== undefined) outcome.status = result.status;
@@ -397,9 +402,10 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
                 // Two routes, one rule: `/remove` is the managed root's (and
                 // has a forced form this walk never uses), the outside route
                 // has no force at all and re-runs its refusal table fresh.
-                const result = step.kind === 'remove_worktree'
-                    ? await post_remove_worktree(base_url, step.branch, false, do_fetch)
-                    : await post_remove_landed_worktree(base_url, step.branch, do_fetch);
+                const result =
+                    step.kind === 'remove_worktree'
+                        ? await post_remove_worktree(base_url, step.branch, false, do_fetch)
+                        : await post_remove_landed_worktree(base_url, step.branch, do_fetch);
                 if (!result.ok) still_checked_out.add(step.branch);
                 return result;
             }
@@ -426,7 +432,7 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
     async function walk_plan<S extends { kind: string; label: string }>(
         steps: readonly S[],
         on_step: (progress: HarborPlanProgress, outcome: HarborStepOutcome, step: S) => void,
-        run: (step: S) => Promise<ActionResult | null>,
+        run: (step: S) => Promise<ActionResult | null>
     ): Promise<HarborPlanProgress> {
         const progress: HarborPlanProgress = { done: 0, total: steps.length, failures: [] };
         bulk_running = true;
@@ -519,9 +525,7 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
         },
 
         async create_existing(branch, prompt) {
-            const request = prompt !== undefined && prompt !== ''
-                ? { branch, prompt, existing: true }
-                : { branch, existing: true };
+            const request = prompt !== undefined && prompt !== '' ? { branch, prompt, existing: true } : { branch, existing: true };
             return outcome_of(await create_worktree(base_url, request, do_fetch));
         },
 
@@ -552,8 +556,7 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
         async run_cleanup(steps, on_step) {
             /** Branches whose worktree remove failed — their delete step is skipped, not attempted. */
             const still_checked_out = new Set<string>();
-            return walk_plan(steps, on_step,
-                (step) => run_cleanup_step(step, still_checked_out));
+            return walk_plan(steps, on_step, (step) => run_cleanup_step(step, still_checked_out));
         },
 
         async run_scuttle(steps, on_step) {
@@ -561,8 +564,7 @@ export function create_harbor_service(deps: HarborServiceDeps): HarborService {
             // bookkeeping the reflog can undo; this writes to a server other
             // people pull from, and one confirm covering both would make the
             // safer half carry the riskier half's weight.
-            return walk_plan(steps, on_step,
-                (step) => post_scuttle_remote(base_url, step.remote, step.branch, do_fetch));
+            return walk_plan(steps, on_step, (step) => post_scuttle_remote(base_url, step.remote, step.branch, do_fetch));
         },
     };
 }

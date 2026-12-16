@@ -29,8 +29,7 @@ export const SERVICES_COHORT_LABEL = 'SERVICES';
  */
 export function is_service_session(session: string): boolean {
     const { service_prefixes, job_prefixes } = SERVICE_SESSION_FLAGS;
-    return service_prefixes.some((prefix) => session.startsWith(prefix))
-        || job_prefixes.some((prefix) => session.startsWith(prefix));
+    return service_prefixes.some((prefix) => session.startsWith(prefix)) || job_prefixes.some((prefix) => session.startsWith(prefix));
 }
 
 /**
@@ -134,10 +133,7 @@ export function parse_dev_services(body: unknown): DevServiceRow[] | null {
 }
 
 /** The supervised service a rack row stands for, by its tmux session name. */
-export function service_for_session(
-    session: string,
-    services: readonly DevServiceRow[] | undefined,
-): DevServiceRow | undefined {
+export function service_for_session(session: string, services: readonly DevServiceRow[] | undefined): DevServiceRow | undefined {
     return services?.find((row) => row.session === session);
 }
 

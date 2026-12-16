@@ -17,7 +17,6 @@ fakes typed loosely on purpose.
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
@@ -26,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import ROOT, SKIP_DIRS, find_projects, projects_at  # noqa: E402
-from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
+from ratchet import compare, load, project_parser, report, save, tighten  # noqa: E402
 
 MYPY = "mypy==2.4.1"
 BASELINE = ROOT / "tests" / "mypy-baseline.json"
@@ -82,9 +81,7 @@ def check(project: Path) -> dict[str, list[str]] | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--run", type=Path, metavar="DIR", help="check only the project at DIR")
-    add_flags(parser)
+    parser = project_parser(__doc__.splitlines()[0])
     args = parser.parse_args(argv)
     chosen = [args.run.resolve()] if args.run else [p.path for p in find_projects() if p.kind == "python"]
     baseline = load(BASELINE)

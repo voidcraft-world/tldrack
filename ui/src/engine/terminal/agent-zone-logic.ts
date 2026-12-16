@@ -24,10 +24,7 @@ export const ACTIVITY_ZONE_KEYS = ['computer', 'codebase', 'aws', 'web', 'tests'
  * submitted, no tool yet). An unrecognized zone from a newer bridge degrades
  * to 'computer' — mirroring the bridge's own unknown-tool fallback.
  */
-export function target_zone(
-    display: TerminalDisplayState,
-    activity: SessionActivity | null | undefined,
-): AgentZoneKey {
+export function target_zone(display: TerminalDisplayState, activity: SessionActivity | null | undefined): AgentZoneKey {
     if (display !== 'busy') return 'desk';
     const zone = activity?.zone;
     if (!zone) return 'thinking';
@@ -63,7 +60,7 @@ export function zone_scatter_offset(
     session: string,
     zone: AgentZoneKey,
     min_fraction: number,
-    max_fraction: number,
+    max_fraction: number
 ): { x: number; z: number } {
     // Two decorrelated streams from the one hash (swapped-order salts).
     const u_angle = fnv1a(`${session}@${zone}`) / 0x100000000;

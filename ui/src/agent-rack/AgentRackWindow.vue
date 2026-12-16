@@ -55,6 +55,7 @@ import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, parse_split_px } from '
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
 import {
+    CANVAS_PLACEMENTS,
     CANVAS_SIZE_KEY,
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
@@ -118,10 +119,13 @@ const POPOUT_DPI_SCALE = 1;
 
 const bus = useWindowBus();
 
-const props = withDefaults(defineProps<{
-    /** Where the rack comes from; the file header owns the two meanings. */
-    feed?: 'bridge' | 'bus';
-}>(), { feed: 'bridge' });
+const props = withDefaults(
+    defineProps<{
+        /** Where the rack comes from; the file header owns the two meanings. */
+        feed?: 'bridge' | 'bus';
+    }>(),
+    { feed: 'bridge' }
+);
 
 /**
  * The machines `?remote=` may name (`VITE_ALLOWED_REMOTE_HOSTS`). Empty means loopback only:
@@ -137,14 +141,17 @@ const allowed_hosts = parse_host_list(ALLOWED_REMOTE_HOSTS);
  * the origin that served it. Read ONCE at setup, so every `if (remote)` below is stable for the
  * component's whole lifetime, which is what makes the conditional composable calls legal.
  */
-const remote = resolve_remote_config(window.location.search, allowed_hosts)
-    ?? (props.feed === 'bridge' ? same_origin_config(window.location) : null);
+const remote =
+    resolve_remote_config(window.location.search, allowed_hosts) ?? (props.feed === 'bridge' ? same_origin_config(window.location) : null);
 /** True when `remote` is the origin that served this page: there is no other machine to name or forget. */
 const same_origin = remote !== null && remote.bridge_origin === window.location.origin;
 // Every other client on this page (Laya's, the name card's) calls the same bridge.
 if (remote) set_bridge_origin(remote.bridge_origin);
 const http_transport = remote ? create_http_transport(remote) : null;
-const transport: RackTransport = with_profile_availability(with_launch_directories(http_transport ?? create_bus_transport(), (path) => `${bridge_origin()}${path}`), (path) => `${bridge_origin()}${path}`);
+const transport: RackTransport = with_profile_availability(
+    with_launch_directories(http_transport ?? create_bus_transport(), (path) => `${bridge_origin()}${path}`),
+    (path) => `${bridge_origin()}${path}`
+);
 
 // This window owns the live pane, so it — not the host — knows which session
 // the terminal iframe is still loading: `agent-rack/pane-settle.ts` owns why
@@ -191,14 +198,18 @@ const inspectable = computed(() => {
     if (!remote || !data?.reachable || !data.diagnostics || !data.focused || is_service_session(data.focused)) return null;
     return data.focused;
 });
-watch(() => payload.value?.diagnostics?.mode, () => { inspect_session.value = null; });
+watch(
+    () => payload.value?.diagnostics?.mode,
+    () => {
+        inspect_session.value = null;
+    }
+);
 /** The main window has nothing registered to service an action. Structurally
  *  impossible on the HTTP feed, where the bridge answers directly and the
  *  transport always stamps `attached: true`: such a rack is never frozen, it is
  *  either reachable or stale. */
 const frozen = computed<boolean>(() => payload.value?.attached === false);
 const term_frame = ref<HTMLIFrameElement | null>(null);
-
 
 /** The HTTP feed's equivalent of DETACHED: the bridge stopped answering, so these
  *  rows are the last good read. Deliberately keeps rendering them and does not
@@ -303,7 +314,7 @@ const ttyd_src = computed<string>(() => {
         pane_target.value,
         nav_render.value,
         POPOUT_DPI_SCALE,
-        remote ? resolved_ttyd_origin(remote, data.ttyd_port) : undefined,
+        remote ? resolved_ttyd_origin(remote, data.ttyd_port) : undefined
     );
 });
 
@@ -327,7 +338,7 @@ watch(
     () => payload.value?.focused,
     () => {
         nav_render.value = { ...render_options.value };
-    },
+    }
 );
 
 // Live font push, re-push on load, and ⌘± from inside the terminal: owned by
@@ -383,11 +394,7 @@ try {
     // Site data blocked — the split just does not persist. Never fatal.
 }
 const rack_rail = useDevicePixelRail(RACK_MIN_PX, () =>
-    clamp_split_px(
-        split_px.value ?? window.innerWidth * MULTI_TERMINAL_FLAGS.pop_out_rack_ratio,
-        rack_space(),
-        RACK_MIN_PX,
-    ),
+    clamp_split_px(split_px.value ?? window.innerWidth * MULTI_TERMINAL_FLAGS.pop_out_rack_ratio, rack_space(), RACK_MIN_PX)
 );
 const rack_width = rack_rail.width;
 
@@ -494,10 +501,8 @@ try {
 const canvas_bridge_origin = remote?.bridge_origin ?? bridge_origin();
 const record_activity = provide_activity_history(canvas_bridge_origin);
 const canvas_shown = computed<boolean>(() => !narrow.value && canvas_layout.value !== 'off');
-const canvas_src = computed<string | null>(() =>
-    canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null),
-);
-const canvas_rack = computed(() => payload.value ? office_rack(payload.value) : null);
+const canvas_src = computed<string | null>(() => canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null));
+const canvas_rack = computed(() => (payload.value ? office_rack(payload.value) : null));
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
 function on_office_action(action: OfficeAction, session: string): void {
     if (!office_action_allowed(payload.value, action, session)) return;
@@ -509,9 +514,9 @@ function on_office_action(action: OfficeAction, session: string): void {
 function on_office_repo(value: string): void {
     if (payload.value?.repo) rack_transport.send('repo', undefined, value);
 }
-const canvas_agent = computed(() => payload.value?.sessions.find(row => row.session === payload.value?.focused) ?? null);
+const canvas_agent = computed(() => payload.value?.sessions.find((row) => row.session === payload.value?.focused) ?? null);
 const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.value?.lead));
-const step_alert = computed(() => canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null);
+const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null));
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
 const canvas_dragging = ref(false);
@@ -532,7 +537,7 @@ function measure_canvas(): void {
         canvas_sizes.value.column_px ?? Number.NaN,
         window.innerWidth,
         rack_rail.px.value,
-        TERM_MIN_PX,
+        TERM_MIN_PX
     );
 }
 
@@ -644,7 +649,7 @@ onMounted(() => {
                 clearTimeout(connect_timer);
                 connect_timer = null;
             }
-        }),
+        })
     );
 
     // Narrow layout + touch. Both are live queries rather than one-shot reads:
@@ -713,7 +718,6 @@ onMounted(() => {
         window.addEventListener('pagehide', notify_closing);
         window.addEventListener('beforeunload', notify_closing);
     }
-
 });
 
 function notify_closing(): void {
@@ -788,12 +792,11 @@ onBeforeUnmount(() => {
                 <h1 class="fui-techtext connect__title">▚ TLDRACK</h1>
                 <p class="connect__lead">Nothing is feeding this rack.</p>
                 <p v-if="props.feed === 'bus'" class="connect__note">
-                    On this machine: open the application this window belongs to and pop the rack
-                    out again.
+                    On this machine: open the application this window belongs to and pop the rack out again.
                 </p>
                 <p v-else class="connect__note">
-                    The bridge at <code>{{ page_origin }}</code> is not answering. Start it with
-                    <code>tldrack up</code>, then reload this page.
+                    The bridge at <code>{{ page_origin }}</code> is not answering. Start it with <code>tldrack up</code>, then reload this
+                    page.
                 </p>
                 <!-- The complete set of machines this build will talk to. A pinned list rather
                      than a text field: with an exact-host pin nothing else could be accepted,
@@ -801,20 +804,14 @@ onBeforeUnmount(() => {
                 <template v-if="allowed_hosts.length">
                     <p class="connect__note connect__note--or">or drive a machine over your tailnet</p>
                     <div class="connect__hosts">
-                        <button
-                            v-for="host in allowed_hosts"
-                            :key="host"
-                            class="connect__host"
-                            type="button"
-                            @click="connect_to(host)"
-                        >
+                        <button v-for="host in allowed_hosts" :key="host" class="connect__host" type="button" @click="connect_to(host)">
                             <span class="connect__host-name">{{ host }}</span>
                             <span class="connect__host-go">CONNECT →</span>
                         </button>
                     </div>
                     <p class="connect__hint">
-                        That machine needs <code>tailscale serve</code> in front of a running
-                        <code>tldrack</code>, and this device must be on the same tailnet.
+                        That machine needs <code>tailscale serve</code> in front of a running <code>tldrack</code>, and this device must be
+                        on the same tailnet.
                     </p>
                 </template>
             </div>
@@ -829,11 +826,7 @@ onBeforeUnmount(() => {
                 'rack-window__body--dragging': splitting || canvas_dragging,
             }"
         >
-            <div
-                ref="list_column"
-                class="rack-window__list"
-                :style="{ flexBasis: narrow ? undefined : rack_width }"
-            >
+            <div ref="list_column" class="rack-window__list" :style="{ flexBasis: narrow ? undefined : rack_width }">
                 <!-- The rail is a wrapper, not noise. AgentRackComponent's root
                      is `height: 100%` on purpose; as a direct flex child beside
                      the dock bar that 100% would resolve against the WHOLE
@@ -854,18 +847,23 @@ onBeforeUnmount(() => {
                         @update:render_options="apply_render"
                     >
                         <template #inspector>
-                            <button v-if="inspectable" class="inspect-trigger" type="button" aria-haspopup="dialog"
-                                :title="`Inspect ${inspectable}`" @click="inspect_session = inspectable">
+                            <button
+                                v-if="inspectable"
+                                class="inspect-trigger"
+                                type="button"
+                                aria-haspopup="dialog"
+                                :title="`Inspect ${inspectable}`"
+                                @click="inspect_session = inspectable"
+                            >
                                 <strong>Inspect</strong><span>{{ inspectable }}</span>
                                 <span>{{ payload?.diagnostics?.mode === 'capture' ? 'Incidents' : 'Why this state?' }} →</span>
                             </button>
                         </template>
                         <template #settings="{ open }">
-                            <label v-if="!narrow" class="rack-window__placement">Canvas placement
+                            <label v-if="!narrow" class="rack-window__placement"
+                                >Canvas placement
                                 <select v-model="canvas_layout">
-                                    <option value="column">Third column</option>
-                                    <option value="under">Under the session list</option>
-                                    <option value="off">Hidden</option>
+                                    <option v-for="(label, key) in CANVAS_PLACEMENTS" :key="key" :value="key">{{ label }}</option>
                                 </select>
                             </label>
                             <slot name="settings" :open="open" :bridge_origin="remote?.bridge_origin" />
@@ -977,7 +975,8 @@ onBeforeUnmount(() => {
                 tabindex="0"
                 :aria-label="step_alert.title"
                 :style="{
-                    height: alert_height, left: narrow ? '0' : rack_width,
+                    height: alert_height,
+                    left: narrow ? '0' : rack_width,
                     right: canvas_shown && canvas_layout === 'column' ? canvas_column_px + 'px' : '0',
                 }"
             >
@@ -1019,14 +1018,25 @@ onBeforeUnmount(() => {
                 @resize="on_canvas_resize"
                 @dragging="on_canvas_dragging"
             />
-            <SessionInspector v-if="inspect_session && remote && payload?.diagnostics"
-                :key="inspect_session" :origin="remote.bridge_origin" :initial="inspect_session" :sessions="payload.sessions"
-                :ended="payload.diagnostics.ended" @close="inspect_session = null" />
+            <SessionInspector
+                v-if="inspect_session && remote && payload?.diagnostics"
+                :key="inspect_session"
+                :origin="remote.bridge_origin"
+                :initial="inspect_session"
+                :sessions="payload.sessions"
+                :ended="payload.diagnostics.ended"
+                @close="inspect_session = null"
+            />
 
-            <AgentHistoryPane v-if="history_open" class="rack-window__history"
-                :key="history_query" :initial_query="history_query"
-                :style="{ left: narrow ? '0' : rack_width }" :bridge_origin="canvas_bridge_origin"
-                @close="history_open = false" />
+            <AgentHistoryPane
+                v-if="history_open"
+                class="rack-window__history"
+                :key="history_query"
+                :initial_query="history_query"
+                :style="{ left: narrow ? '0' : rack_width }"
+                :bridge_origin="canvas_bridge_origin"
+                @close="history_open = false"
+            />
         </main>
 
         <!-- NARROW-VIEWPORT BAR — the pane switch, plus the keys an Android
@@ -1041,7 +1051,10 @@ onBeforeUnmount(() => {
                     class="mobilebar__pane"
                     :class="{ 'mobilebar__pane--on': !history_open && mobile_pane === 'list' }"
                     type="button"
-                    @click="history_open = false; mobile_pane = 'list'"
+                    @click="
+                        history_open = false;
+                        mobile_pane = 'list';
+                    "
                 >
                     LIST
                 </button>
@@ -1049,7 +1062,10 @@ onBeforeUnmount(() => {
                     class="mobilebar__pane"
                     :class="{ 'mobilebar__pane--on': !history_open && mobile_pane === 'terminal' }"
                     type="button"
-                    @click="history_open = false; mobile_pane = 'terminal'"
+                    @click="
+                        history_open = false;
+                        mobile_pane = 'terminal';
+                    "
                 >
                     TERM
                 </button>
@@ -1098,10 +1114,24 @@ onBeforeUnmount(() => {
     font-size: 0.82rem;
     cursor: pointer;
 }
-.inspect-trigger:hover { background: var(--rack-raised); }
-.inspect-trigger span:first-of-type { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
-.inspect-trigger span:last-of-type { color: var(--color-accent-green); }
-@media (pointer: coarse) { .inspect-trigger { min-height: 44px; } }
+.inspect-trigger:hover {
+    background: var(--rack-raised);
+}
+.inspect-trigger span:first-of-type {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: left;
+}
+.inspect-trigger span:last-of-type {
+    color: var(--color-accent-green);
+}
+@media (pointer: coarse) {
+    .inspect-trigger {
+        min-height: 44px;
+    }
+}
 
 .rack-window__history {
     position: absolute;
@@ -1140,10 +1170,27 @@ onBeforeUnmount(() => {
     font-size: 11px;
     letter-spacing: 0.12em;
 }
-.rack-window__dock:hover { background: rgba(147, 255, 212, 0.16); }
-.rack-window__dock:active { transform: translateY(1px); }
-.rack-window__placement { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-.rack-window__placement select { border: 1px solid #ffffff42; color: inherit; background: var(--rack-raised); font: inherit; padding: 6px 10px; border-radius: 6px; }
+.rack-window__dock:hover {
+    background: rgba(147, 255, 212, 0.16);
+}
+.rack-window__dock:active {
+    transform: translateY(1px);
+}
+.rack-window__placement {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.rack-window__placement select {
+    border: 1px solid #ffffff42;
+    color: inherit;
+    background: var(--rack-raised);
+    font: inherit;
+    padding: 6px 10px;
+    border-radius: 6px;
+}
 
 .rack-window__body {
     display: flex;
@@ -1240,7 +1287,9 @@ onBeforeUnmount(() => {
     font-size: 10px;
     letter-spacing: 0.1em;
 }
-.rack-window__link:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.rack-window__link:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+}
 
 /* Start at y = 0, or just below the step warning, whose height is snapped to a whole device
    pixel like the rail. A fractional offset blurs the xterm canvas. Keep the iframe mounted. */
@@ -1268,7 +1317,10 @@ onBeforeUnmount(() => {
     font-size: 13px;
     cursor: help;
 }
-.rack-window__step-limit strong { color: #ff9ca7; letter-spacing: .07em; }
+.rack-window__step-limit strong {
+    color: #ff9ca7;
+    letter-spacing: 0.07em;
+}
 .rack-window__step-detail {
     display: none;
     position: absolute;
@@ -1281,7 +1333,9 @@ onBeforeUnmount(() => {
     line-height: 1.5;
     pointer-events: none;
 }
-.rack-window__step-limit:is(:hover, :focus) .rack-window__step-detail { display: block; }
+.rack-window__step-limit:is(:hover, :focus) .rack-window__step-detail {
+    display: block;
+}
 
 /* The same amber every other "this needs your attention" control in this window
    uses (the armed ✕, an armed CONFIRM?), so the alert vocabulary stays one
@@ -1515,7 +1569,6 @@ onBeforeUnmount(() => {
     font-size: 10px;
     letter-spacing: 0.12em;
 }
-
 
 .connect__hint {
     margin: 14px 0 0;

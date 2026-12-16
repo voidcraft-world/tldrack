@@ -22,7 +22,7 @@ const rows = computed(() =>
             runtime: voter.runtime === 'none' ? '—' : voter.runtime,
             latency: latency ? `${fmt_ms(latency.p50_ms)} · ${fmt_ms(latency.p90_ms)}` : '—',
         };
-    }),
+    })
 );
 </script>
 

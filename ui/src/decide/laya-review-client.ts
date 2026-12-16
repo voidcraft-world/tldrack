@@ -121,7 +121,15 @@ interface FailExtra<R> {
 }
 
 function fail<R = never>(kind: LayaFailKind, status: number, error: string, extra: FailExtra<R> = {}): LayaFail<R> {
-    return { ok: false, kind, status, code: extra.code ?? null, error, ...(extra.hint ? { hint: extra.hint } : {}), body: extra.body ?? null };
+    return {
+        ok: false,
+        kind,
+        status,
+        code: extra.code ?? null,
+        error,
+        ...(extra.hint ? { hint: extra.hint } : {}),
+        body: extra.body ?? null,
+    };
 }
 
 /**
@@ -162,10 +170,18 @@ async function get_route<T>(route: string, query: string, schema: Parser<T>): Pr
     const parsed = schema.safeParse(got.body);
     if (!parsed.success) return invalid(route, 200);
     const env = parsed.data as { ok?: boolean; message?: string; code?: string; hint?: string };
-    return env.ok === false ? fail('refused', 200, env.message ?? 'refused', { hint: env.hint, code: env.code }) : { ok: true, data: parsed.data };
+    return env.ok === false
+        ? fail('refused', 200, env.message ?? 'refused', { hint: env.hint, code: env.code })
+        : { ok: true, data: parsed.data };
 }
 
-async function post_route<T, R = never>(route: string, body: unknown, timeout_ms: number, schema: Parser<T>, refusal: Parser<R> | null): Promise<LayaCall<T, R>> {
+async function post_route<T, R = never>(
+    route: string,
+    body: unknown,
+    timeout_ms: number,
+    schema: Parser<T>,
+    refusal: Parser<R> | null
+): Promise<LayaCall<T, R>> {
     const sent = await post_bridge_json(`${laya_base_url()}/${route}`, body, timeout_ms, MESSAGE_CHARS);
     if (sent.status === 0) return unanswered(sent.message);
     if (sent.status === 404) {
@@ -227,7 +243,7 @@ export function load_review_queue(
     surface: string | null,
     limit: number,
     stratum: string | null = null,
-    band: string | null = null,
+    band: string | null = null
 ): Promise<LayaCall<ReviewQueue>> {
     const query = new URLSearchParams({ limit: String(Math.max(0, Math.min(50, Math.trunc(limit)))) });
     if (surface !== null) query.set('surface', surface);
@@ -243,7 +259,7 @@ export function load_review_queue(
 export function load_review_recent(
     surface: string | null,
     limit: number,
-    view: { order?: ReviewRecentOrder; todo?: boolean; session?: ReviewSession | null; after?: string | null } = {},
+    view: { order?: ReviewRecentOrder; todo?: boolean; session?: ReviewSession | null; after?: string | null } = {}
 ): Promise<LayaCall<ReviewRecent>> {
     const query = new URLSearchParams({ limit: String(Math.max(1, Math.min(REVIEW_RECENT_MAX, Math.trunc(limit)))) });
     if (surface !== null) query.set('surface', surface);

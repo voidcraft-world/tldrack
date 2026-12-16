@@ -44,7 +44,14 @@ import type { UpdateState } from '../update/update-status.ts';
 import { finished_words, in_flight, only_checking, restart_pressed } from '../update/update-status.ts';
 import { LEVEL_MARKS, type DoctorLevel } from './doctor-client.ts';
 import type { DetailLine } from './feature-rows.ts';
-import { RESTART_COMMAND, waits_for_restart, type Feature, type FeaturesView, type PluginLoadState, type SettingSaid } from './features-client.ts';
+import {
+    RESTART_COMMAND,
+    waits_for_restart,
+    type Feature,
+    type FeaturesView,
+    type PluginLoadState,
+    type SettingSaid,
+} from './features-client.ts';
 import { RESTART_KEEPS } from './restart-words.ts';
 import type { StatusNote } from './status-notes.ts';
 
@@ -185,15 +192,22 @@ function mark_of(level: DoctorLevel, tip: string, word = '', word_level: DoctorL
 
 /** One row's load state as a mark, a hue and a sentence. */
 export function load_mark(row: PluginRow): LoadMark {
-    if (row.feature === null) return mark_of('ok', `Built into the bridge: mounted at /plugin/${row.name}/, with no directory and no switch`);
+    if (row.feature === null)
+        return mark_of('ok', `Built into the bridge: mounted at /plugin/${row.name}/, with no directory and no switch`);
     switch (row.state) {
         case 'loaded':
             return mark_of('ok', `Loaded, mounted at /plugin/${row.mounted_as ?? row.name}/`);
         case 'idle': {
             const idle = `Mounted and idle: ${setting_key(row)} in settings.json keeps it off.`;
-            if (can_enable(row)) return mark_of('warn', `Mounted and idle: ${setting_key(row)} is not set. ${PRESS_ENABLE}; then restart the bridge.`, 'IDLE');
+            if (can_enable(row))
+                return mark_of(
+                    'warn',
+                    `Mounted and idle: ${setting_key(row)} is not set. ${PRESS_ENABLE}; then restart the bridge.`,
+                    'IDLE'
+                );
             if (needs_setting(row)) return mark_of('warn', `${idle} ${by_hand(row)}, then restart the bridge.`, 'NEEDS SETTING');
-            if (setting_saved(row)) return mark_of('warn', `Mounted and idle. ${setting_key(row)} is now set: a restart of the bridge starts it.`, 'IDLE');
+            if (setting_saved(row))
+                return mark_of('warn', `Mounted and idle. ${setting_key(row)} is now set: a restart of the bridge starts it.`, 'IDLE');
             return mark_of('warn', idle, 'IDLE');
         }
         case 'off': {
@@ -213,7 +227,13 @@ export function load_mark(row: PluginRow): LoadMark {
             return mark_of('fail', `Not mounted: another plugin already took ${taken}, and one name mounts once.`, 'NAME TAKEN');
         }
         default:
-            return { mark: UNSAID_MARK, level: 'off', word: '', word_level: 'off', tip: 'This bridge did not say whether the plugin loaded.' };
+            return {
+                mark: UNSAID_MARK,
+                level: 'off',
+                word: '',
+                word_level: 'off',
+                tip: 'This bridge did not say whether the plugin loaded.',
+            };
     }
 }
 
@@ -228,7 +248,8 @@ function setting_json(row: PluginRow): string {
 }
 
 /** Where the plugin's entry goes in a file that already has others, and whose file it is: said in a title and in the row's own sentences. */
-const INTO_THE_FILE = 'If the file already has a "plugins" object, the plugin’s entry goes inside it. That file is the operator’s own: no page writes it.';
+const INTO_THE_FILE =
+    'If the file already has a "plugins" object, the plugin’s entry goes inside it. That file is the operator’s own: no page writes it.';
 
 /** The sentence around the line to add, for its title. */
 export const SETTING_LINE_TIP = `Add this to settings.json in the bridge’s config directory. ${INTO_THE_FILE} Then RESTART BRIDGE.`;
@@ -255,10 +276,18 @@ export function setting_ask(row: PluginRow): SettingAsk | null {
     if (!needs_setting(row) || can_enable(row)) return null;
     const key = setting_key(row);
     if (row.setting_said === 'no') {
-        return { label: `SET ${key} TO true IN settings.json`, tip: `settings.json already has ${key}, with a value that is not true. Set it to true there, then RESTART BRIDGE. ${INTO_THE_FILE}`, line: null };
+        return {
+            label: `SET ${key} TO true IN settings.json`,
+            tip: `settings.json already has ${key}, with a value that is not true. Set it to true there, then RESTART BRIDGE. ${INTO_THE_FILE}`,
+            line: null,
+        };
     }
     if (row.setting_said === 'unreadable') {
-        return { label: 'settings.json UNREADABLE', tip: `The bridge cannot read settings.json as it is on disk now, so it cannot tell whether ${key} is set. In a terminal, tldrack doctor names what is wrong with the file.`, line: null };
+        return {
+            label: 'settings.json UNREADABLE',
+            tip: `The bridge cannot read settings.json as it is on disk now, so it cannot tell whether ${key} is set. In a terminal, tldrack doctor names what is wrong with the file.`,
+            line: null,
+        };
     }
     return { label: 'ADD TO settings.json', tip: SETTING_LINE_TIP, line: setting_json(row) };
 }
@@ -304,8 +333,14 @@ export function plugin_lines(row: PluginRow): DetailLine[] {
     if (row.setting_missing === true && row.state !== 'loaded') {
         lines.push(
             row.enable_key !== null
-                ? { label: 'Also', text: `It keeps a yes of its own, \`${setting_key(row)}\`: mounted is not yet told to run. Once the switch is on, ENABLE on this row says it, pressed twice, and no file is edited. settings.json wins if it says otherwise.` }
-                : { label: 'Also needs', text: `\`${setting_key(row)}\` set to true in settings.json, by hand. Switched on without it, the plugin mounts and does nothing. ${INTO_THE_FILE}` },
+                ? {
+                      label: 'Also',
+                      text: `It keeps a yes of its own, \`${setting_key(row)}\`: mounted is not yet told to run. Once the switch is on, ENABLE on this row says it, pressed twice, and no file is edited. settings.json wins if it says otherwise.`,
+                  }
+                : {
+                      label: 'Also needs',
+                      text: `\`${setting_key(row)}\` set to true in settings.json, by hand. Switched on without it, the plugin mounts and does nothing. ${INTO_THE_FILE}`,
+                  }
         );
     }
     lines.push({ label: 'Now', text: now_line(row) });
@@ -406,7 +441,8 @@ export function restart_door(state: UpdateState, refused: string | null, unsaid 
 }
 
 /** The page's own sentence for a bridge that has no `restart` action: its 400 names two other actions, which tells the operator nothing. */
-export const PREDATES_RESTART = 'This bridge predates RESTART BRIDGE. Run the command once in a terminal, and the button works from then on.';
+export const PREDATES_RESTART =
+    'This bridge predates RESTART BRIDGE. Run the command once in a terminal, and the button works from then on.';
 
 /** A refused press as the sentence the tab shows: the bridge's own, except for a bridge that does not know the action. */
 export function refusal_words(status: number | null, error: string): string {
@@ -460,7 +496,8 @@ export function restart_notes(state: UpdateState, refused: string | null, offere
     if (refused !== null) notes.push({ key: 'refused', tone: 'bad', label: 'NOT RESTARTED', text: refused });
     if (view?.error && view.last_run === 'restart') notes.push({ key: 'error', tone: 'bad', label: 'NOT RESTARTED', text: view.error });
     if (state.lost && state.read_error) notes.push({ key: 'lost', tone: 'bad', label: 'NOT BACK', text: state.read_error });
-    if (view?.waiting && !says_by_hand(view.waiting)) notes.push({ key: 'waiting', tone: 'warn', label: 'RESTART HELD', text: view.waiting });
+    if (view?.waiting && !says_by_hand(view.waiting))
+        notes.push({ key: 'waiting', tone: 'warn', label: 'RESTART HELD', text: view.waiting });
     if (pressed_here && !state.finished?.restarted && !view?.error && !view?.waiting && !state.lost) {
         notes.push({ key: 'silent', tone: 'bad', label: 'NOT RESTARTED', text: SAID_NOTHING });
     }

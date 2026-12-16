@@ -14,7 +14,10 @@ export interface RackDiagramSection {
 const FENCE_RE = /```mermaid\n([\s\S]*?)```/;
 
 export function section_id(title: string): string {
-    return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
 }
 
 /** The text with every HTML comment taken out, repeated until none is left: one pass over

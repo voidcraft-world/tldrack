@@ -118,7 +118,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             try {
                 const name = window[store].getItem(focus_key);
                 if (name && is_valid_session_name(name)) return name;
-            } catch { /* Storage blocked. */ }
+            } catch {
+                /* Storage blocked. */
+            }
         }
         return null;
     }
@@ -360,7 +362,11 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         if (focused && focused !== last_focus) {
             last_focus = focused;
             for (const store of focus_stores) {
-                try { window[store].setItem(focus_key, focused); } catch { /* Storage blocked or full. */ }
+                try {
+                    window[store].setItem(focus_key, focused);
+                } catch {
+                    /* Storage blocked or full. */
+                }
             }
         }
         const payload = build_payload();
@@ -614,9 +620,15 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
 
     const transport: RemoteRackTransport = {
         send: (action, session, value) => {
-            if (action === 'metric') { record_metric(value); return; }
+            if (action === 'metric') {
+                record_metric(value);
+                return;
+            }
             // A REPORT of what the operator did about a suggestion, never an act (`next-step-client.ts`).
-            if (action === 'next_step') { report_next_step(session, value); return; }
+            if (action === 'next_step') {
+                report_next_step(session, value);
+                return;
+            }
             if (action === 'new') {
                 island_focus.cancel();
                 create(typeof value === 'string' ? value : null);
@@ -664,7 +676,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             }
             if (action === 'group_control' && session && value) {
                 const repo = worktrees.state()?.group_repos?.[session];
-                void control_task_group(base_url_for(url, { repo }), session, value).then(result => {
+                void control_task_group(base_url_for(url, { repo }), session, value).then((result) => {
                     if (!result.ok) launch_notice.show(result.error ?? 'Could not update task group');
                     void worktrees.tick();
                 });

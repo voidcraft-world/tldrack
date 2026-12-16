@@ -205,7 +205,7 @@ def cmd(
     """Exit 0 measured (and folded) · 1 not measured, or nothing to fold into."""
     rack, why = measure(base, SUITES[suite_name], days=days)
     if rack is None:
-        print(f"[laya-lab] rack: {why}")
+        print(f"[laya-lab] rack: measurement unavailable: {why}")
         return 1
     for line in lines(rack):
         print(line)
@@ -216,7 +216,7 @@ def cmd(
         try:
             fold_into(target, rack)
         except (OSError, ValueError) as error:
-            print(f"[laya-lab] rack: {error}")
+            print(f"[laya-lab] rack: could not update {target.name}: {error}")
             return 1
         print(f"  rack → {'/'.join((*RESULTS_DIR, target.name))}")
     return 0

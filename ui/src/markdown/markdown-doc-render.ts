@@ -23,7 +23,7 @@ import {
     splice_mermaid_svgs,
 } from './markdown-pipeline.ts';
 
-type Mermaid = typeof import('mermaid')['default'];
+type Mermaid = (typeof import('mermaid'))['default'];
 
 // The sole mermaid initializer.
 //
@@ -141,11 +141,9 @@ const PLAIN_TEXT_CSS = `
 export async function build_live_file_docs(
     text: string,
     mode: 'prose' | 'plain',
-    title: string,
+    title: string
 ): Promise<{ fragment: string; full: string }> {
-    const fragment = mode === 'prose'
-        ? await render_prose_fragment(text)
-        : `<pre class="vc-plain-text">${escape_html(text)}</pre>`;
+    const fragment = mode === 'prose' ? await render_prose_fragment(text) : `<pre class="vc-plain-text">${escape_html(text)}</pre>`;
     const css_texts = mode === 'prose' ? [github_dark_css] : [PLAIN_TEXT_CSS];
     return { fragment, full: build_prose_html_doc(fragment, { title, css_texts }) };
 }
@@ -179,7 +177,7 @@ const LIVE_FILE_CARD_CSS = `
 export function build_live_file_card_doc(
     file_name: string,
     card: { tag: string; detail: string | null },
-    action: { id: string; label: string } | null,
+    action: { id: string; label: string } | null
 ): string {
     const detail = card.detail ? `<div class="vc-live-card__detail">${escape_html(card.detail)}</div>` : '';
     const button = action

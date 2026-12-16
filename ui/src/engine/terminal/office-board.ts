@@ -14,16 +14,16 @@
  */
 import { display_state_color_css } from '../../config/terminal-status-flags.ts';
 import { office_band_counts, type OfficeLayout } from './agent-office-logic.ts';
-import {
-    battery_alarm,
-    temp_alarm,
-    type DeviceRow,
-    type DeviceTone,
-    type DevicePower,
-    type DeviceThermal,
-} from './device-readout.ts';
+import { battery_alarm, temp_alarm, type DeviceRow, type DeviceTone, type DevicePower, type DeviceThermal } from './device-readout.ts';
 import { HISTORY_FIELDS, latest, parse_series, type DeviceHistory, type DevicesHistory } from './device-history.ts';
-import { graph_level, office_graphs, OFFICE_GRAPH_POINTS, type OfficeGraphs, type OfficeGraphSeries, type OfficeLevel } from './office-devices.ts';
+import {
+    graph_level,
+    office_graphs,
+    OFFICE_GRAPH_POINTS,
+    type OfficeGraphs,
+    type OfficeGraphSeries,
+    type OfficeLevel,
+} from './office-devices.ts';
 import { host_label } from './local-host.ts';
 import { standing_reason, type ProfileInfo } from './terminal-status-logic.ts';
 
@@ -123,7 +123,10 @@ function power_alarm(power: DevicePower | null, thermal: DeviceThermal | null): 
 }
 
 /** What the day's history adds to a machine: its battery, temperature, disk, alarm and graphs. */
-function history_part(history: DeviceHistory | undefined, span_s: number): Pick<OfficeMachine, 'battery' | 'flow' | 'temp' | 'disk' | 'alarm' | 'graphs'> {
+function history_part(
+    history: DeviceHistory | undefined,
+    span_s: number
+): Pick<OfficeMachine, 'battery' | 'flow' | 'temp' | 'disk' | 'alarm' | 'graphs'> {
     const power = history?.power ?? null;
     const thermal = history?.thermal ?? null;
     const disk = history ? latest(history.series.disk) : null;
@@ -188,10 +191,12 @@ function parse_graphs(raw: unknown): OfficeGraphs | null {
     const data = raw as Record<string, unknown>;
     const span_h = typeof data.span_h === 'number' && Number.isFinite(data.span_h) ? Math.max(0, Math.round(data.span_h)) : 0;
     const source = (typeof data.series === 'object' && data.series !== null ? data.series : {}) as Record<string, unknown>;
-    const series = Object.fromEntries(HISTORY_FIELDS.map((field) => {
-        const values = parse_series(source[field]);
-        return [field, values.length <= OFFICE_GRAPH_POINTS ? values : []];
-    })) as OfficeGraphSeries;
+    const series = Object.fromEntries(
+        HISTORY_FIELDS.map((field) => {
+            const values = parse_series(source[field]);
+            return [field, values.length <= OFFICE_GRAPH_POINTS ? values : []];
+        })
+    ) as OfficeGraphSeries;
     return { span_h, series };
 }
 
@@ -206,20 +211,27 @@ export function parse_office_board(raw: unknown): OfficeBoardData | undefined {
     });
     const machines = rows(data.machines).flatMap((row): OfficeMachine[] => {
         const label = text(row.label, LABEL_MAX);
-        return label ? [{
-            label,
-            tone: TONES.find((tone) => tone === row.tone) ?? 'wait',
-            status: text(row.status, LABEL_MAX),
-            cpu: pct(row.cpu),
-            ram: pct(row.ram),
-            lease: text(row.lease, LEASE_MAX),
-            battery: pct(row.battery),
-            flow: FLOWS.find((flow) => flow === row.flow) ?? null,
-            temp: typeof row.temp === 'number' && Number.isFinite(row.temp) && row.temp >= 0 && row.temp < 150 ? Math.round(row.temp) : null,
-            disk: pct(row.disk),
-            alarm: row.alarm === 'bad' || row.alarm === 'warn' ? row.alarm : null,
-            graphs: parse_graphs(row.graphs),
-        }] : [];
+        return label
+            ? [
+                  {
+                      label,
+                      tone: TONES.find((tone) => tone === row.tone) ?? 'wait',
+                      status: text(row.status, LABEL_MAX),
+                      cpu: pct(row.cpu),
+                      ram: pct(row.ram),
+                      lease: text(row.lease, LEASE_MAX),
+                      battery: pct(row.battery),
+                      flow: FLOWS.find((flow) => flow === row.flow) ?? null,
+                      temp:
+                          typeof row.temp === 'number' && Number.isFinite(row.temp) && row.temp >= 0 && row.temp < 150
+                              ? Math.round(row.temp)
+                              : null,
+                      disk: pct(row.disk),
+                      alarm: row.alarm === 'bad' || row.alarm === 'warn' ? row.alarm : null,
+                      graphs: parse_graphs(row.graphs),
+                  },
+              ]
+            : [];
     });
     return accounts.length || machines.length ? { accounts, machines } : undefined;
 }
@@ -243,7 +255,8 @@ const FLOW_MARK: Record<OfficeFlow, string> = { charging: '↑', draining: '↓'
 
 /** `  BAT  25%↑  81°C`: said only where the machine has them, so a desktop's line is what it was. */
 function vitals_cells(machine: OfficeMachine): string {
-    const battery = machine.battery === null ? '' : `  BAT ${String(machine.battery).padStart(3)}%${machine.flow ? FLOW_MARK[machine.flow] : ' '}`;
+    const battery =
+        machine.battery === null ? '' : `  BAT ${String(machine.battery).padStart(3)}%${machine.flow ? FLOW_MARK[machine.flow] : ' '}`;
     const temp = machine.temp === null ? '' : `  ${String(machine.temp).padStart(3)}°C`;
     return battery + temp;
 }
@@ -261,11 +274,18 @@ function plural(count: number, one: string, many: string): string {
 export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undefined, stale = false): BoardLine[] {
     const counts = office_band_counts(layout);
     const lines: BoardLine[] = [
-        { text: `RACK · ${plural(layout.agents, 'AGENT', 'AGENTS')}${layout.services ? ` · ${plural(layout.services, 'SERVICE', 'SERVICES')}` : ''}`,
-            color: BOARD_COLORS.head },
-        { text: `${String(counts.working).padStart(3)} WORKING`, color: counts.working ? display_state_color_css('busy') : BOARD_COLORS.dim },
-        { text: `${String(counts.waiting).padStart(3)} ${counts.waiting === 1 ? 'NEEDS YOU' : 'NEED YOU'}`,
-            color: counts.waiting ? display_state_color_css('attention') : BOARD_COLORS.dim },
+        {
+            text: `RACK · ${plural(layout.agents, 'AGENT', 'AGENTS')}${layout.services ? ` · ${plural(layout.services, 'SERVICE', 'SERVICES')}` : ''}`,
+            color: BOARD_COLORS.head,
+        },
+        {
+            text: `${String(counts.working).padStart(3)} WORKING`,
+            color: counts.working ? display_state_color_css('busy') : BOARD_COLORS.dim,
+        },
+        {
+            text: `${String(counts.waiting).padStart(3)} ${counts.waiting === 1 ? 'NEEDS YOU' : 'NEED YOU'}`,
+            color: counts.waiting ? display_state_color_css('attention') : BOARD_COLORS.dim,
+        },
         { text: `${String(counts.idle).padStart(3)} IDLE`, color: BOARD_COLORS.dim },
     ];
     const aged = (color: string): string => (stale ? BOARD_COLORS.dim : color);
@@ -274,10 +294,14 @@ export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undef
         lines.push({ text: `ACCOUNTS${stale ? ' · STALE' : ''}`, color: BOARD_COLORS.head });
         for (const account of board.accounts) {
             const name = account.label.padEnd(wide);
-            lines.push(account.out
-                ? { text: `${name}  OUT · ${account.out.toUpperCase()}`, color: aged(BOARD_COLORS.bad) }
-                : { text: `${name}  ${cell('5H', account.five_hour)}  ${cell('WK', account.week)}`.trimEnd(),
-                    color: aged(level_color(account.five_hour, account.week)) });
+            lines.push(
+                account.out
+                    ? { text: `${name}  OUT · ${account.out.toUpperCase()}`, color: aged(BOARD_COLORS.bad) }
+                    : {
+                          text: `${name}  ${cell('5H', account.five_hour)}  ${cell('WK', account.week)}`.trimEnd(),
+                          color: aged(level_color(account.five_hour, account.week)),
+                      }
+            );
         }
     }
     if (board?.machines.length) {
@@ -286,12 +310,22 @@ export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undef
         for (const machine of board.machines) {
             const name = machine.label.padEnd(wide);
             const quiet = machine.tone === 'bad' ? BOARD_COLORS.bad : BOARD_COLORS.dim;
-            lines.push(machine.status && machine.cpu === null && machine.ram === null
-                ? { text: `${name}  ${machine.status}`, color: aged(quiet) }
-                : { text: `${name}  ${cell('CPU', machine.cpu)}  ${cell('RAM', machine.ram)}${vitals_cells(machine)}${machine.status ? `  ${machine.status}` : ''}`.trimEnd(),
-                    color: aged(machine.status ? quiet
-                        : machine.alarm === 'bad' ? BOARD_COLORS.bad
-                            : machine.alarm === 'warn' ? BOARD_COLORS.warn : level_color(machine.cpu, machine.ram)) });
+            lines.push(
+                machine.status && machine.cpu === null && machine.ram === null
+                    ? { text: `${name}  ${machine.status}`, color: aged(quiet) }
+                    : {
+                          text: `${name}  ${cell('CPU', machine.cpu)}  ${cell('RAM', machine.ram)}${vitals_cells(machine)}${machine.status ? `  ${machine.status}` : ''}`.trimEnd(),
+                          color: aged(
+                              machine.status
+                                  ? quiet
+                                  : machine.alarm === 'bad'
+                                    ? BOARD_COLORS.bad
+                                    : machine.alarm === 'warn'
+                                      ? BOARD_COLORS.warn
+                                      : level_color(machine.cpu, machine.ram)
+                          ),
+                      }
+            );
             if (machine.lease) lines.push({ text: `${' '.repeat(wide)}  ${machine.lease}`, color: BOARD_COLORS.dim });
         }
     }

@@ -1,0 +1,11 @@
+.rack-panel-action {
+    padding: 1px 6px;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
+    border-radius: 4px;
+    color: var(--rack-muted);
+    font: inherit;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}

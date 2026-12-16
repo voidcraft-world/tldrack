@@ -17,8 +17,16 @@ import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
-    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, focus_point, focus_view, move_progress, view_between,
-    type CameraView, type Point3,
+    OFFICE_CAMERA,
+    OFFICE_FOCUS,
+    clip_planes,
+    fit_view,
+    focus_point,
+    focus_view,
+    move_progress,
+    view_between,
+    type CameraView,
+    type Point3,
 } from './office-camera.ts';
 import { should_animate } from '../config/fui-motion-flags.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
@@ -39,9 +47,7 @@ const emit = defineEmits<{
 }>();
 const rack = computed(() => props.rack);
 const stale = computed(() => props.stale === true);
-const layout = computed<OfficeLayout | null>(() =>
-    rack.value ? build_office(rack.value.sessions, rack.value.focused) : null,
-);
+const layout = computed<OfficeLayout | null>(() => (rack.value ? build_office(rack.value.sessions, rack.value.focused) : null));
 const unavailable = ref(false);
 const hovered = shallowRef<OfficeAgent | null>(null);
 const tip = ref({ x: 0, y: 0 });
@@ -51,9 +57,11 @@ const inspected_session = computed(() => hovered.value?.session ?? rack.value?.f
 const inspected_agent = computed(() => {
     const session = inspected_session.value;
     if (mode.value === 'repo' || !session || session === dismissed_map.value || is_service_session(session)) return null;
-    return rack.value?.sessions.find(row => row.session === session && row.live) ?? null;
+    return rack.value?.sessions.find((row) => row.session === session && row.live) ?? null;
 });
-watch(inspected_session, () => { dismissed_map.value = null; });
+watch(inspected_session, () => {
+    dismissed_map.value = null;
+});
 
 /** The operator's quality switch, live: owned by office-render-quality.ts — see the note there. */
 const prefs = useRackPrefs();
@@ -111,7 +119,7 @@ const switch_button = computed(() => mode_switch(rack.value, mode.value, usable.
 const notice = computed(() => (mode.value === 'repo' ? repo_notice(repo_view.value) : null));
 const hovered_key = ref<string | null>(null);
 const hovered_tip = computed(() => {
-    const island = repo_view.value?.islands.find(row => row.key === hovered_key.value);
+    const island = repo_view.value?.islands.find((row) => row.key === hovered_key.value);
     return island ? repo_tip(island, island_states.value.get(island.key) ?? null) : null;
 });
 /** A `close` the rack could not hear when the operator left: sent once it can. */
@@ -162,14 +170,20 @@ watch(usable, (now) => {
     if (mode.value === 'office') send_repo({ verb: 'close' });
 });
 // A host that stops carrying the slot cannot draw the view: back to the office.
-watch(() => rack.value?.repo === undefined, (gone) => {
-    if (gone && mode.value === 'repo') set_mode('office');
-});
+watch(
+    () => rack.value?.repo === undefined,
+    (gone) => {
+        if (gone && mode.value === 'repo') set_mode('office');
+    }
+);
 // The owner is one per rack, and a second office on the same rack (the window beside the pane)
 // can close it. While this one still shows the repository, it asks again; nothing else re-opens.
-watch(() => rack.value?.repo?.open, (now, was) => {
-    if (mode.value === 'repo' && was === true && now === false && usable.value) send_repo({ verb: 'open' });
-});
+watch(
+    () => rack.value?.repo?.open,
+    (now, was) => {
+        if (mode.value === 'repo' && was === true && now === false && usable.value) send_repo({ verb: 'open' });
+    }
+);
 
 function update_repo(): void {
     if (!repo) return;
@@ -182,7 +196,7 @@ function update_repo(): void {
         repo_framed_size = size;
         fit();
     }
-    if (hovered_key.value !== null && !repo_view.value?.islands.some(row => row.key === hovered_key.value)) {
+    if (hovered_key.value !== null && !repo_view.value?.islands.some((row) => row.key === hovered_key.value)) {
         hovered_key.value = null;
     }
 }
@@ -199,16 +213,21 @@ const menu_agent = computed(() => (menu.value ? agent_for(menu.value.session) : 
 const menu_items = computed<OfficeMenuItem[]>(() => {
     const agent = menu_agent.value;
     if (!agent) return [];
-    const armed = (['kill', 'pr', 'cleanup'] as const)
-        .find((id: OfficeMenuItemId) => menu_arm.armed.value === office_menu_key(agent.session, id)) ?? null;
+    const armed =
+        (['kill', 'pr', 'cleanup'] as const).find((id: OfficeMenuItemId) => menu_arm.armed.value === office_menu_key(agent.session, id)) ??
+        null;
     return office_menu(agent, office_worktree_for(rack.value, agent.session), armed, usable.value, rack.value?.inspector);
 });
 // An arm must not outlive its entry: a PR? that became CLEAN, a rack gone stale, a robot gone.
-watch(menu_items, (items) => {
-    const session = menu.value?.session;
-    if (session && !menu_agent.value) return close_menu();
-    menu_arm.retain(session ? items.filter(item => item.press === 'arm').map(item => office_menu_key(session, item.id)) : []);
-}, { flush: 'sync' });
+watch(
+    menu_items,
+    (items) => {
+        const session = menu.value?.session;
+        if (session && !menu_agent.value) return close_menu();
+        menu_arm.retain(session ? items.filter((item) => item.press === 'arm').map((item) => office_menu_key(session, item.id)) : []);
+    },
+    { flush: 'sync' }
+);
 
 function menu_buttons(): HTMLButtonElement[] {
     return [...(menu_el.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
@@ -224,8 +243,11 @@ function open_menu(session: string | null, event: PointerEvent): void {
         if (!el || !menu.value) return;
         // Pinned at the pointer, pulled back inside the page where it would hang off it.
         const box = el.getBoundingClientRect();
-        menu.value = { session, x: Math.max(4, Math.min(menu.value.x, window.innerWidth - box.width - 4)),
-            y: Math.max(4, Math.min(menu.value.y, window.innerHeight - box.height - 4)) };
+        menu.value = {
+            session,
+            x: Math.max(4, Math.min(menu.value.x, window.innerWidth - box.width - 4)),
+            y: Math.max(4, Math.min(menu.value.y, window.innerHeight - box.height - 4)),
+        };
         menu_buttons()[0]?.focus({ preventScroll: true });
     });
 }
@@ -266,8 +288,7 @@ function on_menu_key(event: KeyboardEvent): void {
     if (!buttons.length || (!step && event.key !== 'Home' && event.key !== 'End')) return;
     event.preventDefault();
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-        : (at + step + buttons.length) % buttons.length;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (at + step + buttons.length) % buttons.length;
     buttons[next].focus({ preventScroll: true });
 }
 /** A press anywhere off the menu leaves it. Capture phase: the canvas's own handlers still run. */
@@ -317,9 +338,14 @@ function place_camera(view: CameraView): void {
 /** Frame the whole stage: the office with its wall monitor, or the repository. */
 function fit(): void {
     if (!camera) return;
-    const points = mode.value === 'repo'
-        ? (repo && repo_layout.value ? repo.frame_points(repo_layout.value) : [])
-        : (office && layout.value ? office.frame_points(layout.value) : []);
+    const points =
+        mode.value === 'repo'
+            ? repo && repo_layout.value
+                ? repo.frame_points(repo_layout.value)
+                : []
+            : office && layout.value
+              ? office.frame_points(layout.value)
+              : [];
     const view = fit_view(points, camera.aspect);
     if (!view) return;
     move = null;
@@ -376,16 +402,19 @@ function follow_camera(): void {
     if (point.x !== sent_to.point.x || point.z !== sent_to.point.z) send_camera(sent_to.session);
 }
 
-watch(() => (rack.value ? rack.value.focused : undefined), (now, was) => {
-    const echo = pressed_here;
-    pressed_here = null;
-    awaited = null;
-    // The first rack to arrive says where the pane already was: nobody pressed a row.
-    if (was === undefined || !now) return;
-    // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
-    if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
-    if (mode.value === 'office' && !send_camera(now)) awaited = now;
-});
+watch(
+    () => (rack.value ? rack.value.focused : undefined),
+    (now, was) => {
+        const echo = pressed_here;
+        pressed_here = null;
+        awaited = null;
+        // The first rack to arrive says where the pane already was: nobody pressed a row.
+        if (was === undefined || !now) return;
+        // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
+        if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
+        if (mode.value === 'office' && !send_camera(now)) awaited = now;
+    }
+);
 
 /** Hold the clip planes to the stage as the camera stands now. */
 function update_clip(): void {
@@ -497,7 +526,10 @@ function update_resources(): void {
     if (!office || !layout.value) return;
     const resources = rack.value?.resources;
     stage_dirty = true;
-    office.update_resources(layout.value, resources ? { ...resources, stale: resources.stale || stale.value || !rack.value?.reachable || !!rack.value?.frozen } : undefined);
+    office.update_resources(
+        layout.value,
+        resources ? { ...resources, stale: resources.stale || stale.value || !rack.value?.reachable || !!rack.value?.frozen } : undefined
+    );
 }
 watch(() => [rack.value?.resources, stale.value], update_resources);
 /** The wall monitor and the device bench beside it. Its counts are the layout's; its accounts and
@@ -567,7 +599,9 @@ onMounted(() => {
     controls.maxPolarAngle = (82 * Math.PI) / 180; // never under the floor
     controls.minDistance = 3;
     controls.maxDistance = 400;
-    controls.addEventListener('change', () => { labels_dirty = true; });
+    controls.addEventListener('change', () => {
+        labels_dirty = true;
+    });
     controls.addEventListener('start', () => {
         user_moved = true;
         // The operator's hand outranks a move in flight: the camera stops where they took it.
@@ -578,8 +612,11 @@ onMounted(() => {
         if (!renderer || !camera) return;
         const width = Math.max(1, el.clientWidth);
         const height = Math.max(1, el.clientHeight);
-        renderer.setDrawingBufferSize(width, height,
-            office_pixel_ratio(width, height, window.devicePixelRatio, max_dimension, quality.value));
+        renderer.setDrawingBufferSize(
+            width,
+            height,
+            office_pixel_ratio(width, height, window.devicePixelRatio, max_dimension, quality.value)
+        );
         renderer.domElement.style.width = '100%';
         renderer.domElement.style.height = '100%';
         labels_dirty = true;
@@ -664,27 +701,55 @@ function state_color(agent: OfficeAgent): string {
 
         <!-- OFFICE | REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
         <div v-if="!unavailable" class="office__tools">
-            <button v-if="switch_button" class="fui-switch office__switch" type="button" role="switch"
-                aria-label="Office or repository view" :aria-checked="switch_button.checked"
-                :title="switch_button.title" :aria-disabled="switch_button.dead"
-                :style="{ '--fui-edge': switch_button.edge }" @click="on_switch">
+            <button
+                v-if="switch_button"
+                class="fui-switch office__switch"
+                type="button"
+                role="switch"
+                aria-label="Office or repository view"
+                :aria-checked="switch_button.checked"
+                :title="switch_button.title"
+                :aria-disabled="switch_button.dead"
+                :style="{ '--fui-edge': switch_button.edge }"
+                @click="on_switch"
+            >
                 <template v-for="(word, index) in switch_button.words" :key="word.mode">
                     <span v-if="index" class="fui-switch__bar" aria-hidden="true">|</span>
-                    <span :class="['fui-switch__word', { 'fui-switch__word--on': word.on }]"
-                        :style="{ '--fui-word': MODE_HUE[word.mode] }">{{ word.label }}</span>
+                    <span
+                        :class="['fui-switch__word', { 'fui-switch__word--on': word.on }]"
+                        :style="{ '--fui-word': MODE_HUE[word.mode] }"
+                        >{{ word.label }}</span
+                    >
                 </template>
             </button>
-            <button v-if="mode === 'repo' ? repo_layout : layout?.rooms.length" class="fui-control office__fit" type="button"
+            <button
+                v-if="mode === 'repo' ? repo_layout : layout?.rooms.length"
+                class="fui-control office__fit"
+                type="button"
                 :title="`Frame the whole ${mode === 'repo' ? 'repository' : 'office'} · wheel or pinch to zoom`"
-                @click="on_fit">
-                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                @click="on_fit"
+            >
+                <svg
+                    aria-hidden="true"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
                     <path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" />
                 </svg>
                 FIT
             </button>
         </div>
-        <span v-if="stale || (rack && !rack.reachable)" :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]">{{ stale ? 'STALE' : 'BRIDGE' }}</span>
+        <span
+            v-if="stale || (rack && !rack.reachable)"
+            :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]"
+            >{{ stale ? 'STALE' : 'BRIDGE' }}</span
+        >
 
         <section v-if="unavailable" class="fui-panel office__notice" role="status">3D unavailable · WebGL could not start</section>
         <section v-else-if="notice" class="fui-panel office__notice" role="status">
@@ -694,15 +759,19 @@ function state_color(agent: OfficeAgent): string {
         <section v-else-if="mode === 'office' && (!rack || layout?.rooms.length === 0)" class="fui-panel office__notice">
             <p class="fui-techtext office__notice-head">{{ rack ? 'NO AGENTS RUNNING' : 'WAITING FOR THE RACK' }}</p>
             <p class="office__notice-body">
-                {{ rack
-                    ? 'Start one from the rack’s LAUNCH row — it takes a desk here.'
-                    : 'Keep a rack page open. It feeds this window.' }}
+                {{ rack ? 'Start one from the rack’s LAUNCH row — it takes a desk here.' : 'Keep a rack page open. It feeds this window.' }}
             </p>
         </section>
 
         <aside v-if="!embedded && inspected_agent" class="fui-panel office__map" aria-label="Selected agent activity">
-            <button class="fui-btn office__map-close" type="button" aria-label="Close activity map"
-                @click="dismissed_map = inspected_session">×</button>
+            <button
+                class="fui-btn office__map-close"
+                type="button"
+                aria-label="Close activity map"
+                @click="dismissed_map = inspected_session"
+            >
+                ×
+            </button>
             <AgentActivityMap :agent="inspected_agent" :stale="stale || !rack?.reachable || rack?.frozen" />
         </aside>
 
@@ -719,19 +788,27 @@ function state_color(agent: OfficeAgent): string {
         >
             <span class="office__menu-name">{{ menu_agent.label }}</span>
             <span class="office__menu-state" :style="{ color: state_color(menu_agent) }">
-                ● {{ state_label(menu_agent.state) }}<template v-if="menu_agent.island"> · <span
-                    :style="{ color: island_status(menu_agent.island).color }">{{ island_status(menu_agent.island).label }}</span></template>
+                ● {{ state_label(menu_agent.state)
+                }}<template v-if="menu_agent.island">
+                    ·
+                    <span :style="{ color: island_status(menu_agent.island).color }">{{
+                        island_status(menu_agent.island).label
+                    }}</span></template
+                >
             </span>
             <button
                 v-for="item in menu_items"
                 :key="item.id"
                 type="button"
                 role="menuitem"
-                :class="['office__menu-item', {
-                    'office__menu-item--danger': item.tone === 'danger' || item.tone === 'error',
-                    'office__menu-item--open': item.tone === 'open',
-                    'office__menu-item--armed': item.armed,
-                }]"
+                :class="[
+                    'office__menu-item',
+                    {
+                        'office__menu-item--danger': item.tone === 'danger' || item.tone === 'error',
+                        'office__menu-item--open': item.tone === 'open',
+                        'office__menu-item--armed': item.armed,
+                    },
+                ]"
                 :aria-haspopup="item.id === 'inspect' ? 'dialog' : undefined"
                 :disabled="item.press === 'none'"
                 @click="press_menu_item(item)"
@@ -778,9 +855,11 @@ function state_color(agent: OfficeAgent): string {
                 <span :style="{ color: island_status(hovered.island).color }">{{ island_status(hovered.island).label }}</span>
             </template>
             <span class="office__tip-hint">
-                {{ !usable
-                    ? RACK_DEAD
-                    : `${sent === hovered.session ? 'in the rack’s pane' : 'click: open in the rack'} · right-click: actions` }}
+                {{
+                    !usable
+                        ? RACK_DEAD
+                        : `${sent === hovered.session ? 'in the rack’s pane' : 'click: open in the rack'} · right-click: actions`
+                }}
             </span>
         </div>
     </div>
@@ -794,15 +873,43 @@ function state_color(agent: OfficeAgent): string {
     color: var(--color-text-primary, #e4edf2);
     overflow: hidden;
 }
-.office__stage { position: absolute; inset: 0; }
+.office__stage {
+    position: absolute;
+    inset: 0;
+}
 /* The canvas takes focus only to hand the keyboard back from the menu: no ring for that. */
-.office__stage :deep(canvas:focus) { outline: none; }
-.office__tools { position: absolute; z-index: 3; top: 8px; right: 8px; display: flex; gap: 6px; }
-.office__fit, .office__switch { min-height: 32px; }
-.office__stale { position: absolute; left: 8px; bottom: 8px; }
+.office__stage :deep(canvas:focus) {
+    outline: none;
+}
+.office__tools {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 6px;
+}
+.office__fit,
+.office__switch {
+    min-height: 32px;
+}
+.office__stale {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+}
 /* The verb bar holds the bottom edge in the repository. */
-.office__stale--top { top: 8px; bottom: auto; }
-@media (pointer: coarse) { .office__fit, .office__switch { min-height: 44px; min-width: 44px; } }
+.office__stale--top {
+    top: 8px;
+    bottom: auto;
+}
+@media (pointer: coarse) {
+    .office__fit,
+    .office__switch {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
 .office__repo-bar {
     position: absolute;
     z-index: 4;
@@ -832,11 +939,28 @@ function state_color(agent: OfficeAgent): string {
     font-size: 0.82rem;
     opacity: 0.8;
 }
-.office__map { position: absolute; right: 10px; bottom: 10px; width: min(390px, calc(100% - 20px)); max-height: calc(100% - 70px); display: flex; flex-direction: column; }
-.office__map > .activity-map { max-height: min(480px, calc(100dvh - 110px)); }
-.office__map-close { align-self: flex-end; min-width: 28px; min-height: 28px; }
+.office__map {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    width: min(390px, calc(100% - 20px));
+    max-height: calc(100% - 70px);
+    display: flex;
+    flex-direction: column;
+}
+.office__map > .activity-map {
+    max-height: min(480px, calc(100dvh - 110px));
+}
+.office__map-close {
+    align-self: flex-end;
+    min-width: 28px;
+    min-height: 28px;
+}
 @media (pointer: coarse) {
-    .office__map-close { min-width: 44px; min-height: 44px; }
+    .office__map-close {
+        min-width: 44px;
+        min-height: 44px;
+    }
 }
 .office__tip {
     position: fixed;
@@ -859,7 +983,9 @@ function state_color(agent: OfficeAgent): string {
     overflow-wrap: anywhere;
 }
 /* The DECISIONS card's amber (`LeadDecisionsCard.vue`): the one line here that asks for something. */
-.office__tip-ask { color: #f8c146; }
+.office__tip-ask {
+    color: #f8c146;
+}
 .office__tip-hint {
     font-size: 0.72rem;
     opacity: 0.55;
@@ -880,7 +1006,10 @@ function state_color(agent: OfficeAgent): string {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.office__menu-state { padding: 0 6px 6px; font-size: 0.72rem; }
+.office__menu-state {
+    padding: 0 6px 6px;
+    font-size: 0.72rem;
+}
 .office__menu-item {
     display: grid;
     gap: 1px;
@@ -895,15 +1024,37 @@ function state_color(agent: OfficeAgent): string {
     cursor: pointer;
 }
 .office__menu-item:hover:not(:disabled),
-.office__menu-item:focus-visible { background: rgba(121, 192, 255, 0.16); outline: none; }
-.office__menu-item:focus-visible { border-color: rgba(121, 192, 255, 0.55); }
-.office__menu-item:disabled { opacity: 0.5; cursor: default; }
-.office__menu-label { font-weight: 600; letter-spacing: 0.06em; color: #8cd9b0; }
-.office__menu-detail { font-size: 0.72rem; opacity: 0.7; overflow-wrap: anywhere; }
-.office__menu-item--open .office__menu-label { color: #42ffa8; }
-.office__menu-item--danger .office__menu-label { color: #ff7b72; }
+.office__menu-item:focus-visible {
+    background: rgba(121, 192, 255, 0.16);
+    outline: none;
+}
+.office__menu-item:focus-visible {
+    border-color: rgba(121, 192, 255, 0.55);
+}
+.office__menu-item:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.office__menu-label {
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: #8cd9b0;
+}
+.office__menu-detail {
+    font-size: 0.72rem;
+    opacity: 0.7;
+    overflow-wrap: anywhere;
+}
+.office__menu-item--open .office__menu-label {
+    color: #42ffa8;
+}
+.office__menu-item--danger .office__menu-label {
+    color: #ff7b72;
+}
 .office__menu-item--danger:hover:not(:disabled),
-.office__menu-item--danger:focus-visible { background: rgba(255, 123, 114, 0.16); }
+.office__menu-item--danger:focus-visible {
+    background: rgba(255, 123, 114, 0.16);
+}
 /* Armed is the rack row's amber (`AgentRackComponent.vue` `.row__btn--armed`), and it outranks every tone. */
 .office__menu-item.office__menu-item--armed,
 .office__menu-item.office__menu-item--armed:hover:not(:disabled),
@@ -911,7 +1062,17 @@ function state_color(agent: OfficeAgent): string {
     border-color: rgba(248, 193, 70, 0.55);
     background: rgba(248, 193, 70, 0.14);
 }
-.office__menu-item--armed .office__menu-label { color: #f8c146; }
-.office__menu-hint { padding: 4px 6px 0; font-size: 0.72rem; opacity: 0.55; }
-@media (pointer: coarse) { .office__menu-item { min-height: 44px; } }
+.office__menu-item--armed .office__menu-label {
+    color: #f8c146;
+}
+.office__menu-hint {
+    padding: 4px 6px 0;
+    font-size: 0.72rem;
+    opacity: 0.55;
+}
+@media (pointer: coarse) {
+    .office__menu-item {
+        min-height: 44px;
+    }
+}
 </style>

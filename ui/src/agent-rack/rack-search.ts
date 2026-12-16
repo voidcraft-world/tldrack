@@ -34,7 +34,10 @@ function with_context(rows: readonly RackRow[], matches: readonly RackRow[]): Ra
 
 /** Only the sessions the operator starred (`star-client.ts`), each with its context rows. */
 export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
-    return with_context(rows, rows.filter((row) => row.kind === 'session' && row.starred === true));
+    return with_context(
+        rows,
+        rows.filter((row) => row.kind === 'session' && row.starred === true)
+    );
 }
 
 /**
@@ -43,13 +46,15 @@ export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
  * A session row matches when its name and auto title meet every term, or when `chat` (the bridge's
  * answer for this query, `RackPayload.chat_search.matches`) names it: its conversation met the rest.
  */
-export function search_rack_rows(rows: readonly RackRow[], query: string,
-    chat: Readonly<Record<string, unknown>> = {}): RackRow[] {
+export function search_rack_rows(rows: readonly RackRow[], query: string, chat: Readonly<Record<string, unknown>> = {}): RackRow[] {
     const terms = query_terms(query);
     if (!terms.length) return [...rows];
-    const matches = rows.filter((row) => row.kind === 'session' && (
-        (row.session !== undefined && Object.hasOwn(chat, row.session))
-        || terms.every((term) => `${row.session ?? ''} ${row.auto_name ?? ''}`.toLocaleLowerCase().includes(term))));
+    const matches = rows.filter(
+        (row) =>
+            row.kind === 'session' &&
+            ((row.session !== undefined && Object.hasOwn(chat, row.session)) ||
+                terms.every((term) => `${row.session ?? ''} ${row.auto_name ?? ''}`.toLocaleLowerCase().includes(term)))
+    );
     return with_context(rows, matches);
 }
 
@@ -98,7 +103,11 @@ const SNIPPET_LEAD = 24;
 export function focus_snippet(text: string, query: string): string {
     const line = text.replace(/\s+/g, ' ').trim();
     const lower = line.toLocaleLowerCase();
-    const first = Math.min(...query_terms(query).map((term) => lower.indexOf(term)).filter((at) => at >= 0));
+    const first = Math.min(
+        ...query_terms(query)
+            .map((term) => lower.indexOf(term))
+            .filter((at) => at >= 0)
+    );
     if (!Number.isFinite(first) || first <= SNIPPET_LEAD) return line;
     let cut = first - SNIPPET_LEAD;
     const space = line.indexOf(' ', cut);

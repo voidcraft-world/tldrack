@@ -19,11 +19,7 @@
  *
  * Free of the DOM: every payload owner loads it, and it runs under bare `node --test`.
  */
-import {
-    RACK_SEARCH_SESSIONS_MAX,
-    rack_search_schema,
-    type RackSearchHit,
-} from '@tldrack/schemas/agent-history.ts';
+import { RACK_SEARCH_SESSIONS_MAX, rack_search_schema, type RackSearchHit } from '@tldrack/schemas/agent-history.ts';
 import type { ChatSearchView } from '../engine/terminal/rack-view.ts';
 import { chat_query } from './rack-search.ts';
 import { poller_io, type BaseUrl, type FetchImpl } from './worktree-client.ts';

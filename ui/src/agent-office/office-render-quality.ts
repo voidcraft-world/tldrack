@@ -24,12 +24,11 @@ export function office_pixel_ratio(
     height: number,
     device_ratio: number,
     max_dimension: number,
-    quality: OfficeQuality = 'sharp',
+    quality: OfficeQuality = 'sharp'
 ): number {
-    const w = Math.max(1, width), h = Math.max(1, height);
-    const desired = quality === 'light'
-        ? Math.min(2, device_ratio > 0 ? device_ratio : 1)
-        : Math.min(4, Math.max(2, device_ratio * 1.5));
+    const w = Math.max(1, width),
+        h = Math.max(1, height);
+    const desired = quality === 'light' ? Math.min(2, device_ratio > 0 ? device_ratio : 1) : Math.min(4, Math.max(2, device_ratio * 1.5));
     return Math.min(desired, Math.sqrt(8_000_000 / (w * h)), max_dimension / Math.max(w, h));
 }
 

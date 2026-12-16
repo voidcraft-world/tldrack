@@ -16,22 +16,38 @@ export function office_outline(color: number) {
     const material = new MeshBasicMaterial({ vertexColors: true });
     material.name = 'office-outline';
     material.onBeforeCompile = (shader) => {
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', `
+        shader.vertexShader = shader.vertexShader
+            .replace(
+                '#include <common>',
+                `
             #include <common>
             varying vec2 office_uv;
-        `).replace('#include <uv_vertex>', `
+        `
+            )
+            .replace(
+                '#include <uv_vertex>',
+                `
             #include <uv_vertex>
             office_uv = uv;
-        `);
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+        `
+            );
+        shader.fragmentShader = shader.fragmentShader
+            .replace(
+                '#include <common>',
+                `
             #include <common>
             varying vec2 office_uv;
-        `).replace('#include <opaque_fragment>', `
+        `
+            )
+            .replace(
+                '#include <opaque_fragment>',
+                `
             ${BORDER_DISTANCE}
             float core = 1.0 - smoothstep(0.6, 1.5, distance_to_edge);
             outgoingLight = mix(outgoingLight, vec3(0.52), core * 0.16);
             #include <opaque_fragment>
-        `);
+        `
+            );
     };
     material.customProgramCacheKey = () => 'office-outline-v2';
     const glow = new ShaderMaterial({

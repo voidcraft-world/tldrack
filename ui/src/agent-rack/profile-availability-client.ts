@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
-export const profile_availability_schema = z.object({ paused: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256), error: z.string().nullable() });
+export const profile_availability_schema = z.object({
+    paused: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)).max(256),
+    error: z.string().nullable(),
+});
 type ProfileAvailability = z.infer<typeof profile_availability_schema>;
+import { launch_settings_request } from './launch-settings-request.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
@@ -16,7 +20,7 @@ export interface ProfileAvailabilityView {
 export function with_profile_availability(
     base: RackTransport,
     base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): RackTransport {
     const listeners = new Set<(payload: RackPayload) => void>();
     let last: RackPayload | null = null;
@@ -41,21 +45,20 @@ export function with_profile_availability(
         checked = Date.now();
         emit();
         try {
-            const response = await fetch_impl(base_url('/profile-availability'), {
-                ...(saving ? { method: 'POST', body: value, headers: { 'Content-Type': 'application/json' } } : {}),
-                signal: AbortSignal.timeout(5000),
+            const data = await launch_settings_request(fetch_impl, base_url('/profile-availability'), value, profile_availability_schema, {
+                restart: 'Restart the bridge to pause launch profiles',
+                failed: 'Could not load launch profiles',
+                invalid: 'The bridge returned invalid profile availability',
             });
-            if (!response.ok) {
-                if (response.status === 404) throw new Error('Restart the bridge to pause launch profiles');
-                const body = await response.json().catch(() => null);
-                throw new Error(typeof body?.error === 'string' ? body.error : 'Could not load launch profiles');
-            }
-            const parsed = profile_availability_schema.safeParse(await response.json());
-            if (!parsed.success) throw new Error('The bridge returned invalid profile availability');
-            if (version === generation) view = { state: parsed.data, saving: false, error: null, saved: saving || view.saved };
+            if (version === generation) view = { state: data, saving: false, error: null, saved: saving || view.saved };
         } catch (error) {
-            if (version === generation) view = { ...view, saving: false, saved: false,
-                error: error instanceof Error ? error.message.slice(0, 240) : 'Launch profiles are unavailable' };
+            if (version === generation)
+                view = {
+                    ...view,
+                    saving: false,
+                    saved: false,
+                    error: error instanceof Error ? error.message.slice(0, 240) : 'Launch profiles are unavailable',
+                };
         } finally {
             if (!saving) reading = false;
             emit();
@@ -70,11 +73,12 @@ export function with_profile_availability(
         },
         subscribe(listener) {
             listeners.add(listener);
-            if (!unsubscribe) unsubscribe = base.subscribe((payload) => {
-                last = payload;
-                emit();
-                if (payload.reachable) void request();
-            });
+            if (!unsubscribe)
+                unsubscribe = base.subscribe((payload) => {
+                    last = payload;
+                    emit();
+                    if (payload.reachable) void request();
+                });
             else if (last) listener({ ...last, profile_availability: view });
             return () => {
                 listeners.delete(listener);

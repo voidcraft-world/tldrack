@@ -1365,6 +1365,11 @@ def wait_for_ports(
     return taken
 
 
+def refused(reason: object) -> int:
+    print(f"drift: refused: {reason}", file=sys.stderr)
+    return 2
+
+
 def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> int:
     """Start a sealed rack, run one turn in it, check it, stop the rack. 0 pass, 1 drift, 2 refused."""
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -1376,13 +1381,11 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
     births = birth_time((config_dir if config_dir.is_dir() else Path.home()).stat()) is not None
     refusal = settle_refusal(SETTLE_SECONDS, births=births)
     if refusal:
-        print(f"drift: refused: {refusal}", file=sys.stderr)
-        return 2
+        return refused(refusal)
     print(f"drift: {kind} {cli_versions([kind])[kind] or 'not installed'}")
     taken = wait_for_ports(lambda: dev_rack.ports_held(port, status_port))
     if taken:
-        print(f"drift: refused: a dev port is still held, and is not this run's to stop: {'; '.join(taken)}", file=sys.stderr)
-        return 2
+        return refused(f"a dev port is still held, and is not this run's to stop: {'; '.join(taken)}")
     before = live_session_names()
     tldrack = Path(sys.executable).with_name("tldrack")
     root = dev_rack._short_root("drift-")
@@ -1412,8 +1415,7 @@ def drift_run(kind: str, port: int, status_port: int, *, keep: bool = False) -> 
         print(f"drift: {len(seen.hooks)} hooks arrived: {', '.join(str(h.get('name')) for h in seen.hooks)}")
         print(f"drift: keys seen: {', '.join(keys)}")
     except (Refused, dev_rack.RackError) as exc:
-        print(f"drift: refused: {exc}", file=sys.stderr)
-        return 2
+        return refused(exc)
     finally:
         # The rack stops first: the CLI that wrote the turn's files dies with it, so none is written again.
         left = dev_rack.stop(rack) if rack is not None else []

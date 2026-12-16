@@ -11,7 +11,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import rack_architecture_md from './rack-architecture.md?raw';
 import { split_rack_diagram } from './rack-diagram-sections.ts';
 import { render_prose_fragment } from '../markdown/markdown-doc-render.ts';
-import { prose_html } from '../utils/trusted-html.ts';
+import { prose_html, vSanitizedProse, type SanitizedProse } from '../utils/trusted-html.ts';
 
 const sections = split_rack_diagram(rack_architecture_md);
 
@@ -30,7 +30,7 @@ const active_id = ref(section_from_hash());
 const active = computed(() => sections.find((s) => s.id === active_id.value) ?? sections[0]);
 
 /** Rendered SVG markup per tab, filled on first visit. */
-const rendered = ref<Record<string, string>>({});
+const rendered = ref<Record<string, SanitizedProse>>({});
 const rendering = ref(false);
 
 const stage = ref<HTMLElement | null>(null);
@@ -91,7 +91,8 @@ function on_wheel(event: WheelEvent): void {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
         // Pinch on a trackpad arrives as ctrl+wheel with small deltas; a mouse notch is ~100.
-        const rect = stage.value!.getBoundingClientRect();
+        if (!stage.value) return;
+        const rect = stage.value.getBoundingClientRect();
         zoom_at(Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top);
         return;
     }
@@ -170,40 +171,46 @@ onBeforeUnmount(() => {
 
 <template>
     <div class="rack-diagram fui-panel">
-        <span class="fui-corner tl" /><span class="fui-corner tr" />
-        <span class="fui-corner bl" /><span class="fui-corner br" />
+        <span class="fui-corner tl" /><span class="fui-corner tr" /> <span class="fui-corner bl" /><span class="fui-corner br" />
 
         <header class="rack-diagram__head">
             <span class="fui-techtext rack-diagram__title">agent rack · how it works</span>
             <nav class="rack-diagram__tabs" aria-label="Diagrams">
-                <button v-for="section in sections" :key="section.id" type="button" class="fui-btn"
-                    :aria-pressed="active_id === section.id" @click="select(section.id)">
+                <button
+                    v-for="section in sections"
+                    :key="section.id"
+                    type="button"
+                    class="fui-btn"
+                    :aria-pressed="active_id === section.id"
+                    @click="select(section.id)"
+                >
                     {{ section.title.toUpperCase() }}
                 </button>
             </nav>
             <div class="rack-diagram__zoom" role="group" aria-label="Zoom">
-                <button type="button" class="fui-btn" title="Zoom out" aria-label="Zoom out"
-                    @click="zoom_at(1 / ZOOM_STEP)">−</button>
-                <button type="button" class="fui-btn" title="Fit the diagram to the window"
-                    @click="fit">FIT</button>
-                <button type="button" class="fui-btn" title="Zoom in" aria-label="Zoom in"
-                    @click="zoom_at(ZOOM_STEP)">+</button>
+                <button type="button" class="fui-btn" title="Zoom out" aria-label="Zoom out" @click="zoom_at(1 / ZOOM_STEP)">−</button>
+                <button type="button" class="fui-btn" title="Fit the diagram to the window" @click="fit">FIT</button>
+                <button type="button" class="fui-btn" title="Zoom in" aria-label="Zoom in" @click="zoom_at(ZOOM_STEP)">+</button>
                 <span class="fui-techtext rack-diagram__scale" aria-live="polite">{{ scale_label }}</span>
             </div>
         </header>
 
         <p v-if="active?.lead" class="rack-diagram__lead">{{ active.lead }}</p>
 
-        <div ref="stage" class="rack-diagram__stage" title="Drag to pan · Ctrl/⌘-scroll to zoom"
-            @wheel="on_wheel" @pointerdown="on_pointer_down" @pointermove="on_pointer_move"
-            @pointerup="on_pointer_up" @pointercancel="on_pointer_up">
-            <span v-if="rendering && !(active_id in rendered)" class="fui-techtext rack-diagram__loading">
-                rendering…
-            </span>
+        <div
+            ref="stage"
+            class="rack-diagram__stage"
+            title="Drag to pan · Ctrl/⌘-scroll to zoom"
+            @wheel="on_wheel"
+            @pointerdown="on_pointer_down"
+            @pointermove="on_pointer_move"
+            @pointerup="on_pointer_up"
+            @pointercancel="on_pointer_up"
+        >
+            <span v-if="rendering && !(active_id in rendered)" class="fui-techtext rack-diagram__loading"> rendering… </span>
             <!-- Strict-mode mermaid output spliced after DOMPurify: owned by
                  markdown-doc-render.ts `render_prose_fragment` — see the note there. -->
-            <div ref="canvas" class="rack-diagram__canvas" :style="{ transform }"
-                v-html="rendered[active_id] ?? ''" />
+            <div ref="canvas" class="rack-diagram__canvas" :style="{ transform }" v-sanitized-prose="rendered[active_id]" />
         </div>
     </div>
 </template>
@@ -283,7 +290,7 @@ onBeforeUnmount(() => {
     font-size: 0.68rem;
 }
 
-.rack-diagram__head [aria-pressed="true"] {
+.rack-diagram__head [aria-pressed='true'] {
     border-color: var(--color-accent-green, #93ffd4);
 }
 

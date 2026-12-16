@@ -1,6 +1,16 @@
 import {
-    BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, Group,
-    Mesh, MeshBasicMaterial, ShaderMaterial, Vector2, Vector4, type IUniform, type Object3D,
+    BoxGeometry,
+    BufferGeometry,
+    Color,
+    Float32BufferAttribute,
+    Group,
+    Mesh,
+    MeshBasicMaterial,
+    ShaderMaterial,
+    Vector2,
+    Vector4,
+    type IUniform,
+    type Object3D,
 } from 'three';
 import type { SessionIsland } from './multi-terminal-layout.ts';
 import { island_status } from './island-status.ts';
@@ -127,10 +137,10 @@ export function hull_geometry(box: IslandBox = HULL): BufferGeometry {
 export function pool_geometry(box: IslandBox = POOL): BufferGeometry {
     const { x, z_front, z_back } = box;
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new Float32BufferAttribute([
-        -x, 0, z_back, -x, 0, z_front, x, 0, z_front,
-        -x, 0, z_back, x, 0, z_front, x, 0, z_back,
-    ], 3));
+    geometry.setAttribute(
+        'position',
+        new Float32BufferAttribute([-x, 0, z_back, -x, 0, z_front, x, 0, z_front, -x, 0, z_back, x, 0, z_front, x, 0, z_back], 3)
+    );
     geometry.computeBoundingSphere();
     return geometry;
 }
@@ -256,12 +266,15 @@ export class OfficeIsland {
         this.check.position.copy(flag.position);
         this.group.add(pole, flag, this.check);
 
-        this.water = new Mesh(pool_geometry(), water_material({
-            pool: POOL,
-            hull_radius: HULL.radius,
-            phase,
-            uniforms: { u_hull: { value: new Vector4(0, centre_z(HULL), HULL.x, half_z(HULL)) } },
-        }));
+        this.water = new Mesh(
+            pool_geometry(),
+            water_material({
+                pool: POOL,
+                hull_radius: HULL.radius,
+                phase,
+                uniforms: { u_hull: { value: new Vector4(0, centre_z(HULL), HULL.x, half_z(HULL)) } },
+            })
+        );
         this.water.name = 'worktree-water';
         this.water.position.y = OFFICE_WATER_LEVEL;
     }

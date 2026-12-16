@@ -1,5 +1,8 @@
 <template>
-    <template v-for="(span, index) in spans" :key="index"><code v-if="span.code">{{ span.text }}</code><template v-else>{{ span.text }}</template></template>
+    <template v-for="(span, index) in spans" :key="index"
+        ><code v-if="span.code">{{ span.text }}</code
+        ><template v-else>{{ span.text }}</template></template
+    >
 </template>
 
 <script setup lang="ts">

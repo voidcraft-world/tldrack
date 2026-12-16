@@ -16,7 +16,7 @@ import { BRIDGE_DOWN_HINT, is_local_access_blocked, local_fetch } from '../engin
  * refusal. `body` is a failure's parsed JSON (null when it had none), the twin of `BridgePostResult.body`,
  * for a caller that keys on a field beyond `{error, hint}` — a refusal `code`. Most callers ignore both.
  */
-export type BridgeGet = { ok: true; body: any } | { ok: false; error: string; hint?: string; status: number; body: unknown };
+export type BridgeGet = { ok: true; body: unknown } | { ok: false; error: string; hint?: string; status: number; body: unknown };
 
 export async function get_bridge_json(url: string, timeout_ms: number): Promise<BridgeGet> {
     try {

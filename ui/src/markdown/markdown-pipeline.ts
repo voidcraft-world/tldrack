@@ -101,7 +101,10 @@ export { extract_first_heading } from './first-heading.ts';
  * open in a new tab via <base target="_blank">, caller CSS (e.g. the
  * highlight.js theme) appended last.
  */
-export function build_prose_html_doc(body_html: string, opts: { title: string; css_texts?: string[]; contain_long_document?: boolean }): string {
+export function build_prose_html_doc(
+    body_html: string,
+    opts: { title: string; css_texts?: string[]; contain_long_document?: boolean }
+): string {
     const extra_css = (opts.css_texts ?? []).map((css) => `<style>${css}</style>`).join('\n');
     return `<!DOCTYPE html>
 <html>

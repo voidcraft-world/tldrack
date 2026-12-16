@@ -39,9 +39,19 @@ export type HarborDisposition = 'main' | 'in_use' | 'clean' | 'absorbed' | 'need
  */
 export type VerdictKind =
     | 'main'
-    | 'creating' | 'agent' | 'occupied'
-    | 'landed' | 'contained' | 'absorbed'
-    | 'open_pr' | 'commits' | 'dirty' | 'checking' | 'unknown' | 'held' | 'unproven';
+    | 'creating'
+    | 'agent'
+    | 'occupied'
+    | 'landed'
+    | 'contained'
+    | 'absorbed'
+    | 'open_pr'
+    | 'commits'
+    | 'dirty'
+    | 'checking'
+    | 'unknown'
+    | 'held'
+    | 'unproven';
 
 /** The ONE hue channel on an island: the agent marker. The rack's display
  *  vocabulary, aliased so a new state is one edit. */
@@ -160,14 +170,14 @@ export type IslandAbsorption =
     | { status: 'pending' }
     | { status: 'too_big' }
     | {
-        status: 'measured';
-        lines: number;
-        present: number;
-        share: number | null;
-        missing_files: string[];
-        missing_file_count: number;
-        absorbed: boolean;
-    };
+          status: 'measured';
+          lines: number;
+          present: number;
+          share: number | null;
+          missing_files: string[];
+          missing_file_count: number;
+          absorbed: boolean;
+      };
 
 /** One pinned tip under `refs/tldrack/archived/`: what a forced delete left so it can be undone. */
 export interface ArchivedView {

@@ -84,11 +84,7 @@ export interface RowControls {
  * Press the suggested control. Returns the action pressed, or null when nothing was (a `none`, a
  * disabled press, a control the row no longer shows). Calls AT MOST ONE handler.
  */
-export function press_next_step(
-    step: NextStep | undefined | null,
-    press: CardPress | null,
-    controls: RowControls,
-): NextStepAction | null {
+export function press_next_step(step: NextStep | undefined | null, press: CardPress | null, controls: RowControls): NextStepAction | null {
     if (!step || step.kind !== 'suggest' || !step.action || !press || press.disabled) return null;
     if (step.action === 'select') controls.select();
     else if (step.action === 'kill') controls.kill();

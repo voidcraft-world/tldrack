@@ -31,34 +31,48 @@ export interface ActivityMap {
 
 export function activity_map(history: ActivityHistory, row: RackSession): ActivityMap {
     const station = map_station(row);
-    const label = !row.live ? 'Session ended'
-        : row.state === 'attention' ? 'Waiting for you'
-        : row.state === 'done' ? 'Reply ready'
-        : row.state === 'free' ? 'Idle'
-        : row.state === 'background' ? 'Background work'
-        : row.state === 'unknown' ? 'Activity unavailable'
-        : activity_label(row.activity?.tool ?? 'Working', 80);
+    const label = !row.live
+        ? 'Session ended'
+        : row.state === 'attention'
+          ? 'Waiting for you'
+          : row.state === 'done'
+            ? 'Reply ready'
+            : row.state === 'free'
+              ? 'Idle'
+              : row.state === 'background'
+                ? 'Background work'
+                : row.state === 'unknown'
+                  ? 'Activity unavailable'
+                  : activity_label(row.activity?.tool ?? 'Working', 80);
     const board: Board = {
         ...history,
         ...(row.model_label ? { model: activity_label(row.model_label, 60) } : {}),
         ...(typeof row.context_left === 'number' && Number.isFinite(row.context_left)
-            ? { context: 100 - Math.max(0, Math.min(100, row.context_left)) } : {}),
+            ? { context: 100 - Math.max(0, Math.min(100, row.context_left)) }
+            : {}),
     };
-    return { session: row.session, name: activity_label(row.auto_name || row.session, 80), state: row.state, active: station, board, label };
+    return {
+        session: row.session,
+        name: activity_label(row.auto_name || row.session, 80),
+        state: row.state,
+        active: station,
+        board,
+        label,
+    };
 }
 
 export const ACTIVITY_LIMITS = [3, 4, 5] as const;
 export type ActivityLimit = (typeof ACTIVITY_LIMITS)[number];
 
 export function activity_limit(value: string | null): ActivityLimit {
-    return ACTIVITY_LIMITS.find(limit => String(limit) === value) ?? 3;
+    return ACTIVITY_LIMITS.find((limit) => String(limit) === value) ?? 3;
 }
 
 // Ties follow the first observation. The current station never displaces a ranked one.
 export function ranked_activity(map: ActivityMap, limit: ActivityLimit | 'all'): StationId[] {
     const counts = map.board.counts;
     const ranked = (Object.keys(counts) as StationId[]).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0));
-    if (limit === 'all') return ranked.concat((Object.keys(STATIONS) as StationId[]).filter(id => !(id in counts)));
+    if (limit === 'all') return ranked.concat((Object.keys(STATIONS) as StationId[]).filter((id) => !(id in counts)));
     const rows = ranked.slice(0, limit);
     if (map.active && !rows.includes(map.active)) rows.push(map.active);
     return rows;

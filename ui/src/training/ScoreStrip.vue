@@ -65,50 +65,151 @@ function on_move(event: PointerEvent): void {
 
 <template>
     <div ref="box" class="strip">
-        <svg :width="width" :height="height" class="strip__svg" role="img"
+        <svg
+            :width="width"
+            :height="height"
+            class="strip__svg"
+            role="img"
             :aria-label="`Every row at its probability. At cut ${cut.toFixed(2)}: ${counts.tp} caught, ${counts.fn} missed, ${counts.fp} false warnings, ${counts.tn} quiet.`"
-            @pointerdown="on_down" @pointermove="on_move" @pointerup="dragging = false" @pointercancel="dragging = false">
-            <rect :x="cut_x" :y="PAD.top - 8" :width="Math.max(0, PAD.left + inner - cut_x)" :height="height - PAD.top - PAD.axis + 8" class="strip__flagged" />
+            @pointerdown="on_down"
+            @pointermove="on_move"
+            @pointerup="dragging = false"
+            @pointercancel="dragging = false"
+        >
+            <rect
+                :x="cut_x"
+                :y="PAD.top - 8"
+                :width="Math.max(0, PAD.left + inner - cut_x)"
+                :height="height - PAD.top - PAD.axis + 8"
+                class="strip__flagged"
+            />
             <text :x="PAD.left" :y="14" class="strip__band">OPEN WORK · {{ rows.open.length }}</text>
             <text :x="PAD.left" :y="done_top - 8" class="strip__band">DONE · {{ rows.done.length }}</text>
             <line :x1="PAD.left" :x2="PAD.left + inner" :y1="open_base" :y2="open_base" class="strip__base" />
             <line :x1="PAD.left" :x2="PAD.left + inner" :y1="done_base" :y2="done_base" class="strip__base" />
-            <circle v-for="(dot, i) in open.dots" :key="`o${i}`" :cx="bin_x(dot.bin)" :cy="open_base - R - 2 - dot.level * rise(open.tallest)" :r="R"
-                :class="dot.p >= cut ? 'strip__dot--right' : 'strip__dot--wrong'" />
-            <circle v-for="(dot, i) in done.dots" :key="`d${i}`" :cx="bin_x(dot.bin)" :cy="done_base - R - 2 - dot.level * rise(done.tallest)" :r="R"
-                :class="dot.p >= cut ? 'strip__dot--wrong' : 'strip__dot--quiet'" />
-            <text v-for="(stack, i) in tall" :key="`t${i}`" :x="Math.min(stack.x, PAD.left + inner - 2)" :y="stack.y" class="strip__tall" text-anchor="end">{{ stack.n }} rows</text>
-            <line v-if="baseline_cut !== null" :x1="x(baseline_cut)" :x2="x(baseline_cut)" :y1="PAD.top - 8" :y2="done_base" class="strip__ghost" />
+            <circle
+                v-for="(dot, i) in open.dots"
+                :key="`o${i}`"
+                :cx="bin_x(dot.bin)"
+                :cy="open_base - R - 2 - dot.level * rise(open.tallest)"
+                :r="R"
+                :class="dot.p >= cut ? 'strip__dot--right' : 'strip__dot--wrong'"
+            />
+            <circle
+                v-for="(dot, i) in done.dots"
+                :key="`d${i}`"
+                :cx="bin_x(dot.bin)"
+                :cy="done_base - R - 2 - dot.level * rise(done.tallest)"
+                :r="R"
+                :class="dot.p >= cut ? 'strip__dot--wrong' : 'strip__dot--quiet'"
+            />
+            <text
+                v-for="(stack, i) in tall"
+                :key="`t${i}`"
+                :x="Math.min(stack.x, PAD.left + inner - 2)"
+                :y="stack.y"
+                class="strip__tall"
+                text-anchor="end"
+            >
+                {{ stack.n }} rows
+            </text>
+            <line
+                v-if="baseline_cut !== null"
+                :x1="x(baseline_cut)"
+                :x2="x(baseline_cut)"
+                :y1="PAD.top - 8"
+                :y2="done_base"
+                class="strip__ghost"
+            />
             <line :x1="cut_x" :x2="cut_x" :y1="PAD.top - 8" :y2="done_base" class="strip__cut" />
-            <text :x="cut_x" :y="PAD.top - 12" class="strip__cut-label" :text-anchor="cut > 0.9 ? 'end' : cut < 0.1 ? 'start' : 'middle'">⚠️ at {{ cut.toFixed(2) }}</text>
+            <text :x="cut_x" :y="PAD.top - 12" class="strip__cut-label" :text-anchor="cut > 0.9 ? 'end' : cut < 0.1 ? 'start' : 'middle'">
+                ⚠️ at {{ cut.toFixed(2) }}
+            </text>
             <g v-for="tick in UNIT_TICKS" :key="tick">
                 <text :x="x(tick)" :y="height - 8" class="strip__tick" :text-anchor="unit_tick_anchor(tick)">{{ tick }}</text>
             </g>
         </svg>
         <label class="strip__slider">
             <span class="fui-techtext">CUT</span>
-            <input type="range" min="0" max="1" step="0.01" :value="cut" aria-label="The cut: a probability at or over it draws a warning"
-                @input="emit('cut', Number(($event.target as HTMLInputElement).value))" />
+            <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                :value="cut"
+                aria-label="The cut: a probability at or over it draws a warning"
+                @input="emit('cut', Number(($event.target as HTMLInputElement).value))"
+            />
             <span class="strip__hint">drag the line, or use this · a row at or right of it draws ⚠️</span>
         </label>
     </div>
 </template>
 
 <style scoped>
-.strip { min-width: 0; }
-.strip__svg { display: block; cursor: ew-resize; touch-action: none; user-select: none; }
-.strip__flagged { fill: rgba(248, 193, 70, 0.06); }
-.strip__band { fill: var(--fui-text-dim); font: 600 0.68rem var(--fui-mono); letter-spacing: 0.1em; }
-.strip__base { stroke: rgba(157, 218, 255, 0.22); stroke-width: 1; }
-.strip__dot--right { fill: var(--color-accent-green); }
-.strip__dot--wrong { fill: var(--fui-warn); }
-.strip__dot--quiet { fill: rgba(157, 218, 255, 0.5); }
-.strip__cut { stroke: var(--fui-text); stroke-width: 1.5; }
-.strip__ghost { stroke: var(--fui-text-dim); stroke-width: 1; stroke-dasharray: 3 4; }
-.strip__cut-label { fill: var(--fui-text); font: 600 0.7rem var(--fui-mono); }
-.strip__tall { fill: var(--fui-text); font: 600 0.68rem var(--fui-mono); }
-.strip__tick { fill: var(--fui-text-dim); font: 0.68rem var(--fui-mono); }
-.strip__slider { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 0.72rem; color: var(--fui-text-dim); }
-.strip__slider input { flex: 0 1 260px; accent-color: var(--fui-slate); }
-.strip__hint { min-width: 0; }
+.strip {
+    min-width: 0;
+}
+.strip__svg {
+    display: block;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+}
+.strip__flagged {
+    fill: rgba(248, 193, 70, 0.06);
+}
+.strip__band {
+    fill: var(--fui-text-dim);
+    font: 600 0.68rem var(--fui-mono);
+    letter-spacing: 0.1em;
+}
+.strip__base {
+    stroke: rgba(157, 218, 255, 0.22);
+    stroke-width: 1;
+}
+.strip__dot--right {
+    fill: var(--color-accent-green);
+}
+.strip__dot--wrong {
+    fill: var(--fui-warn);
+}
+.strip__dot--quiet {
+    fill: rgba(157, 218, 255, 0.5);
+}
+.strip__cut {
+    stroke: var(--fui-text);
+    stroke-width: 1.5;
+}
+.strip__ghost {
+    stroke: var(--fui-text-dim);
+    stroke-width: 1;
+    stroke-dasharray: 3 4;
+}
+.strip__cut-label {
+    fill: var(--fui-text);
+    font: 600 0.7rem var(--fui-mono);
+}
+.strip__tall {
+    fill: var(--fui-text);
+    font: 600 0.68rem var(--fui-mono);
+}
+.strip__tick {
+    fill: var(--fui-text-dim);
+    font: 0.68rem var(--fui-mono);
+}
+.strip__slider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+    font-size: 0.72rem;
+    color: var(--fui-text-dim);
+}
+.strip__slider input {
+    flex: 0 1 260px;
+    accent-color: var(--fui-slate);
+}
+.strip__hint {
+    min-width: 0;
+}
 </style>

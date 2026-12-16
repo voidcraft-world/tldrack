@@ -16,11 +16,23 @@ export const ISLAND_HUES = {
  * (its work is on the base, `rack-view.ts::work_landed`) says LANDED ahead of any PR state. */
 export function island_status(island: SessionIsland): { color: string; label: string; merged: boolean } {
     const state = island.pr_state;
-    const tone = island.landed || state === 'open' || state === 'merged' ? 'handled'
-        : state === 'none' || state === 'closed' ? 'needed' : island.pr;
+    const tone =
+        island.landed || state === 'open' || state === 'merged' ? 'handled' : state === 'none' || state === 'closed' ? 'needed' : island.pr;
     const color = tone === 'needed' ? ISLAND_HUES.needed : tone === 'handled' ? ISLAND_HUES.handled : ISLAND_HUES.unknown;
-    const label = island.landed ? 'LANDED' : state === 'merged' ? 'PR MERGED' : state === 'open' ? 'PR OPEN'
-        : state === 'closed' ? 'PR CLOSED' : state === 'none' ? 'NO PR'
-        : tone === 'handled' ? 'PR OPEN / MERGED' : tone === 'needed' ? 'NEEDS PR' : 'PR UNKNOWN';
+    const label = island.landed
+        ? 'LANDED'
+        : state === 'merged'
+          ? 'PR MERGED'
+          : state === 'open'
+            ? 'PR OPEN'
+            : state === 'closed'
+              ? 'PR CLOSED'
+              : state === 'none'
+                ? 'NO PR'
+                : tone === 'handled'
+                  ? 'PR OPEN / MERGED'
+                  : tone === 'needed'
+                    ? 'NEEDS PR'
+                    : 'PR UNKNOWN';
     return { color, label, merged: island.landed === true || state === 'merged' };
 }

@@ -7,6 +7,7 @@
  * EVERY VALUE IS TEXT. A record is whatever some session wrote, so the key, the author, the preview and the whole
  * value are interpolated, never bound as HTML: markup in a value is shown as the characters it is.
  */
+import './rack-panel-action.css';
 import { computed, nextTick, ref, watch } from 'vue';
 
 import { closed_ago } from './closed-client.ts';
@@ -45,15 +46,16 @@ const rows = computed(() => {
 const count = computed(() => (props.memory.rows.length ? `${props.memory.rows.length}${props.memory.more ? '+' : ''}` : ''));
 
 const empty_text = computed(() =>
-    props.memory.listing === 'observations'
-        ? 'No observations yet. ALL shows every key.'
-        : 'Nothing in rack memory yet.',
+    props.memory.listing === 'observations' ? 'No observations yet. ALL shows every key.' : 'Nothing in rack memory yet.'
 );
 
 /** The key asked for by `reveal`, until a read lists it. */
 const pending = ref<string | null>(null);
 const root = ref<HTMLElement | null>(null);
-watch(() => props.reveal, (reveal) => (pending.value = reveal?.key ?? null));
+watch(
+    () => props.reveal,
+    (reveal) => (pending.value = reveal?.key ?? null)
+);
 watch([pending, () => props.memory.rows], async ([key]) => {
     if (key === null || !props.memory.rows.some((row) => row.key === key)) return;
     pending.value = null;
@@ -80,27 +82,33 @@ function toggle_row(key: string): void {
             :title="memory.open ? 'Hide shared memory (stops reading it)' : 'Show what the sessions on this rack recorded in shared memory'"
             @click="emit('act', memory.open ? 'close' : 'open')"
         >
-            <span>MEMORY<template v-if="memory.open && count"> · {{ count }}</template></span>
+            <span
+                >MEMORY<template v-if="memory.open && count"> · {{ count }}</template></span
+            >
             <span aria-hidden="true">{{ memory.open ? '▾' : '▸' }}</span>
         </button>
         <template v-if="memory.open">
             <div class="memory__listings" role="group" aria-label="Which keys">
                 <button
                     type="button"
-                    class="memory__listing"
+                    class="memory__listing rack-panel-action"
                     :aria-pressed="memory.listing === 'observations'"
                     :disabled="disabled"
                     title="Keys under observations/: what sessions noticed"
                     @click="emit('act', 'observations')"
-                >OBSERVATIONS</button>
+                >
+                    OBSERVATIONS
+                </button>
                 <button
                     type="button"
-                    class="memory__listing"
+                    class="memory__listing rack-panel-action"
                     :aria-pressed="memory.listing === 'all'"
                     :disabled="disabled"
                     title="Every key in rack memory"
                     @click="emit('act', 'all')"
-                >ALL KEYS</button>
+                >
+                    ALL KEYS
+                </button>
             </div>
             <p v-if="memory.status === 'loading'" class="memory__note">reading…</p>
             <p v-else-if="memory.status === 'missing'" class="memory__note">
@@ -129,11 +137,13 @@ function toggle_row(key: string): void {
             <button
                 v-if="memory.more"
                 type="button"
-                class="memory__more"
+                class="memory__more rack-panel-action"
                 :disabled="disabled || memory.more_loading"
                 title="Read the next, older page"
                 @click="emit('act', 'more')"
-            >{{ memory.more_loading ? 'READING…' : 'MORE' }}</button>
+            >
+                {{ memory.more_loading ? 'READING…' : 'MORE' }}
+            </button>
         </template>
     </section>
 </template>
@@ -151,25 +161,44 @@ function toggle_row(key: string): void {
 }
 /* `.memory__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll under it;
    the child combinator outranks that shared rule whichever stylesheet loads last. */
-.memory > .memory__head { position: sticky; top: 0; z-index: 1; flex: 0 0 auto; background: var(--rack-surface); }
-.memory__listings { display: flex; gap: 4px; padding: 0 6px; }
-.memory__listing,
-.memory__more {
-    padding: 1px 6px;
-    background: transparent;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 40%, transparent);
-    border-radius: 4px;
-    color: var(--rack-muted);
-    font: inherit;
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    cursor: pointer;
+.memory > .memory__head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: 0 0 auto;
+    background: var(--rack-surface);
 }
-.memory__listing[aria-pressed='true'] { color: var(--rack-text); background: var(--rack-raised); }
-.memory__more { align-self: flex-start; margin: 0 6px 4px; }
-.memory__note { margin: 0; padding: 0 6px; font-size: 11.5px; opacity: 0.6; }
-.memory__note--bad { color: var(--fui-bad, #ff7b72); opacity: 1; }
-.memory__list { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 4px; }
+.memory__listings {
+    display: flex;
+    gap: 4px;
+    padding: 0 6px;
+}
+.memory__listing[aria-pressed='true'] {
+    color: var(--rack-text);
+    background: var(--rack-raised);
+}
+.memory__more {
+    align-self: flex-start;
+    margin: 0 6px 4px;
+}
+.memory__note {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 11.5px;
+    opacity: 0.6;
+}
+.memory__note--bad {
+    color: var(--fui-bad, #ff7b72);
+    opacity: 1;
+}
+.memory__list {
+    list-style: none;
+    margin: 0;
+    padding: 0 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
 .memory__summary {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -184,9 +213,25 @@ function toggle_row(key: string): void {
     text-align: left;
     cursor: pointer;
 }
-.memory__key { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-accent-green, #93ffd4); }
-.memory__meta { opacity: 0.55; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.memory__preview { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+.memory__key {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-accent-green, #93ffd4);
+}
+.memory__meta {
+    opacity: 0.55;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.memory__preview {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.8;
+}
 .memory__text {
     margin: 2px 0 4px;
     padding: 4px 6px;

@@ -17,11 +17,7 @@
  */
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { BRIDGE_DOWN_HINT, is_local_access_blocked, local_fetch } from '../engine/terminal/local-network-gate.ts';
-import {
-    with_launch_directories,
-    type LaunchDirectoriesEnv,
-    type LaunchDirectoriesView,
-} from '../agent-rack/launch-directories-client.ts';
+import { with_launch_directories, type LaunchDirectoriesEnv, type LaunchDirectoriesView } from '../agent-rack/launch-directories-client.ts';
 import type { RackPayload, RackTransport } from '../agent-rack/rack-transport.ts';
 import type { FetchImpl } from '../agent-rack/worktree-client.ts';
 import { bridge_unreachable_message } from '../laya-review/bridge-error.ts';
@@ -44,7 +40,7 @@ const NO_RACK: RackPayload = { sessions: [], focused: null, max_sessions: 0, sum
 export function create_directories_feed(
     report: (down: BridgeFailure | null) => void,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args),
-    env: LaunchDirectoriesEnv = {},
+    env: LaunchDirectoriesEnv = {}
 ): DirectoriesFeed {
     let to_client: ((payload: RackPayload) => void) | null = null;
     const base: RackTransport = {

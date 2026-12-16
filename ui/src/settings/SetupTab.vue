@@ -1,10 +1,14 @@
 <template>
-
     <section class="fui-panel st-card" aria-labelledby="st-doctor-title">
         <div class="st-card__head">
             <h2 id="st-doctor-title" class="fui-techtext st-card__title" :title="ABOUT">Machine health</h2>
             <span v-if="report" class="fui-tag" :class="VERDICT_CLASS[verdict_level(report)]">{{ report.verdict }}</span>
-            <span v-for="count in tally" :key="count.level" :class="LEVEL_CHIPS[count.level]" :title="`${count.n} ${LEVEL_WORDS[count.level]}`">
+            <span
+                v-for="count in tally"
+                :key="count.level"
+                :class="LEVEL_CHIPS[count.level]"
+                :title="`${count.n} ${LEVEL_WORDS[count.level]}`"
+            >
                 {{ LEVEL_MARKS[count.level] }} {{ count.n }}
             </span>
             <span class="lr-grow"></span>
@@ -18,19 +22,33 @@
             <RestartCommand why="Restart the bridge by hand, and this card reads its checks." />
         </div>
         <p v-if="!report && loading" class="lr-loading">Running the checks…</p>
-        <p v-else-if="!report && !problem" class="lr-loading" title="No report yet"><span aria-hidden="true">—</span><span class="st-sr">No report yet</span></p>
+        <p v-else-if="!report && !problem" class="lr-loading" title="No report yet">
+            <span aria-hidden="true">—</span><span class="st-sr">No report yet</span>
+        </p>
 
         <div v-if="report" class="st-picks">
-            <strong>{{ issues === 1 ? 'One check needs attention' : issues ? issues + ' checks need attention' : 'No outstanding warnings' }}</strong>
-            <button class="board-btn" :aria-expanded="show_all" @click="show_all = !show_all">{{ show_all ? 'Hide passing checks' : 'Show all checks' }}</button>
+            <strong>{{
+                issues === 1 ? 'One check needs attention' : issues ? issues + ' checks need attention' : 'No outstanding warnings'
+            }}</strong>
+            <button class="board-btn" :aria-expanded="show_all" @click="show_all = !show_all">
+                {{ show_all ? 'Hide passing checks' : 'Show all checks' }}
+            </button>
         </div>
         <div v-if="report" class="sd-sections">
             <section v-for="section in shown" :key="section.title" class="sd-section" :aria-label="section.title">
                 <h3 class="sd-label">{{ section.title }}</h3>
                 <ul class="sd-checks">
-                    <li v-for="{ check, row, link, post, restarts, title } in section.rows" :key="check.name" class="sd-check" :class="`sd-check--${check.level}`" :title="row.tip">
+                    <li
+                        v-for="{ check, row, link, post, restarts, title } in section.rows"
+                        :key="check.name"
+                        class="sd-check"
+                        :class="`sd-check--${check.level}`"
+                        :title="row.tip"
+                    >
                         <span class="st-mark" :class="`st-mark--${check.level}`" aria-hidden="true">{{ LEVEL_MARKS[check.level] }}</span>
-                        <span class="sd-check__name">{{ row.name }}<span class="st-sr">: {{ LEVEL_WORDS[check.level] }}</span></span>
+                        <span class="sd-check__name"
+                            >{{ row.name }}<span class="st-sr">: {{ LEVEL_WORDS[check.level] }}</span></span
+                        >
                         <span v-if="!row.inline" class="sd-check__value">{{ row.value }}</span>
                         <a v-if="link" class="board-btn sd-btn--row sd-check__door" :href="link.href" :title="title">
                             {{ link.label }}
@@ -149,15 +167,30 @@ import {
 } from './doctor-client.ts';
 import { set_next_step_mode } from './optional-parts-client.ts';
 import { use_reload } from './page-bridge.ts';
-import { SO_THE_FIX_IS_READ, check_row, door_consequence, door_key, door_link, door_tip, is_post_door, primary_door, type PostDoor } from './setup-fixes.ts';
+import {
+    SO_THE_FIX_IS_READ,
+    check_row,
+    door_consequence,
+    door_key,
+    door_link,
+    door_tip,
+    is_post_door,
+    primary_door,
+    type PostDoor,
+} from './setup-fixes.ts';
 import type { StatusNote } from './status-notes.ts';
-import { RESTART, use_restart_press } from './use-restart-press.ts';
+import { use_armed_line, use_restart_press } from './use-restart-press.ts';
 
 const ABOUT = 'What tldrack doctor prints, read from the running bridge. A part that is missing says how to get it.';
 const RESTART_BY_HAND = 'This bridge cannot restart itself. After the edit, run this in a terminal.';
 const VERDICT_CLASS: Readonly<Record<DoctorLevel, string>> = { ok: 'fui-tag--ok', warn: 'fui-tag--warn', fail: 'sd-tag--bad', off: '' };
 /** A count beside the verdict: boxed in its level's hue, and a plain dim count for what is off by choice. */
-const LEVEL_CHIPS: Readonly<Record<DoctorLevel, string>> = { ok: 'sd-chip sd-chip--ok', warn: 'sd-chip sd-chip--warn', fail: 'sd-chip sd-chip--bad', off: 'fui-count' };
+const LEVEL_CHIPS: Readonly<Record<DoctorLevel, string>> = {
+    ok: 'sd-chip sd-chip--ok',
+    warn: 'sd-chip sd-chip--warn',
+    fail: 'sd-chip sd-chip--bad',
+    off: 'fui-count',
+};
 const TEMPLATE_TIP = 'Put your own value in place of each <…> before you run this. The page copies only a line that runs as written.';
 
 const report = ref<DoctorReport | null>(null);
@@ -191,14 +224,21 @@ const sections = computed(() =>
                 title: door !== null && door.kind !== 'restart' ? door_tip(door, row.how) : '',
             };
         }),
-    })),
+    }))
 );
 const all_rows = computed(() => sections.value.flatMap((section) => section.rows));
 const show_all = ref(false);
 const issues = computed(() => all_rows.value.filter(({ check }) => check.level === 'warn' || check.level === 'fail').length);
-const shown = computed(() => show_all.value ? sections.value : sections.value.map(section => ({
-    ...section, rows: section.rows.filter(({ check }) => check.level !== 'ok'),
-})).filter(section => section.rows.length));
+const shown = computed(() =>
+    show_all.value
+        ? sections.value
+        : sections.value
+              .map((section) => ({
+                  ...section,
+                  rows: section.rows.filter(({ check }) => check.level !== 'ok'),
+              }))
+              .filter((section) => section.rows.length)
+);
 /** The one filled door, by its key. */
 const primary = computed(() => primary_door(all_rows.value.map(({ check, row }) => ({ level: check.level, door: row.door }))));
 
@@ -209,19 +249,20 @@ const tally = computed(() => {
     return DOCTOR_LEVELS.filter((level) => counts[level] > 0).map((level) => ({ level, n: counts[level] }));
 });
 
-/** What the second press of the armed button does, as the card's first status line. */
-const armed_line = computed<StatusNote[]>(() => {
-    const key = arm.armed.value;
-    if (key === null) return [];
-    if (key === RESTART) return [armed_note(restart.label.value, restart.consequence)];
+const armed_line = use_armed_line(arm, restart, (key) => {
     const armed = all_rows.value.find(({ post }) => post !== null && door_key(post) === key);
-    return armed?.post ? [armed_note(door_label(armed.post), door_consequence(armed.post, armed.row.how))] : [];
+    return armed?.post ? armed_note(door_label(armed.post), door_consequence(armed.post, armed.row.how)) : undefined;
 });
 
 const notes = computed<StatusNote[]>(() => {
     const out: StatusNote[] = [...armed_line.value];
     if (action_note.value) {
-        out.push({ key: 'action', tone: action_note.value.ok ? 'ok' : 'bad', label: action_note.value.ok ? 'DONE' : 'NOT DONE', text: action_note.value.text });
+        out.push({
+            key: 'action',
+            tone: action_note.value.ok ? 'ok' : 'bad',
+            label: action_note.value.ok ? 'DONE' : 'NOT DONE',
+            text: action_note.value.text,
+        });
     }
     if (problem.value) {
         // A refused read is a failure; a bridge that predates the route only waits for a restart.

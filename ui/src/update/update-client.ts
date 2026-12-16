@@ -100,7 +100,7 @@ export const update_schema = z.object({
             (rows ?? [])
                 .map((row) => commit_schema.safeParse(row))
                 .flatMap((parsed) => (parsed.success ? [parsed.data] : []))
-                .slice(0, MAX_INCOMING),
+                .slice(0, MAX_INCOMING)
         ),
     /** Why a pull cannot run, in the bridge's words. */
     blocked: sentence,

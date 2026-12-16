@@ -17,7 +17,6 @@ import { session_lineage_schema, type SessionLineage } from '@tldrack/schemas/se
 import { next_step_schema, type NextStep, type NextStepMode } from '@tldrack/schemas/next-step.ts';
 import { session_worker_schema, session_lead_schema, type SessionWorker, type SessionLead } from '@tldrack/schemas/lead.ts';
 
-
 /** `background`: owned by bridge/tldrack/agent_index.py — see § BACKGROUND WORK there. */
 export type TerminalHookState = 'busy' | 'background' | 'attention' | 'free' | 'unknown';
 export type TerminalDisplayState = TerminalHookState | 'done';
@@ -347,7 +346,8 @@ export function parse_work_tree(value: unknown): WorkTree | null {
     const { path, main, branch, by } = raw;
     if (typeof path !== 'string' || !ABSOLUTE_PATH.test(path)) return null;
     if (typeof main !== 'string' || !ABSOLUTE_PATH.test(main)) return null;
-    if (branch !== null && (typeof branch !== 'string' || branch.length === 0 || branch.length > 255 || /[\x00-\x1f\x7f]/.test(branch))) return null;
+    if (branch !== null && (typeof branch !== 'string' || branch.length === 0 || branch.length > 255 || /[\x00-\x1f\x7f]/.test(branch)))
+        return null;
     if (typeof by !== 'string' || !WORK_TREE_BY.has(by)) return null;
     return { path, main, branch, by: by as WorkTree['by'] };
 }
@@ -387,8 +387,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     }
     if (raw.background_jobs !== undefined) {
         const jobs = raw.background_jobs;
-        row.background_jobs =
-            typeof jobs === 'number' && Number.isInteger(jobs) && jobs >= 0 ? jobs : null;
+        row.background_jobs = typeof jobs === 'number' && Number.isInteger(jobs) && jobs >= 0 ? jobs : null;
     }
     if (raw.open_work !== undefined) row.open_work = typeof raw.open_work === 'boolean' ? raw.open_work : null;
     if (raw.work_done !== undefined) row.work_done = typeof raw.work_done === 'boolean' ? raw.work_done : null;
@@ -396,8 +395,11 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     if (raw.answer_read !== undefined) row.answer_read = typeof raw.answer_read === 'boolean' ? raw.answer_read : null;
     if (raw.starred !== undefined && typeof raw.starred !== 'boolean') delete row.starred;
     if (raw.paused !== undefined && typeof raw.paused !== 'boolean') delete row.paused;
-    if (raw.paused_until !== undefined && !(typeof raw.paused_until === 'number' && Number.isFinite(raw.paused_until)
-        && raw.paused_until > 0)) delete row.paused_until;
+    if (
+        raw.paused_until !== undefined &&
+        !(typeof raw.paused_until === 'number' && Number.isFinite(raw.paused_until) && raw.paused_until > 0)
+    )
+        delete row.paused_until;
     if (raw.open_work_p !== undefined) {
         const p = raw.open_work_p;
         row.open_work_p = typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1 ? p : null;
@@ -625,10 +627,7 @@ export function parse_profiles(value: unknown): ProfileInfo[] | null {
             hooks_ok: typeof raw.hooks_ok === 'boolean' ? raw.hooks_ok : null,
             // Absent counts as found: never disable a launch on missing data.
             cli_found: raw.cli_found !== false,
-            model_label:
-                typeof raw.model_label === 'string' && raw.model_label.trim() !== ''
-                    ? raw.model_label.trim().slice(0, 40)
-                    : null,
+            model_label: typeof raw.model_label === 'string' && raw.model_label.trim() !== '' ? raw.model_label.trim().slice(0, 40) : null,
             usage: parse_usage_limits(raw.usage),
             standing: parse_profile_standing(raw.standing),
             ...(typeof raw.paused === 'boolean' ? { paused: raw.paused } : {}),
@@ -650,7 +649,9 @@ const PLUGIN_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
  */
 export function parse_plugin_names(value: unknown): string[] | null {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-    return Object.keys(value).filter((name) => PLUGIN_NAME_RE.test(name)).sort();
+    return Object.keys(value)
+        .filter((name) => PLUGIN_NAME_RE.test(name))
+        .sort();
 }
 
 /** The `profile` a client sends for "the freest account". Never a profile of
@@ -691,7 +692,7 @@ export function parse_launch_pick(value: unknown): LaunchPick | null {
 export function resolve_launch_profile(
     profiles: readonly ProfileInfo[],
     wanted: string | null,
-    launch_pick: LaunchPick | null = null,
+    launch_pick: LaunchPick | null = null
 ): string | null {
     const launchable = profiles.filter((p) => p.cli_found);
     if (wanted && wanted !== AUTO_PROFILE_ID && launchable.some((p) => p.id === wanted)) return wanted;
@@ -783,9 +784,7 @@ function notice_key(sessions: string[]): string {
  * de-duplication both need current state: an agent that blocks and then
  * unblocks on its own simply never appears in a set, so it never reaches you.
  */
-export function summarize_rack_attention(
-    entries: { session: string; message: string | null }[],
-): RackNotice | null {
+export function summarize_rack_attention(entries: { session: string; message: string | null }[]): RackNotice | null {
     if (entries.length === 0) return null;
     const members = entries.map((entry) => entry.session);
     const key = notice_key(members);
@@ -796,9 +795,7 @@ export function summarize_rack_attention(
             // The message is the whole reason you're being summoned, so it stays
             // in the body verbatim when there is exactly one agent to name.
             body: only.message ? `${only.session} — ${only.message}` : `${only.session} needs input`,
-            toast: only.message
-                ? `terminal '${only.session}' needs input — ${only.message}`
-                : `terminal '${only.session}' needs input`,
+            toast: only.message ? `terminal '${only.session}' needs input — ${only.message}` : `terminal '${only.session}' needs input`,
             tag: ATTENTION_NOTICE_TAG,
             key,
             members,
@@ -845,7 +842,11 @@ export function parse_transition_entry(value: unknown): TransitionEntry | null {
         event: typeof raw.event === 'string' ? raw.event : '',
         activity:
             typeof activity === 'object' && activity !== null && typeof (activity as SessionActivity).zone === 'string'
-                ? { zone: (activity as SessionActivity).zone, tool: text_or_null((activity as SessionActivity).tool), detail: text_or_null((activity as SessionActivity).detail) }
+                ? {
+                      zone: (activity as SessionActivity).zone,
+                      tool: text_or_null((activity as SessionActivity).tool),
+                      detail: text_or_null((activity as SessionActivity).detail),
+                  }
                 : null,
     };
 }
@@ -864,11 +865,7 @@ export function format_transition_text(entry: TransitionEntry): string {
 export function status_port_for_url(url: string): number | null {
     try {
         const parsed = new URL(url);
-        const port = parsed.port
-            ? Number.parseInt(parsed.port, 10)
-            : parsed.protocol === 'https:'
-              ? 443
-              : 80;
+        const port = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === 'https:' ? 443 : 80;
         return Number.isFinite(port) ? port + 1 : null;
     } catch {
         return null;
@@ -895,7 +892,7 @@ export function title_hint_state(title: string | null): 'busy' | 'free' | null {
  */
 export function derive_effective_state(
     status: SessionStatus,
-    opts: { busy_stale_after_s: number; title_hint_enabled: boolean },
+    opts: { busy_stale_after_s: number; title_hint_enabled: boolean }
 ): TerminalHookState {
     let state = status.state;
     if (state === 'busy' && status.age_seconds !== null && status.age_seconds > opts.busy_stale_after_s) {
@@ -963,7 +960,7 @@ export interface TrackerAdvance {
 export function advance_tracker(
     tracker: SessionTracker,
     state: TerminalHookState,
-    opts: { debounce_polls: number; watching: boolean },
+    opts: { debounce_polls: number; watching: boolean }
 ): TrackerAdvance {
     const next: SessionTracker = { ...tracker };
     let fire_attention = false;
@@ -1295,10 +1292,7 @@ function rate_for(family: ModelFamily, version: number[]): ModelRate {
  * pricing drifts and the cache-write TTL is assumed — always present the result
  * as an estimate. Returns null when the model is unpriced or usage is missing.
  */
-export function estimate_session_cost(
-    model: string | null | undefined,
-    usage: SessionUsage | null | undefined,
-): number | null {
+export function estimate_session_cost(model: string | null | undefined, usage: SessionUsage | null | undefined): number | null {
     if (!model || !usage) return null;
     const parsed = parse_model_id(model);
     if (!parsed) return null;
@@ -1333,7 +1327,7 @@ export function format_token_count(tokens: number): string {
 export function format_model_label(
     model: string | null | undefined,
     usage: SessionUsage | null | undefined,
-    opts: { show_cost: boolean; show_tokens: boolean } = { show_cost: true, show_tokens: true },
+    opts: { show_cost: boolean; show_tokens: boolean } = { show_cost: true, show_tokens: true }
 ): string {
     const name = format_model_name(model);
     if (!name) return UNKNOWN_MODEL_LABEL;

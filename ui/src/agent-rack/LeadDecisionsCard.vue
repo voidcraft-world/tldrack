@@ -27,6 +27,7 @@
  * `reader` is that window's card (`decisions/DecisionsPage.vue`): the detail is never cut, the head
  * carries the run's title, and there is no POP OUT, which would open the window it is already in.
  */
+import './rack-card.css';
 import { computed, nextTick, ref, watch } from 'vue';
 import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -63,11 +64,13 @@ interface CardLine {
     choices: DecisionChoices;
 }
 
-const lines = computed<CardLine[]>(() => props.decisions.map((decision) => ({
-    decision,
-    stance: decision_stance(decision),
-    choices: decision_choices(decision),
-})));
+const lines = computed<CardLine[]>(() =>
+    props.decisions.map((decision) => ({
+        decision,
+        stance: decision_stance(decision),
+        choices: decision_choices(decision),
+    }))
+);
 
 /** The one disclosure open on the card: a decision's ANSWER field or its DEFER presets. */
 const open = ref<{ key: string; kind: 'answer' | 'defer' } | null>(null);
@@ -85,11 +88,11 @@ function option_key(decision: Decision, index: number): string {
 // A decision answered elsewhere (another surface, the phone) leaves the card: its arm and its open
 // field must not outlive it, or the next decision's button would fire on one press.
 watch(lines, (next) => {
-    arm.retain(next.flatMap(({ decision, choices }) => [
-        keep_key(decision),
-        ...choices.options.map((_, index) => option_key(decision, index)),
-    ]));
-    if (open.value && !next.some(({ decision }) => decision.key === open.value!.key)) open.value = null;
+    arm.retain(
+        next.flatMap(({ decision, choices }) => [keep_key(decision), ...choices.options.map((_, index) => option_key(decision, index))])
+    );
+    const current = open.value;
+    if (current && !next.some(({ decision }) => decision.key === current.key)) open.value = null;
 });
 
 function is_open(decision: Decision, kind: 'answer' | 'defer'): boolean {
@@ -158,7 +161,7 @@ function stance_title(line: CardLine): string {
 
 <template>
     <section
-        class="lead"
+        class="lead rack-card"
         :class="{ 'lead--reader': reader }"
         :aria-label="`LEAD ${run.id}: ${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'} waiting on you`"
         @click.stop
@@ -173,15 +176,16 @@ function stance_title(line: CardLine): string {
                 class="lead__btn lead__btn--quiet"
                 title="Every decision waiting on you, whole and at reading size, with the same answers (opens a window)"
                 @click.stop="emit('pop_out')"
-            >POP OUT</button>
+            >
+                POP OUT
+            </button>
         </header>
         <div v-for="line in lines" :key="line.decision.key" class="lead__item">
             <div class="lead__line">
                 <span class="lead__title" :title="line.decision.detail || line.decision.title">{{ line.decision.title }}</span>
-                <span
-                    :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]"
-                    :title="stance_title(line)"
-                >{{ line.stance.text }}</span>
+                <span :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]" :title="stance_title(line)">{{
+                    line.stance.text
+                }}</span>
             </div>
             <ExpandableText
                 v-if="line.decision.detail.trim()"
@@ -195,18 +199,30 @@ function stance_title(line: CardLine): string {
                     type="button"
                     :class="['lead__btn', { 'lead__btn--armed': arm.armed.value === keep_key(line.decision) }]"
                     :disabled="frozen"
-                    :title="arm.armed.value === keep_key(line.decision) ? 'Press again: the assumption holds' : 'The assumption holds — the lead goes on as it is'"
+                    :title="
+                        arm.armed.value === keep_key(line.decision)
+                            ? 'Press again: the assumption holds'
+                            : 'The assumption holds — the lead goes on as it is'
+                    "
                     @click.stop="keep(line.decision)"
-                >{{ arm.armed.value === keep_key(line.decision) ? 'KEEP?' : 'KEEP' }}</button>
+                >
+                    {{ arm.armed.value === keep_key(line.decision) ? 'KEEP?' : 'KEEP' }}
+                </button>
                 <button
                     v-for="(option, index) in line.choices.options"
                     :key="index"
                     type="button"
-                    :class="['lead__btn', 'lead__btn--option', { 'lead__btn--armed': arm.armed.value === option_key(line.decision, index) }]"
+                    :class="[
+                        'lead__btn',
+                        'lead__btn--option',
+                        { 'lead__btn--armed': arm.armed.value === option_key(line.decision, index) },
+                    ]"
                     :disabled="frozen"
                     :title="arm.armed.value === option_key(line.decision, index) ? `Press again to answer: ${option}` : `Answer: ${option}`"
                     @click.stop="pick(line.decision, option, index)"
-                >{{ arm.armed.value === option_key(line.decision, index) ? `${option}?` : option }}</button>
+                >
+                    {{ arm.armed.value === option_key(line.decision, index) ? `${option}?` : option }}
+                </button>
                 <button
                     v-if="line.choices.text"
                     type="button"
@@ -215,7 +231,9 @@ function stance_title(line: CardLine): string {
                     :aria-expanded="is_open(line.decision, 'answer')"
                     title="Answer in your own words"
                     @click.stop="toggle(line.decision, 'answer')"
-                >ANSWER</button>
+                >
+                    ANSWER
+                </button>
                 <button
                     type="button"
                     class="lead__btn lead__btn--quiet"
@@ -223,7 +241,9 @@ function stance_title(line: CardLine): string {
                     :aria-expanded="is_open(line.decision, 'defer')"
                     title="Hide it for a while — a blocking decision keeps its steps parked meanwhile"
                     @click.stop="toggle(line.decision, 'defer')"
-                >DEFER</button>
+                >
+                    DEFER
+                </button>
             </div>
             <form v-if="is_open(line.decision, 'answer')" class="lead__answer" @submit.prevent="send_answer(line.decision)">
                 <input
@@ -247,7 +267,9 @@ function stance_title(line: CardLine): string {
                     :disabled="frozen"
                     :title="preset.title"
                     @click.stop="defer(line.decision, preset)"
-                >{{ preset.label }}</button>
+                >
+                    {{ preset.label }}
+                </button>
             </div>
         </div>
     </section>
@@ -257,18 +279,12 @@ function stance_title(line: CardLine): string {
 /* Graphite chrome: the only hue on this card is BLOCKS' amber, and the armed amber every armed
    control in the rack wears — both mean "look at this". A decision is not a session STATE. */
 .lead {
-    display: flex;
     flex-direction: column;
     gap: 0.5em;
-    min-width: 0;
     padding: 0.5em 0.65em;
-    border-left: 2px solid rgba(244, 247, 255, 0.28);
-    background: var(--rack-raised, #383c42);
-    color: var(--rack-text, #edf0f3);
     /* The one size every other size here is an `em` of. Who sets the variable: this file's note. */
     font-size: var(--canvas-card-font, 13px);
     line-height: 1.45;
-    cursor: default;
 }
 .lead__head {
     display: flex;
@@ -355,9 +371,17 @@ function stance_title(line: CardLine): string {
     letter-spacing: 0.1em;
     cursor: pointer;
 }
-.lead__btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-.lead__btn:focus-visible { outline: 1px solid #42ffa8; outline-offset: 2px; }
-.lead__btn:disabled { cursor: not-allowed; opacity: 0.45; }
+.lead__btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+}
+.lead__btn:focus-visible {
+    outline: 1px solid #42ffa8;
+    outline-offset: 2px;
+}
+.lead__btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
 /* An option is the lead's own words: sentence case, not a mono verb, and it wraps whole. A button
    may be as wide as the card and as tall as its words need. */
 .lead__btn--option {
@@ -398,16 +422,24 @@ function stance_title(line: CardLine): string {
     color: inherit;
     font: inherit;
 }
-.lead__answer input:focus-visible { outline: 1px solid #42ffa8; outline-offset: 1px; }
+.lead__answer input:focus-visible {
+    outline: 1px solid #42ffa8;
+    outline-offset: 1px;
+}
 /* SEND is the card's one bright action, in the rack's create accent. */
 .lead__btn--send {
     color: #10151a;
     background: var(--color-accent-green, #93ffd4);
     border-color: var(--color-accent-green, #93ffd4);
 }
-.lead__btn--send:hover:not(:disabled) { background: var(--color-accent-green, #93ffd4); filter: brightness(1.08); }
+.lead__btn--send:hover:not(:disabled) {
+    background: var(--color-accent-green, #93ffd4);
+    filter: brightness(1.08);
+}
 @media (hover: none) {
     .lead__btn,
-    .lead__answer input { min-height: 44px; }
+    .lead__answer input {
+        min-height: 44px;
+    }
 }
 </style>

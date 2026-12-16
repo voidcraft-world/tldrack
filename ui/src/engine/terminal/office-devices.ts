@@ -57,10 +57,12 @@ function round1(value: number): number {
 
 /** A device's history as a lid draws it: every series downsampled, swap in GB. Null when it holds no reading. */
 export function office_graphs(series: Record<HistoryField, readonly (number | null)[]>, span_s: number): OfficeGraphs | null {
-    const out = Object.fromEntries(HISTORY_FIELDS.map((field) => {
-        const values = field === 'swap' ? series.swap.map((value) => (value === null ? null : value / GB)) : series[field];
-        return [field, downsample(values)];
-    })) as OfficeGraphSeries;
+    const out = Object.fromEntries(
+        HISTORY_FIELDS.map((field) => {
+            const values = field === 'swap' ? series.swap.map((value) => (value === null ? null : value / GB)) : series[field];
+            return [field, downsample(values)];
+        })
+    ) as OfficeGraphSeries;
     if (!HISTORY_FIELDS.some((field) => out[field].some((value) => value !== null))) return null;
     return { span_h: Math.round(span_s / 3600), series: out };
 }

@@ -9,7 +9,14 @@
  * moved meanwhile maps again without changing what the operator said. DONE and READ record DONE, RUNNING and NEEDS YOU
  * record OPEN; `needs` is the half that says which (schemas/src/laya-review.ts `REVIEW_NEEDS` owns why).
  */
-import type { ReviewAnswer, ReviewAnswerRequest, ReviewBand, ReviewNeeds, ReviewRecentOrder, ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
+import type {
+    ReviewAnswer,
+    ReviewAnswerRequest,
+    ReviewBand,
+    ReviewNeeds,
+    ReviewRecentOrder,
+    ReviewRecentRow,
+} from '@tldrack/schemas/laya-review.ts';
 
 import { ANSWER_TO_READ_EMOJI, OPEN_WORK_BADGE, WORK_DONE_EMOJI, display_state_emoji } from '../config/terminal-status-flags.ts';
 
@@ -50,33 +57,47 @@ export type OperatorVerdict = RecentVerdict | 'open';
  *  READ's key is B (📖, a book): R is RUNNING's. */
 export const RECENT_VERDICTS: readonly { verdict: RecentVerdict; label: string; key: string; title: string; caption: string }[] = [
     {
-        verdict: 'done', label: '✓ DONE', key: 'D',
+        verdict: 'done',
+        label: '✓ DONE',
+        key: 'D',
         title: 'The turn finished what it set out to do, and you can close it without reading it',
         caption: 'Finished: close it without reading',
     },
     {
-        verdict: 'read', label: `${ANSWER_TO_READ_EMOJI} READ`, key: 'B',
+        verdict: 'read',
+        label: `${ANSWER_TO_READ_EMOJI} READ`,
+        key: 'B',
         title: 'The agent is done, but its answer is for you to read: a question it answered, a finding, an explanation',
         caption: 'Finished, but its answer is yours to read',
     },
     {
-        verdict: 'running', label: '⏳ RUNNING', key: 'R',
+        verdict: 'running',
+        label: '⏳ RUNNING',
+        key: 'R',
         title: 'Work still open, but the agent was only waiting on its own agents or jobs: you were not needed',
         caption: 'Still open, but only waiting on its own agents or jobs',
     },
     {
-        verdict: 'you', label: '⚠ NEEDS YOU', key: 'N',
+        verdict: 'you',
+        label: '⚠ NEEDS YOU',
+        key: 'N',
         title: 'Work still open and waiting on you: a question, a decision, a go-ahead, or blocked',
         caption: 'It needs your answer, a decision or a go-ahead',
     },
-    { verdict: 'skip', label: 'SKIP', key: 'S', title: 'Ambiguous: no label, and it leaves training too', caption: 'Ambiguous: no label, and it stays out of training' },
+    {
+        verdict: 'skip',
+        label: 'SKIP',
+        key: 'S',
+        title: 'Ambiguous: no label, and it leaves training too',
+        caption: 'Ambiguous: no label, and it stays out of training',
+    },
 ];
 
 /** A graded turn's compact chip, `✓ DONE · RIGHT`, in place of its buttons; null while ungraded. */
 export function verdict_chip(row: Pick<ReviewRecentRow, 'band' | 'operator'>): { label: string; grade: 'right' | 'wrong' | null } | null {
     const verdict = operator_verdict(row);
     if (verdict === null) return null;
-    const label = verdict === 'open' ? 'OPEN' : RECENT_VERDICTS.find((v) => v.verdict === verdict)?.label ?? verdict.toUpperCase();
+    const label = verdict === 'open' ? 'OPEN' : (RECENT_VERDICTS.find((v) => v.verdict === verdict)?.label ?? verdict.toUpperCase());
     return { label, grade: grade(row) };
 }
 
@@ -100,7 +121,12 @@ export function is_open_verdict(verdict: OperatorVerdict | null): boolean {
  * The `/review/answer` body for a verdict, against the reference the row (or a fresh card) carries; null when no card
  * holds the text, so it cannot be answered at all.
  */
-export function answer_request(row: Pick<ReviewRecentRow, 'key'>, surface: string, verdict: RecentVerdict, reference_open: boolean | null): ReviewAnswerRequest | null {
+export function answer_request(
+    row: Pick<ReviewRecentRow, 'key'>,
+    surface: string,
+    verdict: RecentVerdict,
+    reference_open: boolean | null
+): ReviewAnswerRequest | null {
     if (reference_open === null) return null;
     const answer: ReviewAnswer = verdict === 'skip' ? 'skip' : is_open_verdict(verdict) === reference_open ? 'agree' : 'flip';
     const needs = NEEDS_OF[verdict];
@@ -187,14 +213,18 @@ export function band_readouts(tally: RecentTally): BandReadout[] {
         if (band === 'reply') {
             const done = t.reviewed - t.open;
             return {
-                band, mark, warn: false,
+                band,
+                mark,
+                warn: false,
                 text: t.reviewed ? `${done} done · ${t.open} open` : `${t.n}`,
                 title: `${t.n} unsure turns; you called ${done} done and ${t.open} open — what moves the ✅ cut`,
             };
         }
         const wrong = t.reviewed - t.right;
         return {
-            band, mark, warn: t.reviewed >= 5 && wrong / t.reviewed > WRONG_WARN,
+            band,
+            mark,
+            warn: t.reviewed >= 5 && wrong / t.reviewed > WRONG_WARN,
             text: t.reviewed ? `${t.right}/${t.reviewed}` : `${t.n}`,
             title: t.reviewed ? `${t.n} drawn; ${t.right} of ${t.reviewed} you graded were right` : `${t.n} drawn; none graded yet`,
         };
@@ -261,8 +291,16 @@ export function edge_note(row: Pick<ReviewRecentRow, 'edge' | 'p'>): { text: str
     const cut = row.p - edge.delta;
     const at = cut.toFixed(2);
     return made_it
-        ? { cut, text: `${mark} BY ${gap}`, title: `p ${row.p.toFixed(3)}: drew ${mark} by ${gap} past its cut (${at}) — one nudge from the plain 💬` }
-        : { cut, text: `${gap} FROM ${mark}`, title: `p ${row.p.toFixed(3)}: ${gap} short of ${mark} (its cut is ${at}) — one nudge from drawing it` };
+        ? {
+              cut,
+              text: `${mark} BY ${gap}`,
+              title: `p ${row.p.toFixed(3)}: drew ${mark} by ${gap} past its cut (${at}) — one nudge from the plain 💬`,
+          }
+        : {
+              cut,
+              text: `${gap} FROM ${mark}`,
+              title: `p ${row.p.toFixed(3)}: ${gap} short of ${mark} (its cut is ${at}) — one nudge from drawing it`,
+          };
 }
 
 /** What the RECENT list is showing, as one line, when EXPLAIN is on. `pool` is how many verdicts the page was cut from. */
@@ -340,7 +378,8 @@ export function scrolls_itself(el: ScrollTarget | null | undefined, code: string
 export function recent_key(e: RecentKeyEvent): RecentAction | null {
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
     const el = e.target as ({ isContentEditable?: unknown } & ScrollTarget) | null;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable === true)) return null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable === true))
+        return null;
     if (e.code === 'Enter' && el && (el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'SUMMARY')) return null;
     if (scrolls_itself(el, e.code)) return null;
     const action = RECENT_KEYS.get(e.code) ?? null;

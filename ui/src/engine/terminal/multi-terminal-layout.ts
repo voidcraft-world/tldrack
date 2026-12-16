@@ -386,7 +386,7 @@ export function ttyd_url(
     session: string | null,
     render?: TerminalRenderOptions,
     dpi_scale: number = 1,
-    origin?: string,
+    origin?: string
 ): string {
     if (!session) return 'about:blank';
     const base = origin ?? `http://localhost:${port}`;
@@ -502,7 +502,7 @@ export function group_into_cohorts(sessions: RackSession[]): RackCohort[] {
         (a, b) =>
             cohort_rank(a.sessions) - cohort_rank(b.sessions) ||
             Number(a.services === true) - Number(b.services === true) ||
-            a.label.localeCompare(b.label),
+            a.label.localeCompare(b.label)
     );
     if (without_path.length > 0) cohorts.push({ label: UNGROUPED_COHORT_LABEL, sessions: without_path });
     return cohorts;
@@ -573,18 +573,27 @@ export function build_rack_rows(input: RackInput): RackRow[] {
     const rows: RackRow[] = [];
     // Project cohorts contain whole families, including cross-repo children.
     const roots = new Map(shown.map((root) => [root.entry.session, root]));
+    function cohort_root(session: string) {
+        const root = roots.get(session);
+        if (!root) throw new Error('Session cohort refers to an unknown family');
+        return root;
+    }
     // A family's rank is its most urgent member's, so it reads COMPLETE_RANK
     // exactly when every member is complete (a missing parent starts past it).
     const finished = shown.filter((root) => root.rank === COMPLETE_RANK);
-    const cohorts = group_into_cohorts(shown.filter((root) => root.rank !== COMPLETE_RANK).map((root) => {
-        // A set-aside family groups by its head's own state, never as a dead one (PAUSED_RANK).
-        const rank = root.rank === PAUSED_RANK ? session_rank(root.entry) : root.rank;
-        return {
-            ...root.entry,
-            live: rank < DEAD_RANK,
-            state: (Object.entries(URGENCY_RANK).find(([, value]) => value === rank)?.[0] ?? 'unknown') as RackState,
-        };
-    }));
+    const cohorts = group_into_cohorts(
+        shown
+            .filter((root) => root.rank !== COMPLETE_RANK)
+            .map((root) => {
+                // A set-aside family groups by its head's own state, never as a dead one (PAUSED_RANK).
+                const rank = root.rank === PAUSED_RANK ? session_rank(root.entry) : root.rank;
+                return {
+                    ...root.entry,
+                    live: rank < DEAD_RANK,
+                    state: (Object.entries(URGENCY_RANK).find(([, value]) => value === rank)?.[0] ?? 'unknown') as RackState,
+                };
+            })
+    );
     const show_headers = cohorts.length > 1;
     if (finished.length > 0) {
         cohorts.push({ label: COMPLETE_COHORT_LABEL, sessions: finished.map((root) => root.entry), complete: true });
@@ -597,8 +606,14 @@ export function build_rack_rows(input: RackInput): RackRow[] {
             rows.push({
                 kind: 'cohort',
                 cohort: cohort.label,
-                text: cohort_header_text({ ...cohort, sessions: cohort.sessions.flatMap((entry) =>
-                    flatten_family(roots.get(entry.session)!).filter(({ node }) => !node.missing).map(({ node }) => node.entry)) }),
+                text: cohort_header_text({
+                    ...cohort,
+                    sessions: cohort.sessions.flatMap((entry) =>
+                        flatten_family(cohort_root(entry.session))
+                            .filter(({ node }) => !node.missing)
+                            .map(({ node }) => node.entry)
+                    ),
+                }),
                 dim: false,
                 focused: false,
                 actions: [],
@@ -606,12 +621,17 @@ export function build_rack_rows(input: RackInput): RackRow[] {
             });
         }
         for (const representative of sort_sessions(cohort.sessions)) {
-            const root = roots.get(representative.session)!;
+            const root = cohort_root(representative.session);
             for (const { node, depth, ancestors } of flatten_family(root)) {
                 const entry = node.entry;
-                const family_fields = { node_id: node.id, depth, ancestors,
-                    child_count: node.count - (node.missing ? 0 : 1), attention_count: node.attention,
-                    missing_parent: node.missing };
+                const family_fields = {
+                    node_id: node.id,
+                    depth,
+                    ancestors,
+                    child_count: node.count - (node.missing ? 0 : 1),
+                    attention_count: node.attention,
+                    missing_parent: node.missing,
+                };
                 const is_focused = entry.session === focused;
                 const row_text = session_row_text(entry, is_focused, usual_model);
                 rows.push({
@@ -621,7 +641,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.auto_name ? { auto_name: entry.auto_name } : {}),
                     ...(entry.created_at ? { created_at: entry.created_at } : {}),
                     ...row_text,
-                    text: `${'  '.repeat(depth)}${depth ? '↳ ' : ''}${row_text.text}${node.missing ? " · parent closed" : ""}`,
+                    text: `${'  '.repeat(depth)}${depth ? '↳ ' : ''}${row_text.text}${node.missing ? ' · parent closed' : ''}`,
                     dim: !entry.live,
                     focused: is_focused,
                     state: entry.state,
@@ -862,4 +882,3 @@ function session_row_text(entry: RackSession, is_focused: boolean, usual_model: 
     if (entry.live && entry.state === 'background') segments.push({ text: background_jobs_label(entry.background_jobs) });
     return { text: segments.map((segment) => segment.text).join(' · '), segments };
 }
-

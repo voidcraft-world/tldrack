@@ -16,6 +16,12 @@ import { message_is } from '../events/messages.ts';
 export const CANVAS_LAYOUTS = ['under', 'column', 'off'] as const;
 export type CanvasLayout = (typeof CANVAS_LAYOUTS)[number];
 
+export const CANVAS_PLACEMENTS = {
+    column: 'Third column',
+    under: 'Under the session list',
+    off: 'Hidden',
+} satisfies Record<CanvasLayout, string>;
+
 export const CANVAS_LAYOUT_KEY = 'tldrack:agent-canvas-layout';
 export const CANVAS_SIZE_KEY = 'tldrack:agent-canvas-size';
 
@@ -71,8 +77,7 @@ export function parse_canvas_sizes(raw: string | null): CanvasSizes {
         return empty;
     }
     if (typeof parsed !== 'object' || parsed === null) return empty;
-    const read = (value: unknown): number | null =>
-        typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+    const read = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null);
     const record = parsed as Record<string, unknown>;
     return { under_px: read(record.under_px), column_px: read(record.column_px) };
 }
@@ -89,12 +94,7 @@ export function clamp_canvas_under_px(wanted_px: number, column_height: number):
 
 /** The canvas column's width, for a drag to `wanted_px`: the terminal keeps
  *  `term_min_px` (owned by `rack-window-geometry.ts` `TERM_MIN_PX`). */
-export function clamp_canvas_column_px(
-    wanted_px: number,
-    window_width: number,
-    rack_px: number,
-    term_min_px: number,
-): number {
+export function clamp_canvas_column_px(wanted_px: number, window_width: number, rack_px: number, term_min_px: number): number {
     if (!Number.isFinite(window_width)) return CANVAS_MIN_COLUMN_PX;
     const ceiling = window_width - rack_px - term_min_px;
     if (ceiling <= CANVAS_MIN_COLUMN_PX) return CANVAS_MIN_COLUMN_PX;

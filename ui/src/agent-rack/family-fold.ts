@@ -33,8 +33,15 @@ export function read_fold_choices(raw: string | null): Map<string, boolean> {
     try {
         const pairs: unknown = JSON.parse(raw ?? '[]');
         if (!Array.isArray(pairs)) return new Map();
-        const valid = pairs.filter((pair): pair is [string, boolean] => Array.isArray(pair) && pair.length === 2
-            && typeof pair[0] === 'string' && pair[0].length > 0 && pair[0].length <= 200 && typeof pair[1] === 'boolean');
+        const valid = pairs.filter(
+            (pair): pair is [string, boolean] =>
+                Array.isArray(pair) &&
+                pair.length === 2 &&
+                typeof pair[0] === 'string' &&
+                pair[0].length > 0 &&
+                pair[0].length <= 200 &&
+                typeof pair[1] === 'boolean'
+        );
         return new Map(valid.slice(-FAMILY_FOLD_MAX));
     } catch {
         return new Map();
@@ -62,12 +69,20 @@ export const FAMILY_FOLD_GRACE_MS = 60_000;
  * `null` when none was dropped (nothing to write). `absent` is the caller's own record of when each
  * choice's family was last seen missing, kept across calls.
  */
-export function prune_fold_choices(choices: FoldChoices, rows: readonly RackRow[], now_ms: number,
-    absent: Map<string, number>, grace_ms = FAMILY_FOLD_GRACE_MS): Map<string, boolean> | null {
-    const present = new Set(rows.flatMap((row) => row.kind === 'session' && row.node_id ? [row.node_id] : []));
+export function prune_fold_choices(
+    choices: FoldChoices,
+    rows: readonly RackRow[],
+    now_ms: number,
+    absent: Map<string, number>,
+    grace_ms = FAMILY_FOLD_GRACE_MS
+): Map<string, boolean> | null {
+    const present = new Set(rows.flatMap((row) => (row.kind === 'session' && row.node_id ? [row.node_id] : [])));
     for (const id of absent.keys()) if (!choices.has(id) || present.has(id)) absent.delete(id);
     for (const id of choices.keys()) if (!present.has(id) && !absent.has(id)) absent.set(id, now_ms);
-    const kept = [...choices].filter(([id]) => !absent.has(id) || now_ms - absent.get(id)! < grace_ms);
+    const kept = [...choices].filter(([id]) => {
+        const since = absent.get(id);
+        return since === undefined || now_ms - since < grace_ms;
+    });
     for (const [id] of choices) if (!kept.some(([k]) => k === id)) absent.delete(id);
     return kept.length === choices.size ? null : new Map(kept);
 }
@@ -86,17 +101,25 @@ export function row_asks(row: RackRow, groups: readonly TaskGroup[] | undefined)
     if (row.state === 'attention') return true;
     if (open_work_badge_shown(row.state, row.open_work ? true : null, row.dim, row.open_work ?? {})) return true;
     if (answer_to_read_shown(row.state, row.work_done, row.dim)) return true;
-    return (groups ?? []).some((group) => group.workers.some((worker) => worker.session === row.session
-        && !worker_delivered(worker) && (worker.stage === 'blocked' || worker.stage === 'failed' || !!worker.error)));
+    return (groups ?? []).some((group) =>
+        group.workers.some(
+            (worker) =>
+                worker.session === row.session &&
+                !worker_delivered(worker) &&
+                (worker.stage === 'blocked' || worker.stage === 'failed' || !!worker.error)
+        )
+    );
 }
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */
 export function family_finished(parent: RackRow, rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined): boolean {
     if (!parent.node_id) return false;
     const members = family_members(rows, parent.node_id);
-    return members.length > 0
-        && members.every((row) => !row.dim && row.state === 'free')
-        && groups_for_parent(groups, parent.node_id).every((group) => group.phase === 'complete');
+    return (
+        members.length > 0 &&
+        members.every((row) => !row.dim && row.state === 'free') &&
+        groups_for_parent(groups, parent.node_id).every((group) => group.phase === 'complete')
+    );
 }
 
 /** The parents folded right now: a hand-set choice, else the finished-family default. */
@@ -119,8 +142,7 @@ export function fold_rows(rows: readonly RackRow[], folded: ReadonlySet<string>,
     const surfacing = rows.filter((row) => row.kind === 'session' && hidden(row) && (row.focused || asks(row)));
     const context = new Set(surfacing.flatMap((row) => row.ancestors ?? []));
     const keep = new Set(surfacing);
-    return rows.filter((row) => !hidden(row) || keep.has(row)
-        || (row.kind === 'session' && !!row.node_id && context.has(row.node_id)));
+    return rows.filter((row) => !hidden(row) || keep.has(row) || (row.kind === 'session' && !!row.node_id && context.has(row.node_id)));
 }
 
 /** What a folded parent's one line says. `percent` is null when the parent has no task group. */
@@ -132,8 +154,12 @@ export interface FamilyFoldReadout {
     blockers: number;
 }
 
-export function family_readout(parent: RackRow, rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined,
-    asks: (row: RackRow) => boolean): FamilyFoldReadout {
+export function family_readout(
+    parent: RackRow,
+    rows: readonly RackRow[],
+    groups: readonly TaskGroup[] | undefined,
+    asks: (row: RackRow) => boolean
+): FamilyFoldReadout {
     const members = parent.node_id ? family_members(rows, parent.node_id) : [];
     const own = groups_for_parent(groups, parent.node_id);
     const total = own.reduce((sum, group) => sum + group.total, 0);

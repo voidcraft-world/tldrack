@@ -1538,12 +1538,7 @@ class LeadService:
         evidence, and, until a key is bound, the LEAD verbs of a CLI from before keys (lead/keys.py)."""
         if caller.session is not None or caller.pane is not None:
             raise LeadError("REKEY is the operator's: the button on the lead's pane", 403)
-        session = payload.get("lead")
-        if not isinstance(session, str) or not NAME_RE.fullmatch(session):
-            raise LeadError("name the lead's session: lead")
-        identity = self._identity(self._live().get(session))
-        if identity is None or identity not in self.runs.lead_identities():
-            raise LeadError(f"'{session}' is not a live LEAD", 409)
+        session, identity = self._live_lead(payload, missing_status=409)
         with self._lock:
             self._grants[identity] = (session, self._clock())
         self._refused.pop(identity, None)
@@ -2591,12 +2586,15 @@ class LeadService:
         the decision secret in front of the route is the friction (main.py `OPERATOR_LEAD_VERBS`)."""
         if caller.session is not None or caller.pane is not None:
             raise LeadError(f"{what} is the operator's: the control on the lead's pane", 403)
+        return self._live_lead(payload, missing_status=404)
+
+    def _live_lead(self, payload: Mapping[str, Any], *, missing_status: int) -> tuple[str, str]:
         session = payload.get("lead")
         if not isinstance(session, str) or not NAME_RE.fullmatch(session):
             raise LeadError("name the lead's session: lead")
         identity = self._identity(self._live().get(session))
         if identity is None or identity not in self.runs.lead_identities():
-            raise LeadError(f"'{session}' is not a live LEAD", 404)
+            raise LeadError(f"'{session}' is not a live LEAD", missing_status)
         return session, identity
 
     def verb_merge_mode(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:

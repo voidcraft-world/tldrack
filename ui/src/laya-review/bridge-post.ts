@@ -30,7 +30,7 @@ export async function post_bridge_json(
     body: unknown,
     timeout_ms: number,
     message_chars: number,
-    headers: Readonly<Record<string, string>> = {},
+    headers: Readonly<Record<string, string>> = {}
 ): Promise<BridgePostResult> {
     try {
         const response = await local_fetch(url, {

@@ -57,7 +57,11 @@ export function complete_cut_json(source: string): string | null {
     /** Where the text was last whole, and what closes the containers open there; -1 until something is. */
     let whole_end = -1;
     let whole_closers = '';
-    const closers = (): string => stack.map((opener) => CLOSER[opener]).reverse().join('');
+    const closers = (): string =>
+        stack
+            .map((opener) => CLOSER[opener])
+            .reverse()
+            .join('');
     const mark = (end: number): void => {
         whole_end = end;
         whole_closers = closers();
@@ -199,7 +203,9 @@ export function json_as_markdown(value: Container): string {
         const entries: [string, Json][] = list ? node.map((item, index) => [String(index + 1), item]) : Object.entries(node);
         const fields = entries.filter(([, item]) => is_field(item) && item !== null && item !== '');
         if (fields.length > 0) {
-            const line = fields.map(([key, item]) => (list ? code_span(String(item)) : `${plain(key)} ${code_span(String(item))}`)).join(' · ');
+            const line = fields
+                .map(([key, item]) => (list ? code_span(String(item)) : `${plain(key)} ${code_span(String(item))}`))
+                .join(' · ');
             out.push(path.length > 0 ? `${label(path)} · ${line}` : line);
         }
         const texts = entries.filter(([, item]) => is_text(item));

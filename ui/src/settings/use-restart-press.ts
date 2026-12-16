@@ -18,10 +18,20 @@
  */
 import { computed, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue';
 
+import { armed_note } from './armed-notes.ts';
+import type { StatusNote } from './status-notes.ts';
 import type { ArmedAction } from '../composables/useArmedAction.ts';
 import { in_flight, type UpdateState } from '../update/update-status.ts';
 import { useUpdateStatus } from '../update/useUpdateStatus.ts';
-import { SO_SWITCHES_APPLY, refusal_words, restart_consequence, restart_door, restart_label, restart_tip, type RestartDoor } from './plugin-rows.ts';
+import {
+    SO_SWITCHES_APPLY,
+    refusal_words,
+    restart_consequence,
+    restart_door,
+    restart_label,
+    restart_tip,
+    type RestartDoor,
+} from './plugin-rows.ts';
 
 /** The restart's key in a card's arm, and its action word on the wire. */
 export const RESTART = 'restart';
@@ -72,7 +82,10 @@ export function use_restart_press(options: RestartPressOptions): RestartPress {
         void update.press(RESTART).then(() => {
             // A press the bridge refused started nothing (`update-status.ts` `after_reply`), and its sentence is the press's answer.
             const now = state.value;
-            refused.value = now.run === null && now.finished === null && now.press_error !== null ? refusal_words(now.press_status, now.press_error) : null;
+            refused.value =
+                now.run === null && now.finished === null && now.press_error !== null
+                    ? refusal_words(now.press_status, now.press_error)
+                    : null;
         });
     }
 
@@ -81,15 +94,35 @@ export function use_restart_press(options: RestartPressOptions): RestartPress {
         () => door.value === 'button' && !flying.value,
         (pressable) => {
             if (!pressable && armed.value) arm.disarm();
-        },
+        }
     );
     // A new process is a new answer: a refusal from the one before it no longer describes this bridge.
     watch(
         () => state.value.view?.boot_id ?? null,
         () => {
             refused.value = null;
-        },
+        }
     );
 
-    return { state, flying, door, armed, label, tip, consequence: restart_consequence(so_that), refused, press: () => arm.press(RESTART, fire) };
+    return {
+        state,
+        flying,
+        door,
+        armed,
+        label,
+        tip,
+        consequence: restart_consequence(so_that),
+        refused,
+        press: () => arm.press(RESTART, fire),
+    };
+}
+
+/** A restart always gets the same explanation. Each tab names its own remaining actions. */
+export function use_armed_line(arm: ArmedAction, restart: RestartPress, describe: (key: string) => StatusNote | undefined) {
+    return computed<StatusNote[]>(() => {
+        const key = arm.armed.value;
+        if (key === null) return [];
+        const note = key === RESTART ? armed_note(restart.label.value, restart.consequence) : describe(key);
+        return note ? [note] : [];
+    });
 }

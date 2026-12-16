@@ -47,10 +47,14 @@ onMounted(() => {
 });
 onBeforeUnmount(() => observer?.disconnect());
 // New words are a new height, and a text that changed under an open block starts cut again.
-watch(() => [props.text, props.lines], () => {
-    open.value = false;
-    measure();
-}, { flush: 'post' });
+watch(
+    () => [props.text, props.lines],
+    () => {
+        open.value = false;
+        measure();
+    },
+    { flush: 'post' }
+);
 </script>
 
 <template>
@@ -63,7 +67,9 @@ watch(() => [props.text, props.lines], () => {
             :aria-expanded="open"
             :title="open ? 'Cut it back to the first lines' : 'Show the whole text here'"
             @click.stop="open = !open"
-        >{{ open ? 'SHOW LESS' : `SHOW ALL · ${hidden} MORE ${hidden === 1 ? 'LINE' : 'LINES'}` }}</button>
+        >
+            {{ open ? 'SHOW LESS' : `SHOW ALL · ${hidden} MORE ${hidden === 1 ? 'LINE' : 'LINES'}` }}
+        </button>
     </div>
 </template>
 
@@ -101,9 +107,16 @@ watch(() => [props.text, props.lines], () => {
     letter-spacing: 0.08em;
     cursor: pointer;
 }
-.xt__more:hover { background: rgba(147, 255, 212, 0.1); }
-.xt__more:focus-visible { outline: 1px solid #42ffa8; outline-offset: 2px; }
+.xt__more:hover {
+    background: rgba(147, 255, 212, 0.1);
+}
+.xt__more:focus-visible {
+    outline: 1px solid #42ffa8;
+    outline-offset: 2px;
+}
 @media (hover: none) {
-    .xt__more { min-height: 44px; }
+    .xt__more {
+        min-height: 44px;
+    }
 }
 </style>

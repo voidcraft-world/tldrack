@@ -9,7 +9,8 @@ strict: exactly the documented fields, a bool is a bool, and a refused value is 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -292,6 +293,19 @@ def _wave(value: Any) -> tuple[str, ...]:
     return tuple(value)
 
 
+@contextmanager
+def _writing_card(
+    base: Path, surface: str, key: str, loaded: Mapping[str, str] | None
+) -> Iterator[tuple[review_data.Snapshot, dict]]:
+    """Keep the card lookup and the caller's append under the same lock."""
+    with review_log.writing(base, surface):
+        snap = review_data.snapshot(base, surface, loaded=loaded)
+        found = review_data.card(snap, key)
+        if found is None:
+            raise Refusal(409, "unknown_item", "No current source holds that item: nothing was recorded")
+        yield snap, found
+
+
 def answer(
     base: Path | None,
     body: Any,
@@ -330,11 +344,7 @@ def answer(
         return unavailable()
     assert base is not None
     try:
-        with review_log.writing(base, surface):
-            snap = review_data.snapshot(base, surface, loaded=loaded)
-            found = review_data.card(snap, key)
-            if found is None:
-                return error_response(409, "unknown_item", "No current source holds that item: nothing was recorded", **NO_RESULT)
+        with _writing_card(base, surface, key, loaded) as (snap, found):
             live = snap.fold.live_answer(key) if snap.fold.answered(key) else None
             if live is not None:
                 return error_response(
@@ -426,11 +436,7 @@ def example(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
         return unavailable()
     assert base is not None
     try:
-        with review_log.writing(base, surface):
-            snap = review_data.snapshot(base, surface, loaded=loaded)
-            found = review_data.card(snap, key)
-            if found is None:
-                return error_response(409, "unknown_item", "No current source holds that item: nothing was recorded")
+        with _writing_card(base, surface, key, loaded) as (snap, found):
             if found["great_example"] != marked:
                 review_log.append(
                     base,

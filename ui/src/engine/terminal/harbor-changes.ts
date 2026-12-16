@@ -34,16 +34,20 @@
  */
 
 import { format_bytes } from '../../utils/format-bytes.ts';
-import type {
-    WorktreeChangeRow,
-    WorktreeChanges,
-} from '../../agent-rack/worktree-client.ts';
+import type { WorktreeChangeRow, WorktreeChanges } from '../../agent-rack/worktree-client.ts';
 
 /** Band order: what is GONE or new outranks what merely moved. A reader
  *  scanning for "can I throw this away" wants the unrecoverable rows first. */
 const KIND_ORDER: readonly string[] = [
-    'conflicted', 'untracked', 'added', 'deleted', 'renamed', 'copied',
-    'typechange', 'modified', 'ignored',
+    'conflicted',
+    'untracked',
+    'added',
+    'deleted',
+    'renamed',
+    'copied',
+    'typechange',
+    'modified',
+    'ignored',
 ];
 
 /** The band head's word. Uppercase mono is a head, never prose. */
@@ -170,9 +174,7 @@ export function stat_for(row: WorktreeChangeRow): string {
 
 function split_path(path: string): { dir: string; name: string } {
     const cut = path.lastIndexOf('/');
-    return cut < 0
-        ? { dir: '', name: path }
-        : { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
+    return cut < 0 ? { dir: '', name: path } : { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
 }
 
 /** Lines this row is worth, for the bar's scale. A binary or uncounted row has
@@ -191,8 +193,7 @@ function title_for(row: WorktreeChangeRow): string {
     return `${parts.join(' · ')} — ${row.path}`;
 }
 
-function row_view(row: WorktreeChangeRow, max_weight: number,
-                  unpreserved: ReadonlySet<string> | null): ChangeRowView {
+function row_view(row: WorktreeChangeRow, max_weight: number, unpreserved: ReadonlySet<string> | null): ChangeRowView {
     const { dir, name } = split_path(row.path);
     const weight = weight_of(row);
     const total = (row.added ?? 0) + (row.removed ?? 0);
@@ -251,9 +252,7 @@ export function summary_line(changes: WorktreeChanges): string {
 export function build_changes_view(changes: WorktreeChanges): ChangesView {
     const max_weight = changes.files.reduce((best, row) => Math.max(best, weight_of(row)), 0);
     const adopted = adoption_view(changes);
-    const unpreserved = adopted?.unpreserved === undefined || adopted.unpreserved === null
-        ? null
-        : new Set(adopted.unpreserved);
+    const unpreserved = adopted?.unpreserved === undefined || adopted.unpreserved === null ? null : new Set(adopted.unpreserved);
 
     const by_kind = new Map<string, ChangeRowView[]>();
     for (const row of changes.files) {
@@ -373,11 +372,17 @@ export function patch_lines(text: string): PatchLine[] {
         if (line.startsWith('@@')) return { tone: 'hunk' as const, text: line };
         // `+++` / `---` are file headers; the single-character forms are content.
         if (line.startsWith('+++') || line.startsWith('---')) return { tone: 'meta' as const, text: line };
-        if (line.startsWith('diff --git') || line.startsWith('index ')
-            || line.startsWith('new file') || line.startsWith('deleted file')
-            || line.startsWith('similarity ') || line.startsWith('rename ')
-            || line.startsWith('old mode') || line.startsWith('new mode')
-            || line.startsWith('Binary files')) {
+        if (
+            line.startsWith('diff --git') ||
+            line.startsWith('index ') ||
+            line.startsWith('new file') ||
+            line.startsWith('deleted file') ||
+            line.startsWith('similarity ') ||
+            line.startsWith('rename ') ||
+            line.startsWith('old mode') ||
+            line.startsWith('new mode') ||
+            line.startsWith('Binary files')
+        ) {
             return { tone: 'meta' as const, text: line };
         }
         if (line.startsWith('+')) return { tone: 'add' as const, text: line };

@@ -33,9 +33,13 @@ function repo(value: string): void {
     channel?.postMessage({ type: 'office:repo', value });
 }
 
-watch(rack, (next) => {
-    document.title = `Office · ${next ? office_summary(build_office(next.sessions, next.focused)) : 'waiting for the rack'}`;
-}, { immediate: true });
+watch(
+    rack,
+    (next) => {
+        document.title = `Office · ${next ? office_summary(build_office(next.sessions, next.focused)) : 'waiting for the rack'}`;
+    },
+    { immediate: true }
+);
 
 onMounted(() => {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -51,7 +55,9 @@ onMounted(() => {
         hello();
         heartbeat = window.setInterval(hello, OFFICE_HEARTBEAT_MS);
     }
-    clock = window.setInterval(() => { now.value = Date.now(); }, 1000);
+    clock = window.setInterval(() => {
+        now.value = Date.now();
+    }, 1000);
 });
 
 onBeforeUnmount(() => {

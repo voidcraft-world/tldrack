@@ -64,7 +64,7 @@ export function useCompanionLifecycle(): { main_lost: Ref<boolean> } {
 
         unsub.push(
             bus.on(COMPANION_BUS.MAIN_SHUTDOWN, (payload) => {
-                if (payload?.reason === 'logout') {
+                if (payload && typeof payload === 'object' && 'reason' in payload && payload.reason === 'logout') {
                     close_self(); // sign-out is definitive
                 } else if (!unload_grace) {
                     // Main is unloading — might be a plain reload. Wait; mark_main_alive cancels.

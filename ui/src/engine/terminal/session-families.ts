@@ -20,8 +20,15 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
     const duplicate_ids = new Set<string>();
     for (const entry of [...sessions].sort((a, b) => a.session.localeCompare(b.session))) {
         const id = entry.lineage?.id ?? `session:${entry.session}`;
-        const node: SessionNode = { id, entry, missing: false, children: [], count: 1,
-            attention: Number(entry.live && entry.state === 'attention'), rank: rank(entry) };
+        const node: SessionNode = {
+            id,
+            entry,
+            missing: false,
+            children: [],
+            count: 1,
+            attention: Number(entry.live && entry.state === 'attention'),
+            rank: rank(entry),
+        };
         if (nodes.has(id)) {
             duplicate_ids.add(id);
             node.id = `session:${entry.session}`;
@@ -31,17 +38,31 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
     }
     for (const id of duplicate_ids) by_identity.delete(id);
     const parents = new Map<string, string>();
-    for (const node of [...nodes.values()]) {
+    // Resolve only the original sessions. The loop can insert missing parents.
+    const sessions_by_id = Array.from(nodes.values());
+    for (const node of sessions_by_id) {
         const parent_id = node.entry.lineage?.parent_id;
         if (!parent_id || parent_id === node.id || duplicate_ids.has(parent_id)) continue;
         let parent = by_identity.get(parent_id);
         if (!parent) {
             parent = nodes.get(`missing:${parent_id}`);
             if (!parent) {
-                parent = { id: `missing:${parent_id}`, missing: true, children: [], count: 0, attention: 0,
+                parent = {
+                    id: `missing:${parent_id}`,
+                    missing: true,
+                    children: [],
+                    count: 0,
+                    attention: 0,
                     rank: Number.MAX_SAFE_INTEGER,
-                    entry: { session: `missing:${parent_id}`, auto_name: node.entry.lineage?.parent_name ?? 'Parent session',
-                        state: 'unknown', live: false, repo: node.entry.repo, cwd: node.entry.cwd } };
+                    entry: {
+                        session: `missing:${parent_id}`,
+                        auto_name: node.entry.lineage?.parent_name ?? 'Parent session',
+                        state: 'unknown',
+                        live: false,
+                        repo: node.entry.repo,
+                        cwd: node.entry.cwd,
+                    },
+                };
                 nodes.set(parent.id, parent);
             }
         }
@@ -51,8 +72,7 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
         parents.set(node.id, parent.id);
         parent.children.push(node);
     }
-    const compare = (a: SessionNode, b: SessionNode): number =>
-        a.rank - b.rank || a.entry.session.localeCompare(b.entry.session);
+    const compare = (a: SessionNode, b: SessionNode): number => a.rank - b.rank || a.entry.session.localeCompare(b.entry.session);
     const fold = (node: SessionNode): void => {
         for (const child of node.children) {
             fold(child);

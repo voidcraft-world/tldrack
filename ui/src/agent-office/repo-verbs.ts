@@ -132,15 +132,16 @@ export const ARCHIVED_HELP: readonly RepoArchivedHelpLine[] = [
     { label: 'WHAT', text: 'The last commit of a branch a forced delete removed (DELETE ABSORBED, or -D on an island).' },
     {
         label: 'WHERE',
-        text: 'Inside this repository\'s own .git, as hidden refs under',
+        text: "Inside this repository's own .git, as hidden refs under",
         code: 'refs/tldrack/archived/<branch>',
-        after: '(older pins under refs/voidcraft/archived/). Local only: never pushed, and not in the rack\'s data.',
+        after: "(older pins under refs/voidcraft/archived/). Local only: never pushed, and not in the rack's data.",
     },
     { label: 'SEE IT', text: 'By hand, in the repository:', code: 'git for-each-ref refs/tldrack/archived refs/voidcraft/archived' },
     {
         label: 'RESTORE',
-        text: 'Makes the branch again at that commit and drops its pin. Nothing else in the rack removes one, '
-            + 'so the count includes old ones.',
+        text:
+            'Makes the branch again at that commit and drops its pin. Nothing else in the rack removes one, ' +
+            'so the count includes old ones.',
     },
 ];
 
@@ -198,7 +199,16 @@ export function repo_verbs(view: RepoPayload | null, armed: RepoVerbId | null, u
         if (id !== 'fetch' && count === 0) return dead(verb.why ?? NOTHING[id]);
         if (running) return dead(`${VERB_NAME[id]} is running`);
         if (!is_plan_verb(id)) {
-            return { id, label: `${VERB_NAME[id]}${counted}`, title: press_title(id), press: 'send', armed: false, running, count, edge: VERB_EDGE[id] };
+            return {
+                id,
+                label: `${VERB_NAME[id]}${counted}`,
+                title: press_title(id),
+                press: 'send',
+                armed: false,
+                running,
+                count,
+                edge: VERB_EDGE[id],
+            };
         }
         const is_armed = armed === id;
         return {
@@ -347,10 +357,7 @@ export interface RepoSheet {
  * reason. A section with nothing in it is left out.
  */
 export function repo_plan_sheet(plan: RepoPlan): RepoSheet {
-    const remove = [
-        ...plan.remove_worktrees,
-        ...plan.remove_outside.map((entry) => `${entry.branch} · ${entry.path_label}`),
-    ];
+    const remove = [...plan.remove_worktrees, ...plan.remove_outside.map((entry) => `${entry.branch} · ${entry.path_label}`)];
     const sections: RepoSheetSection[] = [
         { key: 'remove', title: 'REMOVE WORKTREE, THEN DELETE ITS BRANCH', count: remove.length, lines: remove },
         {
@@ -416,8 +423,7 @@ const DID_WORDS: readonly [keyof RepoWalkDid, string, string][] = [
 function did_text(progress: NonNullable<RepoPayload['progress']>): string {
     const did = progress.did;
     if (did === undefined) return `${progress.done} OF ${progress.total} STEPS`;
-    const kinds = DID_WORDS.filter(([key]) => did[key] > 0)
-        .map(([key, one, many]) => `${did[key]} ${did[key] === 1 ? one : many}`);
+    const kinds = DID_WORDS.filter(([key]) => did[key] > 0).map(([key, one, many]) => `${did[key]} ${did[key] === 1 ? one : many}`);
     return kinds.length > 0 ? kinds.join(' · ') : 'NOTHING CHANGED';
 }
 

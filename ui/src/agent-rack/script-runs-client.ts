@@ -104,10 +104,7 @@ export function parse_ring(body: unknown): Omit<RingReply, 'date_s'> | null {
     return { runs, unreadable: listed.length - runs.length };
 }
 
-async function get_json(
-    fetch_impl: FetchImpl,
-    url: string,
-): Promise<{ response: Response; body: unknown } | { failed: string }> {
+async function get_json(fetch_impl: FetchImpl, url: string): Promise<{ response: Response; body: unknown } | { failed: string }> {
     let response: Response;
     try {
         response = await fetch_impl(url, { signal: AbortSignal.timeout(SCRIPT_RUNS_TIMEOUT_MS) });
@@ -126,7 +123,10 @@ async function get_json(
 function refusal_text(status: number, body: unknown): { code: string | undefined; error: string } {
     const refusal = script_run_refusal_schema.safeParse(body);
     const said = refusal.success ? refusal.data.error.trim() : '';
-    return { code: refusal.success ? refusal.data.code : undefined, error: (said || `the bridge answered ${status}`).slice(0, ERROR_CHARS) };
+    return {
+        code: refusal.success ? refusal.data.code : undefined,
+        error: (said || `the bridge answered ${status}`).slice(0, ERROR_CHARS),
+    };
 }
 
 /** The whole ring, newest first. Never throws. */
@@ -156,7 +156,7 @@ async function fetch_run_read<T>(
     route: string,
     run: string,
     parse: (body: unknown) => T | null,
-    fetch_impl: FetchImpl,
+    fetch_impl: FetchImpl
 ): Promise<RunRead<T>> {
     if (!SCRIPT_RUN_ID_RE.test(run)) return { kind: 'gone', error: 'not a run id' };
     const got = await get_json(fetch_impl, base_url(`${route}?run=${encodeURIComponent(run)}`));
@@ -186,7 +186,7 @@ export function fetch_trace(base_url: BaseUrl, run: string, fetch_impl: FetchImp
             const parsed = script_run_trace_reply_schema.safeParse(body);
             return parsed.success ? { run: parsed.data.run, events: parsed.data.events } : null;
         },
-        fetch_impl,
+        fetch_impl
     );
 }
 
@@ -207,7 +207,7 @@ export function fetch_source(base_url: BaseUrl, run: string, fetch_impl: FetchIm
                 ? { bytes: parsed.data.bytes, truncated: parsed.data.truncated, text: parsed.data.text }
                 : null;
         },
-        fetch_impl,
+        fetch_impl
     );
 }
 
@@ -532,9 +532,10 @@ export function create_script_runs_browser(deps: ScriptRunsBrowserDeps): ScriptR
 
     function detail(): ScriptRunDetail | null {
         if (!row) return null;
-        const ring_copy = ring?.runs.find((run) => run.id === row!.id) ?? null;
+        const { id } = row;
+        const ring_copy = ring?.runs.find((run) => run.id === id) ?? null;
         return {
-            id: row.id,
+            id,
             status: row.status,
             run: row.reply?.run ?? ring_copy,
             events: row.reply?.events ?? [],

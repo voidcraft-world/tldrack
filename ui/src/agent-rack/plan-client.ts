@@ -108,7 +108,7 @@ export type PlanAskResult =
 export async function post_plan_ask(
     base_url: BaseUrl,
     request: PlanAskRequest,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<PlanAskResult> {
     try {
         const response = await fetch_impl(base_url('/plan/ask'), {
@@ -122,7 +122,14 @@ export async function post_plan_ask(
         // The route's own 404 (no such session) carries the line; a bridge that predates the route carries nothing.
         if (response.status === 404 && !body?.text) return { ok: false, error: RESTART_BRIDGE, text: null };
         if (response.ok && body?.ok && body.session && body.text) {
-            return { ok: true, session: body.session, text: body.text, started: !!body.started, profile: body.profile ?? null, cwd: body.cwd ?? null };
+            return {
+                ok: true,
+                session: body.session,
+                text: body.text,
+                started: !!body.started,
+                profile: body.profile ?? null,
+                cwd: body.cwd ?? null,
+            };
         }
         return { ok: false, error: body?.error ?? `bridge responded ${response.status}`, text: body?.text ?? null };
     } catch {
@@ -134,7 +141,7 @@ export async function post_plan_ask(
 export async function post_plan_forget(
     base_url: BaseUrl,
     key: string,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args),
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<{ ok: boolean; error?: string }> {
     try {
         const response = await fetch_impl(base_url('/plan/forget'), {
@@ -298,14 +305,22 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
         };
     });
     const waves = Math.max(1, ...steps.map((step) => step.wave));
-    const by_id = new Map(steps.map((step) => [step.id, step]));
     const phases: CardPhase[] = plan.plan.phases.flatMap((phase) => {
-        const mine = plan.plan.steps.filter((step) => step.phase === phase.id).map((step) => by_id.get(step.id)!);
+        const mine = steps.filter((_, index) => plan.plan.steps[index].phase === phase.id);
         if (mine.length === 0) return [];
-        return [{ id: phase.id, title: phase.title, waves: Array.from({ length: waves }, (_, index) => mine.filter((step) => step.wave === index + 1)) }];
+        return [
+            {
+                id: phase.id,
+                title: phase.title,
+                waves: Array.from({ length: waves }, (_, index) => mine.filter((step) => step.wave === index + 1)),
+            },
+        ];
     });
     // What is moving, the opened worker's own step first; then what could start.
-    const moving = steps.filter((step) => step.status === 'doing' || (step.run && step.run.state !== 'closed' && step.run.state !== 'abandoned' && step.status !== 'done'));
+    const moving = steps.filter(
+        (step) =>
+            step.status === 'doing' || (step.run && step.run.state !== 'closed' && step.run.state !== 'abandoned' && step.status !== 'done')
+    );
     const ready = steps.filter((step) => step.status === 'ready' && !moving.includes(step));
     const ordered = [...moving.filter((step) => step.run?.own), ...moving.filter((step) => !step.run?.own), ...ready];
     return {
@@ -328,7 +343,15 @@ export const STATUS_MARKS: Readonly<Record<PlanStepStatus, string>> = { done: '�
 /** One step in words, for a chip's tooltip. */
 export function step_tooltip(step: CardStep): string {
     const run = step.run ? `${step.run.step_id} ${step.run.state}${step.run.parked ? ' (parked)' : ''}` : '';
-    return [`${step.id} · ${step.title}`, step.model, `wave ${step.wave}`, step.gate ? 'with the operator' : '', step.status, step.note, run]
+    return [
+        `${step.id} · ${step.title}`,
+        step.model,
+        `wave ${step.wave}`,
+        step.gate ? 'with the operator' : '',
+        step.status,
+        step.note,
+        run,
+    ]
         .filter(Boolean)
         .join(' · ');
 }

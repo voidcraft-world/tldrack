@@ -77,8 +77,14 @@ export interface WorktreeRepo {
 /** The served repository a launch directory belongs to, or null: its main checkout or anything under it.
  *  Longest path wins, for a repository nested in another. What 🏝 starts a tree in. */
 export function repo_for_directory(directory: string, repos: readonly WorktreeRepo[] | undefined): WorktreeRepo | null {
-    const root = repos && repos.length > 0 ? longest_containing_root(directory, repos.map((repo) => repo.path)) : null;
-    return root === null ? null : repos!.find((repo) => repo.path === root) ?? null;
+    const root =
+        repos && repos.length > 0
+            ? longest_containing_root(
+                  directory,
+                  repos.map((repo) => repo.path)
+              )
+            : null;
+    return root === null ? null : (repos?.find((repo) => repo.path === root) ?? null);
 }
 
 export interface WorktreeRow {
@@ -246,8 +252,10 @@ export type WorktreeButtonKind = 'pr' | 'cleanup';
 
 /** What the worktree button reads off a row, and so all a second surface has to carry to
  *  draw the same button in the same words (the office's menu: `agent-office-link.ts`). */
-export type WorktreeButtonRow = Pick<WorktreeRow,
-    'branch' | 'dirty' | 'ahead' | 'pr_status' | 'pr_url' | 'pr_error' | 'landed' | 'landing' | 'cleanup_status' | 'cleanup_error'>;
+export type WorktreeButtonRow = Pick<
+    WorktreeRow,
+    'branch' | 'dirty' | 'ahead' | 'pr_status' | 'pr_url' | 'pr_error' | 'landed' | 'landing' | 'cleanup_status' | 'cleanup_error'
+>;
 
 /**
  * Did work of the branch's OWN land? The twin of the plugin's
@@ -321,9 +329,13 @@ function landing_words(landing: BranchLanding | null | undefined): string {
  */
 export function worktree_button_view(row: WorktreeButtonRow, armed: WorktreeButtonKind | null): WorktreeButtonView {
     const kind = worktree_button_kind(row);
-    const view = (label: string, title: string, press: WorktreeButtonView['press'] = 'arm',
-        tone: WorktreeButtonView['tone'] = null, url: string | null = null): WorktreeButtonView =>
-        ({ kind, label, title, press, url, tone });
+    const view = (
+        label: string,
+        title: string,
+        press: WorktreeButtonView['press'] = 'arm',
+        tone: WorktreeButtonView['tone'] = null,
+        url: string | null = null
+    ): WorktreeButtonView => ({ kind, label, title, press, url, tone });
     if (kind === 'cleanup') {
         if (row.cleanup_status === 'running') return view('CLEAN…', `Cleaning up — ${CLEANUP_DOES}…`, 'none');
         if (armed === kind) return view('CLEAN?', `Click again to ${CLEANUP_DOES}`);
@@ -627,11 +639,7 @@ export function parse_context_left(raw: unknown): number | null {
 }
 
 /** One snapshot row → one rack row. */
-export function to_rack_session(
-    row: PortSnapshotRow,
-    profiles?: readonly ProfileInfo[],
-    services?: readonly DevServiceRow[],
-): RackSession {
+export function to_rack_session(row: PortSnapshotRow, profiles?: readonly ProfileInfo[], services?: readonly DevServiceRow[]): RackSession {
     const profile = parse_profile_id(row.profile);
     const model_label = format_model_label(row.model, row.usage, { show_cost: false, show_tokens: false });
     const service = service_for_session(row.session, services);
@@ -656,11 +664,7 @@ export function to_rack_session(
         // A profile that names its own model (Codex: the bridge cannot read one
         // off a Claude transcript) fills the gap rather than "model unknown" —
         // only the gap, so a model the bridge DID read always wins.
-        model_label: unknown_service
-            ? null
-            : model_label === UNKNOWN_MODEL_LABEL
-              ? (profile_model ?? model_label)
-              : model_label,
+        model_label: unknown_service ? null : model_label === UNKNOWN_MODEL_LABEL ? (profile_model ?? model_label) : model_label,
         ...(profile_model ? { profile_model } : {}),
         context_left: parse_context_left(row.context_left),
         message: row.message,
@@ -681,22 +685,30 @@ export function to_rack_session(
               ? { service: exited_readout(row.session, row.exit_code ?? null) }
               : {}),
         ...(row.exited ? { exited: { code: row.exit_code ?? null } } : {}),
-        ...(row.open_work === true ? { open_work: {
-            p: row.open_work_p ?? null,
-            ...(row.open_work_seen === true ? { seen: true as const } : {}),
-            ...(row.children_running ? { children: row.children_running } : {}),
-            ...(row.open_work_graded === true ? { graded: true as const } : {}),
-            ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
-        } } : {}),
+        ...(row.open_work === true
+            ? {
+                  open_work: {
+                      p: row.open_work_p ?? null,
+                      ...(row.open_work_seen === true ? { seen: true as const } : {}),
+                      ...(row.children_running ? { children: row.children_running } : {}),
+                      ...(row.open_work_graded === true ? { graded: true as const } : {}),
+                      ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
+                  },
+              }
+            : {}),
         ...(row.stuck ? { stuck: row.stuck } : {}),
         // A valid plan, else valid tasks: owned by `parse_row_progress`. None → no chip.
         ...(progress ? { progress } : {}),
-        ...(row.work_done === true && row.open_work !== true ? { work_done: {
-            p: row.open_work_p ?? null,
-            ...(row.answer_to_read === true ? { answer: true as const } : {}),
-            ...(row.answer_read === true ? { read: true as const } : {}),
-            ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
-        } } : {}),
+        ...(row.work_done === true && row.open_work !== true
+            ? {
+                  work_done: {
+                      p: row.open_work_p ?? null,
+                      ...(row.answer_to_read === true ? { answer: true as const } : {}),
+                      ...(row.answer_read === true ? { read: true as const } : {}),
+                      ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
+                  },
+              }
+            : {}),
         ...(row.next_step ? { next_step: row.next_step } : {}),
         ...(row.lead ? { lead: row.lead } : {}),
         ...(row.worker ? { worker: row.worker } : {}),
@@ -743,7 +755,7 @@ export function adopt_focus(
     current: string | null,
     live: readonly string[],
     pending_new?: string | null,
-    renames?: RenameFollower,
+    renames?: RenameFollower
 ): string | null {
     if (current && (live.includes(current) || current === pending_new)) return current;
     const renamed = current ? renames?.follow(current, live) : null;
@@ -756,42 +768,45 @@ export function live_sessions(rows: readonly PortSnapshotRow[]): string[] {
     return rows.filter((row) => row.live !== false).map((row) => row.session);
 }
 
-export interface RackViewInput {
+/** Pass-through fields share their types and absence rules with RackPayload. */
+export interface RackViewInput extends Pick<
+    RackPayload,
+    | 'focused'
+    | 'reachable'
+    | 'max_sessions'
+    | 'ttyd_port'
+    | 'attached'
+    | 'in_world'
+    | 'worktrees'
+    | 'task_groups'
+    | 'worktree_repos'
+    | 'missions'
+    | 'attach_only'
+    | 'access'
+    | 'profiles'
+    | 'launch_pick'
+    | 'next_step_mode'
+    | 'launch_notice'
+    | 'devices_open'
+    | 'devices_history'
+    | 'closed'
+    | 'chat_search'
+    | 'lead'
+    | 'plans'
+    | 'repo'
+    | 'memory'
+    | 'script_runs'
+    | 'diagnostics'
+    | 'trial_arms'
+> {
     /** Already dead-filtered by the ingestor — see divergence 4. */
     rows: PortSnapshotRow[];
-    focused: string | null;
-    reachable: boolean;
-    max_sessions: number;
-    ttyd_port?: number;
-    /** Omit for a framed rack (its host is always attached). */
-    attached?: boolean;
-    /** Omit where the question does not apply. */
-    in_world?: boolean;
-    /** Omit where no `worktree` plugin answered. */
-    worktrees?: WorktreeRow[];
-    task_groups?: TaskGroup[];
-    /** Omit where no plugin listed its repositories — see `RackPayload.worktree_repos`. */
-    worktree_repos?: WorktreeRepo[];
-    /** Omit where the bridge did not answer — see `RackPayload.missions`. */
-    missions?: Mission[];
-    /** Omit where no plugin shipped `worktree_paths` — see `RackPayload.attach_only`. */
-    attach_only?: string[];
     /** Every non-main worktree (`WorktreeState.worktree_trees`); omit where no
      *  plugin listed them. Joined onto each session as its island here. */
     islands?: readonly WorktreeIsland[];
-    /** Omit where the gate cannot be the blocker — see `RackPayload.access`. */
-    access?: AccessNotice;
-    /** Omit on a bridge that sent no `profiles` — see `RackPayload.profiles`. */
-    profiles?: ProfileInfo[];
-    /** Omit on a bridge that sent no `launch_pick` — see `RackPayload.launch_pick`. */
-    launch_pick?: LaunchPick;
-    /** Omit when the bridge sent no `next_step` — see `RackPayload.next_step_mode`. */
-    next_step_mode?: NextStepMode;
     /** `GET /plugin/dev-services/state`'s rows; omit where it did not answer.
      *  Joined onto `svc-*` rows here, so no payload key carries them. */
     services?: readonly DevServiceRow[];
-    /** Omit when there is nothing to say — see `RackPayload.launch_notice`. */
-    launch_notice?: string;
     /** A `/spawn` launch the snapshot may not list yet (the owner's pending
      *  name, set only while it carries a profile). Joins `attach_only` at once,
      *  so the pane's FIRST navigation to it is already `attach:` — waiting for
@@ -801,7 +816,6 @@ export interface RackViewInput {
     spawning?: string | null;
     /** `GET /plugin/devices/state`; omit where it did not answer — see `RackPayload.devices`. */
     devices?: DevicesState;
-    devices_open?: boolean;
     /**
      * Does the bridge mount the `devices` plugin (`PortSnapshot.plugins`)? Omit where the owner
      * cannot say. Then a section this device CLOSED keeps its head: the stored flag is proof the
@@ -810,27 +824,7 @@ export interface RackViewInput {
     devices_mounted?: boolean;
     /** `GET /plugin/devices/vitals`, read while the section is closed; omit where it did not answer — see `RackPayload.devices_flag`. */
     devices_vitals?: VitalsState;
-    /** `GET /plugin/devices/history`; omit where it did not answer — see `RackPayload.devices_history`. */
-    devices_history?: DevicesHistory;
-    /** Omit while there is nothing to reopen — see `RackPayload.closed`. */
-    closed?: ClosedView;
-    /** Omit while the search box is empty — see `RackPayload.chat_search`. */
-    chat_search?: ChatSearchView;
-    /** Omit where the bridge did not answer — see `RackPayload.lead`. */
-    lead?: LeadState;
-    /** Omit where the bridge did not answer — see `RackPayload.plans`. */
-    plans?: PlansState;
-    /** Omit where the host has no REPO owner — see `RackPayload.repo`. */
-    repo?: RepoSlot;
-    /** Omit while the switch is not on — see `RackPayload.memory`. */
-    memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
-    /** Omit while the runner is off — see `RackPayload.script_runs`. */
-    script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
-    /** Omit while the runner is off — see `RackPayload.script_runner`. */
     script_runner?: boolean;
-    diagnostics?: PortSnapshot['diagnostics'];
-    /** Omit while the runner is off — see `RackPayload.trial_arms`. */
-    trial_arms?: import('../../agent-rack/trial-arms-client.ts').TrialArmsView;
 }
 
 /**
@@ -849,7 +843,7 @@ export interface RackViewInput {
  */
 export function attach_only_sessions(
     rows: readonly { session: string; cwd?: string | null; work_tree?: WorkTree | null }[],
-    worktree_paths: readonly string[],
+    worktree_paths: readonly string[]
 ): Set<string> {
     const out = new Set<string>();
     if (worktree_paths.length === 0) return out;
@@ -868,20 +862,22 @@ export function attach_only_sessions(
  */
 export function worktree_for_session(
     session: { session: string; cwd?: string | null; work_tree?: WorkTree | null },
-    worktrees: readonly WorktreeRow[] | undefined,
+    worktrees: readonly WorktreeRow[] | undefined
 ): WorktreeRow | undefined {
     if (!worktrees || worktrees.length === 0) return undefined;
     const by_name = worktrees.find((row) => row.session === session.session);
     if (by_name) return by_name;
     const cwd = session.cwd;
     if (cwd) {
-        const root = longest_containing_root(cwd, worktrees.map((row) => row.path));
+        const root = longest_containing_root(
+            cwd,
+            worktrees.map((row) => row.path)
+        );
         if (root !== null) return worktrees.find((row) => row.path === root);
     }
     const tree = session.work_tree;
     if (!tree?.branch) return undefined;
-    return worktrees.find((row) => row.branch === tree.branch && same_dir(row.path, tree.path)
-        && worktree_button_kind(row) === 'cleanup');
+    return worktrees.find((row) => row.branch === tree.branch && same_dir(row.path, tree.path) && worktree_button_kind(row) === 'cleanup');
 }
 
 /**
@@ -899,7 +895,7 @@ export function worktree_for_session(
  */
 export function cleaning_sessions(
     sessions: readonly { session: string; cwd?: string | null }[],
-    worktrees: readonly WorktreeRow[] | undefined,
+    worktrees: readonly WorktreeRow[] | undefined
 ): Set<string> {
     const out = new Set<string>();
     const running = (worktrees ?? []).filter((row) => row.cleanup_status === 'running');
@@ -927,15 +923,20 @@ export function cleaning_sessions(
  */
 export function island_for_session(
     session: { cwd?: string | null; work_tree?: WorkTree | null },
-    islands: readonly WorktreeIsland[] | undefined,
+    islands: readonly WorktreeIsland[] | undefined
 ): WorktreeIsland | undefined {
     // Where it WORKS (`work_location`): an agent that ran `git worktree add` from main and edits by absolute
     // path never moves its cwd, and stood on main on the rack until 2026-11-26 (bridge/tldrack/work_trees.py).
     const where = work_location(session);
     if (!where) return undefined;
-    const root = islands && islands.length > 0
-        ? longest_containing_root(where, islands.map((island) => island.path)) : null;
-    const listed = root === null ? undefined : islands!.find((island) => island.path === root);
+    const root =
+        islands && islands.length > 0
+            ? longest_containing_root(
+                  where,
+                  islands.map((island) => island.path)
+              )
+            : null;
+    const listed = root === null ? undefined : islands?.find((island) => island.path === root);
     if (listed) return listed;
     // A tree no plugin lists (its repository is not served): the island still draws, from git's own files.
     const tree = session.work_tree;
@@ -947,7 +948,10 @@ export function island_for_session(
 function name_segments(text: string): string {
     // After the first replace every run is one `-`, so trimming one each end is all of it; a `-+$`
     // retries from every dash of a run, quadratic on a long one.
-    return `-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-`;
+    return `-${text
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')}-`;
 }
 
 /**
@@ -958,7 +962,7 @@ function name_segments(text: string): string {
 function island_folder(path: string, repo: string | null | undefined): string {
     const segments = path.split('/').filter((segment) => segment !== '' && segment !== '~');
     const last = segments.at(-1) ?? path;
-    if (repo && segments.length > 1 && last.toLowerCase() === repo.toLowerCase()) return segments.at(-2)!;
+    if (repo && segments.length > 1 && last.toLowerCase() === repo.toLowerCase()) return segments[segments.length - 2];
     return last;
 }
 
@@ -969,11 +973,7 @@ function island_folder(path: string, repo: string | null | undefined): string {
  * still draws, because the
  * glyph, not the text, is what says "not the main checkout".
  */
-export function session_island(
-    island: WorktreeIsland,
-    shown_name: string,
-    repo?: string | null,
-): SessionIsland {
+export function session_island(island: WorktreeIsland, shown_name: string, repo?: string | null): SessionIsland {
     const text = island.branch || island_folder(island.path, repo);
     const said = name_segments(shown_name).includes(name_segments(text));
     const where = island.branch
@@ -982,12 +982,18 @@ export function session_island(
           ? `detached HEAD · ${island.path}`
           : island.path;
     const pr = island_pr(island);
-    const landed = work_landed(island.landing) ? island.landing! : null;
+    const landed = work_landed(island.landing) ? island.landing : null;
     const number = island.pr?.number == null ? '' : ` #${island.pr.number}`;
-    const pr_words = landed ? ` · ${landed_words(landed)}`
-        : pr === 'unknown' ? '' : pr === 'handled' ? ` · PR${number} ${island.pr!.state}` : island.pr!.state === 'closed' ? ` · PR${number} closed, none open` : ' · no PR yet';
-    const unlisted = island.unlisted
-        ? ' · its repository is not in the worktree plugin\'s repos, so no PR or CLEAN here' : '';
+    const pr_words = landed
+        ? ` · ${landed_words(landed)}`
+        : pr === 'unknown' || !island.pr
+          ? ''
+          : pr === 'handled'
+            ? ` · PR${number} ${island.pr.state}`
+            : island.pr.state === 'closed'
+              ? ` · PR${number} closed, none open`
+              : ' · no PR yet';
+    const unlisted = island.unlisted ? " · its repository is not in the worktree plugin's repos, so no PR or CLEAN here" : '';
     return {
         path: island.path,
         label: said ? null : text,
@@ -996,8 +1002,7 @@ export function session_island(
         ...(landed ? { landed: true as const } : {}),
         // A landed island whose own PR reads none or closed sends only its colour: `island-status.ts` reads an
         // exact state ahead of the colour, and that state is not its story any more. Open or merged still says it.
-        ...(island.pr && !(landed && (island.pr.state === 'none' || island.pr.state === 'closed'))
-            ? { pr_state: island.pr.state } : {}),
+        ...(island.pr && !(landed && (island.pr.state === 'none' || island.pr.state === 'closed')) ? { pr_state: island.pr.state } : {}),
     };
 }
 
@@ -1016,8 +1021,7 @@ export function with_island(session: RackSession, islands: readonly WorktreeIsla
 
 /** Assemble the full payload. Pure: same input, same output, no clock. */
 export function build_rack_payload(input: RackViewInput): RackPayload {
-    const sessions = input.rows.map((row) =>
-        with_island(to_rack_session(row, input.profiles, input.services), input.islands));
+    const sessions = input.rows.map((row) => with_island(to_rack_session(row, input.profiles, input.services), input.islands));
     const payload: RackPayload = {
         launch_cwd: true,
         sessions,
@@ -1089,7 +1093,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
 function attach_only_with_profiled(
     attach_only: string[] | undefined,
     sessions: readonly RackSession[],
-    pending_profiled: string | null,
+    pending_profiled: string | null
 ): string[] | undefined {
     const profiled = sessions.filter((s) => s.profile).map((s) => s.session);
     if (pending_profiled) profiled.push(pending_profiled);
@@ -1130,11 +1134,7 @@ function attach_only_with_profiled(
  * no worktree poller, so the payload is the only thing it has to decide from. Absent, or empty, means "no plugin listed any paths",
  * and the answer is byte-identical to before the argument existed.
  */
-export function pane_arg(
-    session: string,
-    worktrees?: readonly WorktreeRow[],
-    attach_only?: ReadonlySet<string>,
-): string {
+export function pane_arg(session: string, worktrees?: readonly WorktreeRow[], attach_only?: ReadonlySet<string>): string {
     const managed = worktrees?.some((row) => row.session === session) ?? false;
     return managed || attach_only?.has(session) === true ? attach_only_arg(session) : session;
 }
@@ -1158,7 +1158,7 @@ export function held_pane_arg(
     session: string,
     previous: string | null | undefined,
     worktrees?: readonly WorktreeRow[],
-    attach_only?: ReadonlySet<string>,
+    attach_only?: ReadonlySet<string>
 ): string {
     const attach = attach_only_arg(session);
     return previous === attach ? attach : pane_arg(session, worktrees, attach_only);

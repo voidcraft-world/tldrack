@@ -17,7 +17,15 @@
  */
 import type { PageReturn } from '../agent-rack/page-return.ts';
 import type { UpdateAction, UpdateReply } from './update-client.ts';
-import { after_press, after_reply, in_flight, initial_update_state, poll_delay_ms, reads_on_return, type UpdateState } from './update-status.ts';
+import {
+    after_press,
+    after_reply,
+    in_flight,
+    initial_update_state,
+    poll_delay_ms,
+    reads_on_return,
+    type UpdateState,
+} from './update-status.ts';
 
 export interface UpdatePollerDeps {
     read: () => Promise<UpdateReply>;

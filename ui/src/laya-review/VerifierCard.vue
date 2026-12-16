@@ -1,7 +1,10 @@
 <template>
     <details class="fui-panel verifier" @toggle="toggle">
         <summary>VERIFIER CARD</summary>
-        <p v-if="card">Publish to <a :href="`https://github.com/${card.repository}`" target="_blank" rel="noopener">{{ card.repository }}</a> as a pull request.</p>
+        <p v-if="card">
+            Publish to <a :href="`https://github.com/${card.repository}`" target="_blank" rel="noopener">{{ card.repository }}</a> as a pull
+            request.
+        </p>
         <p v-if="message" role="status">{{ message }}</p>
         <template v-if="card">
             <span class="fui-tag">{{ card.pairs }} κ PAIRS · {{ card.at.slice(0, 10) }}</span>
@@ -9,7 +12,17 @@
                 <summary>{{ name }}</summary>
                 <pre>{{ text }}</pre>
             </details>
-            <button class="board-btn" type="button" :disabled="busy || !card.ready" :title="card.ready ? 'Open a public PR containing exactly the files shown above' : 'Needs at least 20 measurable sample kappa pairs'" @click="publish">
+            <button
+                class="board-btn"
+                type="button"
+                :disabled="busy || !card.ready"
+                :title="
+                    card.ready
+                        ? 'Open a public PR containing exactly the files shown above'
+                        : 'Needs at least 20 measurable sample kappa pairs'
+                "
+                @click="publish"
+            >
                 {{ busy ? 'PUBLISHING…' : armed ? 'PUBLISH TO TLDRACK?' : 'PUBLISH' }}
             </button>
             <button class="board-btn" type="button" :disabled="busy" @click="load">REFRESH</button>
@@ -32,8 +45,15 @@ async function load() {
     const result = await load_laya_verifier();
     if (result.ok) {
         card.value = result.data.card;
-        message.value = card.value ? (card.value.ready ? '' : 'Held until 20 measurable sample κ pairs.') : 'No card yet. Run laya-lab card to build it.';
-    } else { card.value = null; message.value = fail_text(result); }
+        message.value = card.value
+            ? card.value.ready
+                ? ''
+                : 'Held until 20 measurable sample κ pairs.'
+            : 'No card yet. Run laya-lab card to build it.';
+    } else {
+        card.value = null;
+        message.value = fail_text(result);
+    }
 }
 function toggle(event: Event) {
     if (event.target !== event.currentTarget) return;
@@ -42,18 +62,37 @@ function toggle(event: Event) {
 }
 async function publish() {
     if (!card.value?.ready || busy.value) return;
-    if (!armed.value) { armed.value = true; return; }
+    if (!armed.value) {
+        armed.value = true;
+        return;
+    }
     busy.value = true;
     const result = await publish_laya_verifier(card.value.digest);
     busy.value = false;
     armed.value = false;
-    if (result.ok) { url.value = result.data.url; message.value = result.data.message; }
-    else message.value = fail_text(result);
+    if (result.ok) {
+        url.value = result.data.url;
+        message.value = result.data.message;
+    } else message.value = fail_text(result);
 }
 </script>
 <style scoped>
-.verifier { margin: .5rem 0; padding: .6rem; }
-.verifier p { font-size: .8rem; }
-.verifier summary { cursor: pointer; font-size: .78rem; }
-.verifier pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; max-height: 28rem; overflow-y: auto; }
+.verifier {
+    margin: 0.5rem 0;
+    padding: 0.6rem;
+}
+.verifier p {
+    font-size: 0.8rem;
+}
+.verifier summary {
+    cursor: pointer;
+    font-size: 0.78rem;
+}
+.verifier pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.8rem;
+    max-height: 28rem;
+    overflow-y: auto;
+}
 </style>

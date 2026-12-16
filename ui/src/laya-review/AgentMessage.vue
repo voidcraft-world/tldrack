@@ -1,7 +1,15 @@
 <template>
-    <!-- v-html (both sites) is fed ONLY by `render_agent_markdown` (a private DOMPurify allowlist, then the Trusted Types
+    <!-- v-sanitized-prose (both sites) is fed ONLY by `render_agent_markdown` (a private DOMPurify allowlist, then the Trusted Types
          policy): owned by `agent-markdown.ts` — see the note there. Until it loads, the message is plain text. -->
-    <div class="am" :class="{ 'am--tail': mode === 'tail', 'am--head': mode === 'head', 'am--cut': mode !== 'full' && ((mode === 'tail' && tail_cut) || box_cut) }" :style="lines_style">
+    <div
+        class="am"
+        :class="{
+            'am--tail': mode === 'tail',
+            'am--head': mode === 'head',
+            'am--cut': mode !== 'full' && ((mode === 'tail' && tail_cut) || box_cut),
+        }"
+        :style="lines_style"
+    >
         <!-- A message with pastes: its own words in order, each paste folded to one line (`paste-blocks.ts`). -->
         <div v-if="parts" ref="body_el" class="am__body am__body--parts">
             <template v-for="part in parts" :key="part.key">
@@ -10,12 +18,14 @@
                     <pre class="am-paste__text">{{ part.paste.text }}</pre>
                 </details>
                 <!-- Here a press opens the message around it, not the paste: its tip says the size and promises nothing. -->
-                <div v-else-if="part.kind === 'paste'" class="am-paste__head am-paste__head--line" :title="paste_size_title(part.paste)">{{ paste_label(part.paste) }}</div>
-                <div v-else-if="part.html !== null" class="am__part" v-html="part.html"></div>
+                <div v-else-if="part.kind === 'paste'" class="am-paste__head am-paste__head--line" :title="paste_size_title(part.paste)">
+                    {{ paste_label(part.paste) }}
+                </div>
+                <div v-else-if="part.html !== null" class="am__part" v-sanitized-prose="part.html"></div>
                 <div v-else class="am__part am__body--plain">{{ part.text }}</div>
             </template>
         </div>
-        <div v-else-if="rendered" ref="body_el" class="am__body" v-html="rendered.html"></div>
+        <div v-else-if="rendered" ref="body_el" class="am__body" v-sanitized-prose="rendered.html"></div>
         <div v-else ref="body_el" class="am__body am__body--plain">{{ plain }}</div>
     </div>
 </template>
@@ -35,7 +45,7 @@ function load_renderer(): Promise<AgentMarkdown> {
         (error: unknown) => {
             loading = null;
             throw error;
-        },
+        }
     );
     return loading;
 }
@@ -62,20 +72,40 @@ function load_renderer(): Promise<AgentMarkdown> {
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
-import { paste_label, paste_size_title, paste_title, split_pastes, tail_segments, type PasteBlock, type PasteSegment } from './paste-blocks.ts';
+import { vSanitizedProse, type SanitizedProse } from '../utils/trusted-html.ts';
+import {
+    paste_label,
+    paste_size_title,
+    paste_title,
+    split_pastes,
+    tail_segments,
+    type PasteBlock,
+    type PasteSegment,
+} from './paste-blocks.ts';
 
-const props = withDefaults(defineProps<{ text: string; mode?: 'full' | 'tail' | 'head'; tail_lines?: number; head_lines?: number; clipped?: boolean; whole?: boolean }>(), {
-    mode: 'full',
-    tail_lines: 6,
-    head_lines: 2,
-    clipped: false,
-    whole: false,
-});
+const props = withDefaults(
+    defineProps<{
+        text: string;
+        mode?: 'full' | 'tail' | 'head';
+        tail_lines?: number;
+        head_lines?: number;
+        clipped?: boolean;
+        whole?: boolean;
+    }>(),
+    {
+        mode: 'full',
+        tail_lines: 6,
+        head_lines: 2,
+        clipped: false,
+        whole: false,
+    }
+);
 
 /** One run of a message with pastes: its text (as HTML once the renderer has loaded), or one folded paste. */
-type MessagePart = { kind: 'text'; key: string; text: string; html: string | null } | { kind: 'paste'; key: string; paste: PasteBlock };
+type MessagePart =
+    { kind: 'text'; key: string; text: string; html: SanitizedProse | null } | { kind: 'paste'; key: string; paste: PasteBlock };
 
-const rendered = ref<{ html: string; cut: boolean } | null>(null);
+const rendered = ref<{ html: SanitizedProse; cut: boolean } | null>(null);
 const rendered_parts = ref<{ parts: MessagePart[]; cut: boolean } | null>(null);
 const segments = computed(() => split_pastes(props.text ?? '', { clipped: props.clipped }));
 const pasted = computed(() => segments.value.some((seg) => seg.kind === 'paste'));
@@ -86,8 +116,10 @@ const tail_cut = computed(() => (rendered.value ?? rendered_parts.value)?.cut ??
 
 /** A run's part, keyed by its index in the WHOLE message, so a paste keeps its element (and its open state) when the
  *  plain parts give way to rendered ones, or a tail drops the runs above it. */
-function part_of(seg: PasteSegment, index: number, html: string | null): MessagePart {
-    return seg.kind === 'paste' ? { kind: 'paste', key: `p${index}`, paste: seg } : { kind: 'text', key: `t${index}`, text: seg.text.trimEnd(), html };
+function part_of(seg: PasteSegment, index: number, html: SanitizedProse | null): MessagePart {
+    return seg.kind === 'paste'
+        ? { kind: 'paste', key: `p${index}`, paste: seg }
+        : { kind: 'text', key: `t${index}`, text: seg.text.trimEnd(), html };
 }
 
 /** Null for a message without pastes (the one-body path). Until the renderer loads, every run, as plain text. */
@@ -105,7 +137,9 @@ let seq = 0;
 
 function paint(mod: AgentMarkdown): void {
     if (!pasted.value) {
-        const { source, cut } = mod.agent_message_source(body_text.value, props.mode === 'tail' ? props.tail_lines : null, { whole: props.whole });
+        const { source, cut } = mod.agent_message_source(body_text.value, props.mode === 'tail' ? props.tail_lines : null, {
+            whole: props.whole,
+        });
         rendered.value = { html: mod.render_agent_markdown(source), cut };
         rendered_parts.value = null;
         return;
@@ -119,7 +153,15 @@ function paint(mod: AgentMarkdown): void {
             : { segments: all, cut: false };
     const offset = all.length - shown.length;
     rendered_parts.value = {
-        parts: shown.map((seg, j) => part_of(seg, offset + j, seg.kind === 'text' ? mod.render_agent_markdown(mod.agent_message_source(seg.text, null, { whole: props.whole }).source) : null)),
+        parts: shown.map((seg, j) =>
+            part_of(
+                seg,
+                offset + j,
+                seg.kind === 'text'
+                    ? mod.render_agent_markdown(mod.agent_message_source(seg.text, null, { whole: props.whole }).source)
+                    : null
+            )
+        ),
         cut,
     };
     rendered.value = null;
@@ -141,10 +183,10 @@ watch(
             },
             () => {
                 // The message stays readable as plain text; a later message retries the chunk.
-            },
+            }
         );
     },
-    { immediate: true },
+    { immediate: true }
 );
 
 /** Whether the rendered (or plain) body runs past the tail or head box: CSS cannot ask, so a ResizeObserver measures. */
@@ -171,7 +213,7 @@ watch(
         observer.observe(el);
         measure();
     },
-    { flush: 'post' },
+    { flush: 'post' }
 );
 
 onBeforeUnmount(() => {
@@ -183,7 +225,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* Prose for an agent's message, from the page's tokens only (`laya-review.css`), so LIGHT and dark both read. The
-   rendered HTML is v-html, so every rule below reaches it through :deep(). Compact on purpose: a message sits in a
+   rendered HTML is v-sanitized-prose, so every rule below reaches it through :deep(). Compact on purpose: a message sits in a
    row, a card or a reader, never on a page of its own. */
 .am {
     min-width: 0;

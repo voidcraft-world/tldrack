@@ -5,13 +5,7 @@
  * readouts, and the REPO view's islands and plots) draws them here, so a name reads at one
  * size, in one face, with one halo wherever it floats.
  */
-import {
-    CanvasTexture,
-    LinearMipmapLinearFilter,
-    SRGBColorSpace,
-    Sprite,
-    SpriteMaterial,
-} from 'three';
+import { CanvasTexture, LinearMipmapLinearFilter, SRGBColorSpace, Sprite, SpriteMaterial } from 'three';
 
 /** The one chrome hue: room outlines, floor labels, the selection outline. */
 export const OFFICE_CHROME = 0x8ccdaa;
@@ -34,7 +28,7 @@ export interface LabelLine {
  */
 export function text_texture(
     lines: readonly LabelLine[],
-    opts: { px?: number; fill?: string; backing?: string } = {},
+    opts: { px?: number; fill?: string; backing?: string } = {}
 ): { texture: CanvasTexture; aspect: number } {
     const px = opts.px ?? 44;
     const canvas = document.createElement('canvas');
@@ -85,7 +79,10 @@ export const NAMEPLATE_LINE_HEIGHT = 0.26;
  */
 export function nameplate_sprite(lines: readonly LabelLine[], focused = false): Sprite {
     const { texture, aspect } = focused
-        ? text_texture(lines.map((line) => ({ ...line, color: '#102019' })), { fill: '#f4fff8' })
+        ? text_texture(
+              lines.map((line) => ({ ...line, color: '#102019' })),
+              { fill: '#f4fff8' }
+          )
         : text_texture(lines, { backing: 'rgba(8, 12, 15, 0.88)' });
     const sprite = new Sprite(new SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
     const height = NAMEPLATE_LINE_HEIGHT * lines.length;

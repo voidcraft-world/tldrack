@@ -23,7 +23,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Kind | Its code lives in | Its command | Run by | Mode today | Its number is kept in |
 |---|---|---|---|---|---|
 | Purity | `tests/test_purity.py` | `python3 tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
-| Lint and layout | `ruff.toml`, `.oxlintrc.json` | `uvx ruff@0.17.6 check .`; `uvx ruff@0.17.6 format --check .`; `npx -y oxlint@1.95.0 --deny-warnings .` | `ci.yml` `lint` | gate | none: zero findings |
+| Source checks | [Local verification](#local-verification) | `python3 scripts/verify.py --source` | `ci.yml` `lint` | gate | zero findings |
 | Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `python3 scripts/projects.py --run <dir> --kind python` (or `node`) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
 | Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `python3 scripts/typecheck.py`; `npm run typecheck` in `ui/` or `schemas/` | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
 | The root's own tests | `tests/` (this layout's test among them) | `uvx --from pytest==9.2.0 pytest -q tests` | `ci.yml` `purity` | gate | none |
@@ -103,7 +103,7 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    step (its `env:`, `with:` or `run:`, or `$RUNNER_TEMP` in the shell), never in a job's or the workflow's
    `env:`, where GitHub rejects the whole file as a workflow file issue and no job runs at all.
 8. **Every action is pinned** to a 40-character commit SHA with a `# vN` comment beside it (Dependabot keeps
-   the comment true). A tool's version is written into its command, as `ruff@0.17.6` is.
+   the comment true). A tool's version is written into its command, as `ruff@0.17.7` is.
 9. **An apt step fails in minutes, as apt.** A step that installs from apt (it names `apt-get`, `apt install`
    or an `--install-line`) does it through `scripts/ci_apt.py run`, which writes the job's one apt
    configuration file and fetches with bounded retries before the line runs, and every line of it that names
@@ -201,3 +201,30 @@ a scratch edit on a sealed rack and is never pushed.
 Any test that starts a rack uses `scripts/dev_rack.py`, which owns the seal: its own ports (never 7681 or
 7682), its own directories, its own tmux server, one shell profile. No test starts a bridge by hand or makes
 a session on the default tmux server, where it would be a row on the operator's live rack.
+
+## Local verification
+
+Install the pinned Node tools once from the checkout root with `npm ci --ignore-scripts`,
+`npm ci --prefix schemas` and `npm ci --prefix ui`. Use Node 26 and uv as in CI.
+Run `python3 scripts/verify.py --list` to inspect the commands without running them.
+
+| Command | Scope |
+|---|---|
+| `python3 scripts/verify.py` | All local checks, including unit tests, types, coverage, install, browser journeys, packaging and size |
+| `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
+| `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
+| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier and duplication |
+| `python3 scripts/verify.py --dupes` | Block, message and explanation duplicates only |
+| `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
+| `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
+
+Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
+The summary separates advisory results from failed checks. A failed check sets the exit status even if later
+checks pass. The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
+Quickstart tools and `osv-scanner` on PATH. It runs the first install in a scratch copy of tracked files.
+Stage new source files first. The workflow audit uses online checks when a GitHub token is available.
+CodeQL and the cross-platform matrix run in GitHub Actions. Weekly checks and publishing are separate.
+
+The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated
+messages within files and similar explanations across files. Tests, dependencies and build output are
+excluded. `npm run duplicates` reports locations. The verifier uses `--strict` so a finding fails the check.

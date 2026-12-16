@@ -194,12 +194,10 @@ def display_path(path: str | os.PathLike[str] | None) -> str | None:
     """
     if path is None:
         return None
-    text = str(path)
+    text = os.fspath(path)
     home = str(Path.home())
-    if text == home:
-        return "~"
-    if text.startswith(home + os.sep):
-        return "~" + text[len(home) :]
+    if text == home or text.startswith(home + os.sep):
+        return "~" + text.removeprefix(home)
     return text
 
 

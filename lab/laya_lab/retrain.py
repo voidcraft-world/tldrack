@@ -65,7 +65,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge and tldrack on sys.path)
 from laya_lab import clock, infer, registry
@@ -215,7 +215,14 @@ def owed(
 # ── the journal ───────────────────────────────────────────────────────────────
 
 
-def is_open(journal: dict[str, Any] | None) -> bool:
+def checked_journal(base: Path, name: str) -> dict[str, Any] | None:
+    journal = lab_files.read_retrain_journal(base, name)
+    if journal is None and lab_files.retrain_journal_path(base, name).exists():
+        raise ValueError("retrain journal is unreadable; refusing to replace its unfinished steps")
+    return journal
+
+
+def is_open(journal: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
     return journal is not None and journal["state"] in lab_files.RETRAIN_OPEN_STATES
 
 
@@ -652,9 +659,7 @@ def run_locked(
     router: Any = None,
 ) -> int:
     clock = (lambda: now) if now is not None else now_utc
-    journal = lab_files.read_retrain_journal(base, name)
-    if journal is None and lab_files.retrain_journal_path(base, name).exists():
-        raise ValueError("retrain journal is unreadable; refusing to replace its unfinished steps")
+    journal = checked_journal(base, name)
     if is_open(journal):
         if journal.get("question_version") != SUITES[name].question_version:
             raise ValueError("retrain rubric changed; preserve this journal and start a reviewed new cycle")
@@ -692,9 +697,7 @@ def check(
     if base is None or not base.is_dir():
         return True, "Laya is not set up on this machine"
     now = now or now_utc()
-    journal = lab_files.read_retrain_journal(base, name)
-    if journal is None and lab_files.retrain_journal_path(base, name).exists():
-        raise ValueError("retrain journal is unreadable; refusing to replace its unfinished steps")
+    journal = checked_journal(base, name)
     if is_open(journal):
         step = standing_at(journal)
         gpu_open = infer.lease_module().night_window_open(now.timestamp()) if scheduled_gpu_open is None else scheduled_gpu_open

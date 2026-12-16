@@ -1,6 +1,6 @@
 # One gate for every pull request. `purity` needs nothing installed and runs first in
-# spirit: a leak fails here whatever else passes. `lint` is ruff over every Python file,
-# rules and layout (ruff.toml), and oxlint over the TypeScript, Vue and JavaScript (.oxlintrc.json). `projects` lists what the tree holds
+# spirit: a leak fails here whatever else passes. `lint` runs the source checks in scripts/verify.py.
+# `projects` lists what the tree holds
 # (scripts/projects.py owns what a project is), and the two matrices test each one.
 # `ci-ok` is the single check to require on `main`: the matrices change shape as
 # projects arrive, and an empty matrix is skipped, never failed.
@@ -50,17 +50,15 @@ jobs:
         with:
           persist-credentials: false  # no job here pushes; the token stays off the disk
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-      - name: Ruff
-        # The rules, and the ladder of the ones not on yet: owned by ruff.toml — see the note there.
-        run: uvx ruff@0.17.6 check .
-      - name: Ruff format
-        run: uvx ruff@0.17.6 format --check .
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26
-      - name: Oxlint
-        # TypeScript, Vue and JavaScript: owned by .oxlintrc.json — see the note there.
-        run: npx -y oxlint@1.95.0 --deny-warnings .
+      - name: Install lint tools
+        run: npm ci --ignore-scripts
+      - name: Install types for the UI and schemas
+        run: npm ci --prefix schemas --ignore-scripts && npm ci --prefix ui --ignore-scripts
+      - name: Check source, formatting and duplication
+        run: python3 scripts/verify.py --source
 
   projects:
     runs-on: ubuntu-latest

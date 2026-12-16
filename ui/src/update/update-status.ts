@@ -312,7 +312,9 @@ export function without_code_marks(sentence: string): string {
  * header owns why). A bridge that predates `last_run` only ever wrote an update's.
  */
 export function verdict_labels(view: UpdateView): { failed: string; waiting: string } {
-    return view.last_run === 'restart' ? { failed: 'RESTART FAILED', waiting: 'RESTART WAITING' } : { failed: 'UPDATE FAILED', waiting: 'UPDATE WAITING' };
+    return view.last_run === 'restart'
+        ? { failed: 'RESTART FAILED', waiting: 'RESTART WAITING' }
+        : { failed: 'UPDATE FAILED', waiting: 'UPDATE WAITING' };
 }
 
 export type UpdateLevel = 'none' | 'ready' | 'held' | 'busy';
@@ -339,7 +341,12 @@ export function update_notice(state: UpdateState): UpdateNotice | null {
     if (!view || !view.supported) return null;
     if (in_flight(state)) {
         if (only_checking(state)) return { level: 'busy', label: 'CHECKING FOR UPDATES', detail: null, action: 'settings' };
-        return { level: 'busy', label: restart_pressed(state) ? 'RESTARTING' : 'UPDATING', detail: phase_words(shown_phase(state), view), action: 'settings' };
+        return {
+            level: 'busy',
+            label: restart_pressed(state) ? 'RESTARTING' : 'UPDATING',
+            detail: phase_words(shown_phase(state), view),
+            action: 'settings',
+        };
     }
     if (page_is_newer(state)) return { level: 'ready', label: 'NEW PAGE BUILD', detail: null, action: 'reload' };
     const held = (label: string, detail: string): UpdateNotice => ({
@@ -412,10 +419,17 @@ export function update_headline(state: UpdateState, now_ms: number): UpdateHeadl
     const where = `${view.branch ?? 'no branch'} @ ${view.head ?? 'unknown'}`;
     const checked = checked_words(view.checked_at, now_ms);
     const behind = `${commits(view.behind)} behind ${view.upstream ?? 'its remote'}`;
-    if (view.error) return { tag: 'FAILED', tone: 'warn', line: `The last ${view.last_run === 'restart' ? 'restart' : 'update'} failed · ${where} · ${checked}` };
+    if (view.error)
+        return {
+            tag: 'FAILED',
+            tone: 'warn',
+            line: `The last ${view.last_run === 'restart' ? 'restart' : 'update'} failed · ${where} · ${checked}`,
+        };
     if (view.behind > 0 && view.blocked) return { tag: 'HELD', tone: 'warn', line: `Held: ${view.blocked} · ${behind} · ${checked}` };
-    if (view.behind > 0) return { tag: view.available ? 'UPDATE READY' : 'BEHIND', tone: 'plain', line: `${behind} · ${where} · ${checked}` };
-    if (view.available) return { tag: 'UPDATE READY', tone: 'plain', line: `${where} has every commit, but ${stale_words(view)} · ${checked}` };
+    if (view.behind > 0)
+        return { tag: view.available ? 'UPDATE READY' : 'BEHIND', tone: 'plain', line: `${behind} · ${where} · ${checked}` };
+    if (view.available)
+        return { tag: 'UPDATE READY', tone: 'plain', line: `${where} has every commit, but ${stale_words(view)} · ${checked}` };
     if (view.checked_at === null) return { tag: 'NOT CHECKED', tone: 'plain', line: `Not checked yet · ${where}` };
     return { tag: 'UP TO DATE', tone: 'ok', line: `Up to date · ${where} · ${checked}` };
 }

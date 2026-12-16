@@ -8,23 +8,51 @@
         <div class="st-window">
             <aside class="st-side">
                 <div class="st-brand">
-                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 3h28v7H2zM2 13h21v7H2zM2 23h14v7H2zM26 13h4v7h-4zm-7 10h11v7H19z"/></svg>
+                    <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M2 3h28v7H2zM2 13h21v7H2zM2 23h14v7H2zM26 13h4v7h-4zm-7 10h11v7H19z" />
+                    </svg>
                     TLDRack
                 </div>
                 <label class="st-search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6" /></svg>
-                    <input ref="search" v-model="query" type="search" placeholder="Find a setting" aria-label="Find a setting"
-                        @keydown.enter.prevent="open_first" @keydown.esc="query = ''" />
+                    <input
+                        ref="search"
+                        v-model="query"
+                        type="search"
+                        placeholder="Find a setting"
+                        aria-label="Find a setting"
+                        @keydown.enter.prevent="open_first"
+                        @keydown.esc="query = ''"
+                    />
                 </label>
-                <select class="st-mobile" :value="tab" aria-label="Settings section" @change="select(tab_from_hash(($event.target as HTMLSelectElement).value))">
+                <select
+                    class="st-mobile"
+                    :value="tab"
+                    aria-label="Settings section"
+                    @change="select(tab_from_hash(($event.target as HTMLSelectElement).value))"
+                >
                     <option v-for="item in SETTINGS_TABS" :key="item.id" :value="item.id">{{ item.label }}</option>
                 </select>
-                <div class="st-nav" :class="{ 'is-searching': query.trim() }" role="tablist" aria-label="Settings" aria-orientation="vertical">
+                <div
+                    class="st-nav"
+                    :class="{ 'is-searching': query.trim() }"
+                    role="tablist"
+                    aria-label="Settings"
+                    aria-orientation="vertical"
+                >
                     <template v-for="(entry, i) in visible" :key="entry.id">
-                        <span v-if="entry.group !== visible[i-1]?.group" class="st-group" aria-hidden="true">{{ entry.group }}</span>
-                        <button :id="tab_id(entry.id)" type="button" role="tab" :aria-selected="tab === entry.id"
-                            :aria-controls="tab === entry.id ? 'st-panel' : undefined" :tabindex="entry.id === focus_tab ? 0 : -1"
-                            :title="entry.title" @click="select(entry.id)" @keydown="on_tab_key($event, entry.id)">
+                        <span v-if="entry.group !== visible[i - 1]?.group" class="st-group" aria-hidden="true">{{ entry.group }}</span>
+                        <button
+                            :id="tab_id(entry.id)"
+                            type="button"
+                            role="tab"
+                            :aria-selected="tab === entry.id"
+                            :aria-controls="tab === entry.id ? 'st-panel' : undefined"
+                            :tabindex="entry.id === focus_tab ? 0 : -1"
+                            :title="entry.title"
+                            @click="select(entry.id)"
+                            @keydown="on_tab_key($event, entry.id)"
+                        >
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[entry.id]" /></svg>{{ entry.label }}
                         </button>
                     </template>
@@ -36,17 +64,29 @@
                     <div class="st-group">{{ scope }}</div>
                     <h2 class="st-heading">{{ current.label }}</h2>
                 </div>
-                <BridgeDown v-if="bridge.down.value && current.group !== 'This browser' && tab !== 'help'" :failure="bridge.down.value" @retry="bridge.retry()" />
+                <BridgeDown
+                    v-if="bridge.down.value && current.group !== 'This browser' && tab !== 'help'"
+                    :failure="bridge.down.value"
+                    @retry="bridge.retry()"
+                />
                 <ProfilesTab v-if="tab === 'profiles'" @models="show_models" />
                 <section v-else-if="tab === 'help'" class="fui-panel st-card">
-                    <a v-for="link in links.slice(1)" :key="link.href" class="st-tool" :href="link.href"
-                        :target="'tldrack-' + link.label.split(' ').pop()?.toLowerCase()">
+                    <a
+                        v-for="link in links.slice(1)"
+                        :key="link.href"
+                        class="st-tool"
+                        :href="link.href"
+                        :target="'tldrack-' + link.label.split(' ').pop()?.toLowerCase()"
+                    >
                         <strong>{{ link.label }} ↗</strong><span>{{ link.title }}</span>
                     </a>
                     <h3>Keyboard shortcuts</h3>
-                    <p>Press / to search and Enter to open the first match. Use arrow keys to move between sections and Escape to clear search.</p>
+                    <p>
+                        Press / to search and Enter to open the first match. Use arrow keys to move between sections and Escape to clear
+                        search.
+                    </p>
                 </section>
-                <component v-else :is="panels[tab]" :key="tab" v-bind="tab === 'models' ? { profileId: selected_profile } : {}" />
+                <component v-else :is="panels[tab]" :key="tab" v-bind="tab === 'models' ? { profile_id: selected_profile } : {}" />
             </main>
         </div>
     </div>
@@ -63,7 +103,16 @@ import DirectoriesTab from './DirectoriesTab.vue';
 import ProfilesTab from './ProfilesTab.vue';
 import BridgeDown from './BridgeDown.vue';
 import { provide_page_bridge } from './page-bridge.ts';
-import { LAST_TAB, SETTINGS_TABS, matching_tabs, page_links, tab_for_key, tab_from_hash, tab_hash, type SettingsTabId } from './settings-tabs.ts';
+import {
+    LAST_TAB,
+    SETTINGS_TABS,
+    matching_tabs,
+    page_links,
+    tab_for_key,
+    tab_from_hash,
+    tab_hash,
+    type SettingsTabId,
+} from './settings-tabs.ts';
 
 const icons = {
     directories: 'M2 6V4h8l2 3h10v13H2ZM2 10h20',
@@ -95,14 +144,14 @@ const selected_profile = ref('');
 const tab_id = (id: SettingsTabId): string => 'st-tab-' + id;
 const tab = ref<SettingsTabId>(requested_tab());
 const visible = computed(() => matching_tabs(query.value));
-const current = computed(() => SETTINGS_TABS.find(item => item.id === tab.value)!);
+const current = computed(() => SETTINGS_TABS.find((item) => item.id === tab.value) ?? SETTINGS_TABS[0]);
 const scope = computed(() => {
     if (current.value.group === 'Launch') return 'Launch · All devices';
     if (tab.value === 'features') return 'Browser & bridge';
     if (tab.value === 'help') return 'Navigation';
     return current.value.group === 'System' ? 'Bridge · All devices' : 'This browser';
 });
-const focus_tab = computed(() => visible.value.some(item => item.id === tab.value) ? tab.value : visible.value[0]?.id);
+const focus_tab = computed(() => (visible.value.some((item) => item.id === tab.value) ? tab.value : visible.value[0]?.id));
 
 function select(id: SettingsTabId, clear = true): void {
     if (clear) query.value = '';
@@ -111,7 +160,9 @@ function select(id: SettingsTabId, clear = true): void {
     try {
         window.history.replaceState(null, '', tab_hash(id));
         localStorage.setItem(LAST_TAB, id);
-    } catch { /* The selection still lasts this visit. */ }
+    } catch {
+        /* The selection still lasts this visit. */
+    }
 }
 function show_models(id: string): void {
     selected_profile.value = id;
@@ -132,7 +183,11 @@ function on_tab_key(event: KeyboardEvent, id: SettingsTabId): void {
 function requested_tab(): SettingsTabId {
     let hash = window.location.hash;
     if (!hash) {
-        try { hash = localStorage.getItem(LAST_TAB) ?? ''; } catch { /* Storage is optional. */ }
+        try {
+            hash = localStorage.getItem(LAST_TAB) ?? '';
+        } catch {
+            /* Storage is optional. */
+        }
     }
     return tab_from_hash(hash);
 }
@@ -144,16 +199,25 @@ function back_to_rack(event: MouseEvent): void {
     try {
         const opener = window.opener;
         if (!opener || opener.closed || opener.location.origin !== location.origin) return;
-        const rack = new URL(links[0]!.href);
+        if (!links.length) return;
+        const rack = new URL(links[0].href);
         if (![rack.pathname, new URL('.', rack).pathname].includes(opener.location.pathname)) return;
         opener.focus();
         event.preventDefault();
         window.close();
-    } catch { /* The link works even after the opener navigates away. */ }
+    } catch {
+        /* The link works even after the opener navigates away. */
+    }
 }
 function on_key(event: KeyboardEvent): void {
-    if (event.key !== '/' || event.metaKey || event.altKey || event.ctrlKey ||
-        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+    if (
+        event.key !== '/' ||
+        event.metaKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))
+    )
+        return;
     event.preventDefault();
     search.value?.focus();
 }

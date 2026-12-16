@@ -32,7 +32,7 @@ import {
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
-import { parse_session_row } from '../engine/terminal/terminal-status-logic.ts';
+import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
 import { decision_counts, decision_groups, decisions_title, type DecisionSessionRow } from './decisions-model.ts';
 
 /** The rack's own cadence for `/lead/state` (`lead-client.ts` `LEAD_POLL_MS`). */
@@ -54,19 +54,10 @@ const sending = ref(false);
 /** One line under the header: why the last press was refused, or which steps it reopened. */
 const notice = ref<{ text: string; bad: boolean } | null>(null);
 
-function parse_sessions(body: unknown): DecisionSessionRow[] | null {
-    const rows = (body as { sessions?: unknown } | null)?.sessions;
-    if (!Array.isArray(rows)) return null;
-    return rows.flatMap((raw) => {
-        const row = parse_session_row(raw);
-        return row ? [{ session: row.session, ...(row.auto_name ? { auto_name: row.auto_name } : {}) }] : [];
-    });
-}
-
 async function poll(): Promise<void> {
     const [next_lead, next_sessions] = await Promise.all([
         fetch_lead_state(base_url),
-        fetch_plugin_state(base_url, '/snapshot', parse_sessions),
+        fetch_plugin_state(base_url, '/snapshot', snapshot_sessions),
     ]);
     reachable.value = next_lead !== null;
     if (next_lead) lead.value = next_lead;
@@ -82,7 +73,9 @@ function on_visible(): void {
 }
 onMounted(() => {
     void poll();
-    timer = window.setInterval(() => { if (!document.hidden) void poll(); }, POLL_MS);
+    timer = window.setInterval(() => {
+        if (!document.hidden) void poll();
+    }, POLL_MS);
     document.addEventListener('visibilitychange', on_visible);
 });
 onBeforeUnmount(() => {
@@ -94,9 +87,13 @@ const groups = computed(() => decision_groups(lead.value, sessions.value));
 const counts = computed(() => decision_counts(groups.value));
 const frozen = computed(() => !reachable.value || sending.value);
 
-watch([groups, asked], () => {
-    document.title = decisions_title(asked.value ? groups.value : null);
-}, { immediate: true });
+watch(
+    [groups, asked],
+    () => {
+        document.title = decisions_title(asked.value ? groups.value : null);
+    },
+    { immediate: true }
+);
 
 /** One verb, exactly as the rack sends it; then read again, so an answered decision leaves at once. */
 async function decide(request: DecisionRequest): Promise<void> {
@@ -119,38 +116,74 @@ async function decide(request: DecisionRequest): Promise<void> {
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <strong class="fui-techtext decisions__title">DECISIONS</strong>
             <span v-if="counts.waiting > 0" class="fui-tag">{{ counts.waiting }} waiting</span>
-            <span v-if="counts.blocking > 0" class="fui-tag fui-tag--warn"
-                title="A blocking decision keeps its steps parked until you answer">{{ counts.blocking }} blocking</span>
-            <span v-if="counts.held > 0" class="fui-tag"
-                title="A held run waits for your own prompt to its lead: only your words lift a hold">{{ counts.held }} held</span>
+            <span
+                v-if="counts.blocking > 0"
+                class="fui-tag fui-tag--warn"
+                title="A blocking decision keeps its steps parked until you answer"
+                >{{ counts.blocking }} blocking</span
+            >
+            <span
+                v-if="counts.held > 0"
+                class="fui-tag"
+                title="A held run waits for your own prompt to its lead: only your words lift a hold"
+                >{{ counts.held }} held</span
+            >
             <span class="decisions__grow"></span>
-            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a>
+            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
+            >
         </header>
 
-        <p v-if="notice" class="fui-callout decisions__line" :class="{ 'fui-callout--warn': notice.bad }" :role="notice.bad ? 'alert' : 'status'">
+        <p
+            v-if="notice"
+            class="fui-callout decisions__line"
+            :class="{ 'fui-callout--warn': notice.bad }"
+            :role="notice.bad ? 'alert' : 'status'"
+        >
             {{ notice.text }}
         </p>
         <p v-if="!reachable" class="fui-callout fui-callout--warn decisions__line" role="alert">
-            The bridge is not answering, or it predates LEAD. {{ groups.length > 0 ? 'This list is the last one it sent, and its answers are off until it answers again.' : 'Start it, and this page fills by itself.' }}
+            The bridge is not answering, or it predates LEAD.
+            {{
+                groups.length > 0
+                    ? 'This list is the last one it sent, and its answers are off until it answers again.'
+                    : 'Start it, and this page fills by itself.'
+            }}
         </p>
         <p v-else-if="asked && groups.length === 0" class="decisions__empty">
-            <b>Nothing waits on you.</b> When a lead escalates a decision it appears here, on the lead's row in the rack, and
-            its robot hops in the office until you answer or defer it.
+            <b>Nothing waits on you.</b> When a lead escalates a decision it appears here, on the lead's row in the rack, and its robot hops
+            in the office until you answer or defer it.
         </p>
 
         <main class="decisions__list">
             <section v-for="group in groups" :key="group.run.id" class="decisions__group" :aria-label="`Run ${group.run.id}`">
                 <p class="decisions__who">
                     <b>{{ group.lead ?? 'No lead session' }}</b>
-                    <span v-if="!group.run.lead_live" class="fui-tag"
-                        title="No live session leads this run: an answer is recorded, and the run takes it up when a lead resumes it">LEAD NOT RUNNING</span>
+                    <span
+                        v-if="!group.run.lead_live"
+                        class="fui-tag"
+                        title="No live session leads this run: an answer is recorded, and the run takes it up when a lead resumes it"
+                        >LEAD NOT RUNNING</span
+                    >
                     <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
                          § A HELD RUN — see the note there. Here on the run's own entry, wherever its lead went. -->
-                    <span v-if="group.hold" :class="['fui-tag', { 'fui-tag--warn': hold_blocks(group.hold) }]" role="status"
-                        :title="held_title(group.hold, now_s)" :aria-label="held_title(group.hold, now_s)">{{ held_label(group.hold, now_s) }}</span>
+                    <span
+                        v-if="group.hold"
+                        :class="['fui-tag', { 'fui-tag--warn': hold_blocks(group.hold) }]"
+                        role="status"
+                        :title="held_title(group.hold, now_s)"
+                        :aria-label="held_title(group.hold, now_s)"
+                        >{{ held_label(group.hold, now_s) }}</span
+                    >
                 </p>
-                <LeadDecisionsCard reader v-if="group.decisions.length > 0" :run="group.run" :decisions="group.decisions"
-                    :frozen="frozen" @decide="decide" />
+                <LeadDecisionsCard
+                    reader
+                    v-if="group.decisions.length > 0"
+                    :run="group.run"
+                    :decisions="group.decisions"
+                    :frozen="frozen"
+                    @decide="decide"
+                />
             </section>
         </main>
     </div>
@@ -163,10 +196,19 @@ async function decide(request: DecisionRequest): Promise<void> {
     --fui-accent: rgba(157, 218, 255, 0.9);
     --canvas-card-font: clamp(16px, 13px + 0.35vw, 19px);
 }
-.decisions__head { position: relative; }
-.decisions__title { font-size: 0.95rem; color: var(--fui-text); }
-.decisions__grow { flex: 1 1 auto; }
-.decisions a.board-btn { text-decoration: none; }
+.decisions__head {
+    position: relative;
+}
+.decisions__title {
+    font-size: 0.95rem;
+    color: var(--fui-text);
+}
+.decisions__grow {
+    flex: 1 1 auto;
+}
+.decisions a.board-btn {
+    text-decoration: none;
+}
 /* One column, about eighty characters to a line: a paragraph is read, not scanned. */
 .decisions__list,
 .decisions__line,
@@ -180,9 +222,19 @@ async function decide(request: DecisionRequest): Promise<void> {
     flex-direction: column;
     gap: 18px;
 }
-.decisions__line { margin-block: 0; font-size: 1rem; }
-.decisions__empty { margin-block: 8px; font-size: 1rem; line-height: 1.5; color: var(--fui-text-dim); }
-.decisions__empty b { color: var(--fui-text); }
+.decisions__line {
+    margin-block: 0;
+    font-size: 1rem;
+}
+.decisions__empty {
+    margin-block: 8px;
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--fui-text-dim);
+}
+.decisions__empty b {
+    color: var(--fui-text);
+}
 .decisions__group {
     display: flex;
     flex-direction: column;
@@ -205,5 +257,7 @@ async function decide(request: DecisionRequest): Promise<void> {
     padding: 1em 1.15em;
     border-radius: 4px;
 }
-.decisions__group :deep(.lead__item + .lead__item) { padding-top: 0.9em; }
+.decisions__group :deep(.lead__item + .lead__item) {
+    padding-top: 0.9em;
+}
 </style>

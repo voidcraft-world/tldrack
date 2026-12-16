@@ -45,13 +45,20 @@ export const SET_LABEL: Readonly<Record<BenchSet, string>> = { golden: 'Golden',
 
 /** The sets a file scored, in the schema's order. */
 export function sets_in(results: BenchResults): BenchSet[] {
-    return BENCH_SETS.filter((set) => results.sets.some((result) => result.set === set));
+    return ordered_results(results).map(({ set }) => set);
+}
+
+export function ordered_results(results: BenchResults): BenchSetResult[] {
+    return BENCH_SETS.flatMap((set) => {
+        const result = set_result(results, set);
+        return result ? [result] : [];
+    });
 }
 
 /** The set the charts open on: the operator's own turn ends when the file has them. */
 export function headline_set(results: BenchResults): BenchSet {
     const sets = sets_in(results);
-    return sets.includes('heldout') ? 'heldout' : sets[0]!;
+    return sets.includes('heldout') ? 'heldout' : sets[0];
 }
 
 export function set_result(results: BenchResults, set: BenchSet): BenchSetResult | undefined {
@@ -64,7 +71,7 @@ export function score_of(result: BenchSetResult | undefined, voter: string): Ben
 
 /** The voter the charts draw bold until the reader picks another: the served model. */
 export function default_focus(voters: readonly BenchVoter[]): string {
-    return (voters.find((voter) => voter.served) ?? voters[0]!).name;
+    return (voters.find((voter) => voter.served) ?? voters[0]).name;
 }
 
 /** The colours a chart has for voters. A ninth voter is drawn in the neutral ink, never a made-up hue. */
@@ -101,13 +108,26 @@ export interface ScoredVoter {
  * picked voter with no colour of its own is drawn in the page's ink, so it stands out from the
  * other neutral lines.
  */
-export function scored_voters(result: BenchSetResult, voters: readonly BenchVoter[], slots: Record<string, number | null>, focus: string): ScoredVoter[] {
+export function scored_voters(
+    result: BenchSetResult,
+    voters: readonly BenchVoter[],
+    slots: Record<string, number | null>,
+    focus: string
+): ScoredVoter[] {
     return voters.flatMap((voter) => {
         const score = score_of(result, voter.name);
         if (!score) return [];
         const picked = voter.name === focus;
         const slot = slots[voter.name] ?? null;
-        return [{ voter, score, color: slot === null && picked ? 'var(--ev-ink)' : series_color(slot), focus: picked, rest: slot === null && !picked }];
+        return [
+            {
+                voter,
+                score,
+                color: slot === null && picked ? 'var(--ev-ink)' : series_color(slot),
+                focus: picked,
+                rest: slot === null && !picked,
+            },
+        ];
     });
 }
 
@@ -261,7 +281,7 @@ export function roc_tpr_at(roc: readonly BenchRocPoint[], fpr: number): number {
  * cut lands on the last point whose threshold is still at or above it.
  */
 export function roc_point_at(roc: readonly BenchRocPoint[], cut: number): BenchRocPoint {
-    return roc.findLast((point) => point.threshold >= cut) ?? roc[0]!;
+    return roc.findLast((point) => point.threshold >= cut) ?? roc[0];
 }
 
 export interface CostStep {
@@ -278,14 +298,16 @@ export interface CostStep {
  */
 export function cost_steps(score: BenchScore, n: { open: number; done: number }, costs: BenchProtocol['costs']): CostStep[] {
     const steps = cost_curve(score, n, costs).reverse();
-    if (steps[0]!.threshold > 0) steps.unshift({ ...steps[0]!, threshold: 0 });
-    if (steps.at(-1)!.threshold < 1) steps.push({ ...steps.at(-1)!, threshold: 1 });
+    const first = steps[0];
+    const last = steps[steps.length - 1];
+    if (first.threshold > 0) steps.unshift({ ...first, threshold: 0 });
+    if (last.threshold < 1) steps.push({ ...last, threshold: 1 });
     return steps;
 }
 
 /** The numbers a cut draws: those of the first step at or above it. */
 export function cost_at(steps: readonly CostStep[], cut: number): CostStep {
-    return steps.find((step) => step.threshold >= cut) ?? steps.at(-1)!;
+    return steps.find((step) => step.threshold >= cut) ?? steps[steps.length - 1];
 }
 
 /** The cheapest cut on this set. Among equals, the highest: the one that shows the fewest ⚠️. */
@@ -349,4 +371,11 @@ export function fmt_day(iso: string, with_year = true): string {
 
 export function fmt_day_range(from: string, to: string): string {
     return `${fmt_day(from, from.slice(0, 4) !== to.slice(0, 4))} – ${fmt_day(to)}`;
+}
+
+/** A legend column gives each voter a value and optionally a second line for its interval. */
+export interface LegendColumn {
+    head: string;
+    cells: Record<string, string>;
+    under?: Record<string, string>;
 }

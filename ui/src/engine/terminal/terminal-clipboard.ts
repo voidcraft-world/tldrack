@@ -70,10 +70,7 @@ export function decode_osc52_write(data: string): string | null {
  * the surface can flash it — a copy that fails silently is the bug this fixes.
  * The handler claims every OSC 52, so xterm never falls through to a default.
  */
-export function install_osc52_copy(
-    term: Pick<Terminal, 'parser' | 'focus'>,
-    on_result: (ok: boolean) => void,
-): IDisposable {
+export function install_osc52_copy(term: Pick<Terminal, 'parser' | 'focus'>, on_result: (ok: boolean) => void): IDisposable {
     return term.parser.registerOscHandler(OSC_CLIPBOARD, (data) => {
         const text = decode_osc52_write(data);
         if (text !== null) {

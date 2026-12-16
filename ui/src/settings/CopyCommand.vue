@@ -1,5 +1,9 @@
 <template>
-    <span class="sd-cmd" :class="{ 'sd-cmd--bare': bare, 'sd-cmd--copied': state === 'copied', 'sd-cmd--failed': state === 'failed' }" :title="title ?? command">
+    <span
+        class="sd-cmd"
+        :class="{ 'sd-cmd--bare': bare, 'sd-cmd--copied': state === 'copied', 'sd-cmd--failed': state === 'failed' }"
+        :title="title ?? command"
+    >
         <code v-if="!bare" class="sd-cmd__text">{{ command }}</code>
         <button type="button" class="board-btn" :aria-label="`Copy ${command}`" :title="button_title" @click="copy">
             {{ LABELS[state] }}

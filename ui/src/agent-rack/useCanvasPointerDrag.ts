@@ -6,10 +6,10 @@ export function use_canvas_pointer_drag(
     start: () => { value: number; scale: number } | null,
     change: (value: number) => void,
     persist: () => void,
-    active: (value: boolean) => void,
+    active: (value: boolean) => void
 ) {
     let drag: { at: number; value: number; scale: number } | null = null;
-    const coordinate = (event: PointerEvent): number => axis === 'x' ? event.clientX : event.clientY;
+    const coordinate = (event: PointerEvent): number => (axis === 'x' ? event.clientX : event.clientY);
     function begin(event: PointerEvent): void {
         if (event.button !== 0) return;
         const initial = start();

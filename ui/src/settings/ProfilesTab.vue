@@ -7,11 +7,18 @@
             <div class="st-info">
                 <strong>{{ profile.label }}</strong>
                 <span class="st-badge">{{ paused(profile) ? 'Paused' : !profile.cli_found ? 'CLI missing' : 'Active' }}</span>
-                <p>{{ profile.kind }} · {{ weekly(profile) }} <span v-if="profile.model_label">· {{ profile.model_label }}</span></p>
+                <p>
+                    {{ profile.kind }} · {{ weekly(profile) }} <span v-if="profile.model_label">· {{ profile.model_label }}</span>
+                </p>
             </div>
             <button v-if="['claude', 'codex'].includes(profile.kind)" class="board-btn" @click="emit('models', profile.id)">Model</button>
-            <button class="board-btn" :disabled="loading || !availability || !!availability.error || !!bridge.down.value"
-                @click="change(profile)">{{ paused(profile) ? 'Resume' : 'Pause' }}</button>
+            <button
+                class="board-btn"
+                :disabled="loading || !availability || !!availability.error || !!bridge.down.value"
+                @click="change(profile)"
+            >
+                {{ paused(profile) ? 'Resume' : 'Pause' }}
+            </button>
         </div>
     </section>
     <div class="st-sample">
@@ -50,7 +57,7 @@ const loading = ref(false);
 const error = ref('');
 const route = '/profile-availability';
 const bridge = use_reload(() => void load());
-const available = computed(() => profiles.value.filter(profile => profile.cli_found && !paused(profile)));
+const available = computed(() => profiles.value.filter((profile) => profile.cli_found && !paused(profile)));
 
 function paused(profile: ProfileInfo): boolean {
     return availability.value?.paused.includes(profile.id) ?? !!profile.paused;
@@ -76,7 +83,9 @@ async function load(): Promise<void> {
 async function change(profile: ProfileInfo): Promise<void> {
     if (loading.value) return;
     loading.value = true;
-    const result = bridge.note(await bridge_write(route, { profile: profile.id, paused: !paused(profile) }, profile_availability_schema, 'profile availability'));
+    const result = bridge.note(
+        await bridge_write(route, { profile: profile.id, paused: !paused(profile) }, profile_availability_schema, 'profile availability')
+    );
     if (result.ok) availability.value = result.data;
     error.value = result.ok ? '' : result.error;
     loading.value = false;

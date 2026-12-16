@@ -1,0 +1,46 @@
+.rack-preview-dialog {
+    box-sizing: border-box;
+    width: min(var(--preview-width, 1100px), calc(100vw - 32px));
+    height: calc(100dvh - 32px);
+    max-width: none;
+    max-height: none;
+    padding: 12px;
+    color: var(--rack-text);
+    background: var(--rack-surface);
+}
+.rack-preview-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.rack-preview-dialog::backdrop {
+    background: #25272bcc;
+}
+.rack-preview-dialog header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.rack-preview-dialog header strong {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.rack-preview-dialog button {
+    min-height: 32px;
+    padding: 0 12px;
+    color: inherit;
+}
+.rack-preview-dialog iframe {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+}
+@media (pointer: coarse) {
+    .rack-preview-dialog button {
+        min-height: 44px;
+    }
+}

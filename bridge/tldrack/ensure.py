@@ -122,6 +122,19 @@ def unmounted_plugins(snapshot: dict, routes: tuple[str, ...]) -> list[str]:
     return sorted({name for name in needed if name not in mounted})
 
 
+def _listener_output(*argv: str) -> str:
+    try:
+        found = subprocess.run(list(argv), capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return found.stdout.strip()
+
+
+def process_command(pid: int) -> str:
+    """The listener's command line, empty when the process or ps is unavailable."""
+    return _listener_output("ps", "-o", "command=", "-p", str(pid))
+
+
 def is_bridge_command(command: str) -> bool:
     """Does a `ps -o command=` line look like this bridge? Pure."""
     return "tldrack" in command
@@ -221,24 +234,12 @@ class MachineIO:
             return None
 
     def listener(self) -> tuple[int, str] | None:
+        found = _listener_output("lsof", "-t", "-nP", f"-iTCP:{self.status_port}", "-sTCP:LISTEN")
         try:
-            found = subprocess.run(
-                ["lsof", "-t", "-nP", f"-iTCP:{self.status_port}", "-sTCP:LISTEN"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
-            pid = int(found.stdout.split()[0])
-        except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
+            pid = int(found.split()[0])
+        except (IndexError, ValueError):
             return None
-        try:
-            command = subprocess.run(
-                ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5, check=False
-            ).stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            command = ""
-        return pid, command
+        return pid, process_command(pid)
 
     def ask_supervisor(self) -> bool:
         """Hand the start to the configured supervisor. False with none configured, or when the

@@ -113,9 +113,7 @@ type FuiMotionFlags = typeof FLAGS;
 // is what makes that work.
 
 const _mql: MediaQueryList | null =
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null;
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 
 let _os_reduced = _mql?.matches ?? false;
 

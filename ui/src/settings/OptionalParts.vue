@@ -10,7 +10,13 @@
             </h2>
         </div>
         <ul class="sd-cells sd-cells--one">
-            <SettingRow id="st-next-step" name="Next step suggester" :lines="next_step_lines" :open="open === 'next-step'" @toggle="toggle('next-step')">
+            <SettingRow
+                id="st-next-step"
+                name="Next step suggester"
+                :lines="next_step_lines"
+                :open="open === 'next-step'"
+                @toggle="toggle('next-step')"
+            >
                 <template #readout>
                     <span v-if="next_step.missing" class="fui-count" :title="MISSING_TIP">NOT ON THIS BRIDGE</span>
                     <span v-else-if="next_step.data" class="fui-count" :title="next_step_cost">{{ next_step.data.model ?? 'OLLAMA' }}</span>
@@ -24,14 +30,24 @@
                     :disabled="next_step.saving"
                     @set="set_mode"
                 />
-                <template v-if="next_step.problem" #under><span class="sd-cell__problem" role="alert">{{ next_step.problem }}</span></template>
+                <template v-if="next_step.problem" #under
+                    ><span class="sd-cell__problem" role="alert">{{ next_step.problem }}</span></template
+                >
             </SettingRow>
 
             <SettingRow id="st-notify" name="Phone pushes" :lines="notify_lines" :open="open === 'notify'" @toggle="toggle('notify')">
                 <template #readout>
                     <span v-if="notify.missing" class="fui-count" :title="MISSING_TIP">NOT ON THIS BRIDGE</span>
-                    <span v-else-if="notify.data && !notify.data.configured" class="sd-chip sd-chip--warn" role="status" :title="NO_TOPIC_TIP">NO TOPIC</span>
-                    <span v-else-if="notify_host" class="fui-count" :title="`Pushes go through the ntfy server at ${notify_host}`">{{ notify_host }}</span>
+                    <span
+                        v-else-if="notify.data && !notify.data.configured"
+                        class="sd-chip sd-chip--warn"
+                        role="status"
+                        :title="NO_TOPIC_TIP"
+                        >NO TOPIC</span
+                    >
+                    <span v-else-if="notify_host" class="fui-count" :title="`Pushes go through the ntfy server at ${notify_host}`">{{
+                        notify_host
+                    }}</span>
                 </template>
                 <SettingSwitch
                     v-if="notify.data"
@@ -50,7 +66,12 @@
             <SettingRow id="st-metrics" name="Rack metrics" :lines="METRICS_LINES" :open="open === 'metrics'" @toggle="toggle('metrics')">
                 <template #readout>
                     <span v-if="metrics.missing" class="fui-count" :title="MISSING_TIP">NOT ON THIS BRIDGE</span>
-                    <span v-else-if="metrics.data" class="fui-count" title="Kept in a database on this machine. Names and counts only: never a prompt, a path or terminal text.">LOCAL</span>
+                    <span
+                        v-else-if="metrics.data"
+                        class="fui-count"
+                        title="Kept in a database on this machine. Names and counts only: never a prompt, a path or terminal text."
+                        >LOCAL</span
+                    >
                 </template>
                 <SettingSwitch
                     v-if="metrics.data"
@@ -60,7 +81,9 @@
                     :disabled="metrics.saving"
                     @set="set_metrics"
                 />
-                <template v-if="metrics.problem" #under><span class="sd-cell__problem" role="alert">{{ metrics.problem }}</span></template>
+                <template v-if="metrics.problem" #under
+                    ><span class="sd-cell__problem" role="alert">{{ metrics.problem }}</span></template
+                >
             </SettingRow>
         </ul>
     </section>
@@ -148,7 +171,10 @@ const next_step_cost = computed(() => {
     return `Needs Ollama running on this machine${model ? ` (model ${model})` : ''}: every finished turn is one local model call.`;
 });
 const next_step_lines = computed<DetailLine[]>(() => [
-    { label: '', text: 'When a turn ends, names the one rack control you would likely press next, with its reason. It never presses anything.' },
+    {
+        label: '',
+        text: 'When a turn ends, names the one rack control you would likely press next, with its reason. It never presses anything.',
+    },
     { label: 'Costs', text: next_step_cost.value },
     ...(next_step.data ? [{ label: 'Now', text: NEXT_STEP_MODE_NOTES[next_step.data.mode] }] : []),
 ]);

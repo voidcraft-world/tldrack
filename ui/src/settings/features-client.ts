@@ -117,7 +117,12 @@ const features_schema = z
             seen.add(parsed.data.key);
             features.push(parsed.data);
         }
-        return { features, error: raw.error || null, unreadable: raw.features.length - features.length, builtins: builtin_names(raw.builtins) };
+        return {
+            features,
+            error: raw.error || null,
+            unreadable: raw.features.length - features.length,
+            builtins: builtin_names(raw.builtins),
+        };
     });
 
 /** A `/features` body → the view, or null when it is not one. */

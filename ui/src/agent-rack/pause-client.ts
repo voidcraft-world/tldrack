@@ -53,7 +53,9 @@ export function pause_known(row: PauseRow): row is PauseRow & { paused: boolean 
 
 /** The ⏸ button's tooltip and accessible name. */
 export function pause_button_title(paused: boolean): string {
-    return paused ? 'Paused: set aside in the PAUSED band. Press to resume it' : 'Pause this session: set it aside until you come back to it';
+    return paused
+        ? 'Paused: set aside in the PAUSED band. Press to resume it'
+        : 'Pause this session: set it aside until you come back to it';
 }
 
 /** True when the bridge answered 200. An older bridge answers 404 and nothing changes; the next

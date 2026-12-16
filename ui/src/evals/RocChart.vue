@@ -1,42 +1,26 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { BenchSetResult, BenchVoter } from '@tldrack/schemas/bench-results.ts';
 
+import { use_voters, type VoterChartProps } from './use-voters.ts';
 import ChartTip from './ChartTip.vue';
 import VoterLegend from './VoterLegend.vue';
-import { arrow_step, clamp, line_path, linear_scale, nearest_index, unit_tick_anchor, UNIT_TICKS, type Point } from './chart-geometry.ts';
-import { fmt_fixed, fmt_interval, fmt_share, draw_order, focused_voter, roc_point_at, roc_tpr_at, scored_voters } from './evals-model.ts';
-import { use_width } from './use-width.ts';
+import { arrow_step, clamp, line_path, nearest_index, type Point } from './chart-geometry.ts';
+import { fmt_fixed, fmt_interval, fmt_share, draw_order, roc_point_at, roc_tpr_at } from './evals-model.ts';
+import { use_unit_plot } from './use-unit-plot.ts';
+import UnitGrid from './UnitGrid.vue';
 
 /** Panel 3. One ROC curve per voter on one set, the focus voter bold, its cut marked. */
-const props = defineProps<{
-    result: BenchSetResult;
-    voters: BenchVoter[];
-    slots: Record<string, number | null>;
-    focus: string;
-    set_label: string;
-    level: number;
-}>();
+const props = defineProps<VoterChartProps>();
 defineEmits<{ focus: [name: string] }>();
 
-const MARGIN = { top: 34, right: 18, bottom: 54, left: 50 };
-
-const box = ref<HTMLElement | null>(null);
-const box_width = use_width(box, 460);
-const size = computed(() => clamp(box_width.value, 280, 460));
-const inner = computed(() => size.value - MARGIN.left - MARGIN.right);
-const height = computed(() => MARGIN.top + inner.value + MARGIN.bottom);
-const x = computed(() => linear_scale([0, 1], [MARGIN.left, MARGIN.left + inner.value]));
-const y = computed(() => linear_scale([0, 1], [MARGIN.top + inner.value, MARGIN.top]));
-
-const scored = computed(() => scored_voters(props.result, props.voters, props.slots, props.focus));
+const { margin: MARGIN, box_width, size, inner, height, x, y } = use_unit_plot('evals');
+const { scored, focused } = use_voters(props);
 /** Drawing order: the focus voter last, so it lies over the rest. */
 const curves = computed(() =>
     scored.value
         .map((entry) => ({ ...entry, path: line_path(entry.score.roc.map((point): Point => [x.value(point.fpr), y.value(point.tpr)])) }))
-        .sort(draw_order),
+        .sort(draw_order)
 );
-const focused = computed(() => focused_voter(scored.value));
 
 const operating = computed(() => {
     const entry = focused.value;
@@ -44,7 +28,15 @@ const operating = computed(() => {
     const cut = entry.score.operating.threshold;
     const point = roc_point_at(entry.score.roc, cut);
     const px = x.value(point.fpr);
-    return { px, py: y.value(point.tpr), cut, point, source: entry.score.operating.source, color: entry.color, flip: px > size.value - 110 };
+    return {
+        px,
+        py: y.value(point.tpr),
+        cut,
+        point,
+        source: entry.score.operating.source,
+        color: entry.color,
+        flip: px > size.value - 110,
+    };
 });
 
 // The readout: a position along the focus voter's own false-⚠️ rates, by pointer or arrow key.
@@ -73,7 +65,9 @@ const columns = computed(() => [
     {
         head: `AUC · ${props.level}% interval`,
         cells: Object.fromEntries(scored.value.map(({ voter, score }) => [voter.name, score.auc ? fmt_fixed(score.auc.value, 3) : '—'])),
-        under: Object.fromEntries(scored.value.flatMap(({ voter, score }) => (score.auc ? [[voter.name, fmt_interval(score.auc, 3)]] : []))),
+        under: Object.fromEntries(
+            scored.value.flatMap(({ voter, score }) => (score.auc ? [[voter.name, fmt_interval(score.auc, 3)]] : []))
+        ),
     },
 ]);
 </script>
@@ -93,32 +87,51 @@ const columns = computed(() => [
                 @keydown="on_key"
                 @blur="at = null"
             >
-                <text class="ev-plot__title" x="0" y="14">Open turns flagged</text>
-                <g v-for="tick in UNIT_TICKS" :key="tick">
-                    <line class="ev-grid" :x1="MARGIN.left" :x2="MARGIN.left + inner" :y1="y(tick)" :y2="y(tick)" />
-                    <line class="ev-grid" :x1="x(tick)" :x2="x(tick)" :y1="MARGIN.top" :y2="MARGIN.top + inner" />
-                    <text :x="MARGIN.left - 8" :y="y(tick)" dy="0.35em" text-anchor="end">{{ tick }}</text>
-                    <text :x="x(tick)" :y="MARGIN.top + inner + 20" :text-anchor="unit_tick_anchor(tick)">{{ tick }}</text>
-                </g>
-                <line class="ev-axis" :x1="x(0)" :y1="y(0)" :x2="x(1)" :y2="y(1)" />
-                <text class="ev-plot__dim" :x="x(0.62) + 8" :y="y(0.62) + 18">chance</text>
-                <text class="ev-plot__title" :x="MARGIN.left + inner" :y="MARGIN.top + inner + 46" text-anchor="end">Done turns flagged (false ⚠️)</text>
+                <UnitGrid :x="x" :y="y" title="Open turns flagged" caption="Done turns flagged (false ⚠️)">
+                    <text class="ev-plot__dim" :x="x(0.62) + 8" :y="y(0.62) + 18">chance</text>
+                </UnitGrid>
 
-                <path v-for="curve in curves" :key="curve.voter.name" class="ev-line" :class="{ 'ev-line--focus': curve.focus, 'ev-line--rest': curve.rest }" :d="curve.path" :stroke="curve.color" />
+                <path
+                    v-for="curve in curves"
+                    :key="curve.voter.name"
+                    class="ev-line"
+                    :class="{ 'ev-line--focus': curve.focus, 'ev-line--rest': curve.rest }"
+                    :d="curve.path"
+                    :stroke="curve.color"
+                />
 
                 <g v-if="operating">
                     <circle class="ev-dot" :cx="operating.px" :cy="operating.py" r="6" :fill="operating.color" />
-                    <text class="ev-plot__mark" :x="operating.px + (operating.flip ? -14 : 14)" :y="operating.py + 24" :text-anchor="operating.flip ? 'end' : 'start'">
+                    <text
+                        class="ev-plot__mark"
+                        :x="operating.px + (operating.flip ? -14 : 14)"
+                        :y="operating.py + 24"
+                        :text-anchor="operating.flip ? 'end' : 'start'"
+                    >
                         cut {{ fmt_fixed(operating.cut, 2) }}
                     </text>
                 </g>
 
                 <g v-if="readout">
                     <line class="ev-axis" :x1="readout.px" :x2="readout.px" :y1="MARGIN.top" :y2="MARGIN.top + inner" />
-                    <circle v-for="row in readout.rows" :key="row.voter.name" class="ev-dot" :cx="readout.px" :cy="y(row.tpr)" r="5" :fill="row.color" />
+                    <circle
+                        v-for="row in readout.rows"
+                        :key="row.voter.name"
+                        class="ev-dot"
+                        :cx="readout.px"
+                        :cy="y(row.tpr)"
+                        r="5"
+                        :fill="row.color"
+                    />
                 </g>
             </svg>
-            <ChartTip v-if="readout" :x="readout.px" :y="MARGIN.top + inner * 0.42" :box_width="box_width" :head="`False ⚠️ rate ${fmt_fixed(readout.fpr, 2)}`">
+            <ChartTip
+                v-if="readout"
+                :x="readout.px"
+                :y="MARGIN.top + inner * 0.42"
+                :box_width="box_width"
+                :head="`False ⚠️ rate ${fmt_fixed(readout.fpr, 2)}`"
+            >
                 <template v-for="row in readout.rows" :key="row.voter.name">
                     <span class="ev-swatch" :style="{ background: row.color }"></span>
                     <b>{{ fmt_fixed(row.tpr, 2) }}</b>
