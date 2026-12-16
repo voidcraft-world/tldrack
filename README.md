@@ -13,12 +13,12 @@ finished turns ✅ done or ⚠️ needs you.
     <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected LEAD and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
     <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
   </tr>
-  <tr><th>THE LOOP</th><th>ROC · local model review</th></tr>
+  <tr><th>THE LOOP</th><th>ROC · Laya, Opus and Fable · 2026-11-26</th></tr>
   <tr>
     <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="A local or subscription model suggests session names, which you grade as correct or incorrect. Agent hooks report finished turns to the bridge, and your turn grades tune the local review model."></a></td>
-    <td align="center"><a href="docs/evals/figures/roc.light.png"><picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/roc.dark.png">
-      <img src="docs/evals/figures/roc.light.png" width="410" alt="ROC curves on held-out turns, one per voter; the served fine-tune is bold. Most labels were model-written.">
+    <td align="center"><a href="docs/img/roc-four-models.light.png"><picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/img/roc-four-models.dark.png">
+      <img src="docs/img/roc-four-models.light.png" width="410" alt="ROC curves on 183 held-out turns. AUC was 0.658 for Laya base, 0.822 for fine-tuned Laya, 0.893 for Claude Opus 5.5 and 0.895 for Claude Fable 5.2.">
     </picture></a></td>
   </tr>
 </table>
@@ -126,8 +126,10 @@ parked with ⏸ draws nothing until you next prompt that session.
 Laya reviews finished turns locally. Your grades tune it on your machine; 40 labels, with at least
 10 of each kind, are enough for a first fine-tune. `tldrack laya status` shows your progress.
 
-The ROC above compares voters on held-out turns. Most labels were model-written; the operator-graded
-sample is smaller. The turns stay private; the reproducible public suite contains 200 invented cases.
+The [November 26 comparison](bench/results/2026-11-26.json) above scores Laya, Claude Opus 5.5
+and Claude Fable 5.2 on the same 183 held-out turns. The [December 6 ROC](docs/evals/figures/roc.light.png)
+covers 207 turns and focuses on Laya variants. Most labels came from models. The turns stay private.
+The reproducible public suite contains 200 invented cases.
 
 Your notes tune it too: a short markdown file where you say what you care about, which the teacher reads
 when it labels (`lab/README.md` § Operator notes).
