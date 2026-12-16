@@ -121,6 +121,26 @@ A row can carry one badge beside its mark:
 ✅, ☑️ and 📖 never carry ⚠️: one closing message is either done or open. 🙋 and 💀 never carry a badge. A ⚠️ you
 parked with ⏸ draws nothing until you next prompt that session.
 
+### Inspect a session
+
+Choose a session and press **Inspect** in the rack, or run `tldrack inspect SESSION`. The execution
+stack follows the session's parents, worker step, latest tool and known work processes. **Observations**
+shows which report set the state and how it compares with the latest checks. Press **Refresh** for a
+new reading. Process details need a verified Claude session and a recognized shell job. An unavailable
+process count means the rack could not check.
+
+**Settings → Features** has two independent switches.
+
+- **Session inspector** starts on. Open it to read live details.
+- **Incident capture** starts off. When enabled, ordinary rack snapshots record stuck sessions,
+  stalled LEAD wakes and disagreements between a hook and the session index lasting at least 30 seconds.
+  The bridge holds the latest 16 incidents across the rack in memory. Switching capture off or
+  restarting the bridge clears them. The records exclude prompts, command lines and terminal text.
+
+Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `tldrack inspect SESSION`.
+Replay checks the recorded decision using its saved inputs. It never contacts the agent or reruns work.
+Both commands accept `--json`.
+
 ## Local review
 
 Laya reviews finished turns locally. Your grades tune it on your machine; 40 labels, with at least

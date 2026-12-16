@@ -12,8 +12,8 @@ the operator switches it on, and then listed under `"on"`. Those are `update_che
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` routes; `shared_memory.py` owns what
-it is) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
-session also opts in at its launch). No code path defaults either one on: the `default=False` row
+it is), `incident_capture` (owned by `diagnostics.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
 The third kind that starts off is an EXTRA: a plugin of the checkout's own `plugins/` that the

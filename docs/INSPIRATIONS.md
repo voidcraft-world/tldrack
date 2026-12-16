@@ -42,6 +42,12 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 | [Laya](https://huggingface.co/convaiinnovations/laya) by Convai Innovations (Apache-2.0) | The base decision model tldrack fine-tunes to judge whether a finished turn needs the operator. |
 | [ModernBERT-large](https://huggingface.co/answerdotai/ModernBERT-large) by Answer.AI (Apache-2.0) | The encoder inside Laya. |
 
+## Diagnostics
+
+| Work | What tldrack took from it |
+|---|---|
+| [pstack](https://github.com/peadar/pstack) by peadar (BSD-2-Clause) | Show how a stack was reconstructed and inspect saved evidence with the same rules used live. The optional Linux soak check can also run an installed pstack on its own sealed bridge. |
+
 ## The terminal
 
 | Work | Role |
