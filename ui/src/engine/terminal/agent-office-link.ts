@@ -62,7 +62,7 @@ const MAX_WAITING_DECISIONS = 64;
 
 /** Inspect opens the rack's dialog locally. Only the other verbs go to the transport. */
 const ACTIONS = ['inspect', 'kill', 'pr', 'cleanup'] as const;
-export type OfficeAction = typeof ACTIONS[number];
+export type OfficeAction = (typeof ACTIONS)[number];
 
 /** The rack's sessions, as the office reads it. */
 export interface OfficeRack {

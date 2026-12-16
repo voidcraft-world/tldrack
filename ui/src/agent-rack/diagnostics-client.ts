@@ -16,13 +16,20 @@ const diagnostics = z.object({
 export type Inspection = z.infer<typeof diagnostics>;
 export type Incident = Inspection['incidents'][number];
 
-export async function read_inspection(origin: string, target: { session: string } | { incident: string },
-    signal: AbortSignal, request = local_fetch): Promise<Inspection> {
+export async function read_inspection(
+    origin: string,
+    target: { session: string } | { incident: string },
+    signal: AbortSignal,
+    request = local_fetch
+): Promise<Inspection> {
     const url = new URL('/diagnostics', origin);
     url.search = new URLSearchParams(target).toString();
     const response = await request(url, {
-        cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-    }).catch(() => { throw new Error('Could not reach the bridge. Try refreshing.'); });
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    }).catch(() => {
+        throw new Error('Could not reach the bridge. Try refreshing.');
+    });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
         const error = z.object({ error: text }).safeParse(body);

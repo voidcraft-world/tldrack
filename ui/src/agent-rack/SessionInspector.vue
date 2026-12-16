@@ -10,9 +10,8 @@ const body = ref<HTMLElement>();
 const session = ref(props.initial);
 const recent = ref<string[]>([]);
 const choices = computed(() => {
-    const live = new Set(props.sessions.filter(row => row.live).map(row => row.session));
-    return [...new Set([...live, ...recent.value, ...props.ended, session.value])]
-        .map(name => ({ name, ended: !live.has(name) }));
+    const live = new Set(props.sessions.filter((row) => row.live).map((row) => row.session));
+    return [...new Set([...live, ...recent.value, ...props.ended, session.value])].map((name) => ({ name, ended: !live.has(name) }));
 });
 const data = ref<Inspection>();
 const selected = ref<Incident>();
@@ -31,8 +30,11 @@ async function inspect(incident?: Incident): Promise<void> {
     error.value = '';
     body.value?.scrollTo(0, 0);
     try {
-        const result = await read_inspection(props.origin,
-            incident ? { incident: incident.id } : { session: session.value }, controller.signal);
+        const result = await read_inspection(
+            props.origin,
+            incident ? { incident: incident.id } : { session: session.value },
+            controller.signal
+        );
         if (controller.signal.aborted) return;
         if (!incident) recent.value = result.recent_sessions ?? [];
         read_at.value = new Date().toLocaleTimeString();
@@ -41,8 +43,14 @@ async function inspect(incident?: Incident): Promise<void> {
         if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : 'Inspection unavailable.';
     }
 }
-onMounted(() => { dialog.value?.showModal(); void inspect(); });
-onBeforeUnmount(() => { active?.abort(); dialog.value?.close(); });
+onMounted(() => {
+    dialog.value?.showModal();
+    void inspect();
+});
+onBeforeUnmount(() => {
+    active?.abort();
+    dialog.value?.close();
+});
 </script>
 
 <template>
@@ -65,8 +73,10 @@ onBeforeUnmount(() => { active?.abort(); dialog.value?.close(); });
                     <h2>Replayed decision</h2>
                     <p>{{ selected.kind }} · {{ date(selected.at) }} · {{ data.session }}</p>
                     <dl>
-                        <dt>Recorded</dt><dd>{{ data.replay.recorded }}</dd>
-                        <dt>Recomputed</dt><dd>{{ data.replay.computed }}</dd>
+                        <dt>Recorded</dt>
+                        <dd>{{ data.replay.recorded }}</dd>
+                        <dt>Recomputed</dt>
+                        <dd>{{ data.replay.computed }}</dd>
                     </dl>
                     <strong role="status" :class="{ warn: !data.replay.match }">
                         {{ data.replay.match ? 'Decisions match' : 'Decisions differ' }}
@@ -77,7 +87,9 @@ onBeforeUnmount(() => { active?.abort(); dialog.value?.close(); });
                         <h2>{{ selected ? 'Recorded state' : 'Bridge state' }}</h2>
                         <small v-if="!selected">Read at {{ read_at }}</small>
                     </div>
-                    <p><strong class="state">{{ data.state }}</strong> {{ data.reason }}</p>
+                    <p>
+                        <strong class="state">{{ data.state }}</strong> {{ data.reason }}
+                    </p>
                 </section>
                 <section v-if="data.frames.length">
                     <h2>Execution stack</h2>
@@ -91,16 +103,22 @@ onBeforeUnmount(() => { active?.abort(); dialog.value?.close(); });
                     <h2>Observations</h2>
                     <dl>
                         <template v-for="(item, index) in data.evidence" :key="index">
-                            <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+                            <dt>{{ item.label }}</dt>
+                            <dd>{{ item.value }}</dd>
                         </template>
                     </dl>
                 </section>
                 <section v-if="!selected">
-                    <div class="line"><h2>Recent incidents</h2><small>Capture {{ data.recording ? 'on' : 'off' }}</small></div>
+                    <div class="line">
+                        <h2>Recent incidents</h2>
+                        <small>Capture {{ data.recording ? 'on' : 'off' }}</small>
+                    </div>
                     <p v-if="!data.recording">Enable incident capture in Settings → Features.</p>
                     <p v-else-if="!data.incidents.length">No incidents recorded for this session.</p>
                     <button v-for="incident in data.incidents" :key="incident.id" class="incident" type="button" @click="inspect(incident)">
-                        <span>{{ incident.kind }}<small>{{ date(incident.at) }}</small></span>
+                        <span
+                            >{{ incident.kind }}<small>{{ date(incident.at) }}</small></span
+                        >
                         Replay →
                     </button>
                 </section>
@@ -118,38 +136,163 @@ dialog {
     background: var(--rack-surface);
     color: var(--rack-text);
     box-shadow: 0 20px 70px #0008;
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font:
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        sans-serif;
     overflow-wrap: anywhere;
 }
-dialog[open] { display: flex; flex-direction: column; }
-dialog::backdrop { background: #121417bc; }
-header, .controls, .line, .incident { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-header, .controls { padding: 12px 18px 0; }
-header strong { font-size: 16px; }
-.controls { padding-bottom: 14px; }
-button, select { min-height: 34px; padding: 3px 10px; color: inherit; background: var(--rack-raised); border: 1px solid #525961; font: inherit; cursor: pointer; }
-select { min-width: 0; flex: 1; }
-button:hover, select:hover { border-color: var(--color-accent-green); }
-:focus-visible { outline: 2px solid var(--color-accent-green); outline-offset: -2px; }
-.body { overflow: auto; background: var(--rack-base); }
-.body > p, section { margin: 0; padding: 16px 18px; border-top: 1px solid var(--rack-raised); }
-h2 { margin: 0; font: 600 12px var(--fui-mono); text-transform: uppercase; letter-spacing: 0.08em; }
-p { margin: 8px 0 0; }
-small, dt, li span { color: var(--rack-muted); }
-small { display: block; font-size: 12px; }
-.replay strong { color: var(--color-accent-green); }
-.state { color: var(--fui-slate); text-transform: uppercase; margin-right: 6px; }
-.warn, .replay strong.warn { color: var(--fui-warn); }
-ol { list-style: none; margin: 14px 0 0; padding: 0 0 0 5px; }
-li { position: relative; padding: 0 0 12px 20px; }
-li:not(:last-child)::after { content: ''; position: absolute; left: 0; top: 10px; height: 100%; background: #67717e; width: 1px; }
-li:last-child { padding-bottom: 0; }
-li::before { content: ''; position: absolute; left: -4px; top: 6px; z-index: 1; width: 9px; height: 9px; border-radius: 50%; background: var(--rack-muted); }
-li:last-child::before { background: var(--color-accent-green); }
-li span { display: block; font-size: 13px; }
-dl { display: grid; grid-template-columns: minmax(7em, 32%) 1fr; gap: 6px 14px; margin: 10px 0 0; }
-dd { margin: 0; }
-.replay strong { display: block; margin-top: 8px; }
-.incident { width: 100%; margin-top: 10px; text-align: left; padding-block: 8px; }
-@media (pointer: coarse) { button, select { min-height: 44px; } }
+dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+dialog::backdrop {
+    background: #121417bc;
+}
+header,
+.controls,
+.line,
+.incident {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+header,
+.controls {
+    padding: 12px 18px 0;
+}
+header strong {
+    font-size: 16px;
+}
+.controls {
+    padding-bottom: 14px;
+}
+button,
+select {
+    min-height: 34px;
+    padding: 3px 10px;
+    color: inherit;
+    background: var(--rack-raised);
+    border: 1px solid #525961;
+    font: inherit;
+    cursor: pointer;
+}
+select {
+    min-width: 0;
+    flex: 1;
+}
+button:hover,
+select:hover {
+    border-color: var(--color-accent-green);
+}
+:focus-visible {
+    outline: 2px solid var(--color-accent-green);
+    outline-offset: -2px;
+}
+.body {
+    overflow: auto;
+    background: var(--rack-base);
+}
+.body > p,
+section {
+    margin: 0;
+    padding: 16px 18px;
+    border-top: 1px solid var(--rack-raised);
+}
+h2 {
+    margin: 0;
+    font: 600 12px var(--fui-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+p {
+    margin: 8px 0 0;
+}
+small,
+dt,
+li span {
+    color: var(--rack-muted);
+}
+small {
+    display: block;
+    font-size: 12px;
+}
+.replay strong {
+    color: var(--color-accent-green);
+}
+.state {
+    color: var(--fui-slate);
+    text-transform: uppercase;
+    margin-right: 6px;
+}
+.warn,
+.replay strong.warn {
+    color: var(--fui-warn);
+}
+ol {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0 0 0 5px;
+}
+li {
+    position: relative;
+    padding: 0 0 12px 20px;
+}
+li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    height: 100%;
+    background: #67717e;
+    width: 1px;
+}
+li:last-child {
+    padding-bottom: 0;
+}
+li::before {
+    content: '';
+    position: absolute;
+    left: -4px;
+    top: 6px;
+    z-index: 1;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--rack-muted);
+}
+li:last-child::before {
+    background: var(--color-accent-green);
+}
+li span {
+    display: block;
+    font-size: 13px;
+}
+dl {
+    display: grid;
+    grid-template-columns: minmax(7em, 32%) 1fr;
+    gap: 6px 14px;
+    margin: 10px 0 0;
+}
+dd {
+    margin: 0;
+}
+.replay strong {
+    display: block;
+    margin-top: 8px;
+}
+.incident {
+    width: 100%;
+    margin-top: 10px;
+    text-align: left;
+    padding-block: 8px;
+}
+@media (pointer: coarse) {
+    button,
+    select {
+        min-height: 44px;
+    }
+}
 </style>
