@@ -35,7 +35,14 @@ def fenced_rollout(path: object, config_dir: str, session_id: object) -> Path | 
 def read_codex_records(
     path: object, config_dir: str, session_id: object, max_bytes: int, *, reverse: bool = False
 ) -> Iterator[dict]:
-    """config_dir and the byte cap come from the bridge, never from the hook."""
+    for _, entry in positioned_records(path, config_dir, session_id, max_bytes, reverse=reverse):
+        yield entry
+
+
+def positioned_records(
+    path: object, config_dir: str, session_id: object, max_bytes: int, *, reverse: bool = False
+) -> Iterator[tuple[int, dict]]:
+    """Committed records with their absolute end offsets. The profile and byte cap come from the bridge."""
     source = fenced_rollout(path, config_dir, session_id)
     if source is None:
         return
@@ -47,14 +54,22 @@ def read_codex_records(
     except OSError:
         return
     lines = data.splitlines(keepends=True)
-    if start:
+    end = start + len(data)
+    if start and lines:
+        start += len(lines[0])
         lines = lines[1:]
     for line in reversed(lines) if reverse else lines:
+        if reverse:
+            offset = end
+            end -= len(line)
+        else:
+            start += len(line)
+            offset = start
         if not line.endswith(b"\n"):
             continue  # The writer has not committed this record yet.
         entry = json_object(line)
         if entry is not None:
-            yield entry
+            yield offset, entry
 
 
 def codex_uses_auto_review(payload: dict, config_dir: str) -> bool:

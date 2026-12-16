@@ -11,12 +11,12 @@ whole rack.
 
 WHY A RESTORE CANNOT LIE. A verdict is a pure function of the text Laya judged
 (plus the checkpoint and cuts it records). So a kept verdict comes back only
-when all three of these hold (`restorable`, called from main.py's arbiter path):
-  1. Claude's index rebuilds the row TURN-OVER (`free` / `background`);
-  2. the index names the SAME conversation the verdict was judged in;
-  3. that conversation's closing state still hashes to the one judged.
+when all three of these hold:
+  1. Claude's index rebuilds a turn-over row, or a live Codex pane has yet to report this run.
+  2. The index or Codex session record names the SAME conversation the verdict was judged in.
+  3. That conversation's closing state still hashes to the one judged.
 A new turn, a `/clear` or a respawn fails 2 or 3, and nothing comes back.
-Text identical to what was judged earns the same verdict anyway. What the hash
+Codex also binds its decision to a closing record (codex_closing.py). What the state hash
 cannot see is the operator's own act, so main.py drops the copy wherever the row
 loses its verdict: dismiss, kill, spawn, any busy, SessionStart/End
 (`verdict_left_row`).
@@ -31,20 +31,19 @@ transcript and in the ledger's allow-listed copy.
 A restart that loaded a NEW checkpoint restores the old checkpoint's verdict
 until the next turn end. That is exactly what the rack showed before the
 restart, and the verdict names its checkpoint.
-
-NOT COVERED: Codex rows. Claude's index never describes them, so after a restart
-they read `unknown` until their next hook, verdict included.
 """
 
 from __future__ import annotations
 
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tldrack import paths
+from tldrack.codex_closing import CodexTurn
 from tldrack.open_work import DECISION_ID, MAX_MODEL_ID_CHARS, clean_operator_label, state_sha
-from tldrack.profiles import AGENT_SESSION_ID_RE
+from tldrack.profiles import AGENT_SESSION_ID_RE, ProfileRegistry
 from tldrack.session_state_file import SessionStateFile, parse_session_map, serialize_session_map
 
 VERDICT_FILE_VERSION = 1
@@ -120,6 +119,11 @@ def clean_verdict(verdict: object) -> dict | None:
         "asked": asked,
         "read": read,
     }
+    if "codex_turn_sha" in verdict:
+        turn_sha = verdict["codex_turn_sha"]
+        if not isinstance(turn_sha, str) or not SHA256_RE.fullmatch(turn_sha):
+            return None
+        cleaned["codex_turn_sha"] = turn_sha
     if asked_p is not None:
         cleaned["asked_p"] = float(asked_p)  # Laya's intent answer (open_work.py § An answer to read)
     if operator is not None:
@@ -154,12 +158,51 @@ def serialize_verdict_file(sessions: dict[str, dict]) -> str:
     return serialize_session_map(sessions, VERDICT_FILE_VERSION)
 
 
-def restorable(kept: dict | None, conversation: str | None, state: str | None) -> dict | None:
+def codex_owner(pane: dict) -> tuple:
+    """The tmux identity of a live row. A name can be reused even between two snapshots."""
+    return pane.get("created_at"), (pane.get("lineage") or {}).get("id"), pane.get("profile"), bool(pane.get("exited"))
+
+
+def codex_profile(pane: dict, record: dict, kept: dict, profiles: ProfileRegistry) -> str | None:
+    """Match the live pane to the pre-restart record and the configured account of its rollout."""
+    created, lineage, stamp, exited = codex_owner(pane)
+    profile = profiles.get(record.get("profile"))
+    if (
+        exited
+        or profile is None
+        or profile.kind != "codex"
+        or record.get("kind") != "codex"
+        or (stamp and stamp != profile.id)
+        or lineage != (record.get("lineage") or {}).get("id")
+        or (created is None and lineage is None)
+        or (created is not None and created > record["last_seen"])
+        or record.get("agent_session_id") != kept["agent_session_id"]
+    ):
+        return None
+    # Multiple profiles may share one CODEX_HOME. The path proves the account, the stamp picks the profile.
+    account = profiles.get(profiles.profile_for_path(kept["transcript_path"], kind="codex", first_on_tie=True))
+    return profile.id if account and account.config_dir == profile.config_dir else None
+
+
+def restorable(kept: dict | None, conversation: str | None, state: str | None, *, codex: CodexTurn | None = None) -> dict | None:
     """The kept verdict when it provably describes the turn on screen now (rules 2 and 3 in the
     module docstring; rule 1 is the caller's), else None."""
     if kept is None or conversation != kept["agent_session_id"] or not state:
         return None
     verdict = kept["verdict"]
+    if "codex_turn_sha" in verdict:
+        if codex is None or verdict["codex_turn_sha"] != codex.turn_sha:
+            return None
+    elif codex is not None:
+        # Before the rollout fingerprint, only the ledger decision's UTC second could distinguish
+        # repeated replies. Without both clocks, a second completion is ambiguous.
+        decision = verdict.get("decision_id")
+        if decision and codex.completed_at is not None:
+            completed = datetime.fromtimestamp(codex.completed_at, timezone.utc)
+            if completed.strftime("%Y%m%dT%H%M%S") > decision[:15]:
+                return None
+        elif codex.earlier_reply:
+            return None
     return dict(verdict) if state_sha(state) == verdict["state_sha"] else None
 
 
@@ -177,6 +220,10 @@ class SessionVerdictStore(SessionStateFile[dict]):
             file_stem="session-verdicts",
         )
 
+    def sessions(self) -> set[str]:
+        with self._lock:
+            return set(self._entries)
+
     def get(self, session: str) -> dict | None:
         with self._lock:
             entry = self._entries.get(session)
@@ -193,6 +240,13 @@ class SessionVerdictStore(SessionStateFile[dict]):
                 self._entries[session] = entry
                 self._persist_locked()
         return True
+
+    def discard_if_current(self, session: str, kept: dict) -> None:
+        """A restart read can race the next Stop. Discard only the entry that failed validation."""
+        with self._lock:
+            if self._entries.get(session) == kept:
+                del self._entries[session]
+                self._persist_locked()
 
     def label(self, session: str, decision_id: str, label: dict | None) -> bool:
         """The operator labelled the kept verdict's decision (open_work.py § The operator's label): keep the

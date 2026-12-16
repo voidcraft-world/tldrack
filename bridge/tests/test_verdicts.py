@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+from tldrack.codex_closing import CodexTurn
 from tldrack.open_work import state_sha
 from tldrack.verdicts import (
     SessionVerdictStore,
@@ -90,6 +91,27 @@ def test_mark_read_stamps_the_kept_copy_once_and_persists_it(tmp_path):
     store.set("vc-1", verdict(asked=True), "/x/s.jsonl", CONVERSATION)
     assert store.mark_read("vc-1") and not store.mark_read("vc-1")
     assert SessionVerdictStore(path).get("vc-1")["verdict"]["read"] is True
+
+
+def test_a_codex_turn_marker_cannot_be_dropped_or_substituted():
+    marker = state_sha("first completion")
+    assert clean_verdict(verdict(codex_turn_sha="bad")) is None
+    saved = kept(codex_turn_sha=marker)
+    assert restorable(saved, CONVERSATION, STATE) is None
+    assert restorable(saved, CONVERSATION, STATE, codex=CodexTurn(turn_sha=state_sha("another completion"))) is None
+    assert restorable(saved, CONVERSATION, STATE, codex=CodexTurn(turn_sha=marker)) == saved["verdict"]
+
+
+def test_pre_fingerprint_codex_decisions_require_a_reply_that_predates_the_grade():
+    from tldrack.ledger.claude_fold import iso_epoch
+
+    def restore(stamp):
+        turn = CodexTurn(completed_at=iso_epoch(stamp), earlier_reply=True)
+        return restorable(kept(), CONVERSATION, STATE, codex=turn)
+
+    assert restore("2026-11-04T09:00:01Z") == verdict()
+    assert restore("2026-11-04T09:00:03Z") is None
+    assert restore(None) is None
 
 
 def test_an_operator_label_is_kept_and_a_malformed_one_refuses_the_whole_verdict():

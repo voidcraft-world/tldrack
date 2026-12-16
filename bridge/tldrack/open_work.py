@@ -127,6 +127,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
+from tldrack.codex_closing import CodexTurn
 from tldrack.ledger import claude_fold
 from tldrack.profiles import AGENT_SESSION_ID_RE
 from tldrack.transcript import Closing, _is_turn_start, closing_of, ends_on_question
@@ -289,6 +290,7 @@ class TurnReading:
     closing: Closing
     request: str | None = None
     facts: Mapping[str, object] | None = None
+    codex: CodexTurn | None = None
 
     def state(self, version: int = QUESTION_VERSION) -> str:
         return decide_state(self.closing, self.request, facts=self.facts, version=version)
@@ -1221,6 +1223,10 @@ class OpenWorkJudge:
         if "state_sha" not in verdict:  # an `ask` of a test's own: hash what the default version reads
             built = state.state() if isinstance(state, TurnReading) else state
             verdict = {**verdict, "state_sha": state_sha(built)}
+        if isinstance(state, TurnReading):
+            verdict = with_request(verdict, state.request)
+            if state.codex and state.codex.turn_sha:
+                verdict["codex_turn_sha"] = state.codex.turn_sha
         self._on_verdict(session, token, verdict)
         return 1
 
