@@ -60,7 +60,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import ROOT, Project, projects_at  # noqa: E402
 from projects import find_projects as _find_projects  # noqa: E402
-from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
+from ratchet import compare, load, project_parser, report, save, tighten  # noqa: E402
 from typecheck import NOT_SOURCE, targets  # noqa: E402
 
 import pack  # noqa: E402
@@ -104,6 +104,11 @@ class Route:
 # ── Python ───────────────────────────────────────────────────────────────────────────────────────
 
 
+def warn_test_exit(project: str, code: int) -> None:
+    if code:
+        print(f"covered: {project}: its tests exited {code}; the counts below are of that run", file=sys.stderr)
+
+
 def python_report(project: Path) -> dict:
     """Run the project's suite under coverage and return `coverage json`'s report."""
     rel = project.relative_to(ROOT).as_posix()
@@ -120,8 +125,7 @@ def python_report(project: Path) -> dict:
             stdout=sys.stderr,
             check=False,
         )
-        if tests.returncode != 0:
-            print(f"covered: {rel}: its tests exited {tests.returncode}; the counts below are of that run", file=sys.stderr)
+        warn_test_exit(rel, tests.returncode)
         made = subprocess.run([*tool, "json", "-q", "-o", str(out)], cwd=project, env=_env(env), stdout=sys.stderr, check=False)
         if made.returncode != 0 or not out.is_file():
             raise RuntimeError(f"{rel}: coverage wrote no report")
@@ -190,10 +194,7 @@ def run_node(project: Path) -> dict[str, Tally]:
     with tempfile.TemporaryDirectory(prefix="covered-") as scratch:
         lcov = Path(scratch) / "lcov.info"
         tests = subprocess.run(node_command(project, lcov), cwd=project, stdout=sys.stderr, check=False)
-        if tests.returncode != 0:
-            print(
-                f"covered: {project.name}: its tests exited {tests.returncode}; the counts below are of that run", file=sys.stderr
-            )
+        warn_test_exit(project.name, tests.returncode)
         if not lcov.is_file():
             raise RuntimeError(f"{project.name}: node wrote no coverage")
         return parse_lcov(lcov.read_text(), project)
@@ -397,14 +398,12 @@ def measure(project: Project) -> dict[str, Tally]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--run", type=Path, metavar="DIR", help="measure only the project at DIR")
+    parser = project_parser(__doc__.splitlines()[0])
     parser.add_argument(
         "--routes", action="store_true", help="measure the bridge and list every route whose handler no test runs"
     )
     parser.add_argument("--check", action="store_true", help="exit 1 when a file's missed lines rise over the baseline")
     parser.add_argument("--from-run", metavar="ID", help="take the counts a `ci` run's coverage jobs printed, measure nothing")
-    add_flags(parser)
     args = parser.parse_args(argv)
     if args.from_run:
         if args.run or args.routes:

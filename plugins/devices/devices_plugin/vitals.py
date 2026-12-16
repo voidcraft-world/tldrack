@@ -52,7 +52,7 @@ from devices_plugin import power as power_module
 from devices_plugin.disk import DiskReading, parse_df, read_local_disk, used_pct
 from devices_plugin.history import History, Point
 from devices_plugin.power import Power, Thermal, battery_name, linux_power, linux_thermal, mac_battery, mac_battery_c
-from devices_plugin.probe import VM_PREFIX, Reading, Ticks, busy_cores, parse_block
+from devices_plugin.probe import LINUX_MEMORY, VM_PREFIX, Reading, Ticks, busy_cores, parse_block
 
 #: How old a reading may be while the section is open. A minute: a cleanup shows before the
 #: operator stops watching, for one short ssh a host a minute.
@@ -78,21 +78,17 @@ SUPPLY_PREFIX, ZONE_PREFIX, HWMON_PREFIX, BATTERY_PREFIX = "ps.", "tz.", "hw.", 
 #: macOS: the stream's own tools (probe.py), and `AppleSmartBattery`'s named keys and no other,
 #: because that entry also carries the pack's serial number. `exec 2>/dev/null`: a sysfs file a
 #: driver refuses to read (EBUSY) is a missing reading, not a line of stderr.
-REMOTE_SCRIPT = r"""exec 2>/dev/null
+REMOTE_SCRIPT = (
+    r"""exec 2>/dev/null
 os=$(uname -s)
 echo "os=$os $(uname -m)"
 if [ "$os" = Linux ]; then
   echo "cores=$(getconf _NPROCESSORS_ONLN || nproc)"
   echo "page_size=$(getconf PAGESIZE)"
   read -r cpu < /proc/stat && echo "cpu=$cpu"
-  while read -r key value _; do
-    case $key in
-      MemTotal:) echo "mem_total_kb=$value" ;;
-      MemAvailable:) echo "mem_avail_kb=$value" ;;
-      SwapTotal:) echo "swap_total_kb=$value" ;;
-      SwapFree:) echo "swap_free_kb=$value"; break ;;
-    esac
-  done < /proc/meminfo
+"""
+    + LINUX_MEMORY
+    + r"""
   for d in /sys/class/power_supply/*; do
     [ -d "$d" ] || continue
     n=${d##*/}
@@ -120,6 +116,7 @@ else
 fi
 echo "df=$(df -Pk -- "$HOME" | tail -n 1)"
 """
+)
 
 
 @dataclass(frozen=True)

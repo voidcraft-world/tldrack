@@ -96,6 +96,14 @@ def report(
     return "\n".join(lines)
 
 
+def project_parser(description: str) -> argparse.ArgumentParser:
+    """Common controls for baselines measured one project at a time."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--run", type=Path, metavar="DIR", help="check only the project at DIR")
+    add_flags(parser)
+    return parser
+
+
 def add_flags(parser: argparse.ArgumentParser) -> None:
     """`--tighten` and `--record`, worded once for every caller."""
     parser.add_argument("--tighten", action="store_true", help="write every lower count into the baseline")

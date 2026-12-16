@@ -41,7 +41,6 @@ using, so in memory it would vanish on the next restart and never come back.
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
@@ -50,6 +49,7 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.profiles import PROFILE_ID_RE
+from tldrack.profile_state import profile_entries, serialize_profiles
 from tldrack.session_state_file import SessionStateFile
 
 #: Claude Code's error tokens for a turn the ACCOUNT could not pay for or sign.
@@ -89,13 +89,8 @@ def _clean_time(value: object) -> float | None:
 def parse_standing_file(text: str) -> dict[str, dict]:
     """account-standing.json → `{profile id: {"out": {...} | None, "ok_at": epoch | None}}`.
     A wrong envelope raises; one malformed account is dropped alone."""
-    payload = json.loads(text)
-    if not isinstance(payload, dict) or not isinstance(payload.get("profiles"), dict):
-        raise ValueError('expected {"version": ..., "profiles": {...}}')
     parsed: dict[str, dict] = {}
-    for profile, entry in payload["profiles"].items():
-        if not isinstance(profile, str) or not PROFILE_ID_RE.fullmatch(profile) or not isinstance(entry, dict):
-            continue
+    for profile, entry in profile_entries(text):
         out = entry.get("out")
         mark = None
         if isinstance(out, dict) and out.get("error") in ACCOUNT_ERRORS and _clean_time(out.get("at")) is not None:
@@ -112,8 +107,7 @@ def parse_standing_file(text: str) -> dict[str, dict]:
 
 
 def serialize_standing_file(profiles: dict[str, dict]) -> str:
-    body = {"version": STANDING_FILE_VERSION, "profiles": {name: profiles[name] for name in sorted(profiles)}}
-    return json.dumps(body, indent=2) + "\n"
+    return serialize_profiles(profiles, STANDING_FILE_VERSION)
 
 
 class _StandingFile(SessionStateFile[dict]):

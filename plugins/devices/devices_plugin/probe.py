@@ -327,6 +327,17 @@ class BlockReader:
         return None
 
 
+#: Both the long-lived stream and the one-shot vitals probe use this wire format.
+LINUX_MEMORY = """    while read -r key value _; do
+      case $key in
+        MemTotal:) echo "mem_total_kb=$value" ;;
+        MemAvailable:) echo "mem_avail_kb=$value" ;;
+        SwapTotal:) echo "swap_total_kb=$value" ;;
+        SwapFree:) echo "swap_free_kb=$value"; break ;;
+      esac
+    done < /proc/meminfo"""
+
+
 def remote_script(sample_seconds: float) -> str:
     """The loop a remote host runs for as long as the stream is open.
 
@@ -350,14 +361,7 @@ while :; do
   if [ "$os" = Linux ]; then
     read -r cpu < /proc/stat
     echo "cpu=$cpu" || exit 0
-    while read -r key value _; do
-      case $key in
-        MemTotal:) echo "mem_total_kb=$value" ;;
-        MemAvailable:) echo "mem_avail_kb=$value" ;;
-        SwapTotal:) echo "swap_total_kb=$value" ;;
-        SwapFree:) echo "swap_free_kb=$value"; break ;;
-      esac
-    done < /proc/meminfo
+{LINUX_MEMORY}
     if [ -r /proc/vmstat ]; then
       while read -r key value; do
         case $key in

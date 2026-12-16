@@ -238,6 +238,9 @@ def evidence(lines: Sequence[str]) -> list[str]:
 # -- running and logging -------------------------------------------------------------------------------------
 
 
+Runner = Callable[..., tuple[int, list[str]]]
+
+
 def run_logged(
     argv: Sequence[str], log: Path | None, *, cwd: Path = ROOT, env: Mapping[str, str] | None = None
 ) -> tuple[int, list[str]]:
@@ -282,7 +285,7 @@ def drift_details(lines: Iterable[str]) -> list[str]:
     return [line for line in lines if line.startswith(("DRIFT", "LEAK", "FAIL", "drift: refused"))]
 
 
-def run_drift(*, log_dir: Path | None = None, runner: Callable[..., tuple[int, list[str]]] = run_logged) -> Result:
+def run_drift(*, log_dir: Path | None = None, runner: Runner = run_logged) -> Result:
     """Both CLIs, here (module docstring § THE CHECKS)."""
     passed: list[str] = []
     failed: list[str] = []
@@ -313,7 +316,7 @@ def on_host(
     *,
     env: Mapping[str, str] = os.environ,
     log_dir: Path | None = None,
-    runner: Callable[..., tuple[int, list[str]]] = run_logged,
+    runner: Runner = run_logged,
 ) -> tuple[Result | None, dict]:
     """Run `name`'s host half; (a Result when it could not report, else None; the reported result)."""
     if remote is None:
@@ -342,7 +345,7 @@ def run_speed(
     baseline: Path = speed.BASELINE,
     env: Mapping[str, str] = os.environ,
     log_dir: Path | None = None,
-    runner: Callable[..., tuple[int, list[str]]] = run_logged,
+    runner: Runner = run_logged,
 ) -> Result:
     """speed.py on the host under its own label; judged here against this checkout's baseline (module docstring)."""
     failed, reported = on_host("speed", remote, {}, env=env, log_dir=log_dir, runner=runner)
@@ -375,7 +378,7 @@ def run_property(
     *,
     env: Mapping[str, str] = os.environ,
     log_dir: Path | None = None,
-    runner: Callable[..., tuple[int, list[str]]] = run_logged,
+    runner: Runner = run_logged,
 ) -> Result:
     """The long random property run on the host (module docstring § THE CHECKS)."""
     failed, reported = on_host("property", remote, PROPERTY_ENV, env=env, log_dir=log_dir, runner=runner)
@@ -388,7 +391,7 @@ def run_soak(
     *,
     env: Mapping[str, str] = os.environ,
     log_dir: Path | None = None,
-    runner: Callable[..., tuple[int, list[str]]] = run_logged,
+    runner: Runner = run_logged,
 ) -> Result:
     """soak.py on the host for `hours`: its verdict line, and its slopes as detail lines (module docstring § THE
     CHECKS). The host's figures are read again here: a result line is data from another machine."""

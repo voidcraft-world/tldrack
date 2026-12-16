@@ -57,7 +57,7 @@ import json
 import secrets
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 from collections.abc import Callable, Sequence
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
@@ -863,31 +863,20 @@ def trimmed_evidence(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def run(
-    name: str,
-    base: Path,
-    *,
-    candidate: str | None = None,
-    served: str = "served",
-    labels: str = "merged",
-    prospective: bool = False,
-    device: str = "mps",
-    router: Any = None,
-    fixture: Path | None = None,
-) -> int:
+class JudgeOptions(TypedDict, total=False):
+    candidate: str | None
+    served: str
+    labels: str
+    prospective: bool
+    device: str
+    router: Any
+    fixture: Path | None
+
+
+def run(name: str, base: Path, **options: Unpack[JudgeOptions]) -> int:
     """`laya-lab gate`: 0 a verdict was written (PASS or not: read it) · 3 no judgement possible · 1 an error."""
     try:
-        report, out = judge(
-            name,
-            base,
-            candidate=candidate,
-            served=served,
-            labels=labels,
-            prospective=prospective,
-            device=device,
-            router=router,
-            fixture=fixture,
-        )
+        report, out = judge(name, base, **options)
     except GateRefused as refusal:
         print(f"[laya-lab] gate refused: {refusal}")
         return REFUSED
@@ -897,6 +886,7 @@ def run(
     for line in report_lines(report):
         print(line)
     print(f"  report → {out}")
+    fixture = options.get("fixture")
     if fixture is not None:
         print(f"  fixture → {fixture}")
     return 0

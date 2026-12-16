@@ -54,6 +54,11 @@ TICK_SECONDS = 1.5
 NUDGE_MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
+def query_session(query: dict[str, list[str]]) -> str | None:
+    session = (query.get("session") or [""])[0]
+    return session if SESSION_NAME_RE.fullmatch(session) else None
+
+
 def same_origin(headers: dict) -> bool:
     """Is this POST from the canvas page itself (or a native client)?
 
@@ -184,8 +189,8 @@ class AgentCanvasPlugin:
                 return 200, check_text(key, view).encode("utf-8"), "text/plain; charset=utf-8"
             return 200, view
         if subpath in ("/page", "/frag", "/draw"):
-            session = (query.get("session") or [""])[0]
-            if not SESSION_NAME_RE.fullmatch(session):
+            session = query_session(query)
+            if session is None:
                 return 400, {"error": "invalid session name"}
             if subpath == "/page":
                 host = artifact_host or f"127.0.0.1:{self._context.status_port}"
@@ -233,8 +238,8 @@ class AgentCanvasPlugin:
     def _nudge(self, query: dict[str, list[str]], body: dict | None) -> tuple:
         """200 with the hook's stdout, which is EMPTY whenever there is nothing to say —
         the hook prints the body as-is, so an error must never be a 2xx."""
-        session = (query.get("session") or [""])[0]
-        if not SESSION_NAME_RE.fullmatch(session):
+        session = query_session(query)
+        if session is None:
             return 400, {"error": "invalid session name"}
         key = self._desk.key_for(session)
         artifact = None
@@ -280,8 +285,8 @@ class AgentCanvasPlugin:
     def _session_start(self, query: dict[str, list[str]]) -> tuple:
         """200 with the text the hook prints, EMPTY when this session has no canvas:
         the hook prints the body as-is, so an error must never be a 2xx."""
-        session = (query.get("session") or [""])[0]
-        if not SESSION_NAME_RE.fullmatch(session):
+        session = query_session(query)
+        if session is None:
             return 400, {"error": "invalid session name"}
         key = self._desk.key_for(session)
         if key is None:

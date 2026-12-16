@@ -262,6 +262,18 @@ class ScriptRuns:
             self._runs.append(run)
             return 201, {"ok": True, "run": self._view(run, now)}
 
+    def _running_for_pane(self, run_id: str, pane: str, *, now: float | None = None) -> dict | tuple[int, dict]:
+        """Called under the lock. Only an end request receives the final view on conflict."""
+        run = next((run for run in self._runs if run["id"] == run_id and run["_pane"] == pane), None)
+        if run is None:
+            return 404, {"ok": False, "error": f"no run {run_id} started from this pane"}
+        if run["outcome"] is not None:
+            error: dict = {"ok": False, "error": f"{run_id} already ended"}
+            if now is not None:
+                error["run"] = self._view(run, now)
+            return 409, error
+        return run
+
     def end(self, caller: tuple[str, str] | None, body: Mapping[str, Any]) -> tuple[int, dict]:
         if caller is None:
             return refusal(403, NO_PANE, "only the pane that started a run can end it")
@@ -271,11 +283,9 @@ class ScriptRuns:
         run_id = fields.pop("run")
         now = self._clock()
         with self._lock:
-            run = next((run for run in self._runs if run["id"] == run_id and run["_pane"] == caller[0]), None)
-            if run is None:
-                return 404, {"ok": False, "error": f"no run {run_id} started from this pane"}
-            if run["outcome"] is not None:
-                return 409, {"ok": False, "error": f"{run_id} already ended", "run": self._view(run, now)}
+            run = self._running_for_pane(run_id, caller[0], now=now)
+            if isinstance(run, tuple):
+                return run
             run.update(fields, ended_at=now)
             if run["_trace"] is not None:
                 run["_trace"].ended(run["outcome"], OK)
@@ -291,11 +301,9 @@ class ScriptRuns:
         if not RUN_ID.fullmatch(run_id):
             return bad("run must be a run id")
         with self._lock:
-            run = next((run for run in self._runs if run["id"] == run_id and run["_pane"] == caller[0]), None)
-            if run is None:
-                return 404, {"ok": False, "error": f"no run {run_id} started from this pane"}
-            if run["outcome"] is not None:
-                return 409, {"ok": False, "error": f"{run_id} already ended"}
+            run = self._running_for_pane(run_id, caller[0])
+            if isinstance(run, tuple):
+                return run
             trace = run["_trace"] if run["_trace"] is not None else RunTrace()
             try:
                 trace.take({key: value for key, value in body.items() if key != "run"})

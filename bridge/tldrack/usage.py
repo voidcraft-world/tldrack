@@ -34,7 +34,6 @@ The unattributed `None` slot stays in memory: it names no account to keep.
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
@@ -43,7 +42,7 @@ from pathlib import Path
 from collections.abc import Callable
 
 from tldrack import paths
-from tldrack.profiles import PROFILE_ID_RE
+from tldrack.profile_state import profile_entries, serialize_profiles
 from tldrack.session_state_file import SessionStateFile
 
 USAGE_WINDOWS = ("five_hour", "seven_day")
@@ -114,13 +113,8 @@ def parse_usage_file(text: str) -> dict[str, dict]:
     that judges a live report, so the file can never hold a shape POST /usage
     would refuse.
     """
-    payload = json.loads(text)
-    if not isinstance(payload, dict) or not isinstance(payload.get("profiles"), dict):
-        raise ValueError('expected {"version": ..., "profiles": {...}}')
     parsed: dict[str, dict] = {}
-    for profile, entry in payload["profiles"].items():
-        if not isinstance(profile, str) or not PROFILE_ID_RE.fullmatch(profile) or not isinstance(entry, dict):
-            continue
+    for profile, entry in profile_entries(text):
         at = entry.get("at")
         if not isinstance(at, (int, float)) or isinstance(at, bool):
             continue
@@ -134,8 +128,7 @@ def parse_usage_file(text: str) -> dict[str, dict]:
 
 
 def serialize_usage_file(profiles: dict[str, dict]) -> str:
-    body = {"version": USAGE_FILE_VERSION, "profiles": {name: profiles[name] for name in sorted(profiles)}}
-    return json.dumps(body, indent=2) + "\n"
+    return serialize_profiles(profiles, USAGE_FILE_VERSION)
 
 
 class _UsageFile(SessionStateFile[dict]):
