@@ -9,6 +9,7 @@ import http.client
 import json
 import math
 import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -548,7 +549,7 @@ def stand_in(tmp_path, monkeypatch):
         finally:
             shutil.rmtree(root)
 
-    rows = iter(series(40, churn__agents=lambda i, t: 5 * i, bridge__fds=flat(10), tmux__threads=flat(1)))
+    rows = iter(series(40, churn__agents=lambda i, t: 5 * i, bridge__pid=flat(423), bridge__fds=flat(10), tmux__threads=flat(1)))
 
     def churn(rack, rate, *, seconds, period, readers, between, tally):
         for index in range(40):
@@ -576,7 +577,8 @@ def stand_in(tmp_path, monkeypatch):
     return plan
 
 
-def test_a_run_that_is_not_flat_keeps_the_bridge_log_and_names_where(stand_in):
+def test_a_run_that_is_not_flat_keeps_the_bridge_log_and_names_where(stand_in, monkeypatch):
+    monkeypatch.setattr(soak, "bridge_stacks", lambda *_: pytest.fail("tracing must be opt-in"))
     stand_in["fail"] = [("POST /spawn", soak.TIMED_OUT)] * 2 + [("POST /hook", soak.REFUSED)]
     result = soak.run(300.0, keep_under=stand_in["keep_under"], say=lambda line: None)
     assert not result["flat"]
@@ -594,12 +596,85 @@ def test_a_run_that_is_not_flat_keeps_the_bridge_log_and_names_where(stand_in):
     assert line.endswith(f"the rack's logs are kept in <state>/{kept['dir']}")
 
 
-def test_a_flat_run_keeps_nothing(stand_in):
-    result = soak.run(300.0, keep_under=stand_in["keep_under"], say=lambda line: None)
+def test_a_flat_run_keeps_nothing(stand_in, monkeypatch):
+    monkeypatch.setattr(soak, "bridge_stacks", lambda *_: pytest.fail("tracing a flat run"))
+    result = soak.run(300.0, stacks=True, keep_under=stand_in["keep_under"], say=lambda line: None)
     assert result["flat"], result["verdict"]
     assert result["kept"] is None
     assert not stand_in["keep_under"].exists()
     assert "kept" not in soak.verdict_line(result)
+
+
+@pytest.fixture
+def trace_target(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(dev_rack, "require_own", lambda rack: None)
+    monkeypatch.setattr(dev_rack, "_listener_pid", lambda port: 423)
+    return dev_rack.Rack("sealed", 7781, 7791)
+
+
+def test_stacks_are_local_and_only_function_names_survive(stand_in, trace_target, monkeypatch):
+    stand_in["fail"] = [("POST /hook", soak.TIMED_OUT)]
+
+    def trace(argv, **kwargs):
+        assert argv == ["pstack", "-s", "-n", "-M", "16", "423"]
+        assert kwargs["timeout"] == 5 and kwargs["stderr"] == subprocess.DEVNULL
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            b"lwp: 42, name: private\n#0  0x0 in poll!(private) in /private/lib.so\n"
+            b"#1  0xab in Py_Call%() at private.c:31\n#2  0x2 in bad/name()\n#0  0xf in read()\n",
+        )
+
+    monkeypatch.setattr(subprocess, "run", trace)
+    result = soak.run(300, stacks=True, keep_under=stand_in["keep_under"], say=lambda line: None)
+    saved = json.loads((stand_in["keep_under"].parent / result["kept"]["dir"] / "result.json").read_text())
+    assert saved["bridge_stacks"] == {"status": "captured", "threads": [["poll", "Py_Call"], ["read"]]}
+    assert "bridge_stacks" not in result and not result["flat"]
+
+
+def test_stacks_flag_skips_a_broken_seal(stand_in, monkeypatch):
+    sessions = iter([[], ["soak-leftover"]])
+    monkeypatch.setattr(soak, "soak_sessions_on_default_server", lambda: next(sessions))
+    monkeypatch.setattr(soak, "state_dir", lambda: stand_in["keep_under"].parent)
+    monkeypatch.setattr(soak, "bridge_stacks", lambda *_: pytest.fail("tracing a broken seal"))
+    assert soak.main(["--minutes", "5", "--stacks", "--tldrack", "tldrack"]) == 1
+    saved = json.loads(next(stand_in["keep_under"].glob("*/result.json")).read_text())
+    assert "the seal broke" in saved["verdict"][0] and "bridge_stacks" not in saved
+
+
+def test_native_frame_bounds():
+    stack = b"#0  0x0 in poll()\n" + b"#1  0x1 in read()\n" * 30
+    assert soak.native_frames(stack * 100) == [["poll"] + ["read"] * 15] * 32
+
+
+def test_stacks_refuse_live_missing_replaced_or_foreign_targets(trace_target, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: pytest.fail("unsafe trace"))
+    refused = {"status": "unverified"}
+    assert soak.bridge_stacks(dev_rack.Rack("live", 7681, 7682), 423) == refused
+    assert soak.bridge_stacks(trace_target, None) == refused
+    assert soak.bridge_stacks(trace_target, 424) == refused
+
+    def foreign(rack):
+        raise dev_rack.RackError("foreign port")
+
+    monkeypatch.setattr(dev_rack, "require_own", foreign)
+    assert soak.bridge_stacks(trace_target, 423) == refused
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert soak.bridge_stacks(trace_target, 423) == {"status": "unsupported"}
+
+
+@pytest.mark.parametrize("problem", ["missing", "denied", "timeout"])
+def test_unavailable_stacks_do_not_fail_the_run(trace_target, monkeypatch, problem):
+    def trace(argv, **kwargs):
+        if problem == "missing":
+            raise FileNotFoundError
+        if problem == "timeout":
+            raise subprocess.TimeoutExpired(argv, 5)
+        return subprocess.CompletedProcess(argv, 1, b"#0  0x0 in poll()")
+
+    monkeypatch.setattr(subprocess, "run", trace)
+    assert soak.bridge_stacks(trace_target, 423) == {"status": "timeout" if problem == "timeout" else "unavailable"}
 
 
 def test_only_the_newest_kept_runs_stay(tmp_path, monkeypatch):

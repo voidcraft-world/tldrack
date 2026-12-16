@@ -199,9 +199,9 @@ const menu_agent = computed(() => (menu.value ? agent_for(menu.value.session) : 
 const menu_items = computed<OfficeMenuItem[]>(() => {
     const agent = menu_agent.value;
     if (!agent) return [];
-    const armed = (['select', 'kill', 'pr', 'cleanup'] as const)
+    const armed = (['kill', 'pr', 'cleanup'] as const)
         .find((id: OfficeMenuItemId) => menu_arm.armed.value === office_menu_key(agent.session, id)) ?? null;
-    return office_menu(agent, office_worktree_for(rack.value, agent.session), armed, usable.value);
+    return office_menu(agent, office_worktree_for(rack.value, agent.session), armed, usable.value, rack.value?.inspector);
 });
 // An arm must not outlive its entry: a PR? that became CLEAN, a rack gone stale, a robot gone.
 watch(menu_items, (items) => {
@@ -247,10 +247,12 @@ function press_menu_item(item: OfficeMenuItem): void {
         return close_menu();
     }
     const action = item.id;
-    menu_arm.press(office_menu_key(session, action), () => {
+    const run = () => {
         emit('action', action, session);
         close_menu();
-    });
+    };
+    if (item.press === 'send') run();
+    else menu_arm.press(office_menu_key(session, action), run);
 }
 function on_menu_key(event: KeyboardEvent): void {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -730,6 +732,7 @@ function state_color(agent: OfficeAgent): string {
                     'office__menu-item--open': item.tone === 'open',
                     'office__menu-item--armed': item.armed,
                 }]"
+                :aria-haspopup="item.id === 'inspect' ? 'dialog' : undefined"
                 :disabled="item.press === 'none'"
                 @click="press_menu_item(item)"
             >

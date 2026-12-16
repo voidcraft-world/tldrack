@@ -99,7 +99,7 @@ const props = defineProps<{
     lead_decisions_target?: string | null;
     plan_target?: string | null;
 }>();
-const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions] }>();
+const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string] }>();
 
 const payload = ref<RackPayload | null>(null);
 import { mdiCheck, mdiClose, mdiCog, mdiTuneVariant, mdiCrownOutline, mdiOfficeBuildingOutline, mdiPause, mdiPauseCircle, mdiPauseCircleOutline, mdiPencilOutline, mdiStar, mdiStarOutline, mdiThumbsUpDown, mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal } from '../config/icons.ts';
@@ -302,7 +302,10 @@ watch(() => payload.value?.reachable, (reachable, before) => {
  *  engine/terminal/agent-office-link.ts — see the note there. */
 const office_relay = create_office_relay({
     on_select: (session) => send('select', session),
-    on_action: (action, session) => send(action, session),
+    on_action: (action, session) => {
+        if (action === 'inspect') emit('inspect', session);
+        else send(action, session);
+    },
     on_repo: (value) => send('repo', undefined, value),
 });
 function open_office(): void {
@@ -2263,6 +2266,8 @@ onUnmounted(() => {
                     v-else-if="chat_state === 'error'"> · chat ✗</template>
             </span>
         </div>
+
+        <slot name="inspector" />
 
         <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
             {{ payload.launch_notice }}

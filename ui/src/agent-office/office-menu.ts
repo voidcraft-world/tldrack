@@ -48,11 +48,16 @@ export function office_menu(
     worktree: WorktreeButtonRow | undefined,
     armed: OfficeMenuItemId | null,
     usable: boolean,
+    inspector = false,
 ): OfficeMenuItem[] {
     const items: OfficeMenuItem[] = [];
     // The focused session is already in the live pane: the rack's row drops its ▶ too.
     if (!agent.focused) {
         items.push({ id: 'select', label: '▶ OPEN', detail: 'Show in the rack’s live terminal',
+            press: usable ? 'send' : 'none', url: null, tone: null, armed: false });
+    }
+    if (inspector && agent.kind === 'agent') {
+        items.push({ id: 'inspect', label: 'INSPECT', detail: 'Show execution stack and state in rack',
             press: usable ? 'send' : 'none', url: null, tone: null, armed: false });
     }
     if (worktree && agent.kind === 'agent') {

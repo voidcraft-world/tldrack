@@ -131,6 +131,7 @@ from tldrack.attention import (
     running_descendants,
 )
 from tldrack.stuck import StuckDetector
+from tldrack.diagnostics import Diagnostics, describe, hook_reason, inspect_command, replay_command
 from tldrack import error_fix
 from tldrack.decisions import ANSWER_HOOK, DecisionLedger, ShadowJudge, capture_blocked, decisions_dir, doc_files
 from tldrack import paths
@@ -206,6 +207,8 @@ from tldrack.features import (
     PUBLIC_STATUS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
+    SESSION_INSPECTOR,
+    INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
 )
@@ -633,6 +636,8 @@ class StatusStore:
         fold_tasks: Callable[[dict | None], dict | None] | None = None,
         open_work: object = KEEP,
         fresh: object = KEEP,
+        event: str | None = None,
+        reported: str | None = None,
     ) -> dict:
         """Record a report; returns the previous entry ({} on first report).
 
@@ -683,6 +688,12 @@ class StatusStore:
                 "at": time.monotonic(),
                 **self._stamp_locked("hook"),
             }
+            entry = self._sessions[session]
+            entry["reason"] = (
+                hook_reason(event, reported or state, state) if event else f"A status report set the session to {state}."
+            )
+            if event:
+                entry["hook"] = (event, reported or state, entry["wall_at"])
             return previous
 
     def note_subagent_work(
@@ -737,6 +748,7 @@ class StatusStore:
                 "at": time.monotonic(),
                 **self._stamp_locked("hook"),
                 "wall_at": wall_at,
+                "reason": "A subagent reported work during this turn.",
             }
             return previous, state
 
@@ -747,6 +759,7 @@ class StatusStore:
         state: str,
         message: str | None,
         activity: object = KEEP_ACTIVITY,
+        reason: str = "The session index corrected the state.",
     ) -> dict | None:
         """Write a state the ARBITER derived, only if nothing wrote since it
         looked (`expect_seq` is the `seq` it read, None for "no entry").
@@ -772,6 +785,7 @@ class StatusStore:
                 "prompted": prompted_after(previous, state, KEEP),
                 "at": time.monotonic(),
                 **self._stamp_locked("index"),
+                "reason": reason,
             }
             return previous
 
@@ -923,6 +937,11 @@ class StatusStore:
             if entry is not None:
                 entry.update(_open_work_fields(entry, clear=True))
 
+    def state_report(self, session: str) -> dict:
+        with self._lock:
+            entry = self._sessions.get(session)
+            return {k: entry.get(k) for k in ("state", "reason", "hook", "source", "wall_at", "updated")} if entry else {}
+
     def versions(self) -> dict[str, dict]:
         """session → {state, seq, wall_at}: what the arbiter compares against."""
         with self._lock:
@@ -936,7 +955,8 @@ class StatusStore:
         monotonic (ages are differences); `wall_at` is compared with Claude's
         own epoch timestamps, so it has to be the wall clock."""
         self._seq += 1
-        return {"seq": self._seq, "wall_at": time.time(), "source": source}
+        now = time.time()
+        return {"seq": self._seq, "wall_at": now, "updated": now, "source": source}
 
     def get(self, session: str) -> dict:
         with self._lock:
@@ -1275,8 +1295,8 @@ def build_status_handler(
             ]
         return running_descendants(rows)
 
-    def stuck_of(row: dict) -> dict | None:
-        return stuck.evaluate(row["session"], row.get("state"), transcripts.tool_events(row["session"]))
+    def stuck_of(row: dict, inputs: dict[str, tuple[int, float]] | None = None) -> dict | None:
+        return stuck.evaluate(row["session"], row.get("state"), transcripts.tool_events(row["session"]), inputs=inputs)
 
     def notify_rows() -> list[dict]:
         """What the phone policy reads: the store's rows for LIVE sessions, each carrying `stuck`. A
@@ -1457,6 +1477,7 @@ def build_status_handler(
         children = children_now(sessions)
         checklist_rows = checklists.summaries() if checklists is not None else {}
         parked = loops.parked() if loops is not None else set()
+        capture_inputs: dict[str, tuple[int, float]] | None = {} if switches.on(INCIDENT_CAPTURE) else None
         classes = loops.last_class() if loops is not None else {}
         graded, labelled = store.graded_open_work(), store.labelled_open_work()
         for row in sessions:
@@ -1476,7 +1497,7 @@ def build_status_handler(
                 tree = row_field(row.get("cwd"), work_trees.get(row["session"]), tree_resolver)
                 if tree is not None:
                     row["work_tree"] = tree
-            if (reading := stuck_of(row)) is not None:
+            if (reading := stuck_of(row, capture_inputs)) is not None:
                 row["stuck"] = reading
             if lead_service is not None:  # `lead` on a lead row, `worker` on a worker row (lead/service.py)
                 row.update(lead_service.row_fields(row))
@@ -1525,6 +1546,13 @@ def build_status_handler(
                 field = next_steps.row_field(row)
                 if field is not None:
                     row["next_step"] = field
+        if capture_inputs is not None:
+            try:
+                diagnostics.observe(
+                    sessions, capture_inputs, lead_service.stall_seconds if lead_service else lead_stall.DEFAULT_STALL_SECONDS
+                )
+            except Exception as err:  # noqa: BLE001 — optional recording must never cost the rack a snapshot
+                click.echo(f"Incident capture failed ({type(err).__name__})", err=True)
         restorable = 0
         if records is not None:
             # Where each live session is, for a restore after a reboot. Rows
@@ -1560,6 +1588,8 @@ def build_status_handler(
         )
         return {
             "sessions": sessions,
+            SESSION_INSPECTOR: switches.on(SESSION_INSPECTOR),
+            INCIDENT_CAPTURE: switches.on(INCIDENT_CAPTURE),
             # Additive: old frontends and the Swift decoder ignore it. Starts from
             # the core's block (name, version, protocol) so this bridge answers
             # the same capability probe a stranger's does.
@@ -1792,6 +1822,12 @@ def build_status_handler(
         on_index=on_index,
         on_settled=refresh_turn_over_transcripts,
     )
+
+    def inspection(rows: list[dict], row: dict, live_read: bool) -> dict:
+        session = row["session"]
+        return describe(rows, row, store.state_report(session), arbiter, transcripts.open_agents(session), live_read=live_read)
+
+    diagnostics = Diagnostics(switches, inspection, arbiter, store.state_report)
 
     # session -> (token, transcript_path, conversation) of the turn the judge is reading, so a
     # verdict that lands can be kept for a restart against the exact turn it judged.
@@ -2526,6 +2562,7 @@ def build_status_handler(
             # refuse a no-cors browser GET — see _expensive_route_guard.
             "/events": "_route_events",
             "/activity": "_handle_activity",
+            "/diagnostics": "_handle_diagnostics",
             "/notify": "_handle_notify_state",
             "/capture": "_route_capture",
             "/wait": "_route_wait",
@@ -3068,6 +3105,7 @@ def build_status_handler(
                 return
             try:
                 view = switches.save(body)
+                diagnostics.clear_if_off()
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
@@ -4918,6 +4956,7 @@ def build_status_handler(
             # A turn that ends with work still running is `background`, not
             # `free` — decided HERE, before any client sees a free frame.
             # state_arbiter.py's refine_turn_end owns why.
+            reported = state
             state = refine_turn_end(state, event, lambda: background_now(session))
             # A Codex hook names its model in the payload and keeps its
             # transcript under CODEX_HOME — outside the allowlist, correctly,
@@ -5042,6 +5081,8 @@ def build_status_handler(
                 fold_tasks=lambda tasks: fold_task_event(event, payload, tasks),
                 open_work=None if clears_open_work else KEEP,
                 fresh=fresh_for_event(event, payload),
+                event=event,
+                reported=reported,
             )
             if permissions is not None:
                 self._note_permission(session, event, payload, profile_hint, transcript_path)
@@ -5289,6 +5330,13 @@ def build_status_handler(
             act = {"start": runs.start, "end": runs.end, "trace": runs.trace_post}[verb]
             status, body = act(caller, payload)
             self._send_json(status, body)
+
+        def _handle_diagnostics(self) -> None:
+            if not self._expensive_route_guard():
+                return
+            query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+            status, result = diagnostics.query(query, lambda: self.snapshot_payload()["sessions"])
+            self._send_json(status, result)
 
         def _handle_activity(self) -> None:
             """GET /activity?limit=N — recent transition entries, newest first,
@@ -6638,6 +6686,8 @@ def decisions_status() -> None:
         click.echo(f"  {row['session'] or '?':<16} {str(row['question'])[:60]:<60} → {row['answer']}")
 
 
+main.add_command(inspect_command)
+main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(plan_group)

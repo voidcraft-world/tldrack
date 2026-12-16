@@ -68,6 +68,7 @@ import {
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
+import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import { held_pane_arg } from '../engine/terminal/rack-view.ts';
 import {
     RENDER_OPTIONS_STORAGE_KEY,
@@ -83,6 +84,8 @@ import { create_pane_settle } from './pane-settle.ts';
 
 // History reads on demand, independently of rack polling and notification ownership.
 const AgentHistoryPane = defineAsyncComponent(() => import('./AgentHistoryPane.vue'));
+const SessionInspector = defineAsyncComponent(() => import('./SessionInspector.vue'));
+const inspect_session = ref<string | null>(null);
 const history_open = ref(false);
 const history_query = ref('');
 function open_history(query: string): void {
@@ -183,6 +186,12 @@ if (!remote) {
 const main_lost = computed<boolean>(() => lifecycle?.main_lost.value === true);
 
 const payload = ref<RackPayload | null>(null);
+const inspectable = computed(() => {
+    const data = payload.value;
+    if (!remote || !data?.reachable || !data.diagnostics || !data.focused || is_service_session(data.focused)) return null;
+    return data.focused;
+});
+watch(() => payload.value?.diagnostics?.mode, () => { inspect_session.value = null; });
 /** The main window has nothing registered to service an action. Structurally
  *  impossible on the HTTP feed, where the bridge answers directly and the
  *  transport always stamps `attached: true`: such a rack is never frozen, it is
@@ -491,7 +500,9 @@ const canvas_src = computed<string | null>(() =>
 const canvas_rack = computed(() => payload.value ? office_rack(payload.value) : null);
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
 function on_office_action(action: OfficeAction, session: string): void {
-    if (office_action_allowed(payload.value, action, session)) rack_transport.send(action, session);
+    if (!office_action_allowed(payload.value, action, session)) return;
+    if (action === 'inspect') inspect_session.value = session;
+    else rack_transport.send(action, session);
 }
 /** A REPO press from the Canvas office. Only while the rack carries a slot: the relay's rule, owned by
  *  engine/terminal/agent-office-link.ts — see the note there. The owner parses `value` itself. */
@@ -839,8 +850,16 @@ onBeforeUnmount(() => {
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
+                        @inspect="inspect_session = $event"
                         @update:render_options="apply_render"
                     >
+                        <template #inspector>
+                            <button v-if="inspectable" class="inspect-trigger" type="button" aria-haspopup="dialog"
+                                :title="`Inspect ${inspectable}`" @click="inspect_session = inspectable">
+                                <strong>Inspect</strong><span>{{ inspectable }}</span>
+                                <span>{{ payload?.diagnostics?.mode === 'capture' ? 'Incidents' : 'Why this state?' }} →</span>
+                            </button>
+                        </template>
                         <template #settings="{ open }">
                             <label v-if="!narrow" class="rack-window__placement">Canvas placement
                                 <select v-model="canvas_layout">
@@ -1000,6 +1019,10 @@ onBeforeUnmount(() => {
                 @resize="on_canvas_resize"
                 @dragging="on_canvas_dragging"
             />
+            <SessionInspector v-if="inspect_session && remote && payload?.diagnostics"
+                :key="inspect_session" :origin="remote.bridge_origin" :initial="inspect_session" :sessions="payload.sessions"
+                :ended="payload.diagnostics.ended" @close="inspect_session = null" />
+
             <AgentHistoryPane v-if="history_open" class="rack-window__history"
                 :key="history_query" :initial_query="history_query"
                 :style="{ left: narrow ? '0' : rack_width }" :bridge_origin="canvas_bridge_origin"
@@ -1060,6 +1083,25 @@ onBeforeUnmount(() => {
     color: #f4f7ff;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+.inspect-trigger {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+    border: 0;
+    border-bottom: 1px solid var(--rack-raised);
+    padding: 7px 10px;
+    color: var(--rack-text);
+    background: none;
+    font-family: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+.inspect-trigger:hover { background: var(--rack-raised); }
+.inspect-trigger span:first-of-type { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.inspect-trigger span:last-of-type { color: var(--color-accent-green); }
+@media (pointer: coarse) { .inspect-trigger { min-height: 44px; } }
 
 .rack-window__history {
     position: absolute;

@@ -383,6 +383,34 @@ describe('the rack-side relay', () => {
         assert.deepEqual(h.selected, ['vc-1']);
     });
 
+    test('Inspect targets the clicked robot without selecting it and rechecks live access', () => {
+        const h = harness();
+        const source: OfficeSource = {
+            ...payload, sessions: [row('a'), row('b'), row('gone', { live: false }), row('svc-vite')],
+            focused: 'a', diagnostics: { mode: 'both', ended: ['gone'] },
+        };
+        h.relay.push(source);
+        h.hear({ type: 'office:hello' });
+        const message = parse_office_message(h.posted[0]);
+        assert.ok(message?.type === 'office:rack' && message.rack.inspector);
+        assert.ok(!('diagnostics' in message.rack));
+        const inspect = (session: string) => h.hear({ type: 'office:action', action: 'inspect', session });
+        inspect('b');
+        inspect('gone');
+        inspect('svc-vite');
+        inspect('missing');
+        h.relay.push({ ...source, reachable: false });
+        inspect('b');
+        h.relay.push({ ...source, diagnostics: { mode: 'capture', ended: [] } });
+        inspect('b');
+        h.relay.push(payload);
+        inspect('a');
+        assert.deepEqual(h.acted, ['inspect b']);
+        assert.deepEqual(h.selected, []);
+        assert.equal(office_rack({ ...payload, diagnostics: { mode: 'live', ended: [] } }).inspector, true);
+        assert.equal(office_rack(payload).inspector, undefined);
+    });
+
     test('a menu verb comes back only when the rack it holds now allows it', () => {
         const h = harness();
         // Before any payload there is no rack to check against.
