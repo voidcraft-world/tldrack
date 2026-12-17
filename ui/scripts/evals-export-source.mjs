@@ -23,7 +23,7 @@ export const THEMES = ['light', 'dark'];
  * no panel for a block the file leaves null, so no figure is taken: a withheld `rack` (the
  * operator's own use, opt-in at `laya-lab bench --rack`) never reaches a PNG either.
  */
-export const FIGURE_BLOCK = { 'read-less': 'rack' };
+const FIGURE_BLOCK = { 'read-less': 'rack' };
 
 /** The figures one results file yields. */
 export function figures_for(results) {

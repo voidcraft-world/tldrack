@@ -24,12 +24,12 @@ import { nice_top } from './chart-geometry.ts';
 // --- Which file ---------------------------------------------------------------------------
 
 // Which file: owned by results-pick.ts — see the note there.
-export { FIXTURE_FILE, base_name, pick_results_file } from './results-pick.ts';
+export { pick_results_file } from './results-pick.ts';
 
 export type ParsedResults = { ok: true; results: BenchResults } | { ok: false; issues: string[] };
 
 /** The most issues a refused file prints: the first few name the fault, the rest repeat it. */
-export const ISSUES_SHOWN = 8;
+const ISSUES_SHOWN = 8;
 
 /** The file through its schema. A file that does not parse is refused whole: no panel draws from it. */
 export function parse_results(raw: unknown): ParsedResults {
@@ -75,7 +75,7 @@ export function default_focus(voters: readonly BenchVoter[]): string {
 }
 
 /** The colours a chart has for voters. A ninth voter is drawn in the neutral ink, never a made-up hue. */
-export const SERIES_SLOTS = 8;
+const SERIES_SLOTS = 8;
 
 /**
  * A voter's colour slot, 1 to `SERIES_SLOTS`, or null for the neutral ink. Slots go to the
