@@ -79,9 +79,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import soak  # noqa: E402
-import speed  # noqa: E402
-from ratchet import load, save  # noqa: E402
+import soak
+import speed
+from ratchet import load, save
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()

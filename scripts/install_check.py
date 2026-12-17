@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pack  # noqa: E402  (a sibling script, stdlib only)
+import pack  # (a sibling script, stdlib only)
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_MANIFEST = ROOT / "ui" / "package.json"

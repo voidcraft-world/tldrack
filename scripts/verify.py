@@ -18,11 +18,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+import quality
 from projects import ROOT, find_projects, matrix
 from repository_scan import LABELS, show_findings
 from scan_tables import BAD, GOOD, WARN, Report, badge, cell, clean
 
-RUFF = "ruff@0.17.7"
+RUFF = quality.RUFF
 PY = sys.executable
 
 
@@ -42,8 +43,21 @@ class Result:
     output: str
 
 
+def audit(name):
+    return Check(name, (PY, "scripts/quality.py", name, "--json"), report=True)
+
+
+def maintenance():
+    return [audit(name) for name in ("maintenance", "prose", "suppressions")]
+
+
+def weekly():
+    return [audit("mutation"), audit("repeat-tests"), audit("tool-versions")]
+
+
 def scans() -> list[Check]:
     return [
+        audit("dependencies"),
         Check("gitleaks", (PY, "scripts/scan_secrets.py")),
         Check("repository", (PY, "scripts/repository_scan.py", "--history", "--strict-links", "--json"), report=True),
         *[
@@ -76,6 +90,8 @@ def source_checks() -> list[Check]:
         Check("oxlint-types", ("npm", "run", "lint:types")),
         Check("vue", ("npm", "run", "lint:vue")),
         Check("prettier", ("npm", "run", "format:check")),
+        audit("workflow-lint"),
+        audit("architecture"),
         *scans(),
         Check("duplicates", (PY, "scripts/duplication.py", "--strict")),
     ]
@@ -93,6 +109,14 @@ def fixes() -> list[Check]:
 def plan(mode: str, project: str | None = None) -> list[list[Check]]:
     """Each batch runs in parallel. Separate writers, shared environments and the sealed rack."""
     lint = source_checks()
+    if mode == "maintenance":
+        return [maintenance()]
+    if mode == "architecture":
+        return [[audit("architecture")]]
+    if mode == "weekly":
+        return [weekly()]
+    if mode == "deep":
+        return [weekly(), [audit("type-health"), audit("android-lint")], [audit("components")], [audit("accessibility")]]
     if mode == "scans":
         return [scans()]
     if mode == "dupes":
@@ -136,8 +160,10 @@ def plan(mode: str, project: str | None = None) -> list[list[Check]]:
     ]
     return [
         [purity, *lint, workflow, Check("osv", (PY, "scripts/ci_osv.py", "--scanner", "osv-scanner"))],
+        [*maintenance(), *weekly()],
         unit,
         [counts, *types],
+        [audit("android-lint"), audit("components")],
         coverage,
         [Check("install", (PY, "scripts/first_run.py", "--root", "{install}"))],
         [Check("dev-rack", (PY, "scripts/dev_rack.py", "selftest", "--tldrack", "{cli}"))],
@@ -151,12 +177,14 @@ def plan(mode: str, project: str | None = None) -> list[list[Check]]:
             )
         ],
         [
+            audit("axe-report"),
             Check("journey-count", (PY, "scripts/ci_journeys.py", "ran")),
             Check("journey-verdict", (PY, "scripts/ci_journeys.py", "verdict"), report=True),
         ],
         [Check("pack", (PY, "scripts/pack.py", "--skip-install", "--out", "{release}"))],
         [
             Check("size", (PY, "scripts/bundle_size.py", "--check")),
+            Check("archive-drift", (PY, "scripts/architecture.py", "--archives", "{release}")),
             Check("release-install", (PY, "scripts/install_check.py", "{release}")),
         ],
     ]
@@ -196,7 +224,7 @@ def execute(check: Check, temp: Path) -> Result:
         if check.name == "install":
             cwd = temp / "checkout"
             fresh_checkout(cwd)
-        structured = check.name == "repository" or check.name.startswith("knip-")
+        structured = check.name in quality.SCANS or check.name == "repository" or check.name.startswith("knip-")
         proc = subprocess.run(
             argv,
             cwd=cwd,
@@ -211,7 +239,12 @@ def execute(check: Check, temp: Path) -> Result:
             (temp / (check.name + ".exit")).write_text(str(proc.returncode))
         output = proc.stdout or proc.stderr or ""
         status = "PASS" if proc.returncode == 0 else "REPORT" if check.report and proc.returncode == 1 else "FAIL"
-        if structured and scan_data(Result(check.name, status, 0, output)) is None:
+        data = scan_data(Result(check.name, status, 0, output)) if structured else None
+        if check.name in quality.SCANS and data is not None:
+            status = quality.verdict(data)
+            if (status == "FAIL") != bool(proc.returncode):
+                return Result(check.name, "FAIL", time.monotonic() - start, "Scanner exit code disagrees with report")
+        elif structured and data is None:
             status = "FAIL"
             output = proc.stderr or (output if not output.lstrip().startswith(("{", "[")) else "") or "No valid scan report."
     except (OSError, subprocess.SubprocessError) as exc:
@@ -220,12 +253,28 @@ def execute(check: Check, temp: Path) -> Result:
 
 
 def scan_data(result):
-    if result.name != "repository" and not result.name.startswith("knip-"):
+    if result.name not in quality.SCANS and result.name != "repository" and not result.name.startswith("knip-"):
         return None
     try:
         data = json.loads(result.output)
     except ValueError:
         return None
+    if result.name in quality.SCANS:
+        if not isinstance(data, list) or not data:
+            return None
+        for g in data:
+            if (
+                not isinstance(g, dict)
+                or g.get("status") not in quality.ORDER
+                or not isinstance(g.get("check"), str)
+                or not isinstance(g.get("note"), str)
+            ):
+                return None
+            if not isinstance(g.get("rows"), list) or not all(
+                isinstance(r, list) and len(r) == 2 and all(isinstance(v, str) for v in r) for r in g["rows"]
+            ):
+                return None
+        return data
     if not isinstance(data, dict):
         return None
     if result.name == "repository":
@@ -262,6 +311,11 @@ def knip_groups(data):
 
 def summary(result, data):
     if data is not None:
+        if result.name in quality.SCANS:
+            n = sum(len(g["rows"]) for g in data)
+            if len(data) == 1 and data[0]["note"]:
+                return data[0]["note"] + (f" · {n} findings" if n else "")
+            return f"{n} items · {len(data)} checks"
         if result.name == "repository":
             issues = sum(len(rows) for rows in data.values())
             return f"{issues} findings in {sum(bool(rows) for rows in data.values())} categories" if issues else "No findings"
@@ -340,13 +394,26 @@ def run(batches: list[list[Check]], temp: Path, jobs: int, verbose: bool, detail
             results.extend(finished[future] for future in order)
 
     failed = [r.name for r in results if r.status == "FAIL"]
-    reports = sum(r.status == "REPORT" for r in results)
-    passed = len(results) - len(failed) - reports
+    if summary_file := os.getenv("GITHUB_STEP_SUMMARY"):
+        with Path(summary_file).open("a") as out:
+            out.write("### Verification\n\n|Check|Result|Items|\n|---|---|---:|\n")
+            for r in results:
+                groups = scan_data(r) if r.name in quality.SCANS else None
+                if groups:
+                    out.writelines(f"|{g['check']}|{g['status']}|{len(g['rows'])}|\n" for g in groups)
+                else:
+                    out.write(f"|{r.name}|{r.status}|—|\n")
+            out.write("\n")
+    passed = sum(r.status == "PASS" for r in results)
+    reports = sum(r.status in ("REPORT", "REGRESSION") for r in results)
+    extra = "".join(
+        f", {count} {status.lower()}" for status in ("IMPROVED", "SKIPPED") if (count := sum(r.status == status for r in results))
+    )
     report.title(f"TLDRack  /  Verification  ·  {time.monotonic() - start:.1f}s")
-    results.sort(key=lambda result: ("FAIL", "REPORT", "PASS").index(result.status))
+    results.sort(key=lambda result: quality.ORDER.index(result.status))
     entries = [(r, scan_data(r)) for r in results]
     report.table(
-        f"{passed} passed, {len(failed)} failed, {reports} advisory",
+        f"{passed} passed, {len(failed)} failed, {reports} advisory{extra}",
         ("Result", "Check", "Time", "Summary"),
         [(badge(r.status), cell(r.name, "bold"), f"{r.seconds:.1f}s", summary(r, data)) for r, data in entries],
         right=(2,),
@@ -355,13 +422,15 @@ def run(batches: list[list[Check]], temp: Path, jobs: int, verbose: bool, detail
     if failed:
         report.line("Failed: " + ", ".join(failed), BAD)
     for result, data in entries:
-        if data is not None and result.name == "repository":
+        if data is not None and result.name in quality.SCANS:
+            quality.render(report, result.name, data, details or verbose)
+        elif data is not None and result.name == "repository":
             show_findings(report, data, True, details or verbose)
         elif data is not None:
             show_knip(report, result.name, data, details or verbose)
         elif result.status != "PASS" or verbose:
             show_diagnostics(report, result, verbose)
-    if not (details or verbose) and any(data and r.status == "REPORT" for r, data in entries):
+    if not (details or verbose) and any(data and r.status in ("REPORT", "REGRESSION", "FAIL", "IMPROVED") for r, data in entries):
         report.line("Use --details for every file, line and symbol.", "cyan")
     return int(bool(failed))
 
@@ -373,7 +442,11 @@ def main(argv: list[str] | None = None) -> int:
         "quick": "purity, Ruff and standard Oxlint",
         "lint": "all source checks and the workflow audit",
         "source": "source checks only (the CI lint job)",
-        "scans": "Gitleaks, documentation, Python, Git history and Knip",
+        "scans": "Gitleaks, documentation, Python, Git history, Deptry and Knip",
+        "architecture": "import boundaries, cycles, shared contracts, public API and release contents",
+        "maintenance": "source and documentation drift, suppressions, spelling and Markdown",
+        "deep": "weekly checks plus type baseline health, Android lint, Vue coverage and accessibility",
+        "weekly": "mutation, repeated tests and tool versions for scheduled CI",
         "dupes": "the three duplication scans",
         "tests": "root, project and Android unit tests",
         "all": "all local checks (default unless --fix)",

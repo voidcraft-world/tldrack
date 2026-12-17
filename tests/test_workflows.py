@@ -27,7 +27,7 @@ RELEASE = "release.yml"
 RELEASE_INSTALL = "release-install"
 #: Every kind with a file of its own. A new kind is a new name here, a stanza in `ci.yml` and a row in
 #: docs/TESTING.md, together.
-KINDS = ("android", "install", "zizmor", "osv", "codeql", "coverage", "size", "release-install", "journeys")
+KINDS = ("android", "install", "zizmor", "osv", "codeql", "coverage", "size", "release-install", "journeys", "maintenance")
 #: The one permission a kind adds, and the one kind that adds it.
 EXTRA_PERMISSIONS = {"codeql": {"contents": "read", "security-events": "write"}}
 #: The ceiling of the gate's wall-clock, held per job (docs/TESTING.md § Budgets).

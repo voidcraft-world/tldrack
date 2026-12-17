@@ -27,6 +27,8 @@ candidates=(
 for py in "${candidates[@]}"; do
   command -v "$py" >/dev/null 2>&1 || continue
   "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || continue
+  # The first compatible interpreter replaces this process.
+  # shellcheck disable=SC2093
   PYTHONPATH="$PLUGIN${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m worktree.cli "$@"
 done
 

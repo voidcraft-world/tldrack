@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import duplication as dup  # noqa: E402
+import duplication as dup
 
 
 def test_pairs_collapse_to_one_group():

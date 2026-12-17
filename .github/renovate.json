@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts\\/(covered|typecheck|quality|verify)\\.py$/", "/^\\.github\\/workflows\\/(ci|zizmor)\\.yml$/"],
+      "matchStrings": [
+        "(?<depName>actionlint-py|coverage|deptry|mutmut|mypy|pytest|ruff|shellcheck-py|typos|zizmor)(?:==|@)(?<currentValue>\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?)"
+      ],
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "pep440"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "groupName": "verification tools",
+      "schedule": ["before 6am on monday"],
+      "automerge": false
+    }
+  ]
+}

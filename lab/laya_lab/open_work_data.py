@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from collections.abc import Iterable, Iterator, Mapping
 
-from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
+from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab import clock
 from laya_lab.data import EVAL_PERCENT, jsonl_line, open_private, read_jsonl, state_bucket, write_jsonl
 from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows

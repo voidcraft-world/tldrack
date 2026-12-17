@@ -183,8 +183,11 @@ jobs:
   journeys:
     uses: ./.github/workflows/journeys.yml
 
+  maintenance:
+    uses: ./.github/workflows/maintenance.yml
+
   ci-ok:
-    needs: [purity, lint, projects, python, node, android, install, zizmor, osv, codeql, coverage, size, release-install, journeys]
+    needs: [purity, lint, projects, python, node, android, install, zizmor, osv, codeql, coverage, size, release-install, journeys, maintenance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -18,6 +18,7 @@
     "eslint-plugin-vue": "10.13.0",
     "jscpd": "5.4.3",
     "knip": "6.49.0",
+    "markdownlint-cli2": "0.24.2",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "3.10.3"

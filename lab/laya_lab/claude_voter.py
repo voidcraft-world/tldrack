@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Mapping, Sequence
 
-from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
+from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab.data import jsonl_line, open_private
 from laya_lab.golden import SUITES, Suite
 from laya_lab.metrics import at_cut, auc, fmt_num

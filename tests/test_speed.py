@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import speed  # noqa: E402
+import speed
 
 
 def test_the_median_of_an_odd_count_is_its_middle_value():

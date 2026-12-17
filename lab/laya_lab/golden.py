@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable
 from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
 from laya_lab import infer
 from laya_lab.data import atomic_write_text, jsonl_line, open_private
-from laya_lab.infer import laya_version  # noqa: F401  (re-exported: heldout and gate read it from here)
+from laya_lab.infer import laya_version  # (re-exported: heldout and gate read it from here)
 from laya_lab.metrics import SWEEP, at_cut, brier, ece, fmt_num, fmt_report_kappa, reliability, trust_at_cut
 from laya_lab.open_work_data import operator_fold, raw_state, read_sides
 from laya_lab.registry import (
@@ -54,7 +54,7 @@ from laya_lab.registry import (
     served_threshold,
 )
 from laya_bridge import files, lab_files, paths, review_log, rows
-from laya_bridge.paths import EVALS_DIRNAME  # noqa: F401  (re-exported)
+from laya_bridge.paths import EVALS_DIRNAME  # (re-exported)
 from tldrack import open_work
 
 #: The public suites (`paths.PUBLIC_GOLDEN_DIR` owns the location; read through it at call time).

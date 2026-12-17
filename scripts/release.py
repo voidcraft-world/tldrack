@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pack  # noqa: E402  (scripts/ is not a package)
+import pack  # (scripts/ is not a package)
 
 CONSUMERS_ENV = "TLDRACK_CONSUMERS"
 RELEASE_WORKFLOW = "release.yml"

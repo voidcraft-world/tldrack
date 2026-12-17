@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import projects  # noqa: E402
-from projects import Project, find_projects, projects_of  # noqa: E402
+import projects
+from projects import Project, find_projects, projects_of
 
 
 def make_tree(root: Path) -> None:

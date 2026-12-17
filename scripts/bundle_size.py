@@ -30,8 +30,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import ROOT  # noqa: E402
-from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
+from projects import ROOT
+from ratchet import add_flags, compare, load, report, save, tighten
 
 BASELINE = ROOT / "tests" / "size-baseline.json"
 CONFIG = ROOT / "ui" / "vite.config.ts"

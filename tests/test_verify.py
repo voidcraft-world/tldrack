@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import verify  # noqa: E402
+import verify
 
 
 def names(mode):
@@ -56,7 +56,7 @@ def test_advisory_cannot_hide_missing_tool(tmp_path):
 def test_scan_policy_in_ci():
     checks = {check.name: check for check in verify.plan("scans")[0]}
     assert checks.keys() <= names("source")
-    assert {name for name, check in checks.items() if check.report} == {"repository", "knip-ui", "knip-schemas"}
+    assert {name for name, check in checks.items() if check.report} == {"repository", "knip-ui", "knip-schemas", "dependencies"}
     assert not checks["gitleaks"].report
     assert "--strict-links" in checks["repository"].argv
 

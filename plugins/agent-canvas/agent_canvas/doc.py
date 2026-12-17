@@ -332,7 +332,7 @@ def _prune(doc: dict, issues: list[Issue]) -> bool:
         parent: object = doc
         for segment in path[:-1]:
             parent = parent[segment]  # type: ignore[index]
-        del parent[path[-1]]  # type: ignore[union-attr]
+        del parent[path[-1]]
     return True
 
 

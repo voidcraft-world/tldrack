@@ -341,7 +341,7 @@ class CanvasDesk:
                 session=session,
                 rev=canvas.rev,
                 line=line,
-                answers=dict(answers),  # type: ignore[arg-type]
+                answers=dict(answers),
                 reason="",
                 at=self._clock(),
             ),

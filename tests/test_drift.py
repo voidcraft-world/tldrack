@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import drift  # noqa: E402
+import drift
 
 KNOWN = drift.Known(
     events=frozenset({"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreToolUse"}),

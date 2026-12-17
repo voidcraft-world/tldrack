@@ -193,7 +193,7 @@ def follow_fit(on_progress: Callable[[dict[str, Any]], None] | None) -> Iterator
                 on_progress = None
                 print(f"[laya-lab] progress is no longer recorded ({type(error).__name__})", file=sys.stderr)
 
-    with contextlib.redirect_stdout(_Follow(sys.stdout, on_line)):  # type: ignore[type-var]
+    with contextlib.redirect_stdout(_Follow(sys.stdout, on_line)):
         yield
 
 

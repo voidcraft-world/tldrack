@@ -18,9 +18,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import install_check  # noqa: E402
-import pack  # noqa: E402
-from install_check import Package  # noqa: E402
+import install_check
+import pack
+from install_check import Package
 
 TOOLS = dict.fromkeys(install_check.TOOLS, "^1.0.0")  # invented ranges
 

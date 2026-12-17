@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import covered  # noqa: E402
-from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary  # noqa: E402
-from ratchet import compare  # noqa: E402
+import covered
+from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary
+from ratchet import compare
 
 SOURCE = textwrap.dedent(
     '''\

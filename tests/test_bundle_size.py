@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import bundle_size  # noqa: E402
-from bundle_size import TOTAL, first_loads, gzip_size, measure, pages, summary  # noqa: E402
-from ratchet import compare  # noqa: E402
+import bundle_size
+from bundle_size import TOTAL, first_loads, gzip_size, measure, pages, summary
+from ratchet import compare
 
 GARDEN = """<!doctype html>
 <html>

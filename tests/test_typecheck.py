@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import typecheck  # noqa: E402
+import typecheck
 
 
 def test_the_targets_are_a_projects_modules_and_packages_never_its_tests(tmp_path):
