@@ -48,7 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          persist-credentials: false  # no job here pushes; the token stays off the disk
+          persist-credentials: false
+          fetch-depth: 501  # recent history for the co-change report
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
@@ -57,7 +58,18 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Install types for the UI and schemas
         run: npm ci --prefix schemas --ignore-scripts && npm ci --prefix ui --ignore-scripts
-      - name: Check source, formatting and duplication
+      - name: Install checksum-verified Gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/scanners"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/scanners" gitleaks
+          echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
+      - name: Check source, formatting, secrets and repository health
         run: python3 scripts/verify.py --source
 
   projects:

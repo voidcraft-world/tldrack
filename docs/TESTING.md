@@ -213,17 +213,47 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py` | All local checks, including unit tests, types, coverage, install, browser journeys, packaging and size |
 | `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
 | `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
-| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier and duplication |
+| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication and repository scans |
 | `python3 scripts/verify.py --dupes` | Block, message and explanation duplicates only |
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
 
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
-The summary separates advisory results from failed checks. A failed check sets the exit status even if later
+The summary sorts failures first. Use `--details` for each scanner location and symbol.
+Knip counts files separately from exported values and types. The default diagnostics keep
+the beginning and end of a long failure. Use `--verbose` for all lines. Tables use Rich when
+available and a plain layout on minimal Python installations. A failed check sets the exit status even if later
 checks pass. The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
 Quickstart tools and `osv-scanner` on PATH. It runs the first install in a scratch copy of tracked files.
 Stage new source files first. The workflow audit uses online checks when a GitHub token is available.
 CodeQL and the cross-platform matrix run in GitHub Actions. Weekly checks and publishing are separate.
+
+### Repository scans
+
+Run `python3 scripts/verify.py --scans` from the root after the three npm installs above.
+Use Python 3.14 and Gitleaks 8.30.1 on PATH. The same batch runs during source checks.
+Existing purity, CodeQL and OSV checks remain separate.
+
+| Check | What to review | Policy |
+|---|---|---|
+| Gitleaks | Tracked working files, including test fixtures. Symlinks contribute their link text. No Git history or untracked files. | New hits and scanner errors fail |
+| Markdown | Inline local links and images, plus Markdown heading fragments. Code examples and external URLs are skipped. | Missing paths fail, fragment guesses report |
+| Knip | Unused files, exports, types, dependencies and import cycles in the UI and schemas | Report |
+| Python | Private module functions with no static references anywhere in the tree, and possible I/O in loops | Report |
+| Git history | Frequently edited files and pairs often edited together | Report |
+
+Gitleaks prints rule, file and line only. Each reviewed fixture in `tests/gitleaks-baseline.json`
+matches its path, rule and SHA-256 of the complete line once. Replacing the value or adding another
+copy triggers review. Keep exceptions limited to verified synthetic data.
+
+The two Knip configs declare the CLI and schema exporter launched by subprocesses.
+The UI also loads Roboto through CSS and pairs a declaration file with the evals exporter.
+Review candidates before deleting anything. Published exports, dynamic calls, plugins and CSS imports
+can look unused. Run `python3 scripts/repository_scan.py --history --json` for all rows. The last two
+numbers in a co-change row are shared commits and the smaller file count. A pair needs at least four
+shared commits and half the smaller count. A hotspot needs ten edits. The scan considers up to 500
+available non-merge commits and ignores changes touching over 15 files. Shallow clones have less evidence.
+Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict link violations exit 3.
 
 The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated
 messages within files and similar explanations across files. Tests, dependencies and build output are

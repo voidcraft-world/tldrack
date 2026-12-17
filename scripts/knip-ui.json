@@ -1,0 +1,5 @@
+{
+  "entry": ["scripts/repo-cli.ts"],
+  "ignore": ["scripts/evals-export-source.d.mts"],
+  "ignoreDependencies": ["@fontsource/roboto"]
+}
