@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import ratchet  # noqa: E402
+import ratchet
 
 
 def test_a_rise_fails_and_a_drop_is_reported():
@@ -25,7 +25,7 @@ def test_a_key_the_baseline_does_not_name_must_be_zero():
 
 
 def test_a_key_that_is_gone_counts_as_zero():
-    assert ratchet.compare({}, {"gone": 2}) == ([], ["gone"])
+    assert ratchet.compare({}, {"gone": 1}) == ([], ["gone"])
 
 
 def test_a_rise_inside_the_tolerance_passes_and_one_past_it_fails():
@@ -52,7 +52,7 @@ def test_an_unnamed_key_must_be_zero_at_any_slack():
 
 def test_a_negative_slack_is_refused():
     for room in ({"tolerance": -0.1}, {"slack": -1}):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="^tolerance and slack .*0 or more$"):
             ratchet.compare({}, {}, **room)
 
 

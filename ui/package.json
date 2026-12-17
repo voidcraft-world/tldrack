@@ -100,7 +100,9 @@
     "typecheck": "vue-tsc --noEmit -p .",
     "test": "node --import ./tests/register.mjs --test tests/unit/*.test.ts",
     "test:e2e": "node --import ./tests/register.mjs --test --test-concurrency=1 tests/e2e/*.e2e.ts",
-    "export:evals": "node scripts/export-evals.mjs"
+    "export:evals": "node scripts/export-evals.mjs",
+    "test:components": "vitest run --coverage && node tests/components/report.ts",
+    "test:accessibility": "node --import ./tests/register.mjs --test tests/e2e/accessibility.e2e.ts"
   },
   "dependencies": {
     "@fontsource/roboto": "^5.3.1",
@@ -122,16 +124,27 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vue/test-utils": "2.4.11",
     "fast-check": "^4.11.0",
+    "jsdom": "^29.1.1",
     "playwright": "^1.66.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.2",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.4.1"
   },
   "overrides": {
     "css-what": "^8.1.0",
-    "katex": "^0.18.10"
+    "katex": "^0.18.10",
+    "js-beautify": {
+      "glob": "^15.0.5"
+    },
+    "editorconfig": {
+      "minimatch": "11.0.13"
+    }
   }
 }

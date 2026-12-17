@@ -56,9 +56,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dev_rack  # noqa: E402
-from drift import wait_for_ports  # noqa: E402
-from ratchet import add_flags, compare, load, report, save, tighten  # noqa: E402
+import dev_rack
+from drift import wait_for_ports
+from ratchet import add_flags, compare, load, report, save, tighten
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tests" / "speed-baseline.json"

@@ -12,7 +12,7 @@ name) is held by the kind that owns it.
 **Mode.** A *gate* fails a pull request. A *report* runs on every pull request, shows its findings in the
 run summary and keeps its job green. A *weekly* kind never runs on a pull request: `scripts/weekly.py` runs
 it, started by a job on the operator's Mac that they install themselves (`python3 scripts/weekly.py --install`
-prints it).
+prints it). The separate maintenance workflow schedules its own short probes on GitHub.
 
 **A report joins the gate** when the condition its row names holds on `main`, and only while it passes
 there: a gate that is red on `main` fails every pull request. Joining is deleting its one line (§ The layout,
@@ -24,6 +24,12 @@ Every kind below is built. The command is what to type at the root of a checkout
 |---|---|---|---|---|---|
 | Purity | `tests/test_purity.py` | `python3 tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
 | Source checks | [Local verification](#local-verification) | `python3 scripts/verify.py --source` | `ci.yml` `lint` | gate | zero findings |
+| Architecture | `scripts/architecture.py` | `python3 scripts/verify.py --architecture` | `ci.yml` lint, archive check in `release-install.yml` | gate on boundaries, Laya contract and package contents, report cycles and API changes | `tests/schema-api-baseline.json` |
+| Maintenance | `scripts/maintenance.py` and `scripts/quality.py` | `python3 scripts/verify.py --maintenance` | `maintenance.yml` | advisory, scanner failures fail | `tests/suppressions-baseline.json` |
+| Mutation, stability and tool versions | `scripts/quality.py` | `python3 scripts/verify.py --weekly` | `maintenance.yml` Mondays or manual dispatch | advisory, consistent test failures fail | job summary |
+| Vue components | `ui/tests/components/` | `npm run test:components` in `ui/` | `coverage.yml` | gate | `ui/tests/components/missed-lines.json` |
+| Accessibility | `ui/tests/e2e/accessibility.e2e.ts` | `npm run test:accessibility` in `ui/` | `journeys.yml` | advisory | job summary |
+| Android lint | `scripts/quality.py` | `python3 scripts/quality.py android-lint` | `android.yml` | advisory | Gradle lint XML |
 | Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `python3 scripts/projects.py --run <dir> --kind python` (or `node`) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
 | Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `python3 scripts/typecheck.py`; `npm run typecheck` in `ui/` or `schemas/` | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
 | The root's own tests | `tests/` (this layout's test among them) | `uvx --from pytest==9.2.0 pytest -q tests` | `ci.yml` `purity` | gate | none |
@@ -129,7 +135,7 @@ both read the same gate.
 
 ## Names
 
-- **Browser journeys** are `ui/tests/e2e/*.e2e.ts`, run only by `npm run test:e2e` and `journeys.yml`. The
+- **Browser journeys** are `ui/tests/e2e/*.e2e.ts`, run together by `npm run test:e2e` and `journeys.yml`. The
   `ui` project's `test` script reads `tests/unit/*.test.ts`, and the edit hook and `npm test` run that
   script, so neither ever starts a browser. A journey file never ends in `.test.ts`.
 - **Property tests** are `test_property_*.py` and `property-*.test.ts`, inside the normal suites, so the
@@ -148,6 +154,11 @@ both read the same gate.
     bridge's suite gave every source file the same count. Without `--source`, pytest's temporary files
     enter the report under a new path each run, and a test file's own count moved with a retry's timing,
     so tests are never counted.
+  - **Vue** uses Vitest with V8 and Vue Test Utils. The report checks every component in `ui/src`.
+    Each exercised file has its own maximum missed lines. From `ui/`, run
+    `npm run test:components -- --tighten` to bank gains. Only use `--record` to replace
+    the limits after reviewing regressions. Removing a component test can drop a file to
+    zero covered lines, which also fails if that file was previously exercised.
   - **Node** counts from each file's set of covered lines, which was identical over three runs. The raw
     lcov is not byte-stable (hit counts and anonymous function names move), so it is never compared or
     kept. Node's coverage reads `.ts` by line and does not count `.vue` files.
@@ -214,6 +225,11 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
 | `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
 | `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication and repository scans |
+| `python3 scripts/verify.py --scans` | Gitleaks, Knip, documentation, Python, history and Deptry |
+| `python3 scripts/verify.py --architecture` | Python imports, shared contracts, schema declarations and release contents |
+| `python3 scripts/verify.py --maintenance` | Documentation drift, aging code, unused assets, tests, exceptions, suppressions, spelling and Markdown |
+| `python3 scripts/verify.py --weekly` | Bounded mutation and repeat runs plus public tool version lookups |
+| `python3 scripts/verify.py --deep` | Weekly probes, Android lint, mypy baseline health, component coverage and a sealed accessibility journey |
 | `python3 scripts/verify.py --dupes` | Block, message and explanation duplicates only |
 | `python3 scripts/verify.py --tests` | Unit tests. Add `--project ui`, `--project bridge` or `--project .` for one project or the root |
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
@@ -226,7 +242,7 @@ available and a plain layout on minimal Python installations. A failed check set
 checks pass. The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
 Quickstart tools and `osv-scanner` on PATH. It runs the first install in a scratch copy of tracked files.
 Stage new source files first. The workflow audit uses online checks when a GitHub token is available.
-CodeQL and the cross-platform matrix run in GitHub Actions. Weekly checks and publishing are separate.
+CodeQL and the cross-platform matrix run in GitHub Actions. The long-running `scripts/weekly.py` checks and publishing are separate.
 
 ### Repository scans
 
@@ -236,6 +252,7 @@ Existing purity, CodeQL and OSV checks remain separate.
 
 | Check | What to review | Policy |
 |---|---|---|
+| Deptry | Each Python source project. The lab reads three local siblings through `lab/laya_lab/siblings.py`. Lockfile matches can identify indirect dependencies without importing them. | Missing imports fail. Unused, dev-only and indirect dependencies report |
 | Gitleaks | Tracked working files, including test fixtures. Symlinks contribute their link text. No Git history or untracked files. | New hits and scanner errors fail |
 | Markdown | Inline local links and images, plus Markdown heading fragments. Code examples and external URLs are skipped. | Missing paths fail, fragment guesses report |
 | Knip | Unused files, exports, types, dependencies and import cycles in the UI and schemas | Report |
@@ -258,3 +275,39 @@ Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict li
 The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated
 messages within files and similar explanations across files. Tests, dependencies and build output are
 excluded. `npm run duplicates` reports locations. The verifier uses `--strict` so a finding fails the check.
+
+
+### Reviewing maintenance findings
+
+The ordinary source check runs actionlint with ShellCheck, scans the shell entry points
+and enforces static package boundaries. Imports under functions or type-only branches
+are excluded from startup cycles. The Laya checks compare selected enum values and
+request fields across Python, TypeScript and Kotlin. Review a public API change in
+the source and regenerate the declaration hashes with
+`python3 scripts/architecture.py --record-api`. The release job compares both tarballs
+with their allowed contents after packaging.
+
+The result table distinguishes a failed check from advisory findings. REGRESSION and
+IMPROVED compare a measured count to its recorded limit. SKIPPED means a prerequisite
+was absent. A scanner crash or malformed report fails verification. Use `--details`
+for locations and reasons.
+
+- Maintenance reports TODOs at least 90 days old, files of at least 500 lines growing
+  by 200 or more over the last 50 first-parent commits, asset names missing from source,
+  switches with no consumer, stale settings, CLI examples and environment docs, duplicate
+  tests, skip markers and expired exceptions. Git history, literal references and static
+  analysis have limits. Confirm candidates before deleting anything.
+- Typos and markdownlint inspect tracked files. RUF100 includes rules disabled by
+  configuration. Retain useful reasons and bank reductions with
+  `python3 scripts/quality.py suppressions --tighten`. Unused type ignores count
+  against the normal mypy baseline.
+- Mutation testing changes only a disposable copy of the baseline comparison function.
+  The repeat probe compares individual outcomes across three executions of the verifier,
+  repository scan and ratchet tests. These probes sample the suite.
+- The version check sends public tool names to PyPI. A self-hosted Renovate instance
+  can use `.github/renovate.json` to group command pins separately from Dependabot.
+  Enabling that service is optional. Checksum-pinned release binaries still need review.
+- Deep checks need the normal project installs, Chromium and the sealed rack prerequisites.
+  Set `ANDROID_HOME` for Android lint. The full run uses the existing mypy gate and
+  collects accessibility results from the browser journeys once. Axe stores only screen
+  names, rule metadata and counts in `ui/output/accessibility.json`.

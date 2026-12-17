@@ -62,6 +62,9 @@ jobs:
       - name: Pack both tarballs from this commit
         if: inputs.mode == 'local'
         run: python3 scripts/pack.py --out "$RUNNER_TEMP/release"
+      - name: Compare packaged contents to the release contract
+        if: inputs.mode == 'local'
+        run: python3 scripts/architecture.py --archives "$RUNNER_TEMP/release"
       - name: Install, build and type-check the packed tarballs
         if: inputs.mode == 'local'
         run: python3 scripts/install_check.py "$RUNNER_TEMP/release"

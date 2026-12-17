@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import check_archive  # noqa: E402
-import pack  # noqa: E402
-import release  # noqa: E402
+import check_archive
+import pack
+import release
 
 NPM = shutil.which("npm")
 NOREPLY = "someone" + release.NOREPLY_SUFFIX  # invented

@@ -17,10 +17,17 @@ can import the same modules as a package.
 
 ```bash
 npm ci
-npm run build        # writes dist/
-npm test             # the unit tests, with node's own test runner
-npm run typecheck    # vue-tsc
+npm run build              # writes dist/
+npm test                   # Node unit tests
+npm run test:components    # Vue component tests and line coverage
+npm run test:accessibility # axe on the sealed rack, also included in npm run test:e2e
+npm run typecheck          # vue-tsc
 ```
+
+For the browser prerequisites and CI policy, see [Testing](../docs/TESTING.md).
+The component suite uses jsdom 29 and Vue Test Utils 2.4 to support Node 22.18.
+The glob override covers only the formatter pulled in by Vue Test Utils. Its default
+glob release is deprecated and its deprecation notice fails the purity check.
 
 `tldrack up` runs the build when `dist/` is missing, and the bridge then serves it:
 `http://127.0.0.1:7682/`. A page talks to the origin that served it, so there is nothing to

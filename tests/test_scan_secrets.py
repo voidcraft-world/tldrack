@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import scan_secrets as scan  # noqa: E402
+import scan_secrets as scan
 
 
 def test_fixture_is_content_bound_and_counted(tmp_path):

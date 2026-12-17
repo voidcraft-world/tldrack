@@ -43,6 +43,9 @@ def badge(status):
     label, style = {
         "PASS": ("✓ PASS", GOOD),
         "REPORT": ("! REVIEW", WARN),
+        "REGRESSION": ("↑ REGRESSION", "bold dark_orange"),
+        "IMPROVED": ("↓ IMPROVED", ACCENT),
+        "SKIPPED": ("– SKIPPED", MUTED),
         "FAIL": ("× FAIL", BAD),
     }[status]
     return cell(label, style)

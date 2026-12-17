@@ -36,7 +36,7 @@ from laya_bridge.paths import (
     ALIASES,
     CHECKPOINTS_DIRNAME,
     DATA_DIRNAME,  # noqa: F401 (re-exported)
-    HISTORY_MAX,  # noqa: F401 (re-exported)
+    HISTORY_MAX,  # (re-exported)
     LEGACY_REGISTRY_VERSION,
     MODELS_FILENAME,
     REGISTRY_VERSION,

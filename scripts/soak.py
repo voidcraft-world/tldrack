@@ -197,8 +197,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dev_rack  # noqa: E402
-import speed  # noqa: E402
+import dev_rack
+import speed
 
 #: The page's poll of `/snapshot`: `ui/src/config/terminal-status-flags.ts` `poll_interval_ms`.
 PAGE_POLL_SECONDS = 3.0

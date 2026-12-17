@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import first_run  # noqa: E402
+import first_run
 
 README_TEXT = first_run.README.read_text()
 

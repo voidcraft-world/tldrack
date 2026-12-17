@@ -27,7 +27,7 @@ import os
 from pathlib import Path
 
 try:
-    from compression import zstd as _zstd  # type: ignore[import-not-found]
+    from compression import zstd as _zstd
 except ImportError:  # pragma: no cover — interpreters before 3.14
     _zstd = None
 

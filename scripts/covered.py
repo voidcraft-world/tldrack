@@ -58,12 +58,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import ROOT, Project, projects_at  # noqa: E402
-from projects import find_projects as _find_projects  # noqa: E402
-from ratchet import compare, load, project_parser, report, save, tighten  # noqa: E402
-from typecheck import NOT_SOURCE, targets  # noqa: E402
+from projects import ROOT, Project, projects_at
+from projects import find_projects as _find_projects
+from ratchet import compare, load, project_parser, report, save, tighten
+from typecheck import NOT_SOURCE, targets
 
-import pack  # noqa: E402
+import pack
 
 COVERAGE = "coverage==7.18.0"
 BASELINE = ROOT / "tests" / "coverage-baseline.json"

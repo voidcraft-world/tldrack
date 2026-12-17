@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import dev_rack  # noqa: E402
-import soak  # noqa: E402
+import dev_rack
+import soak
 
 WARMUP = 120.0
 STEP = 10.0

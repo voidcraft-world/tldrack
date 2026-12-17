@@ -47,6 +47,8 @@ jobs:
       - name: The unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Android lint report
+        run: python3 scripts/quality.py android-lint
       - name: Every test ran
         if: always()
         # The JUnit totals to the run summary, and red on an empty run only: owned by scripts/ci_android.py

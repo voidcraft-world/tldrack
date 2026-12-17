@@ -321,7 +321,7 @@ class _Handler(BaseHTTPRequestHandler):
         answer = self.server.app.respond(
             self.command,
             self._raw_target(),
-            headers,  # type: ignore[attr-defined]
+            headers,
             self.rfile.read,
             proven=proven,
         )

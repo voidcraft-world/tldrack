@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_archive  # noqa: E402  (a sibling script, stdlib only)
+import check_archive  # (a sibling script, stdlib only)
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_SLUG = "voidcraft-world/tldrack"

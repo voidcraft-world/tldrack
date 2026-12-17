@@ -4,8 +4,8 @@
 #
 # Laya is never proposed. `lab` and `plugins/laya/runtime` pin `laya[serve]` exactly (their
 # pyproject.toml owns why), so neither directory is listed, and the `ignore` below holds if one ever is.
-# The tool versions written into commands (ruff, pytest, mypy, coverage, zizmor, osv-scanner) are
-# not manifests: no updater reads them, and they move by hand.
+# Tool pins in Python and workflows are covered by the optional .github/renovate.json.
+# Release binaries move together with their checksums by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions

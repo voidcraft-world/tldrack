@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import ci_apt  # noqa: E402
-import first_run  # noqa: E402
+import ci_apt
+import first_run
 
 PLANNED_BYTES = ci_apt.planned_bytes  # the real one: the autouse fixture below replaces the module's
 

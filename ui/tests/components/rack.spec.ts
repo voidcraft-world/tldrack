@@ -1,0 +1,224 @@
+import { mount, flushPromises } from '@vue/test-utils';
+import { nextTick } from 'vue';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
+import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY } from '../../src/agent-rack/agent-canvas.ts';
+import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
+import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
+import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
+import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
+
+// Real Vue tree, synthetic bridge. No network, terminal or host actions leave the test.
+const listeners = new Set<(payload: RackPayload) => void>();
+const send = vi.fn<RackTransport['send']>();
+const dispose = vi.fn();
+const transport = {
+    send,
+    dispose,
+    subscribe(listener: (payload: RackPayload) => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+    },
+};
+vi.mock('../../src/agent-rack/rack-http-transport.ts', () => ({ create_http_transport: () => transport }));
+
+const rows: RackPayload = {
+    focused: 'alpha',
+    max_sessions: 8,
+    reachable: true,
+    summary: 'two agents',
+    sessions: [
+        { session: 'alpha', live: true, state: 'busy', repo: 'project', starred: true },
+        { session: 'beta', live: true, state: 'free', repo: 'project', starred: false },
+    ],
+    profiles: [
+        {
+            id: 'shell',
+            label: 'Shell',
+            kind: 'shell',
+            default: true,
+            hooks_ok: null,
+            cli_found: true,
+            model_label: null,
+            usage: null,
+            standing: null,
+        },
+    ],
+};
+
+async function update(data: Partial<RackPayload> = {}) {
+    for (const listener of listeners) listener({ ...rows, ...data });
+    await nextTick();
+}
+
+beforeEach(() => {
+    localStorage.clear();
+    set_office_enabled(false); // WebGL belongs to the sealed browser journey.
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('{}', { status: 404 }))
+    );
+    vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        }
+    );
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.close = vi.fn();
+});
+afterEach(() => {
+    listeners.clear();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+});
+
+function list() {
+    const open_history = vi.fn();
+    const view = mount(AgentRackComponent, { props: { transport, open_history } });
+    const names = () => view.findAll('.row__name').map((n) => n.text());
+    return { view, names, open_history };
+}
+
+test('a search temporarily reveals folded rows and Enter carries the query to history', async () => {
+    const { view, names, open_history } = list();
+    await update();
+    expect(names()).toEqual(['beta', 'alpha']);
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(names()).toEqual([]);
+    const search = view.get('input[type=search]');
+    await search.setValue('BET');
+    expect(names()).toEqual(['beta']);
+    await search.trigger('keydown.enter');
+    expect(open_history).toHaveBeenCalledWith('BET');
+    await search.trigger('keydown.esc');
+    expect(names()).toEqual([]);
+    await view.get('.rack__star-filter').trigger('click');
+    expect(names()).toEqual(['alpha']);
+    expect(view.get('.rack__star-filter').attributes('aria-pressed')).toBe('true');
+    await view.get('.rack__star-filter').trigger('click');
+    expect(names()).toEqual([]);
+});
+
+test('a press selects another session, then rename waits for the pane and validates the draft', async () => {
+    const { view } = list();
+    await update();
+    await view.get('[aria-label="Show session beta in the terminal"]').trigger('click');
+    expect(send.mock.calls.find(([action]) => action === 'select')?.[1]).toBe('beta');
+    await update({ focused: 'beta', pane_loading: 'beta' });
+    await view.get('button.row__name').trigger('click');
+    expect(view.find('.row__rename').exists()).toBe(false);
+    await update({ focused: 'beta' });
+    const input = view.get('.row__rename');
+    await input.setValue('invalid name');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(view.get('.row__rename-error').text()).toBeTruthy();
+    expect(send.mock.calls.some(([a]) => a === 'rename')).toBe(false);
+    await input.setValue('better');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(send).toHaveBeenCalledWith('rename', 'beta', 'better');
+    expect(view.find('.row__rename').exists()).toBe(false);
+});
+
+test('a vanished row or a cancelled rename invalidates a pending kill confirmation', async () => {
+    const { view } = list();
+    await update({ sessions: [rows.sessions[0]] });
+    const press = () => view.get('.row__btn--danger').trigger('click');
+    await press();
+    await update({ sessions: [], focused: null });
+    await update({ sessions: [rows.sessions[0]] });
+    await press();
+    await view.get('.row__name').trigger('click');
+    await view.get('.row__rename').trigger('keydown', { key: 'Escape' });
+    await press();
+    expect(send.mock.calls.some(([a]) => a === 'kill')).toBe(false);
+    await press();
+    expect(send.mock.calls.filter(([a]) => a === 'kill').map(([, name]) => name)).toEqual(['alpha']);
+});
+
+test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
+    const { view } = list();
+    const path = '/work/docs';
+    const launch_directories = {
+        state: { directories: [{ label: 'Docs', path }], default_path: path, bridge_path: path },
+        saving: false,
+        error: null,
+        saved: false,
+    };
+    await update({ launch_directories, launch_cwd: true });
+    await view.get('[aria-label="New session in Docs"]').trigger('click');
+    await view.get('.rack__chip').trigger('click');
+    expect(send).toHaveBeenCalledWith('new', undefined, JSON.stringify({ profile: 'shell', cwd: path }));
+    await update({ attached: false });
+    expect(view.get('.rack__chip').attributes('disabled')).toBeDefined();
+});
+
+test('the window keeps a single live frame, follows focus and persists split choices', async () => {
+    const view = mount(AgentRackWindow);
+    const frame = view.get('iframe.rack-window__term');
+    const arg = () => new URL(frame.attributes('src') ?? '').searchParams.get('arg');
+    expect(frame.attributes('src')).toBe('about:blank');
+    await update();
+    await flushPromises();
+    expect(arg()).toBe('alpha');
+    expect(document.title).toContain('two agents');
+    await update({ focused: 'beta' });
+    expect(arg()).toBe('beta');
+    expect(view.findAll('iframe.rack-window__term')).toHaveLength(1);
+    const grip = view.get('.rack-window__grip');
+    await grip.trigger('keydown.right');
+    expect(Number(localStorage.getItem(SPLIT_STORAGE_KEY))).toBeGreaterThan(0);
+    await grip.trigger('keydown.home');
+    await view.get('[aria-label="Quick view"]').trigger('click');
+    const placement = view.get('.rack-window__placement select');
+    await placement.setValue('under');
+    expect(localStorage.getItem(CANVAS_LAYOUT_KEY)).toBe('under');
+    const canvas = view.get('.canvas--under');
+    await canvas.get('.canvas__grip').trigger('keydown.up');
+    expect(localStorage.getItem(CANVAS_SIZE_KEY)).toContain('under_px');
+    await placement.setValue('off');
+    expect(view.find('.canvas').exists()).toBe(false);
+    expect(arg()).toBe('beta');
+    view.unmount();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(listeners.size).toBe(0);
+});
+
+test('a narrow rack exposes soft keys only on the terminal pane', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const view = mount(AgentRackWindow);
+    await update();
+    const [list_button, terminal_button] = view.findAll('.mobilebar__panes button');
+    await terminal_button.trigger('click');
+    expect(view.findAll('.mobilebar__key').map((key) => key.text())).toEqual(['ESC', 'TAB', '^C', '↑', '↓']);
+    await list_button.trigger('click');
+    expect(view.find('.mobilebar__keys').exists()).toBe(false);
+});
+
+test('the canvas opens an activity breakdown, remembers its cutoff and can hide it', async () => {
+    const view = mount(AgentRackWindow);
+    await update();
+    await vi.waitFor(() => expect(view.find('.activity-map .tools').exists()).toBe(true), { timeout: 5000 });
+    const map = view.get('.activity-map');
+    await map.get('.tools button').trigger('click');
+    expect(map.findAll('ul li')).toHaveLength(10);
+    await map.get('[aria-haspopup="dialog"]').trigger('click');
+    expect(map.get('dialog img').attributes('src')).toMatch(/^data:image/);
+    await map.get('select').setValue('5');
+    expect(localStorage.getItem('tldrack:activity-limit')).toBe('5');
+    const map_toggle = view.get('.canvas__view-toggle');
+    await map_toggle.trigger('click');
+    expect(view.find('.activity-map').exists()).toBe(false);
+    expect(map_toggle.attributes('aria-pressed')).toBe('false');
+    await map_toggle.trigger('click');
+    expect(map_toggle.attributes('aria-pressed')).toBe('true');
+    const grip = view.get('[aria-label="Resize Artifacts and activity map"]');
+    await grip.trigger('keydown.up');
+    expect(localStorage.getItem('tldrack:canvas-section-height:details')).toBeTruthy();
+    await grip.trigger('keydown.home');
+    expect(localStorage.getItem('tldrack:canvas-section-height:details')).toBeNull();
+});

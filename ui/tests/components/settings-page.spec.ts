@@ -1,0 +1,162 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, expect, test, vi } from 'vitest';
+import SettingsPage from '../../src/settings/SettingsPage.vue';
+import { LAST_TAB } from '../../src/settings/settings-tabs.ts';
+
+const original_url = location.href;
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    history.replaceState(null, '', original_url);
+    localStorage.clear();
+});
+
+const update = {
+    supported: true,
+    branch: 'main',
+    head: '1c169f8',
+    behind: 1,
+    available: true,
+    incoming: [{ sha: 'abcdef0', subject: 'Fix launch menu' }],
+};
+
+async function open_settings(tab: string, handlers: Record<string, () => Response> = {}) {
+    const writes: [string, unknown][] = [];
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+        const path = new URL(url).pathname;
+        const method = options.method ?? 'GET';
+        if (method === 'POST') writes.push([path, JSON.parse(String(options.body))]);
+        const reply = handlers[method + ' ' + path];
+        if (reply) return reply();
+        if (path === '/update') return Response.json(update);
+        if (path === '/features') return Response.json({ features: [] });
+        return Response.json({}, { status: 404 });
+    });
+    history.replaceState(null, '', '/settings.html#' + tab);
+    const page = mount(SettingsPage, { attachTo: document.body });
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    return { page, writes };
+}
+
+test('keyboard search, tab focus and mobile navigation follow the same selected section', async () => {
+    const { page, writes } = await open_settings('help');
+    const search = page.get<HTMLInputElement>('input[type=search]');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
+    expect(document.activeElement).toBe(search.element);
+    await search.setValue('no-such-control');
+    expect(page.get('[role=status]').text()).toContain('No matches');
+    await search.trigger('keydown', { key: 'Escape' });
+    expect(search.element.value).toBe('');
+    await search.setValue('font');
+    await search.trigger('keydown', { key: 'Enter' });
+    const panel = page.get('[role=tabpanel]');
+    expect(document.activeElement).toBe(panel.element);
+    expect(panel.attributes('aria-label')).toBe('Terminal');
+    await page.get('#st-tab-appearance').trigger('keydown', { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(page.get('#st-tab-layout').element);
+    expect(location.hash).toBe('#layout');
+    expect(localStorage.getItem(LAST_TAB)).toBe('layout');
+    await page.get('select[aria-label="Settings section"]').setValue('help');
+    expect(panel.text()).toContain('Keyboard shortcuts');
+    expect(writes).toEqual([]);
+});
+
+test('doctor expands passing checks, confirms a hook repair, and re-reads the verdict', async () => {
+    let fixed = false;
+    const { page, writes } = await open_settings('setup', {
+        'GET /doctor': () =>
+            Response.json({
+                exit: 0,
+                verdict: fixed ? 'Ready' : 'Review hooks',
+                sections: [
+                    {
+                        title: 'Tools',
+                        checks: [
+                            { name: 'Terminal', level: 'ok' },
+                            {
+                                name: 'Hooks',
+                                level: fixed ? 'ok' : 'warn',
+                                detail: 'Profile setup',
+                                action: { kind: 'install-hooks', profile: 'writer' },
+                            },
+                        ],
+                    },
+                ],
+            }),
+        'POST /profiles/install-hooks': () => {
+            fixed = true;
+            return Response.json({ ok: true, changed: true, message: 'Hooks installed' });
+        },
+    });
+    const card = page.get('[aria-labelledby=st-doctor-title]');
+    expect(card.text()).toContain('One check needs attention');
+    expect(card.findAll('.sd-check')).toHaveLength(1);
+    await card.get('.st-picks button').trigger('click');
+    expect(card.findAll('.sd-check')).toHaveLength(2);
+    const install = card.get('.sd-check--warn button');
+    await install.trigger('click');
+    expect(install.text()).toBe('INSTALL?');
+    expect(writes).toEqual([]);
+    await install.trigger('click');
+    await flushPromises();
+    expect(writes).toEqual([['/profiles/install-hooks', { profile: 'writer' }]]);
+    expect(card.text()).toContain('Hooks installed');
+    expect(card.text()).toContain('No outstanding warnings');
+});
+
+test('checking for updates and changing automatic checks do not apply a pending update', async () => {
+    const { page, writes } = await open_settings('setup', {
+        'POST /update': () => Response.json({ ...update, checked_at: Math.floor(Date.now() / 1000) }),
+        'POST /features': () => Response.json({ error: 'Updates disabled' }, { status: 403 }),
+    });
+    const card = page.get('[aria-labelledby=st-update-title]');
+    expect(card.get('.st-commit').text()).toContain('Fix launch menu');
+    const [check, apply] = card.findAll('.st-card__head button');
+    await apply.trigger('click');
+    expect(apply.text()).toContain('?');
+    expect(writes).toHaveLength(0);
+    await check.trigger('click');
+    await flushPromises();
+    expect(writes).toEqual([['/update', { action: 'check' }]]);
+    await card.get('.sd-cell__name').trigger('click');
+    expect(card.find('#st-update-auto-detail').exists()).toBe(true);
+    const auto = card.get('input');
+    await auto.setValue(true);
+    await flushPromises();
+    expect(writes[1]).toEqual(['/features', { set: { auto_update: true } }]);
+    expect(auto.element.checked).toBe(false);
+    expect(card.text()).toContain('Updates disabled');
+});
+
+test('discarding a pending plugin change restores only the saved switch and never restarts the bridge', async () => {
+    const plugin = {
+        key: 'plugin:devices',
+        group: 'plugins',
+        title: 'Devices',
+        does: 'Lists devices.',
+        cost: 'Local polling.',
+        without: 'No device list.',
+        applies: 'restart',
+        pending: true,
+        on: false,
+        lite: false,
+        state: 'loaded',
+    };
+    const { page, writes } = await open_settings('plugins', {
+        'GET /features': () => Response.json({ builtins: ['history'], features: [plugin] }),
+        'POST /features': () => Response.json({ builtins: ['history'], features: [{ ...plugin, pending: false, on: true }] }),
+    });
+    expect(page.text()).toContain('BUILT IN');
+    const discard = page.get('.st-sample button');
+    await discard.trigger('click');
+    expect(discard.text()).toBe('Confirm discard');
+    await page.get('.st-sample button:last-child').trigger('click');
+    expect(writes).toEqual([]);
+    await discard.trigger('click');
+    await discard.trigger('click');
+    await flushPromises();
+    expect(writes).toEqual([['/features', { set: { 'plugin:devices': true } }]]);
+    expect(page.find('.st-sample').exists()).toBe(false);
+    expect(page.get('input[role=switch]').attributes('aria-label')).toBe('Devices');
+});

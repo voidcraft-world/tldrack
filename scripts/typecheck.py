@@ -24,8 +24,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import ROOT, SKIP_DIRS, find_projects, projects_at  # noqa: E402
-from ratchet import compare, load, project_parser, report, save, tighten  # noqa: E402
+from projects import ROOT, SKIP_DIRS, find_projects, projects_at
+from ratchet import compare, load, project_parser, report, save, tighten
 
 MYPY = "mypy==2.4.1"
 BASELINE = ROOT / "tests" / "mypy-baseline.json"

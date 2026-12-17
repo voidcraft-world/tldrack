@@ -69,7 +69,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dev_rack  # noqa: E402 — a sibling script, not a package
+import dev_rack  # a sibling script, not a package
 
 ROOT = dev_rack.ROOT
 README = ROOT / "README.md"
