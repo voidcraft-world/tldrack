@@ -18,7 +18,7 @@ export type HistoryField = (typeof HISTORY_FIELDS)[number];
 /** The most buckets a series may carry: the route's own cap. A longer array is malformed, not detailed. */
 export const HISTORY_MAX_POINTS = 288;
 
-export type HistorySeries = Record<HistoryField, (number | null)[]>;
+type HistorySeries = Record<HistoryField, (number | null)[]>;
 
 export interface DeviceHistory {
     name: string;
@@ -45,7 +45,7 @@ export function parse_series(raw: unknown): (number | null)[] {
     return Array.isArray(raw) && raw.length <= HISTORY_MAX_POINTS ? raw.map(value_or_null) : [];
 }
 
-export function parse_series_set(raw: unknown): HistorySeries {
+function parse_series_set(raw: unknown): HistorySeries {
     const doc = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     return Object.fromEntries(HISTORY_FIELDS.map((field) => [field, parse_series(doc[field])])) as HistorySeries;
 }

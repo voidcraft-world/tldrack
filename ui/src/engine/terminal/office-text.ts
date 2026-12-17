@@ -70,7 +70,7 @@ export function text_texture(
 }
 
 /** A nameplate's height per line, office units. */
-export const NAMEPLATE_LINE_HEIGHT = 0.26;
+const NAMEPLATE_LINE_HEIGHT = 0.26;
 
 /**
  * A floating nameplate: `lines` on a dark translucent plate, or, `focused`, every line

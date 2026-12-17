@@ -252,7 +252,7 @@ const INTO_THE_FILE =
     'If the file already has a "plugins" object, the plugin’s entry goes inside it. That file is the operator’s own: no page writes it.';
 
 /** The sentence around the line to add, for its title. */
-export const SETTING_LINE_TIP = `Add this to settings.json in the bridge’s config directory. ${INTO_THE_FILE} Then RESTART BRIDGE.`;
+const SETTING_LINE_TIP = `Add this to settings.json in the bridge’s config directory. ${INTO_THE_FILE} Then RESTART BRIDGE.`;
 
 /** What a row shows under itself when it needs a setting only the file can say. */
 export interface SettingAsk {

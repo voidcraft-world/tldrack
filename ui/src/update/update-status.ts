@@ -46,7 +46,7 @@ export const RUN_SETTLE_MS = 10_000;
 
 const NOTICE_DETAIL_CHARS = 140;
 
-export interface UpdateRun {
+interface UpdateRun {
     action: UpdateAction;
     started_ms: number;
     /** `run_mark` of the view the run started from: a later idle view that differs is the run's result. */
@@ -56,7 +56,7 @@ export interface UpdateRun {
 }
 
 /** What the last run this page started came to. */
-export interface UpdateFinish {
+interface UpdateFinish {
     action: UpdateAction;
     restarted: boolean;
 }
@@ -100,7 +100,7 @@ export function initial_update_state(tracks_page: boolean): UpdateState {
 }
 
 /** The fields a run changes when it does anything at all. */
-export function run_mark(view: UpdateView | null): string {
+function run_mark(view: UpdateView | null): string {
     return view ? JSON.stringify([view.boot_id, view.checked_at, view.head, view.page.id, view.error, view.check_error]) : '';
 }
 

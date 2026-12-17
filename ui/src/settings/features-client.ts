@@ -21,15 +21,14 @@ import { z } from 'zod';
 
 import { bridge_read, bridge_write, type BridgeResult } from './bridge-call.ts';
 
-export const FEATURE_APPLIES = ['now', 'restart'] as const;
-export type FeatureApplies = (typeof FEATURE_APPLIES)[number];
+const FEATURE_APPLIES = ['now', 'restart'] as const;
 
 /** What became of a plugin's directory at the bridge's last start. */
-export const PLUGIN_STATES = ['loaded', 'idle', 'off', 'failed', 'skipped'] as const;
+const PLUGIN_STATES = ['loaded', 'idle', 'off', 'failed', 'skipped'] as const;
 export type PluginLoadState = (typeof PLUGIN_STATES)[number];
 
 /** What the settings file on disk says of a plugin's own `enabled`, in the bridge's four words. */
-export const SETTING_SAID = ['yes', 'no', 'silent', 'unreadable'] as const;
+const SETTING_SAID = ['yes', 'no', 'silent', 'unreadable'] as const;
 export type SettingSaid = (typeof SETTING_SAID)[number];
 
 const WORD_CHARS = 120;

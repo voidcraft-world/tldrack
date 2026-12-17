@@ -203,7 +203,7 @@ const COMPACT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFra
 
 /** Past this many characters a line, a paste's line count undersells it (a few long paragraphs), so the label says
  *  its size too. */
-export const LONG_LINE_CHARS = 120;
+const LONG_LINE_CHARS = 120;
 
 function count(n: number, one: string, many: string, at_least = false): string {
     return `${COUNT.format(n)}${at_least ? '+' : ''} ${n === 1 && !at_least ? one : many}`;

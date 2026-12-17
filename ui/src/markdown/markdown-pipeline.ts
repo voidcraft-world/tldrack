@@ -12,7 +12,7 @@ import { escape_html } from '../utils/trusted-html.ts';
 import { render_task_box } from './markdown-purify.ts';
 
 // The sanitizer config and the task-box glyph: owned by `markdown-purify.ts` — see the note there.
-export { MARKDOWN_PURIFY_CONFIG, render_task_box } from './markdown-purify.ts';
+export { MARKDOWN_PURIFY_CONFIG } from './markdown-purify.ts';
 
 export interface ProseRenderResult {
     /** marked output with each ```mermaid fence replaced by a placeholder div. */

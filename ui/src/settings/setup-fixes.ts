@@ -123,7 +123,7 @@ export type LinkDoor = { kind: 'features' };
 /** A door that does the whole fix with one request of its own, pressed twice. */
 export type PostDoor = { kind: 'install-hooks'; profile: string } | { kind: 'next-step'; mode: NextStepSwitch };
 /** The last step of a fix: RESTART BRIDGE, on the row (the header owns why it is no link). */
-export type RestartFix = { kind: 'restart' };
+type RestartFix = { kind: 'restart' };
 export type CheckDoor = PostDoor | LinkDoor | RestartFix;
 
 /** Where a link door goes, and what its button says; null for a door that is a button. */

@@ -66,7 +66,7 @@ import { display_state_color } from '../../config/terminal-status-flags.ts';
 import { should_animate } from '../../config/fui-motion-flags.ts';
 
 /** The REPO view's motion, in one place. */
-export const REPO_MOTION = {
+const REPO_MOTION = {
     /** The water runs. False holds it still. */
     water: true,
     /** One held frame of the water. */

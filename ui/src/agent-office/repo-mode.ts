@@ -50,7 +50,7 @@ export const MODE_HUE: Readonly<Record<OfficeMode, string>> = {
     repo: ISLAND_HUES.handled,
 };
 
-export interface ModeSwitchWord {
+interface ModeSwitchWord {
     mode: OfficeMode;
     label: 'OFFICE' | 'REPO';
     /** The current view's word: bright, bold, in its hue. */

@@ -30,12 +30,12 @@ import { poller_io, type BaseUrl, type PollerIoDeps } from './worktree-client.ts
 
 export const TRIAL_ARMS_ROUTE = '/ledger/trial-arms';
 /** The bridge's named samples (`trial_arms.py` `SAMPLES`); the first is its default. */
-export const TRIAL_SAMPLES = ['phase2', 'all'] as const;
+const TRIAL_SAMPLES = ['phase2', 'all'] as const;
 export type TrialSample = (typeof TRIAL_SAMPLES)[number];
 /** The arms, in the order they are drawn. */
-export const TRIAL_ARM_NAMES = ['on', 'off'] as const;
-export type TrialArmName = (typeof TRIAL_ARM_NAMES)[number];
-export const TRIAL_COHORTS = ['lead', 'worker', 'plain'] as const;
+const TRIAL_ARM_NAMES = ['on', 'off'] as const;
+type TrialArmName = (typeof TRIAL_ARM_NAMES)[number];
+const TRIAL_COHORTS = ['lead', 'worker', 'plain'] as const;
 /** A read walks transcripts on the bridge: a longer budget than a status poll's. */
 const TRIAL_TIMEOUT_MS = 30_000;
 const ERROR_CHARS = 200;
@@ -80,7 +80,7 @@ export interface TrialReport {
     indexed_at: Figure;
 }
 
-export type TrialStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
+type TrialStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
 
 /** The payload's `trial_arms`: present only while the runner is on (`RackPayload.trial_arms`). */
 export interface TrialArmsView {
@@ -121,7 +121,7 @@ function counts<K extends string>(raw: unknown, keys: readonly K[]): Record<K, n
 }
 
 /** One arm, or null when a count the section draws is absent: the section then says it could not read the arm. */
-export function parse_trial_arm(raw: unknown): TrialArm | null {
+function parse_trial_arm(raw: unknown): TrialArm | null {
     if (!is_object(raw) || !is_object(raw.rack) || !is_object(raw.per_conversation)) return null;
     const top = counts(raw, [
         'conversations',

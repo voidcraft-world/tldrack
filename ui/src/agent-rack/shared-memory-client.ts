@@ -53,10 +53,10 @@ import { watch_page_return } from './page-return.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
 /** The switch's key in `GET /features`. */
-export const SHARED_MEMORY_FEATURE = 'shared_memory';
+const SHARED_MEMORY_FEATURE = 'shared_memory';
 
 /** Where the operator's own findings live: OBSERVATIONS shows these, ALL every key. */
-export const OBSERVATIONS_PREFIX = 'observations/';
+const OBSERVATIONS_PREFIX = 'observations/';
 
 /** How soon the rack notices the switch moved: `feature-switch.ts` owns the pace. */
 export const MEMORY_SWITCH_POLL_MS = FEATURE_SWITCH_POLL_MS;
@@ -94,19 +94,19 @@ export function create_memory_switch(deps: MemorySwitchDeps): MemorySwitch {
 
 // ── one page ─────────────────────────────────────────────────────────────────
 
-export type MemoryFetchResult =
+type MemoryFetchResult =
     | { kind: 'ok'; reply: MemoryListReply }
     /** 404: a bridge from before the route. */
     | { kind: 'missing' }
     | { kind: 'failed'; error: string };
 
-export interface MemoryPageRequest {
+interface MemoryPageRequest {
     prefix: string;
     before?: number;
 }
 
 /** One page of the rack scope, newest first. Never throws. */
-export async function fetch_memory_page(base_url: BaseUrl, request: MemoryPageRequest, fetch_impl: FetchImpl): Promise<MemoryFetchResult> {
+async function fetch_memory_page(base_url: BaseUrl, request: MemoryPageRequest, fetch_impl: FetchImpl): Promise<MemoryFetchResult> {
     const query = memory_query({ scope: 'rack', prefix: request.prefix, limit: MEMORY_PAGE_SIZE, before: request.before });
     let response: Response;
     try {
@@ -141,7 +141,7 @@ export type MemoryListing = 'observations' | 'all';
  *   missing  this bridge has no `/memory` route.
  *   failed   the last read failed; `error` says why, and `rows` keeps what was read before it.
  */
-export type MemoryStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
+type MemoryStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
 
 export interface MemoryRow {
     key: string;
@@ -172,12 +172,12 @@ export interface MemoryView {
 }
 
 /** A value as a reader sees it whole. */
-export function memory_text(value: MemoryValue): string {
+function memory_text(value: MemoryValue): string {
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
 /** A value on one line. */
-export function memory_preview(value: MemoryValue): string {
+function memory_preview(value: MemoryValue): string {
     const line = (typeof value === 'string' ? value : JSON.stringify(value)).replace(/\s+/g, ' ').trim();
     return line.length > MEMORY_PREVIEW_CHARS ? `${line.slice(0, MEMORY_PREVIEW_CHARS - 1)}…` : line;
 }
@@ -202,7 +202,7 @@ export function memory_key_label(key: string, listing: MemoryListing): string {
 // ── the section's owner ──────────────────────────────────────────────────────
 
 /** What the rack sends as the `'memory'` action's value. Explicit, never a toggle: a relayed press lands once. */
-export const MEMORY_ACTIONS = ['open', 'close', 'observations', 'all', 'more'] as const;
+const MEMORY_ACTIONS = ['open', 'close', 'observations', 'all', 'more'] as const;
 export type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 export function parse_memory_action(value: unknown): MemoryAction | null {

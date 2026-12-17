@@ -19,7 +19,7 @@ export interface FenceLine {
     info: string;
 }
 
-export function fence_line(line: string): FenceLine | null {
+function fence_line(line: string): FenceLine | null {
     const match = FENCE_LINE.exec(line);
     if (!match) return null;
     const info = match[2].trim();

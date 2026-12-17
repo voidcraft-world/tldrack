@@ -67,7 +67,7 @@ export interface OfficeMachine {
 }
 
 /** Which way a battery moves: `ac_draining` is draining with the charger connected (the charger is losing). */
-export type OfficeFlow = 'charging' | 'draining' | 'ac_draining' | 'full' | 'holding';
+type OfficeFlow = 'charging' | 'draining' | 'ac_draining' | 'full' | 'holding';
 const FLOWS: readonly OfficeFlow[] = ['charging', 'draining', 'ac_draining', 'full', 'holding'];
 
 export interface OfficeBoardData {
@@ -241,7 +241,7 @@ export function parse_office_board(raw: unknown): OfficeBoardData | undefined {
 export const BOARD_COLORS = { head: '#8ccdaa', text: '#c9d3d8', dim: '#7d898f', warn: '#f8c146', bad: '#ff7b72' } as const;
 
 /** Past this a window is close to its cap: the LAUNCH chip's own threshold. */
-export const BOARD_WARN_PCT = 80;
+const BOARD_WARN_PCT = 80;
 
 function level_color(...levels: (number | null)[]): string {
     return levels.some((level) => level !== null && level >= BOARD_WARN_PCT) ? BOARD_COLORS.warn : BOARD_COLORS.text;

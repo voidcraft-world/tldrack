@@ -16,16 +16,16 @@
 import type { Parameters } from 'fast-check';
 
 /** The gate's seed. Any fixed number would do; changing it changes every example the gate draws. */
-export const GATE_SEED = 0x7d1a_c4e3;
+const GATE_SEED = 0x7d1a_c4e3;
 /** The gate's example count per property. */
-export const GATE_RUNS = 100;
+const GATE_RUNS = 100;
 
-export const PROPERTY_RUNS_ENV = 'PROPERTY_RUNS';
-export const PROPERTY_SEED_ENV = 'TLDRACK_PROPERTY_SEED';
+const PROPERTY_RUNS_ENV = 'PROPERTY_RUNS';
+const PROPERTY_SEED_ENV = 'TLDRACK_PROPERTY_SEED';
 
 /** The seed and run count the environment asks for: the gate's, or the weekly run's. Throws on a value
  *  that is not one, so a typo in the weekly job fails loudly instead of quietly running the gate. */
-export function property_choice(env: NodeJS.ProcessEnv = process.env): { seed: number; num_runs: number; random: boolean } {
+function property_choice(env: NodeJS.ProcessEnv = process.env): { seed: number; num_runs: number; random: boolean } {
     const runs_text = env[PROPERTY_RUNS_ENV]?.trim() ?? '';
     const seed_text = env[PROPERTY_SEED_ENV]?.trim() ?? '';
     let num_runs = GATE_RUNS;

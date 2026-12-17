@@ -36,10 +36,10 @@ import { post_bridge_json } from './bridge-post.ts';
 import { laya_base_url } from '../decide/laya-local-client.ts';
 
 /** A needle shorter than this matches too much ("Waiting."); longer than the cap gains nothing and risks a fold seam. */
-export const NEEDLE_MIN = 24;
+const NEEDLE_MIN = 24;
 export const NEEDLE_CHARS = 100;
 /** A verdict is asked ~1–2 s after its message is written; a quarter hour covers a slow judge and a clock skew. */
-export const MATCH_WINDOW_S = 15 * 60;
+const MATCH_WINDOW_S = 15 * 60;
 const TIMEOUT_MS = 8_000;
 
 type Message = HistoryConversation['messages'][number];
@@ -147,9 +147,9 @@ export async function load_threads(ask: ThreadsAsk): Promise<ThreadsResult> {
 }
 
 /** An ingest run takes ~1.7 s: the first re-ask lands after it, the second catches a run that queued behind another. */
-export const REASK_MS: readonly number[] = [3_000, 6_000];
+const REASK_MS: readonly number[] = [3_000, 6_000];
 /** One ingest wake per this, page-wide, however many loads ask for one. */
-export const INGEST_EVERY_MS = 60_000;
+const INGEST_EVERY_MS = 60_000;
 
 export interface IngestPacer {
     /** True (and the slot is spent) when an ingest may be woken now. */

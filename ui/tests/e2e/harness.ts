@@ -44,13 +44,13 @@ const REPO_DIR = resolve(UI_DIR, '..');
 const DEV_RACK = join(REPO_DIR, 'scripts', 'dev_rack.py');
 const VITE = join(UI_DIR, 'node_modules', 'vite', 'bin', 'vite.js');
 /** Where a failure's screenshots and trace go: `output/` is git-ignored (the root's .gitignore). */
-export const OUTPUT_DIR = join(UI_DIR, 'output', 'e2e');
+const OUTPUT_DIR = join(UI_DIR, 'output', 'e2e');
 
 /** The variable that names a browser executable to use instead of Playwright's own. */
-export const BROWSER_ENV = 'TLDRACK_E2E_BROWSER';
+const BROWSER_ENV = 'TLDRACK_E2E_BROWSER';
 const INSTALL_LINE = `cd ui && npx playwright install chromium   (or set ${BROWSER_ENV} to a Chromium executable)`;
 /** The sealed rack's one launch profile: dev_rack.py `SHELL_PROFILE` owns it. */
-export const SHELL_PROFILE_ID = 'shell';
+const SHELL_PROFILE_ID = 'shell';
 /** How long a journey waits for the page to show something before it calls it missing. */
 export const UI_TIMEOUT_MS = 15_000;
 
@@ -355,7 +355,7 @@ export async function session_dir(session: string): Promise<string> {
 // to a canvas, so its text is never in the DOM.
 
 /** The rack's terminal frame. */
-export const TERMINAL_FRAME = 'iframe.rack-window__term';
+const TERMINAL_FRAME = 'iframe.rack-window__term';
 
 /** The `?arg=` the rack's terminal frame is on, raw (an attach-only one keeps its `attach:`), or
  *  null while the frame is blank. */
@@ -372,7 +372,7 @@ export function arg_session(arg: string | null): string | null {
 
 /** Every ROW of the terminal in `frame`, scrollback included, right-trimmed; [] before ttyd's page
  *  has made its terminal. A row is cut at the terminal's width, as `capture_pane`'s rows are. */
-export async function terminal_rows(frame: Frame): Promise<string[]> {
+async function terminal_rows(frame: Frame): Promise<string[]> {
     return frame.evaluate(() => {
         const term = (window as unknown as { term?: { buffer: { active: { length: number; getLine(i: number): { translateToString(trim: boolean): string } | undefined } } } }).term;
         if (!term) return [];
@@ -395,7 +395,7 @@ export async function terminal_rows(frame: Frame): Promise<string[]> {
  * joining keeps the text, dropping spaces keeps it comparable. Read row by row, a check that a line
  * is shown misses one that is, and a check that it is NOT shown misses half of one that is.
  */
-export function unwrapped(rows: readonly string[]): string {
+function unwrapped(rows: readonly string[]): string {
     return rows.join('').replace(/\s+/g, '');
 }
 
