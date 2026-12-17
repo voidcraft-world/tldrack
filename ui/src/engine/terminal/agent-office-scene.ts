@@ -14,7 +14,7 @@
  * nameplate's name only; chrome (room outlines, labels, the selection outline) is the
  * one mint.
  *
- * MOTION, all of it in HELD STEPS, never eased (`OFFICE_MOTION`). The lamp of an
+ * ROBOT MOTION, all of it in HELD STEPS, never eased (`OFFICE_MOTION`). The lamp of an
  * agent blocked at its prompt pulses (the alarm). Every agent that wants you, that
  * one and a lead with decisions waiting alike, hops behind its chair
  * with one hand up, waving: a standing robot is easy to miss across a full floor,
@@ -198,6 +198,9 @@ function office_parts() {
     };
 }
 
+const ROBOT_SCALE = 1.22;
+const ROBOT_WIDTH = 0.78;
+const ROBOT_DEPTH = 0.55;
 /** A standing robot's legs, and how far it steps back behind its chair to stand. */
 const ROBOT_LEG = 0.56;
 const STAND_BACK = 0.45;
@@ -228,6 +231,7 @@ class OfficeRig {
     readonly hitbox: Mesh;
     private readonly robot = new Group();
     private readonly furniture = new Group();
+    private readonly surfaces: Mesh<BoxGeometry>[] = [];
     private readonly outline = office_outline(PALETTE.chrome);
     private focused = false;
     private idle = false;
@@ -247,6 +251,9 @@ class OfficeRig {
     private readonly label_origin = new Vector3();
     private readonly label_size = new Vector2();
     private label_lines = 1;
+    private placement?: LabelPlacement;
+    private readonly label_goal = new Vector3();
+    private label_scale = 1;
     private label_alpha = 1;
     private label_target_alpha = 1;
     private readonly leader = new Line(
@@ -282,7 +289,7 @@ class OfficeRig {
         this.deck.add(this.furniture);
         this.screen_material = new MeshBasicMaterial({ color: PALETTE.screen_off });
         this.lamp_material = new MeshBasicMaterial({ color: 0xffffff });
-        const add = (geometry: BufferGeometry, x: number, y: number, z: number, parent: Object3D = this.furniture): Mesh => {
+        const add = (geometry: BoxGeometry, x: number, y: number, z: number, parent: Object3D = this.furniture): Mesh<BoxGeometry> => {
             const mesh = new Mesh(geometry, solid);
             mesh.position.set(x, y, z);
             parent.add(mesh);
@@ -304,11 +311,11 @@ class OfficeRig {
             }
         } else {
             // The desk: the agent sits on its −z side, the monitor stands on its +z half.
-            add(parts.desk_top, 0, g.desk_height - 0.03, 0);
+            this.surfaces.push(add(parts.desk_top, 0, g.desk_height - 0.03, 0));
             add(parts.desk_leg, -g.desk_width / 2 + 0.05, (g.desk_height - 0.06) / 2, 0);
             add(parts.desk_leg, g.desk_width / 2 - 0.05, (g.desk_height - 0.06) / 2, 0);
             add(parts.monitor_stand, 0, g.desk_height + 0.11, 0.2);
-            add(parts.monitor, 0, g.desk_height + 0.52, 0.2);
+            this.surfaces.push(add(parts.monitor, 0, g.desk_height + 0.52, 0.2));
             // The chair.
             const seat_z = -g.seat_offset_z;
             add(parts.seat, 0, 0.45, seat_z);
@@ -346,11 +353,13 @@ class OfficeRig {
                 this.legs.push(leg);
             }
             this.robot.position.set(0, 0, seat_z + 0.04);
+            this.robot.scale.setScalar(ROBOT_SCALE);
             this.robot.name = 'robot';
             this.deck.add(this.robot);
         }
 
         const screen = new Mesh(parts.screen, this.screen_material);
+        screen.name = 'desk-screen';
         if (kind === 'service') {
             screen.position.set(0, g.server_height - 0.3, g.server_depth / 2 + 0.01);
         } else {
@@ -414,10 +423,16 @@ class OfficeRig {
         this.waiting = agent.pose === 'waiting' && this.kind === 'agent';
         const standing = this.waiting || this.idle;
         // Both standing poses reach the floor; only a waiting robot steps behind its chair.
-        this.robot_y = standing ? ROBOT_LEG - SEATED_BODY_BOTTOM : 0;
+        this.robot_y = standing ? ROBOT_SCALE * (ROBOT_LEG - SEATED_BODY_BOTTOM) : SEATED_BODY_BOTTOM * (1 - ROBOT_SCALE);
         this.robot.position.set(0, this.robot_y, -OFFICE_GEOMETRY.seat_offset_z + (this.waiting ? -STAND_BACK : 0.04));
         if (this.kind === 'agent') {
-            this.hitbox.scale.set(this.idle ? 0.7 / OFFICE_GEOMETRY.desk_width : 1, 1, this.idle ? 0.5 / DESK_FOOTPRINT.depth : 1);
+            const height = 1.56 * ROBOT_SCALE + this.robot_y + (this.waiting ? OFFICE_MOTION.hop_height : 0);
+            this.hitbox.scale.set(
+                this.idle ? ROBOT_WIDTH / OFFICE_GEOMETRY.desk_width : 1,
+                height / 1.9,
+                this.idle ? ROBOT_DEPTH / DESK_FOOTPRINT.depth : 1
+            );
+            this.hitbox.position.y = height / 2;
             this.hitbox.position.z = this.idle ? this.robot.position.z : DESK_FOOTPRINT.centre_z;
         }
         for (const leg of this.legs) leg.visible = standing;
@@ -486,8 +501,13 @@ class OfficeRig {
         const height = sprite.scale.y;
         this.label_size.set(sprite.scale.x, height);
         this.label_lines = lines.length;
-        sprite.position.set(0, 2.1 + height / 2, this.kind === 'service' ? 0 : -OFFICE_GEOMETRY.seat_offset_z);
+        sprite.position.set(
+            0,
+            (this.kind === 'service' ? 2.1 : 2.35) + height / 2,
+            this.kind === 'service' ? 0 : -OFFICE_GEOMETRY.seat_offset_z
+        );
         this.label_origin.copy(sprite.position);
+        this.placement = undefined;
         sprite.userData.session = this.session;
         sprite.material.opacity = this.label_alpha;
         this.nameplate = sprite;
@@ -497,7 +517,7 @@ class OfficeRig {
     label_anchor(target: Vector3): Vector3 {
         target.set(
             0,
-            this.kind === 'service' ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.5,
+            this.kind === 'service' ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.5 * ROBOT_SCALE,
             this.kind === 'service' ? 0 : this.robot.position.z
         );
         return this.deck.localToWorld(target);
@@ -520,6 +540,7 @@ class OfficeRig {
             depth,
             focused: this.focused,
             lines: this.label_lines,
+            previous: this.placement,
             left: ((ndc.x + 1) * width) / 2 - w / 2,
             top: ((1 - ndc.y) * height) / 2 - h / 2,
             width: w,
@@ -527,41 +548,21 @@ class OfficeRig {
         };
     }
 
-    /** Conservative projected bounds include the desk, robot (standing, and at the top of a hop), and enlarged monitor. */
-    project_model(camera: PerspectiveCamera, width: number, height: number): LabelRect | null {
-        const service = this.kind === 'service';
-        const half_width = service ? OFFICE_GEOMETRY.server_width / 2 : this.idle ? 0.35 : OFFICE_GEOMETRY.desk_width / 2;
-        const back = service ? -OFFICE_GEOMETRY.server_depth / 2 : this.idle ? this.robot.position.z - 0.25 : -1.5;
-        const front = service
-            ? OFFICE_GEOMETRY.server_depth / 2
-            : this.idle
-              ? this.robot.position.z + 0.25
-              : OFFICE_GEOMETRY.desk_depth / 2;
-        const top = service ? OFFICE_GEOMETRY.server_height : this.robot_y + 1.6 + (this.waiting ? OFFICE_MOTION.hop_height : 0);
-        let left = Infinity,
-            right = -Infinity,
-            bottom = -Infinity,
-            upper = Infinity;
-        const corners: Vector3[] = [];
-        for (const x of [-half_width, half_width])
-            for (const y of [0, top])
-                for (const z of [back, front]) {
-                    corners.push(this.deck.localToWorld(new Vector3(x, y, z)));
-                }
-        const depths = corners.map((point) => -point.clone().applyMatrix4(camera.matrixWorldInverse).z);
-        if (depths.every((depth) => depth <= camera.near || depth >= camera.far)) return null;
-        // A model crossing the near plane can cover the viewport: disallow growth until clear.
-        if (depths.some((depth) => depth <= camera.near)) return { left: 0, top: 0, width, height };
-        for (const corner of corners) {
-            const point = corner.project(camera);
-            const px = ((point.x + 1) * width) / 2,
-                py = ((1 - point.y) * height) / 2;
-            left = Math.min(left, px);
-            right = Math.max(right, px);
-            upper = Math.min(upper, py);
-            bottom = Math.max(bottom, py);
+    /** Keep the gaps beside the bot and above the desk available to a neighbouring name.
+     * Reserve the full hop even between jumps so the label does not bounce with the bot. */
+    project_models(add: (object: Object3D, half_width: number, half_height: number, half_depth: number, z?: number) => void): void {
+        if (this.kind === 'service') {
+            const g = OFFICE_GEOMETRY;
+            add(this.hitbox, g.server_width / 2, g.server_height / 2, g.server_depth / 2);
+            return;
         }
-        return { left, top: upper, width: right - left, height: bottom - upper };
+        add(this.deck, ROBOT_WIDTH / 2, this.hitbox.position.y, ROBOT_DEPTH / 2, this.robot.position.z);
+        if (!this.idle) {
+            for (const surface of this.surfaces) {
+                const { width, height, depth } = surface.geometry.parameters;
+                add(surface, width / 2, height / 2, depth / 2);
+            }
+        }
     }
 
     apply_label(placement: LabelPlacement, camera: PerspectiveCamera, width: number, height: number): void {
@@ -569,10 +570,21 @@ class OfficeRig {
         const point = this.deck.localToWorld(this.label_origin.clone()).project(camera);
         point.x += (placement.dx * 2) / width;
         point.y -= (placement.dy * 2) / height;
-        this.nameplate.position.copy(this.deck.worldToLocal(point.unproject(camera)));
-        this.nameplate.scale.set(this.label_size.x * placement.scale, this.label_size.y * placement.scale, 1);
+        this.label_goal.copy(this.deck.worldToLocal(point.unproject(camera)));
+        const initial = !this.placement;
+        this.placement = placement;
         this.label_target_alpha = placement.opacity;
-        this.leader.visible = Math.hypot(placement.dx, placement.dy) > 4;
+        if (initial || !should_animate()) this.advance_label(1);
+    }
+
+    /** Ease only the nudge in desk space. Perspective follows the camera immediately, and
+     * the last adjustment finishes even after camera change events stop. */
+    private advance_label(amount: number): void {
+        if (!this.nameplate?.visible || !this.placement) return;
+        this.nameplate.position.lerp(this.label_goal, amount);
+        this.label_scale += (this.placement.scale - this.label_scale) * amount;
+        this.nameplate.scale.set(this.label_size.x * this.label_scale, this.label_size.y * this.label_scale, 1);
+        this.leader.visible = this.nameplate.position.distanceTo(this.label_origin) > 0.12;
         if (this.leader.visible) {
             const start = this.deck.worldToLocal(this.label_anchor(new Vector3()));
             const end = this.nameplate.position;
@@ -589,7 +601,13 @@ class OfficeRig {
     }
 
     tick(now_ms: number, delta_ms: number): void {
-        // Like spatial portal titles, fade only material uniforms, never rebuild text to animate it.
+        if (
+            this.placement &&
+            this.nameplate &&
+            (this.nameplate.position.distanceToSquared(this.label_goal) > 1e-8 || Math.abs(this.label_scale - this.placement.scale) > 0.001)
+        ) {
+            this.advance_label(should_animate() ? 1 - Math.exp(-delta_ms / 125) : 1);
+        }
         this.label_alpha += (this.label_target_alpha - this.label_alpha) * (1 - Math.exp(-delta_ms / 150));
         if (this.nameplate) this.nameplate.material.opacity = this.label_alpha;
         this.leader.material.opacity = this.label_alpha * 0.5;
@@ -767,7 +785,7 @@ function board_height(layout: OfficeLayout): number {
 const BENCH_GAP = 1.2;
 
 /** A nameplate's top over the floor, near enough: what a frame of the office leaves above its back row. */
-const NAMEPLATE_TOP = 3;
+const NAMEPLATE_TOP = 3.2;
 
 /**
  * The office's WALL MONITOR: one big screen standing behind the back row, facing the default
@@ -1002,14 +1020,43 @@ export class AgentOfficeScene {
         this.group.updateMatrixWorld(true);
         const anchors: LabelAnchor[] = [],
             models: LabelRect[] = [];
+        const point = new Vector3();
+        const project = (object: Object3D, half_width: number, half_height: number, half_depth: number, seat_z?: number): void => {
+            let left = Infinity,
+                right = -Infinity,
+                bottom = -Infinity,
+                top = Infinity;
+            for (const x of [-half_width, half_width])
+                for (const y of [-half_height, half_height])
+                    for (const z of half_depth ? [-half_depth, half_depth] : [0]) {
+                        point.set(x, seat_z === undefined ? y : y + half_height, z + (seat_z ?? 0));
+                        point.applyMatrix4(object.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+                        if (-point.z <= camera.near || -point.z >= camera.far) continue;
+                        point.applyMatrix4(camera.projectionMatrix);
+                        const px = ((point.x + 1) * width) / 2,
+                            py = ((1 - point.y) * height) / 2;
+                        left = Math.min(left, px);
+                        right = Math.max(right, px);
+                        top = Math.min(top, py);
+                        bottom = Math.max(bottom, py);
+                    }
+            if (left < width && right > 0 && top < height && bottom > 0)
+                models.push({ left, top, width: right - left, height: bottom - top });
+        };
+        for (const group of [this.board.group, this.bench.group]) {
+            group.traverseVisible((object) => {
+                if (object instanceof Mesh && object.geometry instanceof PlaneGeometry) {
+                    const { width: w, height: h } = object.geometry.parameters;
+                    project(object, w / 2, h / 2, 0);
+                }
+            });
+        }
         for (const rig of this.rigs.values()) {
             const anchor = rig.project_label(camera, width, height);
             if (anchor) anchors.push(anchor);
-            const model = rig.project_model(camera, width, height);
-            if (model) models.push(model);
+            rig.project_models(project);
         }
-        // The one HTML control floats above the scene; don't move a title under it.
-        models.push({ left: width - 66, top: 0, width: 66, height: 50 });
+        models.push({ left: width - 110, top: 0, width: 110, height: 50 });
         for (const placement of place_office_labels(anchors, width, height, models)) {
             this.rigs.get(placement.session)?.apply_label(placement, camera, width, height);
         }
@@ -1077,6 +1124,23 @@ export class AgentOfficeScene {
             readout.dispose();
             this.readouts.delete(key);
         }
+    }
+
+    /** F uses the actual visible surface. A desk's selection box surrounds its monitor,
+     * and the outline copies would intercept the same ray. */
+    pick_screen(raycaster: Raycaster): Mesh<PlaneGeometry> | null {
+        this.group.updateMatrixWorld(true);
+        const surfaces: Mesh[] = [];
+        this.group.traverseVisible((object) => {
+            if (object instanceof Mesh && !object.userData.session && object.name !== 'office-outline-glow') surfaces.push(object);
+        });
+        const hit = raycaster.intersectObjects(surfaces, false)[0]?.object;
+        if (!hit) return null;
+        if (hit.parent?.name === 'device-hinge' || hit.parent?.name === 'device') {
+            return hit.parent.getObjectByName('device-screen') as Mesh<PlaneGeometry>;
+        }
+        if (hit.parent?.name === 'board') return hit.parent.getObjectByName('board-screen') as Mesh<PlaneGeometry>;
+        return hit.name === 'desk-screen' ? (hit as Mesh<PlaneGeometry>) : null;
     }
 
     /** The session under a ray, or null. */

@@ -47,3 +47,23 @@ test('close-up names are capped and crowded views never drop sessions', () => {
     assert.deepEqual(place_office_labels([], 640, 480), []);
     assert.deepEqual(place_office_labels(rows, 0, 0), []);
 });
+
+test('a slow pan follows the blocking edge by a pixel at a time', () => {
+    const item = anchor('edge', {height: 22, lines: 1});
+    const model = {left: 250, top: 80, width: 80, height: 130};
+    for (let i = 0; i < 10; i++) {
+        const [next] = place_office_labels([item], 640, 480, [{...model, left: model.left - i}]);
+        assert.equal(next.dx, -3 - i);
+        assert.equal(next.dy, 0);
+        item.previous = next;
+    }
+});
+
+test('a close choice stays on the same side of the obstruction', () => {
+    const item = anchor('small', {width: 20, height: 22, lines: 1});
+    const pole = {left: 170, top: 80, width: 2, height: 120};
+    const [first] = place_office_labels([item], 640, 480, [pole]);
+    assert.ok(first.dx < 0);
+    const [next] = place_office_labels([{...item, previous:first}], 640, 480, [{...pole, left:168}]);
+    assert.equal(next.dx, first.dx - 2);
+});

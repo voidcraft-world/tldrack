@@ -1,23 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
-import ts from 'typescript';
 import type { Object3D, MeshBasicMaterial, ShaderMaterial } from 'three';
-// The scene has constructor parameter properties; Node's default strip-only loader does not.
-registerHooks({ load(url, context, next) {
-    if (url.endsWith('/agent-office-scene.ts')) return { format: 'module', shortCircuit: true,
-        source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
-            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-        }).outputText };
-    return next(url, context);
-} });
 const { AgentOfficeScene, FLOOR_STACK, OFFICE_MOTION, office_hop } = await import('../../src/engine/terminal/agent-office-scene.ts');
 const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts');
 const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
-const { Vector3, PerspectiveCamera } = await import('three');
+const { Vector3, PerspectiveCamera, Raycaster } = await import('three');
 const rows = [{ session: 'agent-a', live: true, state: 'busy' as const, repo: 'app' }, { session: 'agent-b', live: true, state: 'attention' as const, repo: 'app' }];
 /** What this test reads off a three.js object, whatever its class. */
 interface Drawn {
@@ -129,14 +118,17 @@ test('an agent that wants you hops with a hand up, and its nameplate is planned 
         const named = (name: string) => objects(scene, object => object.name === name);
         const robots = named('robot');
         const waiting = robots.find(robot => robot.position.y > 0)!;
-        const seated = robots.find(robot => robot.position.y === 0)!;
+        const seated = robots.find(robot => robot.position.y < 0)!;
         const floor = waiting.position.y;
+        assert.ok(waiting.scale.y > 1 && seated.scale.equals(waiting.scale));
+        const seat = seated.position.y;
+        assert.ok(Math.abs(seat + seated.scale.y * 0.5 - 0.5) < 1e-9, 'body meets the chair');
         const legs = waiting.children.filter(child => {
             const geometry = (child as Probe).geometry as { parameters?: { height?: number } } | undefined;
             return geometry?.parameters?.height === 0.56;
         });
         assert.equal(legs.length, 2, 'standing legs are 30% shorter');
-        for (const leg of legs) assert.ok(Math.abs(floor + leg.position.y - 0.56 / 2) < 1e-9, 'feet stay on the floor');
+        for (const leg of legs) assert.ok(Math.abs(leg.localToWorld(new Vector3(0, -0.56 / 2, 0)).y) < 1e-9, 'feet stay on the floor');
         const hands = named('raised-hand');
         assert.equal(hands.length, 2);
         assert.equal(hands.filter(hand => hand.visible).length, 1);
@@ -152,7 +144,7 @@ test('an agent that wants you hops with a hand up, and its nameplate is planned 
 
         scene.tick(OFFICE_MOTION.hop_air_ms / 2);
         assert.equal(waiting.position.y, floor + OFFICE_MOTION.hop_height);
-        assert.equal(seated.position.y, 0);
+        assert.equal(seated.position.y, seat);
         const camera = new PerspectiveCamera(42, 640 / 480, 0.1, 2000);
         camera.position.set(0, 12, 16);
         camera.lookAt(0, 0, 0);
@@ -178,7 +170,7 @@ test('an agent that wants you hops with a hand up, and its nameplate is planned 
         // The question answered: it sits back down, arm at its side.
         scene.update(build_office(rows.map(row => ({ ...row, state: 'busy' as const })), null));
         scene.tick(OFFICE_MOTION.hop_air_ms / 2);
-        assert.equal(waiting.position.y, 0);
+        assert.equal(waiting.position.y, seat);
         assert.equal(hands.filter(item => item.visible).length, 0);
         assert.equal(pivot.rotation.z, 0);
     });
@@ -300,6 +292,10 @@ test('idle service cabinets stay visible and rig outline materials are released 
         const furniture = objects(scene, object => object.name === 'furniture')[0];
         assert.equal(furniture.visible, true);
         assert.equal(objects(scene, object => object.name === 'robot').length, 0);
+        const camera = new PerspectiveCamera(42, 1, 0.1, 2000);
+        camera.position.set(0, 5, 10);
+        camera.lookAt(0, 0, 0);
+        scene.update_labels(camera, 480, 480);
         const marks = objects(scene, object => object.name === 'services-floor-icon');
         assert.equal(marks.length, 1);
         assert.ok(marks[0].position.x > 0 && marks[0].position.z > 0, 'service mark sits at the front-right of its floor');
@@ -425,6 +421,17 @@ test('the device bench stands right of the wall monitor, a step in front, and th
         assert.equal(objects(scene, object => object.name === 'device').length, 2);
         assert.equal(scene.frame_points(layout).length, bare.length + 4, 'two top corners a lid');
 
+        const camera = new PerspectiveCamera(42, 1.5, 0.1, 2000);
+        camera.position.set(0, 12, 16);
+        camera.lookAt(0, 0, 0);
+        scene.update_labels(camera, 720, 480);
+        for (const screen of objects(scene, object => object.name.endsWith('-screen'))) {
+            const target = screen.getWorldPosition(new Vector3());
+            const normal = screen.getWorldDirection(new Vector3());
+            const ray = new Raycaster(target.clone().addScaledVector(normal, 0.2), normal.negate());
+            assert.equal(scene.pick_screen(ray)?.uuid, screen.uuid, screen.name);
+        }
+        assert.equal(scene.pick_screen(new Raycaster(new Vector3(0, 25, 0), new Vector3(0, 1, 0))), null);
         scene.update_board(build_office([]), lines, [machine]);
         assert.equal(bench.visible, false, 'an empty office has no bench either');
     } finally {
@@ -457,5 +464,34 @@ test('the wall monitor stands behind the back row, redraws only when its lines c
         assert.equal(board.visible, false);
         scene.update_board(build_office([]), lines);
         assert.equal(board.visible, false, 'an empty office has no wall to hang it behind');
+    });
+});
+
+test('label size eases after zoom and settles while the camera is still', () => {
+    with_scene((scene) => {
+        scene.update(build_office([{...rows[0], state:'free'}], null));
+        const label = objects(scene, object => object.isSprite)[0];
+        const centre = label.getWorldPosition(new Vector3());
+        const camera = new PerspectiveCamera(42, 1, 0.1, 2000);
+        const zoom = (distance: number) => {
+            camera.position.copy(centre);
+            camera.position.z += distance;
+            scene.update_labels(camera, 640, 640);
+        };
+        zoom(20);
+        const before = label.scale.y;
+        scene.tick(0);
+        zoom(4);
+        assert.equal(label.scale.y, before);
+        scene.tick(16);
+        const first = label.scale.y;
+        for (let i = 2; i < 80; i++) scene.tick(i * 16);
+        assert.ok(first < before && first > label.scale.y);
+        assert.ok(before - first < (before - label.scale.y) / 4);
+        FUI_MOTION_FLAGS.force_reduced_motion = true;
+        try {
+            zoom(20);
+            assert.equal(label.scale.y, before);
+        } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
     });
 });

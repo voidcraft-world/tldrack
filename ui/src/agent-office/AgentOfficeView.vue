@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Shared office renderer. The window supplies the rack it hears on the channel; the Canvas supplies its own. */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
+import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Mesh, type PlaneGeometry } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
 import { build_office, type OfficeAgent, type OfficeDesk, type OfficeLayout } from '../engine/terminal/agent-office-logic.ts';
@@ -21,6 +21,8 @@ import {
     OFFICE_FOCUS,
     clip_planes,
     fit_view,
+    flight_delta,
+    screen_distance,
     focus_point,
     focus_view,
     move_progress,
@@ -67,6 +69,8 @@ watch(inspected_session, () => {
 const prefs = useRackPrefs();
 const quality = computed(() => prefs.value.office_quality);
 
+const help_id = useId();
+const help = ref<HTMLButtonElement | null>(null);
 const host = ref<HTMLDivElement | null>(null);
 let renderer: WebGLRenderer | null = null;
 let camera: PerspectiveCamera | null = null;
@@ -91,7 +95,7 @@ const pointer = new Vector2();
 let labels_dirty = true;
 let last_labels_ms = 0;
 function update_labels(now: number): void {
-    if (!labels_dirty || now - last_labels_ms < 100 || !camera || !office || !host.value) return;
+    if (!labels_dirty || now - last_labels_ms < 40 || !camera || !office || !host.value) return;
     last_labels_ms = now;
     labels_dirty = false;
     office.update_labels(camera, host.value.clientWidth, host.value.clientHeight);
@@ -134,6 +138,8 @@ function set_mode(next: OfficeMode): void {
     if (next === mode.value) return;
     close_menu();
     on_pointer_leave();
+    leave_focus();
+    stop_flight();
     mode.value = next;
     if (next === 'repo') {
         close_pending = false;
@@ -327,6 +333,120 @@ let stage_dirty = true;
  *  anchored: the box is this much wider all round. */
 const STAGE_PAD = 3;
 const forward = new Vector3();
+const screen_scale = new Vector3();
+
+const listeners = new AbortController();
+const keys = new Set<string>();
+let last_flight_ms = 0;
+let inside = false;
+const closeup = shallowRef<{ view: CameraView; screen: Mesh<PlaneGeometry> | null; moved: boolean } | null>(null);
+
+function stop_flight(): void {
+    keys.clear();
+}
+function take_camera(): void {
+    user_moved = true;
+    awaited = null;
+    move = null;
+    closeup.value = null;
+}
+
+function step_flight(now: number): void {
+    if (!keys.size || !camera || !controls) return;
+    const delta = flight_delta({ position: camera.position, target: controls.target }, keys, now - last_flight_ms);
+    last_flight_ms = now;
+    camera.position.add(delta);
+    controls.target.add(delta);
+}
+
+function leave_focus(): void {
+    const saved = closeup.value;
+    if (!saved) return;
+    closeup.value = null;
+    user_moved = saved.moved;
+    place_camera(saved.view);
+    labels_dirty = true;
+}
+
+/** Draw only the live face, so a bot, an outline or a nearer lid cannot cover the reading.
+ * Recompute after a resize, a board update or a floating desk's next step. */
+function frame_screen(screen: Mesh<PlaneGeometry>): void {
+    if (!camera || !controls) return;
+    let parent = screen.parent;
+    while (parent && parent.visible && parent !== office?.group) parent = parent.parent;
+    if (!parent || !parent.visible) return leave_focus();
+    screen.updateWorldMatrix(true, false);
+    screen.matrixWorld.decompose(controls.target, camera.quaternion, screen_scale);
+    const { width, height } = screen.geometry.parameters;
+    const distance = screen_distance(width * screen_scale.x, height * screen_scale.y, camera.aspect);
+    camera.position.copy(controls.target);
+    camera.translateZ(distance);
+}
+
+function focus_under_pointer(): void {
+    if (!camera || !controls || !office) return;
+    if (closeup.value) return leave_focus();
+    camera.updateMatrixWorld();
+    if (!inside) pointer.set(0, 0);
+    raycaster.setFromCamera(pointer, camera);
+    const screen = mode.value === 'office' ? office.pick_screen(raycaster) : null;
+    const view = { position: camera.position.clone(), target: controls.target.clone() };
+    let to: CameraView | null = null;
+    if (!screen && mode.value === 'office') {
+        const desk = desk_for(office.pick(raycaster) ?? rack.value?.focused ?? null);
+        if (!desk) return;
+        to = focus_view(view, focus_point(desk), camera.aspect, 4.5);
+    } else if (mode.value === 'repo') {
+        const key = repo?.pick(raycaster);
+        const slot = repo_layout.value?.islands.find((item) => item.key === key);
+        if (!slot) return;
+        to = focus_view(view, { x: slot.x, y: 0.3, z: slot.z }, camera.aspect, 2 * slot.depth);
+    }
+    const moved = user_moved;
+    stop_flight();
+    take_camera();
+    sent_to = null;
+    clear_hover();
+    // Drain any pending orbit inertia before landing or returning to the saved pose.
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
+    closeup.value = { view, screen, moved };
+    if (to) place_camera(to);
+    if (screen) frame_screen(screen);
+}
+
+function on_key_down(event: KeyboardEvent): void {
+    const canvas = renderer?.domElement;
+    if (!canvas || !visible || menu.value || event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey)
+        return;
+    const over_view = event.target === document.body && (inside || !props.embedded);
+    if (event.target !== canvas && !over_view && event.target !== help.value) return;
+    const code = event.code;
+    if (code === 'KeyF' || (code === 'Escape' && closeup.value)) {
+        if (!event.repeat && !gesture.pressed()) {
+            canvas.focus({ preventScroll: true });
+            focus_under_pointer();
+        }
+    } else if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight'].includes(code)) {
+        if (event.target === help.value && code === 'Space') return;
+        if (!event.repeat) {
+            if (!code.startsWith('Shift')) canvas.focus({ preventScroll: true });
+            if (!keys.size) {
+                last_flight_ms = performance.now();
+                take_camera();
+                sent_to = null;
+                clear_hover();
+            }
+            keys.add(code);
+        }
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+}
+function on_key_up(event: KeyboardEvent): void {
+    keys.delete(event.code);
+}
 
 function place_camera(view: CameraView): void {
     if (!camera || !controls) return;
@@ -354,6 +474,9 @@ function fit(): void {
 }
 
 function on_fit(): void {
+    stop_flight();
+    closeup.value = null;
+    renderer?.domElement.focus({ preventScroll: true });
     user_moved = false;
     fit();
 }
@@ -362,6 +485,8 @@ function on_fit(): void {
 function send_camera(session: string): boolean {
     const desk = desk_for(session);
     if (!camera || !controls || mode.value !== 'office' || !desk) return false;
+    leave_focus();
+    stop_flight();
     const from: CameraView = { position: camera.position.clone(), target: controls.target.clone() };
     const to = focus_view(from, focus_point(desk), camera.aspect);
     move = { from, to, at: performance.now(), held: 0 };
@@ -443,6 +568,8 @@ function ray_at(event: PointerEvent): void {
 }
 
 function on_pointer_move(event: PointerEvent): void {
+    inside = event.pointerType !== 'touch';
+    if (inside) ray_at(event);
     let scroll = gesture.move(event);
     // touch-action:none leaves pinches with OrbitControls. Forward a single-finger swipe
     // through scrollable ancestors, including normal chaining at the strip's edges.
@@ -453,8 +580,7 @@ function on_pointer_move(event: PointerEvent): void {
         scroll -= parent.scrollTop - before;
     }
     // An open menu holds the ring on its robot: the pointer is on its way to the menu.
-    if (!office || gesture.pressed() || event.pointerType === 'touch' || menu.value) return;
-    ray_at(event);
+    if (!office || closeup.value?.screen || keys.size || gesture.pressed() || event.pointerType === 'touch' || menu.value) return;
     if (mode.value === 'repo') return hover_island(event);
     const session = office.pick(raycaster);
     office.set_hovered(session);
@@ -472,13 +598,16 @@ function hover_island(event: PointerEvent): void {
 }
 
 function on_pointer_down(event: PointerEvent): void {
+    renderer?.domElement.focus({ preventScroll: true });
+    if (closeup.value?.screen) return leave_focus();
     gesture.down(event);
-    on_pointer_leave();
+    clear_hover();
 }
 
 function on_pointer_up(event: PointerEvent): void {
     const tap = gesture.up(event);
-    if (!tap || !office) return;
+    if (!tap || !office || closeup.value?.screen) return;
+    inside = event.pointerType !== 'touch';
     ray_at(event);
     // No menu and no selection in the repository: a tap only shows the tip, which a touch has no hover for.
     if (mode.value === 'repo') return hover_island(event);
@@ -498,6 +627,13 @@ function on_pointer_cancel(event?: PointerEvent): void {
 }
 
 function on_pointer_leave(): void {
+    inside = false;
+    if (document.activeElement !== renderer?.domElement) stop_flight();
+    clear_hover();
+}
+
+function clear_hover(): void {
+    if (renderer) renderer.domElement.style.cursor = '';
     if (!menu.value) office?.set_hovered(null);
     hovered.value = null;
     repo?.set_hovered(null);
@@ -548,16 +684,26 @@ function loop(now: number = performance.now()): void {
     // decays per `update`, so stepping it only on drawn frames would make a `light` orbit coast
     // twice as long as a `sharp` one. The update is arithmetic; the frame is what costs.
     step_move(now);
-    controls?.update();
-    update_clip();
+    step_flight(now);
+    if (!closeup.value?.screen && controls && camera) {
+        controls.update();
+        if (camera.position.y < OFFICE_CAMERA.floor_clearance) {
+            controls.target.y += OFFICE_CAMERA.floor_clearance - camera.position.y;
+            camera.position.y = OFFICE_CAMERA.floor_clearance;
+        }
+    }
     if (!office_frame_due(quality.value, now, last_draw_ms)) return;
     last_draw_ms = now;
+
     if (mode.value === 'repo') repo?.tick(now);
     else {
         office?.tick(now);
-        update_labels(now);
+        const screen = closeup.value?.screen;
+        if (screen) frame_screen(screen);
     }
-    if (renderer && camera && scene) renderer.render(scene, camera);
+    update_clip();
+    if (mode.value === 'office' && !closeup.value?.screen) update_labels(now);
+    if (renderer && camera && scene) renderer.render(closeup.value?.screen ?? scene, camera);
 }
 // A new quality is a new buffer size, and it lands on the next frame with no remount.
 watch(quality, () => resize_buffer?.());
@@ -568,6 +714,7 @@ function update_running(): void {
     } else {
         cancelAnimationFrame(frame);
         frame = 0;
+        stop_flight();
         if (document.hidden) on_pointer_cancel();
         else on_pointer_leave();
         close_menu();
@@ -596,17 +743,13 @@ onMounted(() => {
     // OrbitControls keeps touch-action:none for reliable pinch zoom. The pointer classifier
     // handles embedded one-finger scrolling; the standalone view keeps one-finger orbit.
     if (props.embedded) controls.touches.ONE = null;
-    controls.maxPolarAngle = (82 * Math.PI) / 180; // never under the floor
-    controls.minDistance = 3;
+    controls.maxPolarAngle = Math.PI / 2;
+    controls.minDistance = 0.4;
     controls.maxDistance = 400;
     controls.addEventListener('change', () => {
         labels_dirty = true;
     });
-    controls.addEventListener('start', () => {
-        user_moved = true;
-        // The operator's hand outranks a move in flight: the camera stops where they took it.
-        move = null;
-    });
+    controls.addEventListener('start', take_camera);
 
     const size = (): void => {
         if (!renderer || !camera) return;
@@ -639,25 +782,32 @@ onMounted(() => {
     density_changed();
     stop_density_watch = () => density?.removeEventListener('change', density_changed);
 
-    renderer.domElement.addEventListener('pointermove', on_pointer_move);
-    renderer.domElement.addEventListener('pointerdown', on_pointer_down);
-    renderer.domElement.addEventListener('pointerup', on_pointer_up);
-    renderer.domElement.addEventListener('pointerleave', on_pointer_leave);
-    renderer.domElement.addEventListener('pointercancel', on_pointer_cancel);
-    renderer.domElement.addEventListener('contextmenu', on_context_menu);
-    renderer.domElement.addEventListener('wheel', close_menu, { passive: true });
-    // Focusable, so Escape can hand the keyboard back to where the menu came from.
-    renderer.domElement.tabIndex = -1;
-    document.addEventListener('pointerdown', on_document_press, true);
-    window.addEventListener('blur', close_menu);
-    window.addEventListener('resize', close_menu);
+    const canvas = renderer.domElement;
+    const { signal } = listeners;
+    canvas.tabIndex = 0;
+    canvas.setAttribute('aria-label', '3D camera. WASD to move, Space to rise, Shift to descend, F to focus, Escape to return.');
+    // Restore the saved pose before OrbitControls starts a new gesture on the screen.
+    canvas.addEventListener('pointerdown', on_pointer_down, { signal, capture: true });
+    canvas.addEventListener('pointermove', on_pointer_move, { signal });
+    canvas.addEventListener('pointerup', on_pointer_up, { signal });
+    canvas.addEventListener('pointerleave', on_pointer_leave, { signal });
+    canvas.addEventListener('pointercancel', on_pointer_cancel, { signal });
+    canvas.addEventListener('contextmenu', on_context_menu, { signal });
+    canvas.addEventListener('wheel', close_menu, { signal, passive: true });
+    canvas.addEventListener('blur', stop_flight, { signal });
+    document.addEventListener('keydown', on_key_down, { signal });
+    document.addEventListener('keyup', on_key_up, { signal });
+    window.addEventListener('blur', stop_flight, { signal });
+    document.addEventListener('pointerdown', on_document_press, { signal, capture: true });
+    window.addEventListener('blur', close_menu, { signal });
+    window.addEventListener('resize', close_menu, { signal });
 
     visibility = new IntersectionObserver(([entry]) => {
         visible = entry.isIntersecting;
         update_running();
     });
     visibility.observe(el);
-    document.addEventListener('visibilitychange', update_running);
+    document.addEventListener('visibilitychange', update_running, { signal });
 });
 
 onBeforeUnmount(() => {
@@ -668,26 +818,13 @@ onBeforeUnmount(() => {
     resize?.disconnect();
     stop_density_watch?.();
     visibility?.disconnect();
-    document.removeEventListener('visibilitychange', update_running);
-    document.removeEventListener('pointerdown', on_document_press, true);
-    window.removeEventListener('blur', close_menu);
-    window.removeEventListener('resize', close_menu);
+    listeners.abort();
     controls?.dispose();
     office?.dispose();
     repo?.dispose();
     repo = null;
-    if (renderer) {
-        const canvas = renderer.domElement;
-        canvas.removeEventListener('pointermove', on_pointer_move);
-        canvas.removeEventListener('pointerdown', on_pointer_down);
-        canvas.removeEventListener('pointerup', on_pointer_up);
-        canvas.removeEventListener('pointerleave', on_pointer_leave);
-        canvas.removeEventListener('pointercancel', on_pointer_cancel);
-        canvas.removeEventListener('contextmenu', on_context_menu);
-        canvas.removeEventListener('wheel', close_menu);
-        renderer.dispose();
-        canvas.remove();
-    }
+    renderer?.dispose();
+    renderer?.domElement.remove();
 });
 
 function state_color(agent: OfficeAgent): string {
@@ -700,7 +837,17 @@ function state_color(agent: OfficeAgent): string {
         <div ref="host" class="office__stage" />
 
         <!-- OFFICE | REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
-        <div v-if="!unavailable" class="office__tools">
+        <div v-if="!unavailable && !closeup?.screen" class="office__tools">
+            <div class="office__help">
+                <button ref="help" type="button" class="fui-control office__fit" aria-label="Camera controls" :aria-describedby="help_id">
+                    ?
+                </button>
+                <div :id="help_id" role="tooltip" class="fui-panel office__keys">
+                    <b>WASD</b> Move <b>Space / Shift</b> Up / down <b>F</b>
+                    {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit
+                    <b>Right drag</b> Pan <b>Wheel</b> Zoom
+                </div>
+            </div>
             <button
                 v-if="switch_button"
                 class="fui-switch office__switch"
@@ -763,7 +910,7 @@ function state_color(agent: OfficeAgent): string {
             </p>
         </section>
 
-        <aside v-if="!embedded && inspected_agent" class="fui-panel office__map" aria-label="Selected agent activity">
+        <aside v-if="!embedded && !closeup && inspected_agent" class="fui-panel office__map" aria-label="Selected agent activity">
             <button
                 class="fui-btn office__map-close"
                 type="button"
@@ -858,7 +1005,7 @@ function state_color(agent: OfficeAgent): string {
                 {{
                     !usable
                         ? RACK_DEAD
-                        : `${sent === hovered.session ? 'in the rack’s pane' : 'click: open in the rack'} · right-click: actions`
+                        : `${sent === hovered.session ? 'in the rack’s pane' : 'click: open in the rack'} · F: focus · right-click: actions`
                 }}
             </span>
         </div>
@@ -868,6 +1015,7 @@ function state_color(agent: OfficeAgent): string {
 <style scoped>
 .office {
     position: relative;
+    container-type: inline-size;
     height: 100%;
     background: #0b0f0e;
     color: var(--color-text-primary, #e4edf2);
@@ -877,9 +1025,32 @@ function state_color(agent: OfficeAgent): string {
     position: absolute;
     inset: 0;
 }
-/* The canvas takes focus only to hand the keyboard back from the menu: no ring for that. */
-.office__stage :deep(canvas:focus) {
-    outline: none;
+.office__stage :deep(canvas:focus-visible) {
+    outline: 1px solid var(--color-text-primary, #e4edf2);
+    outline-offset: -1px;
+}
+.office__keys {
+    position: absolute;
+    display: none;
+    top: 100%;
+    right: 0;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 14px;
+    width: max-content;
+    max-width: calc(100cqw - 20px);
+    box-sizing: border-box;
+    font:
+        0.78rem/1.3 system-ui,
+        sans-serif;
+    padding: 12px;
+}
+.office__keys b {
+    color: #8cd9b0;
+    font-family: monospace;
+}
+.office__help:hover .office__keys,
+.office__help:focus-within .office__keys {
+    display: grid;
 }
 .office__tools {
     position: absolute;
