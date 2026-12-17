@@ -4,6 +4,7 @@ import build from './vite.config.ts';
 export default defineConfig({
     ...build,
     test: {
+        maxWorkers: 2, // Bound the number of isolated DOMs loaded at once.
         // The node:test suites run separately, including the sealed browser journeys.
         include: ['tests/components/**/*.spec.ts'],
         environment: 'jsdom',
