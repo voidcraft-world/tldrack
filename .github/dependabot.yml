@@ -12,6 +12,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # CodeQL's steps move together, majors included: `init` writes a configuration that `analyze`
+      # refuses to read at any other version, so a pull request bumping one step alone always fails.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   - package-ecosystem: npm
     directories:
