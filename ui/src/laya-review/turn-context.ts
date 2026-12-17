@@ -451,14 +451,14 @@ export function reader_layout(
 }
 
 /** A message's one-line head. The ledger's roles (`messages.role`) never print raw: a rack-typed line is RACK, a hook or
- *  notification SYSTEM, the lead session LEAD. `woke_by` is the turn's origin, passed for the message that OPENED it:
+ *  notification SYSTEM, the parent session COORDINATOR. `woke_by` is the turn's origin, passed for the message that OPENED it:
  *  a prompt the rack or another agent typed keeps the human role (`relay.py` marks only its turn), so the origin
  *  decides whose it was. */
-export function role_head(role: string, woke_by?: string | null): 'YOU' | 'AGENT' | 'RACK' | 'SYSTEM' | 'LEAD' {
+export function role_head(role: string, woke_by?: string | null): 'YOU' | 'AGENT' | 'RACK' | 'SYSTEM' | 'COORDINATOR' {
     if (is_human_role(role)) return woke_text(woke_by) === null ? 'YOU' : 'RACK';
     if (role === 'agent' || role === 'assistant') return 'AGENT';
     if (role === 'peer') return 'RACK';
-    if (role === 'parent') return 'LEAD';
+    if (role === 'parent') return 'COORDINATOR';
     return 'SYSTEM';
 }
 

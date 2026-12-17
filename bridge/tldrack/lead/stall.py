@@ -1,4 +1,4 @@
-"""An overdue wake: what `lead status` says about it, the rack's LEAD STALLED row, and the one push to the operator.
+"""An overdue wake: what `lead status` says about it, the rack's COORDINATOR STALLED row, and the one push to the operator.
 
 A wake that never lands stops a run as surely as a crash, and says nothing: the lead sits free, its events wait
 in the store, and the operator's rack shows a calm row (LEAD plan "Keep a LEAD run moving overnight", step 1.5).
@@ -8,8 +8,8 @@ This module turns that silence into three things, from one fact: the run's OLDES
 1. SHOW. `outstanding` names that event, how long it has waited and WHY its wake has not landed, from the
    first tick on, before the typist has tried anything. `lead status` prints it (computed before the status
    read marks the events shown), and `/lead/state` serves it per run as `wake`.
-2. LEAD STALLED. Past the threshold (`DEFAULT_STALL_SECONDS`, five minutes; `TLDRACK_LEAD_STALL_MINUTES` changes
-   it) an EPISODE opens: the lead row carries `stalled` on `/snapshot` and the rack draws LEAD STALLED. The clock
+2. COORDINATOR STALLED. Past the threshold (`DEFAULT_STALL_SECONDS`, five minutes; `TLDRACK_LEAD_STALL_MINUTES` changes
+   it) an EPISODE opens: the lead row carries `stalled` on `/snapshot` and the rack draws COORDINATOR STALLED. The clock
    runs only while the wake is deliverable (`deliverable`): a lead mid-turn (busy, background, on a prompt) hears
    its wake when the turn ends, so it restarts the clock (`free_since`), and a long turn is never a stall. So does
    a lead its background wait serves (lead/service.py § THE BACKGROUND WAIT): a wait armed, a handoff the lead has
@@ -94,15 +94,15 @@ def slept(wall_delta: float, monotonic_delta: float) -> bool:
 
 
 #: The push's title, and the words the rack's row says.
-STALLED = "LEAD STALLED"
+STALLED = "COORDINATOR STALLED"
 
 # Why a wake has not landed, when the typist's own hold does not say (pane_typist.py § SUBMITTED owns the holds).
 NO_LEAD = "no live session leads this run"
-MID_TURN = "the lead is mid-turn: its wake waits for the turn to end"
+MID_TURN = "the coordinator will receive the update when its turn ends"
 NOT_QUEUED = "no wake line is queued yet"
 NOT_TRIED = "queued, not tried yet"
 AWAITING_RECEIPT = "typed and entered, waiting for its receipt"
-WAIT_HOLDS = "the lead's background wait has it: heard once the lead acts"
+WAIT_HOLDS = "the coordinator's background wait is handling the update"
 #: A held run's wakes wait for its resume, and it never stalls (lead/runs.py § A HELD RUN).
 HELD = "the run is held: its wakes wait until the operator lifts the hold"
 
@@ -240,7 +240,7 @@ def push_text(session: str | None, run_id: str, wake: Mapping[str, Any], now: fl
     """The push: pointers only (notify.py § WHAT MAY GO IN A MESSAGE). The reason is the bridge's own words."""
     minutes = int((now - float(wake["since"])) // 60)
     n = wake["events"]
-    who = session or "no lead session"
+    who = session or "no coordinator session"
     return STALLED, f"{who} ({run_id}): {n} event{'s' if n != 1 else ''} unheard {minutes}m: {wake['reason']}"
 
 

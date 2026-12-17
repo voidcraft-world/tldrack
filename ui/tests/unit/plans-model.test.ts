@@ -94,7 +94,7 @@ describe('the PLANS page', () => {
         assert.equal(tile!.card.run?.id, 'R7');
     });
 
-    test('an ended run, or a run on another plan, leaves LEAD THIS PLAN open', () => {
+    test('an ended run, or a run on another plan, leaves START COORDINATOR open', () => {
         const plans: PlansState = { plans: [synced(A, '/work/app/docs/plans/load.html')] };
         assert.equal(plan_tiles(plans, { runs: [run(A, { state: 'ended' })] }, SESSIONS, NOW).running[0]!.run, null);
         assert.equal(plan_tiles(plans, { runs: [run(B)] }, SESSIONS, NOW).running[0]!.run, null);
@@ -215,7 +215,7 @@ describe('the PLANS page\'s verbs', () => {
         });
     });
 
-    test('LEAD THIS PLAN names the plan by its key, never by a path', async () => {
+    test('START COORDINATOR names the plan by its key, never by a path', async () => {
         const sent: Sent[] = [];
         const result = await post_lead_launch(base_url, { profile: 'auto', plan: A }, fake_fetch(201, { ok: true, session: 'lead-x', profile: 'claude', run: null }, sent));
         assert.equal(result.ok, true);
@@ -223,7 +223,7 @@ describe('the PLANS page\'s verbs', () => {
         assert.equal(parse_lead_launch_request(JSON.stringify({ profile: 'auto', plan: '/work/app/docs/plan.html' })), null);
     });
 
-    test('LEAD+RUNNER sends the same plan with the opt-in, and a plain press never carries it', async () => {
+    test('COORDINATOR+RUNNER sends the same plan with the opt-in, and a plain press never carries it', async () => {
         assert.deepEqual(lead_plan_request(A, false), { profile: 'auto', plan: A });
         assert.deepEqual(lead_plan_request(A, true), { profile: 'auto', plan: A, runner_trial: true });
         // What the page sends is what every hop's schema reads back: the plan and the opt-in ride one request.
@@ -237,7 +237,7 @@ describe('the PLANS page\'s verbs', () => {
         assert.deepEqual(await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(400, { ok: false, error: off }, [])), { ok: false, error: off });
     });
 
-    test('LEAD+RUNNER is drawn only while the runner is on and the bridge launches a LEAD', () => {
+    test('COORDINATOR+RUNNER is drawn only while the runner is on and the bridge launches a COORDINATOR', () => {
         const lead = { runs: [] };
         assert.equal(offers_lead_runner(lead, true), true);
         assert.equal(offers_lead_runner(lead, false), false);

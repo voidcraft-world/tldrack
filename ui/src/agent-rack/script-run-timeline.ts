@@ -56,7 +56,7 @@ export const GROUP_LOOK: Readonly<Record<DisplayGroup, GroupLook>> = {
     wait: { glyph: '⧖', word: 'wait: blocked until a session changes state', hue: '#baa4f2' },
     memory: { glyph: '▤', word: 'memory: shared-memory keys', hue: '#93ffd4' },
     plan: { glyph: '☑', word: 'plan: session checklists', hue: '#f0abfc' },
-    lead: { glyph: '♛', word: 'lead: the LEAD run (reads and tells)', hue: '#fdba74' },
+    lead: { glyph: '♛', word: 'coordinator run (reads and tells)', hue: '#fdba74' },
     mission: { glyph: '⚑', word: 'mission: mission status and notes', hue: '#a5b4fc' },
     plugin: { glyph: '⬡', word: 'plugin: a plugin route', hue: '#d6d3d1' },
 };

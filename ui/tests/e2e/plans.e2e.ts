@@ -11,12 +11,12 @@ describe('the PLANS page from a sealed rack', () => {
     before(async () => { await start_rack(); });
     after(async () => { await stop_rack(); });
 
-    test('LEAD+RUNNER is on a plan only while the script runner is on, and its second press launches into the trial', async () => {
+    test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and its second press launches into the trial', async () => {
         const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
         const page = await open_page(PLANS_PAGE);
         const tile = page.locator('.plans__tile', { hasText: 'load.html' });
-        const lead = tile.getByRole('button', { name: 'LEAD THIS PLAN', exact: true });
-        const lead_runner = tile.getByRole('button', { name: 'LEAD+RUNNER', exact: true });
+        const lead = tile.getByRole('button', { name: 'START COORDINATOR', exact: true });
+        const lead_runner = tile.getByRole('button', { name: 'COORDINATOR+RUNNER', exact: true });
         await lead.waitFor();
         // Off, as every install starts: nothing of the trial is drawn.
         assert.equal(await lead_runner.count(), 0);
@@ -35,11 +35,11 @@ describe('the PLANS page from a sealed rack', () => {
         assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true });
         // The sealed rack has no Claude or Codex account (its one profile is a shell), so the bridge starts nothing and the
         // page says so in the bridge's words: the launch reached `verb_launch` whole.
-        await page.getByRole('alert').filter({ hasText: 'Lead not started: no Claude or Codex account can take a lead right now' }).waitFor();
+        await page.getByRole('alert').filter({ hasText: 'Coordinator not started: no Claude or Codex account is available right now' }).waitFor();
         assert.deepEqual(watch(page).console_errors.filter((line) => !line.includes('/lead/launch')), []);
         assert.deepEqual(watch(page).failed_requests, [`POST ${new URL('/lead/launch', page.url()).href}: 503`]);
 
-        // Switched off again: the button goes at the next poll, and LEAD THIS PLAN stays.
+        // Switched off again: the button goes at the next poll, and START COORDINATOR stays.
         await set_feature(SCRIPT_RUNNER_FEATURE, false);
         await lead_runner.waitFor({ state: 'detached' });
         await lead.waitFor();

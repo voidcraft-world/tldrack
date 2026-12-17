@@ -125,7 +125,7 @@ async function decide(request: DecisionRequest): Promise<void> {
             <span
                 v-if="counts.held > 0"
                 class="fui-tag"
-                title="A held run waits for your own prompt to its lead: only your words lift a hold"
+                title="A held run waits for your own prompt to its coordinator. Only your words lift a hold"
                 >{{ counts.held }} held</span
             >
             <span class="decisions__grow"></span>
@@ -143,7 +143,7 @@ async function decide(request: DecisionRequest): Promise<void> {
             {{ notice.text }}
         </p>
         <p v-if="!reachable" class="fui-callout fui-callout--warn decisions__line" role="alert">
-            The bridge is not answering, or it predates LEAD.
+            The bridge is not answering, or it does not support coordinators.
             {{
                 groups.length > 0
                     ? 'This list is the last one it sent, and its answers are off until it answers again.'
@@ -151,19 +151,19 @@ async function decide(request: DecisionRequest): Promise<void> {
             }}
         </p>
         <p v-else-if="asked && groups.length === 0" class="decisions__empty">
-            <b>Nothing waits on you.</b> When a lead escalates a decision it appears here, on the lead's row in the rack, and its robot hops
-            in the office until you answer or defer it.
+            <b>Nothing waits on you.</b> When a coordinator asks for a decision, it appears here and on the coordinator's row. Its robot
+            hops in the office until you answer or defer it.
         </p>
 
         <main class="decisions__list">
             <section v-for="group in groups" :key="group.run.id" class="decisions__group" :aria-label="`Run ${group.run.id}`">
                 <p class="decisions__who">
-                    <b>{{ group.lead ?? 'No lead session' }}</b>
+                    <b>{{ group.lead ?? 'No coordinator session' }}</b>
                     <span
                         v-if="!group.run.lead_live"
                         class="fui-tag"
-                        title="No live session leads this run: an answer is recorded, and the run takes it up when a lead resumes it"
-                        >LEAD NOT RUNNING</span
+                        title="No live session leads this run: an answer is recorded, and the run takes it up when a coordinator resumes it"
+                        >COORDINATOR NOT RUNNING</span
                     >
                     <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
                          § A HELD RUN — see the note there. Here on the run's own entry, wherever its lead went. -->

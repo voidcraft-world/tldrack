@@ -23,6 +23,7 @@ const FIT_FILL = 0.94;
 
 function section_from_hash(): string {
     const id = window.location.hash.replace(/^#/, '');
+    if (id === 'lead') return 'coordinator'; // Keep saved links to the renamed tab working.
     return sections.some((s) => s.id === id) ? id : (sections[0]?.id ?? '');
 }
 

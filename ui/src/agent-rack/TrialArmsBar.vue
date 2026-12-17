@@ -57,7 +57,7 @@ function row(label: string, title: string, cell: (arm: TrialArm) => [string, str
 const ROWS = [
     row('CONVERSATIONS', 'Conversations in the arm and the sample, by cohort', (a) => [
         String(a.conversations),
-        `lead ${a.by_cohort.lead} · worker ${a.by_cohort.worker} · plain ${a.by_cohort.plain}`,
+        `coordinator ${a.by_cohort.lead} · worker ${a.by_cohort.worker} · plain ${a.by_cohort.plain}`,
         false,
     ]),
     row('RACK CALLS', 'Rack calls per conversation; total, and calls whose output was never seen', (a) => [
@@ -149,7 +149,7 @@ const read_text = computed(() => {
                     :disabled="disabled"
                     :title="
                         sample.name === 'phase2'
-                            ? 'The rule set before the baseline: every LEAD and worker conversation, plain ones with a rack call'
+                            ? 'The rule set before the baseline: every coordinator and worker conversation, plain ones with a rack call'
                             : 'Every conversation an arm was logged for'
                     "
                     @click="emit('act', sample.name)"

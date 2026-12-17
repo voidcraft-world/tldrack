@@ -2,7 +2,7 @@
 /**
  * The plan slot for a lead that has no plan yet: one line, and the door to the PLANS page.
  *
- * A lead started from the rack's LEAD button opens by asking for a plan. This is where the operator
+ * A coordinator started from the rack opens by asking for a plan. This is where the operator
  * finds one: PLANS lists every plan the rack knows, starts a lead on one, and asks a session to write
  * or convert one. It is drawn only for a lead with no run, in the canvas pane, and it goes the moment
  * the run starts and the PLAN card (`PlanCard.vue`) takes the slot. Any other row with no plan gets
@@ -17,13 +17,13 @@ function open_plans(): void {
 </script>
 
 <template>
-    <section class="pick rack-card" aria-label="This lead has no plan yet" @click.stop>
+    <section class="pick rack-card" aria-label="This coordinator has no plan yet" @click.stop>
         <span class="pick__tag fui-techtext">PLAN</span>
         <span class="pick__words">none yet</span>
         <button
             type="button"
             class="pick__btn"
-            title="Open PLANS: every plan the rack knows. Copy one's path for this lead, or ask a session to write or convert one"
+            title="Open PLANS: every plan the rack knows. Copy one's path for this coordinator, or ask a session to write or convert one"
             @click.stop="open_plans"
         >
             PICK OR IMPORT ONE ↗

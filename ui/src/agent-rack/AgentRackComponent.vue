@@ -781,7 +781,7 @@ function report_shown(rows: readonly RackRow[]): void {
 
 // ── launch ──────────────────────────────────────────────────────────────
 //
-// The project row pins regular launches to a saved directory. Worktrees and LEAD use the
+// The project row pins regular launches to a saved directory. Worktrees and COORDINATOR use the
 // bridge's repository configuration, so their forks stay fenced to its startup directory.
 // Directory persistence and validation: bridge/tldrack/launch_directories.py.
 const directory_state = computed(() => payload.value?.launch_directories?.state);
@@ -796,7 +796,7 @@ watch(directory_state, (state) => {
 });
 const repository_launch = computed(() => !launch_directory.value || launch_directory.value.path === directory_state.value?.bridge_path);
 const repository_hint = computed(
-    () => `LEAD uses ${directory_state.value?.bridge_path ?? 'the bridge repository'}. Select that project to use it.`
+    () => `COORDINATOR uses ${directory_state.value?.bridge_path ?? 'the bridge repository'}. Select that project to use it.`
 );
 /** The served repository 🏝 starts a tree in: the launch directory's (`rack-view.ts` `repo_for_directory`). Null
  *  with no launch directory (MAIN: the plugin's default), or one inside no served repository. */
@@ -813,7 +813,7 @@ const island_hint = computed(() => {
     const where = served.length ? served.join(', ') : (directory_state.value?.bridge_path ?? 'the bridge repository');
     return `Worktrees start in the repositories the worktree plugin serves: ${where}. Select one of those projects, or add this one to settings.json plugins.worktree.repos.`;
 });
-/** The note under the launch row: why 🏝, then why LEAD, is off here. */
+/** The note under the launch row: why 🏝, then why COORDINATOR, is off here. */
 const launch_note = computed(() => (!island_launch.value ? island_hint.value : !repository_launch.value ? repository_hint.value : null));
 function directory_open(path: string): boolean {
     return launch_open.value && launch_directory.value?.path === path;
@@ -880,13 +880,13 @@ function chip_launchable(chip: LaunchChip): boolean {
     return chip.profile === null || chip.profile.cli_found;
 }
 
-/** LEAD on the fork: a bridge that answers `/lead/state` can launch one (`RackPayload.lead`). */
+/** COORDINATOR on the fork: a bridge that answers `/lead/state` can launch one (`RackPayload.lead`). */
 const lead_available = computed<boolean>(() => payload.value?.lead !== undefined);
 
 /** RUNNER on the fork: the session this launch starts is opted into the script runner trial (experimental). */
 const runner_on = computed<boolean>(() => payload.value?.script_runner === true);
 
-/** LEAD, RUNNER and LEAD+RUNNER: when each is drawn is owned by `launch-fork.ts` — see the note there. */
+/** COORDINATOR, RUNNER and COORDINATOR+RUNNER: when each is drawn is owned by `launch-fork.ts` — see the note there. */
 function chip_offers(chip: LaunchChip): ForkOffers {
     return fork_offers({
         lead_available: lead_available.value,
@@ -898,7 +898,7 @@ const chip_offers_lead = (chip: LaunchChip): boolean => chip_offers(chip).lead;
 const chip_offers_runner = (chip: LaunchChip): boolean => chip_offers(chip).runner;
 const chip_offers_lead_runner = (chip: LaunchChip): boolean => chip_offers(chip).lead_runner;
 
-/** A chip forks while it has somewhere besides MAIN to offer: 🏝, LEAD, RUNNER, or more than one. */
+/** A chip forks while it has somewhere besides MAIN to offer: 🏝, COORDINATOR, RUNNER, or more than one. */
 function chip_forks(chip: LaunchChip): boolean {
     return worktrees_available.value || chip_offers_lead(chip) || chip_offers_runner(chip);
 }
@@ -980,7 +980,7 @@ function launch_runner(chip: LaunchChip): void {
     );
 }
 
-/** LEAD, or with `runner_trial` LEAD+RUNNER: a lead in the script runner trial, its workers never. */
+/** COORDINATOR, or with `runner_trial` COORDINATOR+RUNNER: a coordinator in the script runner trial, its workers never. */
 function launch_lead(chip: LaunchChip, runner_trial = false): void {
     close_fork();
     if (frozen.value || !repository_launch.value) return;
@@ -1068,9 +1068,9 @@ function chip_title(chip: LaunchChip): string {
     if (profile && !profile.cli_found) return `${profile.label}: CLI not found on this machine`;
     const places = [launch_directory.value?.label ?? 'MAIN (the main checkout)'];
     if (worktrees_available.value) places.push('🏝 (its own worktree)');
-    if (chip_offers_lead(chip)) places.push('LEAD (it runs workers)');
+    if (chip_offers_lead(chip)) places.push('COORDINATOR (it runs workers)');
     if (chip_offers_runner(chip)) places.push('RUNNER (in the script runner trial)');
-    if (chip_offers_lead_runner(chip)) places.push('LEAD+RUNNER (a LEAD in the trial)');
+    if (chip_offers_lead_runner(chip)) places.push('COORDINATOR+RUNNER (a coordinator in the trial)');
     const parts = [
         places.length > 1
             ? `Start ${chip_what(chip)} — then ${places.slice(0, -1).join(', ')} or ${places[places.length - 1]}`
@@ -1110,7 +1110,7 @@ function runner_title(chip: LaunchChip): string {
 function lead_runner_title(chip: LaunchChip): string {
     if (!repository_launch.value) return repository_hint.value;
     return (
-        `${lead_title(chip)}. In the script runner trial (experimental): the LEAD may also hand the rack one Node ` +
+        `${lead_title(chip)} In the script runner trial (experimental): the coordinator may also hand the rack one Node ` +
         'script (tldrack run). Its workers are not in the trial.'
     );
 }
@@ -1118,7 +1118,7 @@ function lead_runner_title(chip: LaunchChip): string {
 function lead_title(chip: LaunchChip): string {
     if (!repository_launch.value) return repository_hint.value;
     const who = chip.kind === 'auto' ? 'the freest eligible account, picked when it lands' : (chip.label ?? 'this account');
-    return `Start a LEAD on ${who}: it splits a plan into steps, runs each in a worker session of its own worktree, and brings you only the decisions`;
+    return `Start a coordinator on ${who}. It assigns plan steps to workers in separate worktrees and queues questions for you.`;
 }
 
 /** id → label, for the row chips. */
@@ -1293,7 +1293,7 @@ function send_mission(request: MissionRequest): void {
     send('mission', undefined, JSON.stringify(request));
 }
 
-// ── LEAD decisions ──────────────────────────────────────────────────────
+// ── COORDINATOR decisions ──────────────────────────────────────────────────────
 //
 // The opened lead row's run, while a decision of it waits on the operator: the DECISIONS card,
 // teleported like the next-step card. No open decision, no card — never an empty box.
@@ -1308,7 +1308,7 @@ function step_warning_of(row: RackRow) {
     return row.dim ? null : step_warning(payload.value?.lead, row.lead);
 }
 
-// ── LEAD STALLED ────────────────────────────────────────────────────────
+// ── COORDINATOR STALLED ────────────────────────────────────────────────────────
 //
 // A wake overdue past the bridge's threshold: owned by bridge/tldrack/lead/stall.py — see the note there. A live
 // lead's row carries it; a run whose lead is gone is drawn on that lead's ended row and its ↺ rows.
@@ -1323,7 +1323,7 @@ function stall_of(row: RackRow): LeadStalled | null {
 // ── HELD ────────────────────────────────────────────────────────────────
 //
 // The operator's hold on a run, with its age and what waits behind it: owned by bridge/tldrack/lead/runs.py § A HELD
-// RUN — see the note there. Drawn on the same rows as LEAD STALLED, so a forgotten hold never reads as a calm run.
+// RUN — see the note there. Drawn on the same rows as COORDINATOR STALLED, so a forgotten hold never reads as a calm run.
 const leadless_held = computed(() => leadless_holds(payload.value?.lead));
 function hold_of(row: RackRow): LeadHold | null {
     if (row.lead) return row.lead.hold ?? null;
@@ -2528,7 +2528,7 @@ onUnmounted(() => {
                                     :title="lead_title(chip)"
                                     @click="launch_lead(chip)"
                                 >
-                                    LEAD
+                                    COORDINATOR
                                 </button>
                                 <!-- Only while the operator has the script runner on, on an eligible chip: `chip_offers_runner`. -->
                                 <button
@@ -2541,7 +2541,7 @@ onUnmounted(() => {
                                 >
                                     RUNNER
                                 </button>
-                                <!-- Only where LEAD and RUNNER both are: `launch-fork.ts`. -->
+                                <!-- Only where COORDINATOR and RUNNER both are: `launch-fork.ts`. -->
                                 <button
                                     v-if="chip_offers_lead_runner(chip)"
                                     type="button"
@@ -2550,7 +2550,7 @@ onUnmounted(() => {
                                     :title="lead_runner_title(chip)"
                                     @click="launch_lead(chip, true)"
                                 >
-                                    LEAD+RUNNER
+                                    COORDINATOR+RUNNER
                                 </button>
                             </span>
                         </span>
@@ -2788,7 +2788,13 @@ onUnmounted(() => {
                                 :title="'Sessions in this family waiting for you'"
                                 >{{ row.attention_count }} need you</span
                             >
-                            <span v-if="row.lead" class="row__lead-mark" role="img" aria-label="Lead session" title="Lead session">
+                            <span
+                                v-if="row.lead"
+                                class="row__lead-mark"
+                                role="img"
+                                aria-label="Coordinator session"
+                                title="Coordinator session"
+                            >
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
                             </span>
                             <span
@@ -2807,7 +2813,7 @@ onUnmounted(() => {
                                 role="status"
                                 :title="stalled_title(stall_of(row)!, now_s)"
                                 :aria-label="stalled_title(stall_of(row)!, now_s)"
-                                >LEAD STALLED</span
+                                >COORDINATOR STALLED</span
                             >
                             <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
                              § A HELD RUN — see the note there. Amber while a person is waited on. -->
@@ -3165,7 +3171,7 @@ onUnmounted(() => {
                             :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
                             >{{ next_chip(row) }}</span
                         >
-                        <!-- An opened LEAD's open decisions: the canvas pane's slot when one is
+                        <!-- An opened COORDINATOR's open decisions: the canvas pane's slot when one is
                          mounted (`lead_decisions_target`), else right under the row. Ahead of
                          the next-step card: a decision is the operator's to make. -->
                         <Teleport

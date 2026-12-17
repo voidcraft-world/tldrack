@@ -4,15 +4,15 @@
  *
  * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
- * - **Lead**: LEAD THIS PLAN starts a lead that already has the plan, so it does not ask for one. It
+ * - **Coordinator**: START COORDINATOR starts a coordinator that already has the plan, so it does not ask for one. It
  *   starts an agent on an account, so it takes two presses. While the operator has the script runner
- *   on, LEAD+RUNNER beside it starts that same lead in the runner's trial (when it is drawn: owned by
+ *   on, COORDINATOR+RUNNER beside it starts that same coordinator in the runner's trial (when it is drawn: owned by
  *   `agent-rack/launch-fork.ts` — see the note there).
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
  *   owns the words, why this page cannot choose them, and why the two doors differ) to an agent.
  *   By default to a NEW SESSION, started in one of the saved launch directories with the request as
  *   its first prompt: that sends it, and starts an agent on an account, so it takes two presses like
- *   LEAD. Or to a live session, into its input with no Enter, for the operator to read and send there.
+ *   COORDINATOR. Or to a live session, into its input with no Enter, for the operator to read and send there.
  *   When it cannot go anywhere (the agent is mid-turn, a draft is in the way, no account is free) the
  *   page says why and offers the line to copy. What a new plan is for is a box of as many paragraphs
  *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
@@ -241,7 +241,7 @@ async function copy_path(tile: PlanTile): Promise<void> {
     notice.value = { text: `Copied ${tile.plan.path}`, bad: false, copy: null };
 }
 
-/** LEAD THIS PLAN, or with `runner_trial` its LEAD+RUNNER. Each arms on its own, so the second press starts the
+/** START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER. Each arms on its own, so the second press starts the
  *  one the first press named. */
 function lead_plan(tile: PlanTile, runner_trial = false): void {
     arm.press(`${runner_trial ? 'lead-runner' : 'lead'}\u0000${tile.plan.key}`, () => {
@@ -249,11 +249,11 @@ function lead_plan(tile: PlanTile, runner_trial = false): void {
             const trial = runner_trial ? ' in the script runner trial' : '';
             notice.value = result.ok
                 ? {
-                      text: `Lead started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
+                      text: `Coordinator started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
                       bad: false,
                       copy: null,
                   }
-                : { text: `Lead not started: ${result.error}`, bad: true, copy: null };
+                : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
             void poll();
         });
     });
@@ -347,7 +347,7 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                 <select v-model="target">
                     <option :value="NEW_SESSION">＋ a new session</option>
                     <option v-for="item in targets" :key="item.session" :value="item.session">
-                        {{ item.label }}{{ item.lead ? ' · lead' : '' }}
+                        {{ item.label }}{{ item.lead ? ' · coordinator' : '' }}
                     </option>
                 </select>
             </label>
@@ -441,14 +441,14 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                             :disabled="!!tile.run"
                             :title="
                                 tile.run
-                                    ? `LEAD run ${tile.run.id} is already on this plan`
+                                    ? `COORDINATOR run ${tile.run.id} is already on this plan`
                                     : armed('lead', tile)
                                       ? 'Press again: this starts an agent on one of your accounts'
-                                      : 'Start a lead that already has this plan'
+                                      : 'Start a coordinator with this plan'
                             "
                             @click="lead_plan(tile)"
                         >
-                            {{ tile.run ? `LEAD ${tile.run.id}` : armed('lead', tile) ? 'START A LEAD?' : 'LEAD THIS PLAN' }}
+                            {{ tile.run ? `COORDINATOR ${tile.run.id}` : armed('lead', tile) ? 'START NOW?' : 'START COORDINATOR' }}
                         </button>
                         <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
                         <!-- The armed label is no wider than the resting one, so arming never wraps the row under it. -->
@@ -460,11 +460,11 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                             :title="
                                 armed('lead-runner', tile)
                                     ? 'Press again: this starts an agent on one of your accounts, in the script runner trial'
-                                    : 'Start a lead that already has this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'
+                                    : 'Start a coordinator with this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'
                             "
                             @click="lead_plan(tile, true)"
                         >
-                            {{ armed('lead-runner', tile) ? 'START IT?' : 'LEAD+RUNNER' }}
+                            {{ armed('lead-runner', tile) ? 'START IT?' : 'COORDINATOR+RUNNER' }}
                         </button>
                         <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
                             COPY PATH

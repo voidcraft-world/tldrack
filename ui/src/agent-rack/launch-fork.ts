@@ -2,17 +2,17 @@
  * What the LAUNCH fork offers on one chip besides MAIN and 🏝, and the `'lead'` action's value. Pure, so when
  * a choice is drawn is tested without a page.
  *
- * - LEAD: a bridge that can launch one (it answers `/lead/state`), on a chip that launches Claude or Codex.
+ * - COORDINATOR: a bridge that can launch one (it answers `/lead/state`), on a chip that launches Claude or Codex.
  * - RUNNER: a plain session opted into the script runner trial, only while the operator has the runner on for
  *   this rack (`RackPayload.script_runner`), on a chip that launches Claude or Codex.
- * - LEAD+RUNNER: a LEAD opted into the trial, its workers never. Only where BOTH of the above hold, so it is
+ * - COORDINATOR+RUNNER: a COORDINATOR opted into the trial, its workers never. Only where BOTH of the above hold, so it is
  *   absent while the runner is off and costs no request of its own.
  *
- * The PLANS page offers the same two LEADs on a plan (`plans/PlansPage.vue`): LEAD THIS PLAN, and beside it
- * LEAD+RUNNER by this rule, on AUTO.
+ * The PLANS page offers the same two coordinator options on a plan (`plans/PlansPage.vue`): START COORDINATOR, and beside it
+ * COORDINATOR+RUNNER by this rule, on AUTO.
  *
  * Who may run a script, and why the opt-in is per session: owned by `bridge/tldrack/rack_script/trial.py` — see
- * the note there; what a LEAD's run keeps of it: `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL.
+ * the note there; what a COORDINATOR's run keeps of it: `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL.
  */
 
 /** The runner's switch, as `GET /features` keys it (`bridge/tldrack/features.py`). Here, the one module free of the
@@ -24,7 +24,7 @@ export function fork_eligible(profile: { kind: string; cli_found: boolean }): bo
 }
 
 export interface ForkFacts {
-    /** The bridge can launch a LEAD (`RackPayload.lead`). */
+    /** The bridge can launch a COORDINATOR (`RackPayload.lead`). */
     lead_available: boolean;
     /** The operator has the script runner on for this rack (`RackPayload.script_runner`). */
     runner_on: boolean;
@@ -44,7 +44,7 @@ export function fork_offers(facts: ForkFacts): ForkOffers {
     return { lead, runner, lead_runner: lead && runner };
 }
 
-/** The `'lead'` action's value for a LEAD (or, with `runner_trial`, a LEAD+RUNNER) on `profile`. One JSON string,
+/** The `'lead'` action's value for a COORDINATOR (or, with `runner_trial`, a COORDINATOR+RUNNER) on `profile`. One JSON string,
  *  re-validated on every hop (`lead-client.ts::parse_lead_launch_request`). */
 export function lead_launch_value(profile: string, runner_trial: boolean): string {
     return JSON.stringify(runner_trial ? { profile, runner_trial: true } : { profile });

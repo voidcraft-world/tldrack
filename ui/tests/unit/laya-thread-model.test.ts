@@ -470,7 +470,7 @@ describe('turn_groups', () => {
         const [g] = turn_groups(band, j);
         assert.equal(g.by, 'other');
         assert.equal(g.anchor?.text, 'brief from the lead');
-        assert.equal(group_head(g), 'LEAD');
+        assert.equal(group_head(g), 'COORDINATOR');
         const [lg] = turn_groups(thread_bands([loose], j, 'newest')[0], j);
         assert.equal(lg.anchor, null);
         assert.equal(group_head({ by: 'other', ordinal: null, of: null, woke_by: 'peer' }), 'RACK');

@@ -69,6 +69,10 @@ test('the diagram fits the viewport, limits zoom, pans and reuses cached section
     await flushPromises();
     expect(tabs[0].attributes('aria-pressed')).toBe('true');
     expect(render_prose_fragment).toHaveBeenCalledTimes(2);
+    history.replaceState(null, '', '#lead');
+    window.dispatchEvent(new Event('hashchange'));
+    await flushPromises();
+    expect(page.get('nav button[aria-pressed=true]').text()).toBe('COORDINATOR');
     page.unmount();
     expect(disconnect).toHaveBeenCalledOnce();
 });

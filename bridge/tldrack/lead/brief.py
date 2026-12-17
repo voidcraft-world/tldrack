@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.lead.runs import BASE_STEP_LIMIT, DEFAULT_PARALLEL, HELD_TAIL, hold_words
+from tldrack.lead.stall import STALLED
 from tldrack.lead.watcher import brief_typed
 from tldrack.pane_typist import typed_intact
 
@@ -57,12 +58,12 @@ WORKER_FLOOR = "never git push, never merge"
 MERGE_STATES = {
     "auto": {
         "label": "AUTO-MERGE",
-        "title": "AUTO-MERGE: this lead merges its own run's reviewed, green pull requests through the bridge, "
+        "title": "AUTO-MERGE: this coordinator merges its own run's reviewed, green pull requests through the bridge, "
         "which checks each one first; click for MANUAL-MERGE.",
     },
     "manual": {
         "label": "MANUAL-MERGE",
-        "title": "MANUAL-MERGE: you merge every pull request, and the lead tells you which one waits on you; "
+        "title": "MANUAL-MERGE: you merge every pull request, and the coordinator tells you which one waits on you; "
         "click for AUTO-MERGE.",
     },
 }
@@ -376,7 +377,7 @@ _PAGED = {
 
 def overdue_line(wake: Mapping[str, Any], stalled: Mapping[str, Any] | None) -> str:
     """The `wake:` line of `lead status`: the oldest event this lead had not heard, its age and why its wake had not
-    landed (lead/stall.py `outstanding`), and LEAD STALLED with the page when an episode is open."""
+    landed (lead/stall.py `outstanding`), and COORDINATOR STALLED with the page when an episode is open."""
     n = wake["events"]
     oldest = " ".join(str(part) for part in (wake.get("step_id"), wake["kind"]) if part)
     line = (
@@ -385,7 +386,7 @@ def overdue_line(wake: Mapping[str, Any], stalled: Mapping[str, Any] | None) -> 
     )
     if stalled:
         paged = _PAGED.get(str(stalled.get("paged")), "the operator is about to be paged")
-        line += f" LEAD STALLED on the operator's rack: {paged.format(error=stalled.get('page_error') or 'off')}."
+        line += f" {STALLED} on the operator's rack: {paged.format(error=stalled.get('page_error') or 'off')}."
     return line
 
 

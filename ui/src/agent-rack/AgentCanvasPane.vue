@@ -294,7 +294,7 @@ function nudge(delta: number): void {
                     <button
                         class="fui-control canvas__view-toggle"
                         type="button"
-                        title="Plans: every plan the rack knows. Open one, start a lead on it, or ask a session to write or convert one (opens a window)"
+                        title="Plans: every plan the rack knows. Open one, start a coordinator on it, or ask a session to write or convert one (opens a window)"
                         @click="open_plans"
                     >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4M9 2h6v5H9zM9 12h6M9 16h4" /></svg>

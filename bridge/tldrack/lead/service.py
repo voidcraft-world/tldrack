@@ -887,10 +887,10 @@ class LeadService:
             raise LeadError('profile is required ("auto" or a Claude or Codex profile id)')
         profile = self._pick_lead(payload) if wanted == "auto" else wanted
         if profile is None:
-            raise LeadError("no Claude or Codex account can take a lead right now", 503)
+            raise LeadError("no Claude or Codex account is available right now", 503)
         kind = self.bridge.kind_of(profile)
         if kind not in AGENT_KINDS:
-            raise LeadError("a LEAD needs a Claude or Codex subscription")
+            raise LeadError("a coordinator needs a Claude or Codex subscription")
         if why := self.bridge.hook_refusal(profile):
             raise LeadError(why)
         refusal = self.gate.refusal(profile)
@@ -904,13 +904,13 @@ class LeadService:
             if run["state"] != "open":
                 raise LeadError(f"{resume} has ended", 409)
             if self._lead_row(run, live) is not None:
-                raise LeadError(f"{resume} already has a live lead", 409)
+                raise LeadError(f"{resume} already has a live coordinator", 409)
             lineage = {"id": run["lead_identity"]}
         else:
             lineage = self.bridge.prepare_lineage()
         if kind == "codex":
             if run is None and any(payload.get(k) is not None for k in NO_PAIR):
-                raise LeadError("a Codex LEAD uses its profile's model and effort")
+                raise LeadError("a Codex coordinator uses its profile's model and effort")
             pair = NO_PAIR
         elif run is not None:
             pair = {"model": run.get("lead_model"), "worker_model": run.get("worker_model")}
@@ -932,7 +932,7 @@ class LeadService:
             try:
                 plan_path = plan_ask.path_for_prompt(plan_path, plan_ask.PATH_MAX, "that plan's path", absolute=True)
             except PlanError as err:
-                raise LeadError(f"{err}. Start the lead without a plan and name it yourself") from err
+                raise LeadError(f"{err}. Start the coordinator without a plan and name it yourself") from err
         # A resumed run's boundary rides in the new lead's first line; an unrecorded one is asked for below.
         scope = brief.scope_words(run.get("scope"), self._scope_question(run)) if run is not None else None
         # A RESUME changes who leads, never the hold (runs.py § A HELD RUN): the new lead hears it in its first line.
@@ -945,7 +945,7 @@ class LeadService:
             try:
                 self._issue(lineage["id"], conversation, "resume" if run is not None else "launch")
             except KeyWriteError as err:
-                raise LeadError(f"{err}: no lead was started", 503) from err
+                raise LeadError(f"{err}: no coordinator was started", 503) from err
         elif run is not None:
             previous = (self.keys.record(lineage["id"]) or {}).get("conversation")
             self.keys.revoke(lineage["id"], "resume")
@@ -2948,7 +2948,7 @@ class LeadService:
 
     def verb_hold(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """`lead hold --reason "…"`: the operator said stop here. Stored on the run, so a compacted, restarted or
-        adopting lead reads it; and the wake and LEAD STALLED stand down at once, not on the next tick."""
+        adopting lead reads it; and the wake and COORDINATOR STALLED stand down at once, not on the next tick."""
         live = self._live()
         row, run = self._lead(caller, live)
         by = row["session"] if row is not None else run.get("lead_session")
@@ -3253,7 +3253,7 @@ class LeadService:
                     "decisions": self.inbox.open_rows(run["id"]),
                     # What the lead took back in the last day, with its reason (inbox.py § WITHDRAWN).
                     "withdrawn": self.inbox.withdrawn_rows(run["id"]),
-                    # The oldest event its lead has not heard and why, and the open LEAD STALLED episode (lead/stall.py).
+                    # The oldest event its lead has not heard and why, and the open COORDINATOR STALLED episode (lead/stall.py).
                     "wake": self._wake_of(run, live),
                     "stalled": self._stalled_view(run["id"]),
                 }
@@ -3323,7 +3323,7 @@ class LeadService:
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
                     # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.
                     "merge": self._merge_of(row.get("session") or ""),
-                    # The rack's LEAD STALLED: owned by lead/stall.py — see the note there. Null while none is open.
+                    # The rack's COORDINATOR STALLED: owned by lead/stall.py — see the note there. Null while none is open.
                     "stalled": self._stalled_view(role[1]) if role[1] else None,
                     # The operator's hold and what waits behind it, or null: runs.py § A HELD RUN.
                     "hold": self._held_view(role[1]) if role[1] else None,
@@ -3450,7 +3450,7 @@ class LeadService:
     #    stays pending, never woken, and survives a restart (its `typed_at` is in the row).
     # 4. FLUSH types what is safe (the typist's rules), then SETTLE again, so a wake the screen proves lands
     #    in the same tick.
-    # 5. SAY SO. An overdue wake is shown in `lead status`, drawn LEAD STALLED on the rack and paged to the operator
+    # 5. SAY SO. An overdue wake is shown in `lead status`, drawn COORDINATOR STALLED on the rack and paged to the operator
     #    once per episode: owned by lead/stall.py — see the note there.
     #
     # 0. A HELD RUN (runs.py § A HELD RUN) types no wake: 2 takes back its untyped lines, 3 queues none, and 5 opens
@@ -3789,7 +3789,7 @@ class LeadService:
         return view != previous
 
     def _forget_stalls(self, open_ids: Iterable[str]) -> bool:
-        """An ended run's episode ends with it, and its hold view. True when a drawn LEAD STALLED or HELD went."""
+        """An ended run's episode ends with it, and its hold view. True when a drawn COORDINATOR STALLED or HELD went."""
         keep = set(open_ids)
         self.stalls.keep_only(keep)
         with self._lock:

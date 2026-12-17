@@ -100,7 +100,7 @@ describe('parse_lead_state', () => {
     });
 });
 
-describe('recent merges on the opened LEAD', () => {
+describe('recent merges on the opened COORDINATOR', () => {
     const url = 'https://github.com/demo/app/pull/2';
     const proof = { url, at: 30, head: 'a'.repeat(40) };
 
@@ -313,14 +313,14 @@ describe('post_decision', () => {
     });
 
     test('an older bridge says restart; a refusal keeps the bridge’s words', () => {
-        assert.deepEqual(decision_outcome(404, null), { ok: false, error: 'Restart the bridge to use LEAD', reopened: [] });
+        assert.deepEqual(decision_outcome(404, null), { ok: false, error: 'Restart the bridge to use coordinators', reopened: [] });
         assert.deepEqual(decision_outcome(409, { ok: false, error: 'already answered' }), { ok: false, error: 'already answered', reopened: [] });
         assert.deepEqual(decision_outcome(200, { ok: false, error: 'stale' }), { ok: false, error: 'stale', reopened: [] });
         assert.equal(decision_notice(decision_outcome(0, null)), 'decision not recorded — Bridge not reachable');
     });
 });
 
-describe('LAUNCH › LEAD', () => {
+describe('LAUNCH › COORDINATOR', () => {
     test('the action value is {profile, resume?} and nothing else', () => {
         assert.deepEqual(parse_lead_launch_request('{"profile":"auto"}'), { profile: 'auto' });
         assert.deepEqual(parse_lead_launch_request('{"profile":"auto","resume":"R7"}'), { profile: 'auto', resume: 'R7' });
@@ -354,7 +354,7 @@ describe('LAUNCH › LEAD', () => {
         await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(404, {})]).impl));
         const idle = fake_fetch([]);
         await launch_lead('nope', hooks(idle.impl));
-        assert.deepEqual(failures, ['LEAD not started — not a subscription login', 'LEAD not started — Restart the bridge to use LEAD']);
+        assert.deepEqual(failures, ['Coordinator not started — not a subscription login', 'Coordinator not started — Restart the bridge to use coordinators']);
         assert.equal(idle.calls.length, 0);
     });
 
@@ -463,7 +463,7 @@ describe('the step limit warning', () => {
     });
 });
 
-describe('LEAD STALLED on a lead row', () => {
+describe('COORDINATOR STALLED on a coordinator row', () => {
     const stalled = {
         since: 1_000, opened_at: 1_300, events: 3, reason: 'a draft is in the input box', paged: 'sent' as const,
         page_error: null,
@@ -480,11 +480,11 @@ describe('LEAD STALLED on a lead row', () => {
     test('the tooltip says how many, how long, why, and what the page did', () => {
         assert.equal(
             stalled_title(stalled, 1_000 + 7 * 60 + 5),
-            'This lead has not heard 3 events for 7m: a draft is in the input box. Your phone was paged.',
+            'This coordinator has not heard 3 events for 7m: a draft is in the input box. Your phone was paged.',
         );
         assert.equal(
             stalled_title({ ...stalled, events: 1, paged: 'retrying', page_error: 'transport' }, 1_000),
-            'This lead has not heard 1 event for 0m: a draft is in the input box. Paging your phone failed, retrying (transport).',
+            'This coordinator has not heard 1 event for 0m: a draft is in the input box. Paging your phone failed, retrying (transport).',
         );
     });
 });
@@ -524,11 +524,11 @@ describe('a held run (bridge/tldrack/lead/runs.py § A HELD RUN)', () => {
     test('the tooltip counts what waits and says only the operator lifts it', () => {
         assert.equal(
             held_title(hold, 1_000 + 90 * 60),
-            'Held 90m by lead-one: "operator: stop after S3". Waiting behind it: 2 events the lead has not heard, '
-                + '1 worker question (1 blocking). The lead resumes only on your own prompt.',
+            'Held 90m by lead-one: "operator: stop after S3". Waiting behind it: 2 events the coordinator has not heard, '
+                + '1 worker question (1 blocking). The coordinator resumes only on your own prompt.',
         );
         const calm = { ...hold, by: null, waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
-        assert.equal(held_title(calm, 1_000), 'Held 0m: "operator: stop after S3". Nothing waits behind it. The lead resumes only on your own prompt.');
+        assert.equal(held_title(calm, 1_000), 'Held 0m: "operator: stop after S3". Nothing waits behind it. The coordinator resumes only on your own prompt.');
         assert.equal(hold_blocks(hold), true, 'a blocked worker is a person waited on');
         assert.equal(hold_blocks(calm), false);
         assert.equal(hold_blocks({ ...calm, waiting: { ...calm.waiting, decisions: 1 } }), true);
