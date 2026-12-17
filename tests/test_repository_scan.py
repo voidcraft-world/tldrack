@@ -68,6 +68,19 @@ class RepositoryScanTest(unittest.TestCase):
         self.assertEqual(len(findings["hotspot"]), 2)
         self.assertEqual(findings["loop-io"], [["lib.py", 4, "read_text"]])
 
+    def test_tables_show_blocking_locations_and_preserve_status(self):
+        (self.root / "guide.md").write_text("[lost](missing.md)")
+        self.git("add", ".")
+        for flags, code in [(["--strict-links"], 3), (["--details"], 1)]:
+            result = subprocess.run(
+                [sys.executable, str(SCANNER), *flags], cwd=self.root, capture_output=True, text=True, check=False
+            )
+            self.assertEqual(result.returncode, code)
+            self.assertIn("Broken links", result.stdout)
+            self.assertIn("guide.md:1", result.stdout)
+            self.assertIn("missing.md", result.stdout)
+            self.assertNotIn("broken-link:", result.stdout)
+
     def test_clean_and_incomplete(self):
         self.scan(2)
         path = self.root / "one.py"

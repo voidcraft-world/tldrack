@@ -219,7 +219,10 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py --fix` | Write safe Ruff fixes and format Python and UI source, then run lint. Review the diff |
 
 Independent checks run two at a time. Use `--jobs 1` to serialize them and `--verbose` for successful output.
-The summary separates advisory results from failed checks. A failed check sets the exit status even if later
+The summary sorts failures first. Use `--details` for each scanner location and symbol.
+Knip counts files separately from exported values and types. The default diagnostics keep
+the beginning and end of a long failure. Use `--verbose` for all lines. Tables use Rich when
+available and a plain layout on minimal Python installations. A failed check sets the exit status even if later
 checks pass. The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
 Quickstart tools and `osv-scanner` on PATH. It runs the first install in a scratch copy of tracked files.
 Stage new source files first. The workflow audit uses online checks when a GitHub token is available.

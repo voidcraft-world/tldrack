@@ -148,28 +148,100 @@ def history(files, findings):
             findings["co-change"].append((a, b, n, smaller))
 
 
+LABELS = {
+    "broken-link": ("Broken links", "Target"),
+    "missing-anchor": ("Missing headings", "Anchor"),
+    "unused-private": ("Unused private functions", "Function"),
+    "loop-io": ("I/O in loops", "Operation"),
+    "hotspot": ("Frequently edited files", "Edits"),
+    "co-change": ("Files edited together", "Shared edits"),
+}
+
+
+def show_findings(report, findings, strict, details):
+    from scan_tables import BAD, GOOD, WARN, badge, cell
+
+    rows = []
+    for kind, (label, _) in LABELS.items():
+        if kind not in findings:
+            continue
+        items = findings[kind]
+        gate = strict and kind == "broken-link"
+        status = "PASS" if not items else "FAIL" if gate else "REPORT"
+        sample = "—"
+        if items:
+            first = items[0]
+            if kind == "co-change":
+                sample = f"{Path(first[0]).name} + {Path(first[1]).name}"
+            elif kind == "hotspot":
+                sample = f"{Path(first[0]).name} ({first[1]} edits)"
+            else:
+                sample = f"{report.path(first[0], max(22, report.width - 55))}:{first[1]}"
+        row = (badge(status), label, cell(len(items), (BAD if gate else WARN) if items else GOOD))
+        rows.append(row if report.narrow else (*row, sample))
+    title = "Source and history" if "hotspot" in findings else "Source checks"
+    if strict:
+        title += "  ·  Broken links block"
+    else:
+        title += "  ·  Advisory"
+    headings = ("Result", "Check", "Count")
+    report.table(title, headings if report.narrow else (*headings, "Example"), rows, right=(2,))
+    for kind, (label, detail) in LABELS.items():
+        items = findings.get(kind, [])
+        gate = strict and kind == "broken-link"
+        if not items or not (details or gate):
+            continue
+        if kind == "co-change":
+            headings = ("File", "Often edited with", detail)
+            rows = [(a, b, f"{n} / {total}") for a, b, n, total in items]
+        elif kind == "hotspot":
+            headings = ("File", detail)
+            rows = items
+        else:
+            headings = ("Location", detail)
+            rows = [(f"{name}:{number}", value) for name, number, value in items]
+        title = f"{label}  ·  {len(items)}"
+        report.table(
+            title,
+            headings,
+            rows,
+            right=(len(headings) - 1,) if kind in {"hotspot", "co-change"} else (),
+            style=BAD if gate else WARN,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history", action="store_true")
     parser.add_argument("--strict-links", action="store_true", help="exit 3 for a missing local link target")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--details", action="store_true", help="show every finding in the tables")
     args = parser.parse_args()
     findings = defaultdict(list, {"broken-link": [], "missing-anchor": []})
     files = set(git("ls-files", "-z").split("\0")) - {""}
     files.difference_update(git("ls-files", "--deleted", "-z").split("\0"))
     if not files:
         raise ValueError("no tracked files")
-    check_docs(files, findings)
-    check_python(files, findings)
-    if args.history:
-        history(files, findings)
+
+    def collect():
+        check_docs(files, findings)
+        check_python(files, findings)
+        if args.history:
+            history(files, findings)
+
     if args.json:
+        collect()
         print(json.dumps(findings, sort_keys=True))
     else:
-        for kind, rows in sorted(findings.items()):
-            print(f"{kind}: {len(rows)}")
-            for row in rows[:10]:
-                print("  ", json.dumps(row))
+        from scan_tables import Report
+
+        report = Report()
+        with report.busy("Reading tracked files and recent changes…"):
+            collect()
+        report.title(f"Repository scan  ·  {Path.cwd().name}  ·  {len(files):,} tracked files")
+        show_findings(report, findings, args.strict_links, args.details)
+        if not args.details and any(findings.values()):
+            report.line("Use --details for every location and target, or --json for structured data.")
     if args.strict_links and findings["broken-link"]:
         return 3
     return int(any(findings.values()))

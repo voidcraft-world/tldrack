@@ -59,3 +59,32 @@ def test_scan_policy_in_ci():
     assert {name for name, check in checks.items() if check.report} == {"repository", "knip-ui", "knip-schemas"}
     assert not checks["gitleaks"].report
     assert "--strict-links" in checks["repository"].argv
+
+
+def test_symbol_counts_and_literal_output(monkeypatch, capsys):
+    import json
+
+    monkeypatch.setenv("COLUMNS", "86")
+    report = verify.Report()
+    data = {"issues": [{"file": "[red]a.ts", "exports": [{"name": "alpha"}, {"name": "beta"}], "types": []}]}
+    result = verify.Result("knip-ui", "REPORT", 0, json.dumps(data))
+    assert verify.summary(result, verify.scan_data(result)) == "2 exports"
+    verify.show_knip(report, result.name, data, False)
+    first = capsys.readouterr().out
+    assert "Items" in first and "Files" in first and "[red]a.ts (2)" in first and "alpha" not in first
+    verify.show_knip(report, result.name, data, True)
+    assert "alpha, beta" in capsys.readouterr().out
+
+
+def test_missing_structured_output_cannot_pass(tmp_path):
+    check = verify.Check("knip-ui", (sys.executable, "-c", "print('{}')"), report=True)
+    assert verify.execute(check, tmp_path).status == "FAIL"
+
+
+def test_short_diagnostics_hide_middle_only(capsys):
+    lines = ["first", *(["middle"] * 10), "hidden", *(["last"] * 9)]
+    result = verify.Result("compile", "FAIL", 1.5, "\n".join(lines))
+    verify.show_diagnostics(verify.Report(), result, False)
+    out = capsys.readouterr().out
+    assert "first" in out and "last" in out and "--verbose" in out
+    assert out.count("middle") == 3

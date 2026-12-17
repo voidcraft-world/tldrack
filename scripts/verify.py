@@ -6,6 +6,7 @@ No arguments selects the full local run. Only --fix rewrites source.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import shutil
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from projects import ROOT, find_projects, matrix
+from repository_scan import LABELS, show_findings
+from scan_tables import BAD, GOOD, WARN, Report, badge, cell, clean
 
 RUFF = "ruff@0.17.7"
 PY = sys.executable
@@ -42,7 +45,7 @@ class Result:
 def scans() -> list[Check]:
     return [
         Check("gitleaks", (PY, "scripts/scan_secrets.py")),
-        Check("repository", (PY, "scripts/repository_scan.py", "--history", "--strict-links"), report=True),
+        Check("repository", (PY, "scripts/repository_scan.py", "--history", "--strict-links", "--json"), report=True),
         *[
             Check(
                 f"knip-{project}",
@@ -56,7 +59,7 @@ def scans() -> list[Check]:
                     "files,exports,types,dependencies,cycles",
                     "--no-progress",
                     "--reporter",
-                    "compact",
+                    "json",
                 ),
                 report=True,
             )
@@ -193,39 +196,163 @@ def execute(check: Check, temp: Path) -> Result:
         if check.name == "install":
             cwd = temp / "checkout"
             fresh_checkout(cwd)
+        structured = check.name == "repository" or check.name.startswith("knip-")
         proc = subprocess.run(
-            argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False
+            argv,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if structured else subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            check=False,
         )
         if check.name in ("journeys", "sanitize"):
             (temp / (check.name + ".exit")).write_text(str(proc.returncode))
-        output = proc.stdout
+        output = proc.stdout or proc.stderr or ""
         status = "PASS" if proc.returncode == 0 else "REPORT" if check.report and proc.returncode == 1 else "FAIL"
+        if structured and scan_data(Result(check.name, status, 0, output)) is None:
+            status = "FAIL"
+            output = proc.stderr or (output if not output.lstrip().startswith(("{", "[")) else "") or "No valid scan report."
     except (OSError, subprocess.SubprocessError) as exc:
         status, output = "FAIL", str(exc)
     return Result(check.name, status, time.monotonic() - start, output)
 
 
-def run(batches: list[list[Check]], temp: Path, jobs: int, verbose: bool) -> int:
+def scan_data(result):
+    if result.name != "repository" and not result.name.startswith("knip-"):
+        return None
+    try:
+        data = json.loads(result.output)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if result.name == "repository":
+        return data if "broken-link" in data and all(k in LABELS and isinstance(v, list) for k, v in data.items()) else None
+    return data if isinstance(data.get("issues"), list) else None
+
+
+def knip_groups(data):
+    groups = {}
+    labels = {
+        "exports": "Exports",
+        "types": "Exported types",
+        "files": "Unused files",
+        "cycles": "Import cycles",
+        "dependencies": "Dependencies",
+        "devDependencies": "Dev dependencies",
+    }
+    for row in data["issues"]:
+        for key, values in row.items():
+            if key == "file" or not values:
+                continue
+            names = [item.get("name", "") if isinstance(item, dict) else str(item) for item in values]
+            groups.setdefault(labels.get(key, key), []).append((row["file"], names))
+    return groups
+
+
+def summary(result, data):
+    if data is not None:
+        if result.name == "repository":
+            issues = sum(len(rows) for rows in data.values())
+            return f"{issues} findings in {sum(bool(rows) for rows in data.values())} categories" if issues else "No findings"
+        return (
+            "  ·  ".join(f"{sum(len(names) for _, names in rows)} {label.lower()}" for label, rows in knip_groups(data).items())
+            or "No findings"
+        )
+    lines = result.output.strip().splitlines()
+    if result.name == "gitleaks" and lines:
+        return lines[-1].removeprefix("Gitleaks checked ")
+    if result.status == "FAIL":
+        return "See diagnostics" if lines else "Exited with an error"
+    if result.name == "duplicates" and result.status == "PASS":
+        return "No new duplicates"
+    return "See details" if result.status == "REPORT" else "—"
+
+
+def show_knip(report, name, data, details):
+    groups = knip_groups(data)
+    totals = []
+    for label, files in groups.items():
+        count = sum(len(names) for _, names in files)
+        files.sort(key=lambda item: (-len(item[1]), item[0]))
+        top, symbols = files[0]
+        row = (label, cell(count, WARN), len(files))
+        totals.append(row if report.narrow else (*row, f"{report.path(top)} ({len(symbols)})"))
+    headings = ("Finding", "Items", "Files")
+    report.table(
+        f"{name}  /  Unused code and imports", headings if report.narrow else (*headings, "Most findings"), totals, right=(1, 2)
+    )
+    if details:
+        for label, files in groups.items():
+            report.table(
+                f"{name}  ·  {label}",
+                ("File", "Count", "Items"),
+                [(path, len(names), ", ".join(names)) for path, names in files],
+                right=(1,),
+            )
+
+
+def show_diagnostics(report, result, verbose):
+    lines = [clean(line) for line in result.output.splitlines() if line.strip()]
+    if not lines:
+        return
+    if result.name == "gitleaks" and result.status == "FAIL":
+        rows = []
+        for line in lines:
+            if line.startswith("Gitleaks ["):
+                rule, path, number = json.loads(line.removeprefix("Gitleaks "))
+                rows.append((rule, f"{path}:{number}"))
+        if rows:
+            report.table("Gitleaks", ("Rule", "Location"), rows, style=BAD)
+            return
+    if not verbose and len(lines) > 12:
+        lines = [*lines[:4], f"… {len(lines) - 11} lines hidden · use --verbose …", *lines[-7:]]
+    report.table("", (f"{result.name}  ·  diagnostics",), [(line,) for line in lines])
+
+
+def run(batches: list[list[Check]], temp: Path, jobs: int, verbose: bool, details: bool = False) -> int:
+    report = Report()
+    total = sum(map(len, batches))
+    start = time.monotonic()
     results = []
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
+    with report.busy(f"Starting {total} checks…") as update, ThreadPoolExecutor(max_workers=jobs) as pool:
         for batch in batches:
-            pending = []
-            for check in batch:
-                print(f"  → {check.name}", flush=True)
-                pending.append(pool.submit(execute, check, temp))
+            pending = {pool.submit(execute, check, temp): check.name for check in batch}
+            order = list(pending)
+            finished = {}
+            update(f"{len(results)}/{total} complete  ·  {', '.join(list(pending.values())[:jobs])}")
             for future in as_completed(pending):
-                result = future.result()
-                results.append(result)
-                print(f"{result.status:6} {result.name} ({result.seconds:.1f}s)", flush=True)
-                if result.output and (verbose or result.status != "PASS" or result.name == "duplicates"):
-                    print(result.output.rstrip(), flush=True)
+                pending.pop(future)
+                finished[future] = future.result()
+                update(f"{len(results) + len(finished)}/{total} complete  ·  {', '.join(list(pending.values())[:jobs])}")
+            results.extend(finished[future] for future in order)
+
     failed = [r.name for r in results if r.status == "FAIL"]
-    reports = [r.name for r in results if r.status == "REPORT"]
-    print(f"\n{len(results) - len(failed) - len(reports)} passed, {len(failed)} failed, {len(reports)} advisory")
-    if reports:
-        print("Advisory:", ", ".join(reports))
+    reports = sum(r.status == "REPORT" for r in results)
+    passed = len(results) - len(failed) - reports
+    report.title(f"TLDRack  /  Verification  ·  {time.monotonic() - start:.1f}s")
+    results.sort(key=lambda result: ("FAIL", "REPORT", "PASS").index(result.status))
+    entries = [(r, scan_data(r)) for r in results]
+    report.table(
+        f"{passed} passed, {len(failed)} failed, {reports} advisory",
+        ("Result", "Check", "Time", "Summary"),
+        [(badge(r.status), cell(r.name, "bold"), f"{r.seconds:.1f}s", summary(r, data)) for r, data in entries],
+        right=(2,),
+        style=BAD if failed else WARN if reports else GOOD,
+    )
     if failed:
-        print("Failed:", ", ".join(failed))
+        report.line("Failed: " + ", ".join(failed), BAD)
+    for result, data in entries:
+        if data is not None and result.name == "repository":
+            show_findings(report, data, True, details or verbose)
+        elif data is not None:
+            show_knip(report, result.name, data, details or verbose)
+        elif result.status != "PASS" or verbose:
+            show_diagnostics(report, result, verbose)
+    if not (details or verbose) and any(data and r.status == "REPORT" for r, data in entries):
+        report.line("Use --details for every file, line and symbol.", "cyan")
     return int(bool(failed))
 
 
@@ -246,7 +373,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fix", action="store_true", help="apply safe Ruff fixes and format, then run lint")
     parser.add_argument("--list", action="store_true", help="print the plan without running anything")
     parser.add_argument("--jobs", type=int, default=2, help="parallel checks (default 2)")
-    parser.add_argument("--verbose", action="store_true", help="show passing output too")
+    parser.add_argument("--details", action="store_true", help="show every scan finding")
+    parser.add_argument("--verbose", action="store_true", help="show complete diagnostics, including passing checks")
     args = parser.parse_args(argv)
     mode = args.mode or ("lint" if args.fix else "all")
     if args.jobs < 1:
@@ -264,12 +392,17 @@ def main(argv: list[str] | None = None) -> int:
     if mode == "all":
         print("CodeQL and the cross-platform matrix run in GitHub Actions only.")
     if args.list:
-        for batch in batches:
-            for step in batch:
-                print(f"{step.name:24} [{step.cwd}] {shlex.join(step.argv)}")
+        report = Report()
+        report.title("TLDRack  /  Check plan")
+        rows = [
+            (number, step.name, step.cwd, shlex.join(step.argv).replace(str(ROOT) + "/", ""))
+            for number, batch in enumerate(batches, 1)
+            for step in batch
+        ]
+        report.table("", ("Batch", "Check", "Path", "Command"), rows, right=(0,))
         return 0
     with tempfile.TemporaryDirectory(prefix="verify-") as temp:
-        return run(batches, Path(temp), args.jobs, args.verbose)
+        return run(batches, Path(temp), args.jobs, args.verbose, args.details)
 
 
 if __name__ == "__main__":
