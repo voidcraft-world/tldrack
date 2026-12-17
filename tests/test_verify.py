@@ -51,3 +51,11 @@ def test_advisory_cannot_hide_missing_tool(tmp_path):
     assert verify.execute(check, tmp_path).status == "FAIL"
     check = verify.Check("report", (sys.executable, "-c", "raise SystemExit(1)"), report=True)
     assert verify.execute(check, tmp_path).status == "REPORT"
+
+
+def test_scan_policy_in_ci():
+    checks = {check.name: check for check in verify.plan("scans")[0]}
+    assert checks.keys() <= names("source")
+    assert {name for name, check in checks.items() if check.report} == {"repository", "knip-ui", "knip-schemas"}
+    assert not checks["gitleaks"].report
+    assert "--strict-links" in checks["repository"].argv

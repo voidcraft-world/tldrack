@@ -39,6 +39,32 @@ class Result:
     output: str
 
 
+def scans() -> list[Check]:
+    return [
+        Check("gitleaks", (PY, "scripts/scan_secrets.py")),
+        Check("repository", (PY, "scripts/repository_scan.py", "--history", "--strict-links"), report=True),
+        *[
+            Check(
+                f"knip-{project}",
+                (
+                    "node_modules/.bin/knip",
+                    "--directory",
+                    project,
+                    "--config",
+                    str(ROOT / "scripts" / f"knip-{project}.json"),
+                    "--include",
+                    "files,exports,types,dependencies,cycles",
+                    "--no-progress",
+                    "--reporter",
+                    "compact",
+                ),
+                report=True,
+            )
+            for project in ("ui", "schemas")
+        ],
+    ]
+
+
 def source_checks() -> list[Check]:
     return [
         Check("ruff", ("uvx", RUFF, "check", ".")),
@@ -47,6 +73,7 @@ def source_checks() -> list[Check]:
         Check("oxlint-types", ("npm", "run", "lint:types")),
         Check("vue", ("npm", "run", "lint:vue")),
         Check("prettier", ("npm", "run", "format:check")),
+        *scans(),
         Check("duplicates", (PY, "scripts/duplication.py", "--strict")),
     ]
 
@@ -63,6 +90,8 @@ def fixes() -> list[Check]:
 def plan(mode: str, project: str | None = None) -> list[list[Check]]:
     """Each batch runs in parallel. Separate writers, shared environments and the sealed rack."""
     lint = source_checks()
+    if mode == "scans":
+        return [scans()]
     if mode == "dupes":
         return [[step for step in lint if step.name == "duplicates"]]
     if mode == "source":
@@ -207,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         "quick": "purity, Ruff and standard Oxlint",
         "lint": "all source checks and the workflow audit",
         "source": "source checks only (the CI lint job)",
+        "scans": "Gitleaks, documentation, Python, Git history and Knip",
         "dupes": "the three duplication scans",
         "tests": "root, project and Android unit tests",
         "all": "all local checks (default unless --fix)",
