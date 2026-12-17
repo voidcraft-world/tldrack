@@ -30,10 +30,10 @@ import { bridge_read, bridge_write, type BridgeResult } from '../settings/bridge
 export const UPDATE_ACTIONS = ['check', 'apply', 'restart'] as const;
 export type UpdateAction = (typeof UPDATE_ACTIONS)[number];
 
-export type Freshness = 'current' | 'stale' | 'unknown';
+type Freshness = 'current' | 'stale' | 'unknown';
 
 /** Which kind of run wrote the view's `error` and `waiting`: an update, or a restart somebody pressed. */
-export type RunKind = 'update' | 'restart';
+type RunKind = 'update' | 'restart';
 
 /** The most incoming commits the card lists; the bridge sends no more either. */
 export const MAX_INCOMING = 8;
@@ -73,14 +73,14 @@ const flag = (fallback: boolean) =>
         .transform((value) => value ?? fallback);
 
 const commit_schema = z.object({ sha: z.string().min(1).max(64), subject: z.string().max(500) });
-export type IncomingCommit = z.infer<typeof commit_schema>;
+type IncomingCommit = z.infer<typeof commit_schema>;
 
 const page_schema = z
     .object({ id: name, source: freshness })
     .nullish()
     .transform((page) => page ?? { id: null, source: 'unknown' as Freshness });
 
-export const update_schema = z.object({
+const update_schema = z.object({
     /** False: this bridge does not run from a git checkout it can pull. `reason` says why. */
     supported: z.boolean(),
     reason: sentence,

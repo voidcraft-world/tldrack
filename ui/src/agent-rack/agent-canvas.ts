@@ -13,7 +13,7 @@
  */
 import { message_is } from '../events/messages.ts';
 
-export const CANVAS_LAYOUTS = ['under', 'column', 'off'] as const;
+const CANVAS_LAYOUTS = ['under', 'column', 'off'] as const;
 export type CanvasLayout = (typeof CANVAS_LAYOUTS)[number];
 
 export const CANVAS_PLACEMENTS = {
@@ -34,7 +34,7 @@ export const CANVAS_MIN_COLUMN_PX = 280;
 export const RAIL_KEEP_PX = 180;
 /** Defaults before the operator drags: a share of the space it splits. */
 export const CANVAS_UNDER_RATIO = 0.45;
-export const CANVAS_COLUMN_RATIO = 0.3;
+const CANVAS_COLUMN_RATIO = 0.3;
 
 /** The canvas pane's slot for the opened row's next-step card: the rack component teleports the
  *  card here while a canvas is mounted, and under the row otherwise (`NextStepCard.vue`). */

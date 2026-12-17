@@ -31,7 +31,7 @@
 import { host_label } from './local-host.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
 
-export type DeviceState = 'connecting' | 'up' | 'down';
+type DeviceState = 'connecting' | 'up' | 'down';
 
 export interface DeviceSample {
     name: string;
@@ -70,7 +70,7 @@ export interface DeviceSample {
     thermal: DeviceThermal | null;
 }
 
-export type PowerStatus = 'charging' | 'discharging' | 'full' | 'not_charging' | 'unknown';
+type PowerStatus = 'charging' | 'discharging' | 'full' | 'not_charging' | 'unknown';
 
 /** One battery. What each field means: `plugins/devices/devices_plugin/power.py`. */
 export interface DevicePower {
@@ -101,7 +101,7 @@ export interface DeviceDisk {
     age_s: number | null;
 }
 
-export type JobState = 'running' | 'held' | 'idle';
+type JobState = 'running' | 'held' | 'idle';
 
 /** One job on a compute host. Its shape, and what running / held / idle mean: `plugins/devices/README.md`. */
 export interface HostJob {
@@ -118,7 +118,7 @@ export interface HostJob {
     groups_more: number;
 }
 
-export interface HostJobs {
+interface HostJobs {
     window_s: number | null;
     rows: HostJob[];
     /** Why the last read failed, while nothing newer has come (the devices plugin's `error`). */
@@ -126,7 +126,7 @@ export interface HostJobs {
 }
 
 /** RSS per tmux session, largest first. A ranking, not an accounting: `sessions.py` says why. */
-export interface SessionMemory {
+interface SessionMemory {
     sessions: { session: string; rss: number; procs: number; cpu_pct?: number | null }[];
     age_s?: number;
     /** Sessions past the plugin's cap. */
@@ -163,10 +163,10 @@ export const TEMP_SHOWN_C = 85;
 export const TEMP_BAD_C = 95;
 /** A battery pack this hot is drawn; at `BATT_TEMP_BAD_C` it is red: heat is what wears a pack out. */
 export const BATT_TEMP_SHOWN_C = 45;
-export const BATT_TEMP_BAD_C = 50;
+const BATT_TEMP_BAD_C = 50;
 
 /** A sample older than this many intervals is not "now" any more (a host asleep before ssh notices). */
-export const DEVICE_STALE_INTERVALS = 3;
+const DEVICE_STALE_INTERVALS = 3;
 
 const DEVICE_STATES: readonly DeviceState[] = ['connecting', 'up', 'down'];
 const GIB = 1024 ** 3;
@@ -180,11 +180,11 @@ const DISK_MB = 1000 ** 2;
 export const MEMORY_ROWS = 5;
 
 /** Jobs an open JOBS list draws; the rest are counted (`DeviceJobs.more`). */
-export const JOB_ROWS = 8;
+const JOB_ROWS = 8;
 /** Jobs the closed line names: the busy ones (running or held), busiest first. */
-export const JOB_SUMMARY_ROWS = 3;
+const JOB_SUMMARY_ROWS = 3;
 /** The key of the job that holds every process no named job claimed. */
-export const OTHER_JOB = 'other';
+const OTHER_JOB = 'other';
 const JOB_STATES: readonly JobState[] = ['running', 'held', 'idle'];
 
 function num_or_null(value: unknown): number | null {
@@ -380,7 +380,7 @@ export function parse_devices(body: unknown): DevicesState | null {
 
 export type DeviceTone = 'ok' | 'wait' | 'bad';
 
-export interface DeviceMeter {
+interface DeviceMeter {
     label: 'CPU' | 'RAM' | 'DISK' | 'BATT' | 'TEMP';
     /** `2.2/10`, `21.4/32 GB`, `884/995 GB`, `draining on AC` or `CPU`; `—` stands for a value not sampled yet. */
     text: string;
@@ -399,7 +399,7 @@ export interface DeviceMeter {
  * A second readout on a meter's row, so a device stays two rows tall: the GPU's utilisation beside the CPU, swap
  * beside the memory it spills from. Text only (the row's one bar belongs to its meter); amber is its alarm.
  */
-export interface DeviceSide {
+interface DeviceSide {
     label: 'GPU' | 'SWAP' | 'LEFT' | 'FULL';
     /** `38%`, or `24.1 GB`, or `24.1 GB · 429 MB/s` while swap is moving; `111 GB` of disk left; `1h 40m` of battery left, or to full. */
     text: string;
@@ -438,7 +438,7 @@ export interface DeviceRow {
     lease?: DeviceLease;
 }
 
-export interface DeviceLease {
+interface DeviceLease {
     /** The one line: `GPU 17.2/22 · laya-lab golden 3.2 · nightly-build 14 — CLAUDE · label-open-work`, or `free`. */
     summary: string;
     /** The sentence version, window and live work included. */
@@ -447,9 +447,9 @@ export interface DeviceLease {
     warn: boolean;
 }
 
-export type JobTone = 'run' | 'held' | 'idle' | 'other';
+type JobTone = 'run' | 'held' | 'idle' | 'other';
 
-export interface DeviceJobRow {
+interface DeviceJobRow {
     /** `<device>/<job>`: what an open job is remembered by. */
     key: string;
     status: string;
@@ -461,7 +461,7 @@ export interface DeviceJobRow {
     groups: { key: string; name: string; text: string; title: string; held: boolean }[];
 }
 
-export interface DeviceJobs {
+interface DeviceJobs {
     /** The closed line: `RUNNING NIGHTLY BUILD · PAUSED BENCH`, or `no active tasks`. */
     summary: string;
     title: string;
@@ -472,7 +472,7 @@ export interface DeviceJobs {
     failed?: boolean;
 }
 
-export interface DeviceMemory {
+interface DeviceMemory {
     rows: { key: string; label: string; text: string; title: string }[];
     /** Sessions past `MEMORY_ROWS`, or past the plugin's own cap. */
     more: number;
@@ -813,7 +813,7 @@ function battery_eta(power: DevicePower): DeviceSide | null {
 }
 
 /** `battery 41%, draining on AC at 9.5 W, about 2h left at 18% an hour`. */
-export function battery_sentence(power: DevicePower): string {
+function battery_sentence(power: DevicePower): string {
     const flow = power.watts === null || power.watts === 0 ? '' : ` at ${Math.abs(power.watts).toFixed(1)} W`;
     const eta = battery_eta(power);
     return `battery ${Math.round(power.pct)}%, ${battery_words(power)}${flow}${eta ? `, ${eta.title}` : ''}`;
@@ -846,7 +846,7 @@ export function temp_alarm(thermal: DeviceThermal): { which: 'CPU' | 'BATT'; c: 
 }
 
 /** `CPU 88°C, battery 36°C`. */
-export function thermal_sentence(thermal: DeviceThermal): string {
+function thermal_sentence(thermal: DeviceThermal): string {
     const parts = [
         ...(thermal.cpu_c === null ? [] : [`CPU ${Math.round(thermal.cpu_c)}°C`]),
         ...(thermal.battery_c === null ? [] : [`battery ${Math.round(thermal.battery_c)}°C`]),

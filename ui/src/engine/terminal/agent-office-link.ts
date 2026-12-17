@@ -218,7 +218,7 @@ function parse_office_worktrees(raw: unknown, sessions: readonly RackSession[]):
 }
 
 /** One relayed session, or null when it is not one. */
-export function parse_office_session(raw: unknown): RackSession | null {
+function parse_office_session(raw: unknown): RackSession | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const row = raw as Record<string, unknown>;
     const session = optional_string(row.session);

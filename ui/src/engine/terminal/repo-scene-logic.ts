@@ -41,7 +41,7 @@ type RepoBand = RepoPayload['islands'][number]['band'];
 
 /** The plots, left to right: what wants the operator first. */
 export const REPO_PLOT_ORDER = ['needs_you', 'in_use', 'absorbed', 'clean'] as const;
-export type RepoPlotBand = (typeof REPO_PLOT_ORDER)[number];
+type RepoPlotBand = (typeof REPO_PLOT_ORDER)[number];
 
 /** Office units, scaled from the office's desks so a REPO island reads at a desk's size. */
 export const REPO_GEOMETRY = {

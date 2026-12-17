@@ -44,7 +44,6 @@ const check_schema = z
 export type DoctorCheck = z.infer<typeof check_schema>;
 
 const section_schema = z.object({ title: z.string().max(200), checks: z.array(check_schema).max(200) });
-export type DoctorSection = z.infer<typeof section_schema>;
 
 const doctor_schema = z.object({
     sections: z.array(section_schema).max(100),

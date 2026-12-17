@@ -219,7 +219,7 @@ export const TIMELINE_TRACKS_MAX = 6;
 /** The narrowest bar, in percent of the lane: a call shorter than this is still a mark to hover or tap. */
 export const TIMELINE_MIN_WIDTH_PCT = 0.8;
 
-export interface LaneBar {
+interface LaneBar {
     /** The event's `seq`, or the in-flight call's. */
     seq: number;
     group: DisplayGroup;
@@ -271,7 +271,7 @@ export function lane_tracks(intervals: ReadonlyArray<readonly [number, number]>,
 }
 
 /** The share of the lane at its right end kept free of ticks, for the end label. */
-export const TICK_END_CLEAR = 0.15;
+const TICK_END_CLEAR = 0.15;
 
 /** Ticks at a round step (1, 2 or 5 times a power of ten, in ms) that puts about four on the lane. */
 export function lane_ticks(span_ms: number): LaneTick[] {
@@ -378,7 +378,7 @@ function bar_box(start_ms: number, ms: number, span_ms: number): { left_pct: num
 
 // ── what it touched ──────────────────────────────────────────────────────────
 
-export interface TouchedKey {
+interface TouchedKey {
     scope: 'rack' | 'run' | 'session';
     /** The key, or a prefix ending `*` for a list. */
     key: string;
@@ -449,7 +449,7 @@ export interface RingHead {
     total: number;
 }
 
-export const HOUR_S = 3600;
+const HOUR_S = 3600;
 
 /** The collapsed head's readout over the whole ring. */
 export function ring_head(runs: readonly ScriptRun[], now_s: number): RingHead {

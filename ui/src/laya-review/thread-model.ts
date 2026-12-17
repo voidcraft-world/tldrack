@@ -30,7 +30,7 @@ import { awaits_ingest } from './turn-context.ts';
 /** Turns of one rack name further apart than this are not assumed to be one conversation. */
 export const UNLINKED_GAP_S = 30 * 60;
 
-export type BandKind = 'thread' | 'unlinked';
+type BandKind = 'thread' | 'unlinked';
 
 /** What a head is drawn from: a band of rows, or (the deck) one card's turn. */
 export interface HeadSource {
@@ -70,10 +70,7 @@ export function thread_key(row: Pick<ReviewRecentRow, 'decision_id' | 'conversat
 }
 
 /** Every row's identity: its thread, or its unlinked run (rack name + gap, walked newest first). */
-export function row_identities(
-    rows: readonly ReviewRecentRow[],
-    join: HistoryThreads | null
-): Map<string, { identity: string; kind: BandKind }> {
+function row_identities(rows: readonly ReviewRecentRow[], join: HistoryThreads | null): Map<string, { identity: string; kind: BandKind }> {
     const out = new Map<string, { identity: string; kind: BandKind }>();
     const loose = new Map<string, ReviewRecentRow[]>();
     for (const row of rows) {
@@ -413,9 +410,9 @@ export interface FoundHead {
     first_user: string | null;
 }
 
-export type HeadTagId = 'new' | 'resumed' | 'indexing' | 'unlinked';
+type HeadTagId = 'new' | 'resumed' | 'indexing' | 'unlinked';
 
-export interface HeadTag {
+interface HeadTag {
     id: HeadTagId;
     text: string;
     title: string;

@@ -35,7 +35,7 @@
  */
 import { scan_fences } from './fence-lines.ts';
 
-export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Container = Json[] | { [key: string]: Json };
 
 // ── JSON, whole or cut ───────────────────────────────────────────────────────

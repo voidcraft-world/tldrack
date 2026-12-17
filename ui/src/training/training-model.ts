@@ -23,8 +23,8 @@
 import type { BenchResults, BenchRocPoint } from '@tldrack/schemas/bench-results.ts';
 import type { LayaOpsState, LayaRetrainRow, LayaTrainingSnapshot, LayaTrainingState } from '@tldrack/schemas/laya-review.ts';
 
-export type VoterGroup = 'laya' | 'subscription' | 'other';
-export type VoterSource = 'gate' | 'bench';
+type VoterGroup = 'laya' | 'subscription' | 'other';
+type VoterSource = 'gate' | 'bench';
 export type SetName = 'golden' | 'heldout';
 
 /** One set's rows for one voter: `p` of every row whose label is open, and of every row whose label is done. */
@@ -60,7 +60,7 @@ export const SET_TITLES: Record<SetName, string> = {
     heldout: 'Labelled turn ends neither model trained on',
 };
 /** The cut the rack draws ⚠️ at when a voter names none (`open_work.py`). */
-export const DEFAULT_CUT = 0.7;
+const DEFAULT_CUT = 0.7;
 
 // ── rows ─────────────────────────────────────────────────────────────────────
 

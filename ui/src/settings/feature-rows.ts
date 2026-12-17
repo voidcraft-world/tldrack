@@ -117,7 +117,7 @@ export function preset_plan(preset: PresetId, prefs: RackPrefs, features: readon
 }
 
 /** What each preset is, in the page's words: the head of its button's title. */
-export const PRESET_ABOUT: Readonly<Record<PresetId, string>> = {
+const PRESET_ABOUT: Readonly<Record<PresetId, string>> = {
     lite: 'LITE is the rack with its costly parts off: no office and no motion in this browser, and the bridge’s LITE switches off. The rows, the terminal and the agents all still work.',
     defaults:
         'DEFAULTS is the rack as it ships: everything in this browser, and every bridge switch at its default. That is on for all but a part that acts with no click (auto-update) or reaches off this machine unasked (the update check).',

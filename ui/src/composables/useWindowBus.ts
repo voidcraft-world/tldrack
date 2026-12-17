@@ -37,7 +37,7 @@ export function accept_envelope(msg: BusEnvelope | null | undefined, legacy: boo
     return !(legacy && msg.bus === BUS_VERSION);
 }
 
-export interface BusMeta {
+interface BusMeta {
     sender_id: string;
     sender_role: WindowRole;
 }

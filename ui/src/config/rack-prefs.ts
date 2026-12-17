@@ -18,7 +18,7 @@
  * Storage can be missing or throw (a private window, blocked site data): every read and write is
  * guarded, and the page then draws the defaults, which are the rack as it was before this file.
  */
-export const OFFICE_QUALITIES = ['sharp', 'light'] as const;
+const OFFICE_QUALITIES = ['sharp', 'light'] as const;
 export type OfficeQuality = (typeof OFFICE_QUALITIES)[number];
 
 export interface RackPrefs {

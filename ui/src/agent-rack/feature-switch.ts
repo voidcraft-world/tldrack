@@ -20,7 +20,7 @@
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
-export const FEATURES_ROUTE = '/features';
+const FEATURES_ROUTE = '/features';
 
 /**
  * How soon a rack section notices its switch moved on the Settings page. Coming back to the rack rereads it at once
@@ -29,7 +29,7 @@ export const FEATURES_ROUTE = '/features';
 export const FEATURE_SWITCH_POLL_MS = 30_000;
 
 /** A `/features` body whose envelope holds a row list, or null: an answer that is not one keeps the last. */
-export function features_body(body: unknown): { features: unknown[] } | null {
+function features_body(body: unknown): { features: unknown[] } | null {
     const rows = typeof body === 'object' && body !== null ? (body as { features?: unknown }).features : undefined;
     return Array.isArray(rows) ? { features: rows } : null;
 }

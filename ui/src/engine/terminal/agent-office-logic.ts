@@ -83,14 +83,14 @@ export interface OfficeDesk {
     facing: 1 | -1;
 }
 
-export type OfficeRoomKind = 'team' | 'project' | 'services';
+type OfficeRoomKind = 'team' | 'project' | 'services';
 
 /** Which band of its room an agent sits in. */
 export type OfficeBandKey = 'waiting' | 'working' | 'idle';
 
 /** The bands, in the order a room draws them, with the words on the floor. NEEDS YOU first:
  *  the agent that wants you is the reason to look at the room at all. */
-export const OFFICE_BANDS: readonly { key: OfficeBandKey; label: string }[] = [
+const OFFICE_BANDS: readonly { key: OfficeBandKey; label: string }[] = [
     { key: 'waiting', label: 'NEEDS YOU' },
     { key: 'working', label: 'WORKING' },
     { key: 'idle', label: 'IDLE' },
@@ -106,7 +106,7 @@ export function office_band(agent: Pick<OfficeAgent, 'pose' | 'state'>): OfficeB
 }
 
 /** One band of a room, as placed: its floor, in office units. */
-export interface OfficeBand {
+interface OfficeBand {
     key: OfficeBandKey;
     label: string;
     count: number;
@@ -178,7 +178,7 @@ export const OFFICE_GEOMETRY = {
 } as const;
 
 /** The project room for agents with no repo and no cwd. */
-export const OFFICE_UNPLACED_LABEL = 'OTHER';
+const OFFICE_UNPLACED_LABEL = 'OTHER';
 
 /** A pose for a state + activity. State outranks activity (`agent-zone-logic.ts` `target_zone`),
  *  and a decision waiting outranks both: the operator owes an answer whatever the lead does meanwhile. */

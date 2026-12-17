@@ -31,9 +31,9 @@ import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
 export type { PlanAskRequest, PlansState, PlanStepStatus, SyncedPlan };
 
-export const PLANS_POLL_MS = 4000;
+const PLANS_POLL_MS = 4000;
 /** The hues a plan's models cycle through, in the order the plan lists its models (the page's `--m0`…). */
-export const PLAN_HUES = 8;
+const PLAN_HUES = 8;
 /** How many steps the card's NOW list names before it says how many more. */
 const NOW_SHOWN = 8;
 
@@ -221,7 +221,7 @@ export interface CardStep {
     run: CardRunStep | null;
 }
 
-export interface CardPhase {
+interface CardPhase {
     id: string;
     title: string;
     /** The phase's steps, one list per wave, `waves` long: a wave the phase has no step in is empty. */

@@ -49,7 +49,7 @@ export function provide_page_bridge(): PageBridge {
     return bridge;
 }
 
-export function use_page_bridge(): PageBridge {
+function use_page_bridge(): PageBridge {
     const bridge = inject(PAGE_BRIDGE);
     if (!bridge) throw new Error('use_page_bridge: no settings page above this component');
     return bridge;

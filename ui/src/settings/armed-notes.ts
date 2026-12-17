@@ -17,7 +17,7 @@ import type { StatusNote } from './status-notes.ts';
 export const ARMED_READ_MS = 10_000;
 
 /** The key of the armed line among a card's notes: one arm per card, so one line. */
-export const ARMED_NOTE_KEY = 'armed';
+const ARMED_NOTE_KEY = 'armed';
 
 /** `label` is the armed button's own word (`RESTART BRIDGE?`); `text` is what the second press does. */
 export function armed_note(label: string, text: string): StatusNote {

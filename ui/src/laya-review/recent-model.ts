@@ -150,7 +150,7 @@ export function grade(row: Pick<ReviewRecentRow, 'band' | 'operator'>): 'right' 
     return is_open_verdict(verdict) === (row.band === 'open') ? 'right' : 'wrong';
 }
 
-export interface BandTally {
+interface BandTally {
     n: number;
     reviewed: number;
     right: number;
@@ -203,7 +203,7 @@ export interface BandReadout {
 }
 
 /** Past this share of wrong answers a ✅ or ⚠️ band's readout turns amber: one in five is worth a retrain. */
-export const WRONG_WARN = 0.2;
+const WRONG_WARN = 0.2;
 
 /** `✅ 18/20` — right over graded; 💬 says how the unsure turns split, which is what moves the done cut. */
 export function band_readouts(tally: RecentTally): BandReadout[] {

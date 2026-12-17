@@ -83,11 +83,10 @@ describe('the agent renderer (Laya review)', () => {
             .filter((path) => readFileSync(new URL(path, root), 'utf8').includes('prose_html('))
             .sort();
         assert.deepEqual(callers, ['agent-rack-diagram/AgentRackDiagram.vue', 'laya-review/agent-markdown.ts'], 'a new caller goes in the prose_html note in utils/trusted-html.ts');
-        const header = src('utils/trusted-html.ts');
+        const header = src('utils/trusted-html.ts').split('*/', 1)[0];
         for (const caller of callers) has(header, caller, 'the prose_html note');
         // And the reverse: every file the note names is here and calls it.
-        const note = header.slice(header.indexOf('`prose_html`'), header.indexOf('`static_html`'));
-        const named = [...note.matchAll(/- `([\w./-]+\.(?:ts|vue))`/g)].map((match) => match[1]).sort();
+        const named = [...header.matchAll(/- `([\w./-]+\.(?:ts|vue))`/g)].map((match) => match[1]).sort();
         assert.deepEqual(named, callers, 'the prose_html note names a file that does not call it');
     });
 });

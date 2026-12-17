@@ -62,7 +62,7 @@ export function choose_fold(choices: FoldChoices, node_id: string, folded: boole
 
 /** How long a family must be gone before its choice is forgotten: a snapshot that briefly lacks a
  *  parent (a bridge restart, lineage arriving a poll late) must not cost the fold a reload keeps. */
-export const FAMILY_FOLD_GRACE_MS = 60_000;
+const FAMILY_FOLD_GRACE_MS = 60_000;
 
 /**
  * The choices whose family is still on the rack, or gone for less than `FAMILY_FOLD_GRACE_MS`;
@@ -88,7 +88,7 @@ export function prune_fold_choices(
 }
 
 /** The session rows under `node_id`, at any depth. */
-export function family_members(rows: readonly RackRow[], node_id: string): RackRow[] {
+function family_members(rows: readonly RackRow[], node_id: string): RackRow[] {
     return rows.filter((row) => row.kind === 'session' && row.ancestors?.includes(node_id));
 }
 

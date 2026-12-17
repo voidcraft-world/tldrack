@@ -64,15 +64,15 @@ import { order_runs, ring_head, type RingHead } from './script-run-timeline.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
 /** `SCRIPT_RUNNER_FEATURE`, the switch's key in `GET /features`: owned by `launch-fork.ts` — see the note there. */
-export { SCRIPT_RUNS_ROUTE, SCRIPT_RUN_TRACE_ROUTE, SCRIPT_RUN_SOURCE_ROUTE, SCRIPT_RUNNER_FEATURE };
+export { SCRIPT_RUNNER_FEATURE };
 /** The owner's one clock: the fastest anything is read. */
-export const SCRIPT_RUNS_TICK_MS = 1_000;
+const SCRIPT_RUNS_TICK_MS = 1_000;
 /** How often the ring is read when nothing open is moving. */
 export const SCRIPT_RUNS_RING_POLL_MS = 5_000;
 /** Rows a page of the list draws; MORE draws the next. */
 export const SCRIPT_RUNS_ROWS_PAGE = 8;
 /** Trace reads after a run's end while its runner's last word is not in (file header). */
-export const SCRIPT_RUN_FINAL_GRACE_TICKS = 3;
+const SCRIPT_RUN_FINAL_GRACE_TICKS = 3;
 /** Loopback answers in milliseconds; a phone over a tailnet gets the status poll's budget. */
 const SCRIPT_RUNS_TIMEOUT_MS = 2500;
 /** An error sentence, as drawn. */
@@ -229,9 +229,9 @@ export function clock_offset(reply: RingReply, page_now_ms: number): number | nu
  *   failed   the last read failed; `error` says why, and what was read before it is kept.
  *   gone     (a row, a source) the bridge has no such run any more, or no faithful copy of its script.
  */
-export type ReadStatus = 'idle' | 'loading' | 'ready' | 'failed' | 'gone';
+type ReadStatus = 'idle' | 'loading' | 'ready' | 'failed' | 'gone';
 
-export interface ScriptSourceView {
+interface ScriptSourceView {
     open: boolean;
     status: ReadStatus;
     text?: string;
@@ -273,7 +273,7 @@ export interface ScriptRunsView {
 
 /** What the rack sends as the `'script_runs'` action's value. Explicit, never a toggle: a relayed press lands once.
  *  `row:<run id>` opens that row (and closes any other). */
-export const SCRIPT_RUNS_ACTIONS = ['open', 'close', 'more', 'row-close', 'source-open', 'source-close'] as const;
+const SCRIPT_RUNS_ACTIONS = ['open', 'close', 'more', 'row-close', 'source-open', 'source-close'] as const;
 export type ScriptRunsAction = (typeof SCRIPT_RUNS_ACTIONS)[number] | { row: string };
 
 export function parse_script_runs_action(value: unknown): ScriptRunsAction | null {

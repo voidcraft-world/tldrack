@@ -656,7 +656,7 @@ function floor_label(width: number, height: number, material: MeshBasicMaterial)
 
 /** A band's hue: its state's own (`display_state_color`). IDLE has none to spend: it is the
  *  absence the other two are read against, so it stays the dim grey of a dark screen. */
-export function band_hue(key: OfficeBandKey): number | null {
+function band_hue(key: OfficeBandKey): number | null {
     if (key === 'waiting') return display_state_color('attention');
     return key === 'working' ? display_state_color('busy') : null;
 }

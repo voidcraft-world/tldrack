@@ -45,7 +45,7 @@ export interface PauseFacts {
 }
 
 /** Nothing working, nothing asking (rules 2 and 3), whether or not this session is paused. */
-export function is_quiet(entry: PauseFacts): boolean {
+function is_quiet(entry: PauseFacts): boolean {
     if (entry.state !== undefined && WORKING_STATES.has(entry.state)) return false;
     return !entry.open_work && !entry.work_done?.answer;
 }

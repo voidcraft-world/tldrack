@@ -7,7 +7,7 @@
  * is guarded, and the page then simply draws the defaults. Why EXPLAIN defaults on: owned by `review-deck-model.ts`
  * § EXPLAIN — see the note there.
  */
-export type ReviewTheme = 'dark' | 'light';
+type ReviewTheme = 'dark' | 'light';
 
 export interface ReviewPrefs {
     theme: ReviewTheme;

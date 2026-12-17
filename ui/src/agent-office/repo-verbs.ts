@@ -163,7 +163,7 @@ const NOTHING: Readonly<Record<RepoVerbId, string>> = {
 };
 
 export const REPO_NOT_ANSWERING = 'the rack is not answering';
-export const REPO_WAITING = 'waiting for the repository';
+const REPO_WAITING = 'waiting for the repository';
 
 const is_plan_verb = (id: RepoVerbId): id is RepoPlanVerb => id === 'cleanup' || id === 'absorbed';
 
@@ -278,7 +278,7 @@ export function repo_readout(view: RepoPayload | null): RepoReadoutPart[] {
 
 // ── the KEY ─────────────────────────────────────────────────────────────────
 
-export interface RepoKeyBand {
+interface RepoKeyBand {
     band: RepoBandId;
     label: string;
     /** The plot's own hue (`repo-scene-logic.ts` `repo_island_tone`), for the swatch. */
@@ -287,7 +287,7 @@ export interface RepoKeyBand {
     meaning: string;
 }
 
-export interface RepoKeyVerb {
+interface RepoKeyVerb {
     id: RepoVerbId;
     label: string;
     /** `1×` or `2×`. */
@@ -326,14 +326,14 @@ export function repo_key(view: RepoPayload | null): RepoKey {
 
 // ── the plan sheet ──────────────────────────────────────────────────────────
 
-export interface RepoSheetSection {
+interface RepoSheetSection {
     key: 'remove' | 'delete' | 'prune';
     title: string;
     count: number;
     lines: string[];
 }
 
-export interface RepoSheetRefusal {
+interface RepoSheetRefusal {
     reason: string;
     count: number;
     /** The branches named under the reason; `more` is how many were not. */
@@ -392,7 +392,7 @@ export function repo_sheet_of(view: RepoPayload | null): RepoSheet | null {
 // ── the walk ────────────────────────────────────────────────────────────────
 
 /** The walk in flight, from the payload's own `running` flags, or null. */
-export function repo_walking(view: RepoPayload | null): RepoWalkVerb | null {
+function repo_walking(view: RepoPayload | null): RepoWalkVerb | null {
     const verb = view?.verbs.find((entry) => entry.id !== 'fetch' && entry.running);
     return verb ? (verb.id as RepoWalkVerb) : null;
 }
