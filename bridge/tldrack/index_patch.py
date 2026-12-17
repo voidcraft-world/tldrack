@@ -725,10 +725,10 @@ INJECTED_SCRIPT = (
             button.style.cursor = button.disabled ? 'default' : 'pointer';
         });
         var run = typeof view.run_cap === 'number'
-            ? ' · the lead runs ' + view.run_cap + ' · ' + (view.worker_live || 0) + ' live'
+            ? ' · the coordinator runs ' + view.run_cap + ' · ' + (view.worker_live || 0) + ' live'
             : ' · no run yet: the run starts at the ceiling';
         ceiling_box.title = 'MAX WORKERS: at most ' + ceiling_value + ' workers at once' + run +
-            '. The lead keeps its cap at or under this; lowering it kills no worker, it only holds new spawns.';
+            '. Lowering the cap pauses new launches. Running workers continue.';
         ceiling_box.available(true);
     }
 
@@ -805,7 +805,7 @@ INJECTED_SCRIPT = (
             'Merge setting not saved: restart the bridge',
             function (view) {
                 draw_merge(view);
-                return merge_states[merge_value].label + " from the lead's next wake";
+                return merge_states[merge_value].label + " from the coordinator's next wake";
             });
     }
 
@@ -817,7 +817,7 @@ INJECTED_SCRIPT = (
                 draw_merge(view);
                 var said = view.lowered_from
                     ? ': the run cap went ' + view.lowered_from + ' → ' + view.ceiling + ', no worker is killed'
-                    : " from the lead's next wake";
+                    : " from the coordinator's next wake";
                 return 'MAX WORKERS ' + view.ceiling + said;
             });
     }
@@ -863,7 +863,7 @@ INJECTED_SCRIPT = (
 
         rekey_button = lead_control('button', 'rekey', 'Rekey');
         rekey_button.textContent = 'REKEY';
-        rekey_button.title = "This lead cannot bind its key by itself: let its pane bind one";
+        rekey_button.title = "Let this coordinator bind a key from its pane";
         rekey_button.addEventListener('click', press_rekey);
         strip.appendChild(rekey_button);
         window.addEventListener('focus', load_merge);

@@ -1119,7 +1119,7 @@ def test_a_hold_mid_step_keeps_the_worker_and_its_news_and_resumes_exactly_once(
     assert service.runs.step(run_id, "S1")["state"] == "published"
     assert [q["id"] for q in service.runs.questions(run_id)] == [qid], "its question is retained"
     assert lead_wakes(fake, lead) == [], "no wake while held"
-    assert fake.pages == [] and service.state_view()["runs"][0]["stalled"] is None, "and no LEAD STALLED"
+    assert fake.pages == [] and service.state_view()["runs"][0]["stalled"] is None, "and no COORDINATOR STALLED"
     assert service.row_fields({"session": lead})["lead"]["stalled"] is None
     assert (
         service.state_view()["runs"][0]["wake"]["reason"] == "the run is held: its wakes wait until the operator lifts the hold"

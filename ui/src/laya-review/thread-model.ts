@@ -357,7 +357,7 @@ export function first_in_groups(groups: readonly TurnGroup[], first: HistoryClip
 
 /** `YOU · prompt 2 of 5`: a group's head, before its age. */
 export function group_head(group: Pick<TurnGroup, 'by' | 'ordinal' | 'of' | 'woke_by'>): string {
-    if (group.by === 'other') return group.woke_by === 'parent' ? 'LEAD' : 'RACK';
+    if (group.by === 'other') return group.woke_by === 'parent' ? 'COORDINATOR' : 'RACK';
     if (group.ordinal === null) return 'YOU';
     return group.of && group.of >= group.ordinal ? `YOU · prompt ${group.ordinal} of ${group.of}` : `YOU · prompt ${group.ordinal}`;
 }

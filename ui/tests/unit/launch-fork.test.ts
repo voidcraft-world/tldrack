@@ -13,11 +13,11 @@ test('installed Claude and Codex profiles offer all three choices, independent o
 
 const ALL = { lead_available: true, runner_on: true, eligible: true };
 
-test('LEAD+RUNNER is offered only where both LEAD and RUNNER are', () => {
+test('COORDINATOR+RUNNER is offered only where both COORDINATOR and RUNNER are', () => {
     assert.deepEqual(fork_offers(ALL), { lead: true, runner: true, lead_runner: true });
-    // The runner switched off: LEAD stays, and nothing of the trial is drawn.
+    // The runner switched off: COORDINATOR stays, and nothing of the trial is drawn.
     assert.deepEqual(fork_offers({ ...ALL, runner_on: false }), { lead: true, runner: false, lead_runner: false });
-    // A bridge that cannot launch a LEAD: RUNNER stays a plain session's choice.
+    // A bridge that cannot launch a COORDINATOR: RUNNER stays a plain session's choice.
     assert.deepEqual(fork_offers({ ...ALL, lead_available: false }), { lead: false, runner: true, lead_runner: false });
     // SHELL or an account with no CLI.
     assert.deepEqual(fork_offers({ ...ALL, eligible: false }), { lead: false, runner: false, lead_runner: false });

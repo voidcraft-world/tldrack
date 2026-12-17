@@ -1,17 +1,17 @@
 <h1><a href="docs/images/tldrack-lockup.webp"><img src="docs/images/tldrack-lockup.webp" width="200" alt="TLDRack"></a></h1>
 
-Run coding agents side by side in tmux. One browser page shows the rack; a local model marks
-finished turns ✅ done or ⚠️ needs you.
+**Run more agents. Read fewer answers.** Coordinator agents execute plan files and queue questions
+while a local model flags what actually needs your attention.
 
 <p align="center">
-  <a href="docs/images/tldrack-infographic-v5.webp"><img src="docs/images/tldrack-infographic-v5.webp" width="832" alt="TLDRack: a LEAD and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the planned rack-script API."></a>
+  <a href="docs/images/tldrack-infographic-v6.webp"><img src="docs/images/tldrack-infographic-v6.webp" width="832" alt="TLDRack: a coordinator and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the planned rack-script API."></a>
 </p>
 
 <table>
   <tr><th>TLDRack</th><th>TLDRack · annotated</th></tr>
   <tr>
-    <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected LEAD and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
-    <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, LEAD and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
+    <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected coordinator and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
+    <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, coordinator and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
   </tr>
   <tr><th>THE LOOP</th><th>ROC · Laya, Opus and Fable · 2026-11-26</th></tr>
   <tr>
@@ -75,7 +75,7 @@ If `tldrack` is not found, run `uv tool update-shell` and open a new terminal. I
 
 Settings is also at `http://127.0.0.1:7682/settings.html`. **SETUP** installs missing hooks and Laya;
 **FEATURES → LITE** reduces resource use. **PLUGINS** shows each plugin's load state and switch.
-**Directories** stores project paths and the default across devices. Worktree and LEAD launches use the
+**Directories** stores project paths and the default across devices. Worktree and coordinator launches use the
 bridge’s startup repository; their buttons explain limits.
 
 **SETUP → UPDATE** pulls `main`, rebuilds the page and restarts the bridge; agent sessions keep running.
@@ -137,7 +137,7 @@ process count means the rack could not check.
 
 - **Session inspector** starts on. Open it to read live details.
 - **Incident capture** starts off. When enabled, ordinary rack snapshots record stuck sessions,
-  stalled LEAD wakes and disagreements between a hook and the session index lasting at least 30 seconds.
+  stalled coordinator wakes and disagreements between a hook and the session index lasting at least 30 seconds.
   The bridge holds the latest 16 incidents across the rack in memory. Switching capture off or
   restarting the bridge clears them. The records exclude prompts, command lines and terminal text.
 

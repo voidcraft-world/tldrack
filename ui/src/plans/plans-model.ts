@@ -38,7 +38,7 @@ export interface PlanTile {
     pushed: string;
     /** The sessions on it now: the run's lead and live workers, then whoever follows it on their own. */
     on_it: string[];
-    /** The open LEAD run following it, when there is one: LEAD THIS PLAN then reads as running. */
+    /** The open COORDINATOR run following it, when there is one: START COORDINATOR then reads as running. */
     run: LeadRun | null;
 }
 
@@ -100,16 +100,16 @@ export function plan_tiles(
 }
 
 /**
- * Is LEAD+RUNNER drawn beside LEAD THIS PLAN? The LAUNCH fork's own rule, asked for AUTO: the bridge selects
+ * Is COORDINATOR+RUNNER drawn beside START COORDINATOR? The LAUNCH fork's own rule, asked for AUTO: the bridge selects
  * an eligible account at launch. `lead` is the last `/lead/state` (null: this bridge
- * launches no LEAD), `runner_on` the operator's switch. Owned by `agent-rack/launch-fork.ts` — see the note there.
+ * launches no COORDINATOR), `runner_on` the operator's switch. Owned by `agent-rack/launch-fork.ts` — see the note there.
  */
 export function offers_lead_runner(lead: LeadState | null | undefined, runner_on: boolean): boolean {
     return fork_offers({ lead_available: !!lead, runner_on, eligible: true }).lead_runner;
 }
 
 /**
- * The body for LEAD THIS PLAN, or with `runner_trial` its LEAD+RUNNER: a lead on AUTO that starts on the plan `key`
+ * The body for START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: a coordinator on AUTO that starts on the plan `key`
  * names. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm.
  */
 export function lead_plan_request(key: string, runner_trial: boolean): LeadLaunchRequest {

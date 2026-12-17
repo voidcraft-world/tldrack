@@ -397,7 +397,7 @@ describe('the reader’s layout', () => {
     });
 
     it('names roles for a reader, never raw', () => {
-        assert.deepEqual(['human', 'user', 'agent', 'peer', 'machine', 'parent', 'weird'].map((r) => role_head(r)), ['YOU', 'YOU', 'AGENT', 'RACK', 'SYSTEM', 'LEAD', 'SYSTEM']);
+        assert.deepEqual(['human', 'user', 'agent', 'peer', 'machine', 'parent', 'weird'].map((r) => role_head(r)), ['YOU', 'YOU', 'AGENT', 'RACK', 'SYSTEM', 'COORDINATOR', 'SYSTEM']);
         // A turn's opener heads by who opened the turn: a rack-typed prompt keeps the human role (relay.py).
         assert.equal(role_head('human', 'relay'), 'RACK');
         assert.equal(role_head('human', 'peer'), 'RACK');

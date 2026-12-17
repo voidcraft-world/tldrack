@@ -215,7 +215,7 @@ progress.
 flowchart TD
     switch["Settings: Shared memory<br/>features.json, off by default<br/>asked on every request"]
     cli["tldrack memory<br/>observe · get · list · set · rm<br/>an agent in its own pane"]
-    route["/memory (bridge)<br/>X-VC-Pane → session → lineage, LEAD run<br/>scope: rack · run · session"]
+    route["/memory (bridge)<br/>X-VC-Pane → session → lineage, coordinator run<br/>scope: rack · run · session"]
     store["MemoryStore (rack.sqlite)<br/>if_rev checked in one write transaction<br/>revs never go back"]
     stale["409 stale<br/>the current record, nothing written<br/>exit 3: reread, then decide"]
     bar["Rack MEMORY section<br/>collapsed on load<br/>observations first, or every key"]
@@ -244,7 +244,7 @@ asked at every prompt and every run, so switching the rack off refuses an opted-
 flowchart TD
     switch["Settings: Script runner<br/>features.json, off by default"]
     launch["LAUNCH fork › RUNNER<br/>Claude or Codex, drawn only while on"]
-    leadlaunch["LAUNCH fork › LEAD+RUNNER<br/>PLANS page › LEAD+RUNNER on a plan<br/>a LEAD; its workers never"]
+    leadlaunch["LAUNCH fork › COORDINATOR+RUNNER<br/>PLANS page › COORDINATOR+RUNNER on a plan<br/>coordinator only, workers excluded"]
     spawn["POST /spawn runner_trial<br/>@vc_runner_trial = the session's lineage id"]
     leadspawn["POST /lead/launch runner_trial<br/>the same spawn and stamp<br/>its run keeps the choice for a RESUME"]
     access["RunnerSwitch (bridge)<br/>switch, then the pane's own opt-in<br/>a rename keeps it, a reused name never has it"]
@@ -271,17 +271,17 @@ flowchart TD
     trial -->|"GET /ledger/trial-arms while on"| ledger
 ```
 
-## Lead
+## Coordinator
 
-A LEAD runs a planned feature through worker sessions and never does the work itself. The
-bridge watches the workers at zero tokens and wakes the lead once per event. Only the operator answers a
+A coordinator runs a planned feature through worker sessions and never does the work itself. The
+bridge watches the workers at zero tokens and wakes the coordinator once per event. Only the operator answers a
 decision, from the rack's DECISIONS card.
 
 ```mermaid
 flowchart TD
-    fork["LAUNCH fork › LEAD<br/>AUTO, Claude or Codex"]
+    fork["LAUNCH fork › COORDINATOR<br/>AUTO, Claude or Codex"]
     launch["POST /lead/launch<br/>profile, resume?"]
-    lead["Lead session<br/>main checkout, edits and forks refused"]
+    lead["Coordinator session<br/>main checkout, edits and forks refused"]
     store["rack.sqlite (bridge core)<br/>runs · steps · decisions"]
     worker["Worker sessions<br/>one worktree per step, on the worker model"]
     group["worktree task group<br/>open membership, a PR per step"]
@@ -314,7 +314,7 @@ flowchart TD
     mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
     page["GET /plan/page<br/>sandboxed, no network"]
     card["Rack PLAN card<br/>count · chart · who holds what"]
-    plans["PLANS page<br/>every plan · LEAD THIS PLAN · LEAD+RUNNER · NEW · IMPORT"]
+    plans["PLANS page<br/>every plan · START COORDINATOR · COORDINATOR+RUNNER · NEW · IMPORT"]
     draft["a session's input<br/>the request, no Enter"]
     fresh["a new vc-N session<br/>AUTO, a saved directory, the request as its first prompt"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]

@@ -436,7 +436,7 @@ def test_a_flip_confirms_through_the_notice():
     # The fake bridge answers every fetch alike: the flip's answer says AUTO-MERGE.
     result = run_paste(opens=True, flip=True, reply=lead_view("auto"))
     assert result["uploads"][2]["body"] == {"lead": "codex", "merge": "manual"}
-    assert "AUTO-MERGE from the lead's next wake" in result["notices"]
+    assert "AUTO-MERGE from the coordinator's next wake" in result["notices"]
 
 
 def test_no_session_in_the_url_draws_no_toggle():
@@ -449,7 +449,7 @@ def test_a_leads_pane_draws_the_max_workers_stepper_beside_the_toggle():
     result = run_paste(opens=True, reply=lead_view(ceiling=5, run_cap=3, worker_live=2))
     stepper = result["stepper"]
     assert stepper["display"] == "flex" and stepper["text"] == ["MAX WORKERS", "−", "5", "+"]
-    assert "at most 5 workers" in stepper["title"] and "the lead runs 3 · 2 live" in stepper["title"]
+    assert "at most 5 workers" in stepper["title"] and "the coordinator runs 3 · 2 live" in stepper["title"]
     assert stepper["disabled"] == []
 
 
@@ -480,7 +480,7 @@ def test_a_step_says_when_the_run_cap_followed_it_down():
     lowered = run_paste(opens=True, step=-1, reply=lead_view(ceiling=2, run_cap=2, lowered_from=3))
     assert "MAX WORKERS 2: the run cap went 3 → 2, no worker is killed" in lowered["notices"]
     raised = run_paste(opens=True, step=1, reply=lead_view(ceiling=6, run_cap=2, lowered_from=None))
-    assert "MAX WORKERS 6 from the lead's next wake" in raised["notices"]
+    assert "MAX WORKERS 6 from the coordinator's next wake" in raised["notices"]
 
 
 def test_rekey_shows_only_while_the_bridge_says_the_lead_wants_one():

@@ -512,9 +512,9 @@ def test_a_draft_holds_the_wake_and_is_paged_once_then_the_wake_lands(tmp_path):
         service.tick()
     assert tui.keys == [] and len(fake.pages) == 1, "said once, never once a tick"
     title, body = fake.pages[0]
-    assert title == "LEAD STALLED" and lead in body and "a draft is in the input box" in body
+    assert title == "COORDINATOR STALLED" and lead in body and "a draft is in the input box" in body
     assert "404 or 410" not in body, "a pointer, never the payload"
-    assert sum("LEAD STALLED" in entry for entry in logs) == 1
+    assert sum("COORDINATOR STALLED" in entry for entry in logs) == 1
     tui.draft = ""
     service.tick()
     assert len(tui.keys) == 1 and service.runs.unwoken(run_id) == []
@@ -1342,7 +1342,7 @@ def test_step_locks_are_the_runs_real_steps_only_and_go_with_the_run(tmp_path):
     assert service._spawns == {}
 
 
-# ── an overdue wake: shown, LEAD STALLED, paged once (lead/stall.py; LEAD plan "Keep a LEAD run moving overnight",
+# ── an overdue wake: shown, COORDINATOR STALLED, paged once (lead/stall.py; LEAD plan "Keep a LEAD run moving overnight",
 # step 1.5). A fake clock crosses the threshold and a fake operator sink answers each page (lead_fakes.py `page`).
 
 
@@ -1454,7 +1454,7 @@ def test_lead_status_shows_the_oldest_unheard_event_before_any_try(tmp_path):
     body = ok(service.handle("status", {}, lead))
     line = _stalled_line(body["text"])
     assert "1 event you had not heard, the oldest 2m (S1 asked)" in line and stall.NOT_QUEUED in line, line
-    assert "LEAD STALLED" not in line
+    assert "COORDINATOR STALLED" not in line
     assert body["wake"]["reason"] == stall.NOT_QUEUED and body["wake"]["tried"] is False
     again = ok(service.handle("status", {}, lead))["text"].splitlines()
     assert not any(ln.startswith("wake: ") for ln in again), "shown once: the status read is hearing"
@@ -1481,7 +1481,7 @@ def test_one_overdue_wake_is_one_stalled_row_and_one_page_until_it_is_heard(tmp_
         "page_error": None,
     }
     ((title, body),) = fake.pages
-    assert title == "LEAD STALLED" and body == f"{lead} ({run_id}): 3 events unheard 5m: a draft is in the input box"
+    assert title == "COORDINATOR STALLED" and body == f"{lead} ({run_id}): 3 events unheard 5m: a draft is in the input box"
     (run,) = service.state_view()["runs"]
     assert run["stalled"] == stalled and run["wake"]["events"] == 3 and run["wake"]["tried"] is True
     for _ in range(30):
@@ -1523,7 +1523,7 @@ def test_lead_status_names_the_stall_and_the_page_and_reading_it_ends_the_episod
     service.tick()
     line = _stalled_line(ok(service.handle("status", {}, lead))["text"])
     assert "3 events you had not heard, the oldest 7m" in line and "a draft is in the input box" in line
-    assert "LEAD STALLED on the operator's rack: the operator was paged." in line
+    assert "COORDINATOR STALLED on the operator's rack: the operator was paged." in line
     service.tick()
     assert service.row_fields({"session": lead})["lead"]["stalled"] is None, "the status read is confirmed handling"
 
@@ -2062,7 +2062,7 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     _minutes(service, clock, 1, each=s1_running)
     episode = service.row_fields({"session": lead})["lead"]["stalled"]
     assert episode["paged"] == "retrying" and sink.tries == 1, "ntfy answered 503 at the moment the stall opened"
-    night.saw("pages", "LEAD STALLED on the lead's row; ntfy refused the first page (503)")
+    night.saw("pages", "COORDINATOR STALLED on the lead's row; ntfy refused the first page (503)")
     sink.up = True
     _minutes(service, clock, 1, each=s1_running)
     assert service.row_fields({"session": lead})["lead"]["stalled"]["paged"] == "sent"

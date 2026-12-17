@@ -1,11 +1,11 @@
 /**
- * The rack's side of a LEAD: the launch, the run state it polls, and the operator's decision verbs.
+ * The rack's side of a COORDINATOR: the launch, the run state it polls, and the operator's decision verbs.
  * What a lead, a run and a decision are, and every rule about them: owned by
  * `bridge/tldrack/lead/__init__.py` — see the note there. The bridge half is
  * `bridge/tldrack/lead/` and `inbox.py`; the wire is `schemas/src/lead.ts`.
  *
  * A poll, not a snapshot key, like missions: `GET /lead/state` on an older bridge answers 404, which
- * grows nothing: no LEAD on the fork and no card. A snapshot row only says WHICH run its
+ * grows nothing: no COORDINATOR on the fork and no card. A snapshot row only says WHICH run its
  * session leads (`lead`), so the card can find it.
  *
  * Free of the DOM, like `missions-client.ts`: every rack payload owner loads it, a host surface
@@ -43,7 +43,7 @@ const LAUNCH_TIMEOUT_MS = 15_000;
 const VERB_TIMEOUT_MS = 5000;
 const SECRET_TIMEOUT_MS = 2500;
 /** 404 has one meaning on this bridge: it predates the route. */
-const RESTART_BRIDGE = 'Restart the bridge to use LEAD';
+const RESTART_BRIDGE = 'Restart the bridge to use coordinators';
 
 // ── state ───────────────────────────────────────────────────────────────────
 
@@ -134,7 +134,7 @@ const STALL_PAGES: Readonly<Record<LeadStalled['paged'], string>> = {
 };
 
 /**
- * The LEAD STALLED tag's tooltip: how many events the lead has not heard, for how long, why its wake has not
+ * The COORDINATOR STALLED tag's tooltip: how many events the coordinator has not heard, for how long, why its wake has not
  * landed and what the page did. `now_s` is epoch seconds. The rule that opens a stall: owned by
  * `bridge/tldrack/lead/stall.py` — see the note there.
  */
@@ -142,11 +142,11 @@ export function stalled_title(stalled: LeadStalled, now_s: number): string {
     const minutes = Math.max(0, Math.floor((now_s - stalled.since) / 60));
     const events = `${stalled.events} event${stalled.events === 1 ? '' : 's'}`;
     const page = STALL_PAGES[stalled.paged] + (stalled.page_error ? ` (${stalled.page_error})` : '');
-    return `This lead has not heard ${events} for ${minutes}m: ${stalled.reason}. ${page[0].toUpperCase()}${page.slice(1)}.`;
+    return `This coordinator has not heard ${events} for ${minutes}m: ${stalled.reason}. ${page[0].toUpperCase()}${page.slice(1)}.`;
 }
 
 /**
- * LEAD STALLED for each run NO live session leads, keyed by the session that last led it. A live lead's row
+ * COORDINATOR STALLED for each run NO live session leads, keyed by the session that last led it. A live lead's row
  * carries its own (`SessionLead.stalled`); a run whose lead is gone pages the operator too (`lead/stall.py`
  * `NO_LEAD`), so the rack draws it where that run still shows: its lead's ended row, and its row under ↺ (closed,
  * or after a reboot).
@@ -197,13 +197,13 @@ function counted(n: number, one: string, many: string = `${one}s`): string {
 export function held_title(hold: LeadHold, now_s: number): string {
     const { events, questions, blocking, decisions } = hold.waiting;
     const parts = [
-        events ? `${counted(events, 'event')} the lead has not heard` : '',
+        events ? `${counted(events, 'event')} the coordinator has not heard` : '',
         questions ? `${counted(questions, 'worker question')}${blocking ? ` (${blocking} blocking)` : ''}` : '',
         decisions ? `${counted(decisions, 'decision')} in your inbox` : '',
     ].filter(Boolean);
     const by = hold.by ? ` by ${hold.by}` : '';
     const waits = parts.length ? `Waiting behind it: ${parts.join(', ')}.` : 'Nothing waits behind it.';
-    return `Held ${held_for(hold, now_s)}${by}: "${hold.reason}". ${waits} The lead resumes only on your own prompt.`;
+    return `Held ${held_for(hold, now_s)}${by}: "${hold.reason}". ${waits} The coordinator resumes only on your own prompt.`;
 }
 
 export function deferred_count(run: LeadRun): number {
@@ -491,16 +491,16 @@ export function decision_notice(result: DecisionResult): string | null {
     return result.reopened.length > 0 ? `answered — reopened ${result.reopened.join(', ')}` : null;
 }
 
-// ── LAUNCH › LEAD ───────────────────────────────────────────────────────────
+// ── LAUNCH › COORDINATOR ───────────────────────────────────────────────────────────
 
 export interface LeadLaunchRequest {
     /** `"auto"` or a Claude or Codex profile id. */
     profile: string;
     /** A run id: RESUME that run under a new lead. */
     resume?: string;
-    /** LEAD THIS PLAN: the key of a mirrored plan the new lead starts on (`plan-client.ts`). */
+    /** START COORDINATOR: the key of a mirrored plan the new coordinator starts on (`plan-client.ts`). */
     plan?: string;
-    /** LEAD+RUNNER: the lead starts in the script runner trial (`launch-fork.ts`). */
+    /** COORDINATOR+RUNNER: the coordinator starts in the script runner trial (`launch-fork.ts`). */
     runner_trial?: true;
 }
 
@@ -560,7 +560,7 @@ export async function launch_lead(value: unknown, hooks: LeadLaunchHooks): Promi
     if (!request) return;
     const result = await post_lead_launch(hooks.base_url, request, hooks.fetch_impl);
     if (result.ok) hooks.on_launched(result.session);
-    else hooks.on_failure(`LEAD not started — ${result.error}`);
+    else hooks.on_failure(`Coordinator not started — ${result.error}`);
 }
 
 // ── the rack payload owners ─────────────────────────────────────────────────

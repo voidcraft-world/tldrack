@@ -23,7 +23,7 @@ defineProps<{
     >
         <span class="closed__glyph" aria-hidden="true">{{ busy ? '…' : row.resumable ? '↺' : '+' }}</span>
         <span class="closed__name">
-            <span v-if="stalled" class="fui-tag fui-tag--warn closed__stall" :title="stalled_title(stalled, now)">LEAD STALLED</span
+            <span v-if="stalled" class="fui-tag fui-tag--warn closed__stall" :title="stalled_title(stalled, now)">COORDINATOR STALLED</span
             ><span
                 v-if="held"
                 :class="['fui-tag', 'closed__stall', { 'fui-tag--warn': hold_blocks(held) }]"

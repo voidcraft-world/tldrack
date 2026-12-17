@@ -155,7 +155,7 @@ function stance_title(line: CardLine): string {
             ? `Blocking: steps ${decision.steps.join(', ')} are parked until you answer`
             : 'Blocking: its steps are parked until you answer';
     }
-    return `Not blocking: the lead goes on assuming this${decision.steps.length > 0 ? ` (steps ${decision.steps.join(', ')})` : ''}. KEEP if it holds`;
+    return `Not blocking: the coordinator goes on assuming this${decision.steps.length > 0 ? ` (steps ${decision.steps.join(', ')})` : ''}. KEEP if it holds`;
 }
 </script>
 
@@ -163,7 +163,7 @@ function stance_title(line: CardLine): string {
     <section
         class="lead rack-card"
         :class="{ 'lead--reader': reader }"
-        :aria-label="`LEAD ${run.id}: ${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'} waiting on you`"
+        :aria-label="`COORDINATOR ${run.id}: ${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'} waiting on you`"
         @click.stop
     >
         <header class="lead__head">
@@ -202,7 +202,7 @@ function stance_title(line: CardLine): string {
                     :title="
                         arm.armed.value === keep_key(line.decision)
                             ? 'Press again: the assumption holds'
-                            : 'The assumption holds — the lead goes on as it is'
+                            : 'The assumption holds — the coordinator goes on as it is'
                     "
                     @click.stop="keep(line.decision)"
                 >

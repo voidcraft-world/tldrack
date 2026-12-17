@@ -283,7 +283,7 @@ export function explain_stats(stats: ReviewStats): string[] {
 
 /** Why a worker's hand-off never reaches the deck: owned by bridge/tldrack/ledger/addressee.py — see the note there. */
 export function agent_turns_line(n: number): string {
-    return `${n} ${n === 1 ? 'turn' : 'turns'} left out: written for another agent, such as a LEAD’s worker answering its lead, not for you.`;
+    return `${n} ${n === 1 ? 'turn' : 'turns'} left out: written for another agent, such as a worker answering its coordinator, not for you.`;
 }
 
 /** DEAL's line: what the deck deals now, and what that does for κ. */
