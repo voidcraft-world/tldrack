@@ -350,6 +350,9 @@ The PR verbs need GitHub's CLI (`gh`). Without it they refuse with a sentence,
 
 ## Environment
 
+Leave `TLDRACK_ADOPT_PATH` unset to keep each repository's adoption records beside its own
+PR store. A fixed path overrides that separation for every repository in the process.
+
 | Env var | Default |
 |---|---|
 | `WORKTREE_ROOT` | `~/worktrees` — the parent of every repository's worktree directory |
@@ -359,6 +362,7 @@ The PR verbs need GitHub's CLI (`gh`). Without it they refuse with a sentence,
 | `TLDRACK_PR_INDEX_PATH` | `worktree-pr-index.json` beside the PR store — the persisted `gh pr list` index, filled by `POST /fetch` AND by the plugin itself while the harbor is polled (every 10 min, and after a terminal `git fetch`) |
 | `TLDRACK_PATCH_ID_PATH` | `worktree-patch-ids.json` beside the PR index — the content tier's patch-ids, per commit and per diff (immutable, so never invalidated) |
 | `TLDRACK_SHIP_PATH` | `worktree-ship.json` beside the PR store — the main checkout's open ship (H, S, branch, PR) and the last SYNC |
+| `TLDRACK_ADOPT_PATH` | `worktree-adopted.json` beside the repository's PR store. Records the adopted branch and tree used to check for unsaved work before removal. |
 | `TLDRACK_BRIEF_PATH` | `worktree-briefs.json` beside the PR store — the persisted briefs, one entry per branch, stamped with the tips they were written against |
 | `WORKTREE_BRIEF_MODEL` | `haiku` — an alias on purpose; each entry records the name the CLI resolved |
 | `WORKTREE_BRIEF_MAX_CALLS` / `WORKTREE_BRIEF_MAX_COST_USD` | 64 / 0.75 per `POST /brief` run — reaching either ends the run with a note, keeping what was made. Per call, the CLI's own `--max-budget-usd 0.05` |
