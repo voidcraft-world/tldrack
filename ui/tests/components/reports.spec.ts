@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { mount, flushPromises } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { afterEach, expect, test, vi } from 'vitest';
 import EvalsPage from '../../src/evals/EvalsPage.vue';
 import TrainingPage from '../../src/training/TrainingPage.vue';
@@ -63,4 +64,44 @@ test('the bundled models remain usable when the training bridge is offline', asy
     const start = matrix.text();
     await page.get('input[type=range]').setValue('0');
     expect(matrix.text()).not.toBe(start);
+    const strip = page.get('.strip__svg');
+    Object.defineProperty(strip.element, 'setPointerCapture', { value: vi.fn() });
+    strip.element.dispatchEvent(new PointerEvent('pointerdown', { clientX: 320, pointerId: 1 }));
+    await nextTick();
+    expect(strip.attributes('aria-label')).toContain('cut 0.50');
+    strip.element.dispatchEvent(new PointerEvent('pointermove', { clientX: 1100, pointerId: 1 }));
+    await nextTick();
+    expect(strip.attributes('aria-label')).toContain('cut 1.00');
+    strip.element.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+    strip.element.dispatchEvent(new PointerEvent('pointermove', { clientX: -2, pointerId: 1 }));
+    await nextTick();
+    expect(strip.attributes('aria-label')).toContain('cut 1.00');
+    await page.get('button[title^="The cut this model"]').trigger('click');
+    expect(matrix.text()).toBe(start);
+    const other = page.get('.train__sets button[aria-pressed="false"]');
+    await other.trigger('click');
+    expect(other.attributes('aria-pressed')).toBe('true');
+});
+
+test('copying the reproducibility command has a selection fallback and temporary confirmation', async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockRejectedValue(new Error('unavailable'));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const copy = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: copy });
+    try {
+        const page = mount(EvalsPage, { props });
+        const button = page.get('.ev-copy');
+        await button.trigger('click');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(writeText).toHaveBeenCalledWith(page.get('.ev-command code').text());
+        expect(copy).toHaveBeenCalledWith('copy');
+        expect(document.querySelector('textarea')).toBeNull();
+        expect(button.text()).toBe('COPIED');
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(button.text()).toBe('COPY');
+    } finally {
+        Reflect.deleteProperty(document, 'execCommand');
+        vi.useRealTimers();
+    }
 });

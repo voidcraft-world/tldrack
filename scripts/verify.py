@@ -23,7 +23,7 @@ from projects import ROOT, find_projects, matrix
 from repository_scan import LABELS, show_findings
 from scan_tables import BAD, GOOD, WARN, Report, badge, cell, clean
 
-RUFF = quality.RUFF
+RUFF = "ruff@0.17.7"
 PY = sys.executable
 
 
@@ -314,7 +314,8 @@ def summary(result, data):
         if result.name in quality.SCANS:
             n = sum(len(g["rows"]) for g in data)
             if len(data) == 1 and data[0]["note"]:
-                return data[0]["note"] + (f" · {n} findings" if n else "")
+                suffix = (" · 1 finding" if n == 1 else f" · {n} findings") if n and result.status != "PASS" else ""
+                return data[0]["note"] + suffix
             return f"{n} items · {len(data)} checks"
         if result.name == "repository":
             issues = sum(len(rows) for rows in data.values())

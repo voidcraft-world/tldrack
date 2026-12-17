@@ -188,7 +188,7 @@ test('a refused load recovers through the visible retry button', async () => {
 function message(seq: number, role: string, text: string) {
     return { seq, role, text, ts: null };
 }
-const key = '1234567890abcdef';
+const key = 'c'.repeat(16);
 const decision_id = '20261001T120000-aaaaaaaaaaaa';
 const request = message(2, 'human', 'Check the current branch');
 const session = {

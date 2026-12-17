@@ -90,3 +90,18 @@ def test_version_check_uses_only_known_names_and_discloses_missing_metadata(monk
     checked, offline = quality.tool_versions()
     assert checked["rows"][0][0] == "ruff"
     assert offline["status"] == "SKIPPED"
+
+
+def test_component_report_lists_missed_files_and_static_templates(monkeypatch, tmp_path):
+    ui = tmp_path / "ui"
+    (ui / "coverage").mkdir(parents=True)
+    counts = {"lines": {"total": 10, "covered": 6, "pct": 60}}
+    static = {"lines": {"total": 0, "covered": 0, "pct": 100}}
+    data = {"total": counts, str(ui / "src/A.vue"): counts, str(ui / "src/B.vue"): static}
+    (ui / "coverage/coverage-summary.json").write_text(json.dumps(data))
+    monkeypatch.setattr(quality, "ROOT", tmp_path)
+    monkeypatch.setattr(quality, "command", lambda *args, **kwargs: None)
+    report = quality.ui_check(True)
+    assert report[0]["rows"] == [("A.vue", "6 / 10 lines · 60%"), ("B.vue", "No executable lines")]
+    assert quality.verdict(report) == "PASS"
+    assert "finding" not in verify.summary(verify.Result("components", "PASS", 0, ""), report)

@@ -20,7 +20,6 @@ from projects import ROOT, find_projects
 from scan_tables import Report, badge
 from typecheck import targets
 
-RUFF = "ruff@0.17.7"
 SHELLCHECK = "shellcheck-py==0.12.0.1"
 ACTIONLINT = "actionlint-py==1.7.12.25"
 DEPTRY = "deptry@0.25.1"
@@ -137,6 +136,8 @@ def prose():
 
 
 def suppressions(write=None):
+    from verify import RUFF
+
     proc = command(["uvx", RUFF, "check", ".", "--extend-select", "RUF100", "--output-format", "json", "--exit-zero"])
     rows = []
     counts = Counter()
@@ -295,8 +296,16 @@ def ui_check(coverage, *, run=True):
     ui = ROOT / "ui"
     if coverage:
         command(["npm", "run", "test:components"], ui, timeout=240)
-        lines = json.loads((ui / "coverage/coverage-summary.json").read_text())["total"]["lines"]
-        return [group("Vue coverage", [], note=f"{lines['covered']} / {lines['total']} lines · {lines['pct']}%")]
+        data = json.loads((ui / "coverage/coverage-summary.json").read_text())
+        lines = data.pop("total")["lines"]
+        rows = []
+        for file, metrics in sorted(data.items(), key=lambda item: item[1]["lines"]["pct"]):
+            info = metrics["lines"]
+            label = f"{info['covered']} / {info['total']} lines · {info['pct']}%" if info["total"] else "No executable lines"
+            rows.append((str(Path(file).relative_to(ui / "src")), label))
+        if not rows:
+            raise ValueError("No component coverage")
+        return [group("Vue coverage", rows, status="PASS", note=f"{lines['covered']} / {lines['total']} lines · {lines['pct']}%")]
     if run:
         command(["npm", "run", "test:accessibility"], ui, timeout=300)
     screens = json.loads((ui / "output/accessibility.json").read_text())
@@ -355,7 +364,7 @@ def render(report, title, groups, details):
     if details:
         for g in groups:
             if g["rows"]:
-                report.table(g["check"], ("Location", "Finding"), g["rows"])
+                report.table(g["check"], ("Location", "Coverage" if g["check"] == "Vue coverage" else "Finding"), g["rows"])
 
 
 def main():
