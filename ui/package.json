@@ -142,6 +142,9 @@
     "katex": "^0.18.10",
     "js-beautify": {
       "glob": "^15.0.5"
+    },
+    "editorconfig": {
+      "minimatch": "11.0.13"
     }
   }
 }
