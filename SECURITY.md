@@ -32,7 +32,7 @@ An agent runs with your account's permissions, inside the permission mode of its
 is the agent CLI's. tldrack treats what an agent writes as untrusted when it draws it: canvas output runs
 in a sandbox with no network, and agent text is sanitized before it is shown.
 
-## Known gaps in 0.1
+## Known limitations
 
 - **`--no-status` runs ttyd alone**, with no bridge in front of the terminal port: no `Host` check and
   no `frame-ancestors`. The on-screen keys still need a trusted parent. Use it only to debug ttyd.

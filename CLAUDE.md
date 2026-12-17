@@ -4,7 +4,9 @@ An agent rack: coding-agent sessions in tmux, one browser page that shows them a
 small local model, Laya, that decides when a finished turn needs the operator. `AGENTS.md` is a symlink
 to this file, so every coding agent reads the same guide.
 
-**Status: pre-release.** Everything below is here and tested; v0.1.0 is the first tag.
+Check `bridge/pyproject.toml` for the checkout version and [Releases](https://github.com/voidcraft-world/tldrack/releases)
+for published builds. Work in a separate worktree per change, coordinate overlapping edits, then
+rebase on `main`, run the affected tests and open a pull request to `main`.
 
 A session here starts with no memory. What follows is everything durable it needs.
 
@@ -21,7 +23,7 @@ A session here starts with no memory. What follows is everything durable it need
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
 | `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |
-| `scripts/` | `projects.py` (what a project is and how it is tested); `pack.py`, `check_archive.py`, `install_check.py` and `release.py` (a release); `typecheck.py`, `ratchet.py` (a count that only goes down), `covered.py` and `bundle_size.py`; `dev_rack.py` (the sealed dev rack) and `first_run.py`; `speed.py`, `soak.py`, `drift.py` and `weekly.py` (the weekly run); `ci_apt.py` (apt in CI); `readme-images/` |
+| `scripts/` | `verify.py` for local checks, `projects.py` for project discovery, `dev_rack.py` for a sealed rack and `release.py` for releases. See [Testing](docs/TESTING.md) for the full map. |
 | `tests/` | The root's tests: `test_purity.py`, `test_vocabulary.py`, `test_workflows.py` (the CI layout), `test_affected_tests.py`, and the scripts' tests, `test_<script>.py` (`test_release.py` holds `pack.py` and `check_archive.py`); the baselines a ratchet holds, `*-baseline.json` |
 
 ## House rules
@@ -57,9 +59,8 @@ A session here starts with no memory. What follows is everything durable it need
 8. **The rack's words.** A session a LEAD starts is a **worker**; the sessions on the page are the
    **rack**; a LEAD step is a **change** (it ends in a PR or a merge) or a **report**. Another project's
    vocabulary for these is not ours, in code or prose: `docs/INSPIRATIONS.md` names its words, and
-   `tests/test_vocabulary.py` fails on one, and on the brand prefix step 6.8 retired. The few old names a reader still
-   takes for one release (step 6.8: wire messages, stored fields, step kinds, fine-tune names) each sit
-   beside a comment naming that step.
+   `tests/test_vocabulary.py` fails on one, and on the brand prefix step 6.8 retired. Mark any remaining
+   compatibility aliases with a comment naming step 6.8.
 
 9. **Deliver files through the rack.** Before handing off a generated deliverable in TLDRack,
    read `.claude/skills/agent-canvas/SKILL.md` § Generated files: artifact shelf; it owns registration,
@@ -68,13 +69,13 @@ A session here starts with no memory. What follows is everything durable it need
 ## Durable rack facts
 
 - **The bridge is a host on the public core** `voidcraft-world-bridge` (MIT, stdlib only, on PyPI). It
-  subclasses the core's `BridgeHandler` and adds about 60 routes; the guards (Host, then Origin) run
-  ahead of every one. A change the rack needs from the core is a core release, made in that repository
-  through its own `scripts/release.py` and nowhere else.
+  subclasses the core's `BridgeHandler` and checks Host, then Origin, before every route.
+  A change the rack needs from the core is a core release, made in that repository through its own
+  `scripts/release.py` and nowhere else.
 - **Two ports.** ttyd serves the terminals on 7681; the bridge's HTTP API listens on the status port,
   7682 (default port + 1). The operator's live bridge holds both: never stop it and never start a
-  second one there. A dev bridge runs on `--port 7781 --status-port 7791` with its own empty data
-  directories.
+  second one there. Use `python3 scripts/dev_rack.py start` for a sealed dev rack on 7781/7791
+  with its own tmux server and directories.
 - **An agent gets a bridge through the CLI's `up` subcommand.** It answers at once when one is up,
   starts a down one, and never stops a running one. Never hand-run a bridge, never kill one.
 - **A ttyd URL is a constructor.** `?arg=<name>` attaches or *creates* the tmux session; only the rack's
@@ -83,8 +84,9 @@ A session here starts with no memory. What follows is everything durable it need
   blocks on `read` instead of exiting, because an exit sends ttyd's client into a reconnect storm.
 - **`-t disableLeaveAlert=true` stays on ttyd.** The rack navigates its terminal frame on every session
   switch, and without it the browser asks "Leave site?" each time.
-- **`/snapshot` is additive-only**: add keys, never change one. Until step 5.3 of the move it is frozen
-  outright, with every route path: a frozen copy of the rack UI still reads them.
+- **`/snapshot` is additive-only.** Preserve existing keys and route paths. Record additions in
+  `schemas/tests/fixtures/snapshot-keys.json` for `bridge/tests/test_snapshot_contract.py` and
+  `ui/tests/unit/snapshot-contract.test.ts`.
 - Installed agent hooks post to `/hook`; live rack state streams on `/events`; a plugin mounts at
   `/plugin/<name>/…`.
 - **A plan is one HTML file** whose data is a JSON block (`tldrack plan guide` has the format,
@@ -105,9 +107,8 @@ A session here starts with no memory. What follows is everything durable it need
   (`rm` the same) lands only if nobody wrote in between. A stale rev exits 3 with the current rev and writes nothing:
   read again and decide, never re-send the old rev. Who you are is your pane, never an argument. Owner:
   `bridge/tldrack/memory_cli.py`.
-- **On-disk data** defaults to `~/.config/tldrack`, `~/.local/state/tldrack` and
-  `~/.local/share/tldrack`. A machine with older directories maps them in one `paths.json`; nothing is
-  migrated.
+- **On-disk data** and test overrides are documented in [Where files go](bridge/README.md#where-files-go).
+  Run `tldrack doctor` to see which directories the CLI resolves.
 - **Laya** is a fine-tune of `convaiinnovations/laya` (ModernBERT-large, Apache-2.0) that scores whether
   a finished agent turn needs the operator. The operator's labels, ledger text, checkpoints and compare
   reports never enter this repository and never leave their machine. Whether a trained checkpoint ever
@@ -128,7 +129,9 @@ A session here starts with no memory. What follows is everything durable it need
 ## Commands
 
 ```bash
+python3 scripts/verify.py --help             # flags available in this checkout
 python3 scripts/verify.py --lint             # source and workflow checks (docs/TESTING.md § Local verification)
+python3 scripts/verify.py --tests --project ui  # one project's unit tests (use . for root)
 python3 scripts/verify.py --list             # preview all local CI checks
 python3 tests/test_purity.py                  # nothing private ships (exit 1 on a hit)
 python3 tests/test_purity.py --report         # every hit, by rule and file
@@ -155,25 +158,3 @@ python3 scripts/weekly.py --help              # the weekly run: speed, property 
 tldrack run --api                             # the script runner's API: experimental, off by default (Settings → FEATURES), `.claude/skills/rack-script/SKILL.md`
 npm run test:e2e                              # in ui/: the browser journeys, on a sealed rack
 ```
-
-## During the move to 0.1
-
-Delete this section at v0.1.0.
-
-- **Every lane lands by pull request to `main`.** A lane rebases on `main` and runs its tests first.
-- Each lane works in its own worktree, `~/worktrees/tldrack/<slug>`, and its brief arrives in its first
-  prompt.
-- **One lane, one set of files.** Two lanes never edit the same file; a missing piece in another lane is
-  a comment on that lane's pull request.
-
-| Lane | Owns |
-|---|---|
-| repo | the root: `README.md`, `CLAUDE.md`, `NOTICE`, `docs/` except `docs/evals/`, `.github/`, `.claude/`, `scripts/`, `tests/` |
-| bridge | `bridge/**` |
-| plugins | `plugins/{worktree,agent-canvas,claude-skills,coordinator,devices}/**` |
-| ui | `ui/**`, `docs/evals/` |
-| schemas | `schemas/**` |
-| lab | `lab/**`, `plugins/laya/**`, `bench/**` |
-| android | `android/**`, `plugins/phone-link/**` |
-
-The purity test's rules are the repo lane's: another lane asks for a new shape on its pull request.

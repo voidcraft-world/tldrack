@@ -65,21 +65,24 @@ and holds every switch below.
 
 ## Running lighter
 
-Everything runs until you switch it off. **Settings → Features** lists each part with what it
-costs and what the rack is without it; **LITE** switches off the ones that only cost.
+**Settings → Features** lists what each part costs and what changes when you turn it off.
+**LITE** turns off a selection of features. Switch plugins on the **PLUGINS** tab.
 
 | Switch | Off means | Applies |
 |---|---|---|
 | Code watch | the bridge stops hashing its own source every 5 s | at once |
 | Agent CLI cross-check | no `claude agents --json` run every 15 s | at once |
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
+| Session inspector | live explanations and execution chains are hidden | at once |
+| Incident capture | collection stops and retained incidents are cleared | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
-The bridge's switches are one file, `features.json` in the config directory, and hold for every
-device. It lists only what differs from the default, so deleting it puts every switch back: every
-part on, and the two that start off (Update check and Auto-update, § Updating) off. What a browser draws is that
-browser's own choice and is kept there.
+The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
+apply across devices. Update check, Auto-update, Shared memory, Incident capture and Script runner
+start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+Each browser keeps its own display preferences. Rack metrics start on and store their recording
+preference in the [metrics database](#individual-path-overrides).
 
 ## What runs where
 
@@ -121,17 +124,65 @@ additive-only: keys are added, never changed. `GET /events` streams the same bod
 |---|---|---|
 | config | `~/.config/tldrack` | what you write: `profiles.json`, `plugins.json`, `settings.json`, `notify.json` |
 | state | `~/.local/state/tldrack` | what the bridge writes and could lose: session stores, logs |
-| data | `~/.local/share/tldrack` | what is kept: the session ledger, decisions, the rack database |
+| data | `~/.local/share/tldrack` | what is kept: the session ledger, decisions, the rack database and Laya data |
 
-`TLDRACK_CONFIG_DIR`, `TLDRACK_STATE_DIR` and `TLDRACK_DATA_DIR` move a role. So does
-`~/.config/tldrack/paths.json`, which can also put one store on another disk:
+To change a whole directory, set `TLDRACK_CONFIG_DIR`, `TLDRACK_STATE_DIR` or `TLDRACK_DATA_DIR`
+to an absolute path. Each takes precedence over the corresponding entry in `paths.json`.
+The bridge looks for that file in `TLDRACK_CONFIG_DIR` or, by default, `~/.config/tldrack`.
+The CLI sets `TLDRACK_PATHS_FILE` so child processes keep reading the same mapping even when
+it redirects `config`.
+
+For example, to keep the ledger on a separate disk, use this `paths.json`.
 
 ```json
 {"data": "/Volumes/big/tldrack", "stores": {"ledger": "/Volumes/archive/agent-ledger"}}
 ```
 
-A mapped directory must exist. Nothing is moved or migrated. `tldrack doctor` prints where each
-role and store is and who decided.
+Directories named in the file must already exist. Changing a path leaves existing files in place.
+Run `tldrack doctor` to see the resolved directories and where each setting came from.
+
+### Individual path overrides
+
+For a test that isolates one store, set its variable to an absolute path before starting the
+bridge. A nonempty value takes precedence over the directory settings above. Leave it unset or
+empty to use the default. The prefixes `config`, `state` and `data` stand for the resolved directories.
+The data paths below assume no individual `stores` mappings in `paths.json`. Those mappings use
+the names `ledger`, `decisions`, `rack` and `laya`.
+
+| Variable | Default | Contents |
+|---|---|---|
+| `TLDRACK_NOTIFY_PATH` | `config/notify.json` | Push settings. Keep the notification topic private. |
+| `TLDRACK_PROFILES_PATH` | `config/profiles.json` | Launch profiles |
+| `TLDRACK_ROUTING_PATH` | `config/routing.json` | Profile preferences and quota thresholds for assigning work |
+| `TLDRACK_ACTIVITY_LOG_PATH` | `state/rack-activity.jsonl` | Rack activity events |
+| `TLDRACK_ATTENTION_PATH` | `state/session-attention.json` | Session alerts and their review state |
+| `TLDRACK_CLOSED_PATH` | `state/closed-sessions.json` | Closed session history |
+| `TLDRACK_COSTS_PATH` | `state/session-costs.json` | Daily costs by session |
+| `TLDRACK_ERROR_BRIEFS_DIR` | `state/error-briefs/` | Briefs for agents investigating errors |
+| `TLDRACK_ICONS_PATH` | `state/session-icons.json` | Session icons |
+| `TLDRACK_LEAD_MODELS_PATH` | `state/lead-models.json` | Model choices for a LEAD and its workers |
+| `TLDRACK_METRICS_PATH` | `state/rack-metrics.sqlite` | Local rack interaction history |
+| `TLDRACK_MISSIONS_PATH` | `state/missions.json` | Missions and their shared session state |
+| `TLDRACK_MODELS_PATH` | `state/session-models.json` | Last model and token counts per session |
+| `TLDRACK_NEXT_STEP_LOG_PATH` | `state/next-step-log.jsonl` | Suggestion history and outcomes |
+| `TLDRACK_NEXT_STEP_PATH` | `state/next-steps.json` | Suggestion mode and per-session state |
+| `TLDRACK_PAUSES_PATH` | `state/session-pauses.json` | Paused sessions |
+| `TLDRACK_PERMISSIONS_PATH` | `state/permission-ledger.jsonl` | Permission requests and outcomes |
+| `TLDRACK_PLANS_DIR` | `state/plans/` | Bridge copies of plans pushed by the CLI. Original files stay in place. |
+| `TLDRACK_RECORDS_PATH` | `state/session-records.json` | Session records for recovery after a reboot |
+| `TLDRACK_STANDING_PATH` | `state/account-standing.json` | Account failures by launch profile |
+| `TLDRACK_STARS_PATH` | `state/session-stars.json` | Starred conversations |
+| `TLDRACK_TRIAL_ARMS_PATH` | `state/trial-arms.jsonl` | Script runner trial assignments |
+| `TLDRACK_USAGE_PATH` | `state/usage-limits.json` | Account rate limits and reset times |
+| `TLDRACK_VERDICTS_PATH` | `state/session-verdicts.json` | Laya's turn-end verdicts |
+| `TLDRACK_WORK_TREES_PATH` | `state/session-work-trees.json` | Evidence of the worktree each session is using |
+| `TLDRACK_DECISIONS_DIR` | `data/decisions/` | Decision records |
+| `TLDRACK_LEDGER_DIR` | `data/agent-ledger/` | Session ledger and ingest progress |
+| `TLDRACK_RACK_DB` | `data/agent-rack/rack.sqlite` | Rack database |
+| `TLDRACK_TOPIC_LABELS_PATH` | `data/agent-rack/topic-labels.jsonl` | Feedback on automatic session names |
+
+The [worktree plugin](../plugins/worktree/README.md#environment) keeps its own per-repository
+files for pull requests, briefs and adopted work.
 
 ## Optional parts
 
@@ -141,7 +192,7 @@ All off until you turn them on. `tldrack doctor` lists each one.
 |---|---|
 | A hosted page may call the bridge | `settings.json`: `"allowed_origins": ["https://rack.example"]` |
 | A small model names each session from its first prompt | `settings.json`: `"session_namer": true` |
-| A local model suggests the next step for a finished session | Settings → Features, or `tldrack next-step --mode shadow` (or `live`) |
+| A local model suggests the next step for a finished session | Settings → Features or `tldrack next-step --mode live`. Use `shadow` to log suggestions without showing them. |
 | Phone pushes when an agent has waited a while | `tldrack notify --init` once, then the switch in Settings → Features |
 | An app of yours owns and restarts the bridge | `settings.json`: `"supervisor_url": "myapp://bridge/start"` |
 | Standing missions, decision import, a resource lease | `settings.json`: see `tldrack/settings.py` |
@@ -164,8 +215,9 @@ Mounted plugins are listed at startup and on `/snapshot` under `plugins`. The ra
 capability: with no `worktree` plugin there are no worktree controls, and with no `laya` plugin no
 turn-end verdicts. Nothing else changes.
 
-To leave one out without editing that list, switch it off in Settings → Features. The switch only
-subtracts: it can never mount a directory the list above does not name.
+Use **Settings → PLUGINS** to change what mounts at the next bridge start. An exact list
+(`TLDRACK_PLUGINS` or `"exact": true` in `plugins.json`) limits the choices to that list.
+See [plugin defaults and switches](../plugins/README.md).
 
 ## Running the server in the foreground
 
@@ -174,21 +226,23 @@ foreground (Ctrl-C stops it), which is what `up` starts inside tmux:
 
 | Flag | Env var | Default | Purpose |
 |---|---|---|---|
-| `--port` | `TLDRACK_PORT` | `7681` | Port ttyd listens on |
+| `--port` | `TLDRACK_PORT` | `7681` | Terminal port served by the bridge |
 | `--status-port` | `TLDRACK_STATUS_PORT` | `--port + 1` | Port of the API and the page |
 | `--start-dir` | `TLDRACK_START_DIR` | the working directory | Where new sessions start |
 | `--session` | `TLDRACK_SESSION` | `tldrack` | The tmux session a bare terminal URL opens |
 | `--pinned` | — | off | Serve only the default session; ignore `?arg=` |
 | `--read-only` | — | off | View-only terminals |
 | `--no-index-patch` | — | off | Serve ttyd's stock page (no live font size, no Shift+Enter newline) |
+| `--cmd` | — | unset | Run a custom command and disable tmux session selection |
+| `--font-size` | — | `18` | Default terminal font size for a direct visit |
+| `--no-status` | — | off | Run ttyd alone for debugging. See [known limitations](../SECURITY.md#known-limitations). |
+| `--print-statusline` | — | — | Print the Claude Code usage forwarding configuration and exit |
 | `--print-hooks` | — | — | Print the hooks JSON and exit |
 
-A second bridge beside a running one needs its own ports and its own directories:
-
-```bash
-TLDRACK_CONFIG_DIR=/tmp/rack/config TLDRACK_STATE_DIR=/tmp/rack/state TLDRACK_DATA_DIR=/tmp/rack/data \
-  tldrack up --port 7781 --status-port 7791
-```
+For a second rack, run `python3 scripts/dev_rack.py start` from the checkout root. It isolates
+the tmux server and clears inherited path overrides. Keep the root it prints for
+`python3 scripts/dev_rack.py status --root DIR` and `python3 scripts/dev_rack.py stop --root DIR`.
+See [The sealed rack](../docs/TESTING.md#the-sealed-rack).
 
 ## Tests
 

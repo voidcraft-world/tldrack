@@ -17,17 +17,27 @@ tldrack status                             # the running bridge: pid, who starte
 tldrack kill [--with-tmux]                 # stop the bridge; tmux sessions survive unless --with-tmux
 tldrack profiles [--install-hooks ID]      # the launch profiles, and each one's CLI / hooks / auth
 tldrack notify [--init] [--test]           # phone push: state, make a topic, send a test
-tldrack permissions | next-step [--mode off|shadow|live] | decisions import|status
-tldrack mission … | lead … | ledger ingest|status|export|search|audience|rack-calls
-tldrack plan guide|new|check|draw|status|next|brief|claim|done|drop|note|reopen|sync|import   # a plan file; works with no bridge
-tldrack run FILE|- [ARGS] | run --api     # the script runner: experimental, off by default (§ `/snapshot`, `/events`, `/activity`); its use: .claude/skills/rack-script/SKILL.md
-tldrack laya install|status|--help        # every word after `laya` goes to the checkout's plugins/laya/cli.py
+tldrack permissions                        # summarize permission requests and outcomes
+tldrack next-step                          # report suggestions. Use --mode to set off, shadow or live
+tldrack decisions status                   # see tldrack decisions import --help for imports
+tldrack inspect SESSION [--json]           # explain live state and list retained incidents
+tldrack replay INCIDENT [--json]           # recheck an incident without running the work
+tldrack memory --help                      # shared notes, off by default
+tldrack repo --help                        # worktree plugin commands
+tldrack mission --help                     # session groups and shared context
+tldrack lead --help                        # steps, workers and decisions
+tldrack ledger --help                      # ingest, search, export and reports
+tldrack plan guide                         # plan format and workflow. See tldrack plan --help for commands
+tldrack run --api                          # experimental script runner. See .claude/skills/rack-script/SKILL.md
+tldrack laya --help                        # install and status commands from plugins/laya/cli.py
 ```
 
 - **Tests never touch the real home.** An autouse fixture in `tests/conftest.py` gives every test its own empty config, state and data directories.
-- **Never stop the operator's live bridge** (ports 7681 and 7682). To try a change, run a dev bridge beside it: `--port 7781 --status-port 7791`, with `TLDRACK_CONFIG_DIR`, `TLDRACK_STATE_DIR` and `TLDRACK_DATA_DIR` set to empty directories of its own.
+- **Never stop the operator's live bridge** (ports 7681 and 7682). Use the [sealed dev rack](../docs/TESTING.md#the-sealed-rack) for development.
 - A restart is `tldrack kill && tldrack up`, and it is the operator's call. Every session reattaches. The bridge restarts itself in two cases, both `tldrack/update.py`'s: as the last step of an update the operator pressed or switched to automatic, and when the operator presses RESTART BRIDGE on the Settings page (the PLUGINS tab's head, or a SETUP check whose fix ends in a restart; twice: the first press arms it).
-- **CLI shape**: `main` is a `click.group(invoke_without_command=True)`. Bare `tldrack` with flags runs the server in the foreground; every subcommand has its own `--port` / `--status-port`. `main` resolves paths and settings before any subcommand except `doctor`, which must still run to report a broken `paths.json` or `settings.json`.
+- **CLI dispatch.** Bare `tldrack` runs the foreground server. Check `tldrack <command> --help`
+  for each command's port options. `main` resolves paths and settings before dispatch except
+  for `doctor`, which must be able to report a broken `paths.json` or `settings.json`.
 
 ### `tldrack up` (`tldrack/ensure.py`)
 
@@ -40,15 +50,10 @@ It prints which case it found (down, starting, wedged, slow) and exits 0 or 1. `
 
 ## Configuration and paths
 
-**Paths** (`tldrack/paths.py` — one resolver, three roles):
-
-| Role | Default | Env | Holds |
-|---|---|---|---|
-| config | `~/.config/tldrack` | `TLDRACK_CONFIG_DIR` | what the operator writes: `profiles.json`, `plugins.json`, `settings.json`, `notify.json`, `paths.json` |
-| state | `~/.local/state/tldrack` | `TLDRACK_STATE_DIR` | what the bridge writes and could lose: session stores, logs |
-| data | `~/.local/share/tldrack` | `TLDRACK_DATA_DIR` | what is kept: the stores `ledger`, `decisions`, `rack`, `laya` |
-
-Order: the env variable, then `<config>/paths.json`, then the default. `paths.json` maps a role, or one named store under `"stores"`, to an absolute directory that already exists; an unknown key or a missing directory is a startup error. The data directory always exists, so `/lead/*`, `/inbox*`, the ledger, decisions and name labels are on by default. `paths.export_env()` runs at CLI entry and writes the three roles into the environment, so a plugin or child process asks the environment. Nothing is ever moved or migrated.
+**Paths.** See [Where files go](README.md#where-files-go) for role defaults, `paths.json` and
+[per-store overrides](README.md#individual-path-overrides). `tldrack/paths.py` resolves directories
+and exports them to child processes. An unknown mapping key or missing mapped directory stops startup.
+Use the three role directories for tests unless a test needs to redirect just one store.
 
 **Settings** (`tldrack/settings.py`): `<config>/settings.json`. Every key is optional; an unknown key or a wrong type is a startup error.
 
@@ -72,11 +77,21 @@ Also off by default, each with its own owner: phone pushes (`notify.json`, off u
 
 **Server flags**: `--port`, `--status-port`, `--session`, `--start-dir`, `--cmd` (full command override), `--pinned`, `--font-size`, `--read-only`, `--no-status`, `--no-index-patch`, `--print-hooks`, `--print-statusline`.
 
-**Feature switches** (`tldrack/features.py` owns why this is not `settings.json`): `<config>/features.json` holds only what differs from each switch's default, which is what the operator switched OFF on the rack's Settings page; no file means everything runs. The exception is a part that reaches off this machine or acts on it with no click: `update_check` (a `git fetch` on a timer) and `auto_update` have `default=False`, start off, and are listed under `"on"` once switched on. A new loop that makes a network request nobody pressed a button for starts off the same way, and so does an experimental part: `shared_memory` (§ Shared memory) and `script_runner` (§ `/snapshot`, `/events`, `/activity`, the script runner). `GET /features` is every switch in the page's words, `POST /features {"set": {key: bool}}` writes it (Origin-guarded; a key outside the closed set the bridge built is a 400). A `now` switch (`code_watch`, `public_status`, `ledger_ingest`, `update_check`, `auto_update`, `shared_memory`, `script_runner`) is a callable its loop asks each tick; a `restart` switch (`plugin:<directory name>`) is read once by `load_rack_plugins`. It subtracts from what `plugin_sources.py` resolved. It adds only a checkout EXTRA, by name, stored under `"on"`: every plugin of the checkout's own `plugins/` that the list does not name, so coordinator and devices on a fresh clone, and whatever an operator's `plugins.json` leaves out. An exact list has no extras: `TLDRACK_PLUGINS`, a `plugins.json` that says `"exact": true`, or one that cannot be read (`plugin_sources.py` owns why: it is what keeps a sealed dev rack sealed). No page writes `plugins.json` or `settings.json`. A gated plugin's own `plugins.<name>.enabled` can be said from the page too: the row's `enable_key` (`enabled:<name>`, coordinator and devices only), written by the same route, stored under `"on"` and handed to the plugin as `enabled: true` at the next start, while `settings.json` says nothing about it; the file wins, and a write that says yes for a plugin the file has spoken about is a 400. The page sends it with ENABLE on the row, never with the mount switch. What a page added (an extra mounted, a gated plugin told to run) is echoed at the write and at the start that acts on it (`on_keys`, `mountable`). A plugin row also carries `state`, `error`, `mounted_as`, `needs_setting`, `enable_key` and `setting_said`, and the view lists `builtins`: owned by `tldrack/plugin_states.py` and `features.py` — see the notes there. They are null until `build_status_handler` hands the registry over (`switches.mounted`). The page draws them on its PLUGINS tab (`ui/src/settings/PluginsTab.vue`). A new loop that deserves a switch takes an `enabled` callable and a `tick()` a test can call, like those.
+**Feature switches.** `tldrack/features.py` defines the defaults and records changes in
+`<config>/features.json`. See [Running lighter](README.md#running-lighter) and
+[plugin switches](../plugins/README.md) for operator controls. Experimental features and new
+loops that make network requests without a click start off. Give a loop an `enabled` callable
+it checks each tick and a `tick()` a test can call.
+
+- `GET /features` lists switches. Origin-guarded `POST /features` accepts `{"set": {key: bool}}`
+  and returns 400 for unknown keys. A `now` switch takes effect immediately. A `restart` switch
+  (`plugin:<directory name>`) is read by `load_rack_plugins` at startup.
+- `tldrack/plugin_sources.py` resolves the available plugins. `tldrack/plugin_states.py` builds the
+  rows for `ui/src/settings/PluginsTab.vue` after `switches.mounted` receives the registry.
+  A gated plugin's `enable_key` is separate from its mount switch. An explicit
+  `plugins.<name>.enabled` in `settings.json` wins. The page never writes that file or `plugins.json`.
 
 **Start directory**: the startup directory (`DEFAULT_START_DIR`, or `TLDRACK_START_DIR`) seeds the saved launch default. `GET/POST /launch-directories` and `/spawn`’s optional `cwd`: owned by `tldrack/launch_directories.py`. Worktree and LEAD keep their own repository configuration.
-
-**Test-only file overrides**: most stores also take one `TLDRACK_<NAME>_PATH` or `_DIR` variable (`TLDRACK_ICONS_PATH`, `TLDRACK_RACK_DB`, `TLDRACK_LEDGER_DIR`, …), read next to that store's path resolver. Prefer the three role variables.
 
 ## How ttyd is launched
 
@@ -141,7 +156,7 @@ Without the plugin a button shows the reason beside it and types nothing. The `p
 
 A stdlib `ThreadingHTTPServer` on a daemon thread, loopback only, that subclasses the core's handler. Its routes are the `GET_ROUTES` and `POST_ROUTES` tables of `StatusHandler` in `main.py`; a new route goes in those tables and inherits the Host and Origin guards. Access logs are silenced; only state transitions are echoed.
 
-**On the wire**: every route path, the `/snapshot` shape, the three `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. A key renamed before 0.1.0 (step 6.8) is still written under its old name too, for one release, and every reader takes both.
+**On the wire**: every route path, the `/snapshot` shape, the three `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
 
 ### Hooks and session state
 
@@ -166,7 +181,7 @@ A stdlib `ThreadingHTTPServer` on a daemon thread, loopback only, that subclasse
 
 - `GET /snapshot` is every session in one answer: the union of `StatusStore.list()` and a live `tmux list-panes -a`, merged by `merge_snapshot` (pure functions in `tldrack/snapshot.py`; only `list_tmux_sessions` shells out). A tmux-only session reads `"unknown"`; a store-only session lists with `title: null, attached: false`. **Ended rows are kept, and bounded**: a session that was killed, or gone while tmux stayed up, keeps its last row (`live: false`) until `ENDED_ROWS_MAX` (50) newer ends push it out, oldest ended first. That is the moment its model reading and transcript binding go too, and a spawn under the name takes it out of the count. The count lives in memory and starts empty on a bridge restart, as the store does. It is not the undo list's bound. Owner: `main.py` `ENDED_ROWS_MAX`, `session_ended`.
 - **The tmux `-F` fields are joined with `\x1f`, not a tab**, and `#{pane_title}` is LAST because a title is arbitrary text. A new field goes BEFORE it.
-- Additive row keys include `profile`, `created_at`, `launch_permission_mode`, `launch_model`, `icon`, `tasks`, `fresh`, `prompted` (a turn ran in this conversation: `main.py` § Prompted sessions), `stuck`, `stop_failure`, `auto_name`, `lineage`, `context_left`, `open_work`, `work_tree` (`{path, branch, main, by}`, omitted on main), `lead` (`{run, open_decisions, merge, stalled, hold}`) / `worker` (`worker` is also written as `crew`, its name before step 6.8, for one release), `plan` (`{done, total, current, title?}` on a lead row with an open run: its closed steps of the ones not abandoned, folded on the watcher's tick so a poll queries no step; `lead/service.py` `plan_progress`), and `exited` + `exit_code` for a pane held open after its job ended (`snapshot.py` `TMUX_DEAD_FIELD`).
+- Additive row keys include `profile`, `created_at`, `launch_permission_mode`, `launch_model`, `icon`, `tasks`, `fresh`, `prompted` (a turn ran in this conversation: `main.py` § Prompted sessions), `stuck`, `stop_failure`, `auto_name`, `lineage`, `context_left`, `open_work`, `work_tree` (`{path, branch, main, by}`, omitted on main), `lead` (`{run, open_decisions, merge, stalled, hold}`) / `worker` (`worker` is also written as `crew`, its name before step 6.8), `plan` (`{done, total, current, title?}` on a lead row with an open run: its closed steps of the ones not abandoned, folded on the watcher's tick so a poll queries no step; `lead/service.py` `plan_progress`), and `exited` + `exit_code` for a pane held open after its job ended (`snapshot.py` `TMUX_DEAD_FIELD`).
 - Additive top-level keys: `bridge`, `plugins`, `profiles` (its presence is the client's capability signal for `/spawn`), `launch_pick`, `usage_limits`, `clients`, `state_sources`, `restorable`, `closed`, `next_step`. The counts are omitted at 0.
 - `GET /events` is SSE: a `snapshot` event at once and on every state-affecting change, an `activity` event per ticker entry, and a ping when idle. Broker: `tldrack/events.py`, one queue per client so a wedged client never blocks a hook POST, capped at `MAX_SSE_CLIENTS` (503 above). An overflowing queue drops its OLDEST chunk. Polling stays fully supported.
 - `GET /doctor` is `tldrack doctor` as JSON (`doctor.py` `wire`): the Settings page's SETUP tab. It shells out, so it sits behind `_expensive_route_guard`. A check the page can fix with one request carries `action`, a closed set of kinds that each name a route which already guards itself; a new kind is a new constant in `doctor.py` and a button in `ui/src/settings/`.
