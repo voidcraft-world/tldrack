@@ -242,13 +242,21 @@ def knip_groups(data):
         "cycles": "Import cycles",
         "dependencies": "Dependencies",
         "devDependencies": "Dev dependencies",
+        "optionalPeerDependencies": "Optional peer dependencies",
     }
     for row in data["issues"]:
         for key, values in row.items():
-            if key == "file" or not values:
+            if key not in labels or not values:
                 continue
-            names = [item.get("name", "") if isinstance(item, dict) else str(item) for item in values]
-            groups.setdefault(labels.get(key, key), []).append((row["file"], names))
+            if key == "cycles":
+                names = []
+                for cycle in values:
+                    if cycle:
+                        steps = [f"{edge['name']}:{edge['line']}" if edge.get("line") else edge["name"] for edge in cycle]
+                        names.append(" → ".join([*steps, cycle[0]["name"]]))
+            else:
+                names = [item.get("name", "") if isinstance(item, dict) else str(item) for item in values]
+            groups.setdefault(labels[key], []).append((row["file"], names))
     return groups
 
 
@@ -274,12 +282,14 @@ def summary(result, data):
 def show_knip(report, name, data, details):
     groups = knip_groups(data)
     totals = []
+    for label in ("Unused files", "Exports", "Exported types", "Dependencies", "Import cycles"):
+        groups.setdefault(label, [])
     for label, files in groups.items():
         count = sum(len(names) for _, names in files)
         files.sort(key=lambda item: (-len(item[1]), item[0]))
-        top, symbols = files[0]
-        row = (label, cell(count, WARN), len(files))
-        totals.append(row if report.narrow else (*row, f"{report.path(top)} ({len(symbols)})"))
+        row = (label, cell(count, WARN if count else GOOD), len(files))
+        example = f"{report.path(files[0][0])} ({len(files[0][1])})" if files else "—"
+        totals.append(row if report.narrow else (*row, example))
     headings = ("Finding", "Items", "Files")
     report.table(
         f"{name}  /  Unused code and imports", headings if report.narrow else (*headings, "Most findings"), totals, right=(1, 2)

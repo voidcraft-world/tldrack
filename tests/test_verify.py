@@ -81,6 +81,18 @@ def test_missing_structured_output_cannot_pass(tmp_path):
     assert verify.execute(check, tmp_path).status == "FAIL"
 
 
+def test_import_cycles_show_the_route_and_clean_scans_are_visible(monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "96")
+    report = verify.Report()
+    verify.show_knip(report, "knip-ui", {"issues": []}, False)
+    output = capsys.readouterr().out
+    assert "Import cycles" in output and "Unused files" in output
+    edges = [{"name": "a.js", "line": 3}, {"name": "b.js", "line": 5}]
+    data = {"issues": [{"file": "a.js", "cycles": [edges]}]}
+    verify.show_knip(report, "knip-ui", data, True)
+    assert "a.js:3 → b.js:5 → a.js" in capsys.readouterr().out
+
+
 def test_short_diagnostics_hide_middle_only(capsys):
     lines = ["first", *(["middle"] * 10), "hidden", *(["last"] * 9)]
     result = verify.Result("compile", "FAIL", 1.5, "\n".join(lines))
