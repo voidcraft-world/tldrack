@@ -224,15 +224,18 @@ test('the canvas opens an activity breakdown, remembers its cutoff and can hide 
 });
 
 test('a FOR YOU session link selects the requesting agent through the canvas', async () => {
-    const item = { id: 1, session: 'beta', lineage: null, text: 'Restart the server', context: '', asked: 1234, done: null };
+    const item = { id: 1, session: 'vc-6', lineage: null, text: 'Restart the server', context: '', asked: 1234, done: null };
     vi.mocked(fetch).mockImplementation(async (input) =>
         String(input).endsWith('/inbox/tasks') ? Response.json({ items: [item], requested: 1 }) : new Response('{}', { status: 404 })
     );
     const view = mount(AgentRackWindow);
-    await update({ focused: 'alpha', for_you_rev: '123456789abcdef020261218' });
+    const sessions = [rows.sessions[0]!, { ...rows.sessions[1]!, session: item.session, auto_name: 'Login flow' }];
+    await update({ sessions, focused: 'alpha', for_you_rev: '123456789abcdef020261218' });
     await flushPromises();
     const card = view.get('.canvas [aria-label="For you"]');
     expect(card.text()).toContain(item.text);
+    expect(card.get('.session').text()).toContain('Login flow');
+    expect(card.text()).not.toContain(item.session);
     await card.get('.session').trigger('click');
-    expect(send).toHaveBeenCalledWith('select', 'beta', undefined);
+    expect(send).toHaveBeenCalledWith('select', item.session, undefined);
 });

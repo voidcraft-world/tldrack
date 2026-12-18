@@ -24,16 +24,21 @@ const saving = ref(false);
 const folded = ref(false);
 const disabled = computed(() => props.stale || !props.rack?.reachable || props.rack.frozen);
 const completed = computed(() => data.value?.items.filter((item) => item.done !== null) ?? []);
+
+function task_source(item: Item) {
+    const row = props.rack?.sessions.find((s) => item.lineage ? s.lineage?.id === item.lineage : s.session === item.session);
+    const session = row?.session ?? item.session;
+    return { session, label: row?.auto_name || session, live: !!row?.live };
+}
+
 const groups = computed(() => {
-    const sessions = props.rack?.sessions ?? [];
-    const grouped = new Map<string, { name: string; live: boolean; items: Item[] }>();
+    const grouped = new Map<string, ReturnType<typeof task_source> & { items: Item[] }>();
     for (const item of data.value?.items ?? []) {
         if (item.done !== null) continue;
         const key = item.lineage ?? item.session;
         let group = grouped.get(key);
         if (!group) {
-            const row = sessions.find((s) => s.live && (item.lineage ? s.lineage?.id === item.lineage : s.session === item.session));
-            group = { name: row?.session ?? item.session, live: !!row, items: [] };
+            group = { ...task_source(item), items: [] };
             grouped.set(key, group);
         }
         group.items.push(item);
@@ -97,8 +102,8 @@ async function toggle_task(item: Item): Promise<void> {
         <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">Refresh</button></p>
         <div v-if="!folded" class="list">
             <div v-for="[key, group] in groups" :key="key" class="group">
-                <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.name)">
-                    {{ group.name }} <span v-if="group.live" aria-hidden="true">↗</span>
+                <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
+                    {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
                 </button>
                 <div v-for="item in group.items" :key="item.id" class="item">
                     <button
@@ -121,7 +126,7 @@ async function toggle_task(item: Item): Promise<void> {
             <details v-if="completed.length" class="done">
                 <summary>{{ completed.length }} completed today</summary>
                 <p v-for="item in completed" :key="item.id">
-                    ✓ {{ item.session }} · {{ item.text }}
+                    ✓ {{ task_source(item).label }} · {{ item.text }}
                     <button
                         type="button"
                         :disabled="disabled || saving"
