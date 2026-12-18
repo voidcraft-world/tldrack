@@ -19,20 +19,32 @@ Read it before writing a plan. This skill is the method around it. The why of ea
 
 1. **Ground it first.** Read the code the plan changes. Name what exists to reuse, with its path. A
    step that rests on something nobody measured says so, or a measuring step comes first.
-2. `tldrack plan new docs/plans/<name>.html --title "What it delivers"`, then fill in the block.
-3. **Steps are one session each**, sized `XS` to `L`; split anything larger. A step names its files,
+2. **Ask first, everything, once.** Before a step exists, ask the operator every question that is
+   theirs, in one round with your pick first, and end the turn. What to ask, how, and where each
+   answer is kept: owned by `tldrack plan guide` § ASK FIRST — see the note there. On the rack:
+   - **With an agent canvas, ask there**: one `choice` per question (your pick as the first option,
+     what each answer changes as its `hint`), a `table` of what you decided without asking, and one
+     SEND for all of it. `.claude/skills/agent-canvas/SKILL.md` § Asking owns the blocks.
+   - **With no canvas**, AskUserQuestion, four questions a call, calls back to back until every
+     question is out. Never both for one round.
+   - Ten questions the operator answers in one sitting are the job done well. Three, with the
+     rest guessed, is the failure this step exists for.
+3. `tldrack plan new docs/plans/<name>.html --title "What it delivers"`, then fill in the block,
+   its `decided` section first.
+4. **Steps are one session each**, sized `XS` to `L`; split anything larger. A step names its files,
    the exact change by function, the test, and one `done_when` line an observer can check. Whoever
    runs it has only its brief.
-4. **A model per step, by what the step decides.** The strongest model gets a step that designs a
+5. **A model per step, by what the step decides.** The strongest model gets a step that designs a
    contract, a format or a schema other steps build on. A step that follows a written contract goes
    to a cheaper one. If every step is on the strongest model, the contracts are not written yet.
-5. **`after` holds only real dependencies.** A wave is never written: it is a step's depth in the
+6. **`after` holds only real dependencies.** A wave is never written: it is a step's depth in the
    `after` graph, so each extra entry moves the step one wave right. Two steps that edit the same
    function depend on each other; two that edit different functions of one file do not.
-6. **The operator's part is a step too**: `"gate": "operator"`, with the decision written as a question
-   and your pick first.
-7. `tldrack plan check --plan <file>`, fix every line it prints, then `tldrack plan draw --plan <file>`.
-8. Open the file and read the chart at 100% in both themes. Then register it on the artifact shelf:
+7. **What could not be asked today is a step**: `"gate": "operator"`, with the decision written as a
+   question and your pick first. Only for a decision that waits on something the plan measures or
+   builds; one that could be answered now belonged in step 2.
+8. `tldrack plan check --plan <file>`, fix every line it prints, then `tldrack plan draw --plan <file>`.
+9. Open the file and read the chart at 100% in both themes. Then register it on the artifact shelf:
    `.claude/skills/agent-canvas/SKILL.md` § Generated files owns that.
 
 Write the block and your own prose only. The style and script between the marker comments are stamped
@@ -58,7 +70,8 @@ tldrack plan done 1.2 "PR #7"     # done, with its proof
 The operator reaches plans without a command. **PLANS** (beside TRAINING in the canvas pane) lists every
 plan the rack knows, opens each one's page and starts a lead on one. Its **NEW PLAN** and **IMPORT PLAN**
 buttons put a request in a session's input for the operator to send: if such a request reaches you, it
-is the operator's, and it ends with "show me the plan and wait". Do that. Do not start a step.
+is the operator's. A NEW PLAN request has two waits in it: "ask me … and wait for my answers" before
+you write a step, and "show me the plan and wait" at the end. Do both. Do not start a step.
 
 ## Under a LEAD
 
@@ -75,6 +88,9 @@ After it the Markdown is stale. A run already started on that Markdown follows t
 
 ## Pitfalls
 
+- **A plan written before its questions were answered** argues for itself: the operator then
+  reviews a chart, not a decision. Ask, wait, then write.
+- **One question a turn** spends the operator's attention once per question. One round, all of it.
 - **A list of steps with no real `after` edges** draws one tall wave and tells nobody what can start.
 - **Planning is not building.** Writing the plan changes no application code; a fix noticed on the
   way becomes a step.

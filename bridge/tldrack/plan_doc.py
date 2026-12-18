@@ -645,6 +645,17 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     return "\n".join(lines)
 
 
+#: The section that keeps what the author asked the operator before writing a step, and what came back:
+#: owned by `plan_guide.py` — see the note there (ASK FIRST).
+DECIDED_SECTION = "decided"
+_DECIDED_START = (
+    "| # | Question | Answer | Decided by | Shapes |\n"
+    "|---|---|---|---|---|\n"
+    "| 1 | A question asked before the first step was written | What came back | operator | 1.1 |\n"
+    "| 2 | Something decided without asking | The default taken, and why | author | 1.1 |"
+)
+
+
 def empty_plan(title: str) -> dict:
     """What `tldrack plan new` writes: the smallest valid plan, shaped for an author to fill in."""
     return {
@@ -674,4 +685,5 @@ def empty_plan(title: str) -> dict:
                 "state": "todo",
             }
         ],
+        "sections": [{"id": DECIDED_SECTION, "title": "What was decided before the first step", "markdown": _DECIDED_START}],
     }

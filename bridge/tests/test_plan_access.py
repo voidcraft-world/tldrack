@@ -30,6 +30,7 @@ from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.pane_typist import KEYS_REFUSED, draft_line
 from tldrack.plan_doc import PlanError
+from tldrack.plan_guide import GUIDE
 from tldrack.plans import PlanStore, plan_key
 from tldrack.profiles import ProfileRegistry
 from dev_page import DEV_SETTINGS
@@ -52,6 +53,40 @@ def test_new_plan_says_what_to_plan_and_to_read_the_guide_first():
     assert text.startswith("Write a tldrack plan for this: moving parsing off the main thread — First run `tldrack plan guide`")
     assert "tldrack plan check" in text and "tldrack plan draw" in text and text.endswith("do not start any of its steps.")
     assert "\n" not in text and not plan_ask.briefs_dir().exists()
+
+
+@pytest.mark.parametrize(
+    "about",
+    ["a faster first load", "Move parsing off the main thread.\n\nIt blocks the first paint."],
+    ids=["typed", "kept as a file"],
+)
+def test_new_plan_asks_before_it_writes_and_waits_twice(about):
+    """Read, ask in one round, wait, write, wait: in that order, in the line and in the line that names a file."""
+    text = plan_ask.request_text("new", about=about)
+    order = [
+        "run `tldrack plan guide`",
+        "Read the code the plan would change.",
+        "Before you write a step, ask me every question that is mine to answer",
+        "ASK FIRST",
+        "all in one round with your pick first",
+        "wait for my answers",
+        "tldrack plan new",
+        "Show me the plan and wait",
+    ]
+    found = [text.find(part) for part in order]
+    assert -1 not in found and found == sorted(found), dict(zip(order, found, strict=True))
+
+
+def test_asking_first_is_in_the_guide_the_request_names_and_import_asks_nothing():
+    assert "\nASK FIRST\n" in GUIDE and f'id "{plan_doc.DECIDED_SECTION}"' in GUIDE
+    assert GUIDE.index("\nASK FIRST\n") < GUIDE.index("\nTHE BLOCK\n")  # read before the format, as it is done before it
+    assert "ask me" not in plan_ask.request_text("import", path="docs/old.md")
+
+
+def test_a_request_of_one_typed_line_still_starts_a_session():
+    text = plan_ask.request_text("new", about="a" * plan_ask.ABOUT_LINE_MAX)
+    assert len(text) <= main_module.SPAWN_PROMPT_MAX and main_module.spawn_prompt_error(text, "claude") is None
+    assert not plan_ask.briefs_dir().exists()
 
 
 LONG = "Move parsing off the main thread.\r\n\r\nIt blocks the first paint:  \n- the worker owns the parse\n\t- the page only draws\n"
