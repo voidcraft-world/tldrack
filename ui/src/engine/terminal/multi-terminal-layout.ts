@@ -55,7 +55,7 @@ export interface WorkDoneMark {
     /** The operator's label drew it, not Laya's p (`open_work_labelled`): its title says so. */
     labelled?: true;
 }
-import { SERVICES_COHORT_LABEL, is_service_session, type ServiceReadout } from './service-sessions.ts';
+import { SERVICES_COHORT_LABEL, is_service_row, is_service_session, type ServiceReadout } from './service-sessions.ts';
 import { COMPLETE_COHORT_LABEL, is_complete_session } from './complete-sessions.ts';
 import { is_set_aside } from './paused-sessions.ts';
 
@@ -123,6 +123,8 @@ export interface RackSession {
     /** The launch profile this session runs (`RackPayload.profiles` has its
      *  label). Absent/null on a pre-profile bridge or an unattributed session. */
     profile?: string | null;
+    /** A command pane outside the plugin naming contract. */
+    inferred_job?: true;
     /** A `svc-*` row's dev-services readout (`● VITE :5173`), or an ended pane's
      *  `✓ DONE` / `✗ EXIT 1` (`exited_readout`), drawn in place of the model
      *  label. Absent otherwise. */
@@ -230,6 +232,7 @@ export interface RowSegment {
 }
 
 export interface RackRow {
+    inferred_job?: true;
     lead?: SessionLead;
     node_id?: string;
     ancestors?: string[];
@@ -467,8 +470,7 @@ export function cohort_label_for(entry: RackSession): string | null {
 /**
  * Group sessions by project. See `cohort_label_for` for how the key is chosen.
  *
- * Service sessions (`config/service-session-flags.ts` lists their prefixes)
- * form ONE band by name before any repo is consulted — `service-sessions.ts`
+ * Service sessions form ONE band before any repo is consulted — `service-sessions.ts`
  * owns why. The band ranks like any cohort (a member that blocks lifts it), and
  * loses a TIE to every project, because machinery is never the first thing to
  * read. `cohort_label_for` itself stays repo-only: a surface that places a
@@ -479,7 +481,7 @@ export function group_into_cohorts(sessions: RackSession[]): RackCohort[] {
     const without_path: RackSession[] = [];
     const services: RackSession[] = [];
     for (const entry of sessions) {
-        if (is_service_session(entry.session)) {
+        if (is_service_row(entry)) {
             services.push(entry);
             continue;
         }
@@ -648,6 +650,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     // A dead session can't be focused into a live pane; only
                     // clearing it makes sense.
                     actions: node.missing ? [] : entry.live ? session_actions(is_focused, is_service_session(entry.session)) : ['kill'],
+                    ...(entry.inferred_job ? { inferred_job: true as const } : {}),
                     ...(entry.profile ? { profile: entry.profile } : {}),
                     ...(entry.live && entry.model_label ? { model: entry.model_label } : {}),
                     ...(entry.state === 'background' ? { background_jobs: entry.background_jobs ?? null } : {}),
@@ -822,7 +825,7 @@ function session_actions(is_focused: boolean, is_service: boolean): RackActionId
     // The focused session is already in the live pane, so offering "focus"
     // again would be a dead control. `rename` is offered on LIVE rows only —
     // build_rack_rows gives a dead session kill-only, and there is no tmux
-    // session left for `tmux rename-session` to find — and never on a service
+    // session left for `tmux rename-session` to find — and never on a plugin
     // row, whose name its plugin looks for (`service-sessions.ts`).
     const actions: RackActionId[] = is_focused ? ['rename', 'kill'] : ['focus', 'rename', 'kill'];
     return is_service ? actions.filter((id) => id !== 'rename') : actions;

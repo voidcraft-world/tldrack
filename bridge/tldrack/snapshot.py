@@ -21,7 +21,7 @@ list with `title None, attached False`.
 tmux `-F` format fields are joined with `\x1f` (ASCII unit separator), not a tab:
 tmux does NOT expand `\t` in a format string, and a pane title is arbitrary text
 that can contain spaces/tabs — `\x1f` is the one byte a title won't hold, so the
-title (always last) survives a `split(sep, 9)` intact.
+title (always last) survives a bounded split intact.
 """
 
 from __future__ import annotations
@@ -61,8 +61,14 @@ TMUX_DEAD_FIELD = "#{?pane_dead,#{?pane_dead_signal,S#{pane_dead_signal},D#{pane
 #: the agent's, then the one forced on its subagents, as ONE field joined by a
 #: space, which no model token holds. Two unset options read as a lone space.
 TMUX_MODELS_FIELD = "#{" + MODEL_OPTION + "} #{" + SUBAGENT_MODEL_OPTION + "}"
+# Only panes launched with a command are candidates. A default shell stays a shell even
+# while it runs a foreground tool. Never list the launch arguments (they can hold secrets).
+TMUX_JOB_FIELD = "#{?pane_start_command,#{?pane_dead,exited,#{pane_current_command}},}"
+# Unstamped agent CLIs can precede their first hook. Claude can report its version as its executable.
+INTERACTIVE_COMMAND = re.compile(r"-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh|nu|pwsh|claude|codex|agy|gemini|[0-9]+(?:[.][0-9]+)+)")
 TMUX_PANE_FORMAT = TMUX_FIELD_SEP.join(
     (
+        TMUX_JOB_FIELD,
         # The script runner trial's opt-in (`rack_script/trial.py`): the lineage id it was granted
         # to, "" when none. Leading, like the rest.
         "#{" + RUNNER_TRIAL_OPTION + "}",
@@ -135,12 +141,8 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
 
     One pane per session: the active pane (window_active and pane_active both "1")
     is preferred, otherwise the first pane seen for that session is kept. Titles
-    can contain the separator's neighbours, so split with maxsplit=12 (title last —
-    any new field must be inserted BEFORE it, and this maxsplit bumped to match).
-    The format's six LEADING fields are optional to a reader: thirteen fields carry
-    the runner trial's opt-in, the launch models, the permission mode, the dead-pane
-    field, `session_created` and lineage; twelve the last five; eleven the last four;
-    ten the last three; nine the last two; eight lineage alone.
+    may contain separators, so stop splitting at the last field. Older formats
+    omit one or more leading fields, down to the original seven.
 
     `runner_trial: True` marks a session whose opt-in is bound to its OWN lineage
     (`rack_script/trial.py`); a stamp naming any other lineage reads as none.
@@ -153,7 +155,8 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
     result: dict[str, dict] = {}
     active_locked: set[str] = set()  # sessions whose active pane we already captured
     for line in output.splitlines():
-        fields = line.split(TMUX_FIELD_SEP, 12)
+        fields = line.split(TMUX_FIELD_SEP, 13)
+        command = fields.pop(0) if len(fields) == 14 else ""
         runner_trial = None
         if len(fields) == 13:
             runner_trial = clean_runner_trial(fields.pop(0))
@@ -193,6 +196,8 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
             # Re-validated: any process on the machine can `tmux set-option`.
             "profile": pane_profile if PROFILE_ID_RE.fullmatch(pane_profile) else None,
         }
+        if command and not INTERACTIVE_COMMAND.fullmatch(os.path.basename(command)):
+            result[session_name]["job_command"] = True
         if lineage is not None:
             result[session_name]["lineage"] = lineage
             if runner_trial is not None and runner_trial == lineage["id"]:
@@ -606,7 +611,7 @@ def merge_snapshot(
             row["attached"] = pane["attached"]
             row["cwd"] = pane.get("cwd")
             row["live"] = True
-    hints = {entry["session"]: entry.get("profile") for entry in store_entries}
+    store_profiles = {entry["session"]: entry.get("profile") for entry in store_entries}
     for session, row in by_session.items():
         # Last-known model/usage from disk (models.py), as a FALLBACK only. The
         # in-memory StatusStore always wins when it has a reading — a hook that
@@ -648,7 +653,19 @@ def merge_snapshot(
             row["exited"] = True
             row["exit_code"] = pane.get("exit_code")
         # .get(): pre-profile callers (tests, older parses) omit it.
-        row["profile"] = (hints.get(session) or pane.get("profile")) if pane is not None else None
+        row["profile"] = (store_profiles.get(session) or pane.get("profile")) if pane is not None else None
+        # Any store entry (even one without a profile), launch stamp or remembered model
+        # beats the heuristic. A terminal client can watch a job or detach from a busy agent.
+        if (
+            pane is not None
+            and pane.get("job_command")
+            and session not in store_profiles
+            and not any(
+                row.get(key)
+                for key in ("model", "usage", "profile", "lineage", "launch_model", "subagent_model", "launch_permission_mode")
+            )
+        ):
+            row["inferred_job"] = True
         # The repo this session's cwd belongs to (worktrees folded onto their
         # parent), or None when it is not in a git repo. This is the grouping key
         # a client should prefer over `cwd` — see RepoResolver.

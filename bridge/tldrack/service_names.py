@@ -1,7 +1,7 @@
 """Session names the rack keeps for machinery, and refuses for an agent.
 
-The rack files a tmux session under SERVICES by its NAME prefix, because a prefix is a contract with whatever
-names the session: a plugin finds its pane again by that name. The page owns what the rack does with such a
+A plugin finds its pane again by name, so the rack reserves those prefixes. Jobs inferred by
+`snapshot.py` need no reserved name. The page owns what the rack does with such a
 row and the full list, which a host may extend (`ui/src/config/service-session-flags.ts`). This file owns the
 prefixes this repository's own plugins use, so the bridge can refuse them at the two doors that name an AGENT
 session: `POST /spawn` and `POST /rename-session`.

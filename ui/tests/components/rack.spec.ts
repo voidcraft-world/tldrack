@@ -85,6 +85,21 @@ function list() {
     return { view, names, open_history };
 }
 
+test('an inferred job stays in Services while focused and leaves when an agent reports', async () => {
+    const { view, names } = list();
+    const job = { session: 'render-all', live: true, state: 'unknown', inferred_job: true, repo: 'project' } as const;
+    await update({ focused: job.session, sessions: [...rows.sessions, job] });
+    expect(view.get('.row--service .row__name').text()).toBe(job.session);
+    const fold = view.get('.row__fold');
+    expect(fold.text()).toContain('Services');
+    await fold.trigger('click');
+    expect(names()).toEqual(['beta', 'alpha']);
+    await update({ sessions: [...rows.sessions, { session: job.session, live: true, state: 'attention', repo: 'project' }] });
+    expect(names()).toContain(job.session);
+    expect(view.find('.row--service').exists()).toBe(false);
+    view.unmount();
+});
+
 test('a search temporarily reveals folded rows and Enter carries the query to history', async () => {
     const { view, names, open_history } = list();
     await update();

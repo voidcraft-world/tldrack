@@ -35,7 +35,7 @@
 import { session_status_emoji } from './session-status-emoji.ts';
 import { cohort_label_for, type RackSession, type SessionIsland } from './multi-terminal-layout.ts';
 import { session_families, flatten_family, type SessionNode } from './session-families.ts';
-import { is_service_session, SERVICES_COHORT_LABEL } from './service-sessions.ts';
+import { is_service_row, SERVICES_COHORT_LABEL } from './service-sessions.ts';
 import { target_zone, type AgentZoneKey } from './agent-zone-logic.ts';
 import type { TerminalDisplayState } from './terminal-status-logic.ts';
 
@@ -218,12 +218,12 @@ export function office_screen(state: TerminalDisplayState, zone: AgentZoneKey, d
 
 /** Does this row get a desk? Live agents only; a service shell is machinery. */
 export function has_desk(entry: RackSession): boolean {
-    return entry.live && !is_service_session(entry.session);
+    return entry.live && !is_service_row(entry);
 }
 
 function to_agent(entry: RackSession, lead: boolean, focused: string | null): OfficeAgent {
     const zone = target_zone(entry.state, entry.activity);
-    const service = is_service_session(entry.session);
+    const service = is_service_row(entry);
     const decisions = service ? 0 : (entry.waiting_decisions ?? 0);
     return {
         kind: service ? 'service' : 'agent',
@@ -303,7 +303,7 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
     teams.sort((a, b) => a.key.localeCompare(b.key));
     // The open-plan floors first: they are where most agents sit.
     const services = sessions
-        .filter((entry) => entry.live && is_service_session(entry.session))
+        .filter((entry) => entry.live && is_service_row(entry))
         .map((entry) => to_agent(entry, false, focused))
         .sort(by_name);
     return [

@@ -272,7 +272,7 @@ const available_profiles = computed(() => profiles.value.filter((profile) => !pr
  *  server, a job: `shows_service_mark`) is machinery, and counting it puts a number in the head
  *  that the summary under it (working, completed) can never add up to. */
 const session_count = computed(
-    () => rows.value.filter((row) => row.kind === 'session' && !row.dim && !shows_service_mark(row.session, row.state)).length
+    () => rows.value.filter((row) => row.kind === 'session' && !row.dim && !shows_service_mark(row)).length
 );
 const working_count = computed(
     () => rows.value.filter((row) => row.kind === 'session' && !row.dim && (row.state === 'busy' || row.state === 'background')).length
@@ -567,7 +567,7 @@ function dot_title(row: RackRow): string {
         return kind === 'waiting' ? `${jobs} · ${OPEN_WORK_WAITING_TITLE}` : jobs + seen;
     }
     if (row.exited) return row.exited.code === 0 ? 'finished job' : 'failed job';
-    if (shows_service_mark(row.session, row.state)) return 'service';
+    if (shows_service_mark(row)) return 'service';
     if (answer_to_read_shown(row.state, row.work_done, row.dim)) {
         return answer_to_read_title(row.work_done?.p, row.work_done?.labelled === true);
     }
@@ -2662,7 +2662,7 @@ onUnmounted(() => {
                         `row--${row.kind}`,
                         {
                             'row--directory': is_directory_heading(row),
-                            'row--service': shows_service_mark(row.session, row.state),
+                            'row--service': shows_service_mark(row),
                             'row--focused': row.focused,
                             'row--dim': row.dim,
                             'row--frozen': frozen,
@@ -3080,16 +3080,16 @@ onUnmounted(() => {
                         <!-- CTX: context left, the number only — the column says what
                          it is, the title says it in words. Amber ≤25, red ≤10. -->
                         <span
-                            v-if="!shows_service_mark(row.session, row.state) && role_segment(row, 'context')"
+                            v-if="!shows_service_mark(row) && role_segment(row, 'context')"
                             :class="['row__ctx-col', `row__ctx--${role_segment(row, 'context')!.tone}`]"
                             :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
                             >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span
                         >
-                        <span v-else-if="!shows_service_mark(row.session, row.state)" class="row__ctx-col" />
+                        <span v-else-if="!shows_service_mark(row)" class="row__ctx-col" />
 
                         <!-- PROFILE: every row, so the column reads top to bottom;
                          `—` is "no account on record", never a blank. -->
-                        <span v-if="show_who_column && !shows_service_mark(row.session, row.state)" class="row__who">
+                        <span v-if="show_who_column && !shows_service_mark(row)" class="row__who">
                             <!-- MODEL: every live row, when the rack is wide enough
                              (the container query on `.row__model`). -->
                             <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{ row_model(row) }}</span>

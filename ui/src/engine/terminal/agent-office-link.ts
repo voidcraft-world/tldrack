@@ -42,7 +42,7 @@ import type { DeviceRow } from './device-readout.ts';
 import { z } from 'zod';
 import { session_lineage_schema } from '@tldrack/schemas/session-lineage.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
-import { is_service_session } from './service-sessions.ts';
+import { is_service_row } from './service-sessions.ts';
 import type { PortSnapshot, ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
 import { waiting_decisions, type LeadState } from '../../agent-rack/lead-client.ts';
 import { worktree_button_view, worktree_for_session, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
@@ -112,6 +112,7 @@ export function office_session(entry: RackSession, now_s = Date.now() / 1000, wa
         status_emoji: session_status_emoji({ ...entry, dim: !entry.live, waiting_decisions: decisions }, now_s),
         ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(entry.auto_name ? { auto_name: entry.auto_name } : {}),
+        ...(entry.inferred_job ? { inferred_job: true as const } : {}),
         ...(entry.model_label ? { model_label: entry.model_label } : {}),
         ...(valid_context(entry.context_left) ? { context_left: entry.context_left } : {}),
         ...(entry.repo ? { repo: entry.repo } : {}),
@@ -245,6 +246,7 @@ function parse_office_session(raw: unknown): RackSession | null {
         ...(decisions > 0 ? { waiting_decisions: decisions } : {}),
         ...(auto_name ? { auto_name } : {}),
         ...(status_emoji ? { status_emoji } : {}),
+        ...(live && state === 'unknown' && row.inferred_job === true ? { inferred_job: true as const } : {}),
         ...(model_label ? { model_label } : {}),
         ...(valid_context(row.context_left) ? { context_left: row.context_left } : {}),
         ...(repo ? { repo } : {}),
@@ -388,7 +390,7 @@ export function office_action_allowed(source: OfficeSource | null | undefined, a
     if (!source || !source.reachable || source.attached === false) return false;
     const row = source.sessions.find((entry) => entry.session === session);
     if (!row?.live) return false;
-    if (action === 'inspect') return has_inspector(source) && !is_service_session(session);
+    if (action === 'inspect') return has_inspector(source) && !is_service_row(row);
     if (action === 'kill') return true;
     const worktree = button_row(row, source.worktrees);
     if (!worktree) return false;

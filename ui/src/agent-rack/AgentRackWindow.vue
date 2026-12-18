@@ -72,7 +72,7 @@ import {
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
-import { is_service_session } from '../engine/terminal/service-sessions.ts';
+import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { held_pane_arg } from '../engine/terminal/rack-view.ts';
 import {
     RENDER_OPTIONS_STORAGE_KEY,
@@ -199,8 +199,9 @@ const main_lost = computed<boolean>(() => lifecycle?.main_lost.value === true);
 const payload = ref<RackPayload | null>(null);
 const inspectable = computed(() => {
     const data = payload.value;
-    if (!remote || !data?.reachable || !data.diagnostics || !data.focused || is_service_session(data.focused)) return null;
-    return data.focused;
+    if (!remote || !data?.reachable || !data.diagnostics || !data.focused) return null;
+    const row = data.sessions.find((entry) => entry.session === data.focused);
+    return is_service_row(row ?? { session: data.focused }) ? null : data.focused;
 });
 watch(
     () => payload.value?.diagnostics?.mode,

@@ -93,7 +93,7 @@ def tmux_state(cwd: Path, tree: Path, *, with_closing: bool) -> dict:
         "vc-4": {**pane, "profile": "claude-a"},
         "vc-5": dict(pane),
         "vc-6": {**pane, "profile": "claude-a"},
-        "vc-8": {**pane, "exited": True, "exit_code": 3},
+        "vc-8": {**pane, "job_command": True, "exited": True, "exit_code": 3},
     }
     if with_closing:
         panes["vc-9"] = {**pane, "profile": "shell"}

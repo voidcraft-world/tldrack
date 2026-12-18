@@ -29,7 +29,7 @@
  * SOFTWARE.
  */
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
-import { is_service_session } from '../engine/terminal/service-sessions.ts';
+import { is_service_row } from '../engine/terminal/service-sessions.ts';
 
 export const STATION_IDS = ['agents', 'browser', 'files', 'hooks', 'memory', 'model', 'shell', 'skills', 'web', 'you'] as const;
 export type StationId = (typeof STATION_IDS)[number];
@@ -80,7 +80,7 @@ function tool_station(tool: string): StationId {
 }
 
 export function map_station(row: RackSession): StationId | null {
-    if (!row.live || is_service_session(row.session) || row.state === 'unknown') return null;
+    if (!row.live || is_service_row(row) || row.state === 'unknown') return null;
     if (row.state === 'attention' || row.state === 'done') return 'you';
     if (row.state !== 'busy') return null;
     const activity = row.activity;
