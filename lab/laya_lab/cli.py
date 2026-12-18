@@ -60,8 +60,18 @@ DEVICE_HELP = "mps (Apple GPU), cpu, cuda or auto"
 LEGACY_NOTE = " (v1: the next write or the nightly pack migrates it)"
 
 
+
+class Parser(argparse.ArgumentParser):
+    """laya-lab's parser, and every subcommand's (argparse builds those from this class): a flag is spelled whole.
+    Why an abbreviation is refused: owned by laya_bridge/lab_jobs.py — see "TRAIN AND LABEL ARE NOT LAB VERBS"."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="laya-lab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = Parser(prog="laya-lab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="what AGENT RACK › LAYA shows: served model, cut, review, golden balance")
     commands.add_parser("export-coordinator", help="merge the latest Claude-ranked coordinator audit into the dataset")

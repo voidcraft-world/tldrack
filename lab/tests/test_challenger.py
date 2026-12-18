@@ -66,6 +66,24 @@ def test_a_forced_promotion_skips_the_gates_is_recorded_and_never_counts_toward_
     assert not challenger.automatic(lab.base, SURFACE), "two armed presses and a forced one are not three armed presses"
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["challenger", "promote", "--surface", SURFACE, "--forc"],
+        ["challenger", "promote", "--surface", SURFACE, "--f"],
+        ["sweep", SUITE, "--app"],
+        ["registry", "register", SURFACE, CHECKPOINT, "--a", "champion"],
+    ],
+)
+def test_no_flag_is_read_from_an_abbreviation(argv, capsys):
+    from laya_lab import cli
+
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(argv)
+    assert "unrecognized arguments" in capsys.readouterr().err
+    assert cli.build_parser().parse_args(["challenger", "promote", "--surface", SURFACE, "--force"]).force is True
+
+
 def test_three_agreeing_manual_promotions_enable_auto_then_reject_stops(lab):
     for _ in range(3):
         challenger.record(lab.base, {"surface": SURFACE, "action": "promote", "automatic": False, "agrees": True})
