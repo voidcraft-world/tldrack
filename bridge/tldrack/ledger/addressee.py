@@ -22,6 +22,15 @@ The operator typing into a worker's or a LEAD's pane makes that turn, and the on
 again: the rule follows the prompt, not the session's role. A conversation no prompt ever opened has no
 addressee (None): nothing to exclude it on.
 
+── THE LEAD'S OWN WAIT ────────────────────────────────────────────────────────
+A LEAD's harness also hears its run through `lead wait`, a background command that ends with the run's next
+event. The task notification reporting it wakes the LEAD exactly as a typed `<rack-wake` would, so the fold
+files that turn as `relay` and not `task` (claude_fold.py `woken_by`: by the tool-use id the notification names,
+never by the command's description). Read as `task` it inherited the operator's last prompt: one question
+typed into a LEAD made every later wake of its run a turn to grade, each a fresh status report under the same
+prompt. A turn another background command of the LEAD wakes (a test run) is still `task`, and now inherits
+from the wait before it. Only a re-folded transcript changes: one that has not moved since keeps its rows.
+
 ── WHERE IT IS READ ───────────────────────────────────────────────────────────
 `addressees(conn)` answers every linked verdict at once; `AddresseeIndex` caches that per ledger
 write for the `laya` plugin, which drops `agent` turns from the deck and RECENT (the context hook:

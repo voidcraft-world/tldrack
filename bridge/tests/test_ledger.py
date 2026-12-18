@@ -143,6 +143,37 @@ def claude_transcript() -> list[bytes]:
     return [line(r) for r in rows]
 
 
+def notified(at: float, tool_use_id: str) -> dict:
+    return user(
+        at,
+        f"<task-notification>\n<task-id>t</task-id>\n<tool-use-id>{tool_use_id}</tool-use-id>\n<status>completed</status>\n"
+        '<summary>Background command "anything at all" completed (exit code 0)</summary>\n</task-notification>',
+    )
+
+
+def test_the_turn_a_lead_wait_wakes_is_a_rack_wake_and_another_background_command_is_a_task():
+    def shell(at: float, call: str, command: str, description: str = "") -> dict:
+        tool_input = {"command": command, "description": description, "run_in_background": True}
+        return assistant(at, [{"type": "tool_use", "id": call, "name": "Bash", "input": tool_input}], mid=call)
+
+    rows = [
+        user(10, "how goes progress?"),
+        shell(11, "w1", "tldrack lead wait --after 12"),
+        shell(12, "t1", "npm test", description="not a lead wait, whatever it says"),
+        assistant(13, [{"type": "text", "text": "Two steps are open. The wait is armed."}], mid="a1"),
+        notified(100, "w1"),
+        assistant(101, [{"type": "text", "text": "S2 is ready; reviewing it."}], mid="a2"),
+        notified(200, "t1"),
+        assistant(201, [{"type": "text", "text": "The tests pass."}], mid="a3"),
+        notified(300, "never-seen"),
+        assistant(301, [{"type": "text", "text": "Noted."}], mid="a4"),
+    ]
+    fold = fold_claude([line(r) for r in rows], path="/x/projects/p/s-1.jsonl")
+    assert [t.origin for t in fold.turns] == ["human", "relay", "task", "task"]
+    assert [e["kind"] for e in fold.events if e["actor"] == "human"] == ["prompt"], "a wake is nobody's prompt"
+    assert fold.session["human_turns"] == 1
+
+
 def test_claude_fold_human_decisions():
     fold = fold_claude(claude_transcript(), path="/x/.claude/projects/p/s-1.jsonl")
     s = fold.session
