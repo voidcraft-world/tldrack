@@ -28,6 +28,9 @@ must reach the ones that did not.
   first (`rack_tag`). Until 2026-11-30 it was not, and every long lead message read as the
   operator's own prompt.
 
+A turn a LEAD's own `lead wait` woke is `relay` too, set by the fold and never by this pass (no prompt event
+carries it, so `_revert_marks` leaves it): owned by addressee.py — see "THE LEAD'S OWN WAIT".
+
 What it cannot see: a bridge PLUGIN that types an UNMARKED first prompt (worktree `/create`, the
 deploy fix agent, the canvas DRAW delivery, a Codex launch) leaves no transcript of its own. Those
 first prompts still read as human: a known gap.

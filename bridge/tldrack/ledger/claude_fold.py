@@ -62,6 +62,12 @@ INTERRUPT_PREFIX = "[Request interrupted by user"
 #: The rack's own typed lines (pane_typist.py `RACK_TAGS`) count as an agent's message too.
 PEER_TAGS = ("<teammate-message", "<peer-message", "<agent-message", "<rack-wake", "<lead-message")
 
+#: `tldrack lead wait`, the background command a LEAD's harness blocks on, and the tool-use id a task notification
+#: names. Why the turn that command wakes is no `task` turn: owned by addressee.py — see "THE LEAD'S OWN WAIT".
+LEAD_WAIT = re.compile(r"\blead\s+wait\b")
+_NOTIFIED_TOOL_USE = re.compile(r"<tool-use-id>\s*([^<\s]+)\s*</tool-use-id>")
+NOTIFICATION_HEAD_CHARS = 600
+
 #: `turnOrigin` → the ledger's origin. Unknown values pass through, so a new kind is visible.
 ORIGINS = {"human": "human", "task_notification": "task", "peer": "peer", "sdk": "sdk"}
 #: Message role for a turn origin.
@@ -169,6 +175,18 @@ def opens_turn(entry: dict, content: object) -> bool:
     return bool(text) and not text.startswith(INTERRUPT_PREFIX) and not text.startswith(_LOCAL_OUTPUT)
 
 
+def is_lead_wait(name: str, tool_input: Any) -> bool:
+    """A shell call that runs `lead wait`, by its command and never by its description. Pure."""
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return name == "Bash" and isinstance(command, str) and LEAD_WAIT.search(command) is not None
+
+
+def woken_by(text: str, calls: set[str]) -> bool:
+    """Does this task notification report one of `calls` (tool-use ids)? Pure."""
+    named = _NOTIFIED_TOOL_USE.search(text[:NOTIFICATION_HEAD_CHARS])
+    return named is not None and named.group(1) in calls
+
+
 def origin_of(entry: dict, text: str, kind: str) -> str:
     if kind in ("subagent", "workflow"):
         # A subagent's prompts come from the agent that spawned it, never from a keyboard.
@@ -229,6 +247,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
     kind = s["kind"]
     #: tool_use_id → (call row, tool name, tool input)
     pending: dict[str, tuple[dict, str, Any]] = {}
+    #: tool-use ids of this transcript's `lead wait` calls
+    lead_waits: set[str] = set()
     seen_usage: set[str] = set()
     totals = _zero_usage()
     compactions = 0
@@ -324,6 +344,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
                         fold.turn.tool_calls += 1
                     if isinstance(block.get("id"), str):
                         pending[block["id"]] = (call, name, tool_input)
+                        if is_lead_wait(name, tool_input):
+                            lead_waits.add(block["id"])
             if isinstance(content, str):
                 fold.agent_text(ts, content)
             fold.agent_activity(ts)
@@ -361,6 +383,8 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
             fold.prompt_turn("command", ts, "human", line, event)
             continue
         origin = origin_of(entry, text, kind)
+        if origin == "task" and woken_by(text, lead_waits):
+            origin = "relay"
         event = fold.human_event("prompt", ts, text=clip(text)) if origin == "human" else None
         fold.prompt_turn(origin, ts, ROLE_FOR_ORIGIN.get(origin, "machine"), text, event)
 
