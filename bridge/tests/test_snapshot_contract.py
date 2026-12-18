@@ -48,6 +48,7 @@ UNPRIMED = {
     "crew": "needs a LEAD run",
     "next_step": "the row's key needs the suggester's model; the envelope's is primed",
     "plan": "needs a LEAD run or a synced checklist",
+    "quiet": "needs a declaration from a pane the bridge resolves through tmux (test_quiet_turns.py reaches it)",
 }
 
 #: Prepended to test_standalone's RUNNER: the two inputs a sealed bridge must not read from this machine.

@@ -79,11 +79,13 @@ from tldrack.ledger.store import ledger_dir
 from tldrack.icons import ICON_TOKEN_RE, SessionIconStore, resolve_icons_path
 from tldrack.stars import SessionStarStore, resolve_stars_path
 from tldrack.pauses import SessionPauseStore, resolve_pauses_path
+from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.memory_cli import memory as memory_group
+from tldrack.turn_cli import turn as turn_group
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
 from tldrack.repo_cli import repo as repo_group
@@ -205,6 +207,7 @@ from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
     PUBLIC_STATUS,
+    QUIET_TURNS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
     SESSION_INSPECTOR,
@@ -590,6 +593,8 @@ def _session_row(session: str, entry: dict, now: float) -> dict:
         "fresh": bool(entry.get("fresh")),
         # This conversation has run a turn (§ Prompted sessions).
         "prompted": bool(entry.get("prompted")),
+        # The turn ended with the agent's own word that it has nothing for the operator (quiet_turns.py).
+        "quiet": quiet_turns.shown(entry.get("quiet")),
         # Laya's turn-end verdict: is planned work still open? (open_work.py)
         **verdict_row_fields(entry.get("open_work")),
     }
@@ -638,8 +643,12 @@ class StatusStore:
         fresh: object = KEEP,
         event: str | None = None,
         reported: str | None = None,
+        origin: str | None = None,
     ) -> dict:
         """Record a report; returns the previous entry ({} on first report).
+
+        `origin` is who wrote a `UserPromptSubmit`'s prompt (`attention.prompt_origin`): with `event`
+        and `state` it moves the turn's `quiet` value (quiet_turns.py `after`).
 
         `activity` is a zone dict to store, None to clear, or the default
         KEEP_ACTIVITY sentinel to carry the stored one forward — legacy
@@ -684,6 +693,7 @@ class StatusStore:
                 "tasks": tasks if fold_tasks is None else fold_tasks(tasks),
                 "fresh": state == "free" and was_fresh,
                 "prompted": prompted_after(previous, state, fresh),
+                "quiet": quiet_turns.after(previous.get("quiet"), event, state, origin),
                 **_open_work_fields(previous, clear=open_work is None),
                 "at": time.monotonic(),
                 **self._stamp_locked("hook"),
@@ -783,6 +793,7 @@ class StatusStore:
                 **_open_work_fields(previous, clear=state == "busy"),
                 "fresh": state == "free" and previous.get("fresh", False),
                 "prompted": prompted_after(previous, state, KEEP),
+                "quiet": quiet_turns.after(previous.get("quiet"), None, state),
                 "at": time.monotonic(),
                 **self._stamp_locked("index"),
                 "reason": reason,
@@ -820,6 +831,17 @@ class StatusStore:
             for name in reused:
                 del self._sessions[name]
             return reused
+
+    def declare_quiet(self, session: str) -> str | None:
+        """The agent's word that its running turn has nothing for the operator: None once the turn is
+        declared, else the refusal's code (quiet_turns.py `declare`). A session with no entry has no
+        turn the bridge saw start, which is refused like the operator's own."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            value, refusal = quiet_turns.declare(entry.get("quiet") if entry is not None else None)
+            if entry is not None and refusal is None:
+                entry["quiet"] = value
+            return refusal
 
     def begin_open_work(self, session: str) -> int | None:
         """Open a judgement for the turn that just ended: clears the old verdict and
@@ -1337,7 +1359,8 @@ def build_status_handler(
 
     def digest_items(since: float) -> dict:
         """The optional reviews for notify.py's digest (property 7), by rack label: open work that is
-        not held or parked, parked loops, and verdicts of done work that landed since `since`."""
+        not held or parked, parked loops, and verdicts of done work that landed since `since` on a turn
+        its agent did not declare quiet."""
         live = list_tmux_sessions()
         rows = [row for row in store.list() if row["session"] in live and row.get("state") in TURN_OVER_STATES]
         children = children_now()
@@ -1351,8 +1374,8 @@ def build_status_handler(
                     parked_count += 1
                 elif not is_held(row.get("state"), children.get(name, 0), sum(in_process_now(name))):
                     open_work.append(labels.get(name, name))
-            elif row.get("work_done") and verdict_landed.get(name, 0.0) >= since:
-                done.append(labels.get(name, name))
+            elif row.get("work_done") and not row.get("quiet") and verdict_landed.get(name, 0.0) >= since:
+                done.append(labels.get(name, name))  # a quiet turn's done work is no news (quiet_turns.py)
         return {"open_work": open_work, "done": done, "parked": parked_count}
 
     def forget_attention(session: str) -> None:
@@ -1512,6 +1535,12 @@ def build_status_handler(
         for row in sessions:
             if row.get("live") and row.get("state") == "free" and row["session"] in fresh:
                 row["fresh"] = True
+        # Additive per-row `quiet: true` on a live turn-over row whose agent declared the turn has nothing
+        # for the operator (quiet_turns.py). Omitted otherwise, like `stop_failure`.
+        quiet = {entry["session"] for entry in store_rows if entry.get("quiet")}
+        for row in sessions:
+            if row.get("live") and row.get("state") in TURN_OVER_STATES and row["session"] in quiet:
+                row["quiet"] = True
         # Additive per-row `prompted: true` on a live row whose conversation ran a turn (§ Prompted sessions).
         prompted = {entry["session"] for entry in store_rows if entry.get("prompted")}
         for row in sessions:
@@ -2648,6 +2677,8 @@ def build_status_handler(
             "/checklist/mine": "_handle_checklist_mine",
             # Shared memory's compare-and-set writes (shared_memory.py).
             "/memory": "_handle_post_memory",
+            # An agent's word that its turn has nothing for the operator (quiet_turns.py; `tldrack turn quiet`).
+            quiet_turns.QUIET_ROUTE: "_handle_turn_quiet",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -4778,6 +4809,43 @@ def build_status_handler(
             except MemoryRefused as refused:
                 self._send_json(refused.status, refused.reply())
 
+        def _handle_turn_quiet(self) -> None:
+            """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
+            turns may be, and what it changes). The session is the pane's (X-VC-Pane), never a name the body
+            sent, and the body holds nothing. 200 {ok, session, quiet: "declared"} · 400 a body with a field ·
+            403 no pane, or one that names no live session · 409 {error, code} a turn that may not be quiet ·
+            503 the switch is off."""
+            if not self._origin_allowed():
+                return
+            if not switches.on(QUIET_TURNS):
+                self._send_json(
+                    503,
+                    {
+                        "ok": False,
+                        "error": "quiet turns are off: switch on Quiet turns on the rack's Settings page,"
+                        f' or POST /features {{"set": {{"{QUIET_TURNS}": true}}}}',
+                        "feature": QUIET_TURNS,
+                    },
+                )
+                return
+            body = self._read_json_object(1024)
+            if body is None:
+                return
+            if body:
+                self._send_json(400, {"ok": False, "error": "a quiet turn takes no field: who asks is the pane"})
+                return
+            resolved = self._pane_caller()
+            if resolved is None:
+                self._send_json(403, {"ok": False, "error": "a quiet turn is declared from a rack session's pane (X-VC-Pane)"})
+                return
+            session = resolved[1]
+            refusal = store.declare_quiet(session)
+            if refusal is not None:
+                self._send_json(409, {"ok": False, "error": quiet_turns.REFUSALS[refusal], "code": refusal})
+                return
+            click.echo(f"  quiet: {session}: declared")
+            self._send_json(200, {"ok": True, "session": session, "quiet": quiet_turns.DECLARED})
+
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""
             if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox"):
@@ -5009,6 +5077,10 @@ def build_status_handler(
                 # The script runner, named only to a session the access says yes to, on the one relay whose
                 # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
+                # The quiet-turn command, named only on a prompt the operator did not type and only while its
+                # switch is on (quiet_turns.py § WHO IS TOLD).
+                if answerable and switches.on(QUIET_TURNS) and prompt_origin(payload.get("prompt")) != "human":
+                    hook_contexts.append(quiet_turns.HINT)
                 arm = runs.access.arm(session) if answerable and pane_resolved and not antigravity else None
                 if arm is not None and trial_arms is not None:
                     trial_arms.note(payload.get("session_id"), arm, session)
@@ -5062,6 +5134,7 @@ def build_status_handler(
                 fresh=fresh_for_event(event, payload),
                 event=event,
                 reported=reported,
+                origin=prompt_origin(payload.get("prompt")) if event == "UserPromptSubmit" else None,
             )
             if permissions is not None:
                 self._note_permission(session, event, payload, profile_hint, transcript_path)
@@ -6665,6 +6738,7 @@ main.add_command(inspect_command)
 main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
+main.add_command(turn_group)
 main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)

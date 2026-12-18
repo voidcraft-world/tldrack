@@ -584,6 +584,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             const { tracker } = advance_tracker(previous, effective, {
                 debounce_polls: flags.debounce_polls,
                 watching: deps.is_watching(session),
+                quiet: status?.quiet === true,
             });
             trackers.set(session, tracker);
 

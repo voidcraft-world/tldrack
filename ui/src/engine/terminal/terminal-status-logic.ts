@@ -187,6 +187,11 @@ export interface SessionStatus {
      *  read. Live `free` rows only; absent otherwise and on older bridges.
      *  Owner: `tldrack/main.py` § Fresh sessions. */
     fresh?: boolean;
+    /** The turn that just ended carries its agent's own word that it has nothing
+     *  for the operator, so it is not a reply to read (`advance_tracker`). Live
+     *  turn-over rows only; absent otherwise and on older bridges. It never hides
+     *  a ⚠️ or an answer to read. Owner: `tldrack/quiet_turns.py`. */
+    quiet?: boolean;
     /** The session is live but its pane has ENDED — a plugin job held on screen
      *  for its log. Live rows only; absent while the pane runs and on older
      *  bridges. Owner: `tldrack/snapshot.py` `TMUX_DEAD_FIELD`. */
@@ -406,6 +411,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     }
     if (raw.stop_failure !== undefined) row.stop_failure = parse_stop_failure(raw.stop_failure);
     if (raw.fresh !== undefined) row.fresh = raw.fresh === true;
+    if (raw.quiet !== undefined) row.quiet = raw.quiet === true;
     if (raw.next_step !== undefined) {
         const parsed = next_step_schema.safeParse(raw.next_step);
         if (parsed.success) row.next_step = parsed.data;
@@ -960,7 +966,7 @@ export interface TrackerAdvance {
 export function advance_tracker(
     tracker: SessionTracker,
     state: TerminalHookState,
-    opts: { debounce_polls: number; watching: boolean }
+    opts: { debounce_polls: number; watching: boolean; quiet?: boolean }
 ): TrackerAdvance {
     const next: SessionTracker = { ...tracker };
     let fire_attention = false;
@@ -994,7 +1000,8 @@ export function advance_tracker(
             next.downgrade_candidate = null;
             next.downgrade_polls = 0;
             if (was_active && state === 'free') {
-                if (opts.watching) {
+                // A turn its agent declared quiet is no reply to read, watched or not (`SessionStatus.quiet`).
+                if (opts.watching || opts.quiet === true) {
                     next.done_pending = false;
                 } else {
                     next.done_pending = true;
