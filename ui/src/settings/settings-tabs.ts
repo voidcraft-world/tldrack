@@ -18,6 +18,12 @@ export const SETTINGS_TABS = [
         title: 'List or graph view, session density, stats and canvas placement',
     },
     { id: 'appearance', label: 'Terminal', group: 'This browser', title: 'Appearance, font size, typeface, renderer and theme' },
+    {
+        id: 'terminal-fx',
+        label: 'Terminal FX',
+        group: 'This browser',
+        title: 'Presets, shaders, output heat, focus lens, heartbeat, glow and scanlines',
+    },
     { id: 'setup', label: 'Setup & updates', group: 'System', title: 'Machine health, doctor, install hooks, Laya and bridge updates' },
     {
         id: 'features',

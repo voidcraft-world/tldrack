@@ -119,6 +119,7 @@ const icons = {
     profiles: 'M15 20v-2a6.5 5 0 0 0-13 0v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4a3 3 0 0 1 0 6m1 4q5 0 5 6',
     models: 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
     layout: 'M3 4h18v16H3ZM9 4v16m6-16v16M3 11h6',
+    'terminal-fx': 'M2 12h5l3-8 4 16 3-8h5M18 3v6m-3-3h6',
     appearance: 'M3 5h18v14H3ZM6 9l3 3-3 3m6 0h5',
     setup: 'M21 6a6 6 0 0 1-7 8L6 22l-4-4 8-8a6 6 0 0 1 8-7l-4 4 3 3Z',
     features: 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4h4v4H8ZM14 10h4v4h-4ZM6 16h4v4H6Z',
@@ -132,6 +133,7 @@ const panels = {
     models: LaunchModelsCard,
     directories: DirectoriesTab,
     appearance: AppearanceTab,
+    'terminal-fx': defineAsyncComponent(() => import('./TerminalFxTab.vue')),
     layout: LayoutTab,
 };
 const bridge = provide_page_bridge();

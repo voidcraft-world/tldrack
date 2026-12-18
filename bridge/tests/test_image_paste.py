@@ -618,3 +618,56 @@ def test_visibility_works_without_storage_and_hiding_image_keeps_paste():
     assert result["hidden"] == ["IMAGE"] and not result["saved"]
     saved = run_paste(text=True, hide=["Image"])["saved"]
     assert run_paste(saved=saved)["pasted"] == ["/tmp/image.png "]
+
+
+def test_terminal_fx_requires_a_trusted_parent_and_reports_only_positions_and_results():
+    script = configured_script(7792, (RACK_PAGE,)).split("<script>", 1)[1].split("</script>", 1)[0]
+    probe = r"""
+    const assert = require('node:assert/strict');
+    let draw, parsed, osc;
+    const events = {}, posts = [];
+    const subscription = (off) => ({dispose:off});
+    global.requestAnimationFrame = fn => { draw = fn; return 1; };
+    global.cancelAnimationFrame = () => { draw = null; };
+    window.innerHeight = 100;
+    window.parent = {postMessage:(data,origin)=>posts.push({data,origin})};
+    Object.assign(window.term,{
+        element:{
+            addEventListener:(type,fn)=>events[type]=fn,
+            removeEventListener:type=>delete events[type],
+            querySelector:()=>({getBoundingClientRect:()=>({top:5,height:80})})
+        },
+        rows:4, buffer:{active:{cursorY:2,baseY:0,viewportY:0}},
+        onWriteParsed(fn){parsed = fn;return subscription(()=>parsed=null);},
+        parser:{registerOscHandler(id,fn){
+            assert.equal(id,133);
+            osc = fn;return subscription(()=>osc=null);
+        }}
+    });
+    const send = (source,origin,fx) => {
+        for (const fn of listeners.message) fn({source,origin,data:{type:'tldrack-terminal-config',fx}});
+    };
+    const origin = 'http://localhost:7682';
+    const fx = {focus:true,heat:true,result:true};
+    send({},origin,fx);
+    send(window.parent,'https://other.example',fx);
+    send(window.parent,origin,{heat:1,focus:'yes'});
+    assert.equal(parsed,undefined);
+    assert.deepEqual(events,{});
+    send(window.parent,origin,fx);
+    osc('D;1;other');
+    assert.equal(draw,undefined);
+    events.pointermove({clientY:25});
+    parsed();
+    assert.equal(osc('D;1'),false);
+    draw();
+    assert.deepEqual(posts,[{origin,data:{type:'tldrack-terminal-fx',heat:.55,focus:.25,result:'error',row:.55}}]);
+    parsed();
+    send(window.parent,origin,null);
+    assert.equal(draw,null);
+    assert.equal(parsed,null);
+    assert.equal(osc,null);
+    assert.deepEqual(events,{});
+    assert.deepEqual(typed,[]);
+    """
+    subprocess.run(["node", "-e", HARNESS + script + probe, "{}"], check=True, timeout=10)

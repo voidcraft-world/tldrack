@@ -54,6 +54,19 @@ refuses is named in the bridge's log, with this line to add.
 it opens by name (settings, Laya review) talk to the same bridge; the rack's
 ⇄ SWITCH MACHINE forgets them. For a dev bridge use its ports (`7781` and `7791`).
 
+## Terminal FX
+
+Settings → Terminal FX previews and saves a look for this browser. Native is the default.
+Choose Precision for recent output and a pointer lens, Mission Control for agent state and
+command results, or Phosphor, Retro or Cyberdeck for screen treatments. Moving an individual
+slider starts a custom mix. Native leaves that mix saved. Reset clears it.
+
+Settings → Features → Shader effects gates the live terminal and the office. The preview
+still works with the switch off. Reduced motion keeps the border static and skips flashes.
+The patched ttyd page supplies cursor and pointer positions and OSC 133 command results
+when the shell reports them. The rack can also show turn failures and completions.
+Older or stock ttyd pages still get the rack-driven effects.
+
 ## The office
 
 The Canvas strip and `office.html` share one renderer. Wheel or pinch zooms; FIT floats over the scene.
@@ -186,7 +199,7 @@ What a host has to know:
   mount yourself, such as `laya-review/LayaReviewDeck.vue`, expects them on the page too, plus
   `laya-review/laya-review.css`.
 - **Wire strings do not change.** The window-bus channel and message names, the frame
-  messages and the three terminal messages (`events/messages.ts`) are contracts with a host and
+  messages and the terminal messages (`events/messages.ts`) are contracts with a host and
   with the bridge.
 
 ## Layout

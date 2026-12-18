@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { DEFAULT_TAB, SETTINGS_TABS, matching_tabs, page_links, tab_for_key, tab_from_hash, tab_hash } from '../../src/settings/settings-tabs.ts';
 
-test('the page has its nine sections, in order, and opens on the first', () => {
-    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['directories', 'profiles', 'models', 'layout', 'appearance', 'setup', 'features', 'plugins', 'help']);
+test('the page has its ten sections, in order, and opens on the first', () => {
+    assert.deepEqual(SETTINGS_TABS.map((tab) => tab.id), ['directories', 'profiles', 'models', 'layout', 'appearance', 'terminal-fx', 'setup', 'features', 'plugins', 'help']);
     assert.equal(DEFAULT_TAB, 'directories');
     // Every tab says what it is for: the strip shows a word, and the title carries the sentence.
     assert.ok(SETTINGS_TABS.every((tab) => tab.label.length > 0 && tab.title.length > 10));
@@ -37,6 +37,7 @@ test('the arrow keys walk the strip and wrap; Home and End jump; any other key i
 test('search matches keywords and arrow keys stay within visible sections', () => {
     assert.equal(matching_tabs('  EFFORT  codex ')[0]?.id, 'models');
     assert.equal(matching_tabs('shader effects')[0]?.id, 'features');
+    assert.equal(matching_tabs('terminal fx')[0]?.id, 'terminal-fx');
     assert.equal(matching_tabs('font')[0]?.id, 'appearance');
     assert.equal(matching_tabs('anything else').length, 0);
     const tabs = matching_tabs('launch');

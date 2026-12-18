@@ -311,6 +311,7 @@ const BROWSER_LINES: Readonly<Record<'office' | 'quality' | 'motion' | 'effects'
         { label: 'Light', text: 'draws the display’s own pixels, about 30 times a second.' },
     ],
     effects: [
+        { label: 'Terminal', text: 'Choose a preset and adjust its intensity in Terminal FX. Native keeps the screen unchanged.' },
         { label: 'Office', text: 'Hover over a team to see dependencies, or choose a thermal view for activity, context or CPU.' },
         {
             label: 'Repo',

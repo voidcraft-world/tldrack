@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MESSAGE_TERMINAL_CONFIG, MESSAGE_TERMINAL_FONT_STEP, MESSAGE_TERMINAL_KEY, message_is } from '../../src/events/messages.ts';
+import { MESSAGE_TERMINAL_CONFIG, MESSAGE_TERMINAL_FX, MESSAGE_TERMINAL_FONT_STEP, MESSAGE_TERMINAL_KEY, message_is } from '../../src/events/messages.ts';
 import { MESSAGE_AGENT_RACK_ACTION, MESSAGE_AGENT_RACK_DATA } from '../../src/agent-rack/rack-transport.ts';
 
 test('every rack message is a tldrack- name', () => {
-    for (const name of [MESSAGE_TERMINAL_CONFIG, MESSAGE_TERMINAL_FONT_STEP, MESSAGE_TERMINAL_KEY, MESSAGE_AGENT_RACK_DATA, MESSAGE_AGENT_RACK_ACTION]) {
+    for (const name of [MESSAGE_TERMINAL_CONFIG, MESSAGE_TERMINAL_FX, MESSAGE_TERMINAL_FONT_STEP, MESSAGE_TERMINAL_KEY, MESSAGE_AGENT_RACK_DATA, MESSAGE_AGENT_RACK_ACTION]) {
         assert.match(name, /^tldrack-[a-z-]+$/);
     }
 });

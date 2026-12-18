@@ -26,10 +26,13 @@
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import { useRackPrefs } from '../composables/useRackPrefs.ts';
+import { use_terminal_fx } from '../composables/useTerminalFx.ts';
+import { fx_active } from '../engine/terminal/terminal-fx.ts';
 import { provide_activity_history } from './use-activity-history.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
-import { led_run, step_warning } from './lead-client.ts';
+import { led_run, step_warning, waiting_decisions } from './lead-client.ts';
 import { create_bus_transport } from './rack-bus-transport.ts';
 import { create_http_transport } from './rack-http-transport.ts';
 import { with_launch_directories } from './launch-directories-client.ts';
@@ -209,6 +212,9 @@ watch(
  *  transport always stamps `attached: true`: such a rack is never frozen, it is
  *  either reachable or stale. */
 const frozen = computed<boolean>(() => payload.value?.attached === false);
+const TerminalFx = defineAsyncComponent(() => import('../engine/terminal/TerminalFx.vue'));
+const browser_prefs = useRackPrefs();
+const { options: fx_options } = use_terminal_fx();
 const term_frame = ref<HTMLIFrameElement | null>(null);
 
 /** The HTTP feed's equivalent of DETACHED: the bridge stopped answering, so these
@@ -519,6 +525,11 @@ const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.val
 const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null));
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
+const fx_agent = computed(() => {
+    const session = canvas_agent.value;
+    if (!session || canvas_map_stale.value) return null;
+    return { ...session, waiting_decisions: waiting_decisions(payload.value?.lead, session.lead) };
+});
 const canvas_dragging = ref(false);
 const list_column = ref<HTMLElement | null>(null);
 const canvas_under_px = ref(0);
@@ -987,17 +998,30 @@ onBeforeUnmount(() => {
             <!-- ttyd's own page, at native DPI, in a frame. Not an xterm.js of this
                  page's own: ttyd already serves a terminal, and a second one here
                  would be a ~345 KB chunk and a second status subscriber. -->
-            <iframe
-                ref="term_frame"
-                class="rack-window__term"
-                :class="{ 'rack-window__term--full': step_alert }"
-                :style="{ marginTop: step_alert ? alert_height : undefined }"
-                :inert="history_open"
-                title="Agent terminal"
-                :allow="TTYD_FRAME_ALLOW"
-                :src="ttyd_src"
-                @load="on_term_load"
-            />
+            <div class="rack-window__screen" :style="{ marginTop: step_alert ? alert_height : undefined }">
+                <iframe
+                    ref="term_frame"
+                    class="rack-window__term"
+                    :class="{ 'rack-window__term--full': step_alert }"
+                    :inert="history_open"
+                    title="Agent terminal"
+                    :allow="TTYD_FRAME_ALLOW"
+                    :src="ttyd_src"
+                    @load="on_term_load"
+                />
+                <TerminalFx
+                    v-if="
+                        browser_prefs.effects &&
+                        fx_active(fx_options) &&
+                        !history_open &&
+                        (!narrow || mobile_pane === 'terminal') &&
+                        ttyd_src !== 'about:blank'
+                    "
+                    :screen="term_frame"
+                    :options="fx_options"
+                    :agent="fx_agent"
+                />
+            </div>
             <!-- AGENT CANVAS as a third column — AFTER the terminal, so the
                  terminal's origin never leaves the device-pixel grid
                  (`agent-canvas.ts` owns why). -->
@@ -1295,9 +1319,16 @@ onBeforeUnmount(() => {
 
 /* Start at y = 0, or just below the step warning, whose height is snapped to a whole device
    pixel like the rail. A fractional offset blurs the xterm canvas. Keep the iframe mounted. */
-.rack-window__term {
+.rack-window__screen {
+    position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
+}
+.rack-window__term {
+    display: block;
+    width: 100%;
+    height: 100%;
     border: 0;
     background: var(--rack-base);
 }
@@ -1372,13 +1403,13 @@ onBeforeUnmount(() => {
     min-width: 0;
     border-right: 0;
 }
-.rack-window--narrow .rack-window__term {
+.rack-window--narrow .rack-window__screen {
     display: none;
 }
 .rack-window--narrow .rack-window__body--show-term > .rack-window__list {
     display: none;
 }
-.rack-window--narrow .rack-window__body--show-term > .rack-window__term {
+.rack-window--narrow .rack-window__body--show-term > .rack-window__screen {
     display: block;
     flex: 1 1 auto;
 }

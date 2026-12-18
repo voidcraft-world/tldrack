@@ -19,6 +19,7 @@ owned by ui/src/engine/terminal/terminal-clipboard.ts — see the note there.
 
 Contract with the page that frames ttyd (keep the string literals in sync):
   'tldrack-terminal-config'    ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_CONFIG
+  'tldrack-terminal-fx'        ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FX
   'tldrack-terminal-font-step' ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FONT_STEP
   'tldrack-terminal-key'       ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_KEY
 The two messages this page reads are also taken under their legacy names (LEGACY_MESSAGE_PREFIX: owned by
@@ -153,6 +154,67 @@ INJECTED_SCRIPT = (
         return trusted_parents.indexOf(String(event.origin)) !== -1;
     }
 
+    /* Terminal FX is opt-in. Only a normalised vertical position or a binary
+       command result leaves this frame. Never forward terminal text, OSC data
+       or input. Coalesce fast writes and pointer moves to one post per paint. */
+    var fx_parent = null;
+    var fx_stop = null;
+    function update_fx() {
+        if (fx_stop) fx_stop();
+        fx_stop = null;
+        var term = window.term;
+        if (!fx_parent || !term || !term.element) return;
+        var target = fx_parent.origin;
+        var pending = {};
+        var frame = 0;
+        var subscriptions = [];
+        function queue(key, value) {
+            pending[key] = value;
+            if (frame) return;
+            frame = requestAnimationFrame(function () {
+                frame = 0;
+                pending.type = 'tldrack-terminal-fx';
+                window.parent.postMessage(pending, target);
+                pending = {};
+            });
+        }
+        function pointer(event) {
+            if (event.pointerType !== 'touch') queue('focus', event.clientY / window.innerHeight);
+        }
+        function leave() { queue('focus', null); }
+        function cursor() {
+            var screen = term.element.querySelector('.xterm-screen');
+            var buffer = term.buffer && term.buffer.active;
+            if (!screen || !buffer || !term.rows || buffer.baseY !== buffer.viewportY) return null;
+            var box = screen.getBoundingClientRect();
+            return (box.top + box.height * (buffer.cursorY + 0.5) / term.rows) / window.innerHeight;
+        }
+        if (fx_parent.focus) {
+            term.element.addEventListener('pointermove', pointer);
+            term.element.addEventListener('pointerleave', leave);
+        }
+        if (fx_parent.heat && typeof term.onWriteParsed === 'function') {
+            subscriptions.push(term.onWriteParsed(function () { queue('heat', cursor()); }));
+        }
+        if (fx_parent.result && term.parser && typeof term.parser.registerOscHandler === 'function') {
+            /* Shell integration reports OSC 133 D with an exit code. Leave the
+               marker available to other xterm addons and ignore unmarked text. */
+            subscriptions.push(term.parser.registerOscHandler(133, function (data) {
+                if (/^D;[0-9]{1,3}$/.test(data)) {
+                    queue('result', Number(data.slice(2)) === 0 ? 'ok' : 'error');
+                    queue('row', cursor());
+                }
+                return false;
+            }));
+        }
+        fx_stop = function () {
+            if (frame) cancelAnimationFrame(frame);
+            term.element.removeEventListener('pointermove', pointer);
+            term.element.removeEventListener('pointerleave', leave);
+            subscriptions.forEach(function (s) { s.dispose(); });
+        };
+    }
+
     window.addEventListener('message', function (event) {
         if (!from_trusted_parent(event)) return;
         var data = event.data;
@@ -163,6 +225,13 @@ INJECTED_SCRIPT = (
             return;
         }
         if (type !== 'tldrack-terminal-config' && type !== 'voidcraft-terminal-config') return;
+        if (data.fx !== undefined) {
+            var fx = data.fx;
+            fx_parent = fx && (fx.focus === true || fx.heat === true || fx.result === true)
+                ? { origin: event.origin, focus: fx.focus === true, heat: fx.heat === true, result: fx.result === true }
+                : null;
+            update_fx();
+        }
         var font_size = Number(data.font_size);
         if (font_size >= 8 && font_size <= 120) {
             pending_font_size = Math.round(font_size);
@@ -1023,6 +1092,7 @@ INJECTED_SCRIPT = (
         apply_font_size();  // config usually lands before the WebSocket opens
         load_merge();
         install_osc52_copy(term);
+        update_fx();
         term.attachCustomKeyEventHandler(function (ev) {
             if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
                 if (ev.type === 'keydown') {
