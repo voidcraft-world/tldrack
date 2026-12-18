@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import RepoVerbBar from '../../src/agent-office/RepoVerbBar.vue';
 import type { RepoPayload } from '../../src/engine/terminal/repo-payload.ts';
 
@@ -67,4 +67,97 @@ test('Escape closes the key before cancelling cleanup and clears the previous co
     await bar.setProps({ view });
     await cleanup.trigger('click');
     expect(sent()?.at(-1)).toEqual({ verb: 'plan', plan: 'cleanup' });
+});
+
+// ── the room ── (RepoVerbBar.vue § The room)
+// Every box here is attached and says its own overflow inline, the page's two included, so which box
+// clips the bar is this file's choice and never the DOM library's default for a box it was not told about.
+
+const FOOT_PX = 600;
+const boxes: HTMLElement[] = [];
+
+function box_with(overflow: 'hidden' | 'visible'): HTMLElement {
+    const box = document.createElement('div');
+    box.style.overflowY = overflow;
+    document.body.append(box);
+    boxes.push(box);
+    return box;
+}
+
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    for (const box of boxes.splice(0)) box.remove();
+    document.documentElement.style.overflowY = '';
+    document.body.style.overflowY = '';
+});
+
+function rect_of(top: number, bottom: number): DOMRect {
+    return { x: 0, y: top, width: 0, height: bottom - top, top, bottom, left: 0, right: 0, toJSON: () => ({}) };
+}
+
+/** Every `ResizeObserver` the bar made: what it watches, its callback, and whether it was let go. */
+function watched() {
+    const made: { on: Element[]; resized: () => void; released: boolean }[] = [];
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            entry: (typeof made)[number];
+            constructor(resized: () => void) {
+                this.entry = { on: [], resized, released: false };
+                made.push(this.entry);
+            }
+            observe(element: Element) {
+                this.entry.on.push(element);
+            }
+            disconnect() {
+                this.entry.released = true;
+            }
+        }
+    );
+    return made;
+}
+
+test('the bar stops below the top row of the box that clips it, follows that box and lets go of it on unmount', async () => {
+    const made = watched();
+    const clip = box_with('hidden');
+    const inner = box_with('visible');
+    clip.append(inner);
+    let clip_top = 100;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return this === clip ? rect_of(clip_top, FOOT_PX) : rect_of(FOOT_PX - 80, FOOT_PX);
+    });
+    const bar = mount(RepoVerbBar, { props: { view, usable: true }, attachTo: inner });
+    const cap = () => bar.get<HTMLElement>('.repo-bar').element.style.maxHeight;
+    await bar.vm.$nextTick(); // measured on mount, drawn on the next tick
+    // Its foot, less the clip's top, less the office's own top row of 52px.
+    expect(cap()).toBe('448px');
+    expect(made).toHaveLength(1);
+    expect(made[0].on).toEqual([clip]);
+
+    clip_top = 300.5;
+    made[0].resized();
+    await bar.vm.$nextTick();
+    expect(cap()).toBe('247px');
+
+    // A clip shorter than the top row leaves no room, never a negative one.
+    clip_top = FOOT_PX - 10;
+    made[0].resized();
+    await bar.vm.$nextTick();
+    expect(cap()).toBe('0px');
+
+    bar.unmount();
+    expect(made[0].released).toBe(true);
+});
+
+test('a bar that nothing clips takes no cap and watches nothing', async () => {
+    const made = watched();
+    document.documentElement.style.overflowY = 'visible';
+    document.body.style.overflowY = 'visible';
+    const measured = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+    const bar = mount(RepoVerbBar, { props: { view, usable: true }, attachTo: box_with('visible') });
+    await bar.vm.$nextTick();
+    expect(bar.get<HTMLElement>('.repo-bar').element.style.maxHeight).toBe('');
+    expect(measured).not.toHaveBeenCalled();
+    expect(made).toHaveLength(0);
 });
