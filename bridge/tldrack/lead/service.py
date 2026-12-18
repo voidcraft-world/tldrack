@@ -93,6 +93,8 @@ from tldrack.lead.close import (
     CloseFacts,
     decide_close,
     delivery,
+    dirty_paths,
+    dirty_text,
     head_is,
     merge_proof,
     open_pr_used,
@@ -1109,6 +1111,11 @@ class LeadService:
         questions = self.runs.questions(run["id"])
         merge = self.runs.merge_mode(run["lead_identity"])
         actions = next_actions(run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions, merge=merge)
+        dirty = self._dirty_closes(run, actions, {s["step_id"]: s for s in steps})
+        if dirty:
+            actions = next_actions(
+                run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions, merge=merge, dirty=dirty
+            )
         worker_live = sum(1 for s in steps if worker_rows[s["step_id"]] is not None or s["state"] == "spawning")
         return {
             "steps": steps,
@@ -1125,6 +1132,24 @@ class LeadService:
             "merge": merge,
             "outside": outside,
         }
+
+    def _dirty_closes(self, run: Mapping, actions: list[dict], by_id: Mapping[str, Mapping]) -> dict[str, str]:
+        """Step id → what its dirty worktree holds, for each step NEXT would `close`. Read once per `lead status`
+        (its only caller is `_view`), never on the watcher's tick; a git failure leaves the step out, so its line
+        stays `close`. Owned by lead/close.py § A DIRTY TREE, NAMED — see the note there."""
+        trees = None
+        out: dict[str, str] = {}
+        for action in actions:
+            step = by_id.get(action.get("step") or "")
+            if action["verb"] != "close" or step is None:
+                continue
+            if trees is None:
+                trees = self._trees(run.get("repo"))
+            tree = trees.get(step.get("branch") or "") or {}
+            dirty = dirty_paths(Path(tree["path"]) if tree.get("path") else None, self.bridge.git)
+            if dirty is not None and dirty.total:
+                out[step["step_id"]] = dirty_text(dirty)
+        return out
 
     def _queued(self, steps: list[dict]) -> list[dict]:
         """Every line waiting for one of these steps' workers, oldest first: `{id, step_id, kind, age, hold,
@@ -2189,6 +2214,9 @@ class LeadService:
             children_running=children,
             tree_clean=tree_clean(path, self.bridge.git),
         )
+        if facts.tree_clean is False:  # the refusal names what (lead/close.py § A DIRTY TREE, NAMED)
+            dirty = dirty_paths(path, self.bridge.git)
+            facts.dirty = dirty_text(dirty) if dirty and dirty.total else ""
         if step["kind"] == "report":
             facts.report_ok = self._report_ok(step)
             return facts

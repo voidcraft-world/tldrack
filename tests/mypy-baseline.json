@@ -11,7 +11,7 @@
   "bridge/tldrack/inbox.py": 1,
   "bridge/tldrack/launch_pick.py": 1,
   "bridge/tldrack/lead/models.py": 3,
-  "bridge/tldrack/lead/service.py": 13,
+  "bridge/tldrack/lead/service.py": 11,
   "bridge/tldrack/lead/subscription.py": 4,
   "bridge/tldrack/ledger/claude_fold.py": 15,
   "bridge/tldrack/ledger/codex_fold.py": 4,

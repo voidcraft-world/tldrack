@@ -138,10 +138,14 @@ class FakeGit:
         self.head = H1
         self.ancestry: set[tuple[str, str]] = set()
         self.fail_status = False
+        #: What `status --porcelain=v2 -z` lists while the tree is dirty (close.py `dirty_paths`).
+        self.status_v2 = f"1 .M N... 100644 100644 100644 {H1} {H1} x.py\0"
 
     def __call__(self, argv: list[str]) -> tuple[int, str]:
         self.calls.append(list(argv))
         args = argv[3:] if argv[:2] == ["git", "-C"] else argv[1:]
+        if args[:2] == ["status", "--porcelain=v2"]:
+            return (1, "") if self.fail_status else (0, "" if self.clean else self.status_v2)
         if args[:2] == ["status", "--porcelain"]:
             return (1, "") if self.fail_status else (0, "" if self.clean else " M x.py")
         if args[:1] == ["ls-remote"]:
