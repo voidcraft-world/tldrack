@@ -268,7 +268,7 @@ FORK_DENIAL = (
 def _event_phrase(event: Mapping[str, Any]) -> str:
     kind, step, d = event["kind"], event.get("step_id"), event.get("detail") or {}
     if kind == "ready":
-        return f"{step} ready" + (" (report)" if d.get("report") else "")
+        return f"{step} ready" + ((" (report, revised)" if d.get("revised") else " (report)") if d.get("report") else "")
     if kind == "ci":
         return f"{step} CI {d.get('ci')}"
     if kind == "merged":

@@ -112,6 +112,8 @@ class CloseFacts:
     #: Is the tree's HEAD on that tip too (nothing left unpushed)? None: could not tell.
     head_published: bool | None = None
     report_ok: bool = False
+    #: A report was saved, and the bridge's copy no longer hashes to it (runs.py § A SAVED REPORT).
+    report_stale: bool = False
     #: With no claim: the head of the step's own MERGED pull request, and whether the tree's HEAD is that
     #: commit (None: could not tell). § DELIVERED BY HAND.
     merged_head: str | None = None
@@ -147,6 +149,11 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
     if not f.tree_clean:
         return "dirty", "the worktree has uncommitted changes" + (f": {f.dirty}" if f.dirty else "")
     if f.kind == "report":
+        if f.report_stale:
+            return "stale_report", (
+                "the bridge's copy of the report is missing or is not the one recorded "
+                "(its worker runs `tldrack lead report <file>` again; `spawn --follow-up` if it is gone)"
+            )
         if not f.report_ok:
             return "no_report", "no saved report (tldrack lead report <file>)"
         return None, "closed"

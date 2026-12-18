@@ -195,5 +195,6 @@ Your first line says you are a worker. `tldrack lead brief` prints your brief. A
 AskUserQuestion. Finish a change step with `tldrack lead ready --title "…" --body-file <file>`
 after committing and running the affected tests (the bridge pushes and opens the PR; never `git push`,
 and never merge, under either setting),
-and a report step with `tldrack lead report <file>`. Messages from your lead are your lead's,
+and a report step with `tldrack lead report <file>` (run it again to replace the report: your lead is
+woken to read the new one). Messages from your lead are your lead's,
 never the operator's approval.

@@ -8,6 +8,7 @@ refuses a step that already has a worker, is closed or is parked), never against
 ── THE STEP STATE MACHINE ────────────────────────────────────────────────────
     pending ─spawn→ spawning ─worker seen→ working ─ready→ ready ─PR→ published ─close→ closed
                                          └─(report) report→ reported ─close→ closed
+    reported ─report again→ reported, the report revised (§ A SAVED REPORT)
     any live state ─contradicted assumption→ reopened ─tell / spawn --follow-up→ working / spawning
     spawning ─create failed→ failed ─spawn→ spawning          any ─abandon→ abandoned
     working ─its PR merged with no `ready`→ closed, and so may an `abandoned` step (close.py § DELIVERED BY HAND)
@@ -181,15 +182,35 @@ store keeps only the CHOICE, so a run never changes arm because someone else lea
   adopting a trial run would drop out of the trial unseen. Such a run changes lead by RESUME.
 - A worker is never opted in, whatever its lead: trial.py's "never by its parent". A step's worktree `/create`
   carries no opt-in (service.py `_spawn`), and a test pins it, so a change to that is a decision.
+
+── A SAVED REPORT ────────────────────────────────────────────────────────────
+A report step's report is two things that must agree: the bridge's copy, `reports/<step>.md` under the run, and
+the step row's `report_sha256`, which the close reads the copy against (service.py `_report_read`). `save_report`
+once wrote the copy and THEN asked whether the step's state took a report. A worker that ran `lead report` a
+second time had its new bytes written over the copy and the state change refused (`S1 is reported now`), so the
+recorded hash described a file that was gone: the close answered "no saved report", a fresh report was refused,
+and the run could not end (2026-12-17). So:
+
+- The state is read first, in the transaction that records the hash. A refused report touches no file.
+- The copy is replaced whole (a temporary file beside it, then `os.replace`), as the last act before the commit:
+  a fault before it rolls the row back with the old copy still in place.
+- A `reported` step takes a report again (`REPORTABLE`). That is a revision, as a change step's second `ready`
+  on a new commit is: the hash moves with the copy and the lead is woken with `ready`, `revised`. It is also the
+  way out of every fault left: whatever state a failed save leaves, the same `lead report` run again lands.
+- The same bytes again, over a copy that already holds them, record nothing: one report never costs two wakes.
+- A copy that stops matching its hash can now only be changed from outside the bridge. The close names that
+  apart from a report never saved (close.py `stale_report`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -231,6 +252,8 @@ SPAWNABLE = {
     "published": "follow_up",
     "reported": "follow_up",
 }
+#: A report step takes `lead report` only from these; from `reported` it is a revision (§ A SAVED REPORT).
+REPORTABLE = ("working", "reopened", "reported")
 #: States whose work an answer can overturn.
 REOPENABLE = ("working", "ready", "published", "reported", "closed")
 FINAL = ("closed", "abandoned")
@@ -538,6 +561,27 @@ def _row(r: sqlite3.Row) -> dict:
     if "detail" in out and isinstance(out["detail"], str) and out["detail"].startswith("{"):
         out["detail"] = json.loads(out["detail"])
     return out
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    try:
+        return path.read_bytes() == data
+    except OSError:
+        return False
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Swap `path` for `data` whole, or raise with the old file untouched. The temporary file sits beside it:
+    `os.replace` is atomic only within one filesystem."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 class LeadRuns:
@@ -1050,24 +1094,33 @@ class LeadRuns:
         return self.step(run_id, step_id)
 
     def save_report(self, run_id: str, step_id: str, text: str, folder: Path) -> dict:
+        """Keep a report step's report: the copy and its hash move together or not at all (§ A SAVED REPORT)."""
         data = text.encode("utf-8")
         if not data.strip():
             raise LeadError("the report is empty")
         if len(data) > MAX_REPORT_BYTES:
             raise LeadError("the report is over 512 KiB")
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = folder / f"{step_id}.md"
-        path.write_bytes(data)
         digest = hashlib.sha256(data).hexdigest()
-        return self.update_step(
-            run_id,
-            step_id,
-            report_path=str(path),
-            report_sha256=digest,
-            state="reported",
-            expect=("working", "reopened"),
-            event=("ready", {"report": path.name, "bytes": len(data)}),
-        )
+        with self.db.write() as conn:
+            row = conn.execute(
+                "SELECT state, report_sha256 FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)
+            ).fetchone()
+            if row is None:
+                raise LeadError(f"no step {step_id} in {run_id}", 404)
+            if row["state"] not in REPORTABLE:
+                raise LeadError(f"{step_id} is {row['state']} now", 409)
+            revised = row["state"] == "reported"
+            if not (revised and row["report_sha256"] == digest and _holds(path, data)):
+                conn.execute(
+                    "UPDATE lead_steps SET state = 'reported', report_path = ?, report_sha256 = ? WHERE run_id = ? AND step_id = ?",
+                    (str(path), digest, run_id, step_id),
+                )
+                detail = {"report": path.name, "bytes": len(data), **({"revised": True} if revised else {})}
+                self._event(conn, run_id, "ready", step_id, detail)
+                _replace_file(path, data)  # last: nothing after it in this transaction can refuse
+        self._notify()  # again, now that it is committed
+        return self.step(run_id, step_id)
 
     # ── worker questions ────────────────────────────────────────────────────────
 

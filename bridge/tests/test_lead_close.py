@@ -1,6 +1,7 @@
 """The verified close (lead/close.py): the truth table, then the route doing it for real."""
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import json
@@ -19,7 +20,9 @@ from tldrack.lead.close import (
     read_status,
     verify_merge,
 )
-from tldrack.lead.runs import next_actions
+from tldrack.lead import runs as runs_module
+from tldrack.lead.brief import _event_phrase
+from tldrack.lead.runs import LeadError, next_actions
 
 LEAD_ID = "11111111-1111-4111-8111-111111111111"
 WORKER_ID = "22222222-2222-4222-8222-222222222222"
@@ -78,6 +81,8 @@ def test_report_closes_on_a_saved_report_and_never_needs_a_claim():
     report = replace(PASSING, kind="report", claim_head=None, claim_published=None, head_published=None)
     assert decide_close(replace(report, report_ok=False))[0] == "no_report"
     assert decide_close(replace(report, report_ok=True)) == (None, "closed")
+    stale = decide_close(replace(report, report_ok=False, report_stale=True))
+    assert stale[0] == "stale_report" and "lead report <file>` again" in stale[1], "a changed copy is not a report never saved"
 
 
 def test_a_gone_worker_is_judged_on_its_work_alone():
@@ -435,3 +440,126 @@ def test_the_watchers_tick_never_reads_the_tree(tmp_path):
     fake.git.calls.clear()
     service.tick()
     assert not any("--porcelain=v2" in argv for argv in fake.git.calls)
+
+
+# ── a saved report: the copy and its hash move together (lead/runs.py § A SAVED REPORT) ──
+
+
+def report_step(tmp_path):
+    """A run whose report step S1 has a live, free worker that has saved nothing yet."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("step", {"id": "S1", "title": "Read the gate", "brief": "b", "kind": "report"}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    return service, lead, worker, run_id
+
+
+def saved(service, run_id) -> tuple[str, str, str]:
+    """(state, the copy's text, whether the recorded hash is the copy's)."""
+    step = service.runs.step(run_id, "S1")
+    ok_, stale = service._report_read(step)
+    return step["state"], Path(step["report_path"]).read_text(), "matches" if ok_ and not stale else "stale"
+
+
+def ready_events(service, run_id) -> list[dict]:
+    with service.runs.db.read() as conn:
+        rows = conn.execute("SELECT detail FROM lead_events WHERE run_id = ? AND kind = 'ready' ORDER BY id", (run_id,))
+        return [json.loads(r["detail"]) for r in rows]
+
+
+def test_a_second_report_revises_the_copy_with_its_hash_and_the_step_still_closes(tmp_path):
+    service, lead, worker, run_id = report_step(tmp_path)
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    assert saved(service, run_id) == ("reported", "what I found", "matches")
+    ok(service.handle("report", {"text": "what I found, update 2"}, worker))
+    assert saved(service, run_id) == ("reported", "what I found, update 2", "matches")
+    first, second = ready_events(service, run_id)
+    assert "revised" not in first and second["revised"] is True, "the lead is woken to read the new one"
+    assert _event_phrase({"kind": "ready", "step_id": "S1", "detail": second}) == "S1 ready (report, revised)"
+    assert _event_phrase({"kind": "ready", "step_id": "S1", "detail": first}) == "S1 ready (report)"
+    ok(service.handle("close", {"step": "S1"}, lead))
+    assert service.runs.step(run_id, "S1")["state"] == "closed"
+
+
+def test_the_same_report_again_records_nothing(tmp_path):
+    service, _, worker, run_id = report_step(tmp_path)
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    assert len(ready_events(service, run_id)) == 1, "one report never costs two wakes"
+    assert saved(service, run_id) == ("reported", "what I found", "matches")
+
+
+@pytest.mark.parametrize("state", ["pending", "spawning", "ready", "published", "closed", "failed", "abandoned"])
+def test_a_refused_report_touches_no_file(tmp_path, state):
+    service, _, worker, run_id = report_step(tmp_path)
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    path = Path(service.runs.step(run_id, "S1")["report_path"])
+    service.runs.update_step(run_id, "S1", state=state)
+    with pytest.raises(LeadError) as refused:
+        service.runs.save_report(run_id, "S1", "update 2", path.parent)
+    assert refused.value.status == 409 and str(refused.value) == f"S1 is {state} now"
+    assert path.read_text() == "what I found", "the copy the recorded hash describes is still there"
+    assert service._report_read(service.runs.step(run_id, "S1")) == (True, False)
+    assert [p.name for p in path.parent.iterdir()] == ["S1.md"], "and no temporary file is left beside it"
+
+
+def test_a_step_that_never_took_a_report_gets_no_file_from_a_refused_one(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("step", {"id": "S1", "title": "Read the gate", "brief": "b", "kind": "report"}, lead))
+    folder = tmp_path / "reports"
+    with pytest.raises(LeadError):
+        service.runs.save_report(run_id, "S1", "too early", folder)
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("again", ["update 2", "what I found"])
+def test_a_copy_changed_behind_the_hash_refuses_the_close_by_name_and_a_report_again_heals_it(tmp_path, again):
+    """The state the old order left behind: the copy holds update 2, the row still records the first report."""
+    service, lead, worker, run_id = report_step(tmp_path)
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    Path(service.runs.step(run_id, "S1")["report_path"]).write_text("update 2")
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "stale_report" and "lead report <file>` again" in body["error"]
+    ok(service.handle("report", {"text": again}, worker))
+    assert saved(service, run_id) == ("reported", again, "matches")
+    ok(service.handle("close", {"step": "S1"}, lead))
+    assert service.runs.step(run_id, "S1")["state"] == "closed"
+
+
+def test_a_missing_copy_is_stale_and_a_step_with_no_report_is_not(tmp_path):
+    service, _, worker, run_id = report_step(tmp_path)
+    assert service._report_read(service.runs.step(run_id, "S1")) == (False, False)
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    Path(service.runs.step(run_id, "S1")["report_path"]).unlink()
+    assert service._report_read(service.runs.step(run_id, "S1")) == (False, True)
+
+
+def test_a_copy_that_cannot_be_written_rolls_the_row_back_and_the_retry_lands(tmp_path, monkeypatch):
+    service, _, worker, run_id = report_step(tmp_path)
+
+    def full_disk(path, data):
+        raise OSError("no space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runs_module, "_replace_file", full_disk)
+        with pytest.raises(OSError):
+            service.runs.save_report(run_id, "S1", "what I found", tmp_path / "reports")
+    step = service.runs.step(run_id, "S1")
+    assert (step["state"], step["report_sha256"], ready_events(service, run_id)) == ("working", None, [])
+    ok(service.handle("report", {"text": "what I found"}, worker))
+    assert saved(service, run_id) == ("reported", "what I found", "matches")
+
+
+def test_a_failed_swap_leaves_the_old_copy_and_no_temporary_file(tmp_path, monkeypatch):
+    path = tmp_path / "reports" / "S1.md"
+    runs_module._replace_file(path, b"first")
+
+    def refuse(src, dst):
+        raise OSError("cross-device link")
+
+    monkeypatch.setattr(runs_module.os, "replace", refuse)
+    with pytest.raises(OSError):
+        runs_module._replace_file(path, b"second")
+    assert path.read_bytes() == b"first" and [p.name for p in path.parent.iterdir()] == ["S1.md"]

@@ -816,5 +816,6 @@ def ready(title: str, body_file: str) -> None:
 @lead.command()
 @click.argument("path")
 def report(path: str) -> None:
-    """Save a report step's report (the bridge keeps a copy; your worktree can go)."""
+    """Save a report step's report (the bridge keeps a copy; your worktree can go). Run it again to
+    replace the report until your lead closes the step."""
     show(post("report", {"text": read_text(path)}))

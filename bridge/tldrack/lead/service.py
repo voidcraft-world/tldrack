@@ -2226,7 +2226,7 @@ class LeadService:
             dirty = dirty_paths(path, self.bridge.git)
             facts.dirty = dirty_text(dirty) if dirty and dirty.total else ""
         if step["kind"] == "report":
-            facts.report_ok = self._report_ok(step)
+            facts.report_ok, facts.report_stale = self._report_read(step)
             return facts
         worker = self._workers(run).get(step.get("branch") or "") or {}
         if worker.get("stage") == "ready" and SHA_RE.fullmatch(str(worker.get("head") or "")):
@@ -2321,15 +2321,17 @@ class LeadService:
         return landed
 
     @staticmethod
-    def _report_ok(step: Mapping) -> bool:
+    def _report_read(step: Mapping) -> tuple[bool, bool]:
+        """(ok, stale): the bridge's copy hashes to the recorded report, or a report was recorded and it does not."""
         path = step.get("report_path")
         if not path or not step.get("report_sha256"):
-            return False
+            return False, False
         try:
             data = Path(path).read_bytes()
         except OSError:
-            return False
-        return bool(data.strip()) and hashlib.sha256(data).hexdigest() == step["report_sha256"]
+            return False, True
+        ok = bool(data.strip()) and hashlib.sha256(data).hexdigest() == step["report_sha256"]
+        return ok, not ok
 
     # ── merging (lead/merge.py; the setting: lead/runs.py § THE MERGE SETTING) ────────
 
