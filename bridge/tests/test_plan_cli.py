@@ -81,6 +81,16 @@ def test_new_writes_a_valid_plan_and_will_not_replace_one(tmp_path, rack):
     assert again.exit_code == 1 and "--force replaces it" in again.output and on_disk(path)["title"] == "A faster load"
 
 
+def test_a_new_plan_starts_the_section_that_keeps_what_was_asked(tmp_path, rack):
+    path = tmp_path / "load.html"
+    run("new", path, "--title", "A faster load")
+    (section,) = on_disk(path)["sections"]
+    assert section["id"] == plan_doc.DECIDED_SECTION
+    head, rule, *rows = section["markdown"].splitlines()
+    assert head == "| # | Question | Answer | Decided by | Shapes |" and set(rule) == {"|", "-"}
+    assert [row.split("|")[4].strip() for row in rows] == ["operator", "author"]  # one asked, one a default taken
+
+
 def test_check_says_ok_or_lists_every_problem(plan_path, rack):
     assert run("check", "--plan", plan_path).output == "ok: 4 steps in 2 phases, 3 waves\n"
     plan = on_disk(plan_path)

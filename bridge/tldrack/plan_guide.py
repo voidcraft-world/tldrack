@@ -1,8 +1,20 @@
 """`tldrack plan guide`: the format, for whoever writes a plan.
 
 Printed by the CLI so an agent in any repository has it, with or without a skill installed. It
-describes; it decides nothing. The rules it states: owned by `plan_doc.py` — see the note there, and
-`tests/test_plan_cli.py` fails when a key the checker accepts is missing from this text.
+describes the format and decides nothing about it. The rules it states: owned by `plan_doc.py` — see
+the note there, and `tests/test_plan_cli.py` fails when a key the checker accepts is missing from this
+text.
+
+ASK FIRST is the one part that is method, and this file owns it, because this text is the only one a
+session in any repository is sure to have. The why: a plan is run by sessions that cannot reach the
+operator. A lead answers its workers from the plan, so a question the plan never asked comes back as a
+parked step in the middle of a run, or as a guess that every later step is built on. Asked before the
+first step is written, the same question costs the operator one line. So the round is asked ONCE, with
+everything in it, after the code is read (a question the repository answers is noise that buries the
+real ones) and before any step exists (a written plan argues for itself). The answers are kept in the
+plan, as the `decided` section `plan_doc.empty_plan` starts, so a lead and a reviewer read what was
+settled and by whom. The NEW PLAN request names this section (`plan_ask.py`); in the tldrack checkout
+`.claude/skills/plan/SKILL.md` adds where the rack asks.
 """
 
 GUIDE = """\
@@ -15,10 +27,53 @@ One self-contained .html file. Its data is one JSON block:
 Everything on the page is drawn from that block. Write the block; never the drawn parts.
 
 START
+    … read the code the plan changes …
+    … ask the operator everything that is theirs, once, and wait: ASK FIRST, below …
     tldrack plan new docs/plans/<name>.html --title "What it delivers"
     … fill in the block …
     tldrack plan check --plan <file>      every problem, as path: what is wrong
     tldrack plan draw  --plan <file>      tidy the block, stamp the current page, tell the rack
+
+ASK FIRST
+    The sessions that run a plan cannot ask the operator. A question the plan did not ask comes
+    back as a parked step in the middle of the run, or as a guess every later step is built on.
+    So every question that is the operator's is asked before the first step is written, in ONE
+    round, and nothing is written until it is answered.
+
+    Read the code first: a question the repository answers is never asked. Then go down this
+    list and ask every line the request left open. When in doubt, ask: a line now is cheaper than
+    a wrong phase.
+
+      outcome     what the operator sees when it is finished, and the check that proves it
+      edges       what is out of scope, and how far "finished" goes: a first slice, or all of it
+      forks       each place the code allows two designs: name both, with their paths
+      kept        what must not change: a wire format, a stored file, a public name, a behaviour
+      cost        a new dependency, vendor, credential, migration or recurring cost
+      theirs      what only they know: a name, a string, an account, a document, and what was
+                  already tried and turned down
+      order       what lands first if the run is cut short, and any date that matters
+      run         how many steps may run side by side, on which models, and who merges
+
+    How to ask:
+      - Number the questions. Give each two to four answers, YOUR PICK FIRST with its reason,
+        and say what each answer changes in the plan: "adds a phase", "drops the migration step".
+      - Under them, list what you decided without asking, one line each, so the operator can
+        overturn one by naming it.
+      - Send all of it together: on your agent canvas when the rack gave the session one, else
+        with the question tool your CLI has (as many calls in a row as it takes), else as one
+        numbered message. Never one question a turn.
+      - Then stop and wait. Write no step, and no plan file, before the answers. "Your call" is
+        your pick, recorded as yours.
+      - A second round only for what the answers opened.
+
+    Keep every answer in the plan, in the section with id "decided" that `tldrack plan new`
+    starts: the question, the answer, who decided (operator, or author for a default you took)
+    and the steps it shaped. A step's brief holds only that step and the rules, so an answer
+    one step needs is also written in that step's change or notes, and an answer that binds
+    every step is written in the rules.
+
+    What is left for a gated step ("gate": "operator") is only a decision that cannot be made
+    today, because it waits on something the plan measures or builds first.
 
 THE BLOCK
     format          "tldrack-plan/1"
@@ -29,7 +84,8 @@ THE BLOCK
     rules           Markdown, printed in every step's brief: branch, tests, what stops a step
     phases          [{ "id": "1", "title": "Measure", "delivers": "what the operator can see" }]
     steps           one object each, below
-    sections        optional background, [{ "id": "what-is-true", "title": "…", "markdown": "…" }]
+    sections        optional background, [{ "id": "what-is-true", "title": "…", "markdown": "…" }];
+                    the one with id "decided" holds what ASK FIRST settled
     imported_from   set by `tldrack plan import`; leave it alone
 
 A STEP

@@ -49,6 +49,13 @@ plan's path the same way and uses this one rule (`lead/service.py` `verb_launch`
 Every request tells the agent to run `tldrack plan guide` first. That is what makes the buttons work
 in any repository: a session outside the tldrack checkout has no plan skill, but it has the CLI.
 
+NEW PLAN ASKS BEFORE IT WRITES. The request orders the work: read the code, ask the operator everything
+that is theirs in one round, wait, and only then write a step. ASK FIRST: owned by `plan_guide.py` — see
+the note there. The request only names it, and says "wait" twice on purpose: once for the answers, once
+for the finished plan. The words are counted: a request of one typed line (`ABOUT_LINE_MAX`) must still
+start a session (`main.SPAWN_PROMPT_MAX`), and `tests/test_plan_access.py` holds the template to it.
+IMPORT asks nothing: it converts decisions someone already made.
+
 A lead does not write files (`lead/` denies it the edit tools), so NEW PLAN is refused for a lead's
 session: `refusal_for_lead`. IMPORT is the lead's to run, because `tldrack lead start` on a Markdown
 step plan converts it anyway (`lead/cli.py`).
@@ -83,9 +90,10 @@ PATH_MAX = 512
 _PATH_SAFE = frozenset(" ._/+@%,=~-")
 
 _NEW_STEPS = (
-    "Read the code the plan would change before you write a step. Save the plan under docs/plans/ in this repository "
-    '(`tldrack plan new docs/plans/<name>.html --title "…"`), fill in its steps, then run `tldrack plan check` and '
-    "`tldrack plan draw`. Show me the plan and wait: do not start any of its steps."
+    "Read the code the plan would change. Before you write a step, ask me every question that is mine to answer "
+    "(ASK FIRST in the guide), all in one round with your pick first, and wait for my answers. Then save the plan "
+    'under docs/plans/ in this repository (`tldrack plan new docs/plans/<name>.html --title "…"`), fill in its steps, '
+    "and run `tldrack plan check` and `tldrack plan draw`. Show me the plan and wait: do not start any of its steps."
 )
 NEW = (
     "Write a tldrack plan for this: {about} — First run `tldrack plan guide` and follow it; it has the whole format. "
