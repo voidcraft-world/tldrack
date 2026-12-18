@@ -184,7 +184,8 @@ def worker_prompt(run: Mapping[str, Any], step: Mapping[str, Any]) -> str:
     """The worker's first line. Its full brief is `lead brief`, printed from the store."""
     lead = run.get("lead_session") or "the lead"
     finish = (
-        f"save it with `{CLI} report <file>`"
+        f"pipe the report to `{CLI} report -`, or save it with `{CLI} report <file>` from a file outside this "
+        "worktree"  # lead/close.py § A SAVED REPORT'S OWN COPY — see the note there.
         if step["kind"] == "report"
         else f'commit, run the affected tests, then `{CLI} ready --title "…" --body-file <file>` '
         f"(the bridge pushes and opens the PR: {WORKER_FLOOR})"
