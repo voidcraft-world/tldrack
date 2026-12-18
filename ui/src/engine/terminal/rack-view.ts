@@ -50,7 +50,7 @@ import { attach_only_arg } from './session-name.ts';
 import { longest_containing_root, path_contains, same_dir } from './path-containment.ts';
 import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
-import { exited_readout, is_service_session, service_for_session, service_readout, type DevServiceRow } from './service-sessions.ts';
+import { exited_readout, is_service_row, service_for_session, service_readout, shows_service_mark, type DevServiceRow } from './service-sessions.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
 import { device_rows, vitals_flag, type DeviceFlag, type DeviceRow, type DevicesState, type VitalsState } from './device-readout.ts';
 import type { DevicesHistory } from './device-history.ts';
@@ -600,7 +600,7 @@ export interface RestorableView {
 
 /** A shell can run any command. Without a launch profile, look for an agent state or a known model. */
 export function can_label(row: RackRow, profiles: readonly ProfileInfo[]): boolean {
-    if (row.kind !== 'session' || !row.session || row.dim || row.exited || is_service_session(row.session)) return false;
+    if (row.kind !== 'session' || !row.session || row.dim || row.exited || is_service_row(row)) return false;
     const profile = profiles.find((p) => p.id === row.profile);
     if (profile) return profile.kind !== 'shell';
     return row.profile !== 'shell' && ((row.state ?? 'unknown') !== 'unknown' || (!!row.model && row.model !== UNKNOWN_MODEL_LABEL));
@@ -647,11 +647,21 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
     // A service pane is a plain shell, so "model unknown" there carries zero
     // bits on every row of the band. An agent that runs under a service name
     // keeps the model the bridge read for it.
-    const unknown_service = is_service_session(row.session) && model_label === UNKNOWN_MODEL_LABEL;
+    const inferred_job =
+        row.inferred_job === true &&
+        row.live === true &&
+        row.display === 'unknown' &&
+        !row.model &&
+        !profile &&
+        !row.lineage &&
+        !row.lead &&
+        !row.worker;
+    const unknown_service = is_service_row({ session: row.session, inferred_job }) && model_label === UNKNOWN_MODEL_LABEL;
     const profile_model = profiles?.find((p) => p.id === profile)?.model_label ?? null;
     const progress = parse_row_progress(row);
     return {
         session: row.session,
+        ...(inferred_job ? { inferred_job: true as const } : {}),
         ...(row.auto_name ? { auto_name: row.auto_name } : {}),
         ...(row.created_at ? { created_at: row.created_at } : {}),
         ...(row.lineage ? { lineage: row.lineage } : {}),
@@ -1029,7 +1039,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
         sessions,
         focused: input.focused,
         max_sessions: input.max_sessions,
-        summary: rack_header(input.rows.length),
+        summary: rack_header(sessions.filter((entry) => !shows_service_mark(entry)).length),
         reachable: input.reachable,
     };
     // Both are genuinely optional: an absent `attached` means "not applicable",

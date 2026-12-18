@@ -40,7 +40,7 @@
  * bare `node --test` (the flags module has type-only imports).
  */
 import { work_done_shown } from '../../config/terminal-status-flags.ts';
-import { is_service_session } from './service-sessions.ts';
+import { is_service_row } from './service-sessions.ts';
 // Type-only, so the cycle with the layout module is erased at runtime.
 import type { RackSession } from './multi-terminal-layout.ts';
 
@@ -49,7 +49,7 @@ export const COMPLETE_COHORT_LABEL = 'COMPLETE';
 
 /** Does this session belong in the COMPLETE band? The five rules above. */
 export function is_complete_session(entry: RackSession): boolean {
-    if (!entry.live || is_service_session(entry.session)) return false;
+    if (!entry.live || is_service_row(entry)) return false;
     if (entry.island || entry.open_work || entry.stop_failure) return false;
     // An unread answer is not seen, whatever the seen-bit says (rule 2): a host that never posts the read keeps it here.
     if (entry.work_done?.answer) return false;

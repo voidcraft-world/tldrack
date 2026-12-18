@@ -65,6 +65,7 @@
     "subagent_model": "on a live row launched with a subagent model",
     "runner_trial": "on a live row launched into the script runner trial, bound to its lineage, while the rack's script_runner switch is on (rack_script/trial.py)",
     "created_at": "on a live row tmux gave a creation time",
+    "inferred_job": "on a tmux command pane with no evidence of an agent (snapshot.py)",
     "exited": "on a live row whose pane has ended and is held open (snapshot.py TMUX_DEAD_FIELD)",
     "exit_code": "beside `exited`",
     "context_left": "on a live row whose transcript has a statusline context reading (statusline_models.py)",

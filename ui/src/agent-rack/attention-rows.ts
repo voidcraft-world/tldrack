@@ -43,7 +43,7 @@ export function attention_rows(
         const asking = members.some(asks);
         if (!asking && is_paused_family(members)) paused.push(...family);
         else if (!asking && members.every((row) => row.complete)) completed.push(...family);
-        else if (!asking && members.every((row) => shows_service_mark(row.session, row.state))) services.push(...family);
+        else if (!asking && members.every((row) => shows_service_mark(row))) services.push(...family);
         else {
             const label =
                 members.map((row) => (row.session ? directories.get(row.session) : undefined)).find((value) => value !== undefined) ??

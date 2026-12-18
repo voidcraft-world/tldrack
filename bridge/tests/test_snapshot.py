@@ -410,8 +410,7 @@ def test_parse_reads_the_full_live_format_with_the_permission_mode_leading():
     assert parsed["launch_permission_mode"] == "auto"
     assert parsed["created_at"] == 1700000000
     assert parsed["title"] == "⠹ a title"
-    # Two more leading fields since: the launch models (tests/test_launch_models.py), then the runner trial.
-    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 12
+    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 13
     assert (TMUX_FIELD_SEP + "#{@vc_permission_mode}" + TMUX_FIELD_SEP) in TMUX_PANE_FORMAT
     unset = TMUX_FIELD_SEP.join(("", "", "1700000000", "", _pane("vc-1", "0", "1", "1", "x")))
     assert "launch_permission_mode" not in parse_tmux_panes(unset)["vc-1"]
@@ -839,3 +838,32 @@ def test_pane_cache_serves_within_ttl_refreshes_on_a_miss_and_after_rename():
     cache.invalidate()
     assert cache.session_of("%1") == "renamed" and len(reads) == 3
     assert cache.session_of("") is None and cache.session_of("vc-1") is None and len(reads) == 3
+
+
+@pytest.mark.parametrize("command", ["", "bash", "-zsh", "/bin/sh", "codex", "claude", "2.1.345", "agy"])
+def test_shells_and_unreported_agents_are_not_jobs(command):
+    line = TMUX_FIELD_SEP.join((command, "", " ", "", "", "1700000000", "", _pane("demo", "0", "1", "1", "python")))
+    assert "inferred_job" not in merge_snapshot(parse_tmux_panes(line), [])[0]
+
+
+@pytest.mark.parametrize("attached", ["0", "1"])
+def test_explicit_job_follows_the_active_pane_even_while_watched(attached):
+    def pane(command, active):
+        return TMUX_FIELD_SEP.join((command, "", " ", "", "", "1700000000", "", _pane("batch", attached, "1", active, "log")))
+
+    assert TMUX_PANE_FORMAT.startswith("#{?pane_start_command,")
+    panes = parse_tmux_panes(pane("", "0") + "\n" + pane("python3.14", "1"))
+    row = merge_snapshot(panes, [])[0]
+    assert row["inferred_job"] is True and "job_command" not in row
+    assert "python3.14" not in str(row)
+    shells = parse_tmux_panes(pane("python3.14", "0") + "\n" + pane("", "1"))
+    assert "inferred_job" not in merge_snapshot(shells, [])[0]
+
+
+def test_agent_evidence_overrides_the_job_command():
+    pane = {"title": None, "attached": False, "job_command": True}
+    for stamp in ({"profile": "codex"}, {"lineage": {"id": "a"}}, {"launch_model": "opus"}):
+        assert "inferred_job" not in merge_snapshot({"demo": pane | stamp}, [])[0]
+    store = [{"session": "demo", "state": "attention", "age_seconds": 0, "message": None}]
+    assert "inferred_job" not in merge_snapshot({"demo": pane}, store)[0]
+    assert "inferred_job" not in merge_snapshot({"demo": pane}, [], models={"demo": {"model": "opus"}})[0]

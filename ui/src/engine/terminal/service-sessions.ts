@@ -1,12 +1,13 @@
 /**
  * Service sessions: the tmux sessions that RUN things for the operator. A supervised service
- * (`svc-*`) and the one-shot JOBS a plugin starts in a watchable pane.
+ * (`svc-*`), a plugin job or a command launched directly in tmux.
  *
  * WHY THEY ARE A BAND. Every tmux session is a rack row, so without this a dev server and a job
  * pane sit interleaved with the agents, sorted by the same urgency ladder: a plain shell is
  * `unknown`, which files it among the agents nobody has heard from. They answer a different
- * question (is the machinery up?), so they get ONE band, by name prefix, and not a cohort per
- * repository. The prefixes: owned by `config/service-session-flags.ts` — see the note there.
+ * question (is the machinery up?), so they share ONE band across repositories.
+ * Command detection lives in `bridge/tldrack/snapshot.py`. The plugin prefixes live in
+ * `config/service-session-flags.ts`.
  *
  * A job stays on screen after it ends (`remain-on-exit`) with its log and exit status, so the
  * band also answers whether a finished pane can be closed (`exited_readout`).
@@ -30,6 +31,20 @@ export const SERVICES_COHORT_LABEL = 'SERVICES';
 export function is_service_session(session: string): boolean {
     const { service_prefixes, job_prefixes } = SERVICE_SESSION_FLAGS;
     return service_prefixes.some((prefix) => session.startsWith(prefix)) || job_prefixes.some((prefix) => session.startsWith(prefix));
+}
+
+interface ServiceCandidate {
+    session?: string;
+    state?: string;
+    inferred_job?: boolean;
+}
+
+/**
+ * Inferred jobs share the presentation of plugin services. Only plugin names are reserved
+ * for rename checks and supervisor polling, which still use `is_service_session`.
+ */
+export function is_service_row(row: ServiceCandidate): boolean {
+    return row.session !== undefined && (row.inferred_job === true || is_service_session(row.session));
 }
 
 /**
@@ -58,8 +73,11 @@ export const SERVICE_SESSION_EMOJI = '🖥️';
  * read ◌ "no status"). An agent a job starts in its own pane is a hooked session, and keeps its
  * 🙋/🤔/✅, which carry its state.
  */
-export function shows_service_mark(session: string | undefined, state: string | undefined): boolean {
-    return session !== undefined && is_service_session(session) && (state ?? 'unknown') === 'unknown';
+export function shows_service_mark(row: ServiceCandidate): boolean;
+export function shows_service_mark(session: string | undefined, state: string | undefined): boolean;
+export function shows_service_mark(value: ServiceCandidate | string | undefined, state?: string): boolean {
+    const row = typeof value === 'object' ? value : { session: value, state };
+    return (row.state ?? 'unknown') === 'unknown' && is_service_row(row);
 }
 
 // ── dev-services (`GET /plugin/dev-services/state`) ──────────────────────────

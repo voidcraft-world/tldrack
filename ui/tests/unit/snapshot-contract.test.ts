@@ -85,6 +85,7 @@ const SAMPLE: Record<string, unknown> = {
     open_work_graded: true,
     open_work_labelled: true,
     stuck: { kind: 'repeat_failure', count: 4, seconds: null },
+    inferred_job: true,
     exited: true,
     exit_code: 3,
     tasks: { done: 2, total: 5, current: 'Wire it' },

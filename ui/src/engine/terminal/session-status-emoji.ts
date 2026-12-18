@@ -24,7 +24,7 @@ import type { RackRow } from './multi-terminal-layout.ts';
  *  row that carries the count draws it, which today is a 3D bot's (`agent-office-link.ts`
  *  `waiting_decisions`). A cut-off lead keeps its cut-off mark: it cannot act on any answer. */
 export function session_status_emoji(
-    row: Partial<Pick<RackRow, 'session' | 'state' | 'dim' | 'stop_failure' | 'fresh' | 'exited' | 'work_done'>> & {
+    row: Partial<Pick<RackRow, 'session' | 'state' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
         waiting_decisions?: number;
     },
     now_s: number
@@ -36,7 +36,7 @@ export function session_status_emoji(
     }
     if (row.waiting_decisions) return display_state_emoji('attention');
     if (fresh_session_shown(row.state, row.fresh, dead)) return FRESH_SESSION_EMOJI;
-    if (row.exited || shows_service_mark(row.session, row.state)) return SERVICE_SESSION_EMOJI;
+    if (row.exited || shows_service_mark(row)) return SERVICE_SESSION_EMOJI;
     if (answer_to_read_shown(row.state, row.work_done, dead)) return ANSWER_TO_READ_EMOJI;
     if (answer_read_shown(row.state, row.work_done, dead)) return ANSWER_READ_EMOJI[row.state];
     if (work_done_shown(row.state, row.work_done ? true : null, dead)) return WORK_DONE_EMOJI[row.state];

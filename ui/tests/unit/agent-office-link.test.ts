@@ -52,6 +52,16 @@ const OPEN_PRESS = JSON.stringify({ verb: 'open' });
 const LANDED: Partial<WorktreeRow> = { landed: true, landing: { how: 'pr', pr: 7 }, pr_status: 'open', pr_url: 'https://github.com/demo/demo/pull/7' };
 
 describe('the projection a rack relays', () => {
+    test('an inferred job occupies the services room across the relay', () => {
+        const projected = office_session(row('render-all', { state: 'unknown', inferred_job: true }));
+        assert.equal(projected.status_emoji, '🖥️');
+        const message = parse_office_message({ type: 'office:rack', rack: { sessions: [projected] } });
+        assert.ok(message?.type === 'office:rack');
+        const office = build_office(message.rack.sessions);
+        assert.equal(office.services, 1);
+        assert.equal(office.agents, 0);
+    });
+
     test('carries only what the office draws', () => {
         const projected = office_session(
             row('a', {

@@ -13,7 +13,7 @@ import { useArmedAction } from '../composables/useArmedAction.ts';
 import { office_menu, office_menu_key, OFFICE_MENU_ARM_MS, type OfficeMenuItem, type OfficeMenuItemId } from './office-menu.ts';
 import IslandMark from '../agent-rack/IslandMark.vue';
 import { island_status } from '../engine/terminal/island-status.ts';
-import { is_service_session } from '../engine/terminal/service-sessions.ts';
+import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import { surface_pan } from './office-surface.ts';
@@ -61,8 +61,8 @@ const dismissed_map = ref<string | null>(null);
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
     const session = inspected_session.value;
-    if (mode.value === 'repo' || !session || session === dismissed_map.value || is_service_session(session)) return null;
-    return rack.value?.sessions.find((row) => row.session === session && row.live) ?? null;
+    if (mode.value === 'repo' || !session || session === dismissed_map.value) return null;
+    return rack.value?.sessions.find((row) => row.session === session && row.live && !is_service_row(row)) ?? null;
 });
 watch(inspected_session, () => {
     dismissed_map.value = null;

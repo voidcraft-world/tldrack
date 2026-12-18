@@ -192,6 +192,8 @@ export interface SessionStatus {
      *  turn-over rows only; absent otherwise and on older bridges. It never hides
      *  a ⚠️ or an answer to read. Owner: `tldrack/quiet_turns.py`. */
     quiet?: boolean;
+    /** An explicit tmux job without agent evidence. Owned by `bridge/tldrack/snapshot.py`. */
+    inferred_job?: true;
     /** The session is live but its pane has ENDED — a plugin job held on screen
      *  for its log. Live rows only; absent while the pane runs and on older
      *  bridges. Owner: `tldrack/snapshot.py` `TMUX_DEAD_FIELD`. */
@@ -443,6 +445,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     // Progress crossed HTTP: a malformed source reads as none, so `parse_row_progress` falls through it.
     if (raw.tasks !== undefined) row.tasks = progress_wire(parse_progress(raw.tasks, 'tasks'));
     if (raw.plan !== undefined) row.plan = progress_wire(parse_progress(raw.plan, 'plan'));
+    if (raw.inferred_job !== true) delete row.inferred_job;
     delete row.exited;
     delete row.exit_code;
     if (raw.exited === true) {

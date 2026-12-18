@@ -191,8 +191,9 @@ What a host has to know:
 - **One network gate.** `engine/terminal/local-network-gate.ts` keeps its opt-in in module
   state. Import it from this package and nowhere else: a second copy is a second gate, and the
   rack's fetches consult this one.
-- **Machinery sessions.** `config/service-session-flags.ts` lists the tmux name prefixes the
-  rack files under SERVICES. Add your own before you mount.
+- **Machinery sessions.** SERVICES includes jobs launched directly in tmux when the bridge
+  finds no agent evidence. To reserve names for plugin services, add their prefixes to
+  `config/service-session-flags.ts` before you mount.
 - **Storage.** Every key is `tldrack:…` in `localStorage`. `storage/migrate-keys.ts` copies the
   older `voidcraft:…` names once per origin; the mounts import it first.
 - **Styles.** A mount loads the rack's own stylesheets (`styles/boot.ts`). A component you

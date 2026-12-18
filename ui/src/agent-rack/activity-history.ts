@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
-import { is_service_session } from '../engine/terminal/service-sessions.ts';
+import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { fnv1a } from '../utils/fnv1a.ts';
 import { map_station, STATION_IDS } from './activity-stations.ts';
 
@@ -39,7 +39,7 @@ export function observe_activity(previous: ActivityHistory | undefined, row: Rac
 export function sample_rack(histories: Histories, rows: readonly RackSession[], at = Date.now()): void {
     const live = new Set<string>();
     for (const row of rows) {
-        if (!row.live || is_service_session(row.session)) continue;
+        if (!row.live || is_service_row(row)) continue;
         const key = activity_key(row);
         live.add(key);
         const prior = histories.get(key);

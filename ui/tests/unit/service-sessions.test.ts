@@ -317,6 +317,34 @@ describe('the SERVICES band', () => {
 });
 
 describe('rack-view join', () => {
+    test('a command outside the plugin prefixes gets a service mark and keeps rename', () => {
+        const row = parse_session_row({ session: 'render-all', live: true, state: 'unknown', inferred_job: true });
+        assert.ok(row);
+        const payload = build_rack_payload({
+            rows: [{ ...row, display: 'unknown' }, snapshot_row({ session: 'agent', display: 'busy' })],
+            focused: null,
+            reachable: true,
+            max_sessions: 8,
+        });
+        assert.equal(payload.summary, 'agents · 1');
+        const job = payload.sessions[0];
+        assert.equal(job.model_label, null);
+        assert.equal(group_into_cohorts([job])[0].label, SERVICES_COHORT_LABEL);
+        const [listed] = build_rack_rows({ sessions: [job], focused: null, max_sessions: 8 });
+        assert.ok(shows_service_mark(listed));
+        assert.deepEqual(listed.actions, ['focus', 'rename', 'kill']);
+    });
+
+    test('agent evidence, a gone session or a malformed hint prevents inference', () => {
+        const job = snapshot_row({ session: 'render-all', inferred_job: true });
+        for (const override of [{ model: 'opus' }, { profile: 'codex' }, { live: false }, { display: 'attention' }] as const) {
+            const entry = to_rack_session({ ...job, ...override });
+            assert.equal(entry.inferred_job, undefined);
+            assert.equal(shows_service_mark(entry), false);
+        }
+        assert.equal(parse_session_row({ ...job, inferred_job: 'true' })?.inferred_job, undefined);
+    });
+
     test('a svc row gets its readout; "model unknown" is dropped from every service row', () => {
         const services = [service()];
         const vite = to_rack_session(snapshot_row({ session: 'svc-vite' }), undefined, services);

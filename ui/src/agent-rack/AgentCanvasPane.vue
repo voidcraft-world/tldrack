@@ -22,7 +22,7 @@ import CanvasDetailsRow from './CanvasDetailsRow.vue';
 import { parse_canvas_artifacts, type CanvasArtifacts } from './canvas-artifacts.ts';
 import type { OfficeAction, OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
-import { is_service_session } from '../engine/terminal/service-sessions.ts';
+import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { PLANS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
 import { show_laya_review } from '../laya-review/open.ts';
@@ -117,7 +117,7 @@ try {
 } catch {
     /* default */
 }
-const map_available = computed(() => props.agent?.live && !is_service_session(props.agent.session));
+const map_available = computed(() => props.agent?.live && !is_service_row(props.agent));
 const map_visible = computed(() => !!(map_open.value && map_available.value && props.agent));
 const document_visible = computed(
     () => !props.src || offline.value || !hello.value || hello.value.has_content || artifact_shelf.value === null
