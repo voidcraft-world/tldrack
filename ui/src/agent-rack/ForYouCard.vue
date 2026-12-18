@@ -63,7 +63,16 @@ async function refresh(): Promise<void> {
 }
 watch(() => props.revision, refresh, { immediate: true });
 
-async function toggle_task(item: Item): Promise<void> {
+// A session's box ticks the open tasks this page shows for it, in one write: owned by bridge/tldrack/for_you.py — see the note there.
+function finish_session(items: Item[]): Promise<void> {
+    return send_ticks({ ids: items.map((item) => item.id), done: true }, false);
+}
+
+function toggle_task(item: Item): Promise<void> {
+    return send_ticks({ id: item.id, done: item.done === null }, item.done !== null);
+}
+
+async function send_ticks(body: { id: number; done: boolean } | { ids: number[]; done: true }, undo: boolean): Promise<void> {
     if (disabled.value || saving.value) return;
     saving.value = true;
     const before = props.revision;
@@ -74,7 +83,7 @@ async function toggle_task(item: Item): Promise<void> {
                 local_fetch(url('/inbox/tasks'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
-                    body: JSON.stringify({ id: item.id, done: item.done === null }),
+                    body: JSON.stringify(body),
                     signal: AbortSignal.timeout(5000),
                 }),
             (response) => response.status === 403
@@ -82,7 +91,7 @@ async function toggle_task(item: Item): Promise<void> {
         if (!sent.ok || !sent.result.ok) throw new Error();
         const { changed } = z.object({ ok: z.literal(true), changed: z.boolean() }).parse(await sent.result.json());
         if (before === props.revision) await refresh();
-        if (!changed && item.done !== null) error.value = 'This task has changed since completion. Check the latest request.';
+        if (!changed && undo) error.value = 'This task has changed since completion. Check the latest request.';
     } catch {
         error.value = 'Could not confirm the change. Refresh and try again.';
     } finally {
@@ -102,9 +111,22 @@ async function toggle_task(item: Item): Promise<void> {
         <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">Refresh</button></p>
         <div v-if="!folded" class="list">
             <div v-for="[key, group] in groups" :key="key" class="group">
-                <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
-                    {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
-                </button>
+                <div class="item">
+                    <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked="false"
+                        :aria-label="`Mark all ${group.items.length} done: ${group.label}`"
+                        :title="`Mark all ${group.items.length} done`"
+                        :disabled="disabled || saving"
+                        @click="finish_session(group.items)"
+                    >
+                        <span aria-hidden="true">□</span>
+                    </button>
+                    <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
+                        {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
+                    </button>
+                </div>
                 <div v-for="item in group.items" :key="item.id" class="item">
                     <button
                         type="button"

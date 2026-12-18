@@ -78,7 +78,8 @@ No keys of its own. It reads two things the bridge provides:
 
 The Canvas pane puts the 3D office first. **FOR YOU** below it pools the operator's tasks across
 sessions. Select a live session to open its terminal, expand an item for the preceding reply excerpt,
-or tick the box to record completion. A tick sends nothing to the agent. Undo an accidental tick under Completed today. The counts cover all open
+or tick the box to record completion. The box beside a session's name ticks every open task
+shown under it at once. A tick sends nothing to the agent. Undo an accidental tick under Completed today. The counts cover all open
 items, new requests today and completions today, using the bridge's local day.
 
 The rack briefs ordinary Claude and Codex sessions on their first prompt through a reply-capable hook.

@@ -154,4 +154,9 @@ def test_canvas_tasks_arrive_without_laya_and_only_the_browser_ticks(server, mon
     assert call(port, "GET", tasks)[1]["items"][0]["done"] is not None
     assert call(port, "POST", tasks, {**tick, "done": False}, allowed)[1]["changed"] is True
     assert call(port, "GET", tasks)[1]["items"][0]["done"] is None
+    for bad in (None, [], [True], ["1"], [0], list(range(1, 1002))):
+        assert call(port, "POST", tasks, {"ids": bad, "done": True}, allowed)[0] == 400
+    assert call(port, "POST", tasks, {"ids": [item["id"]], "done": True}, BROWSER)[0] == 403
+    assert call(port, "POST", tasks, {"ids": [item["id"]], "done": True}, allowed)[1]["changed"] is True
+    assert call(port, "GET", tasks)[1]["items"][0]["done"] is not None
     assert call(port, "GET", "/inbox")[1]["decisions"] == []

@@ -4907,15 +4907,16 @@ def build_status_handler(
             via = browser_origin(self.headers, self._allows_origin)
             inbox = decision_inbox
             if verb == "tasks" and operator_tasks is not None:
-                item = typed(payload.get("id"), int, 0)
-                if type(item) is not int or not 0 < item < 2**53:
+                # One id, or a session's ids for its whole-list tick: owned by tldrack/for_you.py — see the note there.
+                ids = typed(payload.get("ids"), list, None) if "ids" in payload else [typed(payload.get("id"), int, 0)]
+                if not ids or len(ids) > 1000 or any(type(item) is not int or not 0 < item < 2**53 for item in ids):
                     self._send_json(400, {"ok": False, "error": "invalid task id"})
                     return
                 done = typed(payload.get("done"), bool, None)
                 if done is None:
                     self._send_json(400, {"ok": False, "error": "done must be a boolean"})
                     return
-                changed = operator_tasks.set_done(item, done)
+                changed = operator_tasks.set_done(ids, done)
                 if changed:
                     notify_snapshot()
                 self._send_json(200, {"ok": True, "changed": changed})
