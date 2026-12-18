@@ -50,23 +50,55 @@ class RepositoryScanTest(unittest.TestCase):
         target.unlink()
         self.scan(3, "--strict-links")
 
-    def test_python_and_history(self):
-        (self.root / "lib.py").write_text("def _old(): pass\ndef _used(): pass\nfor p in paths:\n    p.read_text()\n")
-        (self.root / "reader.py").write_text("from lib import _used\n")
-        self.git("add", ".")
-        self.assertEqual(self.scan(1)["unused-private"], [["lib.py", 1, "_old"]])
+    def commit_together(self, *names):
         for i in range(10):
-            for name in ("reader.py", "app.ts"):
+            for name in names:
                 with (self.root / name).open("a") as f:
                     f.write("\n")
             self.git("add", ".")
             self.git(
                 "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", str(i)
             )
+
+    def test_python_and_history(self):
+        (self.root / "lib.py").write_text("def _old(): pass\ndef _used(): pass\n")
+        (self.root / "reader.py").write_text("from lib import _used\n")
+        self.git("add", ".")
+        self.assertEqual(self.scan(1)["unused-private"], [["lib.py", 1, "_old"]])
+        self.commit_together("reader.py", "app.ts")
         findings = self.scan(1, "--history")
         self.assertEqual(findings["co-change"], [["app.ts", "reader.py", 10, 10]])
         self.assertEqual(len(findings["hotspot"]), 2)
-        self.assertEqual(findings["loop-io"], [["lib.py", 4, "read_text"]])
+
+    def test_history_alone_is_context_not_a_finding(self):
+        self.commit_together("reader.py", "app.ts")
+        findings = self.scan(0, "--history")
+        self.assertEqual(len(findings["hotspot"]), 2)
+        result = subprocess.run(
+            [sys.executable, str(SCANNER), "--history"], cwd=self.root, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("INFO", result.stdout)
+        self.assertNotIn("REVIEW", result.stdout)
+
+    def test_only_io_the_loop_repeats_unchanged_is_reported(self):
+        (self.root / "lib.py").write_text(
+            "for p in paths:\n"
+            "    p.read_text()\n"  # one read per item: what the loop is for
+            "    text = settings.read_text()\n"  # line 3: the same file on every pass
+            "    if p.suffix:\n"
+            "        notes.read_text()\n"  # the loop picks which items get it
+            "    if verbose:\n"
+            "        log.write_text(text)\n"  # uses what the loop assigned
+            "    for line in lines:\n"
+            "        p.read_bytes()\n"  # line 9: unchanged across the inner loop
+            "for _ in range(3):\n"
+            "    lock.read_text()\n"  # a fixed number of tries
+            "while waiting:\n"
+            "    lock.read_text()\n"  # a poll
+        )
+        self.git("add", ".")
+        self.assertEqual(self.scan(1)["loop-io"], [["lib.py", 3, "read_text"], ["lib.py", 9, "read_bytes"]])
 
     def test_tables_show_blocking_locations_and_preserve_status(self):
         (self.root / "guide.md").write_text("[lost](missing.md)")

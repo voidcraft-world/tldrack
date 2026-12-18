@@ -12,35 +12,57 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+import dev_rack
 import quality
 from projects import ROOT, find_projects, matrix
-from repository_scan import LABELS, show_findings
+from repository_scan import CONTEXT, LABELS, show_findings
 from scan_tables import BAD, GOOD, WARN, Report, badge, cell, clean
 
 RUFF = "ruff@0.17.7"
 PY = sys.executable
+GUIDE = "docs/TESTING.md § Local verification"
+#: What scripts/ratchet.py says of a count above its baseline: one line per file.
+RISEN = ", the baseline allows "
+#: Where an Android SDK sits when the shell and android/local.properties name none: Android Studio's
+#: on macOS and Linux, then the Homebrew command-line tools on Apple silicon and Intel.
+ANDROID_SDKS = (
+    "~/Library/Android/sdk",
+    "~/Android/Sdk",
+    "/opt/homebrew/share/android-commandlinetools",
+    "/usr/local/share/android-commandlinetools",
+)
+#: The JDK android/README.md names, and macOS's own finder for an installed one.
+ANDROID_JDK = "21"
+JAVA_HOME_FINDER = "/usr/libexec/java_home"
 
 
 @dataclass(frozen=True)
 class Check:
+    """`needs` are programs no pinned runner fetches, looked up on PATH before the check starts.
+    `after` are earlier checks whose output this one reads: it is SKIPPED once one of them fails."""
+
     name: str
     argv: tuple[str, ...]
     cwd: str = "."
     report: bool = False
+    needs: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Result:
+    """`note` is the one line the summary shows in place of a pointer to the diagnostics."""
+
     name: str
     status: str
     seconds: float
     output: str
+    note: str = ""
 
 
 def audit(name):
@@ -58,7 +80,7 @@ def weekly():
 def scans() -> list[Check]:
     return [
         audit("dependencies"),
-        Check("gitleaks", (PY, "scripts/scan_secrets.py")),
+        Check("gitleaks", (PY, "scripts/scan_secrets.py"), needs=("gitleaks",)),
         Check("repository", (PY, "scripts/repository_scan.py", "--history", "--strict-links", "--json"), report=True),
         *[
             Check(
@@ -143,7 +165,7 @@ def plan(mode: str, project: str | None = None) -> list[list[Check]]:
     if mode == "tests" and project:
         return [unit]
     unit.append(Check("android", ("./gradlew", "testDebugUnitTest", "--no-daemon"), "android"))
-    counts = Check("android-count", (PY, "scripts/ci_android.py"))
+    counts = Check("android-count", (PY, "scripts/ci_android.py"), after=("android",))
     if mode == "tests":
         return [unit, [counts]]
 
@@ -159,14 +181,14 @@ def plan(mode: str, project: str | None = None) -> list[list[Check]]:
         for path in paths
     ]
     return [
-        [purity, *lint, workflow, Check("osv", (PY, "scripts/ci_osv.py", "--scanner", "osv-scanner"))],
+        [purity, *lint, workflow, Check("osv", (PY, "scripts/ci_osv.py", "--scanner", "osv-scanner"), needs=("osv-scanner",))],
         [*maintenance(), *weekly()],
         unit,
         [counts, *types],
         [audit("android-lint"), audit("components")],
         coverage,
         [Check("install", (PY, "scripts/first_run.py", "--root", "{install}"))],
-        [Check("dev-rack", (PY, "scripts/dev_rack.py", "selftest", "--tldrack", "{cli}"))],
+        [Check("dev-rack", (PY, "scripts/dev_rack.py", "selftest", "--tldrack", "{cli}"), after=("install",))],
         [Check("journeys", ("npm", "run", "test:e2e"), "ui", report=True)],
         [
             Check(
@@ -184,8 +206,8 @@ def plan(mode: str, project: str | None = None) -> list[list[Check]]:
         [Check("pack", (PY, "scripts/pack.py", "--skip-install", "--out", "{release}"))],
         [
             Check("size", (PY, "scripts/bundle_size.py", "--check")),
-            Check("archive-drift", (PY, "scripts/architecture.py", "--archives", "{release}")),
-            Check("release-install", (PY, "scripts/install_check.py", "{release}")),
+            Check("archive-drift", (PY, "scripts/architecture.py", "--archives", "{release}"), after=("pack",)),
+            Check("release-install", (PY, "scripts/install_check.py", "{release}"), after=("pack",)),
         ],
     ]
 
@@ -203,9 +225,31 @@ def fresh_checkout(target: Path) -> None:
             shutil.copy2(source, target / path)
 
 
+def android_toolchain(env: dict[str, str], root: Path = ROOT) -> str:
+    """Point Gradle at an SDK and JDK the way android/README.md does by hand, when the shell names
+    neither. A worktree has no local.properties (it is never committed), so a machine that builds from
+    its main checkout would fail here on the SDK alone. Returns what is missing, or an empty string."""
+    properties = root / "android" / "local.properties"
+    named = properties.is_file() and any(line.startswith("sdk.dir") for line in properties.read_text().splitlines())
+    if not (named or env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")):
+        found = [sdk for sdk in map(os.path.expanduser, ANDROID_SDKS) if os.path.isdir(os.path.join(sdk, "platform-tools"))]
+        if not found:
+            return "No Android SDK found. Set ANDROID_HOME, or sdk.dir in android/local.properties (android/README.md)"
+        env["ANDROID_HOME"] = found[0]
+    if not env.get("JAVA_HOME") and os.path.exists(JAVA_HOME_FINDER):
+        jdk = subprocess.run([JAVA_HOME_FINDER, "-F", "-v", ANDROID_JDK], capture_output=True, text=True, check=False)
+        if jdk.returncode == 0 and jdk.stdout.strip():
+            env["JAVA_HOME"] = jdk.stdout.strip()
+    return ""
+
+
 def execute(check: Check, temp: Path) -> Result:
     start = time.monotonic()
     cwd = ROOT / check.cwd
+    missing = [tool for tool in check.needs if not shutil.which(tool)]
+    if missing:
+        note = f"{', '.join(missing)} not on PATH"
+        return Result(check.name, "FAIL", 0, f"{note}. Install it and run again: {GUIDE}.", note)
     paths = {
         "{release}": str(temp / "release"),
         "{install}": str(temp / "install"),
@@ -220,6 +264,11 @@ def execute(check: Check, temp: Path) -> Result:
         )
     if check.name.startswith("journey-"):
         env.update(RESULTS=str(temp), GITHUB_STEP_SUMMARY=str(temp / (check.name + ".md")))
+    if check.name == "android-count":
+        env["GITHUB_STEP_SUMMARY"] = str(temp / (check.name + ".md"))
+    # The lint audit reads the same toolchain from its environment and reports its own skip without one.
+    if check.name in ("android", "android-lint") and (gap := android_toolchain(env)) and check.name == "android":
+        return Result(check.name, "FAIL", 0, gap + ".", gap.split(".")[0])
     try:
         if check.name == "install":
             cwd = temp / "checkout"
@@ -310,6 +359,8 @@ def knip_groups(data):
 
 
 def summary(result, data):
+    if result.note:
+        return result.note
     if data is not None:
         if result.name in quality.SCANS:
             n = sum(len(g["rows"]) for g in data)
@@ -318,8 +369,8 @@ def summary(result, data):
                 return data[0]["note"] + suffix
             return f"{n} items · {len(data)} checks"
         if result.name == "repository":
-            issues = sum(len(rows) for rows in data.values())
-            return f"{issues} findings in {sum(bool(rows) for rows in data.values())} categories" if issues else "No findings"
+            found = [rows for kind, rows in data.items() if rows and kind not in CONTEXT]
+            return f"{sum(map(len, found))} findings in {len(found)} categories" if found else "No findings"
         return (
             "  ·  ".join(f"{sum(len(names) for _, names in rows)} {label.lower()}" for label, rows in knip_groups(data).items())
             or "No findings"
@@ -331,6 +382,8 @@ def summary(result, data):
         return "See diagnostics" if lines else "Exited with an error"
     if result.name == "duplicates" and result.status == "PASS":
         return "No new duplicates"
+    if result.name.startswith("coverage ") and (risen := sum(RISEN in line for line in lines)):
+        return f"{risen} {'file' if risen == 1 else 'files'} above the baseline"
     return "See details" if result.status == "REPORT" else "—"
 
 
@@ -384,7 +437,17 @@ def run(batches: list[list[Check]], temp: Path, jobs: int, verbose: bool, detail
     results = []
     with report.busy(f"Starting {total} checks…") as update, ThreadPoolExecutor(max_workers=jobs) as pool:
         for batch in batches:
-            pending = {pool.submit(execute, check, temp): check.name for check in batch}
+            # A check that reads what an earlier one made proves nothing once that one failed: it would
+            # fail on a missing file, or pass on what an older run left behind.
+            broke = {r.name for r in results if r.status in ("FAIL", "SKIPPED")}
+            pending = {}
+            for check in batch:
+                broken = [name for name in check.after if name in broke]
+                if broken:
+                    note = f"Not run: {', '.join(broken)} did not pass"
+                    pending[pool.submit(Result, check.name, "SKIPPED", 0, "", note)] = check.name
+                else:
+                    pending[pool.submit(execute, check, temp)] = check.name
             order = list(pending)
             finished = {}
             update(f"{len(results)}/{total} complete  ·  {', '.join(list(pending.values())[:jobs])}")
@@ -485,8 +548,13 @@ def main(argv: list[str] | None = None) -> int:
         ]
         report.table("", ("Batch", "Check", "Path", "Command"), rows, right=(0,))
         return 0
-    with tempfile.TemporaryDirectory(prefix="verify-") as temp:
-        return run(batches, Path(temp), args.jobs, args.verbose, args.details)
+    # The sealed rack keeps its tmux socket under this root, and a socket path has a hard limit that
+    # macOS's own temp directory already spends: owned by scripts/dev_rack.py — see the note there.
+    temp = dev_rack._short_root("verify-")
+    try:
+        return run(batches, temp, args.jobs, args.verbose, args.details)
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
 
 
 if __name__ == "__main__":

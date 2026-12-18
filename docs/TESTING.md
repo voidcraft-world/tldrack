@@ -239,9 +239,21 @@ The summary sorts failures first. Use `--details` for each scanner location and 
 Knip counts files separately from exported values and types. The default diagnostics keep
 the beginning and end of a long failure. Use `--verbose` for all lines. Tables use Rich when
 available and a plain layout on minimal Python installations. A failed check sets the exit status even if later
-checks pass. The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
-Quickstart tools and `osv-scanner` on PATH. It runs the first install in a scratch copy of tracked files.
-Stage new source files first. The workflow audit uses online checks when a GitHub token is available.
+checks pass. A check that reads what an earlier one made (the Android count, the sealed dev rack, the
+archive comparison, the release install) is not run once that one fails: it shows as SKIPPED and names
+the check it waited for, because it would fail on a missing file or pass on what an older run left behind.
+
+The full run uses the local OS, requires an Android toolchain, Playwright Chromium, the
+Quickstart tools and `osv-scanner` on PATH. A program that is not on PATH is named before its check
+starts. The Android tests and lint find the SDK and JDK 21 themselves when the shell names neither: `ANDROID_HOME`
+or `sdk.dir` in `android/local.properties` wins, then Android Studio's directory, then Homebrew's
+command-line tools; on macOS the JDK comes from `java_home`. A worktree has no `local.properties`, so
+without this a machine that builds from its main checkout fails there on the SDK alone.
+The first install runs in a scratch copy of tracked files, under `/tmp` where there is one: the sealed
+rack keeps its tmux socket below that root, and a socket path has a hard limit that macOS's own temp
+directory already spends. Stage new source files first.
+Coverage is read against the Linux runner's baseline (§ Numbers), so a Mac names the few files whose
+count is the platform's and not the change's. The workflow audit uses online checks when a GitHub token is available.
 CodeQL and the cross-platform matrix run in GitHub Actions. The long-running `scripts/weekly.py` checks and publishing are separate.
 
 ### Repository scans
@@ -256,8 +268,8 @@ Existing purity, CodeQL and OSV checks remain separate.
 | Gitleaks | Tracked working files, including test fixtures. Symlinks contribute their link text. No Git history or untracked files. | New hits and scanner errors fail |
 | Markdown | Inline local links and images, plus Markdown heading fragments. Code examples and external URLs are skipped. | Missing paths fail, fragment guesses report |
 | Knip | Unused files, exports, types, dependencies and import cycles in the UI and schemas | Report |
-| Python | Private module functions with no static references anywhere in the tree, and possible I/O in loops | Report |
-| Git history | Frequently edited files and pairs often edited together | Report |
+| Python | Private module functions with no static references anywhere in the tree, and I/O a loop repeats unchanged on every pass | Report |
+| Git history | Frequently edited files and pairs often edited together | Context: shown as INFO, never counted as a finding |
 
 Gitleaks prints rule, file and line only. Each reviewed fixture in `tests/gitleaks-baseline.json`
 matches its path, rule and SHA-256 of the complete line once. Replacing the value or adding another
@@ -270,6 +282,13 @@ can look unused. Run `python3 scripts/repository_scan.py --history --json` for a
 numbers in a co-change row are shared commits and the smaller file count. A pair needs at least four
 shared commits and half the smaller count. A hotspot needs ten edits. The scan considers up to 500
 available non-merge commits and ignores changes touching over 15 files. Shallow clones have less evidence.
+Both history tables describe the tree's past and nothing in the change at hand, so they never set the
+exit status or the finding count: a row that is always yellow would hide the day a real one joins it.
+
+Repeated I/O is a read, write, fetch or subprocess call inside a `for` over items that uses nothing the
+loop binds, so every pass does the same work. One call per item is what such a loop is for and is not
+reported, nor is a call under an `if` that tests the item. A `while`, and a `for` that binds no name,
+are polls and retries: repeating the call is their point.
 Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict link violations exit 3.
 
 The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated

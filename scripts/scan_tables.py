@@ -46,6 +46,7 @@ def badge(status):
         "REGRESSION": ("↑ REGRESSION", "bold dark_orange"),
         "IMPROVED": ("↓ IMPROVED", ACCENT),
         "SKIPPED": ("– SKIPPED", MUTED),
+        "INFO": ("· INFO", ACCENT),
         "FAIL": ("× FAIL", BAD),
     }[status]
     return cell(label, style)

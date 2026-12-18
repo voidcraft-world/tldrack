@@ -1,7 +1,7 @@
 """Advisory scans of tracked source. Run from the checkout root with Python 3.12+.
 
-Use --history to include recent hotspots and files that change together.
-Use --json for all findings. Exit 1 means findings, 2 means an incomplete scan.
+Use --history to include recent hotspots and files that change together. Those two describe the
+history and are never findings. Use --json for all rows. Exit 1 means findings, 2 means an incomplete scan.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from urllib.parse import unquote
 LINK = re.compile(r"""\]\(\s*(?:<([^>]+)>|((?:[^\s()]|\([^()\s]*\))+))(?:\s+["'][^"']*["'])?\s*\)""")
 SOURCE = (".py", ".ts", ".vue", ".mjs", ".js", ".kt", ".swift")
 IO = {"read_text", "read_bytes", "write_text", "write_bytes", "urlopen", "check_output", "open"}
+#: What the history says of the tree, not a defect in it: shown, never counted as a finding.
+CONTEXT = {"hotspot", "co-change"}
 
 
 def git(*args):
@@ -114,17 +116,40 @@ def check_python(files, findings):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and not fn.decorator_list and re.match(r"^_[^_]", fn.name):
                 private.append((name, fn.lineno, fn.name))
         for loop in ast.walk(tree):
-            if not isinstance(loop, (ast.For, ast.AsyncFor, ast.While)):
-                continue
-            for statement in loop.body:
-                for call in ast.walk(statement):
-                    if isinstance(call, ast.Call):
-                        func = call.func
-                        label = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                        if label in IO:
-                            findings["loop-io"].append((name, call.lineno, label))
+            findings["loop-io"].extend((name, line, label) for line, label in repeated_io(loop))
     findings["unused-private"] = [row for row in private if row[2] not in used]
     findings["loop-io"] = sorted(set(findings["loop-io"]))
+
+
+def repeated_io(loop):
+    """I/O a loop over items repeats unchanged on every pass: nothing the loop binds reaches the call.
+
+    One read or write per item is what such a loop is for, so a call that names the item, or anything
+    assigned inside the loop, is not reported. Nor is a call under an `if` that tests the item: the loop
+    is choosing which items get it. A `while`, and a `for` that binds no name (a fixed number of tries),
+    wait on something that changes between passes: repeating the call is their point."""
+    if not isinstance(loop, (ast.For, ast.AsyncFor)):
+        return
+    if not any(isinstance(node, ast.Name) and node.id != "_" for node in ast.walk(loop.target)):
+        return
+    bound = {node.id for node in ast.walk(loop) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+    bound.update(node.arg for node in ast.walk(loop) if isinstance(node, ast.arg))
+
+    def uses_item(node):
+        return any(isinstance(part, ast.Name) and part.id in bound for part in ast.walk(node))
+
+    def visit(node, chosen):
+        if isinstance(node, ast.Call) and not chosen and not uses_item(node):
+            func = node.func
+            label = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if label in IO:
+                yield node.lineno, label
+        picks = isinstance(node, (ast.If, ast.IfExp)) and uses_item(node.test)
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child, chosen or (picks and child is not node.test))
+
+    for statement in loop.body:
+        yield from visit(statement, False)
 
 
 def history(files, findings):
@@ -152,14 +177,14 @@ LABELS = {
     "broken-link": ("Broken links", "Target"),
     "missing-anchor": ("Missing headings", "Anchor"),
     "unused-private": ("Unused private functions", "Function"),
-    "loop-io": ("I/O in loops", "Operation"),
+    "loop-io": ("Repeated I/O in loops", "Operation"),
     "hotspot": ("Frequently edited files", "Edits"),
     "co-change": ("Files edited together", "Shared edits"),
 }
 
 
 def show_findings(report, findings, strict, details):
-    from scan_tables import BAD, GOOD, WARN, badge, cell
+    from scan_tables import ACCENT, BAD, GOOD, WARN, badge, cell
 
     rows = []
     for kind, (label, _) in LABELS.items():
@@ -167,7 +192,7 @@ def show_findings(report, findings, strict, details):
             continue
         items = findings[kind]
         gate = strict and kind == "broken-link"
-        status = "PASS" if not items else "FAIL" if gate else "REPORT"
+        status = "INFO" if kind in CONTEXT else "PASS" if not items else "FAIL" if gate else "REPORT"
         sample = "—"
         if items:
             first = items[0]
@@ -177,7 +202,8 @@ def show_findings(report, findings, strict, details):
                 sample = f"{Path(first[0]).name} ({first[1]} edits)"
             else:
                 sample = f"{report.path(first[0], max(22, report.width - 55))}:{first[1]}"
-        row = (badge(status), label, cell(len(items), (BAD if gate else WARN) if items else GOOD))
+        tone = "" if kind in CONTEXT else (BAD if gate else WARN) if items else GOOD
+        row = (badge(status), label, cell(len(items), tone))
         rows.append(row if report.narrow else (*row, sample))
     title = "Source and history" if "hotspot" in findings else "Source checks"
     if strict:
@@ -205,8 +231,8 @@ def show_findings(report, findings, strict, details):
             title,
             headings,
             rows,
-            right=(len(headings) - 1,) if kind in {"hotspot", "co-change"} else (),
-            style=BAD if gate else WARN,
+            right=(len(headings) - 1,) if kind in CONTEXT else (),
+            style=BAD if gate else ACCENT if kind in CONTEXT else WARN,
         )
 
 
@@ -244,7 +270,7 @@ def main():
             report.line("Use --details for every location and target, or --json for structured data.")
     if args.strict_links and findings["broken-link"]:
         return 3
-    return int(any(findings.values()))
+    return int(any(rows for kind, rows in findings.items() if kind not in CONTEXT))
 
 
 if __name__ == "__main__":
