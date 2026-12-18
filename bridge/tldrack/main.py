@@ -2677,8 +2677,9 @@ def build_status_handler(
             "/checklist/mine": "_handle_checklist_mine",
             # Shared memory's compare-and-set writes (shared_memory.py).
             "/memory": "_handle_post_memory",
-            # An agent's word that its turn has nothing for the operator (quiet_turns.py; `tldrack turn quiet`).
-            quiet_turns.QUIET_ROUTE: "_handle_turn_quiet",
+            # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
+            # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
+            "/turn/quiet": "_handle_turn_quiet",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
