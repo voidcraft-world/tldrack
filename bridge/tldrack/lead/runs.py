@@ -254,14 +254,15 @@ MAX_QUESTION = 8000
 QUESTION_SHOWN = 600
 #: A hold's reason, and a resume's: the operator's words as the lead relays them (§ A HELD RUN).
 MAX_HOLD_REASON = 400
-#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait`, `withdrawn`, a held assumption (`held`) and the
-#: lead's own `hold` do not.
+#: Events that wake the lead. `pr`, `spawned`, `due`, `route_wait`, `withdrawn`, a held assumption (`held`), the
+#: lead's own `hold` and its own `told` do not. `tell_done`: owned by lead/watcher.py § LIVE CHILDREN — see the note there.
 WAKING = frozenset(
     {
         "ready",
         "ci",
         "merged",
         "stopped",
+        "tell_done",
         "blocked",
         "asked",
         "gone",
@@ -1177,6 +1178,18 @@ class LeadRuns:
             ]
             conn.execute("UPDATE lead_events SET delivered_at = ? WHERE run_id = ? AND delivered_at IS NULL", (now, run_id))
         return rows
+
+    def last_answers(self, run_id: str, kinds: Iterable[str]) -> dict[str, float]:
+        """Per step, when its newest event of `kinds` was recorded: one read per run, for the watcher's
+        `reported_at` (lead/watcher.py § LIVE CHILDREN)."""
+        kinds = tuple(kinds)
+        with self.db.read() as conn:
+            rows = conn.execute(
+                f"SELECT step_id, MAX(at) AS at FROM lead_events WHERE run_id = ? AND step_id IS NOT NULL "
+                f"AND kind IN ({','.join('?' * len(kinds))}) GROUP BY step_id",
+                (run_id, *kinds),
+            ).fetchall()
+        return {row["step_id"]: row["at"] for row in rows}
 
     def last_event(self, run_id: str, step_id: str, kind: str) -> dict | None:
         """The newest event of `kind` for one step, however long the run's history: never a bounded scan."""

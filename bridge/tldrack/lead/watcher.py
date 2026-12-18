@@ -42,6 +42,22 @@ no question is open, and the worker made no report (`REPORT_STAGES`) since the l
 (`active_stage`, its stage then). A report or a question consumes the latch silently: the worker did
 what it was told. The arbiter's half, never reading an unread process table as zero children:
 state_arbiter.py rule 7.
+
+The same settle ends a turn the lead's own tell started, and that is `tell_done`. A step already
+`ready`, `published` or `reported` gets no `stopped`, so a lead that told such a worker to fix one
+thing and armed `lead wait` heard nothing when the fix was done: the worker's turn ended in silence and
+the run sat at a dead end until somebody looked. So when the latch settles on such a step, the newest
+tell the typist delivered to this worker's lineage (`told`, read from the tells store: lead/tells.py)
+after the latch was last consumed (`settled_at`) fires `tell_done` once, with its T-id, unless the
+worker reported (`ready`, `blocked`) or asked since that tell landed (`answered_at`: the store's
+`reported_at`, or a report this watcher raised itself) or has a question open: each of those already
+wakes. A delivered tell also SETS the latch, because its delivery is proof
+a turn started, and a turn short enough to end between two ticks would otherwise never latch. A
+working step keeps `stopped` and never also gets `tell_done`. A tell that never arrived (expired,
+dropped, superseded) fires nothing here: `undelivered` covers it. `told_announced`, `settled_at` and
+`answered_at` are persisted with the other facts, so a restart neither replays the event nor loses it; an
+`observed` written before they existed counts every earlier tell as heard. `told` itself never wakes:
+the lead sent it, and would wake itself on every tell.
 """
 
 from __future__ import annotations
@@ -63,6 +79,10 @@ NEVER_STARTED_SECONDS = 120.0
 REPORT_STAGES = ("ready", "blocked", "failed")
 #: A latched worker reads idle this long, without a break, before `stopped` (§ LIVE CHILDREN): two ticks.
 IDLE_SETTLE_SECONDS = 10.0
+#: Steps past their work, where a settled turn the lead's tell started is `tell_done`, never `stopped` (§ LIVE CHILDREN).
+TOLD_STATES = ("ready", "published", "reported")
+#: The events that say the worker answered its lead in a turn: a report or a question (§ LIVE CHILDREN).
+ANSWER_EVENTS = ("ready", "blocked", "asked")
 #: The typist's holds for a line it typed that has not left the input (pane_typist.py § SUBMITTED).
 BRIEF_TYPED_HOLDS = (UNSUBMITTED, TYPED_UNSEEN)
 
@@ -72,8 +92,17 @@ def brief_typed(hold: str | None) -> bool:
     return hold in BRIEF_TYPED_HOLDS
 
 
-def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any], *, brief_hold: str | None = None) -> dict:
-    """`brief_hold`: the typist's hold on this step's waiting brief, None when none waits."""
+def worker_facts(
+    row: Mapping[str, Any] | None,
+    worker: Mapping[str, Any],
+    *,
+    brief_hold: str | None = None,
+    told: Mapping[str, Any] | None = None,
+    reported_at: float | None = None,
+) -> dict:
+    """`brief_hold`: the typist's hold on this step's waiting brief, None when none waits. `told`: the newest
+    tell delivered to this worker's lineage, `{id, at}`, None when none was; `reported_at`: when the step's
+    newest `ANSWER_EVENTS` event was recorded (§ LIVE CHILDREN)."""
     lineage = (row or {}).get("lineage") or {}
     return {
         "worker_live": bool(row and row.get("live")),
@@ -91,6 +120,8 @@ def worker_facts(row: Mapping[str, Any] | None, worker: Mapping[str, Any], *, br
         "ci_head": worker.get("ci_head"),
         "pr_head": worker.get("pr_head"),
         "pr_state": worker.get("pr_state"),
+        "told": {"id": int(told["id"]), "at": float(told["at"])} if told else None,
+        "reported_at": reported_at,
     }
 
 
@@ -160,12 +191,27 @@ def observe(
     prev_live = prev.get("worker_live")
     if prev_live and not live and state not in ("closed", "abandoned"):
         events.append(("gone", {}))
-    latch = _latch(prev, facts, live, now)
+    # § LIVE CHILDREN, second paragraph: the newest delivered tell this settle has not consumed yet.
+    settled_at = prev.get("settled_at", now)
+    announced = prev.get("told_announced")
+    told = facts.get("told")
+    unheard_tell = told if told and told["at"] > settled_at and told["id"] != announced else None
+    # When the worker last answered its lead: the store's newest report or question, or a report this watcher raised,
+    # which the store only shows from the next tick.
+    said = [at for at in (facts.get("reported_at"), prev.get("answered_at")) if at is not None]
+    said += [now] if any(kind in ANSWER_EVENTS for kind, _ in events) else []
+    answered_at = max(said, default=None)
+    latch = _latch(prev, facts, live, now, armed=unheard_tell is not None)
     if latch["settled"]:
         reported = stage in REPORT_STAGES and stage != latch["active_stage"]
         if state in ("working", "reopened") and not reported and not open_question:
             events.append(("stopped", {}))
+        elif unheard_tell and state in TOLD_STATES and not open_question:
+            if answered_at is None or answered_at < unheard_tell["at"]:
+                events.append(("tell_done", {"tell": f"T-{unheard_tell['id']}"}))
+                announced = unheard_tell["id"]
         latch.update(active=False, active_stage=None)
+        settled_at = now
     del latch["settled"]
 
     turn_shown = facts["worker_state"] in TURN_STATES or bool(facts.get("prompted"))
@@ -190,15 +236,19 @@ def observe(
         "started": started,
         "seen_at": seen_at,
         "never_started": never_started,
+        "settled_at": settled_at,
+        "told_announced": announced,
+        "answered_at": answered_at,
     }
     if observed != dict(prev):
         updates["observed"] = observed
     return updates, events
 
 
-def _latch(prev: Mapping[str, Any], facts: Mapping[str, Any], live: bool, now: float) -> dict:
+def _latch(prev: Mapping[str, Any], facts: Mapping[str, Any], live: bool, now: float, *, armed: bool = False) -> dict:
     """§ LIVE CHILDREN: this tick's `active`, `active_stage` and `idle_since`, and whether the worker
-    has `settled` (read `free` `IDLE_SETTLE_SECONDS` while latched). Pure.
+    has `settled` (read `free` `IDLE_SETTLE_SECONDS` while latched). `armed`: a tell delivered since the
+    last settle sets the latch as a working row does. Pure.
 
     An `observed` written before the latch existed has no `active`: a working row there latches, as
     the old busy → free rule read it."""
@@ -212,6 +262,8 @@ def _latch(prev: Mapping[str, Any], facts: Mapping[str, Any], live: bool, now: f
         active, active_stage, idle_since = False, None, None
     if facts["worker_state"] in WORKING:
         return {"active": True, "active_stage": active_stage if active else facts["stage"], "idle_since": None, "settled": False}
+    if armed and not active:  # the settle is counted from the tell, never from the idle before it
+        active, active_stage, idle_since = True, facts["stage"], None
     idle_since = (idle_since or now) if facts["worker_state"] == "free" else None
     settled = active and idle_since is not None and now - idle_since >= IDLE_SETTLE_SECONDS
     return {"active": active, "active_stage": active_stage, "idle_since": idle_since, "settled": settled}

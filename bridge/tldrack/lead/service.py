@@ -169,7 +169,15 @@ from tldrack.lead.tells import (
 )
 from tldrack.launch_pick import AGENT_KINDS
 from tldrack.rack_script.trial import SPAWN_RUNNER_OFF
-from tldrack.lead.watcher import NEVER_STARTED_SECONDS, TICK_SECONDS, TURN_STATES, brief_typed, worker_facts, observe
+from tldrack.lead.watcher import (
+    ANSWER_EVENTS,
+    NEVER_STARTED_SECONDS,
+    TICK_SECONDS,
+    TURN_STATES,
+    brief_typed,
+    observe,
+    worker_facts,
+)
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
     STALE,
@@ -3531,6 +3539,9 @@ class LeadService:
         changed = self._settle_merges(run, workers)
         open_q = {q["step_id"] for q in self.runs.questions(run["id"])}
         brief_holds = self._brief_holds()
+        # What `tell_done` reads (lead/watcher.py § LIVE CHILDREN): one read of each per run, not per step.
+        told = self.tells.last_delivered(run["id"])
+        answered = self.runs.last_answers(run["id"], ANSWER_EVENTS)
         for step in self.runs.steps(run["id"]):
             if step["state"] in FINAL or step["state"] == "pending":
                 continue
@@ -3539,6 +3550,8 @@ class LeadService:
                 row,
                 workers.get(step.get("branch") or "") or {},
                 brief_hold=brief_holds.get(step.get("worker_session") or ""),
+                told=told.get((step["step_id"], step.get("worker_lineage") or "")),
+                reported_at=answered.get(step["step_id"]),
             )
             tree = trees.get(step.get("branch") or "") or {}
             error = tree.get("create_error") if tree.get("create_status") == "error" else None

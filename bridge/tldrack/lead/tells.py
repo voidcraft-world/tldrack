@@ -247,6 +247,20 @@ class Tells:
 
     # ── reading ───────────────────────────────────────────────────────────────
 
+    def last_delivered(self, run_id: str) -> dict[tuple[str, str], dict]:
+        """Per (step, worker lineage), the newest tell of `run_id` the typist delivered, `{id, at}`: one read per run,
+        for the watcher's `told` (lead/watcher.py § LIVE CHILDREN). A tell dropped or still waiting is not here."""
+        with self.typist.db.read() as conn:
+            rows = conn.execute(
+                "SELECT t.step_id, q.lineage, t.id, MAX(q.delivered_at) AS at FROM lead_tells t "
+                "JOIN typed_queue q ON q.id = t.id "
+                "WHERE t.run_id = ? AND q.delivered_at IS NOT NULL AND q.lineage IS NOT NULL "
+                "GROUP BY t.step_id, q.lineage",
+                (run_id,),
+            ).fetchall()
+        # SQLite takes a bare column of a MAX() aggregate from the row holding that maximum: `id` is that tell's.
+        return {(row["step_id"], row["lineage"]): {"id": row["id"], "at": row["at"]} for row in rows}
+
     def receipt(self, item_id: int, *, run_id: str | None = None) -> dict | None:
         """One receipt: what the tell answered, and what its line has done since (`now`: delivered,
         queued or dropped, with `dropped` naming why). None when no tell of `run_id` has that id."""
