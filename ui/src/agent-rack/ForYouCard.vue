@@ -26,7 +26,7 @@ const disabled = computed(() => props.stale || !props.rack?.reachable || props.r
 const completed = computed(() => data.value?.items.filter((item) => item.done !== null) ?? []);
 
 function task_source(item: Item) {
-    const row = props.rack?.sessions.find((s) => item.lineage ? s.lineage?.id === item.lineage : s.session === item.session);
+    const row = props.rack?.sessions.find((s) => (item.lineage ? s.lineage?.id === item.lineage : s.session === item.session));
     const session = row?.session ?? item.session;
     return { session, label: row?.auto_name || session, live: !!row?.live };
 }
