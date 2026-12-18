@@ -157,7 +157,7 @@ Without the plugin a button shows the reason beside it and types nothing. The `p
 
 A stdlib `ThreadingHTTPServer` on a daemon thread, loopback only, that subclasses the core's handler. Its routes are the `GET_ROUTES` and `POST_ROUTES` tables of `StatusHandler` in `main.py`; a new route goes in those tables and inherits the Host and Origin guards. Access logs are silenced; only state transitions are echoed.
 
-**On the wire**: every route path, the `/snapshot` shape, the four `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
+**On the wire**: every route path, the `/snapshot` shape, the five `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
 
 ### Hooks and session state
 
