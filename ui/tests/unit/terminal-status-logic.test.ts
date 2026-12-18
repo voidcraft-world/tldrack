@@ -113,7 +113,7 @@ test('derive_effective_state downgrades stale busy and applies title hints to un
 const run = (
     tracker: SessionTracker,
     states: TerminalHookState[],
-    opts: { debounce_polls?: number; watching?: boolean } = {},
+    opts: { debounce_polls?: number; watching?: boolean; quiet?: boolean } = {},
 ) => {
     let fired_attention = 0;
     let fired_done = 0;
@@ -121,6 +121,7 @@ const run = (
         const res = advance_tracker(tracker, s, {
             debounce_polls: opts.debounce_polls ?? 2,
             watching: opts.watching ?? false,
+            quiet: opts.quiet,
         });
         tracker = res.tracker;
         if (res.fire_attention) fired_attention += 1;
@@ -128,6 +129,19 @@ const run = (
     }
     return { tracker, fired_attention, fired_done };
 };
+
+test('a turn its agent declared quiet ends with no reply to read, and the next one is marked again', () => {
+    const quiet = run(new_tracker(), ['busy', 'free', 'free'], { quiet: true });
+    assert.equal(display_state(quiet.tracker), 'free');
+    assert.equal(quiet.fired_done, 0);
+    // The same steps without the declaration are a reply nobody has read yet.
+    const marked = run(new_tracker(), ['busy', 'free', 'free']);
+    assert.equal(display_state(marked.tracker), 'done');
+    assert.equal(marked.fired_done, 1);
+    // Quiet is the turn's, not the session's: its next turn ends marked.
+    const next = run(quiet.tracker, ['busy', 'free', 'free']);
+    assert.equal(display_state(next.tracker), 'done');
+});
 
 test('upgrades commit instantly; downgrades wait out the debounce', () => {
     let { tracker } = run(new_tracker(), ['busy']);

@@ -12,7 +12,7 @@ the operator switches it on, and then listed under `"on"`. Those are `update_che
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` routes; `shared_memory.py` owns what
-it is), `incident_capture` (owned by `diagnostics.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -134,6 +134,7 @@ CODE_WATCH, PUBLIC_STATUS, LEDGER_INGEST = "code_watch", "public_status", "ledge
 UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
+QUIET_TURNS = "quiet_turns"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
 
@@ -246,6 +247,19 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "bytes of metadata per run in the bridge's memory.",
         "No session hears of the runner or can run one, sessions launched into the trial included; there is no "
         "launch choice and no RECENT RUNS. Their opt-in is kept for when it is back on.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        QUIET_TURNS,
+        BRIDGE,
+        "Quiet turns",
+        "Experimental. A session whose turn the operator did not start (a rack wake, a finished background "
+        "task, a peer's message) can say that the turn has nothing for them (`tldrack turn quiet`). The rack then "
+        "does not mark that turn end as a reply to read. Laya judges it like any other turn, so open work "
+        "is flagged as always.",
+        "A few hundred bytes beside each prompt the operator did not type, naming the command. Nothing is stored.",
+        "No session hears of the command and it refuses; every turn end is marked as it is today.",
         lite=True,
         default=False,
     ),

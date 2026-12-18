@@ -17,6 +17,7 @@ from tldrack.features import (
     LEDGER_INGEST,
     PUBLIC_STATUS,
     INCIDENT_CAPTURE,
+    QUIET_TURNS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
     FeatureSwitches,
@@ -79,6 +80,7 @@ def test_no_file_runs_everything(tmp_path):
         SHARED_MEMORY,
         INCIDENT_CAPTURE,
         SCRIPT_RUNNER,
+        QUIET_TURNS,
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes
