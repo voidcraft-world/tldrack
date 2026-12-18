@@ -4,7 +4,7 @@ import ForYouCard from '../../src/agent-rack/ForYouCard.vue';
 
 const rack = {
     focused: 'other', reachable: true, frozen: false,
-    sessions: [{ session: 'renamed', lineage: { id: 'a' }, state: 'free' as const, live: true }],
+    sessions: [{ session: 'renamed', auto_name: 'Release checks', lineage: { id: 'a' }, state: 'free' as const, live: true }],
 };
 const item = { id: 1, asked: 1234, session: 'original', lineage: 'a', text: 'Pull main', context: '<b>Two things</b>', done: null };
 const props = { rack, revision: 'first', origin: 'https://rack.example' };
@@ -22,6 +22,8 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     expect(view.findAll('.group')).toHaveLength(2);
     expect(view.get('blockquote').text()).toBe(item.context);
     expect(view.find('blockquote b').exists()).toBe(false);
+    expect(view.get('.session').text()).toContain('Release checks');
+    expect(view.findAll('.session')[1]!.text()).toBe('original');
     await view.get('.session').trigger('click');
     expect(view.emitted('select')).toEqual([['renamed']]);
     expect(view.findAll('.session')[1]!.attributes('disabled')).toBeDefined();
@@ -52,6 +54,7 @@ test('a tick sends only its id behind the decision secret and moves it to comple
     }));
     expect(view.text()).toContain('0 open');
     expect(view.text()).toContain('1 completed today');
+    expect(view.get('.done p').text()).toContain('Release checks · Pull main');
     expect(view.find('[role=checkbox]').exists()).toBe(false);
 });
 
