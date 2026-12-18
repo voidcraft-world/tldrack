@@ -817,6 +817,7 @@ def ready(title: str, body_file: str) -> None:
 @click.argument("path")
 def report(path: str) -> None:
     """Save a report step's report from PATH, or from stdin with `-` (the bridge keeps a copy; your worktree can go).
+    Run it again to replace the report until your lead closes the step.
 
     Pipe it, or keep its file outside your worktree: lead/close.py § A SAVED REPORT'S OWN COPY — see the note there."""
     show(post("report", {"text": read_text(path)}))
