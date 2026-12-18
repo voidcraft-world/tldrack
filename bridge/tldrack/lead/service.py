@@ -91,6 +91,7 @@ from tldrack.lead.close import (
     MERGED,
     PROOF_FIELDS,
     CloseFacts,
+    Dirty,
     decide_close,
     delivery,
     dirty_paths,
@@ -1154,7 +1155,7 @@ class LeadService:
             if trees is None:
                 trees = self._trees(run.get("repo"))
             tree = trees.get(step.get("branch") or "") or {}
-            dirty = dirty_paths(Path(tree["path"]) if tree.get("path") else None, self.bridge.git)
+            dirty = self._dirt(step, Path(tree["path"]) if tree.get("path") else None)
             if dirty is not None and dirty.total:
                 out[step["step_id"]] = dirty_text(dirty)
         return out
@@ -2223,7 +2224,9 @@ class LeadService:
             tree_clean=tree_clean(path, self.bridge.git),
         )
         if facts.tree_clean is False:  # the refusal names what (lead/close.py § A DIRTY TREE, NAMED)
-            dirty = dirty_paths(path, self.bridge.git)
+            dirty = self._dirt(step, path)
+            if dirty is not None and dirty.copies and not dirty.total:
+                facts.tree_clean = True  # only copies of its own saved report: lead/close.py § A SAVED REPORT'S OWN COPY
             facts.dirty = dirty_text(dirty) if dirty and dirty.total else ""
         if step["kind"] == "report":
             facts.report_ok, facts.report_stale = self._report_read(step)
@@ -2246,6 +2249,12 @@ class LeadService:
         if expected and (facts.merge_mode == AUTO_MERGE or worker.get("pr_state") == "merged" or step.get("merged")):
             facts.merge_check, facts.merge_why, facts.merge_proof = self._verify_merge(run, step, worker, expected, by="close")
         return facts
+
+    def _dirt(self, step: Mapping, path: Path | None) -> Dirty | None:
+        """What `git status` lists in the step's worktree, a report step's copies of its saved report left out.
+        Owned by lead/close.py § A SAVED REPORT'S OWN COPY — see the note there."""
+        digest = step.get("report_sha256") if step.get("kind") == "report" else None
+        return dirty_paths(path, self.bridge.git, report_sha256=digest)
 
     @staticmethod
     def _pr_url(step: Mapping, worker: Mapping) -> str | None:

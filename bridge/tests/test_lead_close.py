@@ -1,10 +1,12 @@
 """The verified close (lead/close.py): the truth table, then the route doing it for real."""
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import json
+from click.testing import CliRunner
 
 from lead_fakes import H1, H2, build, worker_appears, launch_and_start, ok, publish
 
@@ -20,6 +22,7 @@ from tldrack.lead.close import (
     read_status,
     verify_merge,
 )
+from tldrack.lead import cli as lead_cli
 from tldrack.lead import runs as runs_module
 from tldrack.lead.brief import _event_phrase
 from tldrack.lead.runs import LeadError, next_actions
@@ -440,6 +443,73 @@ def test_the_watchers_tick_never_reads_the_tree(tmp_path):
     fake.git.calls.clear()
     service.tick()
     assert not any("--porcelain=v2" in argv for argv in fake.git.calls)
+
+
+# ── a saved report's own copy (lead/close.py § A SAVED REPORT'S OWN COPY) ──
+
+REPORT = "what I found"  # the text `reported` saves
+
+
+def left_behind(fake, files: dict[str, str]) -> None:
+    """The report worker's tree holds these untracked files, and git lists them."""
+    (tree,) = [Path(t["path"]) for t in fake.worktree.trees.values()]
+    for rel, text in files.items():
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text, encoding="utf-8")
+    fake.git.clean, fake.git.status_v2 = False, "".join(f"? {rel}\0" for rel in files)
+
+
+def test_a_report_step_whose_only_untracked_file_is_its_saved_report_closes(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    left_behind(fake, {"notes/report.md": REPORT})
+    assert next_of(service, lead) == [("close", "report saved")], "NEXT reads the same facts as the close"
+    body = ok(service.handle("close", {"step": "S1"}, lead))
+    assert body["delivered"] == "report"
+
+
+def test_the_copy_with_one_byte_changed_is_dirty_and_named(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    left_behind(fake, {"notes/report.md": REPORT + "!"})
+    assert next_of(service, lead) == [("tell", "close would be refused: 1 untracked (notes/report.md)")]
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "dirty" and "notes/report.md" in body["error"]
+
+
+def test_a_second_stray_file_is_dirty_and_only_it_is_named(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    left_behind(fake, {"notes/report.md": REPORT, "scratch.txt": "x"})
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "dirty"
+    assert body["error"].endswith("1 untracked (scratch.txt)"), body["error"]
+
+
+def test_a_change_step_gets_no_exemption(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    left_behind(fake, {"notes/report.md": REPORT})
+    (tree,) = [Path(t["path"]) for t in fake.worktree.trees.values()]
+    digest = hashlib.sha256(REPORT.encode()).hexdigest()
+    as_change = {"kind": "change", "report_sha256": digest}
+    assert service._dirt(as_change, tree) == Dirty(("notes/report.md",), untracked=1, changed=0)
+    assert service._dirt({"kind": "report", "report_sha256": digest}, tree) == Dirty((), 0, 0, copies=1)
+
+
+def test_only_a_plain_file_with_the_saved_bytes_is_a_copy(tmp_path):
+    digest = hashlib.sha256(b"r").hexdigest()
+    (tmp_path / "copy.md").write_bytes(b"r")
+    (tmp_path / "link.md").symlink_to(tmp_path / "copy.md")
+    (tmp_path / "dir").mkdir()
+    git = StatusGit("? copy.md\0? link.md\0? dir\0? gone.md\0" + entry("copy.md"))
+    held = dirty_paths(tmp_path, git, limit=10, report_sha256=digest)
+    assert held == Dirty(("link.md", "dir", "gone.md", "copy.md"), untracked=3, changed=1, copies=1)
+    assert dirty_paths(tmp_path, git, limit=10).copies == 0, "no saved report, nothing to compare"
+
+
+def test_lead_report_dash_reads_the_report_from_stdin(monkeypatch):
+    sent = []
+    monkeypatch.setattr(lead_cli, "post", lambda verb, body: sent.append((verb, body)) or {"ok": True, "report": "S1.md"})
+    result = CliRunner().invoke(lead_cli.lead, ["report", "-"], input="piped findings\n")
+    assert result.exit_code == 0, result.output
+    assert sent == [("report", {"text": "piped findings\n"})]
 
 
 # ── a saved report: the copy and its hash move together (lead/runs.py § A SAVED REPORT) ──
