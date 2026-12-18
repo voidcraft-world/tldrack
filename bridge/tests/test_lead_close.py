@@ -7,7 +7,19 @@ import json
 
 from lead_fakes import H1, H2, build, worker_appears, launch_and_start, ok, publish
 
-from tldrack.lead.close import BY_HAND, CloseFacts, decide_close, merge_proof, read_pr, verify_merge
+from tldrack.lead.close import (
+    BY_HAND,
+    CloseFacts,
+    Dirty,
+    decide_close,
+    dirty_paths,
+    dirty_text,
+    merge_proof,
+    read_pr,
+    read_status,
+    verify_merge,
+)
+from tldrack.lead.runs import next_actions
 
 LEAD_ID = "11111111-1111-4111-8111-111111111111"
 WORKER_ID = "22222222-2222-4222-8222-222222222222"
@@ -309,3 +321,117 @@ def test_manual_closes_an_open_pr_as_before_without_asking_github(published):
     body = ok(service.handle("close", {"step": "S1"}, lead))
     assert body["merged"] is False and fake.killed == [worker] and fake.gh.calls == []
     assert service.runs.step(run_id, "S1")["close_facts"]["merge"] == "unasked"
+
+
+# ── a dirty tree, named (lead/close.py § A DIRTY TREE, NAMED) ──────────────
+
+UNTRACKED_GATE = "? reports/gate.md\0"
+
+
+def entry(path: str, xy: str = ".M") -> str:
+    return f"1 {xy} N... 100644 100644 100644 {H1} {H1} {path}\0"
+
+
+class StatusGit:
+    """A git that answers `status --porcelain=v2 -z` with `out`, or fails with `code`; `calls` is every argv."""
+
+    def __init__(self, out: str = "", code: int = 0) -> None:
+        self.out, self.code, self.calls = out, code, []
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        return self.code, self.out
+
+
+def test_dirty_paths_lists_untracked_files_and_says_git_failure_apart_from_clean(tmp_path):
+    git = StatusGit(UNTRACKED_GATE)
+    assert dirty_paths(tmp_path, git) == Dirty(("reports/gate.md",), untracked=1, changed=0)
+    assert "--untracked-files=all" in git.calls[0], "a new folder's file is named, not the folder"
+    assert dirty_paths(tmp_path, StatusGit("")) == Dirty((), 0, 0)
+    assert dirty_paths(tmp_path, StatusGit(code=128)) is None
+    assert dirty_paths(tmp_path / "gone", git) is None and dirty_paths(None, git) is None
+
+
+def test_read_status_reads_each_kind_a_rename_once_and_a_path_with_spaces_whole():
+    out = (
+        entry("a b.py")
+        + f"2 R. N... 100644 100644 100644 {H1} {H1} R100 new.py\0old.py\0"
+        + f"u UU N... 100644 100644 100644 100644 {H1} {H1} {H1} c.py\0"
+        + UNTRACKED_GATE
+    )
+    assert read_status(out, limit=10) == Dirty(("a b.py", "new.py", "c.py", "reports/gate.md"), untracked=1, changed=3)
+
+
+def test_the_text_names_at_most_limit_paths_and_the_total():
+    out = "".join(entry(f"f{i}.py") for i in range(4)) + "? n1.md\0? n2.md\0"
+    held = read_status(out, limit=2)
+    assert held.paths == ("f0.py", "f1.py") and held.total == 6
+    assert dirty_text(held) == "4 changed, 2 untracked (f0.py, f1.py and 4 more)"
+    assert dirty_text(read_status(UNTRACKED_GATE)) == "1 untracked (reports/gate.md)"
+
+
+def test_the_dirty_refusal_carries_the_paths():
+    code, why = decide_close(replace(PASSING, tree_clean=False, dirty="1 untracked (reports/gate.md)"))
+    assert code == "dirty" and why == "the worktree has uncommitted changes: 1 untracked (reports/gate.md)"
+    assert decide_close(replace(PASSING, tree_clean=False))[1] == "the worktree has uncommitted changes"
+
+
+RUN = {"parallel_max": 3, "spawn_cap": 9, "spawns": 1}
+
+
+def a_step(sid: str, state: str, kind: str = "change") -> dict:
+    return {"step_id": sid, "state": state, "kind": kind, "after": [], "branch": f"lead/{sid}", "worker_lineage": WORKER_ID}
+
+
+def test_next_reads_tell_in_place_of_a_close_the_dirty_tree_would_refuse():
+    steps = [a_step("S1", "reported", "report"), a_step("S2", "published")]
+    workers = {"lead/S2": {"pr_state": "merged"}}
+    live = {"S1": {"state": "free"}, "S2": None}
+    plain = next_actions(RUN, steps, live=live, workers=workers, parked=set(), questions=[])
+    assert [(a["verb"], a["step"]) for a in plain] == [("close", "S1"), ("close", "S2")]
+    dirty = {"S1": "1 untracked (reports/gate.md)", "S2": "1 changed (x.py)"}
+    named = next_actions(RUN, steps, live=live, workers=workers, parked=set(), questions=[], dirty=dirty)
+    assert named == [
+        {"verb": "tell", "step": "S1", "why": "close would be refused: 1 untracked (reports/gate.md)"},
+        {"verb": "spawn --follow-up", "step": "S2", "why": "close would be refused: 1 changed (x.py)"},
+    ], "a gone worker cannot be told: it is followed up"
+
+
+def reported(tmp_path):
+    """A run whose report step S1 saved its report, with its worker live and free."""
+    service, fake, _ = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=())
+    ok(service.handle("step", {"id": "S1", "title": "Read the gate", "brief": "b", "kind": "report"}, lead))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    service.runs.save_report(run_id, "S1", "what I found", tmp_path / "reports")
+    return service, fake, lead
+
+
+def next_of(service, lead) -> list[tuple[str, str]]:
+    return [(a["verb"], a["why"]) for a in ok(service.handle("status", {}, lead))["next"] if a["step"] == "S1"]
+
+
+def test_status_names_the_file_a_reported_worker_left_and_shows_no_close(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    assert next_of(service, lead) == [("close", "report saved")]
+    fake.git.clean, fake.git.status_v2 = False, UNTRACKED_GATE
+    assert next_of(service, lead) == [("tell", "close would be refused: 1 untracked (reports/gate.md)")]
+    text = ok(service.handle("status", {}, lead))["text"]
+    assert "reports/gate.md" in text and "close S1" not in text
+    status, body = service.handle("close", {"step": "S1"}, lead)
+    assert status == 409 and body["code"] == "dirty" and "reports/gate.md" in body["error"]
+
+
+def test_a_git_error_keeps_close_and_the_close_reports_it(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    fake.git.clean, fake.git.fail_status = False, True
+    assert next_of(service, lead) == [("close", "report saved")]
+    assert service.handle("close", {"step": "S1"}, lead)[1]["code"] == "git_error"
+
+
+def test_the_watchers_tick_never_reads_the_tree(tmp_path):
+    service, fake, lead = reported(tmp_path)
+    fake.git.calls.clear()
+    service.tick()
+    assert not any("--porcelain=v2" in argv for argv in fake.git.calls)

@@ -192,7 +192,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -1459,13 +1459,14 @@ def merge_waits(worker: Mapping[str, Any]) -> bool:
 
 def next_actions(
     run: Mapping[str, Any],
-    steps: list[Mapping[str, Any]],
+    steps: Sequence[Mapping[str, Any]],
     *,
     live: Mapping[str, Mapping | None],
     workers: Mapping[str, Mapping],
     parked: set[str],
-    questions: list[Mapping],
+    questions: Sequence[Mapping],
     merge: str = DEFAULT_MERGE,
+    dirty: Mapping[str, str] | None = None,
 ) -> list[dict]:
     """What the lead should do now, worked out from stored and live facts alone. Pure.
 
@@ -1474,7 +1475,8 @@ def next_actions(
     AUTO-MERGE a reviewed, green PR is merged before its step closes; under MANUAL-MERGE it closes as before,
     and a `wait` line names each PR that waits on the operator. A spawn past the operator's boundary is never
     suggested: a `hold` line says why (§ THE OPERATOR'S BOUNDARY). A held run answers one `held` line and nothing
-    else (§ A HELD RUN). Every verb this suggests is re-checked by its route."""
+    else (§ A HELD RUN). `dirty` maps a step to what its worktree holds, and such a step is never `close`
+    (close.py § A DIRTY TREE, NAMED). Every verb this suggests is re-checked by its route."""
     hold = run.get("hold")
     if hold:
         # Ahead of everything, `end` included (§ A HELD RUN).
@@ -1575,6 +1577,22 @@ def next_actions(
             f" ({', '.join(after)} follow{'s' if len(after) == 1 else ''} it)" if after else ""
         )
         actions.append({"verb": "wait", "step": s["step_id"], "pr": number, "why": "MANUAL-MERGE", "line": line})
+    if dirty:
+        actions = [refused_close(a, dirty[a["step"]], live=live, past=past) if _dirty_close(a, dirty) else a for a in actions]
     if steps and all(s["state"] in FINAL for s in steps):
         actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
     return actions
+
+
+def _dirty_close(action: Mapping[str, Any], dirty: Mapping[str, str]) -> bool:
+    return action["verb"] == "close" and action.get("step") in dirty
+
+
+def refused_close(action: Mapping[str, Any], held: str, *, live: Mapping[str, Mapping | None], past: Mapping[str, str]) -> dict:
+    """NEXT's line for a step whose close would be refused `dirty`: its worker is told what it left, or, gone,
+    followed up (a follow-up past the boundary is held instead). Owned by close.py § A DIRTY TREE, NAMED."""
+    sid = action["step"]
+    if live.get(sid) is None and sid in past:
+        return scope_hold(sid, past[sid])
+    verb = "tell" if live.get(sid) is not None else "spawn --follow-up"
+    return {"verb": verb, "step": sid, "why": f"close would be refused: {held}"}

@@ -45,6 +45,16 @@ The proof is the step's `merged` record, the column `lead merge` already wrote, 
 close or after it reads exactly like one the bridge made (runs.py `merged_overlay`). A close record from
 before this rule that says `delivered: "by hand"` is proof too: its PR was seen merged at the tree's HEAD.
 Every other historical close waits for verification, so a restart never ticks an unproven step.
+
+── A DIRTY TREE, NAMED ───────────────────────────────────────────────────────
+A worker that saved its report but left an untracked file behind read `close` on NEXT, the close was refused
+`dirty` with no word of what, and the lead had nothing to tell its worker: a dead end. So the `dirty`
+refusal names the files (`dirty_paths`: the first `DIRTY_SHOWN` of `git status`, untracked included, and the
+counts), and NEXT reads the same text before the lead tries: `lead status` reads the worktree of each step
+whose line would be `close` (runs.py `next_actions`, its `dirty` argument), and such a step reads `tell` (or
+`spawn --follow-up` once its worker is gone) with "close would be refused: 1 untracked (reports/gate.md)".
+Only `lead status` asks git, never the watcher's tick: a tick runs every few seconds and a status is the lead's
+own question. A git failure says nothing, so the line stays `close` and the close itself reports the failure.
 """
 
 from __future__ import annotations
@@ -94,6 +104,8 @@ class CloseFacts:
     children_running: int = 0
     #: True clean, False dirty, None git could not tell (refuses).
     tree_clean: bool | None = None
+    #: What a dirty tree holds, as `dirty_text` says it ("" when git could not list it). § A DIRTY TREE, NAMED.
+    dirty: str = ""
     claim_head: str | None = None
     #: Is the claim on the pushed branch tip (or the merged PR's head)? None: could not tell.
     claim_published: bool | None = None
@@ -133,7 +145,7 @@ def decide_close(f: CloseFacts) -> tuple[str | None, str]:
     if f.tree_clean is None:
         return "git_error", "git could not read the worktree"
     if not f.tree_clean:
-        return "dirty", "the worktree has uncommitted changes"
+        return "dirty", "the worktree has uncommitted changes" + (f": {f.dirty}" if f.dirty else "")
     if f.kind == "report":
         if not f.report_ok:
             return "no_report", "no saved report (tldrack lead report <file>)"
@@ -283,6 +295,69 @@ def tree_clean(path: Path | None, git: Runner = run_git) -> bool | None:
         return None
     code, out = git(["git", "-C", str(path), "status", "--porcelain"])
     return None if code else out == ""
+
+
+#: How many paths a refusal names (§ A DIRTY TREE, NAMED); the counts cover the rest.
+DIRTY_SHOWN = 3
+
+
+@dataclass(frozen=True)
+class Dirty:
+    """What `git status` lists in a worktree: the first paths, and how many entries of each kind."""
+
+    paths: tuple[str, ...]
+    untracked: int
+    changed: int
+
+    @property
+    def total(self) -> int:
+        return self.untracked + self.changed
+
+
+def read_status(out: str, limit: int = DIRTY_SHOWN) -> Dirty:
+    """`git status --porcelain=v2 -z` → `Dirty`. v2, because every entry opens with its kind, so `run_git`'s strip
+    cannot eat the first entry's leading space as it can v1's ` M path`. A rename names its old path in the next
+    field, which is skipped. Pure."""
+    fields = out.split("\0")
+    paths: list[str] = []
+    untracked = changed = 0
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        kind = entry[:1]
+        if kind == "?":
+            untracked += 1
+            path = entry[2:]
+        elif kind in ("1", "2", "u"):
+            changed += 1
+            # 1: 8 fields before the path; 2: 9 (a score), then the old path in the next field; u: 10.
+            path = entry.split(" ", {"1": 8, "2": 9, "u": 10}[kind])[-1]
+            if kind == "2":
+                i += 1
+        else:
+            continue  # `!` (ignored, never asked for), a header, an empty tail
+        if len(paths) < limit:
+            paths.append(path)
+    return Dirty(tuple(paths), untracked, changed)
+
+
+def dirty_text(d: Dirty) -> str:
+    """ "1 untracked (reports/gate.md)", "2 changed, 3 untracked (a.py, b.py, c.md and 2 more)". Pure."""
+    counts = ", ".join(f"{n} {word}" for n, word in ((d.changed, "changed"), (d.untracked, "untracked")) if n)
+    more = d.total - len(d.paths)
+    named = ", ".join(d.paths) + (f" and {more} more" if more > 0 else "")
+    return f"{counts} ({named})" if named else counts
+
+
+def dirty_paths(path: Path | None, git: Runner = run_git, limit: int = DIRTY_SHOWN) -> Dirty | None:
+    """The first `limit` paths `git status` lists, untracked included, and the counts (§ A DIRTY TREE, NAMED).
+    None when git could not say, never an empty answer: an empty `Dirty` is a clean tree."""
+    if path is None or not path.is_dir():
+        return None
+    # Every untracked file, not its new directory alone: the refusal names the file the worker left.
+    code, out = git(["git", "-C", str(path), "status", "--porcelain=v2", "-z", "--untracked-files=all"])
+    return None if code else read_status(out, limit)
 
 
 def head_is(path: Path | None, commit: str, git: Runner = run_git) -> bool | None:
