@@ -175,7 +175,7 @@ def opens_turn(entry: dict, content: object) -> bool:
     return bool(text) and not text.startswith(INTERRUPT_PREFIX) and not text.startswith(_LOCAL_OUTPUT)
 
 
-def is_lead_wait(name: str, tool_input: Any) -> bool:
+def is_lead_wait(name: object, tool_input: Any) -> bool:
     """A shell call that runs `lead wait`, by its command and never by its description. Pure."""
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     return name == "Bash" and isinstance(command, str) and LEAD_WAIT.search(command) is not None
