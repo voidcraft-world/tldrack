@@ -82,6 +82,11 @@ FIRST_PARTY = "firstParty"
 #: What `build_argv` drops from a schema before the CLI sees it (module note).
 SCHEMA_META_KEYS = ("$schema",)
 
+#: A text draft can consume the first turn before the CLI submits StructuredOutput.
+#: Allow a draft, a submission and up to three corrections within the same call budget.
+STRUCTURED_MAX_TURNS = 5
+AGENT_MAX_TURNS = 20
+
 
 def headless_env(base: Mapping[str, str], shed: tuple[str, ...], *, max_output_tokens: int | None = None) -> dict[str, str]:
     """`base` (already carrying the profile's config env) minus `shed` and
@@ -112,13 +117,14 @@ def build_argv(
     budget_usd: float,
     json_schema: Mapping[str, object] | None = None,
     stream: bool = False,
+    max_turns: int = STRUCTURED_MAX_TURNS,
 ) -> list[str]:
     """The measured cheap recipe — every flag is load-bearing (module note). Pure.
 
     No positional prompt: it arrives on stdin. `--permission-prompts none` so an
     unattended run can never sit on a question; `--tools ""` so there is nothing
-    to ask about; `--max-turns 1` so the answer is the first thing it says;
-    `--max-budget-usd` so a runaway call is cut by the CLI itself.
+    to ask about. Plain replies get one turn. The CLI enforces one
+    `--max-budget-usd` across all turns, including schema corrections.
 
     `stream=True` asks for `stream-json` (it needs `--verbose`): the events
     before the result carry the call's auth proof and its plan utilization,
@@ -138,7 +144,7 @@ def build_argv(
         "--model",
         model,
         "--max-turns",
-        "1",
+        str(max(1, min(max_turns, AGENT_MAX_TURNS))) if json_schema is not None else "1",
         "--tools",
         "",
         "--disable-slash-commands",

@@ -59,6 +59,8 @@ from collections.abc import Callable
 
 from voidcraft_world_bridge.local_llm.agents import AgentRefused
 
+from tldrack.headless import AGENT_MAX_TURNS
+
 __all__ = ["AgentRefused", "ClaudeCliRuntime", "PlanLedger", "run_agent"]
 
 RUNTIME = "claude_cli"
@@ -192,6 +194,8 @@ def read_answer(parsed: dict) -> dict:
     message = result.get("result") if isinstance(result.get("result"), str) else ""
     cut = result.get("is_error") is True and CUT_MARKER in message
     if result.get("is_error") is True and not cut:
+        if result.get("subtype") == "error_max_turns":
+            raise AgentRefused("agent_error", "Claude reached its turn limit before finishing. Try a more focused question.")
         raise AgentRefused("agent_error", (message or str(result.get("subtype") or "the call failed"))[:300])
     structured = result.get("structured_output")
     text = "" if cut else (json.dumps(structured, separators=(",", ":")) if structured is not None else message)
@@ -206,6 +210,8 @@ def read_answer(parsed: dict) -> dict:
         + _count(usage.get("cache_creation_input_tokens"))
         + _count(usage.get("cache_read_input_tokens")),
         "output_tokens": _count(usage.get("output_tokens")),
+        # The terminal StructuredOutput tool result adds one to num_turns without another model call.
+        "model_turns": max(1, _count(result.get("num_turns")) - int(structured is not None)),
         "total_ms": _count(result.get("duration_ms")) or None,
         "load_ms": None,
         "cut": cut,
@@ -278,6 +284,7 @@ def run_agent(
         json_schema=request["format"] if isinstance(request.get("format"), dict) else None,
         stream=True,
         max_output_tokens=request["max_tokens"],
+        **({"max_turns": agent["max_turns"]} if "max_turns" in agent else {}),
     )
     if call is None:
         raise AgentRefused("cli_missing", f"the `claude` CLI for {profile} was not found")
@@ -335,7 +342,13 @@ class ClaudeCliRuntime:
         budget = raw.get("budget_usd", DEFAULT_TURN_BUDGET_USD)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not 0 < budget <= MAX_TURN_BUDGET_USD:
             return None, f"agent.budget_usd must be above 0 and at most {MAX_TURN_BUDGET_USD}"
-        return {"profile": profile, "budget_usd": float(budget)}, None
+        agent = {"profile": profile, "budget_usd": float(budget)}
+        if "max_turns" in raw:
+            turns = raw["max_turns"]
+            if type(turns) is not int or not 1 <= turns <= AGENT_MAX_TURNS:
+                return None, f"agent.max_turns must be an integer from 1 to {AGENT_MAX_TURNS}"
+            agent["max_turns"] = turns
+        return agent, None
 
     def list_agents(self) -> list[dict]:
         """Every Claude launch profile as an agent a caller may name:
