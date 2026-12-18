@@ -36,6 +36,7 @@ test('the arrow keys walk the strip and wrap; Home and End jump; any other key i
 
 test('search matches keywords and arrow keys stay within visible sections', () => {
     assert.equal(matching_tabs('  EFFORT  codex ')[0]?.id, 'models');
+    assert.equal(matching_tabs('shader effects')[0]?.id, 'features');
     assert.equal(matching_tabs('font')[0]?.id, 'appearance');
     assert.equal(matching_tabs('anything else').length, 0);
     const tabs = matching_tabs('launch');

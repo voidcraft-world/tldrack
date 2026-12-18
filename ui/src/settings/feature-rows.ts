@@ -108,6 +108,7 @@ export function preset_plan(preset: PresetId, prefs: RackPrefs, features: readon
     if (prefs.office !== target.office) browser.push(`3D office ${on_off(target.office)}`);
     if (prefs.office_quality !== target.office_quality) browser.push(`Office quality ${target.office_quality.toUpperCase()}`);
     if (prefs.motion !== target.motion) browser.push(`Motion ${on_off(target.motion)}`);
+    if (prefs.effects !== target.effects) browser.push(`Shader effects ${on_off(target.effects)}`);
     const list = features ?? [];
     const changes = preset === 'lite' ? lite_changes(list) : default_changes(list);
     const moved = list.filter((feature) => feature.key in changes && changes[feature.key] !== feature.on);

@@ -260,3 +260,51 @@ test('the hull fits its slot: a branch island is the slot footprint', () => {
     assert.equal(REPO_HULL.x * 2, REPO_GEOMETRY.island_width);
     assert.equal(REPO_HULL.z_front - REPO_HULL.z_back, REPO_GEOMETRY.island_depth);
 });
+
+test('merge sparks follow a confirmed transition once and leave the branch selectable', () => {
+    with_scene((scene) => {
+        const show = (pr_state: RepoIsland['pr_state'], number = 12, repo: string | null = null) => {
+            const view = payload([island('main', 'main'), { ...island('topic', pr_state === 'merged' ? 'absorbed' : 'in_use'), pr_state, pr_number: number }]);
+            const layout = build_repo_layout(view);
+            scene.update(layout);
+            scene.update_merges({ ...view, repo }, true);
+            scene.group.updateMatrixWorld(true);
+            return layout.islands[1];
+        };
+        const bursts = () => named(scene, 'merge-singularity');
+        show('merged');
+        assert.equal(bursts().length,0);
+        show('open');
+        show('merged',13);
+        assert.equal(bursts().length,0);
+        show('open',12,'another');
+        show('merged');
+        assert.equal(bursts().length,0);
+        show('open');
+        const from = show('merged');
+        scene.tick(0);
+        show('merged');
+        scene.tick(1200);
+        assert.equal(bursts().length,1);
+        assert.equal(scene.pick(ray_down(from.x,from.z)),from.key);
+        let disposed = 0;
+        for(const mesh of bursts()[0].children as Mesh[]) mesh.geometry.addEventListener('dispose',()=>disposed++);
+        scene.tick(2400);
+        assert.equal(disposed,2);
+        show('merged');
+        assert.equal(bursts().length,0);
+        show('open');
+        show('merged');
+        scene.update_merges(null,false);
+        assert.equal(bursts().length,0);
+        const enabled = FUI_MOTION_FLAGS.enabled;
+        try {
+            FUI_MOTION_FLAGS.enabled = false;
+            show('open');
+            show('merged');
+            assert.equal(bursts().length,0);
+        } finally {
+            FUI_MOTION_FLAGS.enabled = enabled;
+        }
+    });
+});

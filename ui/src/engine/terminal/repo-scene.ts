@@ -23,7 +23,7 @@
  * 'unknown', the grey. The host that mounts the REPO view builds it from the rack's
  * live sessions and passes it on every update; nothing here reads the rack.
  *
- * MOTION. Only the water runs, in held frames, and not at all under reduced motion
+ * MOTION. Water and confirmed PR merges animate unless reduced motion is on
  * (`should_animate`). The islands stand still: in this view their place is the news.
  */
 import {
@@ -52,6 +52,8 @@ import {
     water_material,
     type IslandBox,
 } from './office-island.ts';
+import { MergeSingularity, new_merges } from './merge-singularity.ts';
+import type { RepoPayload } from './repo-payload.ts';
 import { OFFICE_CHROME, dispose_sprite, nameplate_sprite } from './office-text.ts';
 import {
     REPO_GEOMETRY,
@@ -152,6 +154,8 @@ export class RepoScene {
     private readonly islands = new Map<string, IslandDrawing>();
     private readonly waters = new Map<string, Water>();
     private readonly texts = new Map<string, FloorText>();
+    private previous: RepoPayload | null = null;
+    private readonly merges = new Map<string, MergeSingularity>();
     private hovered: string | null = null;
 
     constructor() {
@@ -223,15 +227,51 @@ export class RepoScene {
         this.outline.scale.copy(drawing.hull.scale);
     }
 
-    /** Move the water. Nothing else here moves; under reduced motion, not even that. */
+    /** Follow the current layout even if the merge changed the branch's band. */
+    update_merges(view: RepoPayload | null, light: boolean): void {
+        const before = this.previous;
+        this.previous = view;
+        const base = [...this.islands.values()].find((row) => row.slot.band === 'main');
+        if (!view || view.status !== 'ready' || !base || !should_animate() || before?.repo !== view.repo || before.base !== view.base) {
+            this.clear_merges();
+            return;
+        }
+        for (const key of new_merges(before, view)) {
+            if (this.merges.size >= 4 || this.merges.has(key) || !this.islands.has(key)) continue;
+            const burst = new MergeSingularity(light);
+            this.group.add(burst.group);
+            this.merges.set(key, burst);
+        }
+        for (const [key, burst] of this.merges) {
+            const from = this.islands.get(key);
+            if (from) burst.place(from.slot, base.slot);
+            else {
+                burst.dispose();
+                this.merges.delete(key);
+            }
+        }
+    }
+
+    private clear_merges(): void {
+        for (const burst of this.merges.values()) burst.dispose();
+        this.merges.clear();
+    }
+
     tick(now_ms: number): void {
-        if (!REPO_MOTION.water || !should_animate()) return;
+        if (!should_animate()) return this.clear_merges();
+        for (const [key, burst] of this.merges) {
+            if (burst.tick(now_ms)) continue;
+            burst.dispose();
+            this.merges.delete(key);
+        }
+        if (!REPO_MOTION.water) return;
         const beat = Math.floor(now_ms / REPO_MOTION.water_step_ms) * REPO_MOTION.water_step_ms;
         const seconds = (beat % (WATER_WRAP_S * 1000)) / 1000;
         for (const water of this.waters.values()) water.mesh.material.uniforms.u_time.value = seconds;
     }
 
     dispose(): void {
+        this.clear_merges();
         for (const [key, drawing] of this.islands) this.remove_island(key, drawing);
         for (const [key, water] of this.waters) this.remove_water(key, water);
         for (const [key, text] of this.texts) this.remove_text(key, text);

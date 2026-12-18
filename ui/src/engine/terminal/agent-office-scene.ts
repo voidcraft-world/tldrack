@@ -47,6 +47,8 @@ import {
     type Raycaster,
 } from 'three';
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
+import { OfficeLinks } from './office-links.ts';
+import { SHADE, type OfficeVision } from './office-vision.ts';
 import { office_outline } from './office-outline.ts';
 import { surface_hit } from '../../agent-office/office-surface.ts';
 import { place_office_labels, type LabelAnchor, type LabelRect, type LabelPlacement } from '../../agent-office/office-labels.ts';
@@ -234,6 +236,7 @@ class OfficeRig {
     private readonly furniture = new Group();
     private readonly surfaces: Mesh<BoxGeometry>[] = [];
     private readonly outline = office_outline(PALETTE.chrome);
+    private dim = false;
     private focused = false;
     private idle = false;
     /** Shoulder pivots: an arm swings from its top. */
@@ -486,6 +489,16 @@ class OfficeRig {
         this.set_hovered(this.hovered, agent.focused);
     }
 
+    shade(value: number): void {
+        this.outline.heat.value = value;
+        this.dim = value === SHADE.dim;
+    }
+
+    link_anchor(): Vector3 {
+        const point = new Vector3(0, this.robot_y + 1.35 * ROBOT_SCALE + (this.island ? OFFICE_ISLAND_LIFT : 0), this.robot.position.z);
+        return point.applyQuaternion(this.root.quaternion).add(this.root.position);
+    }
+
     set_hovered(hovered: boolean, focused: boolean): void {
         this.hovered = hovered;
         this.focused = focused;
@@ -610,7 +623,7 @@ class OfficeRig {
             this.advance_label(should_animate() ? 1 - Math.exp(-delta_ms / 125) : 1);
         }
         this.label_alpha += (this.label_target_alpha - this.label_alpha) * (1 - Math.exp(-delta_ms / 150));
-        if (this.nameplate) this.nameplate.material.opacity = this.label_alpha;
+        if (this.nameplate) this.nameplate.material.opacity = this.label_alpha * (this.dim ? 0.35 : 1);
         this.leader.material.opacity = this.label_alpha * 0.5;
         if (this.pulse_ms) {
             const phase = (now_ms % this.pulse_ms) / this.pulse_ms;
@@ -919,6 +932,7 @@ export class AgentOfficeScene {
     private readonly readouts = new Map<string, FloorReadout>();
     private readonly board = new OfficeBoard();
     private readonly bench = new OfficeDeviceBench(shaded_box, { body: PALETTE.monitor, bench: PALETTE.desk });
+    private links: OfficeLinks | null = null;
     private last_tick_ms: number | null = null;
     private readonly floating_names: boolean;
 
@@ -979,6 +993,20 @@ export class AgentOfficeScene {
             rig.dispose();
             this.rigs.delete(session);
         }
+    }
+
+    set_vision(vision: OfficeVision | null): void {
+        for (const [session, rig] of this.rigs) rig.shade(vision?.shades.get(session) ?? SHADE.normal);
+        if (!vision?.links.length) {
+            this.links?.dispose();
+            this.links = null;
+            return;
+        }
+        if (!this.links) {
+            this.links = new OfficeLinks();
+            this.group.add(this.links.drawing);
+        }
+        this.links.update(vision.links, (session) => this.rigs.get(session)?.link_anchor());
     }
 
     label_anchor(session: string, target: Vector3): Vector3 | null {
@@ -1160,10 +1188,12 @@ export class AgentOfficeScene {
     tick(now_ms: number): void {
         const delta_ms = this.last_tick_ms === null ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms));
         this.last_tick_ms = now_ms;
+        this.links?.tick(should_animate() ? now_ms : 0);
         for (const rig of this.rigs.values()) rig.tick(now_ms, delta_ms);
     }
 
     dispose(): void {
+        this.links?.dispose();
         for (const readout of this.readouts.values()) readout.dispose();
         this.readouts.clear();
         this.board.dispose();
