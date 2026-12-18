@@ -50,7 +50,14 @@ import { attach_only_arg } from './session-name.ts';
 import { longest_containing_root, path_contains, same_dir } from './path-containment.ts';
 import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
-import { exited_readout, is_service_row, service_for_session, service_readout, shows_service_mark, type DevServiceRow } from './service-sessions.ts';
+import {
+    exited_readout,
+    is_service_row,
+    service_for_session,
+    service_readout,
+    shows_service_mark,
+    type DevServiceRow,
+} from './service-sessions.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
 import { device_rows, vitals_flag, type DeviceFlag, type DeviceRow, type DevicesState, type VitalsState } from './device-readout.ts';
 import type { DevicesHistory } from './device-history.ts';

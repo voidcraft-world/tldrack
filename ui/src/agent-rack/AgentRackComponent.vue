@@ -271,9 +271,7 @@ const available_profiles = computed(() => profiles.value.filter((profile) => !pr
 /** The head's count: live sessions an agent can work in. A row the SERVICES band holds (a dev
  *  server, a job: `shows_service_mark`) is machinery, and counting it puts a number in the head
  *  that the summary under it (working, completed) can never add up to. */
-const session_count = computed(
-    () => rows.value.filter((row) => row.kind === 'session' && !row.dim && !shows_service_mark(row)).length
-);
+const session_count = computed(() => rows.value.filter((row) => row.kind === 'session' && !row.dim && !shows_service_mark(row)).length);
 const working_count = computed(
     () => rows.value.filter((row) => row.kind === 'session' && !row.dim && (row.state === 'busy' || row.state === 'background')).length
 );
