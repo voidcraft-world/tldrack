@@ -60,8 +60,17 @@ DEVICE_HELP = "mps (Apple GPU), cpu, cuda or auto"
 LEGACY_NOTE = " (v1: the next write or the nightly pack migrates it)"
 
 
+class Parser(argparse.ArgumentParser):
+    """laya-lab's parser, and every subcommand's (argparse builds those from this class): a flag is spelled whole.
+    Why an abbreviation is refused: owned by laya_bridge/lab_jobs.py — see "TRAIN AND LABEL ARE NOT LAB VERBS"."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="laya-lab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = Parser(prog="laya-lab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="what AGENT RACK › LAYA shows: served model, cut, review, golden balance")
     commands.add_parser("export-coordinator", help="merge the latest Claude-ranked coordinator audit into the dataset")
@@ -193,7 +202,12 @@ def build_parser() -> argparse.ArgumentParser:
     challenger = commands.add_parser("challenger", help="armed challenger decision; requires current evidence token")
     challenger.add_argument("action", choices=("promote", "reject"))
     challenger.add_argument("--surface", choices=("agent_open_work",), required=True)
-    challenger.add_argument("--token", required=True)
+    challenger.add_argument("--token", help="the evidence token the armed press read; required without --force")
+    challenger.add_argument(
+        "--force",
+        action="store_true",
+        help="promote now, without the evidence gates: the operator's override, recorded as forced (challenger.py)",
+    )
     sweep = commands.add_parser("sweep", help="sweep the cut on held-out labelled texts; --apply moves it")
     sweep.add_argument("suite", choices=sorted(TURN_SUITES))
     sweep.add_argument(
@@ -217,6 +231,10 @@ def build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--reserve", action="store_true", help="use only the operator reserve; required for challenger promotion")
     moves.add_argument("--apply", action="store_true", help="write the recommended cut to models.json (operator labels only)")
     moves.add_argument("--reset", action="store_true", help="drop the swept cut: the code's cut applies again")
+    sweep.add_argument(
+        "--at", dest="cut", type=float, help="with --apply: write this ⚠️ cut, the operator's own, not the recommended one"
+    )
+    sweep.add_argument("--done-at", dest="done_cut", type=float, help="with --apply: write this ✅ cut, not the recommended one")
     sweep.add_argument("--device", default="mps", help=DEVICE_HELP)
     settle = commands.add_parser("settle", help="drop provisional from signed-off public golden cases (dry run without --apply)")
     settle.add_argument("suite", choices=sorted(GOLDEN_SUITES))
@@ -600,6 +618,8 @@ def cmd_sweep(args: argparse.Namespace, base: Path) -> int:
         reset=args.reset,
         device=args.device,
         reserve=args.reserve,
+        cut=args.cut,
+        done_cut=args.done_cut,
     )
 
 

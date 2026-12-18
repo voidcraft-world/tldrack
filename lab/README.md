@@ -96,6 +96,10 @@ the notes there.
   `laya_lab/metrics.py` — see "Calibration".
 - A swept cut is scoped to the checkpoint it was swept on: `train` (a new registration) and
   `unregister` clear it. Re-sweep after every retrain.
+- **The operator's own cut:** `sweep … --apply --at 0.6 --done-at 0.3` writes those cuts in place of the rule's
+  picks. Owned by `laya_lab/heldout.py` — see "THE OPERATOR'S OWN CUT".
+- **A forced promotion:** `challenger promote --surface agent_open_work --force` serves the challenger now, without
+  the evidence gates. Owned by `laya_lab/challenger.py` `act` — see the note there.
 - `promote` without `--apply` prints what it would add and the balance of each suite, open against done;
   `--key K` names one operator-labelled text instead of every flip.
 - **The label budget** holds 1 in 2 operator-labelled keys in reserve: `build()` and `train` leave them out, and

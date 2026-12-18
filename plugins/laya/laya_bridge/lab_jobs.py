@@ -31,7 +31,11 @@ TRAIN AND LABEL ARE NOT LAB VERBS. `laya-lab train --as champion` serves the che
 rebuilds `LAYA_EXTRA_MODELS` from models.json at every spawn, so a press could put an unshadowed checkpoint live
 within about 15 idle minutes. Training happens only through the gated retrain; `label-open-work` spends a model
 subscription. `is_forbidden` refuses either verb, and `--force`, in any lab argv, built in or read from a runner's
-registry, so no press can run them even if a registry file is edited to.
+registry, so no press can run them even if a registry file is edited to. `--force` is refused under every spelling an
+argument parser could read as it (`--forc`, `--force=1`), and laya-lab's own parser takes no abbreviation
+(`laya_lab/cli.py` `Parser`). `challenger` and `registry` are refused for the same reason as `train`: each has a route
+that serves a checkpoint at once (`challenger promote --force`, `registry register --as champion`). The armed
+challenger press is no lab eval: the plugin runs it with a fixed argv and the evidence token.
 
 RETRAIN IS A LAB VERB, AND THE ONLY ONE THAT TRAINS. The TRAINING page's RETRAIN press runs the gated retrain off
 schedule (`retrain <suite> --now`: laya-lab `retrain.py` owns its steps and its two gates, which a press does not
@@ -103,7 +107,7 @@ REGISTRY_DIRNAME = "registry"
 DATA_CLASS = "private_operator"
 REGISTRY_CAP_BYTES = 64 * 1024
 #: The module note owns why: never as a lab eval's subcommand, never anywhere in its argv.
-FORBIDDEN_SUBCOMMANDS = ("train", "label-open-work")
+FORBIDDEN_SUBCOMMANDS = ("train", "label-open-work", "challenger", "registry")
 FORBIDDEN_FLAGS = ("--force",)
 
 TMUX_TIMEOUT_S = 2.0
@@ -171,7 +175,13 @@ def cli_text(verb: str, surface: str, runner: Path | None = None) -> str:
 
 def is_forbidden(args: tuple[str, ...] | list[str]) -> bool:
     """A laya-lab argv (after the binary) that could put a checkpoint live or spend the subscription."""
-    return not args or args[0] in FORBIDDEN_SUBCOMMANDS or any(arg in FORBIDDEN_FLAGS for arg in args)
+    return not args or args[0] in FORBIDDEN_SUBCOMMANDS or any(names_forbidden_flag(arg) for arg in args)
+
+
+def names_forbidden_flag(arg: str) -> bool:
+    """Is `arg` a forbidden flag, an abbreviation of one, or one with a value attached (the module note owns why)?"""
+    name = arg.split("=", 1)[0]
+    return len(name) > 2 and name.startswith("--") and any(flag.startswith(name) for flag in FORBIDDEN_FLAGS)
 
 
 def runner_args(verb: str, surface: str, runner: Path) -> tuple[str, ...] | None:

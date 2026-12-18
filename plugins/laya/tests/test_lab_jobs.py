@@ -45,6 +45,11 @@ def test_no_lab_verb_can_put_an_unshadowed_checkpoint_live(verb):
         ("train", "agent_open_work", "--force"),
         ("label-open-work",),
         ("golden", "agent-open-work", "--force"),
+        ("golden", "agent-open-work", "--forc"),  # an abbreviation a parser could read as --force
+        ("golden", "agent-open-work", "--f"),
+        ("golden", "agent-open-work", "--force=1"),
+        ("challenger", "promote", "--surface", "agent_open_work", "--token", "a"),
+        ("registry", "register", "agent_open_work", "x", "--as", "champion"),
         (),
     ],
 )

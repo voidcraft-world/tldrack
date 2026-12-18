@@ -48,6 +48,42 @@ def test_promotion_carries_cut_and_first_three_are_manual(lab, monkeypatch):
     assert not challenger.automatic(lab.base, SURFACE)
 
 
+def test_a_forced_promotion_skips_the_gates_is_recorded_and_never_counts_toward_automatic(lab, monkeypatch):
+    pair(lab)
+    monkeypatch.setattr(preflight, "view", lambda *_: {**state(), "ready": False, "requirements": {"gate": False}})
+    for _ in range(2):
+        challenger.record(lab.base, {"surface": SURFACE, "action": "promote", "automatic": False, "agrees": True})
+    with pytest.raises(ValueError, match="only an operator's promotion"):
+        challenger.act(lab.base, SURFACE, "reject", "", force=True)
+    with pytest.raises(ValueError, match="only an operator's promotion"):
+        challenger.act(lab.base, SURFACE, "promote", "", auto=True, force=True)
+    out = challenger.act(lab.base, SURFACE, "promote", "", force=True)
+    assert out["name"] == OTHER and out["previous"] == CHECKPOINT
+    assert registry.alias_target(lab.base, SURFACE, "champion")[0] == OTHER
+    assert registry.served_threshold(lab.base, SURFACE, registry.served_model(lab.base, SURFACE))[0] == 0.65, "its own cut"
+    event = challenger.history(lab.base)[-1]
+    assert event["forced"] is True and event["agrees"] is None and event["previous"] == CHECKPOINT
+    assert not challenger.automatic(lab.base, SURFACE), "two armed presses and a forced one are not three armed presses"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["challenger", "promote", "--surface", SURFACE, "--forc"],
+        ["challenger", "promote", "--surface", SURFACE, "--f"],
+        ["sweep", SUITE, "--app"],
+        ["registry", "register", SURFACE, CHECKPOINT, "--a", "champion"],
+    ],
+)
+def test_no_flag_is_read_from_an_abbreviation(argv, capsys):
+    from laya_lab import cli
+
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(argv)
+    assert "unrecognized arguments" in capsys.readouterr().err
+    assert cli.build_parser().parse_args(["challenger", "promote", "--surface", SURFACE, "--force"]).force is True
+
+
 def test_three_agreeing_manual_promotions_enable_auto_then_reject_stops(lab):
     for _ in range(3):
         challenger.record(lab.base, {"surface": SURFACE, "action": "promote", "automatic": False, "agrees": True})

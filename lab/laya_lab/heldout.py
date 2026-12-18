@@ -4,6 +4,7 @@ never trained on, and (with `--apply`) moved there.
     laya-lab sweep agent-open-work                           # dry run: auto labels, held-out rows
     laya-lab sweep agent-open-work --labels operator --apply  # what AGENT RACK › LAYA › RE-SWEEP runs
     laya-lab sweep agent-open-work --reset                   # back to the code's cut (AGENT RACK › LAYA › RESET)
+    laya-lab sweep agent-open-work --labels operator --apply --at 0.6 --done-at 0.3   # the operator's own cuts
 
 Which rows: owned by `laya_bridge.review_data.clean_label_rows` — never a golden case, never a key
 without text, never a row the served fine-tune trained on — so the rack's `sweep_ready`, the bridge's
@@ -23,6 +24,12 @@ labels on a ready set: Sonnet's labels trained the model, so a cut tuned on them
 teacher. A non-served model is swept on rows IT never trained on (`labelled_rows`' `scope`). `--no-heldout` sweeps
 every labelled row, trained ones too: IN-SAMPLE, so it never applies, and its report is
 `kind: "in_sample"`, which the rack's SWEEP row (`lab_files.newest_report(..., "heldout")`) never reads.
+
+THE OPERATOR'S OWN CUT. The rule prices a false ⚠️ against a missed one; an operator who prices them differently
+names the cut: `--apply --at P` writes P for the ⚠️ and `--done-at P` for the ✅, each in place of the rule's pick.
+The sweep still runs on the same rows under the same refusals, the report keeps the rule's recommendation, and
+`applied.by` is `operator`. A ✅ cut is never at or over the ⚠️ cut it is written beside: with `--at` alone, the ✅
+cut is the rule's pick under P.
 
 Every report carries κ's interval and precision/recall at the live cut (`trust`), ECE and reliability bins
 around both live cuts. On operator labels with at least `rows.SWEEP_MIN_ROWS` rows it also carries `calibration`:
@@ -146,6 +153,8 @@ def run_sweep(
     device: str = "mps",
     router: Any = None,
     reserve: bool = False,
+    cut: float | None = None,
+    done_cut: float | None = None,
 ) -> int:
     suite = SUITES[name]
     surface = suite.surface
@@ -155,6 +164,12 @@ def run_sweep(
         return 0
     if labels not in LABEL_SOURCES:
         return _refuse(f"--labels must be one of {', '.join(LABEL_SOURCES)}")
+    chosen = cut is not None or done_cut is not None
+    if chosen and not apply:
+        return _refuse("--at and --done-at write a cut: they need --apply")
+    for flag, value in (("--at", cut), ("--done-at", done_cut)):
+        if value is not None and not 0 < value < 1:
+            return _refuse(f"{flag} is a p between 0 and 1 (got {value})")
     fold = require_sources(base, surface)
     target, path = resolve_model(base, surface, model)
     resolved = resolve_labels(labels, base, surface, fold)
@@ -196,7 +211,12 @@ def run_sweep(
     best_kappa = next(entry["kappa"] for entry in sweep if entry["threshold"] == picked["at"])
     live_done, done_source = served_done_threshold(base, surface, target, code=suite.done_threshold)
     done_sweep = [at_done_cut(probabilities, expected, cut) for cut in SWEEP_DONE]
-    done_pick = pick_done_cut(done_sweep, suite.false_done_cost, picked["at"])
+    open_at = picked["at"] if cut is None else cut
+    done_pick = pick_done_cut(done_sweep, suite.false_done_cost, open_at)
+    done_at = done_pick["at"] if done_cut is None else done_cut
+    if chosen and done_at is not None and done_at >= open_at:
+        return _refuse(f"the ✅ cut ({done_at}) must sit under the ⚠️ cut ({open_at})")
+    kappa_at = best_kappa if cut is None else at_cut(probabilities, expected, open_at)["kappa"]
     operator_calibration = None
     if resolved == "operator" and len(clean.rows) >= rows.SWEEP_MIN_ROWS:
         teacher = {row["key"]: row["open"] for row in model_labels(base)}
@@ -210,10 +230,12 @@ def run_sweep(
     applied: Any = False
     if apply:
         applied = {
-            "at": picked["at"],
-            "done_at": done_pick["at"],
+            "at": open_at,
+            "done_at": done_at,
             "previous": {"at": live, "source": source, "done_at": live_done, "done_source": done_source},
         }
+        if chosen:
+            applied["by"] = "operator"
     # κ beside `best` is κ AT best: what the rack pairs them as, and what `threshold_entry` records on apply.
     report = lab_files.heldout_report_head(at, name, target, resolved, len(clean.rows), picked["at"], best_kappa)
     if not heldout:
@@ -265,7 +287,7 @@ def run_sweep(
             base,
             surface,
             lab_files.threshold_entry(
-                picked["at"], target, checkpoint["name"], at, resolved, len(clean.rows), best_kappa, report_name, done_pick["at"]
+                open_at, target, checkpoint["name"], at, resolved, len(clean.rows), kappa_at, report_name, done_at
             ),
         )
 
@@ -341,6 +363,7 @@ def sweep_lines(report: dict[str, Any]) -> list[str]:
         lines.append(
             f"  {verb} {applied['at']}{done_note} for {report['model']} (was {previous['at']}, {previous['source']}); "
             "the rack reads it on its next verdict"
+            + (f" · the operator's cut: the rule recommends {rec['at']}" if applied.get("by") == "operator" else "")
         )
     elif in_sample:
         lines.append("  IN-SAMPLE: trained rows included, so this cut is never applied")
