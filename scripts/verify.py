@@ -116,6 +116,7 @@ def source_checks() -> list[Check]:
         audit("architecture"),
         *scans(),
         Check("duplicates", (PY, "scripts/duplication.py", "--strict")),
+        Check("context", (PY, "scripts/context_budget.py", "--check")),
     ]
 
 

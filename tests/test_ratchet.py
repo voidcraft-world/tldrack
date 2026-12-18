@@ -77,6 +77,44 @@ def test_a_missing_baseline_is_empty_and_a_malformed_one_is_an_error(tmp_path):
             ratchet.load(tmp_path / "bad.json")
 
 
+def flags(*given: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    ratchet.add_flags(parser)
+    return parser.parse_args(list(given))
+
+
+def test_settle_judges_a_run_and_writes_nothing_without_a_flag(tmp_path):
+    path = tmp_path / "beds-baseline.json"
+    ratchet.save(path, {"herbs": 5, "roots": 9})
+    before = path.read_text()
+    baseline, risen, dropped = ratchet.settle(path, {"herbs": 7, "roots": 4}, flags())
+    assert (baseline, risen, dropped) == ({"herbs": 5, "roots": 9}, ["herbs"], ["roots"])
+    assert path.read_text() == before
+
+
+def test_settle_with_tighten_banks_the_drops_keeps_the_rise_and_reports_no_drop(tmp_path):
+    path = tmp_path / "beds-baseline.json"
+    ratchet.save(path, {"herbs": 5, "roots": 9})
+    baseline, risen, dropped = ratchet.settle(path, {"herbs": 7, "roots": 4}, flags("--tighten"))
+    assert (baseline, risen, dropped) == ({"herbs": 5, "roots": 4}, ["herbs"], [])
+    assert ratchet.load(path) == {"herbs": 5, "roots": 4}
+
+
+def test_settle_with_record_writes_today_s_counts_a_rise_included(tmp_path):
+    path = tmp_path / "beds-baseline.json"
+    ratchet.save(path, {"herbs": 5})
+    baseline, risen, dropped = ratchet.settle(path, {"herbs": 7, "vines": 2}, flags("--record"))
+    assert (baseline, risen, dropped) == ({"herbs": 7, "vines": 2}, [], [])
+    assert ratchet.load(path) == {"herbs": 7, "vines": 2}
+
+
+def test_settle_passes_a_rise_inside_the_tolerance(tmp_path):
+    path = tmp_path / "beds-baseline.json"
+    ratchet.save(path, {"herbs": 100})
+    assert ratchet.settle(path, {"herbs": 102}, flags(), tolerance=0.02)[1] == []
+    assert ratchet.settle(path, {"herbs": 103}, flags(), tolerance=0.02)[1] == ["herbs"]
+
+
 def test_the_report_names_each_rise_with_its_details_then_the_drops():
     counts = {"a.py": 3, "new.py": 1}
     baseline = {"a.py": 2, "gone.py": 4}

@@ -40,6 +40,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate: a result at level `error`, or with a security severity of 7.0 and up, fails, GitHub's own bar (`codeql.yml` owns why) | GitHub's code-scanning alerts |
 | Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
 | Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
+| Context budget | `scripts/context_budget.py` | `python3 scripts/context_budget.py --check` | `ci.yml` `lint`, among the source checks | gate | `tests/context-baseline.json`, per text |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
 | Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml` | report until seven green days on `main`: the earliest is 2026-12-11 01:51 UTC, seven days after its first green run there, then a gate | none: pass or fail |
 | `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | inside the unit suites of `bridge` and `ui` | the `python` and `node` jobs | gate | the key list itself |
@@ -171,6 +172,10 @@ both read the same gate.
     owned by `scripts/covered.py` — see the note there.
 - **Bytes** are the gzip bytes each page loads first, per page. A rise within 2% or 2 KiB of the baseline,
   whichever is larger, is not counted, so a small change to a page does not need a `--record`.
+- **Context bytes** are the UTF-8 bytes of each text the rack puts into an agent's context (a guide, a skill,
+  a hook's answer, a first prompt), per text. The same tree always gives the same bytes, so the slack is zero:
+  a text one byte longer takes a `--record`, and its commit says what the agent gains for it. What is counted
+  and how a built text is measured: owned by `scripts/context_budget.py` — see the note there.
 - **Milliseconds** are the median of the run's repeats, compared only with a baseline of the same machine
   label. A rise within 20% is not counted.
 - **The soak's counts**, what flat means and the warm-up: owned by `scripts/soak.py` — see the note there.
@@ -224,7 +229,7 @@ Run `python3 scripts/verify.py --list` to inspect the commands without running t
 | `python3 scripts/verify.py` | All local checks, including unit tests, types, coverage, install, browser journeys, packaging and size |
 | `python3 scripts/verify.py --quick` | Purity, Ruff lint and layout, standard Oxlint |
 | `python3 scripts/verify.py --lint` | All source checks plus the workflow audit |
-| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication and repository scans |
+| `python3 scripts/verify.py --source` | The lint job in CI. Ruff, both Oxlint passes, Vue ESLint, Prettier, duplication, repository scans and the context budget |
 | `python3 scripts/verify.py --scans` | Gitleaks, Knip, documentation, Python, history and Deptry |
 | `python3 scripts/verify.py --architecture` | Python imports, shared contracts, schema declarations and release contents |
 | `python3 scripts/verify.py --maintenance` | Documentation drift, aging code, unused assets, tests, exceptions, suppressions, spelling and Markdown |

@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import ROOT
-from ratchet import add_flags, compare, load, report, save, tighten
+from ratchet import add_flags, markdown, report, settle
 
 BASELINE = ROOT / "tests" / "size-baseline.json"
 CONFIG = ROOT / "ui" / "vite.config.ts"
@@ -113,23 +113,10 @@ def measure(dist: Path, page_files: Mapping[str, str] | None = None) -> dict[str
 
 def summary(sizes: Mapping[str, int], baseline: Mapping[str, float], risen: Sequence[str], dropped: Sequence[str]) -> str:
     """The run summary in Markdown: each page against its baseline, and what rose past the tolerance."""
-    lines = [
-        "### Bundle size: gzip bytes each page loads first",
-        "",
-        "| page | bytes | baseline | change | |",
-        "|---|--:|--:|--:|---|",
-    ]
-    for name, size in sizes.items():
-        allowed = baseline.get(name)
-        change = "new" if allowed is None else f"{size - allowed:+,.0f}"
-        mark = "risen" if name in risen else ""
-        lines.append(f"| {name} | {size:,} | {'' if allowed is None else f'{allowed:,.0f}'} | {change} | {mark} |")
     said = report(
         risen, dropped, sizes, baseline, name="bundle_size", unit="bytes", keys="pages", tolerance=TOLERANCE, slack=SLACK
     )
-    if said:
-        lines += ["", "**Against the baseline**", "", "```", said, "```"]
-    return "\n".join(lines)
+    return markdown("Bundle size: gzip bytes each page loads first", "page", "bytes", sizes, baseline, risen, said)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,14 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         print(f"bundle_size: {error}", file=sys.stderr)
         return 2
-    baseline = load(BASELINE)
-    risen, dropped = compare(sizes, baseline, tolerance=TOLERANCE, slack=SLACK)
+    baseline, risen, dropped = settle(BASELINE, sizes, args, tolerance=TOLERANCE, slack=SLACK)
     if args.tighten or args.record:
-        baseline = dict(sizes) if args.record else tighten(sizes, baseline)
-        save(BASELINE, baseline)
         print(f"bundle_size: baseline holds {len(baseline)} numbers, each page and the total\n")
-        risen, dropped = compare(sizes, baseline, tolerance=TOLERANCE, slack=SLACK)
-    print(summary(sizes, baseline, risen, [] if args.tighten else dropped))
+    print(summary(sizes, baseline, risen, dropped))
     return 1 if args.check and risen else 0
 
 
