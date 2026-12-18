@@ -146,3 +146,15 @@ def test_the_tree_s_own_baseline_names_every_text_measured_here() -> None:
     """A text added to the registry without a `--record` would be held at 0 and fail in CI, late."""
     baseline = json.loads(context_budget.BASELINE.read_text())
     assert set(files(context_budget.ROOT)) | set(RENDERED) == set(baseline)
+
+
+def test_no_file_text_of_this_tree_is_longer_than_its_baseline() -> None:
+    """The same judgement `--check` makes in the lint job, for the texts that are files: it needs no
+    environment, so an edit to a guide or a skill fails here, next to the edit, and not only in CI."""
+    baseline = json.loads(context_budget.BASELINE.read_text())
+    sizes = files(context_budget.ROOT)
+    risen, _dropped = compare(sizes, {key: baseline[key] for key in sizes if key in baseline})
+    grown = [f"{key}: {sizes[key]:,} bytes, the baseline allows {baseline.get(key, 0):,}" for key in risen]
+    assert not grown, (
+        "longer than its baseline; if the agent gains from it, run scripts/context_budget.py --record:\n" + "\n".join(grown)
+    )
