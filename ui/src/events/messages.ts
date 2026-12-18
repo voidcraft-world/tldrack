@@ -1,9 +1,9 @@
 /**
- * The three messages a page and the terminal frame beside it post to each other, and the one rule
+ * The messages a page and the terminal frame beside it post to each other, and the one rule
  * every `postMessage` name of the rack follows (`message_is`, below).
  *
  * The strings are a contract with the bridge: `bridge/tldrack/index_patch.py`, the script the
- * bridge injects into ttyd's page, spells the same three. A string changed here and not there is
+ * bridge injects into ttyd's page, spells the same names. A string changed here and not there is
  * a font control or a key bar that does nothing, with no error anywhere.
  */
 
@@ -24,7 +24,9 @@ export function message_is(data: unknown, name: string): boolean {
     );
 }
 
-/** page → terminal: `{ type, fontSize }`. xterm resizes in place; the socket stays open. */
+/** Terminal → rack. Only normalised row positions and shell integration results. */
+export const MESSAGE_TERMINAL_FX = 'tldrack-terminal-fx';
+/** page → terminal: `{ type, font_size?, fx? }`. xterm resizes in place; the socket stays open. */
 export const MESSAGE_TERMINAL_CONFIG = 'tldrack-terminal-config';
 /** terminal → page: `{ type, step }` for ⌘/Ctrl + = / − / 0, which the patched page consumes. */
 export const MESSAGE_TERMINAL_FONT_STEP = 'tldrack-terminal-font-step';

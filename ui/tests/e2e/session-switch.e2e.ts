@@ -24,6 +24,7 @@ import {
     occurrences,
     eventually,
     open_rack,
+    open_page,
     row_names,
     select_row,
     spawn_shell,
@@ -102,6 +103,35 @@ describe('a session switch', () => {
             const frame = await select_and_wait(session);
             await type_in_terminal(page, frame, `echo ${MARKERS[session]}`);
             await terminal_holds(frame, MARKERS[session]!, 2);
+        }
+    });
+
+    test('Terminal FX follows settings across tabs without navigating the terminal', async () => {
+        const shell = await terminal_ready(page, FIRST);
+        const settings = await open_page('settings.html#terminal-fx');
+        let navigations = 0;
+        const count = (frame: Frame) => {
+            if (frame === shell) navigations++;
+        };
+        page.on('framenavigated', count);
+        try {
+            await settings.getByRole('button', { name: 'Precision', exact: true }).click();
+            await page.bringToFront();
+            await page.locator('.terminal-fx').waitFor();
+            await shell.locator('.xterm-screen').hover();
+            await page.locator('.fx-focus').waitFor();
+            await type_in_terminal(page, shell, 'echo fx-verified');
+            await terminal_holds(shell, 'fx-verified', 2);
+            await page.locator('.fx-heat[style*="top"]').waitFor();
+            await settings.getByRole('button', { name: 'Cyberdeck', exact: true }).click();
+            await page.locator('.terminal-fx canvas').waitFor();
+            await settings.getByRole('button', { name: 'Native', exact: true }).click();
+            await page.locator('.terminal-fx').waitFor({ state: 'detached' });
+            assert.equal(navigations, 0);
+            assert.deepEqual(watch(settings).problems(), []);
+        } finally {
+            page.off('framenavigated', count);
+            await settings.close();
         }
     });
 

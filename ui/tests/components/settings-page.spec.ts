@@ -160,3 +160,32 @@ test('discarding a pending plugin change restores only the saved switch and neve
     expect(page.find('.st-sample').exists()).toBe(false);
     expect(page.get('input[role=switch]').attributes('aria-label')).toBe('Devices');
 });
+
+test('Terminal FX saves custom levels across preset switches and resets without bridge writes', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const context = vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);
+    try {
+        const { page, writes } = await open_settings('terminal-fx');
+        const preset = page.get('select[aria-label="Terminal FX preset"]');
+        const choose = (label:string) => page.findAll('.fx-presets button').find(b=>b.text() === label)!.trigger('click');
+        expect(page.find('.terminal-fx').exists()).toBe(false);
+        await choose('Precision');
+        expect(page.get('#fx-heat').element).toHaveProperty('value','68');
+        expect(context).not.toHaveBeenCalled();
+        await page.get('#fx-heat').setValue(19);
+        await page.get('#fx-intensity').setValue(40);
+        expect(preset.element).toHaveProperty('value','custom');
+        await preset.setValue('retro');
+        expect(page.find('.fx-scan').exists()).toBe(true);
+        expect(page.get('pre').element.style.filter).toContain('url');
+        await choose('Custom');
+        expect(page.get('#fx-heat').element).toHaveProperty('value','19');
+        expect(page.get('pre').element.style.filter).toBe('');
+        await page.get('select[aria-label="Preview state"]').setValue('error');
+        expect(page.text()).toContain('Layout check failed');
+        await page.get('.fx-caption button').trigger('click');
+        await page.get('.fx-tab .fx-heading button').trigger('click');
+        expect(page.find('.terminal-fx').exists()).toBe(false);
+        expect(writes).toEqual([]);
+    } finally { context.mockRestore(); }
+});

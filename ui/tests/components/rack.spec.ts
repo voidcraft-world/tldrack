@@ -239,3 +239,30 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     await card.get('.session').trigger('click');
     expect(send).toHaveBeenCalledWith('select', item.session, undefined);
 });
+
+test('changing Terminal FX never replaces the iframe and the master switch suppresses the layer', async () => {
+    const view = mount(AgentRackWindow, {attachTo: document.body});
+    await update();
+    const frame = view.get<HTMLIFrameElement>('iframe.rack-window__term').element;
+    const key = 'tldrack:terminal-fx-v1';
+    window.dispatchEvent(new StorageEvent('storage',{key,newValue:JSON.stringify({preset:'precision'})}));
+    await nextTick();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(view.find('.terminal-fx').exists()).toBe(true);
+    const point = async (origin:string,focus:number) => {
+        window.dispatchEvent(new MessageEvent('message',{origin,source:frame.contentWindow,data:{type:'tldrack-terminal-fx',focus}}));
+        await nextTick();
+    };
+    await point('https://elsewhere.example',.5);
+    expect(view.find('.fx-focus').exists()).toBe(false);
+    await point(new URL(frame.src).origin,1.2);
+    expect(view.find('.fx-focus').exists()).toBe(false);
+    await point(new URL(frame.src).origin,.4);
+    expect(view.get('.fx-focus').attributes('style')).toContain('40%');
+    window.dispatchEvent(new StorageEvent('storage',{key:'tldrack:rack-prefs-v1',newValue:JSON.stringify({office:false,effects:false})}));
+    await nextTick();
+    expect(view.find('.terminal-fx').exists()).toBe(false);
+    expect(view.get('iframe.rack-window__term').element).toBe(frame);
+    view.unmount();
+});
