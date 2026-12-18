@@ -2204,3 +2204,181 @@ def test_the_overnight_run_wakes_pages_waits_for_merge_and_delivers_every_charac
     for private in (QUESTION, ANSWER, NOTE[:40], NOTE[-40:], "tldrack-ops-"):
         assert private not in text
     print(text)
+
+
+# ── a turn a lead's tell started (watcher.py § LIVE CHILDREN, second paragraph) ──────────────────────────
+
+
+def told_facts(row_state="free", *, told=7, at=60.0, reported_at=None, **worker):
+    row = {"live": True, "state": row_state, "lineage": {"id": WORKER, "parent_id": ID}}
+    tell = {"id": told, "at": at} if told else None
+    return worker_facts(row, {"stage": "ready", "head": "a" * 40, **worker}, told=tell, reported_at=reported_at)
+
+
+def settled_before_the_tell(state="reported", **worker):
+    """A step past its work (its report already heard) whose last settle was at 50, before any tell."""
+    seen = told_facts(told=None, **worker)
+    s, events = walk([(50.0, seen)], step(state, observed={**seen, "worker_live": True}))
+    assert events == [] and s["observed"]["settled_at"] == 50.0
+    return s
+
+
+def test_a_turn_a_tell_started_on_a_reported_step_wakes_the_lead_once_with_the_tell():
+    s = settled_before_the_tell()
+    s, events = walk(
+        [
+            (61.0, told_facts("busy")),
+            (66.0, told_facts("free")),
+            (66.0 + IDLE_SETTLE_SECONDS - 1, told_facts("free")),
+        ],
+        s,
+    )
+    assert events == [], "free shorter than the settle is not done"
+    s, events = walk([(66.0 + IDLE_SETTLE_SECONDS, told_facts("free"))], s)
+    assert events == [("tell_done", {"tell": "T-7"})]
+    assert s["observed"]["told_announced"] == 7
+    _, events = walk([(9999.0, told_facts("free")), (99999.0, told_facts("free"))], s)
+    assert events == [], "a second identical tick gives none"
+
+
+@pytest.mark.parametrize("state", ["ready", "published", "reported"])
+def test_every_state_past_its_work_hears_the_turn_end(state):
+    s = settled_before_the_tell(state)
+    _, events = walk([(61.0, told_facts("busy")), (66.0, told_facts("free")), (200.0, told_facts("free"))], s)
+    assert kinds(events) == ["tell_done"]
+
+
+def test_the_same_turn_without_a_tell_gives_none():
+    s = settled_before_the_tell()
+    _, events = walk(
+        [(61.0, told_facts("busy", told=None)), (66.0, told_facts("free", told=None)), (200.0, told_facts("free", told=None))], s
+    )
+    assert events == []
+
+
+def test_a_turn_too_short_for_any_tick_is_still_heard():
+    """The delivery itself is the proof a turn started: no busy sample is needed."""
+    s = settled_before_the_tell()
+    s, events = walk([(61.0, told_facts("free")), (61.0 + IDLE_SETTLE_SECONDS - 1, told_facts("free"))], s)
+    assert events == [], "the settle counts from the tell, never from the idle before it"
+    _, events = walk([(61.0 + IDLE_SETTLE_SECONDS, told_facts("free"))], s)
+    assert kinds(events) == ["tell_done"]
+
+
+def test_a_worker_that_reports_again_gives_no_tell_done():
+    s = settled_before_the_tell("ready")
+    s, events = walk([(61.0, told_facts("busy")), (66.0, told_facts("free", head="b" * 40))], s)
+    assert kinds(events) == ["ready"], "the new head wakes as `ready`"
+    _, events = walk([(200.0, told_facts("free", head="b" * 40))], s)
+    assert events == []
+
+
+@pytest.mark.parametrize("at", [60.0, 63.0])
+def test_a_report_or_question_recorded_since_the_tell_gives_no_tell_done(at):
+    """`reported_at`: a report step's second `ready`, or a question already answered, both recorded after the tell."""
+    s = settled_before_the_tell()
+    _, events = walk(
+        [(61.0, told_facts("busy")), (66.0, told_facts("free", reported_at=at)), (200.0, told_facts("free", reported_at=at))], s
+    )
+    assert events == []
+
+
+def test_a_report_before_the_tell_does_not_hide_it():
+    s = settled_before_the_tell()
+    _, events = walk(
+        [
+            (61.0, told_facts("busy", reported_at=40.0)),
+            (66.0, told_facts("free", reported_at=40.0)),
+            (200.0, told_facts("free", reported_at=40.0)),
+        ],
+        s,
+    )
+    assert kinds(events) == ["tell_done"]
+
+
+def test_a_worker_that_asks_gives_no_tell_done():
+    s = settled_before_the_tell()
+    s, events = walk_asked([(61.0, told_facts("busy")), (66.0, told_facts("free")), (200.0, told_facts("free"))], s)
+    assert events == [] and s["observed"]["active"] is False, "the question consumed the latch"
+
+
+def test_a_working_step_with_a_tell_still_gets_stopped_and_no_tell_done():
+    s = settled_before_the_tell("working", stage="implement")
+    _, events = walk(
+        [
+            (61.0, told_facts("busy", stage="implement")),
+            (66.0, told_facts("free", stage="implement")),
+            (200.0, told_facts("free", stage="implement")),
+        ],
+        s,
+    )
+    assert kinds(events) == ["stopped"]
+
+
+def test_unknown_after_a_restart_starts_the_settle_again_and_the_event_still_fires_once():
+    s = settled_before_the_tell()
+    s, events = walk(
+        [
+            (61.0, told_facts("busy")),
+            (66.0, told_facts("free")),
+            (70.0, told_facts("unknown")),  # a bridge restart: the new StatusStore knows nothing yet
+            (75.0, told_facts("free")),
+            (75.0 + IDLE_SETTLE_SECONDS - 1, told_facts("free")),
+        ],
+        s,
+    )
+    assert events == [], "unknown is a break: the settle starts again"
+    s, events = walk([(75.0 + IDLE_SETTLE_SECONDS, told_facts("free")), (9999.0, told_facts("free"))], s)
+    assert kinds(events) == ["tell_done"]
+
+
+def test_an_observed_row_from_before_tell_done_hears_no_old_tell():
+    """An `observed` an older bridge wrote has no `settled_at`: every tell delivered before counts as heard."""
+    old = {k: v for k, v in told_facts(told=None).items() if k not in ("told", "reported_at")}
+    old.update(active=False, active_stage=None, idle_since=None, started=True, seen_at=1.0, never_started=False)
+    _, events = walk(
+        [(100.0, told_facts("free")), (200.0, told_facts("busy")), (300.0, told_facts("free")), (400.0, told_facts("free"))],
+        step("reported", observed=old),
+    )
+    assert events == []
+
+
+def test_a_newer_tell_after_one_was_announced_is_heard_too():
+    s = settled_before_the_tell()
+    s, events = walk([(61.0, told_facts("busy")), (66.0, told_facts("free")), (200.0, told_facts("free"))], s)
+    assert kinds(events) == ["tell_done"]
+    nine = told_facts("free", told=9, at=290.0)
+    _, events = walk([(300.0, told_facts("busy", told=9, at=290.0)), (305.0, nine), (400.0, nine)], s)
+    assert events == [("tell_done", {"tell": "T-9"})]
+
+
+def test_a_reported_worker_told_by_its_lead_wakes_it_with_the_tell_and_the_stall_clock_counts_it(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    session = worker_appears(service, fake, lead, "S1", run_id)
+    service.tick()  # the brief goes
+    branch = service.runs.step(run_id, "S1")["branch"]
+    fake.worktree.worker(branch).update(stage="ready", head=H1)
+    clock.now += 5.0
+    service.tick()
+    assert service.runs.step(run_id, "S1")["state"] == "ready"
+    ok(service.handle("status", {}, lead))  # the lead has heard `ready`
+    row = next(r for r in fake.rows if r["session"] == session)
+    row["state"] = "free"
+    clock.now += 60.0
+    service.tick()
+
+    answer = ok(service.handle("tell", {"step": "S1", "text": "rename the flag"}, lead))
+    assert answer["outcome"] == DELIVERED
+    for state, seconds in (("busy", 5.0), ("free", 5.0), ("free", IDLE_SETTLE_SECONDS), ("free", 60.0)):
+        row["state"] = state
+        clock.now += seconds
+        service.tick()
+    done = [e for e in service.runs.history(run_id, 500) if e["kind"] == "tell_done"]
+    assert [(e["step_id"], e["detail"]) for e in done] == [("S1", {"tell": answer["id"]})]
+    assert done[0]["wakes"], "tell_done wakes"
+    assert done[0]["id"] in {e["id"] for e in service.runs.unwoken(run_id)} or done[0]["woken_at"], (
+        "an unheard tell_done is what the stall clock reads (lead/stall.py: every event in WAKING)"
+    )
+    assert "S1 finished the turn your tell " + answer["id"] + " started" in "\n".join(t for _, t in fake.typed)

@@ -282,6 +282,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         return f"{d.get('decision')} dismissed"
     if kind == "stopped":
         return f"{step} stopped without reporting"
+    if kind == "tell_done":
+        return f"{step} finished the turn your tell {d.get('tell')} started"
     if kind == "blocked":
         return f"{step} blocked"
     if kind == "gone":

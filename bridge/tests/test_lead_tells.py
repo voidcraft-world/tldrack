@@ -456,3 +456,41 @@ def test_a_tell_refused_after_its_queue_leaves_no_told_event_and_moves_no_step(r
     assert service.runs.step(run_id, "S1")["state"] == "reopened"
     told_events = [e for e in service.runs.history(run_id, 200) if e["kind"] == "told"]
     assert all(e["detail"].get("tell") != body["id"] for e in told_events)
+
+
+# ── the turn a tell started (lead/watcher.py § LIVE CHILDREN) ─────────────────────────────────────────────
+
+
+def test_next_wake_hands_tell_done_to_a_wait_armed_before_the_tell(tmp_path):
+    from lead_fakes import H1
+    from tldrack.lead.watcher import IDLE_SETTLE_SECONDS
+
+    service, fake, clock = build(tmp_path)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker = worker_appears(service, fake, lead, "S1", run_id)
+    service.tick()  # the brief goes
+    fake.worktree.worker(service.runs.step(run_id, "S1")["branch"]).update(stage="ready", head=H1)
+    service.tick()
+    assert service.runs.step(run_id, "S1")["state"] == "ready"
+    ok(service.handle("status", {}, lead))  # `ready` is heard
+    row = next(r for r in fake.rows if r["session"] == worker)
+    row["state"] = "free"
+    clock.now += 60.0
+    service.tick()
+    cursor = service.runs.history(run_id, 1)[0]["id"]
+    wait = {"waiter": "after-ready", "slice": 0, "after": cursor}
+    assert ok(service.handle("wait", {**wait, "first": True}, lead))["event"] is None, "armed, nothing new yet"
+
+    _, answer = told(service, lead, {"step": "S1", "text": "rename the flag"})
+    assert answer["outcome"] == DELIVERED
+    assert service.runs.next_wake(run_id, cursor) is None, "`told` never wakes the lead that sent it"
+    for state, seconds in (("busy", 5.0), ("free", 5.0), ("free", IDLE_SETTLE_SECONDS)):
+        row["state"] = state
+        clock.now += seconds
+        service.tick()
+    news = service.runs.next_wake(run_id, cursor)
+    assert news is not None and news["kind"] == "tell_done" and news["detail"] == {"tell": answer["id"]}
+    wake = ok(service.handle("wait", wait, lead))
+    assert wake["event"]["kind"] == "tell_done"
+    assert f"S1 finished the turn your tell {answer['id']} started" in wake["text"]
