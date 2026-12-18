@@ -90,6 +90,18 @@ open. What it shows and what each press does: `../plugins/worktree/README.md` §
 layout is owned by `src/engine/terminal/repo-scene-logic.ts`, the buttons by
 `src/agent-office/repo-verbs.ts`, and what a press does by `src/agent-rack/repo-owner.ts`.
 
+### Shader effects
+
+Settings → Features → Shader effects controls both views in this browser. LITE switches effects off.
+
+- In OFFICE, **Team links** traces the family under the pointer or the selected session’s family.
+  Mint flows toward workers and amber returns from workers marked done or waiting. Choose **Standard** to hide links.
+- **Activity**, **Context** and **CPU** show heat from blue to yellow to white. Activity counts changed
+  observations over the past minute. Context shows the percentage used. CPU uses the DEVICES sample.
+  Hover for the value. Red stripes mark a session that needs you. Missing samples leave the usual colours in place.
+- In REPO, **Merge Singularity** sends a copy of the branch island to the base when the same open PR
+  changes to merged while you watch. The branch stays selectable. Reduced motion holds team links still and skips the merge animation.
+
 ## The activity board
 
 The selected session's activity view uses TLDRack's own rectangular SVG board: grouped tool tiles,

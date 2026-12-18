@@ -30,19 +30,21 @@ const THROWS: RackPrefsStorage = {
 };
 
 describe('rack prefs', () => {
-    it('defaults to the rack as it was: office on and sharp, motion on', () => {
-        assert.deepEqual(DEFAULT_RACK_PREFS, { office: true, office_quality: 'sharp', motion: true });
+    it('defaults to sharp office rendering with motion and effects', () => {
+        assert.deepEqual(DEFAULT_RACK_PREFS, { office: true, office_quality: 'sharp', motion: true, effects: true });
         assert.deepEqual(parse_rack_prefs(null), DEFAULT_RACK_PREFS);
     });
 
     it('reads each field on its own, so one bad field keeps the others', () => {
-        assert.deepEqual(parse_rack_prefs('{"office":false,"office_quality":"light","motion":false}'), LITE_RACK_PREFS);
+        assert.deepEqual(parse_rack_prefs('{"office":false,"office_quality":"light","motion":false,"effects":false}'), LITE_RACK_PREFS);
         assert.deepEqual(parse_rack_prefs('{"office":"no","office_quality":"light"}'), {
+            effects: true,
             office: true,
             office_quality: 'light',
             motion: true,
         });
         assert.deepEqual(parse_rack_prefs('{"office_quality":"ultra","motion":false}'), {
+            effects: true,
             office: true,
             office_quality: 'sharp',
             motion: false,
@@ -53,6 +55,8 @@ describe('rack prefs', () => {
 
     it('round-trips through storage and stores only its own fields', () => {
         const storage = memory();
+        assert.equal(parse_rack_prefs('{"effects":0}').effects, true);
+        assert.equal(same_rack_prefs(DEFAULT_RACK_PREFS, { ...DEFAULT_RACK_PREFS, effects: false }), false);
         const extra = { ...LITE_RACK_PREFS, stray: 1 } as RackPrefs;
         assert.equal(save_rack_prefs(extra, storage), true);
         assert.equal(storage.data.get(RACK_PREFS_KEY), JSON.stringify(LITE_RACK_PREFS));

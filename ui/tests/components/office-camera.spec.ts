@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Vector3, type Object3D, type PerspectiveCamera } from 'three';
+import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import AgentOfficeView from '../../src/agent-office/AgentOfficeView.vue';
 
 let view: PerspectiveCamera;
@@ -28,7 +29,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-test('the canvas owns flight, stops on blur and returns from screen focus without selecting a session', async () => {
+function setup_camera() {
     let frame: FrameRequestCallback;
     vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
         frame = fn;
@@ -64,6 +65,11 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
         strokeText() {},
         scale() {},
     } as unknown as CanvasRenderingContext2D);
+    return (now: number) => frame(now);
+}
+
+test('the canvas owns flight, stops on blur and returns from screen focus without selecting a session', async () => {
+    const frame = setup_camera();
     const rack = { sessions: [{ session: 'alpha', state: 'busy' as const, live: true }], focused: null, reachable: true, frozen: false };
     const page = mount(AgentOfficeView, { attachTo: document.body, props: { rack, embedded: true } });
     const canvas = page.get('canvas').element;
@@ -72,6 +78,7 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     const key = (code: string, target: EventTarget = canvas, ctrlKey = false) =>
         target.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey, bubbles: true, cancelable: true }));
     let now = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const tick = () => frame((now += 50));
     expect(key('KeyW', document.body)).toBe(true);
     expect(key('KeyW', canvas, true)).toBe(true);
@@ -142,4 +149,44 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     expect(page.emitted('select')).toBeUndefined();
     page.unmount();
     expect(key('KeyW', document.body)).toBe(true);
+});
+
+test('links follow the first rack and release their geometry on a live effects change', async () => {
+    const frame = setup_camera();
+    const page = mount(AgentOfficeView, { props: { rack: null, embedded: true } });
+    const sessions = [
+        { session: 'lead', live: true, state: 'busy' as const, lineage: { id: 'a' } },
+        { session: 'worker', live: true, state: 'done' as const, lineage: { id: 'b', parent_id: 'a' } },
+    ];
+    await page.setProps({ rack: { sessions, focused: 'lead', reachable: true, frozen: false } });
+    frame(performance.now() + 100);
+    const links = drawn.getObjectByName('office-dependencies') as import('three').Mesh;
+    expect(links.geometry.index?.count).toBe(192);
+    const released = vi.fn();
+    links.geometry.addEventListener('dispose', released);
+    const lens = '[aria-label="Office vision"]';
+    const change = (effects: boolean) =>
+        window.dispatchEvent(
+            new StorageEvent('storage', {
+                key: RACK_PREFS_KEY,
+                newValue: JSON.stringify({ effects }),
+            })
+        );
+    change(false);
+    await page.vm.$nextTick();
+    expect(released).toHaveBeenCalledOnce();
+    expect(page.find(lens).exists()).toBe(false);
+    change(true);
+    await page.vm.$nextTick();
+    await page.get(lens).setValue('context');
+    expect(drawn.getObjectByName('office-dependencies')).toBeUndefined();
+    expect(page.text()).toContain('100%');
+    await page.setProps({ rack: { sessions, focused: 'lead', reachable: true, frozen: false, repo: { open: false, view: null } } });
+    const repo = page.get('[aria-label="Office or repository view"]');
+    await repo.trigger('click');
+    expect(page.find(lens).exists()).toBe(false);
+    expect(page.emitted('repo')?.[0]).toEqual(['{"verb":"open"}']);
+    await repo.trigger('click');
+    expect(page.get<HTMLSelectElement>(lens).element.value).toBe('context');
+    page.unmount();
 });

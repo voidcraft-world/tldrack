@@ -66,6 +66,7 @@ export interface OfficeAgent {
     detail: string | null;
     /** The first desk of a family room. */
     lead: boolean;
+    parent?: string;
     /** The rack's live pane is on this session. */
     focused: boolean;
     /** Decisions its run has waiting on the operator now; 0 for any session that leads none. */
@@ -267,6 +268,10 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
         // gone and left the children (the room keeps the lead's name).
         if (members.length > 1 || root.missing) {
             const lead_label = root.missing ? (root.entry.auto_name ?? 'parent closed') : root.entry.auto_name || root.entry.session;
+            const parents = new Map<string, string>();
+            for (const node of members) {
+                for (const child of node.children) parents.set(child.id, node.entry.session);
+            }
             const [first, ...rest] = members;
             teams.push({
                 key: `team:${root.id}`,
@@ -274,7 +279,7 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
                 kind: 'team',
                 agents: [
                     to_agent(first.entry, !root.missing, focused),
-                    ...rest.map((node) => to_agent(node.entry, false, focused)).sort(by_name),
+                    ...rest.map((node) => ({ ...to_agent(node.entry, false, focused), parent: parents.get(node.id) })).sort(by_name),
                 ],
             });
             continue;

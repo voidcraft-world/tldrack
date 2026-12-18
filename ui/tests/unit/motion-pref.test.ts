@@ -82,11 +82,11 @@ describe('follow_motion_pref', () => {
         let stopped = false;
         const stop = motion.follow_motion_pref(
             gate,
-            () => ({ office: true, office_quality: 'sharp', motion: false }),
+            () => ({ office: true, office_quality: 'sharp', motion: false, effects: true }),
             (fn) => { on_change = fn; return () => { stopped = true; }; },
         );
         assert.equal(gate.enabled, false);
-        on_change({ office: false, office_quality: 'light', motion: true });
+        on_change({ office: false, office_quality: 'light', motion: true, effects: false });
         assert.equal(gate.enabled, true);
         stop();
         assert.equal(stopped, true);

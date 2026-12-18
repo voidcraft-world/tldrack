@@ -12,11 +12,12 @@
  *                   nothing renders per frame.
  *   office_quality  `sharp` supersamples (`agent-office/office-render-quality.ts`); `light` draws
  *                   at one device pixel per pixel and at half the frame rate.
+ *   effects         thermal and dependency views in OFFICE and merge animation in REPO.
  *   motion          the FUI transitions (`fui-motion-flags.ts` `enabled`). The WORK scanner keeps
  *                   running either way — see the note there.
  *
  * Storage can be missing or throw (a private window, blocked site data): every read and write is
- * guarded, and the page then draws the defaults, which are the rack as it was before this file.
+ * guarded, and the page then draws the defaults.
  */
 const OFFICE_QUALITIES = ['sharp', 'light'] as const;
 export type OfficeQuality = (typeof OFFICE_QUALITIES)[number];
@@ -25,12 +26,13 @@ export interface RackPrefs {
     office: boolean;
     office_quality: OfficeQuality;
     motion: boolean;
+    effects: boolean;
 }
 
-export const DEFAULT_RACK_PREFS: Readonly<RackPrefs> = { office: true, office_quality: 'sharp', motion: true };
+export const DEFAULT_RACK_PREFS: Readonly<RackPrefs> = { office: true, office_quality: 'sharp', motion: true, effects: true };
 
 /** The LITE preset's half for this browser. The bridge names its own half (`lite` on a feature). */
-export const LITE_RACK_PREFS: Readonly<RackPrefs> = { office: false, office_quality: 'light', motion: false };
+export const LITE_RACK_PREFS: Readonly<RackPrefs> = { office: false, office_quality: 'light', motion: false, effects: false };
 
 export const RACK_PREFS_KEY = 'tldrack:rack-prefs-v1';
 
@@ -55,6 +57,7 @@ export function parse_rack_prefs(raw: string | null): RackPrefs {
             ? (obj.office_quality as OfficeQuality)
             : DEFAULT_RACK_PREFS.office_quality,
         motion: typeof obj.motion === 'boolean' ? obj.motion : DEFAULT_RACK_PREFS.motion,
+        effects: typeof obj.effects === 'boolean' ? obj.effects : DEFAULT_RACK_PREFS.effects,
     };
 }
 
@@ -86,7 +89,7 @@ export function save_rack_prefs(prefs: RackPrefs, storage: RackPrefsStorage | nu
 }
 
 export function same_rack_prefs(a: RackPrefs, b: RackPrefs): boolean {
-    return a.office === b.office && a.office_quality === b.office_quality && a.motion === b.motion;
+    return a.office === b.office && a.office_quality === b.office_quality && a.motion === b.motion && a.effects === b.effects;
 }
 
 /** The slice of `window` the watcher needs. */

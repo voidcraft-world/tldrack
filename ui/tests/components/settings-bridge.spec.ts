@@ -354,13 +354,17 @@ test('browser switches follow a storage refresh and a bridge switch sends only i
     });
     await flushPromises();
     const browser = page.get('[aria-labelledby=st-browser-title]');
-    const [, quality, motion] = browser.findAll('button');
+    const [, quality, motion, effects] = browser.findAll('button');
     await quality.trigger('click');
     await browser.get('input[value=light]').setValue();
     expect(quality.attributes('aria-expanded')).toBe('true');
     await motion.trigger('click');
     expect(quality.attributes('aria-expanded')).toBe('false');
-    const [office_switch, motion_switch] = browser.findAll<HTMLInputElement>('input[role=switch]');
+    const [office_switch, motion_switch, effects_switch] = browser.findAll<HTMLInputElement>('input[role=switch]');
+    await effects.trigger('click');
+    expect(page.get('#st-effects-detail').text()).toContain('Merge Singularity');
+    await effects_switch.setValue(false);
+    expect(load_rack_prefs().effects).toBe(false);
     await motion_switch.setValue(false);
     await office_switch.setValue(false);
     expect(load_rack_prefs()).toEqual(LITE_RACK_PREFS);
@@ -368,6 +372,7 @@ test('browser switches follow a storage refresh and a bridge switch sends only i
     await flushPromises();
     expect(office_switch.element.checked).toBe(true);
     expect(motion_switch.element.checked).toBe(true);
+    expect(effects_switch.element.checked).toBe(true);
     expect(writes).toEqual([]);
     const group = page.get('[aria-labelledby=st-group-0]');
     await group.get('button').trigger('click');

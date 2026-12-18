@@ -77,12 +77,12 @@ test('a group counts what is on and what waits for a restart', () => {
 
 test('LITE’s plan names exactly what a press would move, in this browser and on the bridge', () => {
     const plan = preset_plan('lite', { ...DEFAULT_RACK_PREFS }, [row(), auto, laya]);
-    assert.deepEqual(plan.browser, ['3D office off', 'Office quality LIGHT', 'Motion off']);
+    assert.deepEqual(plan.browser, ['3D office off', 'Office quality LIGHT', 'Motion off', 'Shader effects off']);
     assert.deepEqual([plan.bridge_off, plan.bridge_on], [['Code watch'], []]);
-    assert.equal(plan.moves, 4);
+    assert.equal(plan.moves, 5);
     const tip = preset_tip('lite', plan);
     assert.match(tip, /^LITE is the rack with its costly parts off/);
-    assert.match(tip, /A press changes 4\. This browser: 3D office off, Office quality LIGHT, Motion off\. Bridge, off: Code watch\./);
+    assert.match(tip, /A press changes 5\. This browser: 3D office off, Office quality LIGHT, Motion off, Shader effects off\. Bridge, off: Code watch\./);
     assert.match(tip, /Press twice\.$/);
 });
 
@@ -94,13 +94,13 @@ test('a preset already in place moves nothing and says so', () => {
 
 test('DEFAULTS puts a switched-off part back on and never switches on a part that ships off', () => {
     const plan = preset_plan('defaults', { ...LITE_RACK_PREFS }, [row({ on: false }), auto, { ...auto, key: 'x', title: 'Was on', on: true }]);
-    assert.deepEqual(plan.browser, ['3D office on', 'Office quality SHARP', 'Motion on']);
+    assert.deepEqual(plan.browser, ['3D office on', 'Office quality SHARP', 'Motion on', 'Shader effects on']);
     assert.deepEqual([plan.bridge_on, plan.bridge_off], [['Code watch'], ['Was on']]);
     assert.match(preset_tip('defaults', plan), /Bridge, off: Was on\. Bridge, on: Code watch\./);
 });
 
 test('with the bridge’s switches unread, a plan covers this browser alone and its title says so', () => {
     const plan = preset_plan('lite', { ...DEFAULT_RACK_PREFS }, null);
-    assert.deepEqual([plan.moves, plan.bridge_read], [3, false]);
+    assert.deepEqual([plan.moves, plan.bridge_read], [4, false]);
     assert.match(preset_tip('lite', plan), /were not read, so a press sets this browser alone\./);
 });

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** Shared office renderer. The window supplies the rack it hears on the channel; the Canvas supplies its own. */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Mesh, type PlaneGeometry } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { ACTIVITY_HISTORIES } from '../agent-rack/use-activity-history.ts';
+import { HOT_ACTIVITY, dependency_vision, thermal_vision, type Vision } from '../engine/terminal/office-vision.ts';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
 import { build_office, type OfficeAgent, type OfficeDesk, type OfficeLayout } from '../engine/terminal/agent-office-logic.ts';
 import { board_lines } from '../engine/terminal/office-board.ts';
@@ -198,6 +200,7 @@ function update_repo(): void {
     if (!repo) return;
     const next = repo_layout.value;
     repo.update(next ?? EMPTY_REPO, island_states.value);
+    repo.update_merges(mode.value === 'repo' && prefs.value.effects && usable.value ? repo_view.value : null, quality.value === 'light');
     stage_dirty = true;
     // Re-frame only when the footprint changed and the operator has not taken the camera.
     const size = next ? `${next.width.toFixed(1)}x${next.depth.toFixed(1)}` : '';
@@ -209,7 +212,7 @@ function update_repo(): void {
         hovered_key.value = null;
     }
 }
-watch([repo_layout, island_states], update_repo);
+watch([repo_layout, island_states, mode, usable, () => prefs.value.effects], update_repo);
 
 // ── the right-click menu ────────────────────────────────────────────────
 //
@@ -715,6 +718,20 @@ function update_office(next: OfficeLayout | null): void {
     if (hovered.value) hovered.value = agent_for(hovered.value.session);
 }
 watch(layout, update_office);
+
+const histories = inject(ACTIVITY_HISTORIES, new Map());
+const lens = ref<Vision>('links');
+const show_lens = computed(() => prefs.value.effects && mode.value === 'office' && !unavailable.value && !closeup.value?.screen);
+const sample_time = ref(Date.now());
+const thermal = computed(() => lens.value !== 'standard' && lens.value !== 'links');
+const vision = computed(() => {
+    if (!show_lens.value || !usable.value || !rack.value || !layout.value || lens.value === 'standard') return null;
+    if (lens.value === 'links') return dependency_vision(layout.value, inspected_session.value);
+    return thermal_vision(lens.value, rack.value, histories, sample_time.value);
+});
+// A rack update can change both selection and layout. Attach links only after the new desks exist.
+watch(vision, (value) => office?.set_vision(value), { flush: 'post' });
+
 function update_resources(): void {
     if (!office || !layout.value) return;
     const resources = rack.value?.resources;
@@ -751,6 +768,7 @@ function loop(now: number = performance.now()): void {
     }
     if (!office_frame_due(quality.value, now, last_draw_ms)) return;
     last_draw_ms = now;
+    if (show_lens.value && lens.value === 'activity' && Date.now() - sample_time.value >= 1000) sample_time.value = Date.now();
 
     if (mode.value === 'repo') repo?.tick(now);
     else {
@@ -825,6 +843,7 @@ onMounted(() => {
         if (!user_moved) fit();
     };
     update_office(layout.value);
+    office.set_vision(vision.value);
     size();
     resize_buffer = size;
     resize = new ResizeObserver(size);
@@ -902,6 +921,29 @@ function state_color(agent: OfficeAgent): string {
     <div class="office" :class="{ 'office--embedded': embedded }" aria-label="3D agent office">
         <div ref="host" class="office__stage" />
 
+        <div v-if="show_lens && layout?.agents" class="office__vision">
+            <select
+                v-model="lens"
+                aria-label="Office vision"
+                class="fui-control office__lens"
+                title="Dependency Vision follows the hovered or selected team. Thermal Vision shades desks by the chosen metric."
+            >
+                <option value="standard">Standard</option>
+                <option value="links">Team links</option>
+                <optgroup label="Thermal Vision">
+                    <option value="activity">Activity</option>
+                    <option value="context">Context</option>
+                    <option value="cpu">CPU</option>
+                </optgroup>
+            </select>
+            <div v-if="thermal && vision" class="office__legend">
+                <span>0</span><span class="office__scale"></span>{{ lens === 'activity' ? `${HOT_ACTIVITY}+ / min` : '100%' }}
+                <span class="office__stripe"></span>Needs you
+            </div>
+            <div v-else-if="vision?.links.length" class="office__legend">
+                <span class="office__out">→ Worker</span><span class="office__back">← Done / waiting</span>
+            </div>
+        </div>
         <!-- OFFICE | REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
         <div v-if="!unavailable && !closeup?.screen" class="office__tools">
             <div class="office__help">
@@ -1057,6 +1099,7 @@ function state_color(agent: OfficeAgent): string {
             <span class="office__tip-state" :style="{ color: state_color(hovered) }">
                 ● {{ state_label(hovered.state) }}<template v-if="hovered.screen"> · {{ hovered.screen }}</template>
             </span>
+            <span v-if="vision?.readings.has(hovered.session)" class="office__tip-detail">{{ vision.readings.get(hovered.session) }}</span>
             <span v-if="hovered.tool && hovered.pose !== 'idle'" class="office__tip-detail">
                 {{ hovered.tool }}<template v-if="hovered.detail"> · {{ hovered.detail }}</template>
             </span>
@@ -1118,6 +1161,70 @@ function state_color(agent: OfficeAgent): string {
 .office__help:focus-within .office__keys {
     display: grid;
 }
+.office__vision {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+}
+.office__lens {
+    min-height: 32px;
+    background: #101918;
+    color: #a1e8d1;
+    font: 600 12px monospace;
+}
+.office__legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    margin-top: 4px;
+    padding: 5px 7px;
+    background: #0b0f0ee8;
+    font: 11px monospace;
+    pointer-events: none;
+}
+.office__scale {
+    width: 54px;
+    height: 7px;
+    background: linear-gradient(90deg, #257aff, #ffc340 55%, #ffffec);
+}
+.office__stripe {
+    width: 12px;
+    height: 10px;
+    background: repeating-linear-gradient(135deg, #ff4a54 0 3px, #920516 3px 6px);
+}
+.office__out {
+    color: #70f9cb;
+}
+.office__back {
+    color: #ffbf57;
+}
+@container (max-width: 390px) {
+    .office__lens {
+        width: 99px;
+        padding: 0 3px;
+    }
+    .office__legend {
+        display: grid;
+        grid-template-columns: auto auto;
+        font-size: 10px;
+    }
+    .office__scale,
+    .office__out,
+    .office__back {
+        grid-column: 1 / -1;
+    }
+    .office__scale {
+        grid-row: 1;
+        width: 100%;
+    }
+}
+@container (max-width: 345px) {
+    .office__vision {
+        top: 56px;
+    }
+}
 .office__tools {
     position: absolute;
     z-index: 3;
@@ -1142,6 +1249,7 @@ function state_color(agent: OfficeAgent): string {
 }
 @media (pointer: coarse) {
     .office__fit,
+    .office__lens,
     .office__switch {
         min-height: 44px;
         min-width: 44px;

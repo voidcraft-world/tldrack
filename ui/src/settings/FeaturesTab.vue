@@ -100,6 +100,20 @@
                         @set="(on) => set_prefs({ ...prefs, motion: on })"
                     />
                 </SettingRow>
+                <SettingRow
+                    id="st-effects"
+                    name="Shader effects"
+                    :lines="BROWSER_LINES.effects"
+                    :open="open === 'browser:effects'"
+                    @toggle="toggle('browser:effects')"
+                >
+                    <SettingSwitch
+                        :on="prefs.effects"
+                        label="Shader effects"
+                        describedby="st-effects-text"
+                        @set="(on) => set_prefs({ ...prefs, effects: on })"
+                    />
+                </SettingRow>
             </ul>
         </section>
 
@@ -286,8 +300,8 @@ const QUALITY_OPTIONS: ReadonlyArray<{ value: OfficeQuality; label: string; titl
     { value: 'sharp', label: 'SHARP', title: 'Supersampled: the sharpest picture, the most GPU' },
     { value: 'light', label: 'LIGHT', title: 'The display’s own pixels, about 30 frames a second' },
 ];
-/** This browser's three rows, in the page's words. */
-const BROWSER_LINES: Readonly<Record<'office' | 'quality' | 'motion', readonly DetailLine[]>> = {
+/** This browser's rows, in the page's words. */
+const BROWSER_LINES: Readonly<Record<'office' | 'quality' | 'motion' | 'effects', readonly DetailLine[]>> = {
     office: [
         { label: '', text: 'Every agent at a desk, in the rack’s canvas pane.' },
         { label: 'Without it', text: 'The 3D library is never loaded and nothing is drawn per frame.' },
@@ -295,6 +309,13 @@ const BROWSER_LINES: Readonly<Record<'office' | 'quality' | 'motion', readonly D
     quality: [
         { label: 'Sharp', text: 'supersamples the scene on every frame.' },
         { label: 'Light', text: 'draws the display’s own pixels, about 30 times a second.' },
+    ],
+    effects: [
+        { label: 'Office', text: 'Hover over a team to see dependencies, or choose a thermal view for activity, context or CPU.' },
+        {
+            label: 'Repo',
+            text: 'Merge Singularity sends sparks to the base island when an open PR merges. Reduced motion skips the animation.',
+        },
     ],
     motion: [
         { label: '', text: 'The panels’ transitions.' },

@@ -23,7 +23,7 @@ export const SETTINGS_TABS = [
         id: 'features',
         label: 'Features',
         group: 'System',
-        title: 'Presets, Lite, 3D office quality, motion, phone pushes, metrics, next step, shared memory and script runner',
+        title: 'Presets, Lite, 3D office quality, shader effects, motion, phone pushes, metrics, next step, shared memory and script runner',
     },
     {
         id: 'plugins',
