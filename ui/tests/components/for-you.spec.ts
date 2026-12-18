@@ -47,7 +47,7 @@ test('a tick sends only its id behind the decision secret and moves it to comple
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props });
     await flushPromises();
-    await view.get('[role=checkbox]').trigger('click');
+    await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(fetcher).toHaveBeenCalledWith(props.origin + '/inbox/tasks', expect.objectContaining({
         method: 'POST', body: '{"id":1,"done":true}', headers: expect.objectContaining({ 'X-VC-Decision-Secret': secret }),
@@ -66,8 +66,30 @@ test('a failed read offers retry and a failed write leaves the task visible', as
     await flushPromises();
     await view.get('[role=alert] button').trigger('click');
     await flushPromises();
-    await view.get('[role=checkbox]').trigger('click');
+    await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(view.get('[role=alert]').text()).toContain('Could not');
     expect(view.text()).toContain('1 open');
+});
+
+test("a session's box ticks every open task shown for it, and no other session's", async () => {
+    const secret = 's'.repeat(43);
+    const items = [item, { ...item, id: 2, text: 'Restart server' }, { ...item, id: 3, lineage: 'b', session: 'b' }];
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 3 }))
+        .mockResolvedValueOnce(Response.json({ secret }))
+        .mockResolvedValueOnce(Response.json({ ok: true, changed: true }))
+        .mockResolvedValueOnce(Response.json({ items: items.map((i) => i.id === 3 ? i : { ...i, done: 2345 }), requested: 3 }));
+    vi.stubGlobal('fetch', fetcher);
+    const view = mount(ForYouCard, { props: { ...props, origin: 'https://third.example' } });
+    await flushPromises();
+    const box = view.get('[aria-label="Mark all 2 done: Release checks"]');
+    await box.trigger('click');
+    await flushPromises();
+    expect(fetcher).toHaveBeenCalledWith('https://third.example/inbox/tasks', expect.objectContaining({
+        method: 'POST', body: '{"ids":[1,2],"done":true}',
+    }));
+    expect(view.text()).toContain('1 open');
+    expect(view.text()).toContain('2 completed today');
+    expect(view.findAll('.group')).toHaveLength(1);
+    expect(view.find('[aria-label="Mark all 1 done: b"]').exists()).toBe(true);
 });

@@ -71,3 +71,16 @@ def test_undo_moves_the_task_back_without_counting_it_twice(tmp_path):
     assert tasks.set_done(item, True)
     assert tasks.set_done(item, False)
     assert tasks.view() == original
+
+
+def test_a_session_tick_closes_only_the_ids_sent_in_one_write(tmp_path):
+    tasks = OperatorTasks(RackDb(tmp_path / "rack.sqlite"))
+    tasks.capture("one", "a", "1", REPLY, lambda: None)
+    shown = [item["id"] for item in tasks.view()["items"]]
+    tasks.capture("one", "a", "2", REPLY + "\n- [ ] Arrived after the read", lambda: None)
+    rev = tasks.revision()
+    assert tasks.set_done(shown, True)
+    assert tasks.revision() != rev
+    assert [i["text"] for i in tasks.view()["items"] if i["done"] is None] == ["Arrived after the read"]
+    assert not tasks.set_done(shown, True)
+    assert tasks.set_done(shown[:1], False)

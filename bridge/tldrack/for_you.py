@@ -113,20 +113,26 @@ class OperatorTasks:
             self._revision = secrets.token_hex(8)
         return changed
 
-    def set_done(self, item: int, done: bool) -> bool:
-        # A later request supersedes a completed copy. Undo must never make two copies open.
+    def set_done(self, items: int | list[int], done: bool) -> bool:
+        """Tick or undo one task, or a session's whole list in one write.
+
+        The page sends the ids it shows, so a task that arrived after its last read stays open.
+        A later request supersedes a completed copy. Undo must never make two copies open.
+        """
+        changed = 0
         with self.db.write() as conn:
-            if done:
-                changed = conn.execute(
-                    "UPDATE operator_tasks SET done=? WHERE id=? AND done IS NULL", (self.clock(), item)
-                ).rowcount
-            else:
-                changed = conn.execute(
-                    "UPDATE operator_tasks SET done=NULL WHERE id=? AND done IS NOT NULL AND NOT EXISTS "
-                    "(SELECT 1 FROM operator_tasks newer WHERE newer.scope=operator_tasks.scope "
-                    "AND newer.mark=operator_tasks.mark AND newer.id > operator_tasks.id)",
-                    (item,),
-                ).rowcount
+            for item in [items] if isinstance(items, int) else items:
+                if done:
+                    changed += conn.execute(
+                        "UPDATE operator_tasks SET done=? WHERE id=? AND done IS NULL", (self.clock(), item)
+                    ).rowcount
+                else:
+                    changed += conn.execute(
+                        "UPDATE operator_tasks SET done=NULL WHERE id=? AND done IS NOT NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM operator_tasks newer WHERE newer.scope=operator_tasks.scope "
+                        "AND newer.mark=operator_tasks.mark AND newer.id > operator_tasks.id)",
+                        (item,),
+                    ).rowcount
         if changed:
             self._revision = secrets.token_hex(8)
         return bool(changed)
