@@ -63,7 +63,7 @@ the arbiter and the public CLI catch what they miss.
 ```mermaid
 flowchart TD
     hooks["Claude hooks<br/>UserPromptSubmit · PreToolUse · PermissionRequest<br/>Notification · Stop · StopFailure<br/>SessionStart · SessionEnd · TaskCreated · TaskCompleted"]
-    chooks["Codex hooks<br/>PreToolUse · PostToolUse · PermissionRequest<br/>Stop · Interrupt · SessionStart · SessionEnd"]
+    chooks["Codex hooks<br/>UserPromptSubmit · PreToolUse · PostToolUse · PermissionRequest<br/>Stop · Interrupt · SessionStart · SessionEnd"]
     ahooks["Antigravity hooks (agy)<br/>SessionStart · PreInvocation · PostToolUse · Stop<br/>never PreToolUse: empty stdout denies"]
     relay["Claude: http hook, X-VC-Pane = TMUX_PANE<br/>Codex + agy: curl relay<br/>2 s timeout · no decision"]
     panes["pane to session<br/>PaneSessionCache, 1 s"]
@@ -88,6 +88,10 @@ flowchart TD
     ahooks --> relay
     relay --> panes --> store
     relay --> tasks --> store
+    relay -->|"Stop · final FOR YOU list"| operator["Operator tasks · rack.sqlite"]
+    operator -->|"for_you_rev"| out
+    operator -->|"GET /inbox/tasks"| checklist["Canvas · FOR YOU"]
+    checklist -->|"POST /inbox/tasks · decision secret"| operator
     relay --> ledger
     arbiter -->|"compare-and-set correction"| store
     public --> drift

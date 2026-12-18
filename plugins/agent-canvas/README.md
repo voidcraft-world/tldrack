@@ -76,7 +76,19 @@ No keys of its own. It reads two things the bridge provides:
 
 ## The rack strip
 
-The Canvas pane puts the 3D office first. A row beneath it shows the focused agent's activity map on the
+The Canvas pane puts the 3D office first. **FOR YOU** below it pools the operator's tasks across
+sessions. Select a live session to open its terminal, expand an item for the preceding reply excerpt,
+or tick the box to record completion. A tick sends nothing to the agent. Undo an accidental tick under Completed today. The counts cover all open
+items, new requests today and completions today, using the bridge's local day.
+
+The rack briefs ordinary Claude and Codex sessions on their first prompt through a reply-capable hook.
+End a final reply with a heading `### FOR YOU` and one `- [ ]` line per required action. Prose alone
+stays in the conversation. The bridge keeps up to 32 actions of 1,000 characters each per reply and
+the preceding 600 characters locally in `rack.sqlite`. Repeating the same open line in the same
+conversation counts once. The list survives session changes and bridge restarts. Capture and
+deduplication are owned by `bridge/tldrack/for_you.py`.
+
+A row beneath it shows the focused agent's activity map on the
 left and artifacts on the right when both exist; either uses the row alone otherwise. The map starts
 with 75% of the available width. Drag the vertical divider to change that share; the choice persists
 on this device. Double-click or Home resets it to 75%; Left/Right adjusts the focused divider.

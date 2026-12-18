@@ -116,3 +116,42 @@ def test_refusal_helpers_are_pure():
     assert answer_refusal({**BROWSER, "x-vc-decision-secret": SECRET}, secret, served) is None
     assert answer_refusal({"Origin": "null", "X-VC-Decision-Secret": SECRET}, secret, served) is not None
     assert DecisionSecret().value != DecisionSecret().value, "minted per launch"
+
+
+def test_canvas_tasks_arrive_without_laya_and_only_the_browser_ticks(server, monkeypatch):
+    from tldrack import main
+    from tldrack.for_you import HINT
+
+    port, _ = server
+    monkeypatch.setattr(main.PaneSessionCache, "session_of", lambda self, pane: "one")
+    monkeypatch.setattr(main, "list_tmux_sessions", dict)
+    monkeypatch.setattr(main, "list_tmux_clients", dict)
+    pane = {"X-VC-Pane": "%7"}
+    prompt = {"session_id": "abc", "prompt": "fix it"}
+    post = "/hook?event=UserPromptSubmit"
+    assert call(port, "POST", post, prompt, pane)[1]["hookSpecificOutput"]["additionalContext"] == HINT
+    assert call(port, "POST", post, prompt, pane)[1] == {"ok": True}
+    call(port, "POST", "/hook?event=SessionStart", {"source": "compact"}, pane)
+    assert HINT in call(port, "POST", post, prompt, pane)[1]["hookSpecificOutput"]["additionalContext"]
+
+    tasks = "/inbox/tasks"
+    stop = "/hook?event=Stop"
+    reply = {"session_id": "abc", "last_assistant_message": "Ready\n### FOR YOU\n- [ ] Open the site"}
+    assert call(port, "POST", stop, {**reply, "agent_id": "child"}, pane)[0] == 200
+    assert call(port, "POST", stop, {}, pane)[0] == 200
+    assert call(port, "GET", tasks)[1]["items"] == []
+    assert call(port, "POST", stop, reply, pane)[0] == 200
+    (item,) = call(port, "GET", tasks)[1]["items"]
+    assert item["text"] == "Open the site" and item["context"] == "Ready"
+    tick = {"id": item["id"], "done": True}
+    assert call(port, "POST", tasks, tick, BROWSER)[0] == 403
+    allowed = {**BROWSER, "X-VC-Decision-Secret": SECRET}
+    for bad in (True, -1, "1", [], 2**63):
+        assert call(port, "POST", tasks, {"id": bad}, allowed)[0] == 400
+    assert call(port, "POST", tasks, {**tick, "done": "yes"}, allowed)[0] == 400
+    assert call(port, "POST", tasks, tick, allowed) == (200, {"ok": True, "changed": True})
+    assert call(port, "POST", tasks, tick, allowed)[1]["changed"] is False
+    assert call(port, "GET", tasks)[1]["items"][0]["done"] is not None
+    assert call(port, "POST", tasks, {**tick, "done": False}, allowed)[1]["changed"] is True
+    assert call(port, "GET", tasks)[1]["items"][0]["done"] is None
+    assert call(port, "GET", "/inbox")[1]["decisions"] == []

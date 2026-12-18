@@ -1176,7 +1176,7 @@ def bridge(tmp_path, monkeypatch):
     laya = FakeLayaPlugin(p=lambda state: 0.95 if "not started" in state else 0.05, ledger=True)
     verdict_path = tmp_path / "verdicts.json"
 
-    def build(store, *, records=None):
+    def build(store, *, records=None, rack_db=None):
         """One bridge process. The verdict file is re-read on every build, as a restart would."""
         return build_status_handler(
             store=store,
@@ -1199,6 +1199,7 @@ def bridge(tmp_path, monkeypatch):
             ),
             verdicts=SessionVerdictStore(verdict_path),
             records=records,
+            rack_db=rack_db,
             settings=DEV_SETTINGS,
         )
 
@@ -2577,3 +2578,29 @@ def test_a_read_label_given_after_the_pane_was_opened_draws_it_read(bridge, live
     assert bridge.post("/open-work/read", payload={"session": "vc-1"})["body"]["cleared"] is False, "no 📖 to clear"
     bridge.laya.label(decision_id(1), False, "read")
     assert marks(snapshot_row(bridge)) == (False, True, False, True), "read already: ☑️📖, never 📖 again"
+
+
+def test_operator_tasks_share_one_judge_read_for_claude_and_codex(bridge, tmp_path):
+    from tldrack.for_you import OperatorTasks
+    from tldrack.rack_db import RackDb
+
+    bridge.tmux_ok()
+    db = RackDb(tmp_path / "rack.sqlite")
+    cls = bridge.build(bridge.store, rack_db=db)
+    tasks = OperatorTasks(db)
+    text = "Work not started.\n### FOR YOU\n- [ ] Choose a name"
+    bridge.say(text, "message")
+    bridge.post(
+        "/hook",
+        "Stop",
+        {"transcript_path": str(bridge.claude_root / "projects" / "-repo" / f"{CONVERSATION}.jsonl"), "session_id": CONVERSATION},
+        handler=cls,
+    )
+    bridge.wait_for(True)
+    assert tasks.view()["requested"] == 1
+    bridge.hook("UserPromptSubmit")
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_final(text))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)}, handler=cls)
+    bridge.wait_for(True)
+    assert tasks.view()["requested"] == 2
+    assert [call["state"] for call in bridge.laya.decides] == [text, text]

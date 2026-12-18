@@ -222,3 +222,17 @@ test('the canvas opens an activity breakdown, remembers its cutoff and can hide 
     await grip.trigger('keydown.home');
     expect(localStorage.getItem('tldrack:canvas-section-height:details')).toBeNull();
 });
+
+test('a FOR YOU session link selects the requesting agent through the canvas', async () => {
+    const item = { id: 1, session: 'beta', lineage: null, text: 'Restart the server', context: '', asked: 1234, done: null };
+    vi.mocked(fetch).mockImplementation(async (input) =>
+        String(input).endsWith('/inbox/tasks') ? Response.json({ items: [item], requested: 1 }) : new Response('{}', { status: 404 })
+    );
+    const view = mount(AgentRackWindow);
+    await update({ focused: 'alpha', for_you_rev: '123456789abcdef020261218' });
+    await flushPromises();
+    const card = view.get('.canvas [aria-label="For you"]');
+    expect(card.text()).toContain(item.text);
+    await card.get('.session').trigger('click');
+    expect(send).toHaveBeenCalledWith('select', 'beta', undefined);
+});

@@ -13,6 +13,7 @@
  * column) resizes it; the window owns the size, clamps it and persists it.
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import ForYouCard from './ForYouCard.vue';
 import LeadMerges from './LeadMerges.vue';
 import type { LeadRun } from './lead-client.ts';
 import AgentArtifactShelf from './AgentArtifactShelf.vue';
@@ -72,6 +73,7 @@ const props = defineProps<{
     src: string | null;
     agent?: RackSession | null;
     lead_run?: LeadRun | null;
+    for_you_rev?: string;
     rack: OfficeRack | null;
     stale?: boolean;
     session: string | null;
@@ -331,6 +333,14 @@ function nudge(delta: number): void {
                     />
                 </CanvasResizableSection>
             </div>
+            <ForYouCard
+                v-if="for_you_rev"
+                :revision="for_you_rev"
+                :origin="bridge_origin"
+                :rack="rack"
+                :stale="stale"
+                @select="emit('select', $event)"
+            />
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
             <CanvasResizableSection
                 v-show="artifacts_visible || map_visible"

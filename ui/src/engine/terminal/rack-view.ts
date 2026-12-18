@@ -551,6 +551,7 @@ export interface RackPayload {
      * The host owns it (`agent-rack/script-runs-client.ts`, its `on()`).
      */
     script_runner?: true;
+    for_you_rev?: string;
     diagnostics?: PortSnapshot['diagnostics'];
     /**
      * TRIAL: the script runner trial's two arms, from the session ledger. Present only while the runner is on (the same
@@ -796,6 +797,7 @@ export interface RackViewInput extends Pick<
     | 'repo'
     | 'memory'
     | 'script_runs'
+    | 'for_you_rev'
     | 'diagnostics'
     | 'trial_arms'
 > {
@@ -1071,6 +1073,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.memory !== undefined) payload.memory = input.memory;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;
+    if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
     if (input.diagnostics) payload.diagnostics = input.diagnostics;
     if (input.trial_arms !== undefined) payload.trial_arms = input.trial_arms;
     return payload;

@@ -186,6 +186,7 @@ from tldrack.restore import find_transcript, open_conversations, plan_restore, r
 from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
 from tldrack.inbox import Inbox, InboxError
+from tldrack.for_you import OperatorTasks
 from tldrack.lead.close import run_git
 from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversation_ok, key_dir as lead_key_dir
 from tldrack.lead.merge import run_gh
@@ -1427,6 +1428,7 @@ def build_status_handler(
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
     checklists = ChecklistStore(rack_db) if rack_db is not None else None
+    operator_tasks = OperatorTasks(rack_db) if rack_db is not None else None
     secret = decision_secret if decision_secret is not None else DecisionSecret()
 
     def snapshot_payload() -> dict:
@@ -1686,6 +1688,7 @@ def build_status_handler(
             # could reopen (closed_sessions.py). Omitted at 0 — its presence is
             # the client's cue to draw the button.
             **({"closed": reopenable} if reopenable else {}),
+            **({"for_you_rev": operator_tasks.revision()} if operator_tasks is not None else {}),
             # Additive again: the suggester's mode (next_step.py). Present on a bridge that has
             # one, so the rack knows to report its control presses (`POST /next-step/event`) —
             # the evidence shadow mode is scored against. Omitted when off or absent.
@@ -2040,6 +2043,39 @@ def build_status_handler(
 
         if judge_turn_end(session, store.begin_open_work(session), transcript_path, conversation, unjudged_turn):
             click.echo(f"  open-work: {session}: judging a turn end the bridge missed")
+
+    def task_reader(session: str, path: object, conversation: str, payload: dict) -> Callable[[], TurnReading | None] | None:
+        """Prefer the Stop's own final answer. Otherwise share the judge's settled read, even with Laya off."""
+        if operator_tasks is None or (lead_service is not None and lead_service.role_of(session) is not None):
+            return None
+        tasks = operator_tasks
+        turn = typed(payload.get("turn_id"), str, "")
+        if not turn and normalize_transcript_path(path) is not None:
+            turn = typed((transcripts.turn_opening(session) or {}).get("uuid"), str, "")
+
+        def lineage() -> str | None:
+            return (list_tmux_sessions().get(session, {}).get("lineage") or {}).get("id")
+
+        def capture(text: str, source: str, *, settled: bool) -> None:
+            try:
+                if tasks.capture(session, conversation, source, text, lineage) and settled:
+                    notify_snapshot()
+            except (sqlite3.Error, OSError, UnicodeError) as err:
+                click.echo(f"FOR YOU: {session} capture failed ({type(err).__name__})", err=True)
+
+        message = typed(payload.get("last_assistant_message"), str, "")
+        if message:
+            capture(message, turn, settled=False)
+            return None
+
+        def read() -> TurnReading | None:
+            reading = turn_reading(session, path, conversation)
+            if reading:
+                source = reading.codex.turn_sha if reading.codex else None
+                capture(reading.closing.whole() or reading.closing.tail, turn or source or "", settled=True)
+            return reading
+
+        return read
 
     def judge_turn_end(
         session: str,
@@ -2608,6 +2644,7 @@ def build_status_handler(
             "/ledger/trial-arms": "_handle_trial_arms",
             "/lead/state": "_handle_lead_state",
             "/inbox": "_handle_inbox",
+            "/inbox/tasks": "_handle_operator_tasks",
             "/decision-secret": "_handle_decision_secret",
             # The plan mirror (plans.py): every pushed plan, and one plan's page, sandboxed.
             "/plans": "_handle_plans",
@@ -2683,6 +2720,7 @@ def build_status_handler(
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
+            "/inbox/tasks": "_handle_inbox_verb",
             **{f"/inbox/{verb}": "_handle_inbox_verb" for verb in ("answer", "defer", "dismiss")},
             # `tldrack run` asks to start and says how it ended (rack_script/script_runs.py).
             "/script-runs/start": "_handle_script_run_verb",
@@ -2761,6 +2799,7 @@ def build_status_handler(
                 "/decision-secret",
                 "/lead/state",
                 "/inbox",
+                "/inbox/tasks",
                 "/topic-labels",
                 "/plans",
                 "/plan/page",
@@ -4396,6 +4435,12 @@ def build_status_handler(
             # Which plan each run follows, and which plan step each run step delivers (lead/plan_link.py).
             self._send_json(200, plan_link.annotate(state, plans.plan_for_path) if plans is not None else state)
 
+        def _handle_operator_tasks(self) -> None:
+            if operator_tasks is None:
+                self._unavailable(None, "operator tasks")
+                return
+            self._send_json(200, operator_tasks.view())
+
         def _handle_inbox(self) -> None:
             inbox = decision_inbox
             if inbox is None:
@@ -4848,7 +4893,7 @@ def build_status_handler(
             self._send_json(200, {"ok": True, "session": session, "quiet": quiet_turns.DECLARED})
 
         def _handle_inbox_verb(self) -> None:
-            """POST /inbox/answer|defer|dismiss — the operator's, from a browser page holding the secret."""
+            """POST /inbox/answer|defer|dismiss|tasks — the operator's, from a browser page holding the secret."""
             if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox"):
                 return
             why = answer_refusal(self.headers, secret, self._allows_origin)
@@ -4861,6 +4906,20 @@ def build_status_handler(
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
             via = browser_origin(self.headers, self._allows_origin)
             inbox = decision_inbox
+            if verb == "tasks" and operator_tasks is not None:
+                item = typed(payload.get("id"), int, 0)
+                if type(item) is not int or not 0 < item < 2**53:
+                    self._send_json(400, {"ok": False, "error": "invalid task id"})
+                    return
+                done = typed(payload.get("done"), bool, None)
+                if done is None:
+                    self._send_json(400, {"ok": False, "error": "done must be a boolean"})
+                    return
+                changed = operator_tasks.set_done(item, done)
+                if changed:
+                    notify_snapshot()
+                self._send_json(200, {"ok": True, "changed": changed})
+                return
             try:
                 if verb == "answer":
                     result = inbox.answer(payload.get("key"), payload.get("kind"), payload.get("answer"), via=via)
@@ -5070,11 +5129,23 @@ def build_status_handler(
                 work_trees.forget(session)
             # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
+            conversation = typed(payload.get("session_id"), str, "")
+            if operator_tasks is not None and event in ("SessionStart", "SessionEnd"):
+                operator_tasks.forget_hint(session)
             if event == "UserPromptSubmit":
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
                 if lead_service is not None and answerable:  # the role survives /compact (lead/brief.py)
                     hook_contexts.append(lead_service.hook_prompt(session))
+                if (
+                    operator_tasks is not None
+                    and pane_resolved
+                    and conversation
+                    and not antigravity
+                    and not is_subagent_hook(payload)
+                    and (lead_service is None or lead_service.role_of(session) is None)
+                ):
+                    hook_contexts.append(operator_tasks.hint(session, conversation))
                 # The script runner, named only to a session the access says yes to, on the one relay whose
                 # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
@@ -5146,7 +5217,12 @@ def build_status_handler(
                 signals.put("turn_end", session)  # every turn end a "done" ping would have fired on
                 token = store.begin_open_work(session)
                 verdict_left_row(session, "expired")
-                judge_turn_end(session, token, transcript_path, payload.get("session_id"))
+                read = None
+                if operator_tasks is not None and not is_subagent_hook(payload) and not antigravity:
+                    read = task_reader(session, transcript_path, conversation, payload)
+                queued = judge_turn_end(session, token, transcript_path, payload.get("session_id"), read)
+                if not queued and read is not None:
+                    read()
             # A main-thread turn the API answered: its account is in good standing again
             # (account_standing.py § WHAT CLEARS IT). A subagent's Stop is not the session's turn.
             if event == "Stop" and not is_subagent_hook(payload) and isinstance(profile_hint, str):

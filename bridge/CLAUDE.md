@@ -274,6 +274,8 @@ Nine things that must not be simplified:
 
 **Missions** (`tldrack/missions.py`; CLI `tldrack mission …` in `mission_cli.py`): agent sessions assigned to one task, sharing notes. `/hook`'s `UserPromptSubmit` answer carries the whole briefing and its `PreToolUse` answer only what changed. The `PreToolUse` path runs on every tool call of every agent, so it stays a dict lookup. Only the `http` relay can answer; on the curl relay a member reads `hears: false`. A standing mission (an area's notebook, never closed) comes only from settings `standing_missions`; none is seeded by default. `GET /missions[?standing=1]`, `POST /missions`.
 
+**FOR YOU** in Canvas uses `GET /inbox/tasks` and a decision-secret guarded `POST /inbox/tasks`. See `tldrack/for_you.py`.
+
 **LEAD**: a session that runs a planned feature through worker sessions and keeps one decision inbox for the operator. Package map: `tldrack/lead/__init__.py`.
 
 - **One store, one file**: `rack.sqlite` in the `rack` store holds the inbox (`inbox.py`) and the runs (`lead/runs.py`); `rack_db.py` owns why.

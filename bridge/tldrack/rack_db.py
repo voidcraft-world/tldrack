@@ -350,6 +350,23 @@ _SCHEMA_V18 = """
 ALTER TABLE lead_sessions ADD COLUMN runner_trial INTEGER NOT NULL DEFAULT 0;
 """
 
+_SCHEMA_V19 = """
+CREATE TABLE operator_tasks (
+    id INTEGER PRIMARY KEY,
+    scope TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    turn TEXT NOT NULL,
+    session TEXT NOT NULL,
+    lineage TEXT,
+    text TEXT NOT NULL,
+    context TEXT NOT NULL,
+    asked REAL NOT NULL,
+    done REAL
+);
+CREATE INDEX operator_tasks_source ON operator_tasks(scope, mark, id);
+CREATE INDEX operator_tasks_done ON operator_tasks(done);
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -369,6 +386,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V16,
     _SCHEMA_V17,
     _SCHEMA_V18,
+    _SCHEMA_V19,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

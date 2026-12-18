@@ -13,6 +13,7 @@
     "profiles": "on a bridge with launch profiles (profiles.py): its presence is the /spawn capability",
     "launch_pick": "beside `profiles`: where `profile: auto` would launch now (launch_pick.py)",
     "restorable": "when a recorded session could be restored (session_records.py); omitted at 0",
+    "for_you_rev": "with rack.sqlite, the revision of the operator checklist and the local day",
     "closed": "when a recent close could be reopened (closed_sessions.py); omitted at 0",
     "next_step": "when the next-step suggester's mode is not `off` (next_step.py)"
   },
@@ -124,6 +125,7 @@
       "/ledger/rack-search",
       "/lead/state",
       "/inbox",
+      "/inbox/tasks",
       "/decision-secret",
       "/plans",
       "/plan/page",
@@ -206,6 +208,7 @@
       "/lead/progress",
       "/lead/ready",
       "/lead/report",
+      "/inbox/tasks",
       "/inbox/answer",
       "/inbox/defer",
       "/inbox/dismiss",

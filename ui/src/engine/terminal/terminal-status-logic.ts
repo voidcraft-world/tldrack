@@ -1046,6 +1046,8 @@ export interface PortSnapshotRow extends SessionStatus {
 /** Everything one bridge port reported on a tick — the unit every rack surface
  *  renders from, whichever ingestor produced it. */
 export interface PortSnapshot {
+    /** The task list stays out of snapshots. Fetch it on a new revision while Canvas is visible. */
+    for_you_rev?: string;
     /** The inspector also offers recent ended sessions, even when the rack hides them. */
     diagnostics?: { mode: 'live' | 'capture' | 'both'; ended: string[] };
     reachable: boolean;
