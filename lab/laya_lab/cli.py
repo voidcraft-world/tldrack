@@ -124,7 +124,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     vote.add_argument("suite", nargs="?", default="agent-open-work", choices=sorted(TURN_SUITES))
     vote.add_argument("--model", default="claude-opus-5-5")
-    vote.add_argument("--arm", action="append", default=[], choices=("rubric", "question"), help="repeatable (default: both)")
+    vote.add_argument(
+        "--arm",
+        action="append",
+        default=[],
+        choices=("rubric", "question", "context"),
+        help="repeatable (default: rubric and question). context: the request, facts and whole message of each "
+        "operator-labelled turn",
+    )
+    vote.add_argument(
+        "--rows", default="bench", choices=("bench", "operator"), help="operator: ask only the turn ends the operator labelled"
+    )
     vote.add_argument("--batch", type=int, default=25)
     vote.add_argument("--max-calls", type=int, default=60)
     vote.add_argument("--profile", default=None, help="launch profile id (default: the bridge default)")
@@ -590,7 +600,15 @@ def cmd_claude_vote(args: argparse.Namespace, base: Path) -> int:
 
     arms = tuple(dict.fromkeys(args.arm)) or ARMS
     if not args.ask_stdin:
-        return vote(base, args.suite, model=args.model, arms=arms, dry_run=args.dry_run, argv=args.raw_argv)
+        return vote(
+            base,
+            args.suite,
+            model=args.model,
+            arms=arms,
+            dry_run=args.dry_run,
+            argv=args.raw_argv,
+            operator_only=args.rows == "operator",
+        )
     from laya_lab.infer import hold_slot
 
     # One unattended Claude job at a time on the subscription, as for label-open-work.
