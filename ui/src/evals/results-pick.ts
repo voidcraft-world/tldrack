@@ -4,7 +4,7 @@
  */
 
 /** The invented results the page is built against. A real run always wins over it. */
-export const FIXTURE_FILE = 'fixture.json';
+const FIXTURE_FILE = 'fixture.json';
 
 /** A path's last part: the name a results file is known by. */
 export function base_name(path: string): string {
