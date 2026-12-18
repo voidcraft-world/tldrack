@@ -149,6 +149,7 @@ python3 scripts/release.py tag X.Y.Z --dry-run   # every release check and the p
 python3 scripts/dev_rack.py selftest          # a sealed dev rack on 7781/7791 proves its seal (start/status/stop/run: its docstring)
 python3 scripts/covered.py --check            # missed lines per source file against tests/coverage-baseline.json
 python3 scripts/bundle_size.py --check        # gzip bytes per page against tests/size-baseline.json, after `npm run build` in ui/
+python3 scripts/context_budget.py --check     # bytes of the rack's own text in an agent's context, per text; a longer one takes --record
 python3 scripts/first_run.py                  # the README Quickstart in a sealed root, removed after a pass
 python3 scripts/install_check.py dist/release/   # pack.py's two tarballs, installed into an empty project and type-checked
 python3 scripts/speed.py --machine macos-arm64-12c   # /snapshot, /events and a cold start; --help names this machine's label

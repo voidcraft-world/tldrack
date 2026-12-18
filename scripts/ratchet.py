@@ -65,6 +65,20 @@ def tighten(counts: Counts, baseline: Counts) -> dict[str, float]:
     return {key: count for key, count in banked.items() if count > 0}
 
 
+def settle(
+    path: Path, counts: Counts, args: argparse.Namespace, *, tolerance: float = 0.0, slack: float = 0.0
+) -> tuple[dict[str, float], list[str], list[str]]:
+    """One run against the baseline at `path`: `(baseline, risen, dropped)`, for a caller whose counts
+    are the whole baseline. `--record` writes today's counts and `--tighten` banks every drop first, so
+    what comes back is judged against the file as it now is; a run that banked its drops reports none."""
+    baseline = load(path)
+    if args.tighten or args.record:
+        baseline = dict(counts) if args.record else tighten(counts, baseline)
+        save(path, baseline)
+    risen, dropped = compare(counts, baseline, tolerance=tolerance, slack=slack)
+    return baseline, risen, [] if args.tighten else dropped
+
+
 def report(
     risen: Iterable[str],
     dropped: Iterable[str],
@@ -93,6 +107,32 @@ def report(
     if dropped:
         fewer = sum(baseline[key] - counts.get(key, 0) for key in dropped)
         lines.append(f"{name}: {_shown(fewer)} fewer{noun} than the baseline in {len(dropped)} {keys}; bank them with --tighten")
+    return "\n".join(lines)
+
+
+def markdown(
+    title: str,
+    key: str,
+    unit: str,
+    counts: Mapping[str, int],
+    baseline: Counts,
+    risen: Iterable[str],
+    said: str,
+    more: Iterable[str] = (),
+) -> str:
+    """A run summary in Markdown, for a count CI appends to its run summary: one row per key against
+    its baseline (`new` when the baseline does not name it), then the caller's `more` lines, then
+    `said`, what `report` printed, when it printed anything."""
+    risen = set(risen)
+    lines = [f"### {title}", "", f"| {key} | {unit} | baseline | change | |", "|---|--:|--:|--:|---|"]
+    for name, count in counts.items():
+        allowed = baseline.get(name)
+        change = "new" if allowed is None else f"{count - allowed:+,.0f}"
+        mark = "risen" if name in risen else ""
+        lines.append(f"| {name} | {count:,} | {'' if allowed is None else f'{allowed:,.0f}'} | {change} | {mark} |")
+    lines += more
+    if said:
+        lines += ["", "**Against the baseline**", "", "```", said, "```"]
     return "\n".join(lines)
 
 

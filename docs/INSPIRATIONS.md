@@ -46,6 +46,7 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 
 | Work | What tldrack took from it |
 |---|---|
+| [OpenBot](https://github.com/openbot-hub/openbot) by Synthetify Labs (PolyForm Noncommercial; ideas only) | **The text a product adds to an agent's context has a budget.** It holds its own instructions and tool descriptions to byte counts a reviewer sees rise. `scripts/context_budget.py` does the same for the rack's guides, skills, hook answers and first prompts. |
 | [pstack](https://github.com/peadar/pstack) by peadar (BSD-2-Clause) | Show how a stack was reconstructed and inspect saved evidence with the same rules used live. The optional Linux soak check can also run an installed pstack on its own sealed bridge. |
 
 ## The terminal

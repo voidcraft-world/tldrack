@@ -16,7 +16,7 @@ def names(mode):
 def test_modes_and_ci_source_job():
     assert names("dupes") == {"duplicates"}
     assert names("lint") == names("source") | {"zizmor"}
-    assert {"oxlint-types", "ruff", "prettier", "vue", "duplicates"} <= names("source")
+    assert {"oxlint-types", "ruff", "prettier", "vue", "duplicates", "context"} <= names("source")
     assert names("quick") | names("lint") | names("tests") <= names("all")
     workflow = (verify.ROOT / ".github/workflows/ci.yml").read_text()
     assert "run: python3 scripts/verify.py --source" in workflow

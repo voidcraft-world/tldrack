@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import bundle_size
 from bundle_size import TOTAL, first_loads, gzip_size, measure, pages, summary
-from ratchet import compare
+from ratchet import compare, load
 
 GARDEN = """<!doctype html>
 <html>
@@ -128,5 +128,5 @@ def test_a_rise_past_the_tolerance_is_marked_and_one_within_it_is_not():
 
 
 def test_the_baseline_holds_every_page_and_the_total():
-    baseline = bundle_size.load(bundle_size.BASELINE)
+    baseline = load(bundle_size.BASELINE)
     assert set(baseline) == {*pages(bundle_size.CONFIG.read_text()), TOTAL}
