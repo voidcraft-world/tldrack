@@ -17,6 +17,7 @@ from laya_lab.open_work_data import (
     export,
     judged_key,
     ledger_turns,
+    ledger_wholes,
     raw_closing,
     raw_state,
     read_closings_file,
@@ -194,6 +195,30 @@ def test_an_unlinked_message_is_found_by_its_tail_and_never_displaces_a_linked_o
     older_key = text_key(closing_of(older).tail)
     assert found.requests[older_key] == "Unlinked prompt." and found.openings[older_key] == stored_opening(closing_of(older))
     assert found.requests[text_key(TAIL)] == "Linked prompt.", "the linked verdict's own turn wins"
+
+
+def test_the_ledger_gives_a_wanted_turn_whole_and_never_one_its_index_cut(tmp_path):
+    long_key, task_key, cut_key = (f"{c}" * 16 for c in "abc")
+    asked = "Run the\n\nmigration, " + "and say which tables moved. " * 60
+    db = ledger_with(
+        tmp_path,
+        [
+            (long_key, "human", asked, LONG),
+            (task_key, "task", "<task-notification>done</task-notification>", "The background run finished."),
+            (cut_key, "human", "Paste it all.", "x" * 30_000 + fold.TRUNCATED),
+            ("d" * 16, "human", "Nobody wants this one.", SHORT),
+        ],
+    )
+    before = (db.stat().st_mtime_ns, db.stat().st_size)
+    found = ledger_wholes({long_key, text_key(TAIL), task_key, cut_key, "e" * 16}, tmp_path)
+    assert (db.stat().st_mtime_ns, db.stat().st_size) == before, "read-only: the ledger is never written"
+    assert found == {
+        long_key: (LONG, asked.strip()),
+        text_key(TAIL): (LONG, asked.strip()),
+        task_key: ("The background run finished.", None),
+    }
+    assert len(found[long_key][1]) > open_work_data.REQUEST_STORE_CHARS, "the request past the head the store keeps"
+    assert ledger_wholes({long_key}, tmp_path / "none") == {}
 
 
 def test_no_ledger_or_one_that_will_not_read_is_nothing(tmp_path):

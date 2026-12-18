@@ -770,44 +770,75 @@ LEDGER_MESSAGES_SQL = (
 )
 
 
-def ledger_turns(root: Path | None = None) -> LedgerTurns:
-    """Each turn the session ledger holds, opened READ-ONLY (`store.connect(readonly=True)`: it creates, migrates and
-    writes nothing): the request that opened it (None when a hook, a task or a child did) and, for a closing past the
-    tail, its own opening and length. A linked verdict's turn first, keyed by its state key (the ledger's text in
-    `texts`) and the closing's own keys (`heard_keys`); then every agent message by its tail's key alone, which never
-    displaces a linked one. A closing the index cut (`fold.TRUNCATED`) gives nothing, its end being gone; a turn the
-    ledger cannot name an origin for gives no request. No ledger, or one that will not read, is `read=False` and
-    nothing: the export's files still stand."""
+def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
+    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL`, opened READ-ONLY (`store.connect(readonly=True)`: it
+    creates, migrates and writes nothing). None for no ledger, or one that will not read."""
     from tldrack.ledger import store
 
     root = store.ledger_dir() if root is None else root
-    requests: dict[str, str | None] = {}
-    openings: dict[str, dict[str, Any]] = {}
     if not (root / store.DB_NAME).is_file():
-        return LedgerTurns(requests, openings, False)
+        return None
     try:
         conn = store.connect(root, readonly=True)
         try:
-            linked = conn.execute(LEDGER_TURNS_SQL).fetchall()
-            every = conn.execute(LEDGER_MESSAGES_SQL).fetchall()
+            return conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall()
         finally:
             conn.close()
     except sqlite3.Error:
-        return LedgerTurns({}, {}, False)
+        return None
+
+
+def _keyed_turns(
+    linked: Iterable[sqlite3.Row], every: Iterable[sqlite3.Row]
+) -> Iterator[tuple[tuple[str, ...], sqlite3.Row, Closing, str | None, str | None]]:
+    """`(keys, row, closing, origin, request)` of each turn the ledger can read whole. A linked verdict's turn first,
+    keyed by its state key (the ledger's text in `texts`) and the closing's own keys (`heard_keys`); then every agent
+    message by its tail's key alone, never one a linked turn took."""
     taken: set[str] = set()
     for row in linked:
         found = _ledger_turn(row)
         if found is not None:
-            closing, origin, request = found
-            keys = dict.fromkeys((row["state_key"], *heard_keys(closing.tail)))
-            _keep(keys, origin, request, stored_opening(closing), requests, openings)
+            keys = tuple(dict.fromkeys((row["state_key"], *heard_keys(found[0].tail))))
             taken.update(keys)
+            yield (keys, row, *found)
     for row in every:
         found = _ledger_turn(row)
         if found is not None and text_key(found[0].tail) not in taken:
-            closing, origin, request = found
-            _keep((text_key(closing.tail),), origin, request, stored_opening(closing), requests, openings)
+            yield ((text_key(found[0].tail),), row, *found)
+
+
+def ledger_turns(root: Path | None = None) -> LedgerTurns:
+    """Each turn the session ledger holds (`_ledger_rows`, at `root` or the bridge's own ledger directory): the request
+    that opened it (None when a hook, a task or a child did) and, for a closing past the tail, its own opening and
+    length, keyed as `_keyed_turns` keys a turn. A closing the index cut (`fold.TRUNCATED`) gives nothing, its end being
+    gone; a turn the ledger cannot name an origin for gives no request. No ledger, or one that will not read, is
+    `read=False` and nothing: the export's files still stand."""
+    found = _ledger_rows(root)
+    requests: dict[str, str | None] = {}
+    openings: dict[str, dict[str, Any]] = {}
+    if found is None:
+        return LedgerTurns(requests, openings, False)
+    for keys, _row, closing, origin, request in _keyed_turns(*found):
+        _keep(keys, origin, request, stored_opening(closing), requests, openings)
     return LedgerTurns(requests, openings, True)
+
+
+def ledger_wholes(wanted: Iterable[str], root: Path | None = None) -> dict[str, tuple[str, str | None]]:
+    """`{key: (closing, request)}` of each wanted key the ledger holds a turn of, both WHOLE as the ledger keeps them and
+    keyed as `ledger_turns` keys a turn. The store's own files keep a closing's tail and opening and a request's head;
+    the ledger's index keeps a text up to `fold.TEXT_MAX`. A closing it cut is not here; a request it cut ends in its
+    marker; a typed request wins over None. Read-only. Its one reader is the `context` arm of `claude-vote`: no state
+    Laya judges is built from it."""
+    wanted = set(wanted)
+    found = _ledger_rows(root)
+    out: dict[str, tuple[str, str | None]] = {}
+    for keys, row, _closing, origin, _head in _keyed_turns(*found) if found is not None else ():
+        opener = row["opener"]
+        request = opener.strip() or None if origin in LEDGER_TYPED and isinstance(opener, str) else None
+        for key in wanted.intersection(keys):
+            if key not in out or (out[key][1] is None and request is not None):
+                out[key] = (row["text"], request)
+    return out
 
 
 def _ledger_turn(row: sqlite3.Row) -> tuple[Closing, str | None, str | None] | None:

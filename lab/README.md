@@ -217,6 +217,14 @@ file. Two arms: `question` asks Laya's own one-line question, `rubric` the teach
 labels are Sonnet's and were made on that rubric, so score a rubric vote against the operator's labels
 (`--labels operator`). Why a file and what a row holds: owned by `laya_lab/claude_voter.py` — see the note there.
 
+`--arm context` asks what a teacher gains by reading the whole turn: the request, the facts and the closing message
+whole, for the turn ends you labelled and no others. `--rows operator` holds the other arms to those turns, and the
+report then pairs the arms as labellers. It is no bench voter. Owned by the same note, § the teacher with the whole turn.
+
+```bash
+uv run laya-lab claude-vote --model sonnet --rows operator --arm rubric --arm context
+```
+
 ## Do two voters make different mistakes? (`compare`'s `stack`)
 
 With two voters or more, `compare` adds a `stack` row beside `mean`: one logistic regression over the voters'
