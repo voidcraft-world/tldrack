@@ -55,10 +55,22 @@ whose line would be `close` (runs.py `next_actions`, its `dirty` argument), and 
 `spawn --follow-up` once its worker is gone) with "close would be refused: 1 untracked (reports/gate.md)".
 Only `lead status` asks git, never the watcher's tick: a tick runs every few seconds and a status is the lead's
 own question. A git failure says nothing, so the line stays `close` and the close itself reports the failure.
+
+── A SAVED REPORT'S OWN COPY ─────────────────────────────────────────────────
+A report worker that ran `lead report notes/report.md` from inside its worktree saved its report, and the file it
+read stayed behind, untracked: the close was refused `dirty` for the very report it was waiting for, and the lead
+could only tell the worker to delete it. So for a REPORT step an untracked file whose bytes equal the report the
+bridge saved (its `report_sha256`; `report_copy`) is not dirt: `dirty_paths` leaves it out, and a tree whose only
+entries are such copies is clean. Every other path still counts, a copy with one byte changed included, and a
+change step gets no exemption: its tree is what its PR carries. The exemption lives in the facts the service builds
+(`tree_clean`, `dirty`), never in `decide_close`, so the table stays pure; NEXT reads the same facts. The habit is
+the other half: `lead report -` reads the report from stdin, and the worker's first line (lead/brief.py
+`worker_prompt`) says to pipe it or keep its file outside the worktree.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -66,7 +78,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tldrack.lead.runs import AUTO_MERGE, kind_token
+from tldrack.lead.runs import AUTO_MERGE, MAX_REPORT_BYTES, kind_token
 
 GIT_TIMEOUT = 20
 #: The state words /snapshot serves; only `free` lets a session be closed.
@@ -308,27 +320,33 @@ class Dirty:
     paths: tuple[str, ...]
     untracked: int
     changed: int
+    #: Untracked files left out as copies of the step's saved report (§ A SAVED REPORT'S OWN COPY).
+    copies: int = 0
 
     @property
     def total(self) -> int:
         return self.untracked + self.changed
 
 
-def read_status(out: str, limit: int = DIRTY_SHOWN) -> Dirty:
+def read_status(out: str, limit: int = DIRTY_SHOWN, skip_untracked: Callable[[str], bool] | None = None) -> Dirty:
     """`git status --porcelain=v2 -z` → `Dirty`. v2, because every entry opens with its kind, so `run_git`'s strip
     cannot eat the first entry's leading space as it can v1's ` M path`. A rename names its old path in the next
-    field, which is skipped. Pure."""
+    field, which is skipped. An untracked path `skip_untracked` accepts is counted in `copies` and nowhere else
+    (§ A SAVED REPORT'S OWN COPY). Pure but for what `skip_untracked` reads."""
     fields = out.split("\0")
     paths: list[str] = []
-    untracked = changed = 0
+    untracked = changed = copies = 0
     i = 0
     while i < len(fields):
         entry = fields[i]
         i += 1
         kind = entry[:1]
         if kind == "?":
-            untracked += 1
             path = entry[2:]
+            if skip_untracked is not None and skip_untracked(path):
+                copies += 1
+                continue
+            untracked += 1
         elif kind in ("1", "2", "u"):
             changed += 1
             # 1: 8 fields before the path; 2: 9 (a score), then the old path in the next field; u: 10.
@@ -339,7 +357,7 @@ def read_status(out: str, limit: int = DIRTY_SHOWN) -> Dirty:
             continue  # `!` (ignored, never asked for), a header, an empty tail
         if len(paths) < limit:
             paths.append(path)
-    return Dirty(tuple(paths), untracked, changed)
+    return Dirty(tuple(paths), untracked, changed, copies)
 
 
 def dirty_text(d: Dirty) -> str:
@@ -350,14 +368,37 @@ def dirty_text(d: Dirty) -> str:
     return f"{counts} ({named})" if named else counts
 
 
-def dirty_paths(path: Path | None, git: Runner = run_git, limit: int = DIRTY_SHOWN) -> Dirty | None:
+def dirty_paths(
+    path: Path | None, git: Runner = run_git, limit: int = DIRTY_SHOWN, report_sha256: str | None = None
+) -> Dirty | None:
     """The first `limit` paths `git status` lists, untracked included, and the counts (§ A DIRTY TREE, NAMED).
-    None when git could not say, never an empty answer: an empty `Dirty` is a clean tree."""
+    None when git could not say, never an empty answer: an empty `Dirty` is a clean tree. With a report step's
+    `report_sha256`, an untracked copy of that report is left out (§ A SAVED REPORT'S OWN COPY)."""
     if path is None or not path.is_dir():
         return None
-    # Every untracked file, not its new directory alone: the refusal names the file the worker left.
+    # Every untracked file, not its new directory alone: the refusal names the file the worker left, and a report's
+    # copy in a new folder is judged by its own bytes.
     code, out = git(["git", "-C", str(path), "status", "--porcelain=v2", "-z", "--untracked-files=all"])
-    return None if code else read_status(out, limit)
+    return None if code else read_status(out, limit, report_copy(path, report_sha256))
+
+
+def report_copy(tree: Path, report_sha256: str | None) -> Callable[[str], bool] | None:
+    """Is this untracked path (relative to `tree`) a byte-for-byte copy of the saved report? None when there is no
+    saved report to compare. A link, a non-file, an oversized file or an unreadable one is never a copy
+    (§ A SAVED REPORT'S OWN COPY)."""
+    if not report_sha256:
+        return None
+
+    def is_copy(rel: str) -> bool:
+        file = tree / rel
+        try:
+            if file.is_symlink() or not file.is_file() or file.stat().st_size > MAX_REPORT_BYTES:
+                return False
+            return hashlib.sha256(file.read_bytes()).hexdigest() == report_sha256
+        except OSError:
+            return False
+
+    return is_copy
 
 
 def head_is(path: Path | None, commit: str, git: Runner = run_git) -> bool | None:
