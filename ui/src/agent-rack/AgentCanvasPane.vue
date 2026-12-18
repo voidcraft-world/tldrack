@@ -85,6 +85,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (event: 'select', session: string): void;
+    (event: 'find', session: string, text: string): void;
     /** A verb from the office's right-click menu (`agent-office/office-menu.ts`). */
     (event: 'office_action', action: OfficeAction, session: string): void;
     /** A REPO press: the request's JSON, which the rack's owner parses (`agent-rack/repo-owner.ts`). */
@@ -340,6 +341,7 @@ function nudge(delta: number): void {
                 :rack="rack"
                 :stale="stale"
                 @select="emit('select', $event)"
+                @find="(session, text) => emit('find', session, text)"
             />
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
             <CanvasResizableSection

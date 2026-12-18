@@ -471,6 +471,19 @@ export async function terminal_holds(frame: Frame, text: string, times = 1): Pro
     );
 }
 
+/** The rows a find marked in the terminal in `frame` (`bridge/tldrack/index_patch.py` owns the mark):
+ *  each mark's row on the screen and that row's text, top first. */
+export async function marked_rows(frame: Frame): Promise<{ index: number; text: string }[]> {
+    return frame.evaluate(() => {
+        const term = (window as unknown as { term: { rows: number; buffer: { active: { viewportY: number; getLine(y: number): { translateToString(trim: boolean): string } | undefined } } } }).term;
+        const row_height = document.querySelector('.xterm-screen')!.clientHeight / term.rows;
+        return [...document.querySelectorAll<HTMLElement>('.rack-find-box')].map((box) => {
+            const index = Math.round(parseFloat(box.style.top) / row_height);
+            return { index, text: term.buffer.active.getLine(term.buffer.active.viewportY + index)?.translateToString(true) ?? '' };
+        });
+    });
+}
+
 /** Type `text` and Enter into the terminal in `frame` with real key events, the way the operator
  *  does: a press on the terminal gives it focus, then the keyboard. */
 export async function type_in_terminal(page: Page, frame: Frame, text: string): Promise<void> {

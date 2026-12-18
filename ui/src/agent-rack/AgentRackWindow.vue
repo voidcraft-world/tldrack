@@ -85,6 +85,7 @@ import {
 import { TTYD_FRAME_ALLOW } from '../engine/terminal/terminal-clipboard.ts';
 import { with_payload_overlay, type RackPayload, type RackTransport } from './rack-transport.ts';
 import { create_pane_settle } from './pane-settle.ts';
+import { create_terminal_find } from './terminal-find.ts';
 
 // History reads on demand, independently of rack polling and notification ownership.
 const AgentHistoryPane = defineAsyncComponent(() => import('./AgentHistoryPane.vue'));
@@ -333,6 +334,16 @@ watch(ttyd_src, (src) => {
 function on_term_load(): void {
     font_step.on_frame_load();
     pane_settle.loaded();
+    terminal_find.deliver();
+}
+
+// A press on a FOR YOU task: open its session, and mark its text in the terminal.
+// Owned by agent-rack/terminal-find.ts — see the note there.
+const terminal_find = create_terminal_find({ frame: () => term_frame.value?.contentWindow });
+
+function on_find(session: string, text: string): void {
+    if (payload.value?.focused !== session) rack_transport.send('select', session);
+    terminal_find.ask(session, text);
 }
 
 // A session switch renavigates the frame anyway, so re-seed the URL with the
@@ -895,6 +906,7 @@ onBeforeUnmount(() => {
                     :bridge_origin="canvas_bridge_origin"
                     :style="{ flex: `0 0 ${canvas_under_px}px` }"
                     @select="rack_transport.send('select', $event)"
+                    @find="on_find"
                     @office_action="on_office_action"
                     @office_repo="on_office_repo"
                     @resize="on_canvas_resize"
@@ -1039,6 +1051,7 @@ onBeforeUnmount(() => {
                 :bridge_origin="canvas_bridge_origin"
                 :style="{ flex: `0 0 ${canvas_column_px}px` }"
                 @select="rack_transport.send('select', $event)"
+                @find="on_find"
                 @office_action="on_office_action"
                 @office_repo="on_office_repo"
                 @resize="on_canvas_resize"

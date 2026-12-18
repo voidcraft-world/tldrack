@@ -10,8 +10,8 @@ then serves it via `ttyd -I <path>`.
 Every failure degrades gracefully to ttyd's stock page: the terminal still works,
 you only lose the live font size, the Shift+Enter newline, the hidden
 scrollbar (see the style sheet in INJECTED_SCRIPT), copy-on-select, image attachments, ◧ DRAW,
-◇ SKILLS, the buttons mounted plugins declare (pane_buttons.py), ⟳ SYNC, ⇡ DEPS, ✓ CHECKS, ⤒ TOP
-and, on a LEAD's pane, its merge toggle and MAX WORKERS stepper.
+◇ SKILLS, the buttons mounted plugins declare (pane_buttons.py), ⟳ SYNC, ⇡ DEPS, ✓ CHECKS, ⤒ TOP,
+the mark on a FOR YOU task's text and, on a LEAD's pane, its merge toggle and MAX WORKERS stepper.
 
 Copy-on-select: a tmux copy reaches this page only as an OSC 52 escape, which
 ttyd's xterm.js drops. The script handles it. Why, and the read-refusal rule:
@@ -22,7 +22,8 @@ Contract with the page that frames ttyd (keep the string literals in sync):
   'tldrack-terminal-fx'        ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FX
   'tldrack-terminal-font-step' ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FONT_STEP
   'tldrack-terminal-key'       ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_KEY
-The two messages this page reads are also taken under their legacy names (LEGACY_MESSAGE_PREFIX: owned by
+  'tldrack-terminal-find'      ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FIND
+The config and key messages are also taken under their legacy names (LEGACY_MESSAGE_PREFIX: owned by
 ui/src/events/messages.ts — see the note there), so a host one release behind keeps its font control and key bar.
 The config message carries `font_size` (device px), applied live to xterm, and
 Cmd/Ctrl + = / − / 0 are consumed here as font-size steps so they never trigger
@@ -36,6 +37,10 @@ writable tty for whoever can post to this page, which is precisely the drive-by
 RCE `-O` exists to stop. SOFT_KEYS is closed, and deliberately contains no Enter
 and nothing printable — Up-then-Enter is "re-run the last command", so a table
 with both would be command execution.
+
+A find ('tldrack-terminal-find') carries a FOR YOU task's text and its session. The same rule
+holds: the text is compared with the screen and never typed, and the keys a find types to page
+back are two fixed scroll keys of this file's own (FIND_KEYS, where the find's note is).
 
 Who can post: only the frame that holds this page, and only from an origin this
 bridge answers (`trusted_parents`, filled in per bridge by `configured_script`:
@@ -219,6 +224,12 @@ INJECTED_SCRIPT = (
         if (!from_trusted_parent(event)) return;
         var data = event.data;
         var type = data ? String(data.type) : '';
+        /* The session rides along so a find posted across a session switch never runs in the
+           pane the frame was leaving. */
+        if (type === 'tldrack-terminal-find') {
+            if (typeof data.text === 'string' && data.session === arg_session()) start_find(data.text);
+            return;
+        }
         /* 'voidcraft-…': the legacy names, read for one release (step 6.8); nothing here posts them. */
         if (type === 'tldrack-terminal-key' || type === 'voidcraft-terminal-key') {
             send_soft_key(data.key);
@@ -1052,9 +1063,12 @@ INJECTED_SCRIPT = (
                aria: 'Jump back to the latest message' }
     };
 
+    var show_scroll_jump = function () {};
+
     function install_scroll_jump() {
         var button = document.createElement('button');
         var pending = 'top';
+        show_scroll_jump = function (name) { pending = name; paint(); };
         function paint() {
             var jump = SCROLL_JUMPS[pending];
             set_icon(button, pending);
@@ -1078,6 +1092,233 @@ INJECTED_SCRIPT = (
         paint();
         tools.appendChild(button);
     }
+    /* ── Find on screen: where a FOR YOU task was asked ───────────────────
+       The rack's FOR YOU card posts 'tldrack-terminal-find' with a task's text. This page looks
+       for that text on the terminal's screen, pages back through the conversation with the
+       agent's own scroll keys until it shows, and marks it.
+
+       THE TEXT IS ONLY COMPARED with what the screen holds: never typed, pasted or set as markup.
+       The keys a find types are the two in FIND_KEYS, fixed here, and they scroll an agent's view
+       and nothing else. Page Up is Claude Code's scroll:pageUp, half a screen in its full-screen
+       rendering, so a task wrapped over a page's edge is whole on the next; an agent that binds
+       neither key ignores it, the screen does not move, and the find stops there (module docstring).
+
+       HOW IT MATCHES. The agent's renderer wraps the reply again, indents it and swaps Markdown's
+       marks for its own, so both sides are reduced to their letters and digits, lower-cased, and
+       the screen's rows are read as one stream. A match that opens a row's text beats one inside a
+       sentence (a task is a list item), and the lowest one wins: the latest time it was asked. A
+       task whose whole text is not there (a link drawn without its address) is found by the
+       longest start of it that opens a row, FIND_HEAD characters or more.
+
+       WHY AN OVERLAY. xterm draws its own decorations on the normal buffer only, and tmux runs on
+       the alternate one. So the mark is boxes of this page's own, laid over the cells and laid
+       again on every render, until a key is pressed or FIND_MARK_MS passes. */
+    var FIND_KEYS = { page_up: '\x1b[5~', end: '\x1b[1;5F' };
+    var FIND_MIN = 3;
+    var FIND_HEAD = 16;
+    var FIND_PAGES = 80;
+    var FIND_TOP_ROWS = 3;
+    var FIND_POLL_MS = 60;
+    var FIND_STILL_MS = 300;
+    var FIND_SETTLE_MS = 1500;
+    var FIND_KEY_WAIT_MS = 700;
+    var FIND_RUN_MS = 20000;
+    var FIND_MARK_MS = 20000;
+    var find_state = null;
+    var find_layer = null;
+    var find_noticed = false;
+
+    function squash(text) {
+        return String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    }
+
+    /* The visible rows as one string of letters and digits, with the cell each one sits in and
+       whether it opens its row. Read cell by cell: a wide glyph is one character over two cells. */
+    function screen_stream(term) {
+        var buffer = term.buffer.active;
+        var text = '';
+        var cells = [];
+        var cell;
+        for (var row = 0; row < term.rows; row++) {
+            var line = buffer.getLine(buffer.viewportY + row);
+            var opens = true;
+            if (!line) continue;
+            for (var col = 0; col < term.cols; col++) {
+                cell = line.getCell(col, cell);
+                var width = cell ? cell.getWidth() : 0;
+                var kept = width ? squash(cell.getChars()) : '';
+                for (var i = 0; i < kept.length; i++) {
+                    cells.push({ row: row, col: col, width: width, opens: opens });
+                    opens = false;
+                }
+                text += kept;
+            }
+        }
+        return { text: text, cells: cells };
+    }
+
+    function last_match(stream, needle, opening) {
+        var found = -1;
+        for (var at = stream.text.indexOf(needle); at !== -1; at = stream.text.indexOf(needle, at + 1)) {
+            if (opening && !stream.cells[at].opens) continue;
+            if (found === -1 || stream.cells[at].opens || !stream.cells[found].opens) found = at;
+        }
+        return found === -1 ? null : { start: found, length: needle.length };
+    }
+
+    function locate(stream, needle) {
+        if (needle.length < FIND_MIN) return null;
+        var hit = last_match(stream, needle, false);
+        /* By halving: wherever a start of the task opens a row, every shorter start does too. */
+        var low = FIND_HEAD;
+        var high = needle.length - 1;
+        while (!hit && low <= high) {
+            var middle = (low + high) >> 1;
+            var part = last_match(stream, needle.slice(0, middle), true);
+            if (part) low = middle + 1;
+            else high = middle - 1;
+        }
+        return hit || (high >= FIND_HEAD ? last_match(stream, needle.slice(0, high), true) : null);
+    }
+
+    /* One box per row the match touches, from its first cell there to its last. */
+    function match_boxes(stream, hit) {
+        var boxes = [];
+        if (!hit) return boxes;
+        for (var i = hit.start; i < hit.start + hit.length; i++) {
+            var cell = stream.cells[i];
+            var box = boxes[boxes.length - 1];
+            if (!box || box.row !== cell.row) boxes.push(box = { row: cell.row, col: cell.col, width: 0 });
+            box.width = cell.col + cell.width - box.col;
+        }
+        return boxes;
+    }
+    /* end of the find's pure half: tests/test_index_patch.py runs everything above under node. */
+
+    function draw_boxes(term, boxes) {
+        var screen = term.element && term.element.querySelector('.xterm-screen');
+        if (!screen) return;
+        if (!find_layer || find_layer.parentNode !== screen) find_layer = append_node(screen, 'div', 'rack-find');
+        while (find_layer.firstChild) find_layer.removeChild(find_layer.firstChild);
+        var cell_width = screen.clientWidth / term.cols;
+        var cell_height = screen.clientHeight / term.rows;
+        boxes.forEach(function (box) {
+            var mark = append_node(find_layer, 'div', 'rack-find-box');
+            mark.style.left = box.col * cell_width + 'px';
+            mark.style.top = box.row * cell_height + 'px';
+            mark.style.width = box.width * cell_width + 'px';
+            mark.style.height = cell_height + 'px';
+        });
+    }
+
+    function find_notice(message) {
+        if (!message && !find_noticed) return;
+        find_noticed = !!message;
+        image_result(message);
+    }
+
+    function clear_find() {
+        var run = find_state;
+        find_state = null;
+        if (!run) return;
+        clearTimeout(run.timer);
+        if (run.render) run.render.dispose();
+        if (find_layer) while (find_layer.firstChild) find_layer.removeChild(find_layer.firstChild);
+    }
+
+    /* Found: keep the mark on the text while the screen moves under it. */
+    function hold_mark(run, term) {
+        var queued = false;
+        function lay() {
+            queued = false;
+            if (find_state !== run) return;
+            var stream = screen_stream(term);
+            draw_boxes(term, match_boxes(stream, locate(stream, run.needle)));
+        }
+        run.held = true;
+        lay();
+        if (run.pages) show_scroll_jump('end');
+        if (typeof term.onRender === 'function') {
+            run.render = term.onRender(function () {
+                if (queued) return;
+                queued = true;
+                requestAnimationFrame(lay);
+            });
+        }
+        run.timer = setTimeout(function () { if (find_state === run) clear_find(); }, FIND_MARK_MS);
+    }
+
+    function find_key(run, term, name) {
+        run.before = screen_stream(term).text;
+        run.key_at = Date.now();
+        run.key = name;
+        term.input(FIND_KEYS[name]);
+    }
+
+    function find_missed(run, term) {
+        if (run.pages && term) term.input(FIND_KEYS.end);
+        clear_find();
+        find_notice(run.pages ? 'Not found in this conversation' : 'Not on screen');
+    }
+
+    /* One poll of a run. First the screen has to hold still for FIND_STILL_MS, because a pane just
+       opened is drawn in pieces and a key typed between two of them is typed for nothing. Then:
+       back to the latest message once, in case the view was left scrolled, and a page up at a
+       time, each read only once its redraw holds still too. A key the screen does not answer
+       within FIND_KEY_WAIT_MS did nothing: for the first that means the view was at the end
+       already, for a page up that it is at the top (or the agent has no such key), and the
+       search is over. A screen that never holds still (a working agent's counters) is read at
+       that wait instead, and FIND_PAGES bounds the run. */
+    function find_poll(run) {
+        if (find_state !== run) return;
+        var term = window.term;
+        var now = Date.now();
+        var stream = term && term.buffer && term.element ? screen_stream(term) : null;
+        function again() { run.timer = setTimeout(function () { find_poll(run); }, FIND_POLL_MS); }
+        if (now > run.deadline) { find_missed(run, stream && term); return; }
+        if (!stream || !stream.text) { again(); return; }
+        var hit = locate(stream, run.needle);
+        if (hit) {
+            /* Paged to, a task shows first at the top edge, under this pane's own buttons: one
+               more page brings it down, and the mark follows it there. */
+            if (run.pages && !run.lowered && stream.cells[hit.start].row < FIND_TOP_ROWS) {
+                run.lowered = true;
+                term.input(FIND_KEYS.page_up);
+            }
+            hold_mark(run, term);
+            return;
+        }
+        var still = stream.text === run.last;
+        run.last = stream.text;
+        if (!still || !run.still_at) run.still_at = now;
+        if (!run.key) {
+            if (!run.seen_at) run.seen_at = now;
+            if (now - run.still_at < FIND_STILL_MS && now - run.seen_at < FIND_SETTLE_MS) { again(); return; }
+            if (typeof term.input !== 'function' || term.options.disableStdin) { find_missed(run, null); return; }
+            find_key(run, term, 'end');
+        } else {
+            var moved = stream.text !== run.before;
+            if (!(moved && still) && now - run.key_at < FIND_KEY_WAIT_MS) { again(); return; }
+            if ((!moved && run.key === 'page_up') || run.pages >= FIND_PAGES) { find_missed(run, term); return; }
+            run.pages += 1;
+            find_key(run, term, 'page_up');
+        }
+        again();
+    }
+
+    function start_find(text) {
+        clear_find();
+        find_notice('');
+        var needle = squash(text).slice(0, 400);
+        if (needle.length < FIND_MIN) return;
+        find_state = { needle: needle, pages: 0, deadline: Date.now() + FIND_RUN_MS, timer: null };
+        find_poll(find_state);
+    }
+
+    document.addEventListener('keydown', function () {
+        if (find_state && find_state.held) clear_find();
+    }, true);
+
     install_scroll_jump();
     install_image_paste();
     install_merge_toggle();

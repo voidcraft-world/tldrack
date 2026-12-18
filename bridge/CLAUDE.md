@@ -138,7 +138,8 @@ The injected script provides:
 7. **A LEAD's limits** (top left, on a lead's pane only): the merge toggle, AUTO-MERGE or MANUAL-MERGE, and the MAX WORKERS − N + stepper, read from `GET /lead/state?session=` and set with `POST /lead/merge-mode` and `POST /lead/ceiling`. See § Missions, LEAD and the decision inbox.
 8. **⤒ TOP** (top middle): jumps to the first prompt of the conversation, then reads ⤓ END to come back. It types the agent's own scroll keys (Ctrl+Home, Ctrl+End), because an alternate-screen agent leaves no tmux history. Owned by `tldrack/index_patch.py` (`SCROLL_JUMPS`) — see the note there.
 9. **Font size and soft keys**: see Page contract.
-10. **Plugin buttons**: whatever mounted plugins declare with `pane_buttons()`, served by `GET /pane-buttons` and drawn after + IMAGE. A press POSTs to the plugin's own route and pastes its answer without Enter. Owned by `tldrack/pane_buttons.py` — see the note there.
+10. **The mark on a FOR YOU task**: the page posts `{type:'tldrack-terminal-find', session, text}`; the script finds the text on the screen, pages back with the agent's scroll keys (End once, then Page Up) until it shows, and lays boxes over its cells, because xterm draws no decoration on the alternate screen. The text is compared, never typed. Owned by `tldrack/index_patch.py` (`FIND_KEYS`) — see the note there.
+11. **Plugin buttons**: whatever mounted plugins declare with `pane_buttons()`, served by `GET /pane-buttons` and drawn after + IMAGE. A press POSTs to the plugin's own route and pastes its answer without Enter. Owned by `tldrack/pane_buttons.py` — see the note there.
 
 Without the plugin a button shows the reason beside it and types nothing. The `postMessage` strings must match `ui/src/events/messages.ts`: owned by `tldrack/index_patch.py` — see the note there.
 
@@ -156,7 +157,7 @@ Without the plugin a button shows the reason beside it and types nothing. The `p
 
 A stdlib `ThreadingHTTPServer` on a daemon thread, loopback only, that subclasses the core's handler. Its routes are the `GET_ROUTES` and `POST_ROUTES` tables of `StatusHandler` in `main.py`; a new route goes in those tables and inherits the Host and Origin guards. Access logs are silenced; only state transitions are echoed.
 
-**On the wire**: every route path, the `/snapshot` shape, the three `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
+**On the wire**: every route path, the `/snapshot` shape, the four `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
 
 ### Hooks and session state
 
@@ -274,7 +275,7 @@ Nine things that must not be simplified:
 
 **Missions** (`tldrack/missions.py`; CLI `tldrack mission …` in `mission_cli.py`): agent sessions assigned to one task, sharing notes. `/hook`'s `UserPromptSubmit` answer carries the whole briefing and its `PreToolUse` answer only what changed. The `PreToolUse` path runs on every tool call of every agent, so it stays a dict lookup. Only the `http` relay can answer; on the curl relay a member reads `hears: false`. A standing mission (an area's notebook, never closed) comes only from settings `standing_missions`; none is seeded by default. `GET /missions[?standing=1]`, `POST /missions`.
 
-**FOR YOU** in Canvas uses `GET /inbox/tasks` and a decision-secret guarded `POST /inbox/tasks`. See `tldrack/for_you.py`.
+**FOR YOU** in Canvas uses `GET /inbox/tasks` and a decision-secret guarded `POST /inbox/tasks`. See `tldrack/for_you.py`. A press on a task opens its session and marks the task's text in the terminal (§ Index patching).
 
 **LEAD**: a session that runs a planned feature through worker sessions and keeps one decision inbox for the operator. Package map: `tldrack/lead/__init__.py`.
 
@@ -382,11 +383,11 @@ The plugin host, the Host and Origin guards, CORS and `/snapshot`'s `bridge` + `
   ```
   The proxy forwards the original `Host`, so the machine must be named (comma-separated; a full URL is reduced to its hostname). A 403 `host not allowed` on the remote path means the variable is unset. The remote page's origin (the tailnet `https://…` origin) is not loopback, so it must be listed in settings `allowed_origins`. **Never `tailscale funnel`** and **never a `0.0.0.0` bind.** If `-O` refuses on a new tailnet, fix the proxy's Host forwarding; never drop `-O`.
 - **No other site frames a bridge page** (`tldrack/framing.py` owns why). The status listener sends `Content-Security-Policy: frame-ancestors` on every response (`StatusHandler.end_headers`), plugin pages included; the terminal front stamps the same policy on every plain ttyd response, and a response it cannot stamp is a 502, never an unstamped page. The policy names the same set the Origin guard reads (`page_origins.served_origins`), with no wildcard port: a page may frame the bridge when it may call it.
-- **The injected script takes posts only from the frame that holds it, on an origin of that same set** (`trusted_parents`, baked into the patched index, so a new origin rebuilds the cache). That covers what `frame-ancestors` cannot: a hostile frame beside the terminal on a page that frames it legitimately. The config message carries only a clamped font size, and a soft key is a token from a closed table that has no Enter and nothing printable (`index_patch.py` owns why). Keystrokes never leave the page.
+- **The injected script takes posts only from the frame that holds it, on an origin of that same set** (`trusted_parents`, baked into the patched index, so a new origin rebuilds the cache). That covers what `frame-ancestors` cannot: a hostile frame beside the terminal on a page that frames it legitimately. The config message carries only a clamped font size, and a soft key is a token from a closed table that has no Enter and nothing printable, and a find's text is compared with the screen and never typed (`index_patch.py` owns why). Keystrokes never leave the page.
 
 ## Page contract
 
 - The rack page appends the **full render query** to the ttyd URL: `fontSize`, `fontFamily`, `fontWeight`, `rendererType` and a JSON `theme`, built by `render_query()` in `ui/src/engine/terminal/terminal-render-options.ts`. The `-t` flags here are the defaults for a **plain browser visit** only: ttyd merges query options last, so the URL always wins and none of this needs a bridge restart.
 - ttyd coerces a query option by the default's type: numbers go through `parseInt`, so a fractional `lineHeight` cannot use this path, and an object option (`theme`) is **merged**, so a partial theme keeps the bridge's value for every key it omits.
-- The parent posts `{type:'tldrack-terminal-config', font_size}` (device px) into the frame on every load and font change; the patched page resizes xterm in place with the socket intact. ⌘/Ctrl + = / − / 0 inside the terminal post `{type:'tldrack-terminal-font-step', step}` to the parent, which clamps, persists and pushes the new size back (`ui/src/composables/useTtydFontStep.ts`). The remote rack's key bar posts `{type:'tldrack-terminal-key', key: <token>}`. A raw ttyd ignores all three.
+- The parent posts `{type:'tldrack-terminal-config', font_size}` (device px) into the frame on every load and font change; the patched page resizes xterm in place with the socket intact. ⌘/Ctrl + = / − / 0 inside the terminal post `{type:'tldrack-terminal-font-step', step}` to the parent, which clamps, persists and pushes the new size back (`ui/src/composables/useTtydFontStep.ts`). The remote rack's key bar posts `{type:'tldrack-terminal-key', key: <token>}`, and a FOR YOU task `{type:'tldrack-terminal-find', session, text}` (§ Index patching). A raw ttyd ignores all four.
 - `DARK_THEME` in `main.py` is **not** the source of truth for terminal colours: `TERMINAL_THEME` in `terminal-render-options.ts` is, and it reaches ttyd on the URL. Keep the four keys here tracking its background, foreground, cursor and selection, and do not copy its ANSI colours.
