@@ -42,3 +42,33 @@ def test_cross_file_comments_and_expiry(tmp_path):
 def test_missing_tool_is_an_error(tmp_path):
     with pytest.raises(FileNotFoundError):
         dup.run_jscpd(tmp_path)
+
+
+def test_vue_blocks_keep_source_lines_and_comment_rules():
+    source = """<SCRIPT setup>
+    // First
+    console.warn("Keep this case")
+</SCRIPT>
+<style scoped>
+    // ignored
+    /* Theme */
+</style>
+<script
+    lang="ts">// Second
+</script>
+<STYLE>/* ignored */</STYLE>
+<style>/* Footer */</style>
+<script>console.warn("unfinished")
+<style>/* unfinished */"""
+    assert dup.extract_js_literals(source, is_vue=True) == [("Keep this case", 3)]
+    assert dup.extract_comment_blocks(source, ".vue") == [
+        (2, 1, " First"),
+        (10, 1, " Second"),
+        (7, 1, " Theme "),
+        (13, 1, " Footer "),
+    ]
+
+
+@pytest.mark.parametrize("tag", ["script", "style"])
+def test_missing_end_of_vue_opening_tag(tag):
+    assert dup.extract_comment_blocks(f"<{tag}", ".vue") == []

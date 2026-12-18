@@ -69,8 +69,8 @@ tldrack plan done 1.2 "PR #7"     # done, with its proof
 
 The operator reaches plans without a command. **PLANS** (beside TRAINING in the canvas pane) lists every
 plan the rack knows, opens each one's page and starts a lead on one. Its **NEW PLAN** and **IMPORT PLAN**
-buttons put a request in a session's input for the operator to send: if such a request reaches you, it
-is the operator's. A NEW PLAN request has two waits in it: "ask me … and wait for my answers" before
+buttons can start a new session with the request after two presses, or leave a draft in a live
+session for the operator to send. A NEW PLAN request has two waits in it: "ask me … and wait for my answers" before
 you write a step, and "show me the plan and wait" at the end. Do both. Do not start a step.
 
 ## Under a LEAD
