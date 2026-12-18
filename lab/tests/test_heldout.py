@@ -276,6 +276,46 @@ def test_apply_on_the_challenger_keeps_the_served_cut_and_scopes_rows_to_the_cha
     )
 
 
+def test_apply_at_writes_the_operators_cuts_and_keeps_the_rules_recommendation(lab, capsys):
+    serve(lab)
+    operator_labels(lab, 20, 20)
+    assert heldout.run_sweep(SUITE, lab.base, labels="operator", apply=True, cut=0.6, done_cut=0.3, router=scored({})) == 0
+    entry = threshold(lab)
+    assert entry["at"] == 0.6 and entry["done_at"] == 0.3 and entry["kappa"] == 1.0 and entry["labels"] == "operator"
+    assert served_threshold(lab.base, SURFACE, FINE_TUNE) == (0.6, "swept")
+    assert served_done_threshold(lab.base, SURFACE, FINE_TUNE) == (0.3, "swept")
+    _path, report = lab_files.newest_report(lab.base, SUITE, FINE_TUNE, "heldout")
+    assert report["recommended"]["at"] == 0.8, "the report still says what the rule picks"
+    assert report["applied"]["by"] == "operator" and report["applied"]["at"] == 0.6 and report["applied"]["done_at"] == 0.3
+    out = capsys.readouterr().out
+    assert "applied 0.6, ✅ 0.3 (was 0.4)" in out and "the operator's cut: the rule recommends 0.8" in out
+
+
+def test_apply_at_alone_picks_the_done_cut_under_the_operators_cut(lab):
+    serve(lab)
+    operator_labels(lab, 20, 20)
+    assert heldout.run_sweep(SUITE, lab.base, labels="operator", apply=True, cut=0.35, router=scored({})) == 0
+    entry = threshold(lab)
+    assert entry["at"] == 0.35 and entry["done_at"] == 0.25, "the rule's ✅ pick, under the cut that is served"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"cut": 0.6},  # a dry run writes nothing, so it cannot be told a cut
+        {"apply": True, "cut": 1.0},
+        {"apply": True, "done_cut": 0.0},
+        {"apply": True, "cut": 0.5, "done_cut": 0.5},
+        {"apply": True, "done_cut": 0.85},  # over the rule's ⚠️ pick (0.8)
+    ],
+)
+def test_a_chosen_cut_is_refused_without_apply_out_of_range_or_over_the_open_cut(lab, kwargs):
+    serve(lab)
+    operator_labels(lab, 20, 20)
+    assert heldout.run_sweep(SUITE, lab.base, labels="operator", router=scored({}), **kwargs) == heldout.REFUSED
+    assert threshold(lab) is None
+
+
 def test_the_done_cut_is_swept_under_the_open_cut_and_read_back_scoped(lab, capsys):
     serve(lab)
     operator_labels(lab, 20, 20)

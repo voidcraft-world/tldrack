@@ -49,20 +49,26 @@ def record(base: Path, event: dict) -> None:
 def automatic(base: Path, surface: str) -> bool:
     calls = [r for r in history(base) if r.get("surface") == surface and r.get("action") in ("promote", "reject")]
     return (
-        sum(r["action"] == "promote" and not r.get("automatic") for r in calls) >= 3
+        sum(r["action"] == "promote" and not r.get("automatic") and not r.get("forced") for r in calls) >= 3
         and len(calls) >= 3
         and all(r.get("agrees") is True for r in calls[-3:])
     )
 
 
-def act(base: Path, surface: str, action: str, token: str, *, auto: bool = False) -> dict:
+def act(base: Path, surface: str, action: str, token: str, *, auto: bool = False, force: bool = False) -> dict:
+    """One armed decision. `force` is the operator's override, from the command line only: it promotes the registered
+    challenger without the evidence gates or a token. The event is recorded `forced` with no `agrees`, so it never
+    counts toward automatic promotion, and it keeps `previous`, so the next-night guard still checks it and rolls a
+    measured regression back."""
     with open_private(base / "challenger.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         registry.read_registry(base)
         state = preflight.view(base, surface)
-        if state is None or state["token"] != token:
+        if force and (auto or action != "promote"):
+            raise ValueError("only an operator's promotion can be forced")
+        if state is None or (not force and state["token"] != token):
             raise ValueError("challenger evidence changed; reload before arming again")
-        if action not in ("promote", "reject") or (action == "promote" and not state["ready"]):
+        if action not in ("promote", "reject") or (action == "promote" and not state["ready"] and not force):
             raise ValueError("promotion needs gate PASS, 3 shadow days, 70% of 10 grades and an applied reserve cut")
         if auto and not automatic(base, surface):
             raise ValueError("the first three promotions and three agreeing calls require operator presses")
@@ -74,12 +80,15 @@ def act(base: Path, surface: str, action: str, token: str, *, auto: bool = False
             "name": state["name"],
             "previous": previous[0] if previous and action == "promote" else None,
             "automatic": auto,
-            "agrees": (action == "promote") == state["requirements"]["gate"],
+            "agrees": None if force else (action == "promote") == state["requirements"]["gate"],
             "evidence": state["token"],
         }
+        if force:
+            event["forced"] = True
         if action == "promote":
             pending_restart(base, surface, state["name"], event)
-            name, previous = registry.promote_challenger(base, surface, "armed promotion" if not auto else "automatic promotion")
+            why = "forced promotion" if force else "automatic promotion" if auto else "armed promotion"
+            name, previous = registry.promote_challenger(base, surface, why)
             out = {"name": name, "previous": previous, "pruned": []}
         else:
             name = registry.reject_challenger(base, surface, "armed rejection")
@@ -152,6 +161,10 @@ def nightly(name: str, base: Path, *, device: str, router=None, now: datetime | 
 
 
 def cmd(args, base: Path) -> int:
-    out = act(base, args.surface, args.action, args.token)
+    if not args.force and not args.token:
+        raise SystemExit("[laya-lab] challenger: --token is required without --force")
+    out = act(base, args.surface, args.action, args.token or "", force=args.force)
+    if args.force:
+        finish_restart(base)  # the operator is at the terminal: serve it now, not at the next nightly pack
     print(json.dumps(out))
     return 0
