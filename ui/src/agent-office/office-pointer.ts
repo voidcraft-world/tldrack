@@ -8,7 +8,7 @@ export const LONG_PRESS_MS = 500;
  *  (the second button, ctrl-click, or a long press), null was a camera gesture. */
 export type OfficeTap = 'select' | 'menu' | null;
 
-/** Classifies taps and one-finger strip scrolling; OrbitControls owns camera gestures.
+/** Classifies taps, drags and one-finger strip scrolling.
  *  The second button PANS when it drags, so a menu is decided here, on release, and
  *  never on the browser's `contextmenu` event, which fires on the press. */
 export function office_pointer_gesture(scroll_touch: boolean) {
@@ -66,5 +66,5 @@ export function office_pointer_gesture(scroll_touch: boolean) {
         else pointers.delete(pointer_id);
         multi = pointers.size > 0;
     }
-    return { down, move, up, cancel, pressed: () => pointers.size > 0 };
+    return { down, move, up, cancel, dragging: () => press?.moved === true, pressed: () => pointers.size > 0 };
 }

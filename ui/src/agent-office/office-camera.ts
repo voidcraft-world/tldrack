@@ -50,6 +50,8 @@ export const OFFICE_CAMERA = {
     /** The share of the view FIT's points span on the axis that runs out first. 1 is edge to
      *  edge; above 1 crops, below 1 leaves a margin. */
     fit_fill: 1,
+    /** Clearance for both orbiting and descending. */
+    floor_clearance: 0.25,
     /** The near plane with the camera in among the desks: nothing a hand's width off is cut. */
     near_min: 0.1,
     /** The planes stand this far clear of the stage's box, as shares of its depth. */
@@ -58,6 +60,32 @@ export const OFFICE_CAMERA = {
     /** The planes with no stage to measure. */
     far_max: 2000,
 } as const;
+
+/** Translate the eye and orbit pivot together. Forward follows the heading on the floor,
+ * so a steep overlook can still travel across the room. */
+export function flight_delta(view: CameraView, keys: ReadonlySet<string>, elapsed_ms: number): Point3 {
+    const x = view.target.x - view.position.x;
+    const z = view.target.z - view.position.z;
+    const heading = Math.hypot(x, z);
+    const fx = heading ? x / heading : 0;
+    const fz = heading ? z / heading : -1;
+    const ahead = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+    const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    const up = Number(keys.has('Space')) - Number(keys.has('ShiftLeft') || keys.has('ShiftRight'));
+    // Cover a similar share of the view per second at the overlook and up close.
+    const speed = Math.max(2, Math.hypot(heading, view.target.y - view.position.y) * 0.65);
+    const step = (speed * Math.min(50, Math.max(0, elapsed_ms))) / (1000 * Math.max(1, Math.hypot(ahead, right, up)));
+    return {
+        x: (fx * ahead - fz * right) * step,
+        y: up * step,
+        z: (fz * ahead + fx * right) * step,
+    };
+}
+
+/** A screen facing the lens fills the limiting axis with a one percent margin on each edge. */
+export function screen_distance(width: number, height: number, aspect: number): number {
+    return Math.max(width / aspect, height) / (2 * Math.tan(rad(OFFICE_CAMERA.fov_deg) / 2) * 0.98);
+}
 
 export const OFFICE_FOCUS = {
     /** How far the camera stands from the agent it was sent to: the agent, the desks beside it
@@ -123,7 +151,7 @@ export function focus_point(desk: OfficeDesk): Point3 {
  *  GOES owns why). A view taller than it is wide stands back in proportion, so a narrow pane
  *  still shows the desks either side. A camera standing on its own target has no side: the
  *  overlook's. */
-export function focus_view(from: CameraView, point: Point3, aspect: number): CameraView {
+export function focus_view(from: CameraView, point: Point3, aspect: number, distance: number = OFFICE_FOCUS.distance): CameraView {
     let dx = from.position.x - from.target.x;
     let dy = from.position.y - from.target.y;
     let dz = from.position.z - from.target.z;
@@ -135,7 +163,7 @@ export function focus_view(from: CameraView, point: Point3, aspect: number): Cam
         dz = Math.cos(pitch);
         length = 1;
     }
-    const reach = OFFICE_FOCUS.distance * Math.max(1, aspect > 0 ? 1 / aspect : 1);
+    const reach = distance * Math.max(1, aspect > 0 ? 1 / aspect : 1);
     const scale = Math.min(length, reach) / length;
     return {
         position: { x: point.x + dx * scale, y: point.y + dy * scale, z: point.z + dz * scale },

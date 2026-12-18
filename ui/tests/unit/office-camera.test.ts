@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, focus_point, focus_view, move_progress, view_between,
+    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, view_between,
     type CameraView, type Point3,
 } from '../../src/agent-office/office-camera.ts';
 import { OFFICE_GEOMETRY, build_office } from '../../src/engine/terminal/agent-office-logic.ts';
@@ -183,4 +183,32 @@ test('a camera in among the desks keeps the near plane at arm’s length', () =>
     const planes = clip_planes({ x: 2, y: 1.5, z: 3 }, unit({ x: 0.3, y: -0.2, z: -1 }), BOX, 1.4);
     assert.equal(planes.near, OFFICE_CAMERA.near_min);
     assert.ok(planes.far > 25, 'and still sees to the far wall');
+});
+
+test('WASD follows yaw, Space and either Shift stay vertical and diagonals keep the same speed', () => {
+    const view = { position: { x: -4, y: 8, z: 0 }, target: { x: 0, y: 0, z: 0 } };
+    const fly = (...keys: string[]) => flight_delta(view, new Set(keys), 16);
+    const speed = fly('KeyW').x;
+    assert.ok(speed > 0);
+    assert.equal(fly('KeyS').x, -speed);
+    assert.equal(fly('KeyD').z, speed);
+    assert.equal(fly('KeyA').z, -speed);
+    assert.equal(fly('Space').y, speed);
+    assert.equal(fly('ShiftLeft').y, -speed);
+    assert.equal(fly('ShiftRight').y, -speed);
+    assert.equal(fly('KeyW', 'KeyS').x, 0);
+    const diagonal = fly('Space', 'KeyW', 'KeyD');
+    assert.ok(Math.abs(Math.hypot(diagonal.x, diagonal.y, diagonal.z) - speed) < 1e-9);
+    const keys = new Set(['KeyW']);
+    assert.equal(flight_delta(view, keys, 32).x, speed * 2);
+    assert.deepEqual(flight_delta(view, keys, 5000), flight_delta(view, keys, 50));
+    assert.equal(flight_delta({position: view.target, target: view.target}, keys, 10).z, -0.02);
+});
+
+test('a focused screen fills the limiting dimension without cropping', () => {
+    for (const aspect of [0.45, 1, 1.5, 2.2]) {
+        const distance = screen_distance(4.56, 2.96, aspect);
+        const h = 2 * TAN * distance;
+        assert.ok(Math.abs(Math.max(4.56 / (aspect * h), 2.96 / h) - 0.98) < 1e-9);
+    }
 });

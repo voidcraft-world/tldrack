@@ -14,6 +14,7 @@ export interface LabelAnchor extends LabelRect {
     depth: number;
     focused: boolean;
     lines: number;
+    previous?: LabelPlacement;
 }
 export interface LabelPlacement extends LabelRect {
     session: string;
@@ -31,10 +32,10 @@ function overlap_area(a: LabelRect, b: LabelRect): number {
 function padded(rect: LabelRect, pad: number): LabelRect {
     return { left: rect.left - pad, top: rect.top - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 };
 }
-function label_rect(anchor: LabelAnchor, scale: number, dx = 0, dy = 0): LabelRect {
+function label_rect(anchor: LabelAnchor, scale: number): LabelRect {
     return {
-        left: anchor.left + (anchor.width * (1 - scale)) / 2 + dx,
-        top: anchor.top + (anchor.height * (1 - scale)) / 2 + dy,
+        left: anchor.left + (anchor.width * (1 - scale)) / 2,
+        top: anchor.top + (anchor.height * (1 - scale)) / 2,
         width: anchor.width * scale,
         height: anchor.height * scale,
     };
@@ -48,39 +49,55 @@ export function place_office_labels(
 ): LabelPlacement[] {
     if (width <= 0 || height <= 0) return [];
     const placed: LabelPlacement[] = [];
+    const obstacles = models.map((model) => padded(model, 3));
     const ordered = [...anchors].sort((a, b) => a.depth - b.depth || a.session.localeCompare(b.session));
     for (const anchor of ordered) {
         // A cap prevents close-up titles filling the scene; distance still controls all smaller sizes.
         const cap = Math.min(1.5, (anchor.lines * 22) / Math.max(1, anchor.height), (width * 0.45) / Math.max(1, anchor.width));
         const natural = Math.min(1, cap);
         const radius = Math.min(40, Math.max(12, anchor.height * 1.4));
-        const offsets = [
-            [0, 0],
-            [-radius, 0],
-            [radius, 0],
-            [0, -radius],
-            [-radius, -radius / 2],
-            [radius, -radius / 2],
-        ];
-        let chosen: LabelPlacement | null = null;
-        const clear = (box: LabelRect): boolean =>
-            box.left >= 4 &&
-            box.top >= 4 &&
-            box.left + box.width <= width - 4 &&
-            box.top + box.height <= height - 4 &&
-            !models.some((model) => overlap_area(box, padded(model, 3)) > 0) &&
-            !placed.some((label) => overlap_area(box, padded(label, 3)) > 0);
+        // Only nearby obstacles can constrain this name. Slide just past the blocking edge,
+        // trying both sides before lifting. Penalise reversing direction as the camera drifts.
+        const bounds = padded(label_rect(anchor, cap), radius);
+        const nearby = obstacles.filter((box) => overlap_area(box, bounds) > 0);
+        const previous = anchor.previous;
+        let best = Infinity;
+        let placement: LabelPlacement = {
+            ...label_rect(anchor, natural),
+            session: anchor.session,
+            scale: natural,
+            dx: 0,
+            dy: 0,
+            opacity: 1,
+        };
         for (const scale of new Set([cap, Math.min(cap, 1.25), natural])) {
-            for (const [dx, dy] of offsets) {
-                const box = label_rect(anchor, scale, dx, dy);
-                if (!clear(box)) continue;
-                chosen = { ...box, session: anchor.session, scale, dx, dy, opacity: 1 };
-                break;
+            const base = label_rect(anchor, scale);
+            for (const direction of [-1, 1, 0]) {
+                const box = { ...base };
+                box.left = Math.max(4, Math.min(box.left, width - 4 - box.width));
+                box.top = Math.min(box.top, height - 4 - box.height);
+                while (box.top >= 4 && Math.hypot(box.left - base.left, box.top - base.top) <= radius) {
+                    const blocker = nearby.find((other) => overlap_area(box, other) > 0.01);
+                    if (!blocker) {
+                        const dx = box.left - base.left;
+                        const dy = box.top - base.top;
+                        const change = previous ? Math.hypot(dx - previous.dx, dy - previous.dy) : 0;
+                        const cost = Math.abs(dx) + 1.6 * Math.abs(dy) + change * 0.55 + radius * (cap - scale);
+                        if (cost < best) {
+                            best = cost;
+                            placement = { ...box, session: anchor.session, scale, dx, dy, opacity: 1 };
+                        }
+                        break;
+                    }
+                    if (direction === 0) box.top = blocker.top - box.height;
+                    else box.left = direction < 0 ? blocker.left - box.width : blocker.left + blocker.width;
+                    if (box.left < 4 || box.left + box.width > width - 4) break;
+                }
+                if (best === 0) break;
             }
-            if (chosen) break;
+            if (best === 0) break;
         }
-        if (!chosen) chosen = { ...label_rect(anchor, natural), session: anchor.session, scale: natural, dx: 0, dy: 0, opacity: 1 };
-        const placement = chosen;
+        obstacles.push(padded(placement, 3));
         const area = Math.max(1, placement.width * placement.height);
         const cover = Math.min(1, placed.reduce((sum, label) => sum + overlap_area(placement, label), 0) / area);
         // Only farther overlapping names recede. The nearest name stays at full strength.
