@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import shutil
 import subprocess
 
@@ -90,3 +91,201 @@ def test_osc52_handler_is_installed_and_never_writes_to_the_pty():
     # A clipboard escape must only ever reach the clipboard — never typed back into the shell.
     for forbidden in ("term.input", "term.paste", "postMessage"):
         assert forbidden not in handler
+
+
+# ── Find on screen (a FOR YOU task's text) ───────────────────────────────
+# The pure half of the find runs under node against a screen built from rows of text.
+
+FAKE_TERM = r"""
+function fake_term(rows, cols) {
+    const lines = rows.map((row) => {
+        const cells = [];
+        for (const ch of Array.from(row)) {
+            const wide = /\p{Extended_Pictographic}|[\u3000-\u9fff]/u.test(ch);
+            cells.push({ ch, width: wide ? 2 : 1 });
+            if (wide) cells.push({ ch: '', width: 0 });
+        }
+        return { getCell: (x) => ({ getChars: () => (cells[x] ? cells[x].ch : ''), getWidth: () => (cells[x] ? cells[x].width : 1) }) };
+    });
+    return { rows: rows.length, cols, buffer: { active: { viewportY: 0, getLine: (y) => lines[y] } } };
+}
+"""
+
+FIND_VECTORS = [
+    # A rendered list item: the box covers the text, not the mark before it.
+    (
+        ["⏺ Two things left.", "", "  FOR YOU", "  ☐ Pull main in the main checkout", "  ☐ Restart the dev server"],
+        "Pull main in the main checkout",
+        [{"row": 3, "col": 4, "width": 30}],
+    ),
+    # Wrapped again, indented, and Markdown's marks gone: one box per row.
+    (
+        ["  - [ ] Run npm ci in ui/ and", "    restart"],
+        "Run `npm ci` in **ui/** and restart",
+        [{"row": 0, "col": 8, "width": 21}, {"row": 1, "col": 4, "width": 7}],
+    ),
+    # The lowest match that opens a row beats one inside a sentence, above or below it.
+    (
+        ["I will Pull main later", "☐ Pull main", "☐ Pull main", "then Pull main again"],
+        "Pull main",
+        [{"row": 2, "col": 2, "width": 9}],
+    ),
+    (["please Pull main now"], "pull MAIN", [{"row": 0, "col": 7, "width": 9}]),
+    # A wide glyph is one character over two cells.
+    (["✅ 日本 Pull main"], "Pull main", [{"row": 0, "col": 8, "width": 9}]),
+    # A link drawn without its address: the longest start that opens a row.
+    (
+        ["☐ Read the release notes and sign off"],
+        "Read the [release notes](https://example.test/notes) and sign off",
+        [{"row": 0, "col": 2, "width": 22}],
+    ),
+    # …and never a start inside a sentence, or one too short to mean the task.
+    (["see: Read the release notes and sign off"], "Read the [release notes](https://example.test/n) and sign off", []),
+    (["☐ Read the docs"], "Read the [release notes](https://example.test/notes) and sign off", []),
+    (["nothing here"], "Pull main", []),
+    (["☐ ok go"], "ok", []),
+]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_find_locates_a_task_on_a_rendered_screen():
+    find_src = _slice("var FIND_KEYS", "/* end of the find's pure half")
+    program = (
+        find_src
+        + FAKE_TERM
+        + "\nconst vectors = JSON.parse(process.argv[1]);"
+        + "\nprocess.stdout.write(JSON.stringify(vectors.map(([rows, text]) => {"
+        + "\n    const stream = screen_stream(fake_term(rows, 48));"
+        + "\n    return match_boxes(stream, locate(stream, squash(text)));"
+        + "\n})));"
+    )
+    result = subprocess.run(
+        ["node", "-e", program, json.dumps([[rows, text] for rows, text, _ in FIND_VECTORS])],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    assert json.loads(result.stdout) == [boxes for _, _, boxes in FIND_VECTORS]
+
+
+def test_find_compares_its_text_and_types_only_its_own_scroll_keys():
+    listener = _slice("window.addEventListener('message'", "/* Hide xterm's scrollbar")
+    assert "data.session === arg_session()" in listener
+    find = _slice("var FIND_KEYS", "install_scroll_jump();")
+    # The task's text reaches the screen search and nothing that writes: every key typed is a FIND_KEYS entry.
+    assert re.findall(r"term\.input\(([^)]*)\)", find) == ["FIND_KEYS[name]", "FIND_KEYS.end", "FIND_KEYS.page_up"]
+    for forbidden in ("term.paste", "innerHTML", "postMessage", "fetch("):
+        assert forbidden not in find
+    keys = re.search(r"var FIND_KEYS = \{([^}]*)\}", find)
+    assert keys and "\\r" not in keys[1] and "\\n" not in keys[1]
+
+
+# The run itself: a fake agent's screen that answers the two scroll keys, and a clock the test turns.
+# What the script takes from its page comes first, because the script's last line is a listener.
+FIND_RUN_PAGE = r"""
+let now = 0;
+let timers = [];
+const window = {};
+const document = { addEventListener() {} };
+const setTimeout = (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return timer; };
+const clearTimeout = (timer) => { timers = timers.filter((other) => other !== timer); };
+const requestAnimationFrame = (fn) => fn();
+Date.now = () => now;
+let notice = '';
+const image_result = (message) => { notice = message; };
+let jump = null;
+const show_scroll_jump = (name) => { jump = name; };
+function append_node(parent, tag, class_name) {
+    const node = {
+        class_name, style: {}, children: [], parentNode: parent,
+        get firstChild() { return node.children[0] || null; },
+        removeChild(child) { node.children.splice(node.children.indexOf(child), 1); },
+    };
+    parent.children.push(node);
+    return node;
+}
+"""
+
+FIND_RUN_HARNESS = r"""
+/* `lines` drawn `rows` at a time from `top`. Page Up is half a screen, as Claude Code's is. */
+function agent(lines, top, answers, read_only) {
+    const rows = 20;
+    const end = lines.length - rows;
+    const screen = { children: [], clientWidth: 480, clientHeight: 200 };
+    const term = fake_term([], 48);
+    term.rows = rows;
+    term.keys = [];
+    term.options = { disableStdin: !!read_only };
+    term.element = { querySelector: () => screen };
+    term.onRender = () => ({ dispose() {} });
+    const drawn = lines.map((line) => fake_term([line], 48).buffer.active.getLine(0));
+    term.buffer.active.getLine = (y) => drawn[term.top + y];
+    term.top = top === 'end' ? end : top;
+    term.input = (key) => {
+        term.keys.push(key === FIND_KEYS.page_up ? 'up' : key === FIND_KEYS.end ? 'end' : 'OTHER');
+        if (!answers) return;
+        term.top = key === FIND_KEYS.page_up ? Math.max(0, term.top - rows / 2) : end;
+    };
+    term.marked = () => (screen.children[0] ? screen.children[0].children : []).map((box) => {
+        const row = parseFloat(box.style.top) / (screen.clientHeight / rows);
+        return [row, lines[term.top + row]];
+    });
+    return term;
+}
+
+function run(term, text) {
+    now = 0; timers = []; notice = ''; jump = null;
+    window.term = term;
+    start_find(text);
+    for (let turns = 0; turns < 5000 && find_state && !find_state.held && timers.length; turns++) {
+        const next = timers.reduce((first, timer) => (timer.at < first.at ? timer : first));
+        timers = timers.filter((timer) => timer !== next);
+        now = next.at;
+        next.fn();
+    }
+    return { keys: term.keys.join(' '), marked: term.marked(), notice, jump, held: !!(find_state && find_state.held) };
+}
+
+const numbered = (word, count) => Array.from({ length: count }, (_, index) => word + ' ' + (index + 1));
+const ASK = '  - [ ] Check the new login flow';
+const long_talk = [...numbered('earlier', 30), ASK, ...numbered('line', 199)];
+process.stdout.write(JSON.stringify({
+    on_screen: run(agent([...numbered('line', 30), ASK, 'done'], 'end', true), 'Check the new login flow'),
+    asked_earlier: run(agent(long_talk, 'end', true), 'Check the new login flow'),
+    left_scrolled_up: run(agent([...numbered('line', 199), ASK, 'done'], 0, true), 'Check the new login flow'),
+    nowhere: run(agent(long_talk, 'end', true), 'This was never asked'),
+    deaf_agent: run(agent(long_talk, 'end', false), 'Check the new login flow'),
+    read_only: run(agent(long_talk, 'end', true, true), 'Check the new login flow'),
+}));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_find_pages_back_to_a_task_and_says_when_it_is_nowhere():
+    program = FIND_RUN_PAGE + _slice("var FIND_KEYS", "install_scroll_jump();") + FAKE_TERM + FIND_RUN_HARNESS
+    result = subprocess.run(["node", "-e", program], capture_output=True, text=True, timeout=20, check=True)
+    ran = json.loads(result.stdout)
+    ask = "  - [ ] Check the new login flow"
+    # Already on the screen: marked where it is, and nothing typed.
+    assert ran["on_screen"] == {"keys": "", "marked": [[18, ask]], "notice": "", "jump": None, "held": True}
+    # Asked 199 lines ago: End once, half a screen at a time to it, and one page more because it
+    # showed first on the top row, under the pane's buttons. The jump button offers the way back.
+    assert ran["asked_earlier"] == {
+        "keys": "end " + " ".join(["up"] * 19),
+        "marked": [[10, ask]],
+        "notice": "",
+        "jump": "end",
+        "held": True,
+    }
+    # The view was left at the top and the task is at the end: End alone finds it.
+    assert ran["left_scrolled_up"] == {"keys": "end", "marked": [[18, ask]], "notice": "", "jump": None, "held": True}
+    # Nowhere: every page read up to the top, then back to the latest message, and it says so.
+    nowhere = ran["nowhere"]
+    assert nowhere["keys"] == "end " + " ".join(["up"] * 22) + " end"
+    assert (nowhere["marked"], nowhere["notice"], nowhere["held"]) == ([], "Not found in this conversation", False)
+    # An agent with no such keys: one page asked for, nothing moves, the search stops.
+    assert ran["deaf_agent"]["keys"] == "end up end"
+    assert ran["deaf_agent"]["notice"] == "Not found in this conversation"
+    # A read-only terminal is read and never typed into.
+    assert (ran["read_only"]["keys"], ran["read_only"]["notice"]) == ("", "Not on screen")

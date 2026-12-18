@@ -6,7 +6,7 @@ import type { OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './lead-client.ts';
 
 const props = defineProps<{ origin: string; revision: string; rack: OfficeRack | null; stale?: boolean }>();
-const emit = defineEmits<{ select: [session: string] }>();
+const emit = defineEmits<{ select: [session: string]; find: [session: string, text: string] }>();
 const task = z.object({
     id: z.int().positive(),
     session: z.string().min(1),
@@ -22,6 +22,8 @@ const data = shallowRef<z.infer<typeof listing>>();
 const error = ref('');
 const saving = ref(false);
 const folded = ref(false);
+/** The tasks whose context is unfolded: what the agent said before it asked. */
+const unfolded = ref(new Set<number>());
 const disabled = computed(() => props.stale || !props.rack?.reachable || props.rack.frozen);
 const completed = computed(() => data.value?.items.filter((item) => item.done !== null) ?? []);
 
@@ -66,6 +68,12 @@ watch(() => props.revision, refresh, { immediate: true });
 // A session's box ticks the open tasks this page shows for it, in one write: owned by bridge/tldrack/for_you.py — see the note there.
 function finish_session(items: Item[]): Promise<void> {
     return send_ticks({ ids: items.map((item) => item.id), done: true }, false);
+}
+
+function toggle_context(id: number): void {
+    const next = new Set(unfolded.value);
+    if (!next.delete(id)) next.add(id);
+    unfolded.value = next;
 }
 
 function toggle_task(item: Item): Promise<void> {
@@ -138,11 +146,31 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
                     >
                         <span aria-hidden="true">□</span>
                     </button>
-                    <details v-if="item.context">
-                        <summary>{{ item.text }}</summary>
-                        <blockquote>{{ item.context }}</blockquote>
-                    </details>
+                    <!-- A press goes to where the task was asked: the page opens the session and its
+                         terminal marks the text (bridge/tldrack/index_patch.py owns how). -->
+                    <button
+                        v-if="group.live"
+                        type="button"
+                        class="task"
+                        :disabled="disabled"
+                        :title="'Show where this was asked in ' + group.label"
+                        @click="emit('find', group.session, item.text)"
+                    >
+                        {{ item.text }}
+                    </button>
                     <span v-else>{{ item.text }}</span>
+                    <button
+                        v-if="item.context"
+                        type="button"
+                        class="context"
+                        :aria-expanded="unfolded.has(item.id)"
+                        :aria-label="'What the agent said before: ' + item.text"
+                        title="What the agent said before this"
+                        @click="toggle_context(item.id)"
+                    >
+                        <span aria-hidden="true">{{ unfolded.has(item.id) ? '▾' : '▸' }}</span>
+                    </button>
+                    <blockquote v-if="item.context && unfolded.has(item.id)">{{ item.context }}</blockquote>
                 </div>
             </div>
             <details v-if="completed.length" class="done">
@@ -229,15 +257,26 @@ blockquote {
 }
 .item {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 34px minmax(0, 1fr) auto;
     align-items: start;
     line-height: 1.4;
+}
+.task {
+    text-align: left;
+    padding-inline: 0;
+}
+.task:disabled {
+    color: inherit;
+}
+.context {
+    min-width: 32px;
+    color: var(--rack-muted);
 }
 [role='checkbox'] {
     font-size: 1.45em;
     line-height: 1;
 }
-summary,
+.task,
 .item > span {
     padding-block: 6px;
 }
@@ -245,6 +284,9 @@ blockquote,
 p {
     margin: 4px 8px 8px;
     white-space: pre-wrap;
+}
+.item > blockquote {
+    grid-column: 2 / -1;
 }
 blockquote {
     padding-left: 10px;

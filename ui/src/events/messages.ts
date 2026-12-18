@@ -43,5 +43,12 @@ export const MESSAGE_TERMINAL_FONT_STEP = 'tldrack-terminal-font-step';
  */
 export const MESSAGE_TERMINAL_KEY = 'tldrack-terminal-key';
 
+/**
+ * page → terminal: `{ type, session, text }`. Find `text` on that session's screen, page back
+ * through the conversation until it shows, and mark it. The text is compared, never typed: owned by
+ * `bridge/tldrack/index_patch.py` — see the note there. A bridge that predates it ignores the post.
+ */
+export const MESSAGE_TERMINAL_FIND = 'tldrack-terminal-find';
+
 /** The closed set of keys the bar may send. A token `index_patch.py` does not list is ignored. */
 export type TerminalSoftKey = 'escape' | 'tab' | 'ctrl_c' | 'up' | 'down';

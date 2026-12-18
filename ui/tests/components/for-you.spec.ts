@@ -20,8 +20,15 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     expect(view.text()).toContain('3 open');
     expect(view.text()).toContain('2 requested today');
     expect(view.findAll('.group')).toHaveLength(2);
+    expect(view.find('blockquote').exists()).toBe(false);
+    const context = view.get('.context');
+    expect(view.findAll('.context')).toHaveLength(2);
+    await context.trigger('click');
+    expect(context.attributes('aria-expanded')).toBe('true');
     expect(view.get('blockquote').text()).toBe(item.context);
     expect(view.find('blockquote b').exists()).toBe(false);
+    await context.trigger('click');
+    expect(view.find('blockquote').exists()).toBe(false);
     expect(view.get('.session').text()).toContain('Release checks');
     expect(view.findAll('.session')[1]!.text()).toBe('original');
     await view.get('.session').trigger('click');
@@ -36,6 +43,25 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     await view.setProps({ revision: 'next' });
     await flushPromises();
     expect(view.find('section').exists()).toBe(false);
+});
+
+test('a press on a task asks for its place in the live session that asked it', async () => {
+    const items = [item, { ...item, id: 3, lineage: 'b', text: 'Check the login flow' }];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 2 })));
+    const view = mount(ForYouCard, { props: { ...props, origin: 'https://find.example' } });
+    await flushPromises();
+    // The session was renamed since it asked: the find follows the conversation, as the header does.
+    await view.get('.task').trigger('click');
+    expect(view.emitted('find')).toEqual([['renamed', 'Pull main']]);
+    expect(view.emitted('select')).toBeUndefined();
+    expect(view.find('blockquote').exists()).toBe(false);
+    // A session that is gone has no terminal to open: its task is text, and its context still unfolds.
+    expect(view.findAll('.task')).toHaveLength(1);
+    expect(view.findAll('.group')[1]!.get('.item > span').text()).toBe('Check the login flow');
+    await view.findAll('.context')[1]!.trigger('click');
+    expect(view.get('blockquote').text()).toBe(item.context);
+    await view.setProps({ stale: true });
+    expect(view.get('.task').attributes('disabled')).toBeDefined();
 });
 
 test('a tick sends only its id behind the decision secret and moves it to completed today', async () => {
