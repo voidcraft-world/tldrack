@@ -1497,6 +1497,7 @@ class ProfileRegistry:
         json_schema: Mapping[str, object] | None = None,
         stream: bool = False,
         max_output_tokens: int | None = None,
+        max_turns: int = headless.STRUCTURED_MAX_TURNS,
         cli_bin: str | None = None,
         base: Mapping[str, str] | None = None,
     ) -> dict | None:
@@ -1515,7 +1516,13 @@ class ProfileRegistry:
         return {
             "profile": profile.id,
             "argv": headless.build_argv(
-                binary, system_prompt=system_prompt, model=model, budget_usd=budget_usd, json_schema=json_schema, stream=stream
+                binary,
+                system_prompt=system_prompt,
+                model=model,
+                budget_usd=budget_usd,
+                json_schema=json_schema,
+                stream=stream,
+                max_turns=max_turns,
             ),
             "env": headless.headless_env(apply_profile_env(profile, source), SHED_ENV, max_output_tokens=max_output_tokens),
         }

@@ -134,6 +134,18 @@ class TestAnswer:
         assert answer["cut"] is False and answer["billing"] == "subscription" and answer["list_usd"] == 0.0034
         assert answer["plan"]["seven_day"] == {"utilization": 0.75, "resets_at": int(NOW + 3600)}
 
+    def test_remaining_agent_turns_are_bounded_and_consumption_is_reported(self):
+        profiles = FakeProfiles()
+        result = {"type": "result", "structured_output": STRUCTURED, "num_turns": 3}
+        runtime = claude_cli.ClaudeCliRuntime(profiles, run=FakeRun(stream(result=result)))
+        for invalid in [0, -1, True, 1.5, "5", 21]:
+            assert runtime.validate_agent({**REQUEST["agent"], "max_turns": invalid})[1]
+        agent, problem = runtime.validate_agent({**REQUEST["agent"], "max_turns": 20})
+        assert not problem
+        answer = runtime.run({**REQUEST, "agent": agent})
+        assert profiles.calls[0][1]["max_turns"] == 20
+        assert answer["model_turns"] == 2
+
     def test_the_prompt_rides_on_stdin_and_the_host_builds_the_call(self):
         profiles, runner = FakeProfiles(), FakeRun(stream())
         run(profiles, runner)
@@ -200,6 +212,15 @@ class TestGates:
         with pytest.raises(claude_cli.AgentRefused) as refused:
             run(runner=FakeRun(stream(result=failed), returncode=1))
         assert refused.value.code == "agent_error" and refused.value.message == "budget exceeded"
+
+    def test_exhausted_turns_explain_the_failure_without_resubmitting(self):
+        failed = {"type": "result", "subtype": "error_max_turns", "is_error": True, "result": ""}
+        runner = FakeRun(stream(result=failed), returncode=1)
+        with pytest.raises(claude_cli.AgentRefused) as refused:
+            run(runner=runner)
+        assert refused.value.code == "agent_error"
+        assert "turn limit" in refused.value.message
+        assert len(runner.calls) == 1
 
     def test_a_timeout_is_named(self):
         with pytest.raises(claude_cli.AgentRefused) as refused:

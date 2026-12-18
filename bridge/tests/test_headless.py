@@ -38,7 +38,6 @@ class TestArgv:
         # The $0.112 → $0.002 recipe (module note). Remove one and pay 60×.
         assert pairs["--output-format"] == "json"
         assert pairs["--model"] == "haiku"
-        assert pairs["--max-turns"] == "1"
         assert pairs["--tools"] == ""
         assert "--disable-slash-commands" in argv
         assert "--strict-mcp-config" in argv
@@ -57,8 +56,24 @@ class TestArgv:
         assert "$schema" not in sent
         assert sent == {k: v for k, v in SCHEMA.items() if k != "$schema"}
 
-    def test_no_schema_means_no_flag(self):
-        assert "--json-schema" not in headless.build_argv("/c", system_prompt="S", model="m", budget_usd=1)
+    def test_only_structured_calls_allow_correction_turns(self):
+        for streaming in (False, True):
+            for schema, turns in ((None, "1"), (SCHEMA, "5")):
+                argv = headless.build_argv(
+                    "/c", system_prompt="S", model="opus", budget_usd=1, json_schema=schema, stream=streaming
+                )
+                pairs = _pairs(argv)
+                assert ("--json-schema" in argv) == (schema is not None)
+                assert pairs["--max-turns"] == turns
+                assert pairs["--max-budget-usd"] == "1" and pairs["--tools"] == ""
+
+    def test_a_structured_agent_gets_its_remaining_turns_with_a_hard_ceiling(self):
+        registry = _registry([Profile("claude", "CLD", "claude", "/h/.claude", False)])
+        for schema, left, expected in [(None, 20, "1"), (SCHEMA, 20, "20"), (SCHEMA, 7, "7"), (SCHEMA, 21, "20")]:
+            call = registry.headless_call(
+                "claude", system_prompt="S", model="opus", budget_usd=1, json_schema=schema, max_turns=left
+            )
+            assert _pairs(call["argv"])["--max-turns"] == expected
 
     def test_stream_asks_for_stream_json_with_verbose(self):
         argv = headless.build_argv("/c", system_prompt="S", model="m", budget_usd=1, stream=True)
