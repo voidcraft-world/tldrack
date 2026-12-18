@@ -106,10 +106,35 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     tick();
     expect(drawn.name).toBe('board-screen');
     expect(view.getWorldDirection(new Vector3()).z).toBeCloseTo(-1);
+
+    const capture = vi.fn();
+    Object.assign(canvas, { setPointerCapture: capture, hasPointerCapture: () => false });
+    const right = (type: string, clientX: number, clientY: number) =>
+        canvas.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 2, clientX, clientY, bubbles: true }));
+    const reading = view.position.clone();
+    right('pointerdown', 400, 300);
+    expect(capture).toHaveBeenCalledWith(1);
+    right('pointermove', 402, 301);
+    tick();
+    expect(view.position.distanceTo(reading)).toBeLessThan(1e-8);
+    right('pointermove', 460, 345);
+    tick();
+    expect(view.position.x).toBeLessThan(reading.x);
+    expect(view.position.y).toBeGreaterThan(reading.y);
+    expect(view.position.z).toBeCloseTo(reading.z);
+    const panned = view.position.clone();
+    right('lostpointercapture', 460, 345);
+    right('pointermove', 500, 350);
+    tick();
+    expect(view.position.distanceTo(panned)).toBeLessThan(1e-8);
+    expect(page.find('[role=menu]').exists()).toBe(false);
     key('Escape');
     tick();
     expect(drawn.type).toBe('Scene');
     expect(view.position.distanceTo(start)).toBeLessThan(1e-8);
+    canvas.dispatchEvent(
+        new PointerEvent('pointermove', { pointerType: 'mouse', clientX: (centre.x + 1) * 400, clientY: (1 - centre.y) * 300 })
+    );
     key('KeyF');
     await page.setProps({ rack: { ...rack, sessions: [] } });
     tick();

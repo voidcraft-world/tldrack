@@ -14,6 +14,7 @@ import { island_status } from '../engine/terminal/island-status.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
+import { surface_pan } from './office-surface.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
@@ -110,6 +111,7 @@ function select_session(session: string | null): void {
     dismissed_map.value = null;
 }
 const gesture = office_pointer_gesture(props.embedded === true);
+let pan: { id: number; slide: NonNullable<ReturnType<typeof surface_pan>>; active: boolean } | null = null;
 
 // ── the REPO view ───────────────────────────────────────────────────────
 //
@@ -136,6 +138,7 @@ function send_repo(request: { verb: 'open' } | { verb: 'close' }): void {
 }
 function set_mode(next: OfficeMode): void {
     if (next === mode.value) return;
+    cancel_pan();
     close_menu();
     on_pointer_leave();
     leave_focus();
@@ -407,10 +410,7 @@ function focus_under_pointer(): void {
     take_camera();
     sent_to = null;
     clear_hover();
-    // Drain any pending orbit inertia before landing or returning to the saved pose.
-    controls.enableDamping = false;
-    controls.update();
-    controls.enableDamping = true;
+    stop_coasting();
     closeup.value = { view, screen, moved };
     if (to) place_camera(to);
     if (screen) frame_screen(screen);
@@ -418,8 +418,8 @@ function focus_under_pointer(): void {
 
 function on_key_down(event: KeyboardEvent): void {
     const canvas = renderer?.domElement;
-    if (!canvas || !visible || menu.value || event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey)
-        return;
+    if (!canvas || !visible || pan || menu.value) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
     const over_view = event.target === document.body && (inside || !props.embedded);
     if (event.target !== canvas && !over_view && event.target !== help.value) return;
     const code = event.code;
@@ -448,6 +448,17 @@ function on_key_up(event: KeyboardEvent): void {
     keys.delete(event.code);
 }
 
+/** Drain the orbit's remaining inertia without moving the point under the pointer. */
+function stop_coasting(): void {
+    if (!controls || !camera) return;
+    const position = camera.position.clone();
+    const target = controls.target.clone();
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = true;
+    place_camera({ position, target });
+}
+
 function place_camera(view: CameraView): void {
     if (!camera || !controls) return;
     controls.target.set(view.target.x, view.target.y, view.target.z);
@@ -474,6 +485,7 @@ function fit(): void {
 }
 
 function on_fit(): void {
+    cancel_pan();
     stop_flight();
     closeup.value = null;
     renderer?.domElement.focus({ preventScroll: true });
@@ -485,6 +497,7 @@ function on_fit(): void {
 function send_camera(session: string): boolean {
     const desk = desk_for(session);
     if (!camera || !controls || mode.value !== 'office' || !desk) return false;
+    cancel_pan();
     leave_focus();
     stop_flight();
     const from: CameraView = { position: camera.position.clone(), target: controls.target.clone() };
@@ -562,6 +575,7 @@ function update_clip(): void {
 
 function ray_at(event: PointerEvent): void {
     if (!renderer || !camera) return;
+    camera.updateMatrixWorld();
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
@@ -571,6 +585,27 @@ function on_pointer_move(event: PointerEvent): void {
     inside = event.pointerType !== 'touch';
     if (inside) ray_at(event);
     let scroll = gesture.move(event);
+    if (pan?.id === event.pointerId && camera && controls) {
+        if (!gesture.dragging()) return;
+        if (!pan.active) {
+            pan.active = true;
+            // A drag out of F reveals the surroundings from here. Escape still goes back.
+            const saved = closeup.value;
+            take_camera();
+            if (saved) closeup.value = { ...saved, screen: null };
+            sent_to = null;
+            stop_flight();
+            stop_coasting();
+            ray_at(event);
+        }
+        const delta = pan.slide(raycaster.ray);
+        if (delta) {
+            camera.position.add(delta);
+            controls.target.add(delta);
+            labels_dirty = true;
+        }
+        return;
+    }
     // touch-action:none leaves pinches with OrbitControls. Forward a single-finger swipe
     // through scrollable ancestors, including normal chaining at the strip's edges.
     for (let parent = host.value?.parentElement; parent && scroll !== 0; parent = parent.parentElement) {
@@ -599,12 +634,25 @@ function hover_island(event: PointerEvent): void {
 
 function on_pointer_down(event: PointerEvent): void {
     renderer?.domElement.focus({ preventScroll: true });
-    if (closeup.value?.screen) return leave_focus();
+    const screen = closeup.value?.screen;
+    const root = screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
+    if (root && event.button === 2 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !gesture.pressed()) {
+        ray_at(event);
+        const slide = surface_pan(root, raycaster, !!screen);
+        if (slide) {
+            // Own this press before OrbitControls can start its screen-space pan.
+            event.stopImmediatePropagation();
+            renderer?.domElement.setPointerCapture(event.pointerId);
+            pan = { id: event.pointerId, slide, active: false };
+        }
+    }
+    if (screen && !pan) return leave_focus();
     gesture.down(event);
     clear_hover();
 }
 
 function on_pointer_up(event: PointerEvent): void {
+    if (pan?.id === event.pointerId) pan = null;
     const tap = gesture.up(event);
     if (!tap || !office || closeup.value?.screen) return;
     inside = event.pointerType !== 'touch';
@@ -622,8 +670,17 @@ function on_context_menu(event: Event): void {
 }
 
 function on_pointer_cancel(event?: PointerEvent): void {
+    if (pan && (!event || pan.id === event.pointerId)) {
+        const canvas = renderer?.domElement;
+        if (canvas?.hasPointerCapture(pan.id)) canvas.releasePointerCapture(pan.id);
+        pan = null;
+    }
     gesture.cancel(event?.pointerId);
     on_pointer_leave();
+}
+
+function cancel_pan(): void {
+    if (pan) on_pointer_cancel();
 }
 
 function on_pointer_leave(): void {
@@ -715,7 +772,7 @@ function update_running(): void {
         cancelAnimationFrame(frame);
         frame = 0;
         stop_flight();
-        if (document.hidden) on_pointer_cancel();
+        if (document.hidden || pan) on_pointer_cancel();
         else on_pointer_leave();
         close_menu();
     }
@@ -786,12 +843,20 @@ onMounted(() => {
     const { signal } = listeners;
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label', '3D camera. WASD to move, Space to rise, Shift to descend, F to focus, Escape to return.');
-    // Restore the saved pose before OrbitControls starts a new gesture on the screen.
+    // A surface drag gets first refusal before OrbitControls sees the press.
     canvas.addEventListener('pointerdown', on_pointer_down, { signal, capture: true });
     canvas.addEventListener('pointermove', on_pointer_move, { signal });
     canvas.addEventListener('pointerup', on_pointer_up, { signal });
     canvas.addEventListener('pointerleave', on_pointer_leave, { signal });
     canvas.addEventListener('pointercancel', on_pointer_cancel, { signal });
+    canvas.addEventListener(
+        'lostpointercapture',
+        (event) => {
+            if (event.pointerId === pan?.id) on_pointer_cancel(event);
+        },
+        { signal }
+    );
+    window.addEventListener('blur', cancel_pan, { signal });
     canvas.addEventListener('contextmenu', on_context_menu, { signal });
     canvas.addEventListener('wheel', close_menu, { signal, passive: true });
     canvas.addEventListener('blur', stop_flight, { signal });
@@ -818,6 +883,7 @@ onBeforeUnmount(() => {
     resize?.disconnect();
     stop_density_watch?.();
     visibility?.disconnect();
+    cancel_pan();
     listeners.abort();
     controls?.dispose();
     office?.dispose();
@@ -845,7 +911,7 @@ function state_color(agent: OfficeAgent): string {
                 <div :id="help_id" role="tooltip" class="fui-panel office__keys">
                     <b>WASD</b> Move <b>Space / Shift</b> Up / down <b>F</b>
                     {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit
-                    <b>Right drag</b> Pan <b>Wheel</b> Zoom
+                    <b>Right drag</b> Pan along nearby surfaces <b>Wheel</b> Zoom
                 </div>
             </div>
             <button

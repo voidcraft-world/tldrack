@@ -48,6 +48,7 @@ import {
 } from 'three';
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
 import { office_outline } from './office-outline.ts';
+import { surface_hit } from '../../agent-office/office-surface.ts';
 import { place_office_labels, type LabelAnchor, type LabelRect, type LabelPlacement } from '../../agent-office/office-labels.ts';
 import { display_state_color, state_pulse_period_ms } from '../../config/terminal-status-flags.ts';
 import { should_animate } from '../../config/fui-motion-flags.ts';
@@ -1126,15 +1127,8 @@ export class AgentOfficeScene {
         }
     }
 
-    /** F uses the actual visible surface. A desk's selection box surrounds its monitor,
-     * and the outline copies would intercept the same ray. */
     pick_screen(raycaster: Raycaster): Mesh<PlaneGeometry> | null {
-        this.group.updateMatrixWorld(true);
-        const surfaces: Mesh[] = [];
-        this.group.traverseVisible((object) => {
-            if (object instanceof Mesh && !object.userData.session && object.name !== 'office-outline-glow') surfaces.push(object);
-        });
-        const hit = raycaster.intersectObjects(surfaces, false)[0]?.object;
+        const hit = surface_hit(this.group, raycaster)?.object;
         if (!hit) return null;
         if (hit.parent?.name === 'device-hinge' || hit.parent?.name === 'device') {
             return hit.parent.getObjectByName('device-screen') as Mesh<PlaneGeometry>;

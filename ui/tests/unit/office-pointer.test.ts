@@ -65,12 +65,16 @@ test('standalone touch stays with orbit controls and the middle button does noth
 test('a still second-button click or ctrl-click opens the menu; the same button dragged pans instead', () => {
     const gesture = office_pointer_gesture(false);
     gesture.down(pointer(1, 100, 100, 'mouse', 2));
+    gesture.move(pointer(1, 101, 101, 'mouse', 2));
+    assert.equal(gesture.dragging(), false);
     assert.equal(gesture.up(pointer(1, 101, 101, 'mouse', 2)), 'menu');
     gesture.down(pointer(1, 100, 100, 'mouse', 0, { ctrlKey: true }));
     assert.equal(gesture.up(pointer(1, 100, 100, 'mouse', 0)), 'menu');
     gesture.down(pointer(1, 100, 100, 'mouse', 2));
     assert.equal(gesture.move(pointer(1, 160, 100, 'mouse', 2)), 0);
+    assert.equal(gesture.dragging(), true);
     assert.equal(gesture.up(pointer(1, 160, 100, 'mouse', 2)), null);
+    assert.equal(gesture.dragging(), false);
 });
 
 test('a finger held still opens the menu; a quick tap, a held mouse and a held swipe do not', () => {
