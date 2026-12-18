@@ -108,6 +108,8 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
   - Your new tell replaces the earlier ones: `tldrack lead tell S2 "…" --supersede`.
   - A tell that waits 20 minutes is dropped, never typed late, and you are woken (`S2 never got your tell`):
     say it again only if it still holds.
+  - A tell to a worker that already reported (ready, published or reported) wakes you with `tell_done`
+    when the turn it started ends, so no closing verb needs to be asked of it.
   Never type into a worker's pane yourself (`tmux send-keys`): that is what the typist exists to prevent.
 - **Reading many workers at once** (only when your prompt says the script runner is on for this session;
   it is experimental and off by default): one `tldrack run` script may make your reads and tells
