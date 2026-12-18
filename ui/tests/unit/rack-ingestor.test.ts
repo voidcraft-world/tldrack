@@ -765,3 +765,13 @@ test('diagnostics are opt-in by capability and retain ended names only for incid
     }
     assert.equal(h.calls.some(path => path.startsWith('/diagnostics')), false);
 });
+
+test('the operator checklist carries only a valid revision through the snapshot', async () => {
+    const h = harness();
+    const valid = '123456789abcdef020261218';
+    for (const for_you_rev of [valid, 'wrong', {}, undefined]) {
+        h.set_routes({ '/snapshot': { body: { sessions: [], for_you_rev } } });
+        await h.ingestor.tick();
+        assert.equal(h.last().for_you_rev, for_you_rev === valid ? valid : undefined);
+    }
+});

@@ -96,6 +96,7 @@ def _of(module: str) -> Any:
 
 #: Every built text: its key, and the call that builds it from the fixture, as the tree itself does.
 RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
+    "hook.for-you": lambda f: _of("tldrack.for_you").HINT,
     "hook.lead": lambda f: _of("tldrack.lead.brief").lead_context(f["run"]["id"]),
     "hook.worker": lambda f: _of("tldrack.lead.brief").worker_context(f["run"]["id"], f["step"]["step_id"]),
     "hook.mission-rules": lambda f: _of("tldrack.missions")._RULES,

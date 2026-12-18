@@ -67,6 +67,7 @@ interface SnapshotBody {
     restorable?: unknown;
     next_step?: unknown;
     plugins?: unknown;
+    for_you_rev?: unknown;
     session_inspector?: unknown;
     incident_capture?: unknown;
 }
@@ -86,6 +87,7 @@ interface SnapshotExtras {
     next_step_mode: NextStepMode | null;
     /** The mounted plugins' names (`parse_plugin_names`). */
     plugins: string[] | null;
+    for_you_rev: string | null;
     diagnostics: NonNullable<PortSnapshot['diagnostics']>['mode'] | null;
 }
 
@@ -98,6 +100,7 @@ const NO_EXTRAS: SnapshotExtras = {
     restorable: null,
     next_step_mode: null,
     plugins: null,
+    for_you_rev: null,
     diagnostics: null,
 };
 
@@ -119,6 +122,7 @@ function parse_snapshot_extras(body: SnapshotBody): SnapshotExtras {
         restorable: positive_count(body.restorable),
         next_step_mode: next_step.success ? next_step.data.mode : null,
         plugins: parse_plugin_names(body.plugins),
+        for_you_rev: typeof body.for_you_rev === 'string' && /^[0-9a-f]{16}\d{8}$/.test(body.for_you_rev) ? body.for_you_rev : null,
         diagnostics: live && capture ? 'both' : live ? 'live' : capture ? 'capture' : null,
     };
 }
@@ -674,6 +678,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (restorable !== null) last_snapshot.restorable = restorable;
         if (next_step_mode !== null) last_snapshot.next_step_mode = next_step_mode;
         if (plugins !== null) last_snapshot.plugins = plugins;
+        if (extras.for_you_rev) last_snapshot.for_you_rev = extras.for_you_rev;
         if (extras.diagnostics) {
             const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter((row) => row.live === false).map((row) => row.session);
             last_snapshot.diagnostics = { mode: extras.diagnostics, ended };

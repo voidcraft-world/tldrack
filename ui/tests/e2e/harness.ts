@@ -198,6 +198,12 @@ export async function spawn_shell(name: string): Promise<Record<string, unknown>
     return bridge_json('/spawn', post_json({ name, profile: SHELL_PROFILE_ID }), [201]);
 }
 
+/** A finished turn on a sealed shell, without starting a model. */
+export async function finish_turn(session: string, text: string): Promise<void> {
+    const query = new URLSearchParams({ session, event: 'Stop' });
+    await bridge_json(`/hook?${query}`, post_json({ session_id: session, last_assistant_message: text }));
+}
+
 /** `GET /capture`: the visible rows of the session's pane. `live` is false once it is gone. */
 export async function capture_pane(name: string, lines?: number): Promise<{ session: string; lines: string[]; live: boolean }> {
     const query = new URLSearchParams({ session: name });

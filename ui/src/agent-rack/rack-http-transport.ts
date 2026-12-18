@@ -351,6 +351,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             memory: memory?.view(),
             script_runs: script_runs?.view(),
             script_runner: script_runs?.on(),
+            for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             diagnostics: ingestor.last_snapshot()?.diagnostics,
             trial_arms: trial_arms?.view(),
         });

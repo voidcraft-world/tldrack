@@ -1,0 +1,226 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue';
+import { z } from 'zod';
+import { local_fetch } from '../engine/terminal/local-network-gate.ts';
+import type { OfficeRack } from '../engine/terminal/agent-office-link.ts';
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './lead-client.ts';
+
+const props = defineProps<{ origin: string; revision: string; rack: OfficeRack | null; stale?: boolean }>();
+const emit = defineEmits<{ select: [session: string] }>();
+const task = z.object({
+    id: z.int().positive(),
+    session: z.string().min(1),
+    lineage: z.string().nullable(),
+    text: z.string().min(1),
+    context: z.string(),
+    asked: z.number(),
+    done: z.number().nullable(),
+});
+const listing = z.object({ items: z.array(task), requested: z.int().nonnegative() });
+type Item = z.infer<typeof task>;
+const data = shallowRef<z.infer<typeof listing>>();
+const error = ref('');
+const saving = ref(false);
+const folded = ref(false);
+const disabled = computed(() => props.stale || !props.rack?.reachable || props.rack.frozen);
+const completed = computed(() => data.value?.items.filter((item) => item.done !== null) ?? []);
+const groups = computed(() => {
+    const sessions = props.rack?.sessions ?? [];
+    const grouped = new Map<string, { name: string; live: boolean; items: Item[] }>();
+    for (const item of data.value?.items ?? []) {
+        if (item.done !== null) continue;
+        const key = item.lineage ?? item.session;
+        let group = grouped.get(key);
+        if (!group) {
+            const row = sessions.find((s) => s.live && (item.lineage ? s.lineage?.id === item.lineage : s.session === item.session));
+            group = { name: row?.session ?? item.session, live: !!row, items: [] };
+            grouped.set(key, group);
+        }
+        group.items.push(item);
+    }
+    return grouped;
+});
+
+const url = (path: string) => props.origin + path;
+let request = 0;
+async function refresh(): Promise<void> {
+    const current = ++request;
+    try {
+        const response = await local_fetch(url('/inbox/tasks'), { signal: AbortSignal.timeout(5000) });
+        const body = response.ok && listing.parse(await response.json());
+        if (current !== request) return;
+        if (!body) throw new Error();
+        data.value = body;
+        error.value = '';
+    } catch {
+        if (current === request) error.value = 'Could not refresh tasks.';
+    }
+}
+watch(() => props.revision, refresh, { immediate: true });
+
+async function toggle_task(item: Item): Promise<void> {
+    if (disabled.value || saving.value) return;
+    saving.value = true;
+    const before = props.revision;
+    try {
+        const sent = await with_decision_secret(
+            decision_secret_cache(url),
+            (secret) =>
+                local_fetch(url('/inbox/tasks'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
+                    body: JSON.stringify({ id: item.id, done: item.done === null }),
+                    signal: AbortSignal.timeout(5000),
+                }),
+            (response) => response.status === 403
+        );
+        if (!sent.ok || !sent.result.ok) throw new Error();
+        const { changed } = z.object({ ok: z.literal(true), changed: z.boolean() }).parse(await sent.result.json());
+        if (before === props.revision) await refresh();
+        if (!changed && item.done !== null) error.value = 'This task has changed since completion. Check the latest request.';
+    } catch {
+        error.value = 'Could not confirm the change. Refresh and try again.';
+    } finally {
+        saving.value = false;
+    }
+}
+</script>
+
+<template>
+    <section v-if="data?.items.length || error" class="for-you" aria-label="For you">
+        <button v-if="data" class="heading" type="button" :aria-expanded="!folded" @click="folded = !folded">
+            <span aria-hidden="true">{{ folded ? '▸' : '▾' }}</span>
+            <strong>FOR YOU</strong>
+            <b>{{ data.items.length - completed.length }} open</b>
+            <span>{{ data.requested }} requested today</span>
+        </button>
+        <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">Refresh</button></p>
+        <div v-if="!folded" class="list">
+            <div v-for="[key, group] in groups" :key="key" class="group">
+                <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.name)">
+                    {{ group.name }} <span v-if="group.live" aria-hidden="true">↗</span>
+                </button>
+                <div v-for="item in group.items" :key="item.id" class="item">
+                    <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked="false"
+                        :aria-label="'Mark done: ' + item.text"
+                        :disabled="disabled || saving"
+                        @click="toggle_task(item)"
+                    >
+                        <span aria-hidden="true">□</span>
+                    </button>
+                    <details v-if="item.context">
+                        <summary>{{ item.text }}</summary>
+                        <blockquote>{{ item.context }}</blockquote>
+                    </details>
+                    <span v-else>{{ item.text }}</span>
+                </div>
+            </div>
+            <details v-if="completed.length" class="done">
+                <summary>{{ completed.length }} completed today</summary>
+                <p v-for="item in completed" :key="item.id">
+                    ✓ {{ item.session }} · {{ item.text }}
+                    <button
+                        type="button"
+                        :disabled="disabled || saving"
+                        :aria-label="'Undo completion: ' + item.text"
+                        @click="toggle_task(item)"
+                    >
+                        Undo
+                    </button>
+                </p>
+            </details>
+        </div>
+    </section>
+</template>
+
+<style scoped>
+.for-you {
+    font-size: clamp(13px, 9.4px + 1cqw, 17px);
+    color: var(--rack-text);
+    background: var(--rack-raised);
+    border-left: 2px solid #ffd183;
+    overflow-wrap: anywhere;
+}
+button {
+    background: none;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    min-height: 32px;
+    outline-offset: -2px;
+}
+button:enabled,
+summary {
+    cursor: pointer;
+}
+button:enabled:hover,
+summary:hover {
+    background: var(--rack-surface);
+}
+.heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    width: 100%;
+    padding: 7px 10px;
+    color: var(--rack-muted);
+}
+strong {
+    color: var(--rack-text);
+}
+b,
+[role='checkbox'] {
+    color: #ffd183;
+}
+.list {
+    max-height: 40vh;
+    overflow: auto;
+}
+.group,
+.done {
+    padding: 2px 10px 6px;
+    border-top: 1px solid #ffffff19;
+}
+.session {
+    font-family: monospace;
+    color: var(--color-accent-green);
+    text-align: left;
+    padding: 0;
+}
+.done button:enabled {
+    color: var(--color-accent-green);
+    text-decoration: underline;
+}
+button:disabled,
+.done,
+blockquote {
+    color: var(--rack-muted);
+}
+.item {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    align-items: start;
+    line-height: 1.4;
+}
+[role='checkbox'] {
+    font-size: 1.45em;
+    line-height: 1;
+}
+summary,
+.item > span {
+    padding-block: 6px;
+}
+blockquote,
+p {
+    margin: 4px 8px 8px;
+    white-space: pre-wrap;
+}
+blockquote {
+    padding-left: 10px;
+    border-left: 1px solid currentColor;
+}
+</style>

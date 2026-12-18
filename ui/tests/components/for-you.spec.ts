@@ -1,0 +1,70 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, expect, test, vi } from 'vitest';
+import ForYouCard from '../../src/agent-rack/ForYouCard.vue';
+
+const rack = {
+    focused: 'other', reachable: true, frozen: false,
+    sessions: [{ session: 'renamed', lineage: { id: 'a' }, state: 'free' as const, live: true }],
+};
+const item = { id: 1, asked: 1234, session: 'original', lineage: 'a', text: 'Pull main', context: '<b>Two things</b>', done: null };
+const props = { rack, revision: 'first', origin: 'https://rack.example' };
+afterEach(() => vi.unstubAllGlobals());
+
+test('the pooled list follows identity, keeps order and refreshes only on a change', async () => {
+    const items = [item, { ...item, id: 2, text: 'Restart server', context: '' }, { ...item, id: 3, lineage: 'b' }];
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 2 }))
+        .mockResolvedValueOnce(Response.json({ items: [], requested: 0 }));
+    vi.stubGlobal('fetch', fetcher);
+    const view = mount(ForYouCard, { props });
+    await flushPromises();
+    expect(view.text()).toContain('3 open');
+    expect(view.text()).toContain('2 requested today');
+    expect(view.findAll('.group')).toHaveLength(2);
+    expect(view.get('blockquote').text()).toBe(item.context);
+    expect(view.find('blockquote b').exists()).toBe(false);
+    await view.get('.session').trigger('click');
+    expect(view.emitted('select')).toEqual([['renamed']]);
+    expect(view.findAll('.session')[1]!.attributes('disabled')).toBeDefined();
+    await view.get('.heading').trigger('click');
+    expect(view.find('.list').exists()).toBe(false);
+    await view.get('.heading').trigger('click');
+    await view.setProps({ rack: { ...rack, focused: 'renamed' }, stale: true });
+    expect(view.get('[role=checkbox]').attributes('disabled')).toBeDefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await view.setProps({ revision: 'next' });
+    await flushPromises();
+    expect(view.find('section').exists()).toBe(false);
+});
+
+test('a tick sends only its id behind the decision secret and moves it to completed today', async () => {
+    const secret = 's'.repeat(43);
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 }))
+        .mockResolvedValueOnce(Response.json({ secret }))
+        .mockResolvedValueOnce(Response.json({ ok: true, changed: true }))
+        .mockResolvedValueOnce(Response.json({ items: [{ ...item, done: 2345 }], requested: 1 }));
+    vi.stubGlobal('fetch', fetcher);
+    const view = mount(ForYouCard, { props });
+    await flushPromises();
+    await view.get('[role=checkbox]').trigger('click');
+    await flushPromises();
+    expect(fetcher).toHaveBeenCalledWith(props.origin + '/inbox/tasks', expect.objectContaining({
+        method: 'POST', body: '{"id":1,"done":true}', headers: expect.objectContaining({ 'X-VC-Decision-Secret': secret }),
+    }));
+    expect(view.text()).toContain('0 open');
+    expect(view.text()).toContain('1 completed today');
+    expect(view.find('[role=checkbox]').exists()).toBe(false);
+});
+
+test('a failed read offers retry and a failed write leaves the task visible', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [{}] }))
+        .mockResolvedValueOnce(Response.json({ items: [item], requested: 1 }))
+        .mockRejectedValue(new Error('offline')));
+    const view = mount(ForYouCard, { props: { ...props, origin: 'https://other.example' } });
+    await flushPromises();
+    await view.get('[role=alert] button').trigger('click');
+    await flushPromises();
+    await view.get('[role=checkbox]').trigger('click');
+    await flushPromises();
+    expect(view.get('[role=alert]').text()).toContain('Could not');
+    expect(view.text()).toContain('1 open');
+});
