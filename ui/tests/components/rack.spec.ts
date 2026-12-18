@@ -6,6 +6,7 @@ import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY } from '../../src/agent-rack/agent-c
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
+import { MESSAGE_TERMINAL_FIND } from '../../src/events/messages.ts';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
 // Real Vue tree, synthetic bridge. No network, terminal or host actions leave the test.
@@ -238,6 +239,19 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     expect(card.text()).not.toContain(item.session);
     await card.get('.session').trigger('click');
     expect(send).toHaveBeenCalledWith('select', item.session, undefined);
+    // A press on the task opens that session too, and asks its terminal for the task's place,
+    // again once the frame has loaded the session.
+    const frame = view.get('iframe.rack-window__term');
+    const post = vi.fn();
+    Object.defineProperty(frame.element, 'contentWindow', { value: { postMessage: post } });
+    send.mockClear();
+    await card.get('.task').trigger('click');
+    expect(send).toHaveBeenCalledWith('select', item.session, undefined);
+    const find = { type: MESSAGE_TERMINAL_FIND, session: item.session, text: item.text };
+    expect(post).toHaveBeenLastCalledWith(find, '*');
+    post.mockClear();
+    await frame.trigger('load');
+    expect(post).toHaveBeenCalledWith(find, '*');
 });
 
 test('changing Terminal FX never replaces the iframe and the master switch suppresses the layer', async () => {
