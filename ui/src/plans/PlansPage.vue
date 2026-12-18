@@ -25,7 +25,7 @@
  */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
 import { read_feature_switch } from '../agent-rack/feature-switch.ts';
@@ -46,6 +46,7 @@ import {
     initial_directory,
     initial_target,
     lead_plan_request,
+    matching_plans,
     offers_lead_runner,
     plan_tiles,
     type PlanSessionRow,
@@ -117,8 +118,22 @@ onBeforeUnmount(() => {
     if (timer !== null) window.clearInterval(timer);
 });
 
-const tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
-const total = computed(() => tiles.value.running.length + tiles.value.finished.length);
+const all_tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
+const total = computed(() => all_tiles.value.running.length + all_tiles.value.finished.length);
+const query = ref('');
+const searching = computed(() => query.value.trim() !== '');
+const done_open = ref(false);
+const tiles = computed(() => ({
+    running: matching_plans(all_tiles.value.running, query.value),
+    finished: matching_plans(all_tiles.value.finished, query.value),
+}));
+const matches = computed(() => tiles.value.running.length + tiles.value.finished.length);
+watch(query, arm.disarm);
+
+function remember_done(event: Event): void {
+    if (!searching.value && event.currentTarget instanceof HTMLDetailsElement) done_open.value = event.currentTarget.open;
+}
+
 const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
@@ -282,7 +297,17 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
         <header class="nv-head fui-panel plans__head">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <strong class="fui-techtext plans__title">PLANS</strong>
-            <span class="fui-tag">{{ total }}</span>
+            <span class="fui-tag" aria-live="polite">{{ searching ? `${matches} of ${total}` : total }}</span>
+            <div v-if="total || query" class="plans__search">
+                <input
+                    v-model="query"
+                    type="search"
+                    aria-label="Search plans by title or path"
+                    placeholder="Search by title or path"
+                    @keydown.esc="query = ''"
+                />
+                <button v-if="query" type="button" class="board-btn" aria-label="Clear search" @click="query = ''">CLEAR</button>
+            </div>
             <span class="plans__grow"></span>
             <button
                 type="button"
@@ -423,6 +448,8 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
             plan appears here the first time any <code>tldrack plan</code> verb touches it.
         </p>
 
+        <p v-else-if="!matches" class="plans__empty" role="status">No plans match your search.</p>
+
         <section v-if="tiles.running.length > 0" class="plans__group" aria-label="Plans still running">
             <h2 class="plans__h fui-techtext">IN PROGRESS · {{ tiles.running.length }}</h2>
             <div class="plans__grid">
@@ -487,7 +514,7 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
             </div>
         </section>
 
-        <details v-if="tiles.finished.length > 0" class="plans__group">
+        <details v-if="tiles.finished.length > 0" class="plans__group" :open="searching || done_open" @toggle="remember_done">
             <summary class="plans__h fui-techtext">DONE · {{ tiles.finished.length }}</summary>
             <div class="plans__grid">
                 <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
@@ -588,6 +615,18 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
 .plans__count--over {
     color: #f8c146;
 }
+.plans__search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 1 24rem;
+    min-width: 0;
+}
+.plans__search input {
+    flex: 1;
+    min-width: 0;
+}
+.plans__search input,
 .plans__field input,
 .plans__field select,
 .plans__field textarea {
@@ -609,6 +648,7 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
     resize: vertical;
     field-sizing: content;
 }
+.plans__search input:focus-visible,
 .plans__field input:focus-visible,
 .plans__field select:focus-visible,
 .plans__field textarea:focus-visible {

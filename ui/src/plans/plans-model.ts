@@ -99,6 +99,12 @@ export function plan_tiles(
     return { running: tiles.filter((tile) => !tile.finished), finished: tiles.filter((tile) => tile.finished) };
 }
 
+export function matching_plans(tiles: PlanTile[], query: string): PlanTile[] {
+    const term = query.trim().toLowerCase();
+    if (!term) return tiles;
+    return tiles.filter(({ card, plan }) => card.title.toLowerCase().includes(term) || plan.path.toLowerCase().includes(term));
+}
+
 /**
  * Is COORDINATOR+RUNNER drawn beside START COORDINATOR? The LAUNCH fork's own rule, asked for AUTO: the bridge selects
  * an eligible account at launch. `lead` is the last `/lead/state` (null: this bridge

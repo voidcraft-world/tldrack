@@ -11,6 +11,21 @@ describe('the PLANS page from a sealed rack', () => {
     before(async () => { await start_rack(); });
     after(async () => { await stop_rack(); });
 
+    test('a search stays active as matching plans arrive on the next poll', async () => {
+        await push_plan('/work/alpha/docs/first.html', PLAN);
+        const page = await open_page(PLANS_PAGE);
+        const search = page.getByRole('searchbox', { name: 'Search plans by title or path' });
+        await search.fill('/BETA/');
+        await page.getByText('No plans match your search.').waitFor();
+        await push_plan('/work/beta/docs/second.html', PLAN);
+        await page.getByText('second.html').waitFor();
+        assert.equal(await page.locator('.plans__tile').count(), 1);
+        assert.equal(await search.inputValue(), '/BETA/');
+        await search.press('Escape');
+        await page.getByText('first.html').waitFor();
+        assert.equal(await page.locator('.plans__tile').count(), 2);
+    });
+
     test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and its second press launches into the trial', async () => {
         const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
         const page = await open_page(PLANS_PAGE);

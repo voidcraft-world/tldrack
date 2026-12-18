@@ -347,23 +347,20 @@ def _lex_js(source: str, *, dupe_ok_lines: set[int] | None = None) -> list[_Tok]
     return toks
 
 
-def _vue_script_blocks(source: str) -> list[tuple[str, int]]:
-    blocks: list[tuple[str, int]] = []
+def _vue_blocks(source: str, tag: str) -> Iterator[tuple[str, int]]:
+    """Yield original text and its first line. Only script tags match mixed case."""
+    markup = source.lower() if tag == "script" else source
+    opening, closing = f"<{tag}", f"</{tag}>"
     idx = 0
-    lowered = source.lower()
-    while True:
-        start = lowered.find("<script", idx)
-        if start == -1:
-            return blocks
-        open_end = lowered.find(">", start)
+    while (start := markup.find(opening, idx)) != -1:
+        open_end = markup.find(">", start)
         if open_end == -1:
-            return blocks
-        close = lowered.find("</script>", open_end)
+            return
+        close = markup.find(closing, open_end)
         if close == -1:
-            return blocks
-        body = source[open_end + 1 : close]
-        blocks.append((body, source.count("\n", 0, open_end + 1) + 1))
-        idx = close + len("</script>")
+            return
+        yield source[open_end + 1 : close], source.count("\n", 0, open_end + 1) + 1
+        idx = close + len(closing)
 
 
 def extract_js_literals(
@@ -372,7 +369,7 @@ def extract_js_literals(
     is_vue: bool = False,
     dupe_ok_lines: set[int] | None = None,
 ) -> list[tuple[str, int]]:
-    segments = _vue_script_blocks(source) if is_vue else [(source, 1)]
+    segments = _vue_blocks(source, "script") if is_vue else [(source, 1)]
     found: list[tuple[str, int]] = []
 
     for body, line_offset in segments:
@@ -663,28 +660,6 @@ def _scan_c_comments(
     return blocks
 
 
-def _vue_style_blocks(source: str) -> list[tuple[str, int]]:
-    blocks: list[tuple[str, int]] = []
-    idx = 0
-    while True:
-        open_at = source.find("<style", idx)
-        if open_at == -1:
-            return blocks
-        body_at = source.find(">", open_at)
-        if body_at == -1:
-            return blocks
-        close_at = source.find("</style>", body_at)
-        if close_at == -1:
-            return blocks
-        blocks.append(
-            (
-                source[body_at + 1 : close_at],
-                source.count("\n", 0, body_at + 1) + 1,
-            )
-        )
-        idx = close_at + len("</style>")
-
-
 def extract_python_comments(source: str) -> list[tuple[int, int, str]]:
     blocks: list[tuple[int, int, str]] = []
     pending: list[str] = []
@@ -714,9 +689,9 @@ def extract_comment_blocks(source: str, suffix: str) -> list[tuple[int, int, str
         return extract_python_comments(source)
     if suffix == ".vue":
         found: list[tuple[int, int, str]] = []
-        for body, start in _vue_script_blocks(source):
+        for body, start in _vue_blocks(source, "script"):
             found.extend(_scan_c_comments(body, base_line=start))
-        for body, start in _vue_style_blocks(source):
+        for body, start in _vue_blocks(source, "style"):
             found.extend(_scan_c_comments(body, base_line=start, line_comments=False))
         return found
     return _scan_c_comments(source)

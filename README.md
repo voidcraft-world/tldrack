@@ -4,7 +4,7 @@
 while a local model flags what actually needs your attention.
 
 <p align="center">
-  <a href="docs/images/tldrack-infographic-v6.webp"><img src="docs/images/tldrack-infographic-v6.webp" width="832" alt="TLDRack: a coordinator and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the planned rack-script API."></a>
+  <a href="docs/images/tldrack-infographic-v6.webp"><img src="docs/images/tldrack-infographic-v6.webp" width="832" alt="TLDRack: a coordinator and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the experimental script runner."></a>
 </p>
 
 <table>
@@ -23,7 +23,7 @@ while a local model flags what actually needs your attention.
   </tr>
 </table>
 
-The live screenshot includes configured host controls. The infographic also shows planned rack scripts.
+The live screenshot includes configured host controls. The script runner shown in the infographic is experimental and off by default.
 [Image workflow](.claude/skills/readme-images/SKILL.md) · [ROC methods and caveats](docs/VERIFIER.md).
 
 <details>

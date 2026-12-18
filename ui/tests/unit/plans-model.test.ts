@@ -19,6 +19,7 @@ import {
     initial_directory,
     initial_target,
     lead_plan_request,
+    matching_plans,
     offers_lead_runner,
     place_of,
     plan_tiles,
@@ -83,6 +84,19 @@ describe('the PLANS page', () => {
         const [tile] = tiles.running;
         assert.deepEqual([tile!.folder, tile!.pushed, tile!.card.done, tile!.card.owed], ['docs/plans', '3 h ago', 1, 4]);
         assert.equal(tiles.finished[0]!.pushed, '9 d ago');
+    });
+
+    test('matches part of a title or any path segment without changing the original order', () => {
+        const first = synced(A, '/work/first/docs/plans/load.html');
+        const second = synced(B, '/work/second/docs/plans/load.html');
+        second.plan.title = 'Render overview';
+        const { running } = plan_tiles({ plans: [first, second] }, null, [], NOW);
+        assert.deepEqual(matching_plans(running, '  OVERview '), [running[1]]);
+        assert.deepEqual(matching_plans(running, 'FIRST/docs'), [running[0]]);
+        assert.deepEqual(matching_plans(running, 'load.html'), running);
+        assert.deepEqual(matching_plans(running, ' '), running);
+        assert.deepEqual(matching_plans(running, 'absent'), []);
+        assert.equal(running.length, 2);
     });
 
     test('names who is on a plan: the run\'s lead and live workers, then whoever follows it', () => {
