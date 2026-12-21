@@ -181,7 +181,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Session ledger ingest",
         "Folds finished conversations into the searchable ledger behind the rack's history search.",
         "A low-priority child process every 15 minutes; the first run on a long history takes minutes.",
-        "History search stops seeing new conversations until you ingest by hand (`tldrack ledger ingest`, or INGEST NOW).",
+        "To see new conversations in History, select Refresh index or run `tldrack ledger ingest`.",
         lite=True,
     ),
     Feature(

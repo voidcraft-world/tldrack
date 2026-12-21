@@ -12,7 +12,7 @@ A tldrack plugin for the Claude Code skills on this machine. It does three thing
 3. **Link.** `scripts/link-skills` links tldrack's own skills into `~/.claude/skills/`, so they load
    in every repository, not only inside the tldrack checkout (§ Linking tldrack's skills).
 
-```
+```text
 GET  /plugin/claude-skills/state   the full inventory, plus what /run accepts
 GET  /plugin/claude-skills/skill   ?path=<skill dir>[&file=<rel>] → {files, text, truncated}: one skill's files, one file's text
 POST /plugin/claude-skills/open    {"path": "…"} → reveal that folder in the file manager (macOS)
@@ -141,7 +141,8 @@ slash command: such an argument is neither a `claude` subcommand nor a flag.
 Claude Code reads a project's `.claude/skills/` only inside that project. tldrack's own skills are for
 every repository you work in, so `link-skills` gives each one a symlink in your account:
 `~/.claude/skills/<name> -> <tldrack checkout>/.claude/skills/<name>`. A symlink, not a copy, so a
-`git pull` of the checkout updates them. `tldrack hooks --install` runs it for you.
+`git pull` of the checkout updates them. `tldrack hooks --install` sets up hook relays only.
+Run `link-skills` separately to make the skills available across repositories.
 
 ```bash
 plugins/claude-skills/scripts/link-skills              # link (safe to run again)

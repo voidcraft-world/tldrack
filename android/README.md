@@ -4,8 +4,10 @@ Grade Laya's agent-rack marks from your phone. One screen, and ONE conversation 
 review page: its title, your first message, then its turns under the prompt each one answered. Swipe left or right
 (or ◀ ▶) for the next or the previous conversation; scrolling up and down never leaves the one you are reading. A
 light says whether the Mac answers, and one bar of grades acts on the turn you are reading (DONE, READ, RUNNING,
-NEEDS YOU, SKIP; UNDO takes the last one back). Every grade is a tap. The app talks to nothing but `127.0.0.1:7683`,
-the `phone-link` plugin's listener on your Mac, tunnelled over adb. No account, no cloud.
+NEEDS YOU, SKIP; UNDO takes the last one back). Every grade is a tap. The app first tries `127.0.0.1:7683`,
+which adb forwards to the Mac's `phone-link` listener. If that connection fails, the app can reach the same
+listener over HTTPS through the [experimental tailnet door](../plugins/phone-link/README.md#the-tailnet-door-experimental-off).
+This fallback is off by default.
 
 Package `world.voidcraft.tldrack`. The link `tldrack://review` opens it; the bridge's daily push uses it.
 
@@ -35,7 +37,7 @@ export ANDROID_HOME=~/Library/Android/sdk        # or write sdk.dir=… into loc
 
 ## Link
 
-1. Add `plugins/phone-link` to the bridge's plugins and restart it. Its keeper finds the phone over adb, arms
+1. Check that **phone-link** is loaded in Settings → PLUGINS. It loads by default. Its keeper finds the phone over adb, arms
    `adb reverse tcp:7683 tcp:7683`, and pushes the token.
 2. Open the app. The light turns mint and reads LINKED, then the list arrives.
 

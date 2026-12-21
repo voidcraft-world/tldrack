@@ -35,6 +35,7 @@ import {
     decision_choices,
     decision_stance,
     defer_presets,
+    open_decisions,
     type Decision,
     type DecisionChoices,
     type DecisionRequest,
@@ -92,7 +93,8 @@ watch(lines, (next) => {
         next.flatMap(({ decision, choices }) => [keep_key(decision), ...choices.options.map((_, index) => option_key(decision, index))])
     );
     const current = open.value;
-    if (current && !next.some(({ decision }) => decision.key === current.key)) open.value = null;
+    // The reader can hide a draft's decision while it is still open on the run.
+    if (current && !open_decisions(props.run).some((decision) => decision.key === current.key)) open.value = null;
 });
 
 function is_open(decision: Decision, kind: 'answer' | 'defer'): boolean {

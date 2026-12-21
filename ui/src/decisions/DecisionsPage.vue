@@ -33,7 +33,7 @@ import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
 import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
-import { decision_counts, decision_groups, decisions_title, type DecisionSessionRow } from './decisions-model.ts';
+import { decision_counts, decision_groups, decisions_title, display_groups, type DecisionSessionRow } from './decisions-model.ts';
 
 /** The rack's own cadence for `/lead/state` (`lead-client.ts` `LEAD_POLL_MS`). */
 const POLL_MS = 4000;
@@ -84,6 +84,8 @@ onBeforeUnmount(() => {
 });
 
 const groups = computed(() => decision_groups(lead.value, sessions.value));
+const blocking_only = ref(false);
+const displayed = computed(() => display_groups(groups.value, blocking_only.value));
 const counts = computed(() => decision_counts(groups.value));
 const frozen = computed(() => !reachable.value || sending.value);
 
@@ -129,6 +131,10 @@ async function decide(request: DecisionRequest): Promise<void> {
                 >{{ counts.held }} held</span
             >
             <span class="decisions__grow"></span>
+            <label class="decisions__filter" title="Show blocking decisions and keep held runs visible">
+                <input v-model="blocking_only" type="checkbox" />
+                Blocking only
+            </label>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
                 ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
             >
@@ -155,8 +161,18 @@ async function decide(request: DecisionRequest): Promise<void> {
             hops in the office until you answer or defer it.
         </p>
 
+        <p v-else-if="blocking_only && counts.blocking === 0 && counts.waiting > 0" class="decisions__empty" role="status">
+            No blocking decisions. Clear “Blocking only” to see all waiting decisions.
+        </p>
+
         <main class="decisions__list">
-            <section v-for="group in groups" :key="group.run.id" class="decisions__group" :aria-label="`Run ${group.run.id}`">
+            <section
+                v-for="group in displayed"
+                v-show="group.hold || group.decisions.length"
+                :key="group.run.id"
+                class="decisions__group"
+                :aria-label="`Run ${group.run.id}`"
+            >
                 <p class="decisions__who">
                     <b>{{ group.lead ?? 'No coordinator session' }}</b>
                     <span
@@ -178,7 +194,8 @@ async function decide(request: DecisionRequest): Promise<void> {
                 </p>
                 <LeadDecisionsCard
                     reader
-                    v-if="group.decisions.length > 0"
+                    v-if="group.run.decisions.length > 0"
+                    v-show="group.decisions.length > 0"
                     :run="group.run"
                     :decisions="group.decisions"
                     :frozen="frozen"
@@ -205,6 +222,20 @@ async function decide(request: DecisionRequest): Promise<void> {
 }
 .decisions__grow {
     flex: 1 1 auto;
+}
+.decisions__filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.decisions__filter input {
+    margin: 0;
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--fui-accent);
 }
 .decisions a.board-btn {
     text-decoration: none;

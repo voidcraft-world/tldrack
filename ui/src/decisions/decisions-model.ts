@@ -51,6 +51,12 @@ export function decision_groups(state: LeadState | null, sessions: readonly Deci
         );
 }
 
+/** Keep the run mounted while filtered so a draft answer survives toggling the filter. */
+export function display_groups(groups: DecisionGroup[], blocking_only: boolean): DecisionGroup[] {
+    if (!blocking_only) return groups;
+    return groups.map((group) => ({ ...group, decisions: group.decisions.filter((decision) => decision.blocking) }));
+}
+
 /** How many decisions wait, and how many of them hold their steps parked. */
 export function decision_counts(groups: readonly DecisionGroup[]): { waiting: number; blocking: number; held: number } {
     const all = groups.flatMap((group) => group.decisions);

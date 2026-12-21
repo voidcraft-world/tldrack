@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import type { Decision, LeadRun } from '../../src/agent-rack/lead-client.ts';
 import * as pages from '../../src/config/pages.ts';
-import { decision_counts, decision_groups, decisions_title } from '../../src/decisions/decisions-model.ts';
+import { decision_counts, decision_groups, decisions_title, display_groups } from '../../src/decisions/decisions-model.ts';
 
 function decision(key: string, over: Partial<Decision> = {}): Decision {
     return {
@@ -101,6 +101,21 @@ describe('the door to the window', () => {
 
 describe('a held run on the DECISIONS window (bridge/tldrack/lead/runs.py § A HELD RUN)', () => {
     const hold = { at: 1, by: 'lead-R2', reason: 'operator: stop', waiting: { events: 1, questions: 0, blocking: 0, decisions: 0 } };
+
+    test('blocking only keeps holds, the full counts and the original order when cleared', () => {
+        const groups = decision_groups({ runs: [
+            run('R1', { decisions: [decision('a'), decision('b', { blocking: true }), decision('c', { blocking: true, deferred: true })] }),
+            run('R2', { hold, decisions: [decision('d')] }),
+            run('R3', { decisions: [decision('e')] }),
+        ] }, []);
+        const filtered = display_groups(groups, true);
+        assert.deepEqual(filtered.map((group) => group.decisions.map((row) => row.key)), [['b'], [], []]);
+        assert.equal(filtered[1].hold, hold);
+        assert.deepEqual(decision_counts(groups), { waiting: 4, blocking: 1, held: 1 });
+        assert.equal(decisions_title(groups), 'Decisions · 4 waiting · 1 blocking · 1 held');
+        assert.equal(display_groups(groups, false), groups);
+        assert.deepEqual(display_groups([], true), []);
+    });
 
     test('is its own entry with nothing else waiting, wherever its lead session went, and counted in the title', () => {
         const groups = decision_groups({ runs: [

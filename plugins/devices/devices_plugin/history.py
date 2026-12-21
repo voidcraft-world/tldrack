@@ -33,7 +33,7 @@ import math
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import astuple, dataclass
 from pathlib import Path
 
@@ -195,26 +195,31 @@ class History:
         """`FIELDS` as `buckets` equal slices of the last `span_s` seconds, oldest first: each the mean of
         the points in it, None where it holds none."""
         end = self._clock() if now is None else now
-        step = span_s / buckets
-        start = end - span_s
-        sums = {field: [0.0] * buckets for field in FIELDS}
-        counts = {field: [0] * buckets for field in FIELDS}
         with self._lock:
             points = list(self._points.get(name, []))
-        for point in points:
-            # A point stamped at `end` itself closes the last bucket rather than opening one past it.
-            index = min(math.floor((point.t - start) / step), buckets - 1) if point.t <= end else buckets
-            if not 0 <= index < buckets:
-                continue
-            for field in FIELDS:
-                value = getattr(point, field)
-                if value is not None:
-                    sums[field][index] += value
-                    counts[field][index] += 1
-        out: dict[str, list[float | None]] = {}
+        return bucket_series(points, span_s=span_s, buckets=buckets, end=end)
+
+
+def bucket_series(points: Iterable[Point], *, span_s: float, buckets: int, end: float) -> dict[str, list[float | None]]:
+    """Average each reported field independently across equal time slices, oldest first."""
+    step = span_s / buckets
+    start = end - span_s
+    sums = {field: [0.0] * buckets for field in FIELDS}
+    counts = {field: [0] * buckets for field in FIELDS}
+    for point in points:
+        # A point stamped at `end` itself closes the last bucket rather than opening one past it.
+        index = min(math.floor((point.t - start) / step), buckets - 1) if point.t <= end else buckets
+        if not 0 <= index < buckets:
+            continue
         for field in FIELDS:
-            digits = 0 if field == "swap" else 1
-            out[field] = [
-                round(total / count, digits) if count else None for total, count in zip(sums[field], counts[field], strict=True)
-            ]
-        return out
+            value = getattr(point, field)
+            if value is not None:
+                sums[field][index] += value
+                counts[field][index] += 1
+    out: dict[str, list[float | None]] = {}
+    for field in FIELDS:
+        digits = 0 if field == "swap" else 1
+        out[field] = [
+            round(total / count, digits) if count else None for total, count in zip(sums[field], counts[field], strict=True)
+        ]
+    return out
