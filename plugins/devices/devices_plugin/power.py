@@ -81,14 +81,10 @@ def _celsius(milli: object) -> float | None:
 
 def linux_power(supplies: Mapping[str, Mapping[str, str]]) -> Power | None:
     """`/sys/class/power_supply/<name>/<field>` by name and field, as a battery; None without one."""
-    batteries = [
-        fields
-        for _name, fields in sorted(supplies.items())
-        if fields.get("type") == "Battery" and _number(fields.get("capacity")) is not None and fields.get("scope") != "Device"
-    ]
-    if not batteries:
+    name = battery_name(supplies)
+    if name is None:
         return None
-    battery = batteries[0]
+    battery = supplies[name]
     chargers = [fields for fields in supplies.values() if fields.get("type") in CHARGER_TYPES and "online" in fields]
     ac = any(fields.get("online") == "1" for fields in chargers) if chargers else None
     status = LINUX_STATUS.get(battery.get("status", ""), "unknown")

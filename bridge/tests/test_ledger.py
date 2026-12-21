@@ -464,6 +464,33 @@ def test_export_and_search(tmp_path: Path):
     conn.close()
 
 
+def test_search_json_preserves_matches_and_limit(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from tldrack.ledger.cli import ledger_group
+
+    claude, _, transcript = make_tree(tmp_path)
+    transcript.write_bytes(line(user(0, 'ledger "entry"\nsecond line')) + line(user(5, "ledger again")))
+    ledger = tmp_path / "agent-ledger"
+    monkeypatch.setenv("TLDRACK_LEDGER_DIR", str(ledger))
+    ingest(ledger, roots=[claude], side=[])
+    runner = CliRunner()
+
+    def run(*args):
+        result = runner.invoke(ledger_group, ["search", *args])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    rows = json.loads(run("ledger", "--json"))
+    assert len(rows) == 2
+    assert set(rows[0]) == {"session_id", "source", "profile", "role", "ts", "snippet"}
+    assert rows[0]["ts"] > rows[1]["ts"]
+    assert '"entry"\nsecond line' in rows[1]["snippet"]
+    assert json.loads(run("--json", "--limit", "1", "ledger")) == rows[:1]
+    assert json.loads(run("absent", "--json")) == []
+    assert run("ledger", "--limit", "1").endswith(f" s-1  {rows[0]['snippet']}\n")
+
+
 def test_relay_marks_prompts_another_agent_typed(tmp_path: Path):
     root = tmp_path / ".claude"
     proj = root / "projects" / "-repo"

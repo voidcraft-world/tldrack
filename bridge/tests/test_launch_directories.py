@@ -22,6 +22,18 @@ def test_initial_directory_then_saved_default_survives_restart(tmp_path):
     assert store.view()["bridge_path"] == str(tmp_path)
 
 
+def test_seventeenth_directory_leaves_the_full_list_intact(tmp_path):
+    store = LaunchDirectories(str(tmp_path), tmp_path / "directories.json")
+    paths = [tmp_path / str(i) for i in range(17)]
+    for path in paths:
+        path.mkdir()
+    saved = store.save(configuration(*paths[:16]))
+    assert len(saved["directories"]) == 16
+    with pytest.raises(ValueError, match="between 1 and 16"):
+        store.save(configuration(*paths))
+    assert store.view() == saved
+
+
 def test_bad_update_leaves_file_untouched(tmp_path):
     store = LaunchDirectories(str(tmp_path), tmp_path / "directories.json")
     store.save(configuration(tmp_path))
