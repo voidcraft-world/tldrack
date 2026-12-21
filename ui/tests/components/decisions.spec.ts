@@ -49,10 +49,10 @@ afterEach(() => {
     document.title = '';
 });
 
-async function open_decisions() {
+async function open_decisions(state: LeadState = waiting) {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ sessions: [] })));
-    vi.mocked(fetch_lead_state).mockResolvedValue(waiting);
-    const page = mount(DecisionsPage);
+    vi.mocked(fetch_lead_state).mockResolvedValue(state);
+    const page = mount(DecisionsPage, { attachTo: document.body });
     await flushPromises();
     expect(page.text()).toContain('1 blocking');
     return page;
@@ -89,4 +89,29 @@ test('an interrupted poll keeps last-known decisions readable and locks actions 
     page.unmount();
     document.dispatchEvent(new Event('visibilitychange'));
     expect(fetch_lead_state).toHaveBeenCalledTimes(3);
+});
+
+test('Blocking only preserves drafts, held runs and the total while the last blocker clears', async () => {
+    const run = waiting.runs[0];
+    const note = { ...run.decisions[0], key: 'name', title: 'File name?', options: null, blocking: false };
+    const hold = { at: 1, by: 'manager', reason: 'Pause', waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
+    const held = { ...run, id: 'paused', hold, decisions: [] };
+    const page = await open_decisions({ runs: [{ ...run, decisions: [...run.decisions, note] }, held] });
+    const filter = page.get('input[type=checkbox]');
+    await page.get('[title="Answer in your own words"]').trigger('click');
+    await page.get('.lead__answer input').setValue('Draft');
+    await filter.setValue(true);
+    expect(page.findAll('.lead__title').map((title) => title.text())).toEqual(['Which storage?']);
+    expect(page.get('[aria-label="Run paused"]').isVisible()).toBe(true);
+    expect(document.title).toBe('Decisions · 2 waiting · 1 blocking · 1 held');
+
+    vi.mocked(fetch_lead_state).mockResolvedValue({ runs: [{ ...run, decisions: [note] }, held] });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(page.get('.decisions__empty').text()).toContain('No blocking decisions');
+    expect(page.get('[aria-label="Run run"]').isVisible()).toBe(false);
+    expect(page.get('[aria-label="Run paused"]').isVisible()).toBe(true);
+    await filter.setValue(false);
+    expect(page.get<HTMLInputElement>('.lead__answer input').element.value).toBe('Draft');
+    expect(post_decision).not.toHaveBeenCalled();
 });
