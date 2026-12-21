@@ -9,7 +9,7 @@ export const LONG_PRESS_MS = 500;
 export type OfficeTap = 'select' | 'menu' | null;
 
 /** Classifies taps, drags and one-finger strip scrolling.
- *  The second button PANS when it drags, so a menu is decided here, on release, and
+ *  The second button moves the camera when it drags, so a menu is decided here, on release, and
  *  never on the browser's `contextmenu` event, which fires on the press. */
 export function office_pointer_gesture(scroll_touch: boolean) {
     const pointers = new Map<number, { y: number }>();

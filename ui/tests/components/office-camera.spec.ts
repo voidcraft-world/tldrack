@@ -68,18 +68,38 @@ function setup_camera() {
     return (now: number) => frame(now);
 }
 
-test('the canvas owns flight, stops on blur and returns from screen focus without selecting a session', async () => {
+function mount_office(embedded = false) {
     const frame = setup_camera();
     const rack = { sessions: [{ session: 'alpha', state: 'busy' as const, live: true }], focused: null, reachable: true, frozen: false };
-    const page = mount(AgentOfficeView, { attachTo: document.body, props: { rack, embedded: true } });
+    const page = mount(AgentOfficeView, { attachTo: document.body, props: { rack, embedded } });
     const canvas = page.get('canvas').element;
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
-    const start = view.position.clone();
-    const key = (code: string, target: EventTarget = canvas, ctrlKey = false) =>
-        target.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey, bubbles: true, cancelable: true }));
+    const rect = new DOMRect(25, 10, 800, 600);
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(rect);
+    const capture = vi.fn();
+    Object.assign(canvas, { setPointerCapture: capture, hasPointerCapture: () => false });
+    const hint = () => page.get('.office__stage').attributes('data-orbit-pan');
+    const right = (type: string, x: number, y: number) =>
+        canvas.dispatchEvent(
+            new PointerEvent(type, {
+                pointerId: 1,
+                pointerType: 'mouse',
+                button: 2,
+                clientX: rect.left + x,
+                clientY: rect.top + y,
+                bubbles: true,
+            })
+        );
     let now = performance.now();
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const tick = () => frame((now += 50));
+    return { page, rack, canvas, capture, hint, right, tick };
+}
+
+test('the canvas owns flight, stops on blur and returns from screen focus without selecting a session', async () => {
+    const { page, rack, canvas, capture, hint, right, tick } = mount_office(true);
+    const start = view.position.clone();
+    const key = (code: string, target: EventTarget = canvas, ctrlKey = false) =>
+        target.dispatchEvent(new KeyboardEvent('keydown', { code, ctrlKey, bubbles: true, cancelable: true }));
     expect(key('KeyW', document.body)).toBe(true);
     expect(key('KeyW', canvas, true)).toBe(true);
     expect(key('KeyW')).toBe(false);
@@ -102,9 +122,7 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     expect(view.position.distanceTo(start)).toBeLessThan(1e-8);
     const screen = drawn.getObjectByName('board-screen')!;
     const centre = screen.getWorldPosition(new Vector3()).project(view);
-    canvas.dispatchEvent(
-        new PointerEvent('pointermove', { pointerType: 'mouse', clientX: (centre.x + 1) * 400, clientY: (1 - centre.y) * 300 })
-    );
+    right('pointermove', (centre.x + 1) * 400, (1 - centre.y) * 300);
     const input = document.createElement('input');
     document.body.appendChild(input);
     expect(key('KeyF', input)).toBe(true);
@@ -114,10 +132,9 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     expect(drawn.name).toBe('board-screen');
     expect(view.getWorldDirection(new Vector3()).z).toBeCloseTo(-1);
 
-    const capture = vi.fn();
-    Object.assign(canvas, { setPointerCapture: capture, hasPointerCapture: () => false });
-    const right = (type: string, clientX: number, clientY: number) =>
-        canvas.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 2, clientX, clientY, bubbles: true }));
+    right('pointermove', 400, 300);
+    tick();
+    expect(hint()).toBe('ready');
     const reading = view.position.clone();
     right('pointerdown', 400, 300);
     expect(capture).toHaveBeenCalledWith(1);
@@ -126,11 +143,13 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     expect(view.position.distanceTo(reading)).toBeLessThan(1e-8);
     right('pointermove', 460, 345);
     tick();
+    expect(hint()).toBe('dragging');
     expect(view.position.x).toBeLessThan(reading.x);
     expect(view.position.y).toBeGreaterThan(reading.y);
     expect(view.position.z).toBeCloseTo(reading.z);
     const panned = view.position.clone();
     right('lostpointercapture', 460, 345);
+    expect(hint()).toBeUndefined();
     right('pointermove', 500, 350);
     tick();
     expect(view.position.distanceTo(panned)).toBeLessThan(1e-8);
@@ -139,9 +158,7 @@ test('the canvas owns flight, stops on blur and returns from screen focus withou
     tick();
     expect(drawn.type).toBe('Scene');
     expect(view.position.distanceTo(start)).toBeLessThan(1e-8);
-    canvas.dispatchEvent(
-        new PointerEvent('pointermove', { pointerType: 'mouse', clientX: (centre.x + 1) * 400, clientY: (1 - centre.y) * 300 })
-    );
+    right('pointermove', (centre.x + 1) * 400, (1 - centre.y) * 300);
     key('KeyF');
     await page.setProps({ rack: { ...rack, sessions: [] } });
     tick();
@@ -188,5 +205,67 @@ test('links follow the first rack and release their geometry on a live effects c
     expect(page.emitted('repo')?.[0]).toEqual(['{"verb":"open"}']);
     await repo.trigger('click');
     expect(page.get<HTMLSelectElement>(lens).element.value).toBe('context');
+    page.unmount();
+});
+
+test('right drag switches between a floor grab and looking in place as zoom changes under a still mouse', async () => {
+    const { page, canvas, hint, right, tick } = mount_office();
+    const zoom = (deltaY: number) => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+        tick();
+    };
+    right('pointermove', 80, 450);
+    tick();
+    expect(hint()).toBeUndefined();
+    zoom(-1850);
+    expect(hint()).toBe('ready');
+    expect(page.get<HTMLElement>('.office__stage').element.style.getPropertyValue('--pan-x')).toBe('10%');
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+    expect(hint()).toBeUndefined();
+    canvas.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+    tick();
+    expect(hint()).toBe('ready');
+    const near = view.position.clone();
+    const facing = view.getWorldDirection(new Vector3());
+    right('pointerdown', 80, 450);
+    right('pointermove', 310, 370);
+    tick();
+    expect(hint()).toBe('dragging');
+    expect(view.position.x).toBeLessThan(near.x);
+    expect(view.position.z).toBeGreaterThan(near.z);
+    expect(view.position.y).toBeCloseTo(near.y);
+    expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeLessThan(1e-8);
+    right('pointerup', 310, 370);
+    zoom(2700);
+    expect(hint()).toBeUndefined();
+    const far = view.position.clone();
+    right('pointerdown', 80, 450);
+    right('pointermove', 265, 415);
+    tick();
+    expect(view.position.distanceTo(far)).toBeLessThan(1e-8);
+    const turned = view.getWorldDirection(new Vector3());
+    expect(turned.x).toBeGreaterThan(facing.x);
+    expect(turned.y).toBeGreaterThan(facing.y);
+    expect(hint()).toBeUndefined();
+    window.dispatchEvent(new Event('blur'));
+    right('pointermove', 500, 300);
+    tick();
+    expect(view.getWorldDirection(new Vector3()).distanceTo(turned)).toBeLessThan(1e-8);
+    expect(page.find('[role=menu]').exists()).toBe(false);
+    expect(page.emitted('select')).toBeUndefined();
+
+    await page.get('button.office__fit[title]').trigger('click');
+    tick();
+    const robot = drawn.getObjectByName('robot')!.getWorldPosition(new Vector3()).project(view);
+    const x = 400 * (1 + robot.x);
+    const y = 300 * (1 - robot.y);
+    right('pointermove', x, y);
+    tick();
+    expect(canvas.style.cursor).toBe('pointer');
+    expect(hint()).toBeUndefined();
+    right('pointerdown', x, y);
+    right('pointerup', x + 1, y + 1);
+    await page.vm.$nextTick();
+    expect(page.get('[role=menu]').text()).toContain('alpha');
     page.unmount();
 });
