@@ -64,7 +64,12 @@ The landing record beside it (where each rack verdict landed, and why it is no t
 
 ## The REVIEW deck
 
-The deck page (`/laya-review.html`) reads `/review/*`. Strata, cards and stats: owned by
+The deck page (`/review.html`) reads `/review/*`. On `GET /review/recent`, use `todo=1` to
+exclude answered texts before paging and `order=edge` to put verdicts nearest a decision
+threshold first. Combine them to review unanswered borderline cases. Use `subject` and
+`since` (epoch seconds) to narrow the list to a session.
+
+Strata, cards and stats: owned by
 `laya_bridge/review_data.py`; the operator's answer log: owned by `laya_bridge/review_log.py` — see
 the notes there.
 

@@ -89,6 +89,10 @@ describe('an artifact previews', () => {
         }
     });
 
+    function unopened_count(tab: Page) {
+        return tab.getByRole('region', { name: 'Generated artifacts' }).getByRole('status').innerText();
+    }
+
     test('the shelf highlights both files as unopened', async () => {
         const shelf = page.getByRole('region', { name: 'Generated artifacts' });
         for (const name of [FILE, SECOND]) {
@@ -97,6 +101,7 @@ describe('an artifact previews', () => {
             assert.equal(await button.getAttribute('aria-description'), 'Unopened');
             assert.notEqual(await button.evaluate(el => getComputedStyle(el).boxShadow), 'none');
         }
+        assert.equal(await unopened_count(page), '2 unopened');
     });
 
     test('opening it shows the viewer', async () => {
@@ -119,6 +124,7 @@ describe('an artifact previews', () => {
             const first = tab.getByRole('button', { name: `Preview ${FILE}` });
             await first.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
             assert.equal(await first.getAttribute('aria-description'), null);
+            assert.equal(await unopened_count(tab), '1 unopened');
             assert.equal(await first.evaluate(el => getComputedStyle(el).boxShadow), 'none');
             assert.equal(await tab.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description'), 'Unopened');
         }
@@ -130,6 +136,8 @@ describe('an artifact previews', () => {
         await viewer.close();
         await eventually('the new-tab open clears the mark in the first rack', async () =>
             await page.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description') === null);
+        assert.equal(await unopened_count(page), '0 unopened');
+        assert.equal(await unopened_count(other), '0 unopened');
         assert.deepEqual(watch(other).problems(), []);
         await other.close();
     });
@@ -140,6 +148,7 @@ describe('an artifact previews', () => {
         await register_artifact(SESSION, path);
         await eventually('the changed revision is unopened', async () =>
             await page.getByRole('button', { name: `Preview ${FILE}` }).getAttribute('aria-description') === 'Unopened');
+        assert.equal(await unopened_count(page), '1 unopened');
         assert.equal(await page.getByRole('button', { name: `Preview ${SECOND}` }).getAttribute('aria-description'), null);
     });
 
@@ -154,6 +163,7 @@ describe('an artifact previews', () => {
         await output.getByRole('heading', { name: 'Final' }).waitFor({ timeout: UI_TIMEOUT_MS });
         await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
         assert.equal(await button.getAttribute('aria-description'), null);
+        assert.equal(await unopened_count(page), '0 unopened');
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {
