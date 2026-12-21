@@ -60,7 +60,6 @@ Optional, read from the main checkout by every door (the plugin, `wt`, the hooks
 starts, and the worker passes the stamp through `profiles.spawn_argv`. The state document reports
 `capabilities.session_lineage`; a caller requiring ancestry must check it before creating.
 
-
 ## Parent task groups
 
 The existing plugin also owns persistent worker batches and automatic PR publication.
@@ -311,7 +310,7 @@ CLI, and answers it with an `=`-attached flag value. That answer does not
 transfer to a first-turn prompt, because a prompt is a **positional**, and
 `claude` resolves its first operand against its **subcommands** first. Measured:
 
-```
+```console
 $ claude -- doctor
 Claude Code doctor
 Running: native (2.1.251)     ← ran the SUBCOMMAND, straight through the `--`
@@ -374,10 +373,11 @@ other repositories', out of this plugin's list and out of `POST /remove`'s reach
 
 ## Install
 
+A fresh checkout loads **worktree** by default. Check Settings → PLUGINS or run the command
+below. If the plugin is missing, see [plugin configuration](../README.md) for custom lists
+and restart instructions.
+
 ```bash
-# register with the bridge
-$EDITOR ~/.config/tldrack/plugins.json     # add this directory
-# then restart the bridge and confirm:
 curl -s localhost:7682/snapshot | jq .plugins.worktree
 ```
 

@@ -6,7 +6,7 @@ import json
 import pytest
 
 from devices_plugin import history as history_module
-from devices_plugin.history import MIN_STEP_SECONDS, SAVE_SECONDS, SPAN_SECONDS, History, Point, default_path
+from devices_plugin.history import MIN_STEP_SECONDS, SAVE_SECONDS, SPAN_SECONDS, History, Point, bucket_series, default_path
 
 T0 = 1_800_000_000.0
 
@@ -55,6 +55,21 @@ def test_a_bucket_is_the_mean_of_its_points_and_empty_is_none(clock):
     assert series["cpu"] == [None, 20.0, None, None, None]
     assert series["swap"] == [None, 1500.0, None, None, None]
     assert set(series) == set(history_module.FIELDS)
+
+
+def test_series_includes_both_endpoints_and_starts_a_new_bucket_at_each_boundary():
+    points = [
+        Point(T0 - 1, cpu=90),
+        Point(T0, cpu=10, swap=100),
+        Point(T0 + 59, cpu=10.3, swap=103),
+        Point(T0 + 60, cpu=20),
+        Point(T0 + 180, cpu=40, ram=55),
+        Point(T0 + 181, cpu=90),
+    ]
+    series = bucket_series(points, span_s=180, buckets=3, end=T0 + 180)
+    assert series["cpu"] == [10.2, 20, 40]
+    assert series["swap"] == [102, None, None]
+    assert series["ram"] == [None, None, 55]
 
 
 def test_an_unknown_device_is_all_gaps(clock):

@@ -171,7 +171,9 @@ onBeforeUnmount(() => {
         <div class="history__meta">
             <button v-if="scope !== null" class="history__button" @click="scope = null">This conversation ×</button>
             <span v-else class="fui-techtext">All conversations</span>
-            <span :title="`Indexed ${stamp(indexed_at)} · automatic refresh every 15 minutes`">Indexed {{ stamp(indexed_at) }}</span>
+            <span :title="`Indexed ${stamp(indexed_at)} · refreshes every 15 minutes when Session ledger ingest is on`"
+                >Indexed {{ stamp(indexed_at) }}</span
+            >
             <button class="history__button" :disabled="refreshing" @click="update_index">
                 {{ refreshing ? 'Refreshing…' : 'Refresh index' }}
             </button>
