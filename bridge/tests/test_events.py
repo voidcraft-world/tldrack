@@ -68,6 +68,16 @@ def test_broadcast_skips_unregistered():
     assert handle.chunks.empty()
 
 
+def test_one_stalled_client_does_not_drop_another_clients_events():
+    broker = EventBroker()
+    stalled, reading = broker.register(), broker.register()
+    capacity = stalled.chunks.maxsize
+    for i in range(capacity + 2):
+        broker.broadcast("activity", {"n": i})
+        assert next_chunk(reading, timeout=0) == format_sse_event("activity", {"n": i})
+    assert next_chunk(stalled, timeout=0) == format_sse_event("activity", {"n": 2})
+
+
 def test_broadcast_overflow_drops_oldest():
     broker = EventBroker()
     handle = broker.register()

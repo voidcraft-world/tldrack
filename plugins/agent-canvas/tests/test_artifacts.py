@@ -87,6 +87,14 @@ def test_output_types_and_limits(canvas_root, tmp_path):
     with pytest.raises(ValueError, match="full"):
         store.register(KEY, tmp_path, str(source))
 
+    original = store.list(KEY)[-1]
+    existing = tmp_path / original["path"]
+    existing.write_text("revised")
+    updated = store.register(KEY, tmp_path, str(existing))
+    assert len(store.list(KEY)) == MAX_ARTIFACTS
+    assert updated["id"] == original["id"]
+    assert store.read(KEY, original["id"])[1] == b"revised"
+
 
 def test_missing_or_modified_snapshot_is_not_served(canvas_root, tmp_path):
     source = tmp_path / "out.html"

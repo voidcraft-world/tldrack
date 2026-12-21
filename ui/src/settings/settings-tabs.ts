@@ -5,7 +5,16 @@
  * THE HASH IS THE DEEP LINK. `settings.html#features` opens on FEATURES, which is how the rack
  * (or a README) points at one tab. An unknown or empty hash is the first tab, never an error.
  */
-import { DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, RACK_PAGE, REVIEW_PAGE } from '../config/pages.ts';
+import {
+    DECISIONS_PAGE,
+    DIAGRAM_PAGE,
+    EVALS_PAGE,
+    OFFICE_PAGE,
+    PLANS_PAGE,
+    RACK_PAGE,
+    REVIEW_PAGE,
+    TRAINING_PAGE,
+} from '../config/pages.ts';
 
 export const SETTINGS_TABS = [
     { id: 'directories', label: 'Directories', group: 'Launch', title: 'Folder paths and the default project for new sessions' },
@@ -41,7 +50,7 @@ export const SETTINGS_TABS = [
         id: 'help',
         label: 'Help & tools',
         group: 'System',
-        title: 'How the rack works, diagram, review, office, evals and keyboard shortcuts',
+        title: 'How the rack works, diagram, review, office, evals, training, plans, decisions and keyboard shortcuts',
     },
 ] as const;
 
@@ -105,6 +114,9 @@ export function page_links(page_href: string): PageLink[] {
         { label: 'Laya review', title: 'Laya review: grade the local model’s verdicts', page: REVIEW_PAGE },
         { label: 'Diagram', title: 'How the rack works, one diagram per tab', page: DIAGRAM_PAGE },
         { label: 'Evals', title: 'The eval results', page: EVALS_PAGE },
+        { label: 'Training', title: 'Compare Laya snapshots and review training results', page: TRAINING_PAGE },
+        { label: 'Plans', title: 'Find, create or import a plan', page: PLANS_PAGE },
+        { label: 'Decisions', title: 'Review and answer pending decisions from leads', page: DECISIONS_PAGE },
     ];
     try {
         return pages.map(({ page, ...link }) => ({ ...link, href: new URL(page, page_href).href }));

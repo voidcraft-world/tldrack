@@ -90,7 +90,14 @@ describe('the script runner wire', () => {
     for (const bad of planted) assert.equal(script_run_event_schema.safeParse(bad).success, false, JSON.stringify(bad));
   });
 
-  it('caps a trace at its events and the ring at its runs', () => {
+  it('accepts a full recent list and refuses one extra run', () => {
+    const runs = Array(SCRIPT_RUNS_RECENT_MAX).fill(fixture.list.runs[0]);
+    script_runs_reply_schema.parse({ ...fixture.list, runs });
+    runs.push(fixture.list.runs[1]);
+    assert.equal(script_runs_reply_schema.safeParse({ ...fixture.list, runs }).success, false);
+  });
+
+  it('caps a trace at its event limit', () => {
     const many = structuredClone(fixture.trace);
     many.events = Array.from({ length: SCRIPT_RUN_TRACE_EVENTS_MAX + 1 }, (_, i) => ({ ...fixture.trace.events[0], seq: i + 1 }));
     assert.equal(script_run_trace_reply_schema.safeParse(many).success, false);

@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from tldrack import paths
 from tldrack.atomic_store import atomic_write
@@ -96,6 +96,15 @@ def parse_statusline_cost(payload: Mapping[str, Any]) -> tuple[str, float] | Non
 
 def _day(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+class _Amounts(TypedDict):
+    today: float
+    week: float
+
+
+class _SessionRow(_Amounts):
+    session: str
 
 
 class SessionCostStore:
@@ -206,11 +215,7 @@ class SessionCostStore:
             bucket = self._days.get(today, {})
             return round(sum(usd for sid, usd in bucket.items() if is_fixer(self._tmux_of_locked(sid))), 6)
 
-    def summary(self, mission_of: Callable[[str], str | None] | None = None, *, week_days: int = 7) -> dict:
-        """Today and the last `week_days` days: totals, per rack session, per mission, and fixers vs the cap."""
-        now = self._clock()
-        today = _day(now)
-        week_floor = _day(now - (week_days - 1) * 86_400)
+    def _session_totals(self, today: str, week_floor: str) -> dict[str, dict[str, float]]:
         with self._lock:
             per_session: dict[str, dict[str, float]] = {}
             for day, bucket in self._days.items():
@@ -222,28 +227,46 @@ class SessionCostStore:
                     row["week"] += usd
                     if day == today:
                         row["today"] += usd
-        missions: dict[str, dict[str, float]] = {}
-        if mission_of is not None:
-            for name, row in per_session.items():
-                mission = mission_of(name)
-                if mission:
-                    bucket = missions.setdefault(mission, {"today": 0.0, "week": 0.0})
-                    bucket["today"] += row["today"]
-                    bucket["week"] += row["week"]
-        rounded = lambda m: {k: round(v, 4) for k, v in m.items()}  # noqa: E731
-        sessions = sorted(
-            ({"session": name, **rounded(row)} for name, row in per_session.items()),
-            key=lambda r: (-r["today"], -r["week"], r["session"]),
-        )
+        return per_session
+
+    def summary(self, mission_of: Callable[[str], str | None] | None = None, *, week_days: int = 7) -> dict:
+        """Today and the last `week_days` days: totals, per rack session, per mission, and fixers vs the cap."""
+        now = self._clock()
+        today = _day(now)
+        week_floor = _day(now - (week_days - 1) * 86_400)
+        per_session = self._session_totals(today, week_floor)
+        # Missions sum unrounded charges. Rack totals add the displayed session amounts.
+        missions = _mission_totals(per_session, mission_of)
+        sessions: list[_SessionRow] = [{"session": name, **_rounded(row)} for name, row in per_session.items()]
+        sessions.sort(key=lambda r: (-r["today"], -r["week"], r["session"]))
         fixer_today = round(sum(r["today"] for r in sessions if is_fixer(r["session"])), 4)
+        cap = fix_cap_usd()
         return {
             "day": today,
             "today_usd": round(sum(r["today"] for r in sessions), 4),
             "week_usd": round(sum(r["week"] for r in sessions), 4),
             "sessions": sessions,
-            "missions": [{"mission": mid, **rounded(row)} for mid, row in sorted(missions.items())],
-            "fixers": {"today_usd": fixer_today, "cap_usd": fix_cap_usd(), "over_cap": fixer_today >= fix_cap_usd()},
+            "missions": [{"mission": mid, **_rounded(row)} for mid, row in sorted(missions.items())],
+            "fixers": {"today_usd": fixer_today, "cap_usd": cap, "over_cap": fixer_today >= cap},
         }
+
+
+def _mission_totals(
+    per_session: dict[str, dict[str, float]], mission_of: Callable[[str], str | None] | None
+) -> dict[str, dict[str, float]]:
+    missions: dict[str, dict[str, float]] = {}
+    if mission_of is not None:
+        for name, row in per_session.items():
+            mission = mission_of(name)
+            if mission:
+                bucket = missions.setdefault(mission, {"today": 0.0, "week": 0.0})
+                bucket["today"] += row["today"]
+                bucket["week"] += row["week"]
+    return missions
+
+
+def _rounded(row: dict[str, float]) -> _Amounts:
+    return {"today": round(row["today"], 4), "week": round(row["week"], 4)}
 
 
 def resolve_tmux_session(

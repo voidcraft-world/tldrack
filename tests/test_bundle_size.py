@@ -90,6 +90,20 @@ def test_a_file_the_page_names_but_dist_lacks_is_an_error(dist: Path):
         measure(dist, {"garden": "garden.html"})
 
 
+@pytest.mark.parametrize("url", ["https://example.test/main.js", "//example.test/main.js"])
+def test_remote_assets_cannot_disappear_from_the_total(dist, url):
+    write(dist / "garden.html", f'<script src="{url}"></script>')
+    with pytest.raises(ValueError, match="from elsewhere"):
+        measure(dist, {"garden": "garden.html"})
+
+
+def test_even_an_existing_asset_must_be_inside_the_build(dist):
+    write(dist.parent / "outside.js", "export default 1")
+    write(dist / "garden.html", '<script src="../outside.js"></script>')
+    with pytest.raises(FileNotFoundError, match="not a file of"):
+        measure(dist, {"garden": "garden.html"})
+
+
 def test_pages_reads_every_input_of_the_vite_config_in_order():
     config = """
         rollupOptions: {
