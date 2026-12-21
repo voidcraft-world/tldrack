@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Ray, Raycaster, Vector2, Vector3 } from 'three';
 import { OFFICE_CAMERA } from '../../src/agent-office/office-camera.ts';
-import { surface_hit, surface_pan } from '../../src/agent-office/office-surface.ts';
+import { free_look, surface_hit, surface_pan } from '../../src/agent-office/office-surface.ts';
 
 function view_at(eye: Vector3, target: Vector3) {
     const camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, 1.6, 0.1, 100);
@@ -22,8 +22,8 @@ test('ground drag keeps altitude and the grabbed point under the cursor beyond t
     floor.rotation.x = -Math.PI / 2;
     const origin = new Vector3();
     const { camera, aim } = view_at(new Vector3(0, 4, 3), origin);
-    const slide = surface_pan(floor, aim());
-    assert.ok(slide);
+    const pan = surface_pan(floor, aim());
+    assert.ok(pan);
     const outside = aim(0.8, 0.5);
     assert.equal(surface_hit(floor, outside), undefined);
     floor.rotation.x = 0;
@@ -32,7 +32,7 @@ test('ground drag keeps altitude and the grabbed point under the cursor beyond t
         [-0.4, 0.2],
         [0, 0],
     ]) {
-        const delta = slide(aim(x, y).ray);
+        const delta = pan.slide(aim(x, y).ray);
         assert.ok(delta);
         camera.position.add(delta);
         camera.updateMatrixWorld();
@@ -53,15 +53,15 @@ test('a wall or tilted lid uses its world normal even inside a transformed paren
         parent.add(lid);
         const normal = lid.getWorldDirection(new Vector3());
         const { aim } = view_at(parent.position.clone().addScaledVector(normal, 4), parent.position);
-        const slide = surface_pan(parent, aim());
-        assert.ok(slide);
-        const delta = slide(aim(0.3, -0.4).ray);
+        const pan = surface_pan(parent, aim());
+        assert.ok(pan);
+        const delta = pan.slide(aim(0.3, -0.4).ray);
         assert.ok(delta && delta.y > 0 && Math.abs(normal.dot(delta)) < 1e-8);
-        assert.equal(slide(new Ray(new Vector3(3, 3, -5), new Vector3(1, 0, 0).applyQuaternion(parent.quaternion))), null);
+        assert.equal(pan.slide(new Ray(new Vector3(3, 3, -5), new Vector3(1, 0, 0).applyQuaternion(parent.quaternion))), null);
     }
 });
 
-test('empty space, distant and edge-on faces leave the orbit pan alone', () => {
+test('empty space, distant and edge-on faces leave right drag to free look', () => {
     const wall = new Mesh(new PlaneGeometry(10, 10), new MeshBasicMaterial());
     const target = new Vector3(0, 2, 0);
     const distant = view_at(new Vector3(0, 2, 20), target).aim();
@@ -77,10 +77,55 @@ test('empty space, distant and edge-on faces leave the orbit pan alone', () => {
 test('vertical panning stops at floor clearance', () => {
     const wall = new Mesh(new PlaneGeometry(4, 3));
     const { aim } = view_at(new Vector3(0, 0.4, 3), new Vector3(0, 0.4, 0));
-    const slide = surface_pan(wall, aim());
-    const delta = slide?.(aim(0.5, 0.75).ray);
+    const pan = surface_pan(wall, aim());
+    const delta = pan?.slide(aim(0.5, 0.75).ray);
     assert.ok(delta);
     assert.equal(delta.y + 0.4, OFFICE_CAMERA.floor_clearance);
     assert.ok(delta.x < 0, 'a downward diagonal can still slide sideways');
     assert.ok(Math.abs(delta.z) < 1e-8);
+});
+
+test('wall reach uses normal depth, extends square on, and only retains the same facing near a threshold', () => {
+    const wall = new Mesh(new PlaneGeometry(80, 80));
+    const at = (depth: number, aim = 1) => view_at(new Vector3(0, 2, depth), new Vector3(Math.sqrt(1 - aim ** 2), 2, depth - aim));
+    const prior = surface_pan(wall, at(17).aim(0.9), false, 20);
+    assert.ok(prior?.extended, 'the off-centre ray is longer than the 18-unit perpendicular limit');
+    const edge = at(18.5, 0.975).aim();
+    assert.equal(surface_pan(wall, edge, false, 20), null);
+    assert.ok(surface_pan(wall, edge, false, 20, prior));
+    assert.equal(surface_pan(wall, at(19.1).aim(), false, 20, prior), null);
+    assert.equal(surface_pan(wall, at(10, 0.9).aim(), false, 20), null);
+    assert.equal(surface_pan(wall, at(4, 0.7).aim()), null);
+    assert.ok(surface_pan(wall, at(4, 0.7).aim(), false, 20, prior));
+    wall.rotation.y = Math.PI / 2;
+    const other = view_at(new Vector3(8.2, 0, 0), new Vector3()).aim();
+    assert.equal(surface_pan(wall, other, false, 0, prior), null, 'a corner must earn its own reach');
+});
+
+test('floor reach follows the pointer ray, extends overhead and rejects grazing rays even in a drag', () => {
+    const floor = new Mesh(new PlaneGeometry(80, 80));
+    floor.rotation.x = -Math.PI / 2;
+    const { aim } = view_at(new Vector3(0, 4.2, 5.6), new Vector3());
+    const pan = surface_pan(floor, aim());
+    assert.ok(pan && !pan.extended);
+    assert.equal(surface_pan(floor, aim(0, 0.4)), null);
+    assert.equal(surface_pan(floor, aim(0, 0.8), false, 100), null);
+    assert.equal(pan.slide(aim(0, 0.8).ray), null);
+    const overhead = view_at(new Vector3(0, 16, 2), new Vector3()).aim();
+    assert.ok(surface_pan(floor, overhead, false, 20)?.extended);
+});
+
+test('free look swings the pivot with edge gain, keeps its distance and reverses through the start', () => {
+    const eye = new Vector3(0, 2, 4);
+    const start = new Vector3(0, 2, 0);
+    const target = start.clone();
+    free_look(eye, target, 60, -40, 0, 0);
+    assert.ok(target.x > 0 && target.y > eye.y);
+    assert.ok(Math.abs(target.distanceTo(eye) - 4) < 1e-8);
+    const edge = start.clone();
+    free_look(eye, edge, 60, -40, 1, 1);
+    assert.ok(edge.x > target.x && edge.y > target.y);
+    free_look(eye, target, -60, 40, 0, 0);
+    assert.ok(target.distanceTo(start) < 1e-8);
+    assert.deepEqual(eye, new Vector3(0, 2, 4));
 });

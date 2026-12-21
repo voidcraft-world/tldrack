@@ -16,7 +16,7 @@ import { island_status } from '../engine/terminal/island-status.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
-import { surface_pan } from './office-surface.ts';
+import { free_look, surface_pan, type SurfacePan } from './office-surface.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
@@ -113,7 +113,10 @@ function select_session(session: string | null): void {
     dismissed_map.value = null;
 }
 const gesture = office_pointer_gesture(props.embedded === true);
-let pan: { id: number; slide: NonNullable<ReturnType<typeof surface_pan>>; active: boolean } | null = null;
+let drag: { id: number; pan: SurfacePan | null; active: boolean; x: number; y: number } | null = null;
+let preview: SurfacePan | null = null;
+let preview_dirty = false;
+let alt_held = false;
 
 // ── the REPO view ───────────────────────────────────────────────────────
 //
@@ -140,7 +143,7 @@ function send_repo(request: { verb: 'open' } | { verb: 'close' }): void {
 }
 function set_mode(next: OfficeMode): void {
     if (next === mode.value) return;
-    cancel_pan();
+    cancel_drag();
     close_menu();
     on_pointer_leave();
     leave_focus();
@@ -417,11 +420,16 @@ function focus_under_pointer(): void {
     closeup.value = { view, screen, moved };
     if (to) place_camera(to);
     if (screen) frame_screen(screen);
+    preview_dirty = true;
 }
 
 function on_key_down(event: KeyboardEvent): void {
     const canvas = renderer?.domElement;
-    if (!canvas || !visible || pan || menu.value) return;
+    if (!canvas || !visible || drag || menu.value) return;
+    if (event.key === 'Alt') {
+        alt_held = true;
+        show_pan(null);
+    }
     if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
     const over_view = event.target === document.body && (inside || !props.embedded);
     if (event.target !== canvas && !over_view && event.target !== help.value) return;
@@ -449,6 +457,8 @@ function on_key_down(event: KeyboardEvent): void {
 }
 function on_key_up(event: KeyboardEvent): void {
     keys.delete(event.code);
+    if (event.key === 'Alt') alt_held = false;
+    if (!keys.size) preview_dirty = true;
 }
 
 /** Drain the orbit's remaining inertia without moving the point under the pointer. */
@@ -488,7 +498,7 @@ function fit(): void {
 }
 
 function on_fit(): void {
-    cancel_pan();
+    cancel_drag();
     stop_flight();
     closeup.value = null;
     renderer?.domElement.focus({ preventScroll: true });
@@ -500,7 +510,7 @@ function on_fit(): void {
 function send_camera(session: string): boolean {
     const desk = desk_for(session);
     if (!camera || !controls || mode.value !== 'office' || !desk) return false;
-    cancel_pan();
+    cancel_drag();
     leave_focus();
     stop_flight();
     const from: CameraView = { position: camera.position.clone(), target: controls.target.clone() };
@@ -576,22 +586,63 @@ function update_clip(): void {
     camera.updateProjectionMatrix();
 }
 
-function ray_at(event: PointerEvent): void {
+function ray_at(event: PointerEvent) {
     if (!renderer || !camera) return;
     camera.updateMatrixWorld();
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
+    return rect;
+}
+
+function pick_pan(alt: boolean, hover = false): SurfacePan | null {
+    const screen = closeup.value?.screen;
+    const session = !screen && mode.value === 'office' ? (office?.pick(raycaster) ?? null) : null;
+    if (hover && renderer) {
+        office?.set_hovered(session);
+        hovered.value = agent_for(session);
+        renderer.domElement.style.cursor = session ? 'pointer' : '';
+    }
+    if (alt || session) return null;
+    const root = screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
+    const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
+    const half = plan ? Math.max(plan.width, plan.depth) / 2 : 0;
+    return root ? surface_pan(root, raycaster, !!screen, half, preview) : null;
+}
+
+function show_pan(pan: SurfacePan | null): void {
+    preview = pan;
+    const el = host.value;
+    if (!el) return;
+    if (!pan) {
+        delete el.dataset.orbitPan;
+        return;
+    }
+    el.dataset.orbitPan = drag?.active ? 'dragging' : 'ready';
+    el.style.setProperty('--pan-x', 50 + 50 * pointer.x + '%');
+    el.style.setProperty('--pan-y', 50 - 50 * pointer.y + '%');
+}
+
+/** Coalesce hover picks to a drawn frame. Zoom or flight can change the face under a still mouse. */
+function update_preview(): void {
+    if (!preview_dirty || !camera || gesture.pressed()) return;
+    preview_dirty = false;
+    if (!inside || menu.value || keys.size) return show_pan(null);
+    camera.updateMatrixWorld();
+    raycaster.setFromCamera(pointer, camera);
+    show_pan(pick_pan(alt_held, true));
 }
 
 function on_pointer_move(event: PointerEvent): void {
     inside = event.pointerType !== 'touch';
-    if (inside) ray_at(event);
+    const rect = inside && ray_at(event);
+    alt_held = event.altKey;
+    preview_dirty = true;
     let scroll = gesture.move(event);
-    if (pan?.id === event.pointerId && camera && controls) {
+    if (drag?.id === event.pointerId && camera && controls && rect) {
         if (!gesture.dragging()) return;
-        if (!pan.active) {
-            pan.active = true;
+        if (!drag.active) {
+            drag.active = true;
             // A drag out of F reveals the surroundings from here. Escape still goes back.
             const saved = closeup.value;
             take_camera();
@@ -601,11 +652,21 @@ function on_pointer_move(event: PointerEvent): void {
             stop_coasting();
             ray_at(event);
         }
-        const delta = pan.slide(raycaster.ray);
-        if (delta) {
-            camera.position.add(delta);
-            controls.target.add(delta);
-            labels_dirty = true;
+        if (drag.pan) {
+            const delta = drag.pan.slide(raycaster.ray);
+            if (delta) {
+                camera.position.add(delta);
+                controls.target.add(delta);
+                labels_dirty = true;
+            }
+            show_pan(drag.pan);
+        } else {
+            const dx = event.clientX - drag.x;
+            const dy = event.clientY - drag.y;
+            free_look(camera.position, controls.target, dx, dy, pointer.x - dx / rect.width, pointer.y + dy / rect.height);
+            controls.update();
+            drag.x = event.clientX;
+            drag.y = event.clientY;
         }
         return;
     }
@@ -618,13 +679,10 @@ function on_pointer_move(event: PointerEvent): void {
         scroll -= parent.scrollTop - before;
     }
     // An open menu holds the ring on its robot: the pointer is on its way to the menu.
-    if (!office || closeup.value?.screen || keys.size || gesture.pressed() || event.pointerType === 'touch' || menu.value) return;
-    if (mode.value === 'repo') return hover_island(event);
-    const session = office.pick(raycaster);
-    office.set_hovered(session);
-    hovered.value = agent_for(session);
-    tip.value = { x: event.clientX, y: event.clientY };
-    if (renderer) renderer.domElement.style.cursor = session ? 'pointer' : '';
+    if (inside && !gesture.pressed() && !menu.value) {
+        if (mode.value === 'repo') hover_island(event);
+        else tip.value = { x: event.clientX, y: event.clientY };
+    }
 }
 
 /** The island under the ray takes the outline and the tip. Nothing here is a press: no pointer cursor. */
@@ -637,29 +695,37 @@ function hover_island(event: PointerEvent): void {
 
 function on_pointer_down(event: PointerEvent): void {
     renderer?.domElement.focus({ preventScroll: true });
-    const screen = closeup.value?.screen;
-    const root = screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
-    if (root && event.button === 2 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !gesture.pressed()) {
+    if (event.button === 2 && event.pointerType !== 'touch' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !gesture.pressed()) {
+        // Both gestures own the press before OrbitControls can start its screen-space pan.
+        event.stopImmediatePropagation();
         ray_at(event);
-        const slide = surface_pan(root, raycaster, !!screen);
-        if (slide) {
-            // Own this press before OrbitControls can start its screen-space pan.
-            event.stopImmediatePropagation();
-            renderer?.domElement.setPointerCapture(event.pointerId);
-            pan = { id: event.pointerId, slide, active: false };
-        }
+        renderer?.domElement.setPointerCapture(event.pointerId);
+        drag = {
+            id: event.pointerId,
+            pan: pick_pan(event.altKey),
+            active: false,
+            x: event.clientX,
+            y: event.clientY,
+        };
     }
-    if (screen && !pan) return leave_focus();
+    if (closeup.value?.screen && !drag) {
+        show_pan(null);
+        return leave_focus();
+    }
     gesture.down(event);
     clear_hover();
+    show_pan(drag?.pan ?? null);
 }
 
 function on_pointer_up(event: PointerEvent): void {
-    if (pan?.id === event.pointerId) pan = null;
-    const tap = gesture.up(event);
-    if (!tap || !office || closeup.value?.screen) return;
+    if (drag?.id === event.pointerId) drag = null;
     inside = event.pointerType !== 'touch';
-    ray_at(event);
+    const tap = gesture.up(event);
+    if (inside || tap) ray_at(event);
+    if (inside) tip.value = { x: event.clientX, y: event.clientY };
+    preview_dirty = true;
+    show_pan(null);
+    if (!tap || !office || closeup.value?.screen) return;
     // No menu and no selection in the repository: a tap only shows the tip, which a touch has no hover for.
     if (mode.value === 'repo') return hover_island(event);
     const session = office.pick(raycaster);
@@ -673,17 +739,17 @@ function on_context_menu(event: Event): void {
 }
 
 function on_pointer_cancel(event?: PointerEvent): void {
-    if (pan && (!event || pan.id === event.pointerId)) {
+    if (drag && (!event || drag.id === event.pointerId)) {
         const canvas = renderer?.domElement;
-        if (canvas?.hasPointerCapture(pan.id)) canvas.releasePointerCapture(pan.id);
-        pan = null;
+        if (canvas?.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
+        drag = null;
     }
     gesture.cancel(event?.pointerId);
     on_pointer_leave();
 }
 
-function cancel_pan(): void {
-    if (pan) on_pointer_cancel();
+function cancel_drag(): void {
+    if (drag) on_pointer_cancel();
 }
 
 function on_pointer_leave(): void {
@@ -693,6 +759,7 @@ function on_pointer_leave(): void {
 }
 
 function clear_hover(): void {
+    show_pan(null);
     if (renderer) renderer.domElement.style.cursor = '';
     if (!menu.value) office?.set_hovered(null);
     hovered.value = null;
@@ -776,7 +843,9 @@ function loop(now: number = performance.now()): void {
         const screen = closeup.value?.screen;
         if (screen) frame_screen(screen);
     }
+    if (stage_dirty) preview_dirty = true;
     update_clip();
+    update_preview();
     if (mode.value === 'office' && !closeup.value?.screen) update_labels(now);
     if (renderer && camera && scene) renderer.render(closeup.value?.screen ?? scene, camera);
 }
@@ -790,7 +859,7 @@ function update_running(): void {
         cancelAnimationFrame(frame);
         frame = 0;
         stop_flight();
-        if (document.hidden || pan) on_pointer_cancel();
+        if (document.hidden || drag) on_pointer_cancel();
         else on_pointer_leave();
         close_menu();
     }
@@ -818,10 +887,11 @@ onMounted(() => {
     // OrbitControls keeps touch-action:none for reliable pinch zoom. The pointer classifier
     // handles embedded one-finger scrolling; the standalone view keeps one-finger orbit.
     if (props.embedded) controls.touches.ONE = null;
-    controls.maxPolarAngle = Math.PI / 2;
+    controls.maxPolarAngle = Math.PI - 0.05;
     controls.minDistance = 0.4;
     controls.maxDistance = 400;
     controls.addEventListener('change', () => {
+        preview_dirty = true;
         labels_dirty = true;
     });
     controls.addEventListener('start', take_camera);
@@ -838,6 +908,7 @@ onMounted(() => {
         renderer.domElement.style.width = '100%';
         renderer.domElement.style.height = '100%';
         labels_dirty = true;
+        preview_dirty = true;
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         if (!user_moved) fit();
@@ -861,8 +932,10 @@ onMounted(() => {
     const canvas = renderer.domElement;
     const { signal } = listeners;
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', '3D camera. WASD to move, Space to rise, Shift to descend, F to focus, Escape to return.');
-    // A surface drag gets first refusal before OrbitControls sees the press.
+    canvas.setAttribute(
+        'aria-label',
+        '3D camera. Right drag to pan nearby surfaces or look around. WASD to move, Space to rise, Shift to descend, F to focus, Escape to return.'
+    );
     canvas.addEventListener('pointerdown', on_pointer_down, { signal, capture: true });
     canvas.addEventListener('pointermove', on_pointer_move, { signal });
     canvas.addEventListener('pointerup', on_pointer_up, { signal });
@@ -871,11 +944,11 @@ onMounted(() => {
     canvas.addEventListener(
         'lostpointercapture',
         (event) => {
-            if (event.pointerId === pan?.id) on_pointer_cancel(event);
+            if (event.pointerId === drag?.id) on_pointer_cancel(event);
         },
         { signal }
     );
-    window.addEventListener('blur', cancel_pan, { signal });
+    window.addEventListener('blur', () => on_pointer_cancel(), { signal });
     canvas.addEventListener('contextmenu', on_context_menu, { signal });
     canvas.addEventListener('wheel', close_menu, { signal, passive: true });
     canvas.addEventListener('blur', stop_flight, { signal });
@@ -902,7 +975,7 @@ onBeforeUnmount(() => {
     resize?.disconnect();
     stop_density_watch?.();
     visibility?.disconnect();
-    cancel_pan();
+    cancel_drag();
     listeners.abort();
     controls?.dispose();
     office?.dispose();
@@ -953,7 +1026,7 @@ function state_color(agent: OfficeAgent): string {
                 <div :id="help_id" role="tooltip" class="fui-panel office__keys">
                     <b>WASD</b> Move <b>Space / Shift</b> Up / down <b>F</b>
                     {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit
-                    <b>Right drag</b> Pan along nearby surfaces <b>Wheel</b> Zoom
+                    <b>Right drag</b> Pan nearby surfaces or look around <b>Wheel</b> Zoom
                 </div>
             </div>
             <button
@@ -1133,6 +1206,29 @@ function state_color(agent: OfficeAgent): string {
 .office__stage {
     position: absolute;
     inset: 0;
+}
+.office__stage[data-orbit-pan='ready'] :deep(canvas) {
+    cursor:
+        url('./pan-cursor.svg?no-inline') 2 2,
+        grab;
+}
+.office__stage[data-orbit-pan='dragging'] :deep(canvas) {
+    cursor: grabbing;
+}
+.office__stage[data-orbit-pan]::after {
+    content: '';
+    position: absolute;
+    left: var(--pan-x);
+    top: var(--pan-y);
+    transform: translate(-50%, -50%);
+    width: 162px;
+    height: 162px;
+    pointer-events: none;
+    background: url('./pan-dots.svg?no-inline');
+    opacity: 0.78;
+}
+.office__stage[data-orbit-pan='dragging']::after {
+    opacity: 1;
 }
 .office__stage :deep(canvas:focus-visible) {
     outline: 1px solid var(--color-text-primary, #e4edf2);

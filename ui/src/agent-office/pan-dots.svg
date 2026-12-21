@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="162" height="162" viewBox="0 0 162 162">
+    <defs>
+        <radialGradient id="fade">
+            <stop offset=".12" stop-color="white"/>
+            <stop offset="1" stop-color="white" stop-opacity="0"/>
+        </radialGradient>
+        <mask id="pool">
+            <rect width="162" height="162" fill="url(#fade)"/>
+        </mask>
+        <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+            <circle cx="9" cy="9" r="1.7" fill="#88ffda" stroke="#042f2e" stroke-opacity=".75"/>
+        </pattern>
+    </defs>
+    <g mask="url(#pool)">
+        <circle cx="81" cy="81" r="81" fill="#0bce95" opacity=".1"/>
+        <rect width="162" height="162" fill="url(#dots)"/>
+    </g>
+</svg>
