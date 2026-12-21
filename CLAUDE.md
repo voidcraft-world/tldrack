@@ -1,14 +1,13 @@
 # tldrack — Agent Guide
 
-An agent rack: coding-agent sessions in tmux, one browser page that shows them all, and a
-small local model, Laya, that decides when a finished turn needs the operator. `AGENTS.md` is a symlink
-to this file, so every coding agent reads the same guide.
+TLDRack shows tmux sessions in a browser. Laya flags turns needing the operator.
+`AGENTS.md` links here. See `bridge/pyproject.toml` and
+[Releases](https://github.com/voidcraft-world/tldrack/releases) for versions.
 
-Check `bridge/pyproject.toml` for the checkout version and [Releases](https://github.com/voidcraft-world/tldrack/releases)
-for published builds. Work in a separate worktree per change, coordinate overlapping edits, then
-rebase on `main`, run the affected tests and open a pull request to `main`.
-
-A session here starts with no memory. What follows is everything durable it needs.
+**One managed worktree per change.** Run `plugins/worktree/scripts/wt create <branch>` and
+`cd` to its output. To keep **CLEAN**, never override `WORKTREE_ROOT` for sandbox access.
+If blocked, request access to that path. [Verify the tree](.claude/skills/worktree/SKILL.md#managed-worktrees)
+before editing. Coordinate overlaps, rebase on `main`, run affected tests and open a PR to `main`.
 
 ## Layout
 

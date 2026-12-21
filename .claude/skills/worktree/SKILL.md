@@ -1,23 +1,29 @@
 ---
 name: worktree
-description: Open a git worktree for a branch and put an agent in it — this session, a new parallel agent in the rack, or worktree-isolated subagents. Use when the user says "work in a worktree", "parallelize this", "spin up an agent on a branch", "/worktree <name>", or starts a feature while other agents are on main. Every door lands in ~/worktrees/<repo>/<slug> with the tmux session named wt-<slug>, so the agent rack, the Branch Harbor and the PR button pick it up. Skip for plain branch switching in the current checkout.
+description: Create a rack-managed git worktree for this session, a parallel agent or an isolated subagent. Use for a repository change, “work in a worktree”, “parallelize this”, “spin up an agent on a branch” or “/worktree <name>”. Keep the rack’s configured root so PR and CLEAN work. Skip for plain branch switching.
 ---
 
-# Worktree — one door, whichever way you came in
+# Worktree
 
-The point is a HABIT: parallel work happens in worktrees, not as a pile of agents on `main`.
-Every door runs the same code, tldrack's worktree plugin (`plugins/worktree/`: naming in
-`worktree/names.py`, git and the repository's hook in `worktree/create.py`), so pick the door by
-what the user wants, not by mechanism. The plugin's `README.md` owns the invariants; read it before
-changing anything below.
+## Managed worktrees
 
-Below, `wt` is `plugins/worktree/scripts/wt` in the tldrack checkout. It works in whatever
-repository you stand in, and puts that repository's worktrees under `~/worktrees/<repo>/<slug>`
-(`WORKTREE_ROOT` moves the parent).
+Use `wt` (`plugins/worktree/scripts/wt` in the TLDRack checkout) from the target repository.
+Keep the bridge’s configured `WORKTREE_ROOT` (default `~/worktrees`). Never override it for one
+command to use a writable temporary directory. The rack can see an outside checkout in Git
+but excludes it from **PR** and **CLEAN**.
 
-`$ARGUMENTS`: `<branch> [prompt…]`. The branch is a git branch name (`feat/foo` is fine: the
-directory and session use its slug `feat-foo`). No name? Ask for one; a random name reads as
-noise in the harbor.
+1. Check `wt path <branch>`. If a sandbox blocks creation or later writes, request permission
+   for the same managed path. If denied, report the blocker and leave the checkout in place.
+2. Run `wt create <branch>` and `cd` to the printed path. Use that working directory for later
+   commands too.
+3. Before editing, verify `git rev-parse --show-toplevel` matches `wt path <branch>`.
+   With a live rack, also check `GET /plugin/worktree/state?repo=<key>` on its status port
+   (key from `GET /plugin/worktree/repos`). Match branch and path in `worktrees`.
+   `worktree_paths` also includes unmanaged trees. If the row is missing, check the repository
+   and `root` before proceeding. For a rack session, confirm its `/snapshot` row points to
+   the tree via `cwd` or `work_tree` after the next hook. Leave existing trees in place.
+
+`$ARGUMENTS` takes `<branch> [prompt…]`. For `feat/foo` the slug is `feat-foo`.
 
 ## What the repository adds, if anything
 
@@ -28,13 +34,9 @@ noise in the harbor.
 
 ## 1. Isolate THIS session
 
-The user wants the conversation they are in to move onto a branch.
-
-- `EnterWorktree({ name: "<branch>" })`. It lands in the managed root only when the repository's
-  `.claude/settings.json` runs `wt hook-create` as its `WorktreeCreate` hook (and `wt hook-remove`
-  for `WorktreeRemove`); the plugin's README § `wt` has the JSON. Without those hooks, Claude Code
-  makes its own worktree and the rack does not group it: use `wt create <branch>` and `cd` there
-  instead, or offer to add the hooks.
+- Use the managed steps above. Claude Code can substitute `EnterWorktree({ name: "<branch>" })`
+  for creation when `.claude/settings.json` uses `wt hook-create` and `wt hook-remove`
+  (see `plugins/worktree/README.md` § `wt`).
 - Report three lines: the branch, the path (`wt path <branch>`), and the tmux name `wt-<slug>`
   (`wt session <branch>`). If this session is inside a tmux pane the rack already lists, say the
   rack shows it on its island after the next hook event (the bridge reads `cwd` from the hooks).
@@ -45,8 +47,6 @@ The user wants the conversation they are in to move onto a branch.
   the user's behalf.
 
 ## 2. Spawn a PARALLEL agent
-
-The user wants another agent working on the branch while this one continues.
 
 - Bridge up? `curl -s -m 2 localhost:7682/plugin/worktree/state` answers JSON.
   - Yes: `curl -s -X POST localhost:7682/plugin/worktree/create -H 'Content-Type: application/json'
@@ -69,7 +69,7 @@ The work splits into independent pieces this session should run itself.
 - `Agent({ …, isolation: "worktree" })` per piece. With the `WorktreeCreate` hook installed, each
   one lands under `~/worktrees/<repo>/agent-<id>`; a subagent that changed nothing is removed when it
   finishes, one with changes stays and shows in the harbor as an island until someone lands or
-  removes it. Without the hook they still isolate, in Claude Code's own location.
+  removes it. Without the hook, use the managed CLI path above.
 
 ## 4. Hand the branch to Codex
 
@@ -95,7 +95,5 @@ The user wants Codex (not Claude) working the branch.
   branch; wrong for one that changes dependencies: install into a real directory there instead.
 - **Test only what you touched; never a whole suite.** Every worktree is one more agent on the same
   CPU.
-- **A worktree is not done until `PR` (or `wt remove`) has run.** The harbor's islands are the list
-  of ones nobody returned to.
-- PR references (`#1234`) are not accepted by the hook: the branch validator refuses `#`. Use `git
-  worktree add` by hand for those.
+- Leave cleanup to the operator. **CLEAN** becomes available after the work lands and the tree is clean.
+- The hook rejects `#1234`. Use the PR’s branch name.
