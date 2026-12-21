@@ -33,8 +33,9 @@ A restart is `tldrack kill && tldrack up`. Every session reattaches.
 tldrack runs from its checkout, so an update is three steps: the checkout moves, the page is rebuilt
 from it, and the bridge restarts into the new Python. Doing only the first by hand shows the old rack.
 
-The bridge does all three. **Settings → SETUP → UPDATE** runs one `git fetch` of the checkout's
-`origin`, and when the remote's main branch has moved:
+Open **Settings → Setup & updates**. Press **CHECK NOW** to fetch the latest state of
+`origin`. When an update is available, press **UPDATE** and then **UPDATE?** to confirm.
+When the remote's main branch has moved, the bridge takes these actions.
 
 1. fast-forwards the checkout (`git merge --ff-only`);
 2. rebuilds `ui/dist` beside the old one and swaps it in only if the build finished;
@@ -51,7 +52,7 @@ network request you did not press a button for. Two switches, both off to start:
 
 - **Update check** (FEATURES): one `git fetch` every five minutes. When main has moved, the rack's ⚙
   shows a dot and you press UPDATE.
-- **Auto-update** (SETUP, or FEATURES): the same check, then the update itself with no click. It
+- **Auto-update** (Setup & updates, or Features): the same check, then the update itself with no click. It
   never acts on a checkout with an uncommitted change, and does not retry a failed run until the
   checkout or the remote moves.
 

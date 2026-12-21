@@ -234,11 +234,16 @@ def rack_calls_cmd(days: float, until, ports: tuple[int, ...], sample: int, as_j
 @ledger_group.command(name="search")
 @click.argument("query")
 @click.option("--limit", type=int, default=20)
-def search_cmd(query: str, limit: int) -> None:
+@click.option("--json", "as_json", is_flag=True, help="Print matches as a JSON array with timestamps in epoch seconds.")
+def search_cmd(query: str, limit: int, as_json: bool) -> None:
     """Full-text search over every human and agent message."""
     conn = _read_ledger()
     try:
-        for row in search(conn, query, limit):
+        matches = search(conn, query, limit)
+        if as_json:
+            click.echo(json.dumps(matches, indent=2))
+            return
+        for row in matches:
             stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(row["ts"])) if row["ts"] else "?"
             click.echo(f"{stamp} {row['source']}/{row['profile']} {row['role']:>6} {row['session_id']}  {row['snippet']}")
     finally:

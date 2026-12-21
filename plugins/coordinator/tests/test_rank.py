@@ -7,6 +7,10 @@ list, because the heuristic layer standing alone is the whole safety property.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from coordinator.rank import (
     RANK_INSTRUCTIONS,
     RANK_MAX_CANDIDATES,
@@ -71,8 +75,10 @@ def test_parses_through_a_markdown_fence_and_surrounding_prose():
     assert parse_rank_response(text)["a:x"]["work_class"] == "routine"
 
 
-def test_parses_an_items_wrapper():
-    assert "a:x" in parse_rank_response('{"items": [{"key": "a:x", "work_class": "routine"}]}')
+@pytest.mark.parametrize("wrapper", ["items", "findings", "results"])
+def test_parses_wrapped_rankings(wrapper):
+    text = json.dumps({wrapper: [{"key": "a:x", "work_class": "routine"}]})
+    assert parse_rank_response(text)["a:x"]["work_class"] == "routine"
 
 
 def test_an_out_of_vocabulary_work_class_becomes_none():

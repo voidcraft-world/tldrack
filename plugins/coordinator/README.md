@@ -182,11 +182,13 @@ store, so dismissing takes effect without a re-scan.
 
 ## Limits
 
-Every transcript touched inside the 21-day window is audited (`max_age_days`). File mtime is a safe
-pre-filter, because a touch can only make a file look fresher, so an older file is skipped unopened.
-The walk is capped at 400 files as a backstop against unbounded growth (`scan_limit`), and each read
-is a bounded 512 KB tail, so a file costs the same to scan however large it has grown. Findings
-older than the window are dropped.
+The audit considers transcripts touched in the last 21 days (`max_age_days`). It combines all
+accounts and selects up to 400 files (`scan_limit`), newest modification time first. One busy
+account can fill that limit. A bulk touch can also push a recently active conversation out of
+the selection. Busy and explicitly excluded sessions are skipped after the cutoff.
+
+The audit reads the last 512 KiB of each selected transcript and uses record timestamps to
+drop findings older than the window.
 
 ## What the detection relies on
 

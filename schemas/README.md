@@ -18,6 +18,10 @@ and on-disk rows are strict.
 | `decide` | Typed decisions: questions, answers, the `/v1/systemone` reader, surface names, the rack's surfaces, the Laya ledger and landing rows |
 | `laya-review` | The Laya REVIEW deck, its RECENT list, OPS state and the operator's answer log |
 | `bench-results` | One eval results file, `bench/results/<date>.json`. Aggregates only |
+| `agent-canvas` | Typed canvas documents, blocks and questions |
+| `launch-directories` | Saved project shortcuts and the default launch directory |
+| `plan` | Plans, progress, plan requests and session checklists |
+| `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps and the decision inbox |
 | `next-step` | The suggested next step on a finished turn |

@@ -63,6 +63,13 @@ def test_a_peripheral_or_a_supply_with_no_charge_is_not_the_battery():
     assert linux_power(supplies).pct == 28.0 and battery_name(supplies) == "macsmc-battery"
 
 
+def test_charge_and_temperature_use_the_same_first_system_battery():
+    supplies = {"BAT2": battery(capacity="75"), "BAT0": battery(scope="Device"), "BAT1": battery(capacity="30")}
+    zones = {"BAT0": ["32000"], "BAT1": ["34000"], "BAT2": ["36000"]}
+    assert linux_power(supplies).pct == 30.0
+    assert linux_thermal(zones, {}, battery_name(supplies)).battery_c == 34.0
+
+
 def test_the_cpu_is_its_package_sensors_never_another_zone():
     zones = {"acpitz": ["105000"], "x86_pkg_temp": ["74000"], "BAT0": ["40200"]}
     hwmon = {"coretemp": ["71000", "69000"], "nvme": ["36000"]}

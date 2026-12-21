@@ -28,7 +28,8 @@ library the model is told about and the runtime validates). No code or dependenc
 
 ## Enabling
 
-1. Add this directory to `~/.config/tldrack/plugins.json` and restart the bridge.
+1. On a fresh checkout, agent-canvas is already on. Check **Settings → Plugins** before changing anything.
+   For custom plugin lists, see [plugin defaults and switches](../README.md).
 2. Install the three hooks (§ Hooks). Without them the pane works, but no agent learns where its
    canvas is.
 3. Link tldrack's skills into your account (`plugins/claude-skills/scripts/link-skills`), so the

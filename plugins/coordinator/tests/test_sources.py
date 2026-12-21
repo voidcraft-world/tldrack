@@ -283,6 +283,15 @@ def test_both_accounts_are_scanned_and_merged_before_the_cap(claude_home, tmp_pa
     assert scan_all(now=NOW, homes=[claude_home, second], scan_limit=1)["findings"][0]["session_id"] == "bbbbbbbb-two"
 
 
+def test_equal_times_preserve_account_order_at_the_limit(claude_home, tmp_path):
+    second = tmp_path / "other"
+    write_transcript(claude_home, "aaaaaaaa-one", age_hours=1)
+    write_transcript(second, "bbbbbbbb-two", age_hours=1)
+    for homes, expected in [([claude_home, second], "aaaaaaaa-one"), ([second, claude_home], "bbbbbbbb-two")]:
+        scan = scan_all(now=NOW, homes=homes, scan_limit=1)
+        assert scan["findings"][0]["session_id"] == expected
+
+
 def test_owning_transcript_finds_the_account_that_holds_it(claude_home, tmp_path):
     from coordinator.sources import owning_transcript
 

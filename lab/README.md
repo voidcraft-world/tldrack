@@ -48,7 +48,7 @@ bridge). What it downloads, loads or calls, and under which licence: `NOTICE`.
 
 ## The open-work review loop (`agent_open_work`)
 
-The REVIEW deck (`/laya-review.html`, AGENT RACK › LAYA › REVIEW ↗) records the operator's answers; these
+The REVIEW deck (`/review.html`, AGENT RACK › LAYA › REVIEW ↗) records the operator's answers; these
 commands turn them into a better cut, a private yardstick and cleaner training rows. The bridge
 starts all four from AGENT RACK › LAYA, one at a time, the rest queued (`plugins/laya/laya_bridge/lab_jobs.py`
 owns how), so their names and exit codes are a contract. `golden` and `compare` start the same way;

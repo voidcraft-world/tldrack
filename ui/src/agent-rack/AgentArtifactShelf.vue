@@ -40,6 +40,7 @@ const rows = computed(() =>
         return { file, url, unopened: !!url && !opened.value.has(url) };
     })
 );
+const unopened_count = computed(() => rows.value.filter((row) => row.unopened).length);
 const dialog = ref<HTMLDialogElement | null>(null);
 const selected_id = ref<string | null>(null);
 const selected = computed(() => rows.value.find((row) => row.file.id === selected_id.value));
@@ -66,7 +67,8 @@ watch(
 <template>
     <section class="artifact-shelf" aria-label="Generated artifacts">
         <header class="artifact-shelf__head">
-            <strong title="Generated artifacts">FILES</strong><span>{{ shelf.artifacts.length }}</span>
+            <strong title="Generated artifacts">FILES {{ rows.length }}</strong>
+            <span role="status">{{ unopened_count }} unopened</span>
         </header>
         <p v-if="shelf.error" class="artifact-shelf__error">{{ shelf.error }}</p>
         <div class="artifact-shelf__files">

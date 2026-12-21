@@ -36,7 +36,7 @@ def test_empty_has_no_kappa_and_no_rate():
 
 
 def test_confusion_counts_said_against_truth():
-    assert confusion(pairs([T, T, F, F, T], [T, F, T, F, T])) == {"tp": 2, "fp": 1, "fn": 1, "tn": 1}
+    assert confusion(pairs([T, T, F, F, T, T], [T, F, T, F, T, F])) == {"tp": 2, "fp": 2, "fn": 1, "tn": 1}
 
 
 def test_agree_rate_and_the_minimum():

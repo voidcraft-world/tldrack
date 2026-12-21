@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -278,7 +278,12 @@ def recent_transcripts(directory: Path, limit: int, min_mtime: float | None = No
     sessions. The true `last_active` still comes from a record timestamp once
     the file is open.
     """
-    stamped = _stamped_transcripts(directory, min_mtime)
+    return _newest_transcripts([directory], limit, min_mtime)
+
+
+def _newest_transcripts(directories: Iterable[Path], limit: int, min_mtime: float | None) -> list[Path]:
+    """Apply one cap across directories. Equal timestamps retain discovery order."""
+    stamped = [pair for directory in directories for pair in _stamped_transcripts(directory, min_mtime)]
     stamped.sort(key=lambda pair: pair[0], reverse=True)
     return [path for _mtime, path in stamped[:limit]]
 
@@ -317,8 +322,7 @@ def scan_all(
     out of the store, so dismissing takes effect without a re-scan.
 
     `homes` (default: just `claude_home()`) are walked TOGETHER: their
-    transcripts are merged by mtime BEFORE the cap, so one busy account can
-    never crowd the other out of the scan.
+    transcripts are merged by mtime before applying a single shared cap.
     """
     moment = now or datetime.now(timezone.utc)
     excluded = set(exclude_session_ids or set())
@@ -331,9 +335,7 @@ def scan_all(
     # since the cutoff cannot hold a finding inside it (mtime only ever
     # over-reports freshness), so it is skipped without being opened.
     cutoff = moment.timestamp() - max_age_hours * 3600
-    stamped = [pair for home in homes for pair in _stamped_transcripts(home / "projects", cutoff)]
-    stamped.sort(key=lambda pair: pair[0], reverse=True)
-    transcripts = [path for _mtime, path in stamped[:scan_limit]]
+    transcripts = _newest_transcripts((home / "projects" for home in homes), scan_limit, cutoff)
     # The live index says nothing about which project a session belongs to, and
     # the directory name is a lossy encoding of the cwd — so it is LOOKED UP
     # from the transcript filename rather than reconstructed by string surgery.

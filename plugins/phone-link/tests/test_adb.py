@@ -135,6 +135,11 @@ def test_read_frames_handles_empty_lists_and_eof():
     assert list(read_frames(stream)) == ["", "a\tdevice\n"]
 
 
+def test_incomplete_payload_never_replaces_the_last_device_list():
+    stream = io.BytesIO(frame("a\tdevice") + frame("b\tdevice\nc\tdevice")[:-4])
+    assert list(read_frames(stream)) == ["a\tdevice\n"]
+
+
 def test_read_frames_refuses_a_frame_without_a_length():
     with pytest.raises(AdbError):
         list(read_frames(io.BytesIO(b"zzzzserial\tdevice\n")))

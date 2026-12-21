@@ -109,6 +109,16 @@ def test_rename_and_missions(tmp_path):
     assert summary["missions"] == [{"mission": "m1", "today": 2.0, "week": 2.0}]
 
 
+def test_mission_rounds_after_summing_while_totals_use_displayed_sessions(tmp_path):
+    store = SessionCostStore(tmp_path / "costs.json", clock=Clock(DAY1))
+    store.record(SID, 1.00004, "beta")
+    store.record(SID2, 1.00004, "alpha")
+    summary = store.summary(lambda _: "shared")
+    assert [row["session"] for row in summary["sessions"]] == ["alpha", "beta"]
+    assert summary["today_usd"] == summary["week_usd"] == 2.0
+    assert summary["missions"] == [{"mission": "shared", "today": 2.0001, "week": 2.0001}]
+
+
 def test_unbound_sessions_are_labelled_by_agent_id(tmp_path):
     store = SessionCostStore(tmp_path / "c.json", clock=Clock(DAY1))
     store.record(SID, 1.0, None)
