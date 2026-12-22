@@ -191,9 +191,12 @@ from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusa
 from tldrack.inbox import Inbox, InboxError
 from tldrack.for_you import OperatorTasks
 from tldrack.lead.close import run_git
+from tldrack.lead.final_review import FinalReview
 from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversation_ok, key_dir as lead_key_dir
 from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
+from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
+from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns, worker_sessions
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
@@ -2592,15 +2595,16 @@ def build_status_handler(
 
     # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
     # only their findings.
+    review_sources = ReviewSources(
+        rows=lambda: snapshot_payload().get("sessions") or [],
+        conversation_of=hooked_conversation,
+        transcripts=transcripts,
+        checklists=checklists,
+    )
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
-            ReviewSources(
-                rows=lambda: snapshot_payload().get("sessions") or [],
-                conversation_of=hooked_conversation,
-                transcripts=transcripts,
-                checklists=checklists,
-            ),
+            review_sources,
             review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
             FindingStore(rack_db),
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
@@ -2613,6 +2617,16 @@ def build_status_handler(
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
         lead_runs = LeadRuns(rack_db)
+        plan_of = plans.get if plans is not None else (lambda _key: None)
+        final_review = FinalReview(
+            lead_runs,
+            lambda: lead_service.reviews,
+            review_service.store if review_service is not None else None,
+            FindingStore(rack_db),
+            plan_of=plan_of,
+            findings_on=lambda: switches.on(SHARED_MEMORY),
+            checkout=lambda run, fetch: lead_service.checkout_of(run, fetch),
+        )
         lead_service = LeadService(
             runs=lead_runs,
             inbox=decision_inbox,
@@ -2663,7 +2677,20 @@ def build_status_handler(
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
+            reviews=LeadReviews(
+                lead_runs,
+                review_service,
+                plan_of=plan_of,
+                callbacks=ReviewCallbacks(end=final_review.at_end),
+                log=lambda message: click.echo(message, err=True),
+            ),
         )
+        StepReviews(
+            lead_service,
+            review_sources,
+            plan_of=plan_of,
+            log=lambda message: click.echo(message, err=True),
+        ).plug()
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
@@ -2926,6 +2953,7 @@ def build_status_handler(
             path = urlsplit(self.path).path
             operators = path.startswith("/inbox/") or path in (
                 *OPERATOR_LEAD_VERBS,
+                "/lead/launch",  # when it names reviews (`_handle_lead_verb`)
                 FINDINGS_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
             )
@@ -4604,6 +4632,13 @@ def build_status_handler(
                 if why is not None:
                     self._send_json(403, {"ok": False, "error": f"this lead setting is the operator's: {why}"})
                     return
+            # A launch is any local caller's, but the reviews in it may use the operator's plan: theirs alone to allow
+            # (lead/review_choice.py). Asked of the key, not its value, so an empty choice is held to it too.
+            if verb == "launch" and "reviews" in payload:
+                why = answer_refusal(self.headers, secret, self._allows_origin)
+                if why is not None:
+                    self._send_json(403, {"ok": False, "error": f"a run's reviews are the operator's to allow: {why}"})
+                    return
             if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})
                 return
@@ -5850,7 +5885,7 @@ def start_status_server(
         threading.Thread(target=profiles.probe_subscriptions, daemon=True, name="subscription-labels").start()
     if handler.reviews is not None:
         # After the bind: a second bridge that could not have this port must not end the first one's reviews.
-        open_reviews(handler.reviews)
+        open_reviews(handler.reviews, handler.lead.reviews if handler.lead is not None else None)
     handler.arbiter.start()
     handler.public_status.start()
     if handler.lead is not None:
@@ -5886,10 +5921,13 @@ def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usa
     return ReviewSetup(client=claude_client(profiles), login=login, login_refused=refused, plans=plans, usage=usage)
 
 
-def open_reviews(reviews: ReviewService) -> None:
-    """A starting bridge's one look at its reviews: end what the last bridge left open, and stop with this one."""
+def open_reviews(reviews: ReviewService, of_runs: LeadReviews | None = None) -> None:
+    """A starting bridge's one look at its reviews: end what the last bridge left open, and stop with this one. `of_runs`,
+    what LEAD runs reserved, comes second: it reads how each audit ended, before a lead can act."""
     try:
         interrupted = reviews.recover()
+        if of_runs is not None:
+            of_runs.recover()
     except sqlite3.Error as err:
         click.echo(f"  reviews:           could not be recovered ({type(err).__name__})", err=True)
     else:

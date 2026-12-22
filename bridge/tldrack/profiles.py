@@ -1082,8 +1082,9 @@ def auth_probe(profile: Profile, cli_bin: str | None) -> tuple[bool | None, dict
 
 # Only recognized plan names cross into snapshots and agent context. A plan
 # label is independent of the billing gate and the presence of any window.
+ULTRA = "ultra 10x weekly"
 PLANS = {
-    "claude": ("free", "pro", "max", "max 5x", "max 20x", "team", "enterprise"),
+    "claude": ("free", "pro", "max", "max 5x", ULTRA, "team", "enterprise"),
     "codex": ("free", "go", "plus", "pro", "team", "business", "enterprise", "edu"),
 }
 
@@ -1616,6 +1617,9 @@ class ProfileRegistry:
             if cached and cached[1]["billing"] == "subscription":
                 plan = cached[1]["plan_tier"] or cached[1]["subscription"]
         plan = plan.lower().replace("_", " ") if isinstance(plan, str) else None
+        # Claude's legacy tier identifier and current weekly allowance: bridge/README.md.
+        if profile.kind == "claude" and plan in ("max 20x", "max 10x", "ultra"):
+            plan = ULTRA
         return {
             "subscription": plan if plan in PLANS.get(profile.kind, ()) else None,
             "capacity": profile.capacity,
@@ -1652,10 +1656,10 @@ class ProfileRegistry:
             for profile in self._profiles
         ]
         # Compare like tiers only. No multiplier is implied between providers.
-        if any(row["subscription"] == "max 20x" and not row["paused"] and row["cli_found"] for row in rows):
+        if any(row["subscription"] == ULTRA and not row["paused"] and row["cli_found"] for row in rows):
             for row, profile in zip(rows, self._profiles, strict=True):
                 if row["subscription"] == "max 5x" and not profile.capacity_explicit and profile.capacity == DEFAULT_CAPACITY:
-                    row["capacity"] = 5 / 20
+                    row["capacity"] = 5 / 10
         return rows
 
 

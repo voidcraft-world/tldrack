@@ -20,11 +20,13 @@ import {
     decision_secret_response_schema,
     lead_launch_request_schema,
     lead_launch_response_schema,
+    lead_ended_run_schema,
     lead_models_schema,
     lead_run_schema,
     type Decision,
     type LeadHold,
     type LeadModels,
+    type LeadReviewChoice,
     type LeadRun,
     type LeadState,
     type LeadStalled,
@@ -51,12 +53,21 @@ const RESTART_BRIDGE = 'Restart the bridge to use coordinators';
 export function parse_lead_state(body: unknown): LeadState | null {
     const runs = (body as { runs?: unknown } | null)?.runs;
     if (!Array.isArray(runs)) return null;
-    const models = lead_models_schema.safeParse((body as { models?: unknown }).models);
+    const { models: pair, ended_runs } = body as { models?: unknown; ended_runs?: unknown };
+    const models = lead_models_schema.safeParse(pair);
     return {
         runs: runs.slice(0, 32).flatMap((run) => {
             const parsed = lead_run_schema.safeParse(run);
             return parsed.success ? [parsed.data] : [];
         }),
+        ...(Array.isArray(ended_runs)
+            ? {
+                  ended_runs: ended_runs.slice(0, 32).flatMap((run) => {
+                      const parsed = lead_ended_run_schema.safeParse(run);
+                      return parsed.success ? [parsed.data] : [];
+                  }),
+              }
+            : {}),
         ...(models.success ? { models: models.data } : {}),
     };
 }
@@ -450,18 +461,18 @@ export function decision_secret_headers(secret: string): Record<string, string> 
     return { [DECISION_SECRET_HEADER]: secret };
 }
 
-/** One POST with the secret, as `with_decision_secret` sends it. Status 0 is no answer. Never throws. */
-export async function post_with_secret(
+/** One JSON POST. Status 0 is no answer. Never throws. */
+async function post_json(
     url: string,
     body: unknown,
-    secret: string,
+    headers: Record<string, string>,
     fetch_impl: FetchImpl,
-    timeout_ms = VERB_TIMEOUT_MS
+    timeout_ms: number
 ): Promise<{ status: number; body: unknown }> {
     try {
         const response = await fetch_impl(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
+            headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(timeout_ms),
         });
@@ -469,6 +480,17 @@ export async function post_with_secret(
     } catch {
         return { status: 0, body: null };
     }
+}
+
+/** One POST with the secret, as `with_decision_secret` sends it. */
+export function post_with_secret(
+    url: string,
+    body: unknown,
+    secret: string,
+    fetch_impl: FetchImpl,
+    timeout_ms = VERB_TIMEOUT_MS
+): Promise<{ status: number; body: unknown }> {
+    return post_json(url, body, decision_secret_headers(secret), fetch_impl, timeout_ms);
 }
 
 /** The steps an answer reopened, off its 200 body; none when the body says nothing. */
@@ -529,6 +551,8 @@ export interface LeadLaunchRequest {
     /** RUN AS: this launch's model pair over the standing one; absent leaves it (`bridge/tldrack/lead/models.py`). */
     model?: string | null;
     worker_model?: string | null;
+    /** The reviews this one run may use, as the operator confirmed them for it (`plans/plans-model.ts`). Absent: manual only. */
+    reviews?: LeadReviewChoice;
 }
 
 /** The `'lead'` action's JSON value, re-validated on every hop; null for anything else. */
@@ -542,31 +566,57 @@ export function parse_lead_launch_request(value: unknown): LeadLaunchRequest | n
     }
 }
 
-export type LeadLaunchResult = { ok: true; session: string; profile: string; run: string | null } | { ok: false; error: string };
+export type LeadLaunchResult =
+    /** `unconfirmed`: it started, and the bridge did not answer with the reviews that were asked for. In words, to be said. */
+    { ok: true; session: string; profile: string; run: string | null; unconfirmed?: string } | { ok: false; error: string };
 
+/** Every field, compared exactly: a choice that came back wider or narrower is not the one the operator confirmed. */
+function same_reviews(asked: LeadReviewChoice, bound: LeadReviewChoice | undefined): boolean {
+    if (bound === undefined) return false;
+    const { steps, ...rest } = asked;
+    return (
+        steps.length === bound.steps.length &&
+        steps.every((step) => bound.steps.includes(step)) &&
+        (Object.keys(rest) as (keyof typeof rest)[]).every((name) => rest[name] === bound[name])
+    );
+}
+
+const UNCONFIRMED = 'The bridge did not confirm the reviews you chose, so do not count on them';
+
+/** What the bridge answered to a launch. Status 0 is no answer. */
+function launch_outcome(request: LeadLaunchRequest, status: number, body: unknown): LeadLaunchResult {
+    if (status === 0) return { ok: false, error: 'the bridge did not answer' };
+    if (status === 404) return { ok: false, error: RESTART_BRIDGE };
+    const parsed = status >= 200 && status < 300 ? lead_launch_response_schema.safeParse(body) : null;
+    if (parsed?.success) {
+        const { reviews, ...launched } = parsed.data;
+        return request.reviews && !same_reviews(request.reviews, reviews) ? { ...launched, unconfirmed: UNCONFIRMED } : launched;
+    }
+    const error = (body as { error?: unknown } | null)?.error;
+    return { ok: false, error: typeof error === 'string' && error ? error.slice(0, 200) : `bridge responded ${status}` };
+}
+
+/**
+ * Start a coordinator. One that may use reviews can spend on the operator's plan, so it carries the decision secret, as
+ * their other verbs do: a 403 started nothing, and is sent once more with a fresh one. A launch without reviews is sent
+ * as it always was.
+ */
 export async function post_lead_launch(
     base_url: BaseUrl,
     request: LeadLaunchRequest,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<LeadLaunchResult> {
-    try {
-        const response = await fetch_impl(base_url('/lead/launch'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(LAUNCH_TIMEOUT_MS),
-        });
-        if (response.status === 404) return { ok: false, error: RESTART_BRIDGE };
-        const body: unknown = await response.json().catch(() => null);
-        if (response.ok) {
-            const parsed = lead_launch_response_schema.safeParse(body);
-            if (parsed.success) return parsed.data;
-        }
-        const error = (body as { error?: unknown } | null)?.error;
-        return { ok: false, error: typeof error === 'string' && error ? error.slice(0, 200) : `bridge responded ${response.status}` };
-    } catch {
-        return { ok: false, error: 'the bridge did not answer' };
+    const send = (headers: Record<string, string>) => post_json(base_url('/lead/launch'), request, headers, fetch_impl, LAUNCH_TIMEOUT_MS);
+    if (!request.reviews) {
+        const { status, body } = await send({});
+        return launch_outcome(request, status, body);
     }
+    const sent = await with_decision_secret(
+        decision_secret_cache(base_url, fetch_impl),
+        (secret) => send(decision_secret_headers(secret)),
+        (result) => result.status === 403
+    );
+    return sent.ok ? launch_outcome(request, sent.result.status, sent.result.body) : { ok: false, error: sent.error };
 }
 
 export interface LeadLaunchHooks {
@@ -577,6 +627,7 @@ export interface LeadLaunchHooks {
      * would build a bare shell under the name (`spawn-client.ts::launch_new` owns why).
      */
     on_launched: (session: string) => void;
+    /** Why nothing started, or what of a started one the bridge did not confirm. */
     on_failure: (message: string) => void;
     fetch_impl?: FetchImpl;
 }
@@ -586,8 +637,9 @@ export async function launch_lead(value: unknown, hooks: LeadLaunchHooks): Promi
     const request = parse_lead_launch_request(value);
     if (!request) return;
     const result = await post_lead_launch(hooks.base_url, request, hooks.fetch_impl);
-    if (result.ok) hooks.on_launched(result.session);
-    else hooks.on_failure(`Coordinator not started — ${result.error}`);
+    if (!result.ok) return hooks.on_failure(`Coordinator not started — ${result.error}`);
+    hooks.on_launched(result.session);
+    if (result.unconfirmed) hooks.on_failure(`Coordinator started — ${result.unconfirmed}`);
 }
 
 // ── the rack payload owners ─────────────────────────────────────────────────

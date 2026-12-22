@@ -254,7 +254,9 @@ export function lead_review_choice_issue(choice: LeadReviewChoice, { synced_at, 
 
 /**
  * Why a chosen review was not started: nothing was sent and no call was used. The unavailable ones:
- * REVIEW_UNAVAILABLE_REASONS. `calls_used`: `calls_max` was reached. `plan_changed`: the plan no longer has the step.
+ * REVIEW_UNAVAILABLE_REASONS. `calls_used`: `calls_max` was reached, or this target already had a review and the calls
+ * left are kept for chosen targets still waiting for their first. `plan_changed`: the plan no longer has the step, or the
+ * bridge no longer has the plan.
  * `ambiguous_step`: the delivered work cannot be tied to one chosen step.
  */
 export const LEAD_REVIEW_SKIP_REASONS = [...REVIEW_UNAVAILABLE_REASONS, 'calls_used', 'plan_changed', 'ambiguous_step'] as const;
@@ -267,6 +269,9 @@ const lead_review_summary_fields = {
     at: z.number().nonnegative(),
 };
 const list_usd = review_list_usd_schema;
+/** The report is about earlier work: the step delivered something else since, or the run changed while its final review ran.
+ *  Said only when it is known. One this page cannot read is taken as stale, never as a report on the work as it is. */
+const stale = z.literal(true).optional().catch(true);
 
 /** One review of one revision, as a run shows it. */
 export const lead_review_summary_schema = z.discriminatedUnion('state', [
@@ -274,7 +279,7 @@ export const lead_review_summary_schema = z.discriminatedUnion('state', [
     z.object({ ...lead_review_summary_fields, state: z.literal('pending'), review: review_id_schema.nullable(), until: z.number().nonnegative() }),
     /** It has a report with a verdict proven on every task. Finished is not clean: `counts` says what it found. */
     z
-        .object({ ...lead_review_summary_fields, state: z.literal('finished'), review: review_id_schema, counts: review_counts_schema, list_usd })
+        .object({ ...lead_review_summary_fields, state: z.literal('finished'), review: review_id_schema, counts: review_counts_schema, list_usd, stale })
         .refine(({ counts }) => counts.unproven === 0, { path: ['counts'], message: 'a review with an unproven task is incomplete' }),
     z.object({ ...lead_review_summary_fields, state: z.literal('skipped'), reason: z.enum(LEAD_REVIEW_SKIP_REASONS) }),
     /**
@@ -292,6 +297,7 @@ export const lead_review_summary_schema = z.discriminatedUnion('state', [
             sent: z.boolean(),
             counts: review_counts_schema.nullable(),
             list_usd,
+            stale,
         })
         .refine(({ reason, sent }) => reason === 'wait_over' || REVIEW_INCOMPLETE_REASONS[reason] !== (sent ? 'before' : 'after'), {
             path: ['sent'],
@@ -357,9 +363,19 @@ const lead_run_fields = z.object({
     /** Null: manual only. Undefined: this page was not told (an older bridge, or a value it cannot read), so it may not
      *  say "manual only". */
     reviews: lead_run_reviews_schema.nullable().optional().catch(undefined),
+    /** Why the reviews the operator chose at this lead's launch were not given to this run, in the bridge's words. Null:
+     *  there is nothing to say. Absent on an older bridge. One this page cannot read is still said: "manual only" alone
+     *  would hide that a choice was made. */
+    reviews_unbound: z.string().min(1).max(200).nullable().optional().catch('the bridge gave a reason this page cannot read'),
 });
 export const lead_run_schema = z.preprocess(renamed_lead_fields, lead_run_fields);
 export type LeadRun = z.infer<typeof lead_run_fields>;
+
+/** What is left of an ended run: the reviews chosen at its lead's launch, bound to it or not. */
+export const lead_ended_run_schema = lead_run_fields
+    .pick({ id: true, title: true, plan_path: true, plan_key: true, reviews: true, reviews_unbound: true })
+    .extend({ ended_at: z.number().nonnegative() });
+export type LeadEndedRun = z.infer<typeof lead_ended_run_schema>;
 
 /**
  * The standing model pair a NEW lead launches with: the lead's model, and the one, never stronger, its workers
@@ -385,6 +401,9 @@ export const lead_models_request_schema = z.object(model_pair_fields);
 /** `GET /lead/state`. Absent on an older bridge (404): the surfaces grow nothing. */
 export const lead_state_schema = z.object({
     runs: z.array(lead_run_schema).max(32),
+    /** Of each plan, the newest ended run whose launch chose reviews, newest first: its final review is over only as it ends.
+     *  Apart from `runs`, which are the open ones. Absent on an older bridge. */
+    ended_runs: z.array(lead_ended_run_schema).max(32).optional(),
     /** Absent on a bridge that keeps no pair. */
     models: lead_models_schema.optional(),
 });

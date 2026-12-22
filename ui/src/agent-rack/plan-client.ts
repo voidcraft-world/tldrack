@@ -174,6 +174,14 @@ export interface FollowedPlan {
     own_step: string | null;
     /** The tldrack plan, or null when the run's document is not one. */
     plan: SyncedPlan | null;
+    /** With no run on the plan, the ended one whose reviews to show (`ended_reviews`). */
+    reviewed?: ReviewedRun | null;
+}
+
+/** An ended run's reports stay on its plan until another run is on it. The bridge sends the newest first. */
+export function ended_reviews(lead: LeadState | null | undefined, plan_key: string): ReviewedRun | null {
+    if (lead?.runs.some((run) => run.state === 'open' && run.plan_key === plan_key)) return null;
+    return lead?.ended_runs?.find((run) => run.plan_key === plan_key) ?? null;
 }
 
 /**
@@ -189,7 +197,7 @@ export function followed_plan(plans: PlansState | null | undefined, lead: LeadSt
     }
     const lineage = row.lineage?.id;
     const plan = lineage ? (plans?.plans.find((candidate) => candidate.followers.includes(lineage)) ?? null) : null;
-    return plan ? { run: null, own_step: null, plan } : null;
+    return plan ? { run: null, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) } : null;
 }
 
 // ── the card ────────────────────────────────────────────────────────────────
@@ -207,6 +215,9 @@ export interface CardRunStep {
     own: boolean;
 }
 
+/** What `lead-review-view.ts` reads of a run. */
+export type ReviewedRun = Pick<LeadRun, 'id' | 'reviews' | 'reviews_unbound'>;
+
 export interface CardStep {
     id: string;
     title: string;
@@ -219,6 +230,8 @@ export interface CardStep {
     /** Who holds it, or its proof: one short line for the tooltip and the NOW list. */
     note: string;
     run: CardRunStep | null;
+    /** Where its newest review is, in two words; null while it has none. What it says is on the card (`PlanReviews.vue`). */
+    review: string | null;
 }
 
 interface CardPhase {
@@ -243,6 +256,8 @@ export interface PlanCardModel {
     /** Steps `now` left out. */
     more: number;
     run: { id: string; title: string; closed: number; total: number } | null;
+    /** The run whose reviews the card shows (`PlanReviews.vue`); null when there is none. */
+    reviewed: ReviewedRun | null;
 }
 
 /** A LEAD whose document is not a tldrack plan: the run's own steps, and how to get the chart. */
@@ -250,6 +265,7 @@ export interface RunCardModel {
     kind: 'run';
     run: { id: string; title: string; closed: number; total: number; plan_path: string | null };
     steps: CardRunStep[];
+    reviewed: ReviewedRun;
 }
 
 export type PlanCard = PlanCardModel | RunCardModel;
@@ -267,6 +283,14 @@ function card_run_step(step: LeadStep, own_step: string | null): CardRunStep {
     };
 }
 
+/** The bridge keeps a target's summaries newest first. */
+function newest_review(run: ReviewedRun | null, step: string): string | null {
+    const newest = run?.reviews?.summaries.find(({ target }) => target.kind === 'step' && target.step === step);
+    if (!newest) return null;
+    if ('stale' in newest && newest.stale) return 'about earlier work';
+    return newest.state === 'finished' && newest.counts.defects > 0 ? 'found defects' : newest.state;
+}
+
 /** The opened row's card, or null for a row that follows nothing. */
 export function plan_card(followed: FollowedPlan | null): PlanCard | null {
     if (!followed) return null;
@@ -278,8 +302,10 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
             kind: 'run',
             run: { id: run.id, title: run.title, closed: progress.closed, total: progress.total, plan_path: run.plan_path },
             steps: run.steps.map((step) => card_run_step(step, own_step)),
+            reviewed: run,
         };
     }
+    const reviewed = followed.reviewed ?? run;
     const hue_of = new Map(plan.plan.models.map((model, index) => [model.id, index % PLAN_HUES]));
     const label_of = new Map(plan.plan.models.map((model) => [model.id, model.label || model.id]));
     // The run step that delivers each plan step; a finished one loses to one still in flight.
@@ -302,6 +328,7 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
             gate: step.gate === 'operator',
             note,
             run: delivered ? card_run_step(delivered, own_step) : null,
+            review: newest_review(reviewed, step.id),
         };
     });
     const waves = Math.max(1, ...steps.map((step) => step.wave));
@@ -335,6 +362,7 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
         now: ordered.slice(0, NOW_SHOWN),
         more: Math.max(0, ordered.length - NOW_SHOWN),
         run: run && progress ? { id: run.id, title: run.title, closed: progress.closed, total: progress.total } : null,
+        reviewed,
     };
 }
 
@@ -351,6 +379,7 @@ export function step_tooltip(step: CardStep): string {
         step.status,
         step.note,
         run,
+        step.review ? `review: ${step.review}` : '',
     ]
         .filter(Boolean)
         .join(' · ');

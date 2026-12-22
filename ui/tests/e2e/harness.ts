@@ -54,6 +54,7 @@ const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
 const DEV_RACK = join(REPO_DIR, 'scripts', 'dev_rack.py');
 const REVIEW_DOUBLE = join(REPO_DIR, 'scripts', 'review_double.py');
+const LEAD_DOUBLE = join(UI_DIR, 'tests', 'e2e', 'lead_double.py');
 const VITE = join(UI_DIR, 'node_modules', 'vite', 'bin', 'vite.js');
 /** Where a failure's screenshots and trace go: `output/` is git-ignored (the root's .gitignore). */
 const OUTPUT_DIR = join(UI_DIR, 'output', 'e2e');
@@ -247,9 +248,10 @@ export async function snapshot(): Promise<{ sessions: SnapshotRow[]; [key: strin
     return bridge_json('/snapshot');
 }
 
-/** `POST /spawn` of a session of the sealed rack's shell profile; throws unless it answers 201. */
-export async function spawn_shell(name: string): Promise<Record<string, unknown>> {
-    return bridge_json('/spawn', post_json({ name, profile: SHELL_PROFILE_ID }), [201]);
+/** `POST /spawn` of a session of the sealed rack's shell profile; throws unless it answers 201. `parent_session`: the
+ *  session it is a child of, as a coordinator's worker is. */
+export async function spawn_shell(name: string, parent_session?: string): Promise<Record<string, unknown>> {
+    return bridge_json('/spawn', post_json({ name, profile: SHELL_PROFILE_ID, parent_session }), [201]);
 }
 
 /** `POST /kill-session`: close `session`, as its row's ✕ does. */
@@ -274,6 +276,55 @@ export async function read_findings<T>(query: Record<string, string>, route: '/f
 /** `GET /reviews`: a page of statuses, or one review and its report (`{ id }`), read past the page. */
 export async function read_reviews<T>(query: Record<string, string> = {}): Promise<T> {
     return bridge_json<T>(`/reviews?${new URLSearchParams(query)}`);
+}
+
+/** A coordinator or its worker, on a shell: what it says to the bridge, from its own pane and with its own key. */
+export interface RunSession {
+    session: string;
+    /** `POST /lead/<verb>`, and its answer; throws on a refusal. */
+    lead: <T = Record<string, unknown>>(verb: string, body?: object) => Promise<T>;
+}
+
+function lead_double(...args: string[]): string {
+    const argv = ['run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), 'python', LEAD_DOUBLE, current_rack().root, ...args];
+    return ran_ok(`lead_double.py ${args[0]}`, spawnSync('uv', argv, { encoding: 'utf8', timeout: 60_000 })).trim();
+}
+
+function run_session(session: string, key = ''): RunSession {
+    const { TMUX: _live, ...env } = process.env;
+    const asked = ['list-panes', '-t', `=${session}:`, '-F', '#{pane_id}'];
+    const pane = ran_ok(`the pane of ${session}`, spawnSync('tmux', asked, { encoding: 'utf8', timeout: 10_000, env: { ...env, TMUX_TMPDIR: join(current_rack().root, 'tmux') } })).trim();
+    const headers = { 'Content-Type': 'application/json', 'X-VC-Pane': pane, ...(key ? { 'X-VC-Lead-Key': key } : {}) };
+    return { session, lead: (verb, body = {}) => bridge_json(`/lead/${verb}`, { method: 'POST', headers, body: JSON.stringify(body) }, [200, 201]) };
+}
+
+/** A shell as a coordinator just launched, with the reviews its launch chose (`lead/review_choice.py`), if any. What is not
+ *  real of it: owned by `lead_double.py` — see the note there. */
+export async function launched_lead(session: string, reviews?: { plan_key: string; choice: object }): Promise<RunSession> {
+    await spawn_shell(session);
+    const given = reviews ? [JSON.stringify(reviews)] : [];
+    return run_session(session, lead_double('launched', session, await session_lineage(session), ...given));
+}
+
+/** A shell as the worker `lead` spawned for a step of its run, at work: a worktree of its own, which a close reads, and a
+ *  conversation, which its evidence names. The rack's root is what a sealed rack's worktree plugin serves, so that is where the
+ *  first worker makes a repository. */
+export async function spawned_worker(session: string, lead: RunSession, run_id: string, step: string): Promise<RunSession & { agent: AgentSession }> {
+    const { root } = current_rack();
+    if (!existsSync(join(root, '.git'))) {
+        git_in(root, 'init', '-q', '-b', 'main');
+        git_in(root, 'commit', '-q', '--allow-empty', '-m', 'Start');
+    }
+    const tree = join(root, 'trees', basename(root), session); // `scripts/review_double.py` names the first, `worktree/repo.py` the rest
+    git_in(root, 'worktree', 'add', '-q', '-b', session, tree);
+    await spawn_shell(session, lead.session);
+    lead_double('spawned', run_id, step, session, await session_lineage(session));
+    const agent = agent_session(session, tree);
+    await agent.ask('Take the step.');
+    // The bridge looks for a pane it does not know at most every half second (snapshot.py `PaneSessionCache`): a real agent
+    // takes longer than that to say its first word.
+    await new Promise((later) => setTimeout(later, 600));
+    return { ...run_session(session), agent };
 }
 
 /** What one `tldrack` command in a pane did. */

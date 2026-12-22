@@ -87,7 +87,8 @@ the notes there.
 - `sweep` without `--apply` is a dry run; `--labels auto` (the default) uses operator labels once
   there are enough, else Sonnet's with the operator's on top. `--no-heldout` includes trained rows
   (IN-SAMPLE: never applied, and never shown as the rack's sweep). Every report names its model and label source.
-- **The cut rule:** owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
+- **The cut rule:** owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there. A study compares
+  systems by another one: § The win rule.
 - **Rows a sweep may use, and when it is ready:** owned by `laya_bridge/review_data.py`
   (`clean_label_rows`, `sweep_readiness`) — the same rule the rack shows and the bridge gates on.
 - **How sure, and how calibrated:** every sweep and golden report carries `trust` (κ ± and precision/recall at
@@ -112,6 +113,30 @@ the notes there.
 **Operator labels win** in `build()` and every sweep: owned by `laya_lab/open_work_data.py`
 `effective_labels` — see the note there. `label-open-work` never pays to label a text the operator
 already answered.
+
+## The win rule
+
+Which system decides best whether a finished turn still needs the operator? This section owns the rule;
+`laya_lab/decision_stats.py` computes it and the figures around it.
+
+A **miss** is a turn that still has work and is drawn ✅. A turn with no ✅ is not a miss: the operator still looks at it.
+A **skippable turn** has no work left.
+
+1. **The limit.** At most 5 misses per 100 open turns, and no more NEEDS YOU misses than served Laya on the same turns.
+2. **The winner** is the system inside that limit that puts ✅ on the most skippable turns.
+
+- **Inside the limit** is the measured rate. **Proven** also needs the exact one-sided 95% upper bound at or under 5 per
+  100, which takes at least 59 open turns with no miss, or 93 with one. Say "not proven" when it is not.
+- **Print misses first, then skippable turns checked**, each with its count and its exact 95% interval. AUC, PR AUC, the
+  ⚠️ figures, cost and calibration come after.
+- **Nothing is scored on the rows that shaped it.** Columns, weights, temperature and ✅ cut come from other sessions
+  (`nested_cv`) or from development rows (`pick_check_cut`). A `coverage_curve` picks its cuts on the rows it draws, so
+  it compares systems and is never quoted as a result.
+- **Two systems are compared on the same turns**: `paired_bootstrap` redraws whole sessions, `mcnemar` counts the turns
+  only one of them missed, and `holm` corrects when several are tried.
+
+It decides no live cut. The rack's ⚠️ and ✅ cuts and the promotion gate still follow the cost rule, which charges a false
+⚠️ more than a missed one: owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
 
 ## Golden suites (`golden/`, `laya_lab/golden.py`)
 
@@ -239,6 +264,63 @@ logits, with the same columns as every voter. It is fitted and scored out of fol
 Measurement only: nothing registers, serves or saves a stack, and its cut is the code's, as `mean`'s is. A set too
 small to fold (fewer than ten rows, or a fold that leaves one class) prints `stack skipped` with the reason. Owned
 by `laya_lab/stack.py` — see the note there.
+
+## Hosted models, Kev and Laya on the same decisions
+
+Run from `lab/`. This opt-in study is separate from `bench`, the verifier card and promotion.
+Use a fresh alphanumeric run name per experiment. The models can run one at a time.
+
+```bash
+uv run python -m laya_lab.decisions laya-base --run study1 --private
+uv run python -m laya_lab.decisions laya-served --run study1 --private
+
+# Start the corresponding Kev server before each collection.
+uv run python -m laya_lab.decisions kev-0.8b --run study1 --private
+uv run python -m laya_lab.decisions kev-4b --run study1 --private
+
+# Optional paid requests to OpenRouter with OPENROUTER_API_KEY in the environment.
+OPENROUTER_DECISION_MODEL="${REFERENCE_MODEL}" uv run python -m laya_lab.decisions reference --run study1
+OPENROUTER_DECISION_MODEL="${PRIMARY_MODEL}" uv run python -m laya_lab.decisions hosted --run study1
+uv run python -m laya_lab.decisions report --run study1 --private
+```
+
+Start [Kev](https://github.com/jaredpalmer/kev) from its own checkout with
+`uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b@v1.0 --port 8009`.
+Substitute `kev-0.8b` or `kev-9b` for the other sizes. The client checks the run name on loopback.
+Use a trusted local server for the operator holdout. Omit `--private` everywhere for a public study
+and skip `laya-served` without a registered fine-tune.
+
+Set `PRIMARY_MODEL` and `REFERENCE_MODEL` to the two OpenRouter decision model IDs to compare.
+Each hosted command sends the rendered states and questions of the reviewed public suites to the
+OpenRouter decisions endpoint. A digest in `laya_lab/decisions.py` pins them before the first call.
+Review any change before updating that pin. The client refuses `--private` for both hosted commands. Only local voters can add the
+current operator holdout. Each collection keeps a private file per set under
+`<data>/laya/evals/decisions/<run>/` with probabilities, timings, revision and an ordered input digest.
+The offline report refuses changed inputs and prints aggregate JSON. Recollect under a fresh run name
+if the holdout changes. No weights or live thresholds change.
+
+The open-work test uses 200 invented closings. A separate provisional test uses the 24 long cases at
+v5 so every model sees the opening. One request asks the original question and six more about
+approval, failures, promises, a question for the operator, a completed answer to read and blockers.
+The label is open work. Each signal's AUC measures association with that label. A high read score
+should point toward done. The 60 intent prompts ask only the intent question and always use base Laya
+for both Laya entries.
+
+- The plain score uses the original answer from the shared request. Times cover that whole request,
+  excluding the first call of each set. Model load and ensemble compute time are outside the timing.
+- `refit` recalibrates that answer alone. `six` fits only the extra answers. `seven` uses all of them.
+- For Laya with Kev-4B, and each triple adding Kev-0.8B or the hosted voter, `mean` averages original probabilities,
+  `stack` fits them and `panel` fits every answer across models. Laya uses the served model when available.
+- Every fit uses five folds within each set. The paired bootstrap compares a combination with its
+  strongest raw member on those rows. Intervals are exploratory across these many comparisons.
+  The fitting and folds belong to `laya_lab/stack.py`.
+- For a simpler control, `inverse-read` uses one minus the probability of a completed answer worth reading.
+  On the operator holdout, `split_auc` reports the 10th, 50th and 90th percentiles over up to 50 alternate
+  five-fold splits of the same rows for each fitted ensemble. Splits lacking both training classes are skipped.
+  These percentiles describe sensitivity to the choice of folds. They give no new independent evidence.
+- Report scores at the suite's code threshold. `report --cut 0.60` changes the open-work comparison
+  only. Read false warnings and misses alongside cost. Always predicting done can look cheap on a
+  set with few positives.
 
 ## Operator notes (`data/operator-notes.md`)
 

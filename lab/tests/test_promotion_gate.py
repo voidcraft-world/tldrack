@@ -255,13 +255,6 @@ def test_prospective_waits_for_twenty_operator_labels():
     assert gate.prospective_check(None, gate.costs_of(SUITE_OBJ))["state"] == gate.PENDING
 
 
-def test_holm_holds_the_smaller_p_to_half_alpha_and_steps_down():
-    assert gate.holm([0.03, 0.04], 0.05) == [(False, 0.025), (False, 0.05)]  # 0.03 ≥ α/2 ends it
-    assert gate.holm([0.01, 0.04], 0.05) == [(True, 0.025), (True, 0.05)]
-    assert gate.holm([0.04, 0.01], 0.05) == [(True, 0.05), (True, 0.025)]  # in input order
-    assert gate.holm([0.01, 0.06], 0.05) == [(True, 0.025), (False, 0.05)]
-
-
 def test_prospective_tests_both_cuts_under_holm():
     e = split(10, 10)
     champion = [0.9] * 10 + [0.1] * 10

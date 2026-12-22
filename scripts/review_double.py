@@ -152,6 +152,8 @@ def main() -> None:
         return [python, str(Path(__file__).resolve()), *given]
 
     ensure.bridge_argv = bridge_argv
+    # The worktree plugin lists the trees under its own root alone, and that is in the operator's home unless it is named.
+    os.environ["WORKTREE_ROOT"] = str(root / "trees")
     bridge.bridge_review_setup = lambda _profiles, plans, _usage: double_setup(root, plans)
     bridge.main()
 

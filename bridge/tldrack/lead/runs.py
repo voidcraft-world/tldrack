@@ -218,6 +218,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from tldrack.inbox import InboxError, flat
+from tldrack.lead.review_choice import ADOPTED_RUN, bind_issue, end_wait_words
 from tldrack.lead.watcher import brief_typed
 from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
@@ -268,6 +269,8 @@ DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
 MAX_PARALLEL = 8
 BASE_STEP_LIMIT = 64
+#: The most ended runs `/lead/state` serves for their reviews (`ended_with_reviews`).
+ENDED_SHOWN = 32
 STEPS_PER_PLAN_STEP = 4
 MAX_BRIEF = 12000
 MAX_REPORT_BYTES = 512 * 1024
@@ -298,6 +301,7 @@ WAKING = frozenset(
         "scope_kept",
         "scope_unclear",
         "hold_lifted",
+        "reviewed",
     }
 )
 
@@ -542,7 +546,7 @@ def outside_steps(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) ->
 
 def _run_row(r: sqlite3.Row) -> dict:
     out = dict(r)
-    for key in ("scope", "plan_waves", "hold"):
+    for key in ("scope", "plan_waves", "hold", "reviews"):
         if isinstance(out.get(key), str):
             out[key] = json.loads(out[key])
     return out
@@ -595,17 +599,70 @@ class LeadRuns:
 
     # ── lead sessions ─────────────────────────────────────────────────────────
 
-    def note_lead(self, identity: str, session: str, profile: str | None, *, runner_trial: bool = False) -> None:
+    def note_lead(
+        self,
+        identity: str,
+        session: str,
+        profile: str | None,
+        *,
+        runner_trial: bool = False,
+        reviews: Mapping[str, Any] | None = None,
+    ) -> None:
         """A LEAD launch (or a RESUME, which re-notes its run's identity and keeps its merge setting). A new
         lead starts on the merge setting the operator last set on any lead (§ THE MERGE SETTING). `runner_trial`
-        is the launch's choice (§ THE SCRIPT RUNNER TRIAL); a RESUME passes its run's, so it never moves."""
+        is the launch's choice (§ THE SCRIPT RUNNER TRIAL); a RESUME passes its run's, so it never moves. `reviews` is
+        the operator's approval (lead/review_choice.py), written with a new identity and at no other time."""
+        approval = json.dumps(reviews) if reviews is not None else None
         with self.db.write() as conn:
             conn.execute(
-                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge, runner_trial) "
-                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(identity) DO UPDATE SET session = excluded.session, "
+                "INSERT INTO lead_sessions (identity, session, profile, launched_at, merge, runner_trial, reviews) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(identity) DO UPDATE SET session = excluded.session, "
                 "profile = excluded.profile, runner_trial = excluded.runner_trial",
-                (identity, session, profile, self._clock(), self._last_merge(conn), int(runner_trial)),
+                (identity, session, profile, self._clock(), self._last_merge(conn), int(runner_trial), approval),
             )
+
+    def approved_reviews(self, identity: str) -> dict | None:
+        """The reviews this lead was launched with (lead/review_choice.py), or None: manual only."""
+        with self.db.read() as conn:
+            return self._approval(conn, identity)
+
+    @staticmethod
+    def _approval(conn: sqlite3.Connection, identity: str) -> dict | None:
+        row = conn.execute("SELECT reviews FROM lead_sessions WHERE identity = ?", (identity,)).fetchone()
+        return json.loads(row["reviews"]) if row is not None and row["reviews"] is not None else None
+
+    def unused_reviews(self, identity: str) -> str | None:
+        """What to say of the reviews this lead was launched with when it adopts a run instead of starting its first, or
+        None: it was launched with none, or a run of its own had them."""
+        with self.db.read() as conn:
+            if self._approval(conn, identity) is None:
+                return None
+            had_run = conn.execute("SELECT 1 FROM lead_runs WHERE lead_identity = ?", (identity,)).fetchone()
+        return ADOPTED_RUN if had_run is None else None
+
+    def reviews_unbound(self, run_id: str) -> str | None:
+        """Why the reviews the operator chose at the launch of this run's lead were not given to it, or None. The newest
+        event that says so: its start, or an adoption (lead/review_choice.py)."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT detail FROM lead_events WHERE run_id = ? AND kind IN ('started', 'resumed') ORDER BY id DESC", (run_id,)
+            ).fetchall()
+        return next((why for row in rows if (why := json.loads(row["detail"]).get("reviews_unbound"))), None)
+
+    def ended_with_reviews(self) -> list[dict]:
+        """Of each plan document, the newest ended run whose lead was launched with reviews, bound to it or not: newest
+        first, with `reviews_unbound` read in. The final review is over only as its run ends, so an open run never shows it."""
+        sql = (
+            "SELECT * FROM lead_runs AS run WHERE state = 'ended' AND plan_path IS NOT NULL AND (reviews IS NOT NULL OR EXISTS"
+            " (SELECT 1 FROM lead_events WHERE run_id = run.id AND kind IN ('started', 'resumed')"
+            " AND instr(detail, '\"reviews_unbound\"'))) ORDER BY ended_at DESC"
+        )
+        with self.db.read() as conn:
+            found = [_run_row(row) for row in conn.execute(sql)]
+        newest: dict[str, dict] = {}
+        for run in found:
+            newest.setdefault(run["plan_path"], run)
+        return [{**run, "reviews_unbound": self.reviews_unbound(run["id"])} for run in list(newest.values())[:ENDED_SHOWN]]
 
     def runner_trial(self, identity: str | None) -> bool:
         """Was the lead with this identity launched into the script runner trial (§ THE SCRIPT RUNNER TRIAL)? An
@@ -722,9 +779,12 @@ class LeadRuns:
         base: str = "main",
         through_wave: object = None,
         whole_plan: bool = False,
+        plan_key: str | None = None,
     ) -> dict:
         """A new run. Its boundary (§ THE OPERATOR'S BOUNDARY) is `through_wave`, or the whole plan: said with
-        `whole_plan`, else recorded as the default because the operator named none."""
+        `whole_plan`, else recorded as the default because the operator named none. `plan_key` is the mirrored plan it
+        follows: with it the run takes the reviews its lead was launched with, or answers `reviews_unbound`, why not
+        (lead/review_choice.py)."""
         name = flat(title, 200)
         if not name:
             raise LeadError("a run needs a title")
@@ -753,6 +813,12 @@ class LeadRuns:
                 parallel_max = ceiling
             elif isinstance(parallel_max, int) and parallel_max > ceiling:
                 clamped_from, parallel_max = parallel_max, ceiling
+            approval, unbound = self._approval(conn, lead_identity), None
+            if approval is not None:
+                had_run = conn.execute("SELECT 1 FROM lead_runs WHERE lead_identity = ?", (lead_identity,)).fetchone()
+                reach = scope.get("plan_steps") if scope["kind"] == SCOPE_WAVE else None
+                unbound = bind_issue(approval, plan_key=plan_key, frozen=waves, reach=reach, had_run=had_run is not None)
+            reviews = approval if unbound is None else None
             run_id = new_run_id(now)
             while conn.execute("SELECT 1 FROM lead_runs WHERE id = ?", (run_id,)).fetchone():
                 run_id = new_run_id(now)
@@ -763,8 +829,8 @@ class LeadRuns:
             digest = hashlib.sha256(plan_text.encode()).hexdigest()
             conn.execute(
                 "INSERT INTO lead_runs (id, title, plan_path, plan_sha256, lead_identity, lead_session, profile, "
-                "parallel_max, spawn_cap, state, created_at, lead_model, worker_model, repo, base, scope, plan_waves) "
-                "VALUES (?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?,?,?)",
+                "parallel_max, spawn_cap, state, created_at, lead_model, worker_model, repo, base, scope, plan_waves, reviews) "
+                "VALUES (?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?,?,?,?)",
                 (
                     run_id,
                     name,
@@ -782,6 +848,7 @@ class LeadRuns:
                     base,
                     json.dumps(scope),
                     json.dumps(waves),
+                    json.dumps(reviews) if reviews is not None else None,
                 ),
             )
             started = {
@@ -789,10 +856,12 @@ class LeadRuns:
                 "sha256": digest[:12],
                 "scope": scope,
                 **({"repo": repo} if repo else {}),
+                **({"reviews": reviews["choice"]} if reviews is not None else {}),
+                **({"reviews_unbound": unbound} if unbound is not None else {}),
             }
             self._event(conn, run_id, "started", None, started)
-        run = self.run(run_id)
-        return {**run, "clamped_from": clamped_from} if clamped_from is not None else run
+        more = {"clamped_from": clamped_from, "reviews_unbound": unbound}
+        return {**self.run(run_id), **{name: value for name, value in more.items() if value is not None}}
 
     def run(self, run_id: str) -> dict:
         with self.db.read() as conn:
@@ -853,21 +922,27 @@ class LeadRuns:
         with self.db.write() as conn:
             conn.execute(f"UPDATE lead_runs SET {sets} WHERE id = ?", (*fields.values(), run_id))
 
+    @staticmethod
+    def _end_refusal(conn: sqlite3.Connection, run_id: str) -> LeadError | None:
+        row = conn.execute("SELECT state, hold FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None or row["state"] != "open":
+            return LeadError("no open run by that id", 404)
+        if row["hold"] is not None:
+            return LeadError(f"{run_id} is not ended: {held_refusal(json.loads(row['hold']))}", 409)
+        sql = "SELECT step_id FROM lead_steps WHERE run_id = ? AND state NOT IN ('closed', 'abandoned')"
+        live = [r["step_id"] for r in conn.execute(sql, (run_id,))]
+        return LeadError(f"close or abandon {', '.join(live)} first", 409) if live else None
+
+    def may_end(self, run_id: str) -> bool:
+        """Whether `end` would end this run now: asked before its final review, so an end that is refused spends nothing."""
+        with self.db.read() as conn:
+            return self._end_refusal(conn, run_id) is None
+
     def end(self, run_id: str, report: object) -> dict:
         with self.db.write() as conn:
-            row = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
-            if row is None or row["state"] != "open":
-                raise LeadError("no open run by that id", 404)
-            if row["hold"] is not None:
-                raise LeadError(f"{run_id} is not ended: {held_refusal(json.loads(row['hold']))}", 409)
-            live = [
-                r["step_id"]
-                for r in conn.execute(
-                    "SELECT step_id FROM lead_steps WHERE run_id = ? AND state NOT IN ('closed', 'abandoned')", (run_id,)
-                )
-            ]
-            if live:
-                raise LeadError(f"close or abandon {', '.join(live)} first", 409)
+            refusal = self._end_refusal(conn, run_id)
+            if refusal is not None:
+                raise refusal
             conn.execute(
                 "UPDATE lead_runs SET state = 'ended', ended_at = ?, report = ? WHERE id = ?",
                 (self._clock(), flat(report, 4000) or None, run_id),
@@ -1646,7 +1721,9 @@ def next_actions(
     if dirty:
         actions = [refused_close(a, dirty[a["step"]], live=live, past=past) if _dirty_close(a, dirty) else a for a in actions]
     if steps and all(s["state"] in FINAL for s in steps):
-        actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
+        waits = end_wait_words(run)
+        why = "every step is closed or abandoned" + (f"; {waits}" if waits else "")
+        actions.append({"verb": "end", "step": None, "why": why})
     return actions
 
 

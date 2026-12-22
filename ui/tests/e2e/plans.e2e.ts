@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { PLANS_PAGE } from '../../src/config/pages.ts';
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
 import { open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
 
@@ -61,5 +63,41 @@ describe('the PLANS page from a sealed rack', () => {
         await set_feature(SCRIPT_RUNNER_FEATURE, false);
         await lead_runner.waitFor({ state: 'detached' });
         await lead.waitFor();
+    });
+
+    test('reviews are offered only while they are on, none is chosen, and a launch with one is confirmed before it is sent', async () => {
+        const key = await push_plan('/work/app/docs/plans/audit.html', PLAN);
+        const page = await open_page(PLANS_PAGE);
+        const tile = page.locator('.plans__tile', { hasText: 'audit.html' });
+        const picker = tile.locator('.launch-reviews');
+        await tile.getByRole('button', { name: 'START COORDINATOR', exact: true }).click();
+        const run_as = tile.getByRole('group', { name: 'Run as' });
+        await run_as.waitFor();
+        assert.equal(await picker.count(), 0);
+
+        await set_feature('adversarial_review', true);
+        // Noticed at the REVIEW button's own pace.
+        await picker.getByText('REVIEWS · none, manual only').click({ timeout: 2 * REVIEWS_REST_POLL_MS });
+        assert.equal(await picker.getByRole('checkbox', { checked: true }).count(), 0);
+        await picker.getByRole('checkbox', { name: 'One final review of the whole run' }).check();
+        await tile.getByText('At most 1 review and $2.00 at list price').waitFor();
+        await run_as.getByRole('button', { name: /^Opus/ }).click();
+        const confirm = run_as.getByRole('button', { name: /WITH AT MOST 1 REVIEW\?$/ });
+        await confirm.waitFor();
+        // The plan is pushed again under the question: it is taken back, and asked anew.
+        await push_plan('/work/app/docs/plans/audit.html', PLAN);
+        await confirm.waitFor({ state: 'detached' });
+        await run_as.getByRole('button', { name: /^Opus/ }).click();
+        const [launch] = await Promise.all([
+            page.waitForRequest((request) => new URL(request.url()).pathname === '/lead/launch'),
+            confirm.click(),
+        ]);
+        const { reviews, ...rest } = launch.postDataJSON();
+        assert.deepEqual(rest, { profile: 'auto', plan: key, model: 'opus', worker_model: 'opus' });
+        assert.deepEqual([reviews.steps, reviews.final, reviews.model, reviews.calls_max], [[], true, 'opus', 1]);
+        assert.ok(launch.headers()[DECISION_SECRET_HEADER.toLowerCase()]);
+        // The sealed rack has no account, so nothing started: owned by the COORDINATOR+RUNNER journey above.
+        await page.getByRole('alert').filter({ hasText: 'Coordinator not started' }).waitFor();
+        await set_feature('adversarial_review', false);
     });
 });
