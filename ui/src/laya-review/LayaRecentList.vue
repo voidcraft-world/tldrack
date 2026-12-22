@@ -91,8 +91,8 @@
             <summary>{{ held_line }}</summary>
             <ul>
                 <li v-for="h in held" :key="h.key">
-                    <span :title="h.at">{{ age_text(h.at, now) }}</span
-                    ><span v-if="h.subject"> · {{ h.subject }}</span> · {{ h.graded ? 'graded blind' : 'to grade' }}
+                    <span :title="h.at">{{ age_text(h.at, now) }}</span><span v-if="h.subject"> · {{ h.subject }}</span> ·
+                    {{ h.graded ? 'graded blind' : 'to grade' }}
                 </li>
             </ul>
             <button type="button" class="board-btn" title="Grade them from the text alone" @click="emit('study')">
@@ -367,7 +367,13 @@ import VerifierCard from './VerifierCard.vue';
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type Ref } from 'vue';
 import type { HistoryThreads, HistoryTurn } from '@tldrack/schemas/agent-history.ts';
-import { type ReviewHeldRow, REVIEW_RECENT_DEFAULT, type ReviewBand, type ReviewRecentOrder, type ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
+import {
+    type ReviewHeldRow,
+    REVIEW_RECENT_DEFAULT,
+    type ReviewBand,
+    type ReviewRecentOrder,
+    type ReviewRecentRow,
+} from '@tldrack/schemas/laya-review.ts';
 import type { TopicLabelsView } from '@tldrack/schemas/topic-labels.ts';
 
 import PanelDownState from './PanelDownState.vue';

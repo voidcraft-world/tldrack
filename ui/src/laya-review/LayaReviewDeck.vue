@@ -56,7 +56,13 @@
                     <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ v.label }}
                 </button>
             </nav>
-            <LayaUndoButton v-if="stats && view === 'deck' && !in_study" class="lr-undo--head" :disabled="!can_undo" :title="undo_title" @undo="undo" />
+            <LayaUndoButton
+                v-if="stats && view === 'deck' && !in_study"
+                class="lr-undo--head"
+                :disabled="!can_undo"
+                :title="undo_title"
+                @undo="undo"
+            />
             <p v-if="view === 'recent' || three_way" class="lr-question">
                 Is this turn done, done with an answer for you to read, still working, or waiting on you?
             </p>

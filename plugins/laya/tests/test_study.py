@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from datetime import datetime, timezone
 
 import pytest
 
-from laya_bridge import files, label_budget, paths, review_data, review_log, rows, signals, study
+from laya_bridge import files, lab_files, label_budget, paths, review_data, review_log, rows, signals, study
 from laya_bridge.envelope import Refusal
 from laya_bridge.plugin import LayaPlugin
 
@@ -420,6 +421,7 @@ def suite(n=60, batch="batch-1", *, flip=(), provisional=True, prefix="signal-ca
             "state": {"hand_off": f"The {prefix} number {i} finished and the notes are ready."},
             "labels": {name: ((i + at) % 3 == 0) != ((i, name) in flip) for at, name in enumerate(signals.SIGNALS)},
             "tags": tags,
+            "why": "invented",
         }
         for i in range(n)
     ]
@@ -430,15 +432,30 @@ def write_suite(cases):
     path.write_text("# invented\n" + "".join(json.dumps(case) + "\n" for case in cases))
 
 
-def test_a_sample_is_forty_claims_spread_over_every_signal_and_answer(public_golden):  # noqa: F811
+def test_a_sample_is_forty_different_texts_asked_one_signal_each(public_golden):  # noqa: F811
     write_suite(suite())
-    claims, code = signals.read_claims()
-    [batch] = signals.standing(claims, {})
+    cases, code = signals.read_cases()
+    [batch] = signals.standing(cases, {})
     assert code == files.OK and batch.size == 60 * len(signals.SIGNALS) and len(batch.sample) == 40
-    assert batch.sample == signals.standing(list(reversed(claims)), {})[0].sample, "the file's order has no say"
-    assert {claim.signal for claim in batch.sample} == set(signals.SIGNALS)
+    assert batch.sample == signals.standing(list(reversed(cases)), {})[0].sample, "the file's order has no say"
+    assert len({claim.case.text_key for claim in batch.sample}) == 40
+    asked = Counter(claim.signal for claim in batch.sample)
+    assert asked.keys() == signals.SIGNALS.keys() and set(asked.values()) == {3, 4}
     assert {claim.proposed for claim in batch.sample} == {True, False}
+    drawn = lab_files.batch_sample("batch-1", [{"id": case.id, "expected": False, "tags": []} for case in cases])
+    assert sorted(claim.case.id for claim in batch.sample) == list(drawn), "the golden suite's own rule drew them"
     assert batch.state == "pending" and batch.wire()["bound"] is None
+
+
+def test_a_text_two_cases_share_is_asked_once_and_its_request_makes_it_another(public_golden):  # noqa: F811
+    first, second, third = suite(3)
+    second["state"] = dict(first["state"])
+    third["state"] = {**first["state"], "request": "Write the notes"}
+    write_suite([first, second, third])
+    [batch] = signals.standing(signals.read_cases()[0], {})
+    assert sorted(claim.case.id for claim in batch.sample) == [first["id"], third["id"]]
+    cards = [signals.claim_card(claim, SURFACE) for claim in batch.sample]
+    assert {card["request"] for card in cards} == {None, "Write the notes"}
 
 
 def test_the_lane_deals_the_sign_off_and_every_agree_accepts_the_batch(tree, plugin, public_golden):  # noqa: F811
@@ -447,7 +464,7 @@ def test_the_lane_deals_the_sign_off_and_every_agree_accepts_the_batch(tree, plu
     assert body["studies"] == [] and len(body["signoffs"]) == 40
     assert get(plugin, "/review/queue", limit="50")[1]["signoffs"] == [], "no other deal carries one"
     card = body["signoffs"][0]
-    assert set(card) == {"item_id", "surface", "case_id", "batch", "signal", "question", "proposed", "text"}
+    assert set(card) == {"item_id", "surface", "case_id", "batch", "signal", "question", "proposed", "request", "text"}
     assert card["question"] == signals.SIGNALS[card["signal"]]
     claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
     first = post(plugin, "/review/signoff", {**claim, "answer": "agree"})[1]
@@ -470,7 +487,7 @@ def test_one_flip_rejects_the_batch_and_the_rest_of_its_sample_is_still_dealt(tr
     claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
     out = post(plugin, "/review/signoff", {**claim, "answer": "flip"})[1]
     assert [batch["state"] for batch in out["stats"]["signoff"]["batches"]] == ["rejected", "pending"]
-    assert out["stats"]["signoff"]["remaining"] == 79
+    assert out["stats"]["signoff"]["remaining"] == 39 + 5
 
 
 def test_a_sign_off_counts_only_for_the_claim_it_was_given_on(tree, plugin, public_golden):  # noqa: F811
@@ -489,7 +506,7 @@ def test_a_sign_off_counts_only_for_the_claim_it_was_given_on(tree, plugin, publ
     assert_refusal(post(plugin, "/review/signoff", {**claim, "answer": "skip"}), 400, "bad_body")
     post(plugin, "/review/signoff", {**claim, "answer": "agree"})
     fold = review_log.read_fold(tree.base, SURFACE)[1]
-    assert signals.standing(signals.read_claims()[0], fold.signoffs)[0].agreed == 1
+    assert signals.standing(signals.read_cases()[0], fold.signoffs)[0].agreed == 1
     for case in cases:
         if case["id"] == card["case_id"]:
             case["state"]["hand_off"] += " Rewritten."
@@ -502,13 +519,15 @@ def test_a_settled_batch_is_accepted_by_its_file_and_a_malformed_case_makes_no_c
     good = suite(4, provisional=False)
     odd = [
         {**good[0], "id": "no-batch", "tags": ["provisional"]},
-        {**good[0], "id": "no-such-signal", "labels": {"asks_nicely": True}},
-        {**good[0], "id": "not-a-bool", "labels": {"asks_a_question": "yes"}},
+        {**good[0], "id": "no-such-signal", "labels": {**good[0]["labels"], "asks_nicely": True}},
+        {**good[0], "id": "a-signal-short", "labels": {"asks_a_question": True}},
+        {**good[0], "id": "not-a-bool", "labels": {**good[0]["labels"], "asks_a_question": "yes"}},
+        {**good[0], "id": "bad-request", "state": {**good[0]["state"], "request": 7}},
         {**good[0], "id": "too-long", "state": {"hand_off": "x" * (signals.TEXT_MAX + 1)}},
         {**good[0], "id": "no-text", "state": {"hand_off": " "}},
     ]
     write_suite(good + odd)
-    [batch] = signals.standing(signals.read_claims()[0], {})
+    [batch] = signals.standing(signals.read_cases()[0], {})
     assert batch.state == "accepted" and batch.size == 4 * len(signals.SIGNALS)
     assert blind_queue(tree, plugin)["signoffs"] == []
 

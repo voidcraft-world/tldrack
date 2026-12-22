@@ -213,7 +213,9 @@ export interface DealOption {
 }
 
 /** The order DEAL's buttons draw in: the strata, with the 💬 band right after UNCERTAIN, the other near-cut deal. */
-const DEAL_ORDER: readonly Deal[] = DEAL_STRATA.filter((s) => s !== REVIEW_STUDY_STRATUM).flatMap((s): Deal[] => (s === 'uncertain' ? [s, ...DEAL_BANDS] : [s]));
+const DEAL_ORDER: readonly Deal[] = DEAL_STRATA.filter((s) => s !== REVIEW_STUDY_STRATUM).flatMap((s): Deal[] =>
+    s === 'uncertain' ? [s, ...DEAL_BANDS] : [s]
+);
 
 /**
  * DEAL's buttons: ALL, then each choice with cards left. SAMPLE always draws (it is the one κ waits on, and an
@@ -909,10 +911,19 @@ export function study_parts(stats: ReviewStats): StudyProgress[] {
     const parts: StudyProgress[] = [];
     if (study) {
         const skipped = study.skipped ? `, ${study.skipped} of them skipped` : '';
-        parts.push(progress_of('turns', study.graded + study.skipped, study.total, `${study.graded + study.skipped} of ${study.total} drawn turns graded${skipped}`));
+        parts.push(
+            progress_of(
+                'turns',
+                study.graded + study.skipped,
+                study.total,
+                `${study.graded + study.skipped} of ${study.total} drawn turns graded${skipped}`
+            )
+        );
     }
     if (signoff && signoff.total > 0) {
-        parts.push(progress_of('signoff', signoff.answered, signoff.total, `${signoff.answered} of ${signoff.total} proposed labels signed off`));
+        parts.push(
+            progress_of('signoff', signoff.answered, signoff.total, `${signoff.answered} of ${signoff.total} proposed labels signed off`)
+        );
     }
     return parts;
 }
@@ -944,12 +955,19 @@ export interface SignoffChoice extends Choice {
     id: ReviewSignoffRequest['answer'];
 }
 
-/** AGREE or FLIP of the proposed label, on the deck's own keys. There is no SKIP: a batch waits for every answer. */
+/** AGREE or FLIP of the proposed label, on the deck's own keys. There is no SKIP: owned by plugins/laya/laya_bridge/signals.py
+ *  (THE SIGN-OFF) — see the note there. */
 export function signoff_choices(card: Pick<ReviewSignoffCard, 'proposed'>): SignoffChoice[] {
     const [said, other] = card.proposed ? ['YES', 'NO'] : ['NO', 'YES'];
     return [
         { id: 'agree', label: 'AGREE', key: 'A', title: `The answer is ${said}, as proposed`, caption: `The answer is ${said}` },
-        { id: 'flip', label: 'FLIP', key: 'F', title: `The answer is ${other}: the whole batch is rejected`, caption: `It is ${other}: rejects the batch` },
+        {
+            id: 'flip',
+            label: 'FLIP',
+            key: 'F',
+            title: `The answer is ${other}: the whole batch is rejected`,
+            caption: `It is ${other}: rejects the batch`,
+        },
     ];
 }
 
@@ -971,7 +989,7 @@ export const STUDY_NOTE =
     'Drawn at random from your live turns. Grade it from the text alone: what the rack marked, Laya’s score and every other label stay hidden, here and on RECENT.';
 /** What a sign-off asks. */
 export const SIGNOFF_NOTE =
-    'An invented text and one label proposed for it. A random 40 labels stand for their batch: agree with all of them and the batch is accepted, flip one and it is rejected.';
+    'An invented text and one label proposed for it. 40 random texts, one label each, stand for their batch: agree with all of them and the batch is accepted. Flip a label that is wrong or that you cannot call: one flip rejects the batch.';
 
 /** What a grade the study holds is answered with, on the rack's menu and on RECENT. */
 export const STUDY_HELD = 'Held for the blind study';

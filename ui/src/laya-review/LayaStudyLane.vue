@@ -59,7 +59,10 @@
                     <span class="fui-tag fui-tag--warn" :title="SIGNOFF_NOTE">SIGN-OFF</span>
                     <span class="fui-tag">{{ claim.batch }}</span>
                 </div>
-                <div class="lr-text" tabindex="0"><AgentMessage :text="claim.text" mode="full" /></div>
+                <div class="lr-text" tabindex="0">
+                    <p v-if="claim.request" class="ls-request"><span class="lr-label">REQUEST</span> {{ claim.request }}</p>
+                    <AgentMessage :text="claim.text" mode="full" />
+                </div>
             </article>
             <div class="lr-side">
                 <section class="fui-panel lr-verdicts" aria-label="The proposed label">
@@ -259,12 +262,22 @@ async function press<T extends Said>(
 
 function grade(choice: RetestChoice): void {
     const card = turn.value;
-    if (card) void press(card, () => post_review_study(study_request(card, choice)), (data) => data.study?.answer_id);
+    if (card)
+        void press(
+            card,
+            () => post_review_study(study_request(card, choice)),
+            (data) => data.study?.answer_id
+        );
 }
 
 function sign(choice: SignoffChoice): void {
     const card = claim.value;
-    if (card) void press(card, () => post_review_signoff(signoff_request(card, choice)), (data) => data.signoff?.answer_id);
+    if (card)
+        void press(
+            card,
+            () => post_review_signoff(signoff_request(card, choice)),
+            (data) => data.signoff?.answer_id
+        );
 }
 
 /** The bridge hands no card back for either (`review.py` `undo`), so the hand is read again. It comes back in the
@@ -346,5 +359,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', on_key));
     align-items: center;
     gap: 10px;
     margin: 0;
+}
+.ls-request {
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border-radius: 3px;
+    background: var(--lr-tint);
+    color: var(--lr-ink-2);
+    overflow-wrap: anywhere;
 }
 </style>

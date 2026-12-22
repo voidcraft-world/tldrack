@@ -2837,8 +2837,8 @@ onUnmounted(() => {
                                         row.open_work?.held
                                             ? 'Not open — clears the ⚠️; no grade is recorded, this turn is held for the blind study'
                                             : row.open_work?.graded
-                                            ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
-                                            : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
+                                              ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
+                                              : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
                                     "
                                     :aria-label="row.open_work?.held ? 'Not open, clear the mark' : 'Not open, Laya was wrong'"
                                     @click.stop="answer_open_work(row, 'dismiss_open_work')"
@@ -4982,6 +4982,15 @@ span.mark__open-work {
     line-height: 1;
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
 }
+/* The raised strip a row's controls sit on when they lie over its name. */
+.mark__answers,
+.row__actions {
+    padding: 3px 5px;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
+    border-radius: 5px;
+    background: var(--rack-raised);
+    box-shadow: 0 2px 8px #0005;
+}
 /* The ⚠️'s answers: opened by a press, beside the mark, over the name — never a column. The mark's `translate` makes it a
    stacking context, so the answers' own z-index cannot lift them over the name: the mark is lifted while they are open,
    or the name takes every press meant for them. */
@@ -4996,11 +5005,6 @@ span.mark__open-work {
     z-index: 3;
     display: inline-flex;
     gap: 4px;
-    padding: 3px 5px;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
-    border-radius: 5px;
-    background: var(--rack-raised);
-    box-shadow: 0 2px 8px #0005;
 }
 .mark__answer {
     min-width: 28px;
@@ -5106,11 +5110,6 @@ span.mark__open-work {
     align-items: center;
     gap: 4px;
     max-width: 100%;
-    padding: 3px 5px;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
-    border-radius: 5px;
-    background: var(--rack-raised);
-    box-shadow: 0 2px 8px #0005;
     opacity: 0;
     pointer-events: none;
 }

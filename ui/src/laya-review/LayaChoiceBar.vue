@@ -23,6 +23,6 @@
  *  caller's to hear (`review-deck-model.ts` `choice_key`). */
 import type { Choice } from './review-deck-model.ts';
 
-defineProps<{ choices: readonly T[]; label: string; disabled: boolean; explain: boolean }>();
+defineProps<{ choices: readonly (T & Choice)[]; label: string; disabled: boolean; explain: boolean }>();
 const emit = defineEmits<{ choose: [choice: T] }>();
 </script>

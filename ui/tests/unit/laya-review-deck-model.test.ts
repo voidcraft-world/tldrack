@@ -311,7 +311,7 @@ describe('DEAL', () => {
         it('signs a proposed label off by AGREE or FLIP, naming the label it showed', () => {
             const card = {
                 item_id: 'x', surface: 'agent_open_work' as const, case_id: 'case-1', batch: 'batch-1', signal: 'asks_a_question',
-                question: 'Does it ask a question?', proposed: false, text: 'Which one?',
+                question: 'Does it ask a question?', proposed: false, request: null, text: 'Which one?',
             };
             const choices = signoff_choices(card);
             assert.deepEqual(choices.map((c) => [c.id, c.key]), [['agree', 'A'], ['flip', 'F']]);

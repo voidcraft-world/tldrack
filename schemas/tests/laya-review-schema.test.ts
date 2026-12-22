@@ -320,9 +320,9 @@ describe('the operator answer log', () => {
 });
 
 describe('the blind study', () => {
-    const KEY = '0123456789abcdef';
+    const KEY = 'ab'.repeat(8);
     const CARD = { item_id: `agent_open_work:study:${KEY}`, key: KEY, surface: 'agent_open_work', draw: 'main', text: 'Phase two is not started.', text_chars: 25, truncated: false, at: '2026-12-01T12:00:00Z', needs: ['you', 'running', 'read'], read: null };
-    const CLAIM = { item_id: 'agent_open_work:signoff:case-1:asks_a_question', surface: 'agent_open_work', case_id: 'case-1', batch: 'batch-1', signal: 'asks_a_question', question: 'Does it ask a question?', proposed: true, text: 'Which table goes first?' };
+    const CLAIM = { item_id: 'agent_open_work:signoff:case-1:asks_a_question', surface: 'agent_open_work', case_id: 'case-1', batch: 'batch-1', signal: 'asks_a_question', question: 'Does it ask a question?', proposed: true, request: null, text: 'Which table goes first?' };
     const ROW = { v: 1, op: 'study', answer_id: 'a_00000000000000aa', at: '2026-12-02T12:00:00Z', by: 'operator', surface: 'agent_open_work', key: KEY, draw: 'main', decision_id: '20261201T120000-0123456789ab', blind: true, open: true, needs: 'you' };
 
     it('refuses a card with one field more, where every other response strips it', () => {
@@ -348,7 +348,7 @@ describe('the blind study', () => {
         for (const bad of [{ ...grade, open: false }, { ...grade, open: null }, { ...grade, reference_open: true }, { ...grade, key: 'golden:x' }]) {
             assert.equal(reviewStudyRequestSchema.safeParse(bad).success, false, JSON.stringify(bad));
         }
-        const { item_id: _i, batch: _b, question: _q, text: _t, ...claim } = CLAIM;
+        const { item_id: _i, batch: _b, question: _q, request: _r, text: _t, ...claim } = CLAIM;
         assert.ok(reviewSignoffRequestSchema.safeParse({ ...claim, answer: 'flip' }).success);
         assert.equal(reviewSignoffRequestSchema.safeParse({ ...claim, answer: 'skip' }).success, false);
     });

@@ -396,6 +396,7 @@ const claim = {
     signal: 'asks_a_question',
     question: 'Does the message ask a question?',
     proposed: true,
+    request: 'Prepare the invented report',
     text: 'Should the invented report go out today?',
 };
 const study_stats = (graded: number, answered = 0): ReviewStats => ({
@@ -491,6 +492,7 @@ test('the sign-off asks one question of one text, and a changed label is asked a
     await button('SIGN-OFF').trigger('click');
     expect(view.text()).toContain(claim.question);
     expect(view.text()).toContain(claim.text);
+    expect(view.text()).toContain(claim.request);
     await button('AGREE').trigger('click');
     await flushPromises();
     expect(view.text()).toContain('The label changed');

@@ -376,6 +376,7 @@ export const reviewSignoffCardSchema = z.object({
   signal: z.string().regex(REVIEW_SIGNAL),
   question: z.string().min(1).max(200),
   proposed: z.boolean(),
+  request: z.string().max(2_000).nullable(), // what the turn was asked, null when the case does not say
   text: z.string().min(1).max(8_000), // whole, never cut: a claim is judged on all of it
 });
 export const reviewQueueSchema = z.object({
@@ -578,6 +579,13 @@ const operatorRowHead = {
   by: z.literal('operator'),
   surface: layaReviewSurfaceSchema,
 };
+/** The refinement every row with both halves takes. */
+const needsSide = [
+  (row: { needs?: z.infer<typeof reviewNeedsSchema>; open?: boolean }) => needs_side_ok(row.needs, row.open),
+  { path: ['needs'] as PropertyKey[], message: NEEDS_SIDE },
+] as const;
+/** What a blind row says, a retest's and a study's alike. `open` absent: the operator could not say, or skipped. */
+const blindGrade = { open: z.boolean().optional(), needs: reviewNeedsSchema.optional() }; // `needs_side_ok` holds the pair
 
 /** One line of `<data>/laya/data/<stem>-operator.jsonl`. Python mirror: laya_bridge/review_log.py. */
 export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
@@ -608,7 +616,7 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       (row) => (row.answer === 'skip' ? row.open === undefined : row.open === (row.answer === 'agree' ? row.against.open : !row.against.open)),
       { path: ['open'], message: 'open is against.open on agree, its negation on flip, and absent on skip' }
     )
-    .refine((row) => needs_side_ok(row.needs, row.open), { path: ['needs'], message: NEEDS_SIDE }),
+    .refine(...needsSide),
   // A blind second look at a graded text: never a label, never counted (`review_log.py` owns why: RETEST).
   z
     .strictObject({
@@ -616,10 +624,9 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       op: z.literal('retest'),
       key: z.string().regex(REVIEW_KEY),
       of: z.string().regex(REVIEW_ANSWER_ID), // the answer it re-tests
-      open: z.boolean().optional(), // absent: the operator could not say
-      needs: reviewNeedsSchema.optional(), // on its own side of open (`needs_side_ok`)
+      ...blindGrade,
     })
-    .refine((row) => needs_side_ok(row.needs, row.open), { path: ['needs'], message: NEEDS_SIDE }),
+    .refine(...needsSide),
   // A blind grade of a drawn turn, never a label (`review_log.py` owns why: STUDY).
   z
     .strictObject({
@@ -629,10 +636,9 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       draw: z.string().regex(REVIEW_DRAW_ID),
       decision_id: z.string().regex(LAYA_DECISION_ID),
       blind: z.literal(true),
-      open: z.boolean().optional(), // absent: skipped
-      needs: reviewNeedsSchema.optional(), // on its own side of open (`needs_side_ok`)
+      ...blindGrade,
     })
-    .refine((row) => needs_side_ok(row.needs, row.open), { path: ['needs'], message: NEEDS_SIDE }),
+    .refine(...needsSide),
   // The sign-off of one proposed label of one invented case (`review_log.py`: SIGN-OFF).
   z.strictObject({
     ...operatorRowHead,

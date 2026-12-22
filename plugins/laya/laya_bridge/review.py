@@ -481,6 +481,14 @@ def example(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
     return 200, ok_body("Great example saved" if marked else "Great example removed", key=key, great_example=marked)
 
 
+def _append(
+    base: Path, surface: str, row: dict, snap: review_data.Snapshot, loaded: Mapping[str, str] | None, now: datetime | None
+) -> dict:
+    """Write one row to the operator log and answer the stats it leaves. Call it holding `review_log.writing`."""
+    review_log.append(base, surface, row, snap.fold)
+    return review_data.stats(review_data.snapshot(base, surface, loaded=loaded), base, loaded=loaded, now=now)
+
+
 def retest(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
     """POST /review/retest {surface, key, of, open, needs?}: the operator's second, blind look at a text they graded
     (`review_data.py`: THE BLIND RETEST). `open` is true, false, or null for "cannot say"; `needs` rides on its own side of it.
@@ -528,13 +536,10 @@ def retest(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = N
                 said=said,
                 needs=needs,
             )
-            review_log.append(base, surface, written, snap.fold)
-            after = review_data.snapshot(base, surface, loaded=loaded)
+            stats = _append(base, surface, written, snap, loaded, now)
     except Refusal as refusal:
         return refusal_response(refusal, **NO_RETEST)
-    return 200, ok_body(
-        "recorded", retest=review_log.retest_ref(written), stats=review_data.stats(after, base, loaded=loaded, now=now)
-    )
+    return 200, ok_body("recorded", retest=review_log.retest_ref(written), stats=stats)
 
 
 def study(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
@@ -586,13 +591,10 @@ def study(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = No
                 said=said,
                 needs=needs,
             )
-            review_log.append(base, surface, written, snap.fold)
-            after = review_data.snapshot(base, surface, loaded=loaded)
+            stats = _append(base, surface, written, snap, loaded, now)
     except Refusal as refusal:
         return refusal_response(refusal, **NO_STUDY)
-    return 200, ok_body(
-        "recorded", study=review_log.study_ref(written), stats=review_data.stats(after, base, loaded=loaded, now=now)
-    )
+    return 200, ok_body("recorded", study=review_log.study_ref(written), stats=stats)
 
 
 def signoff(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
@@ -622,7 +624,7 @@ def signoff(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
             snap = review_data.snapshot(base, surface, loaded=loaded)
             batches = review_data.signoff_standing(snap)
             wanted = (case_id, signal)
-            claim = next((each for batch in batches for each in batch.sample if (each.case_id, each.signal) == wanted), None)
+            claim = next((each for batch in batches for each in batch.sample if (each.case.id, each.signal) == wanted), None)
             if claim is None:
                 return error_response(
                     409, "not_sampled", "That label is not in its batch's sample: nothing was recorded", **NO_SIGNOFF
@@ -650,16 +652,13 @@ def signoff(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
                 case_id=case_id,
                 signal=signal,
                 proposed=proposed,
-                text_key=claim.text_key,
+                text_key=claim.case.text_key,
                 answer=said,
             )
-            review_log.append(base, surface, written, snap.fold)
-            after = review_data.snapshot(base, surface, loaded=loaded)
+            stats = _append(base, surface, written, snap, loaded, now)
     except Refusal as refusal:
         return refusal_response(refusal, **NO_SIGNOFF)
-    return 200, ok_body(
-        "recorded", signoff=review_log.signoff_ref(written), stats=review_data.stats(after, base, loaded=loaded, now=now)
-    )
+    return 200, ok_body("recorded", signoff=review_log.signoff_ref(written), stats=stats)
 
 
 def rack(
