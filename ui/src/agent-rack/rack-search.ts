@@ -1,4 +1,4 @@
-import type { RackRow } from '../engine/terminal/multi-terminal-layout.ts';
+import { AGENT_ROLE_LABELS, type RackRow } from '../engine/terminal/multi-terminal-layout.ts';
 
 /**
  * The search box's text as one question: trimmed, whitespace collapsed. THE normal form both halves
@@ -48,18 +48,19 @@ export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
 /**
  * Search narrows the list to its matches, each with its context rows (`with_context`).
  *
- * A session row matches when its name and auto title meet every term, or when `chat` (the bridge's
+ * A session row matches when its name, auto title and role meet every term, or when `chat` (the bridge's
  * answer for this query, `RackPayload.chat_search.matches`) names it: its conversation met the rest.
  */
 export function search_rack_rows(rows: readonly RackRow[], query: string, chat: Readonly<Record<string, unknown>> = {}): RackRow[] {
     const terms = query_terms(query);
     if (!terms.length) return [...rows];
-    const matches = rows.filter(
-        (row) =>
-            row.kind === 'session' &&
-            ((row.session !== undefined && Object.hasOwn(chat, row.session)) ||
-                terms.every((term) => `${row.session ?? ''} ${row.auto_name ?? ''}`.toLocaleLowerCase().includes(term)))
-    );
+    const matches = rows.filter((row) => {
+        if (row.kind !== 'session') return false;
+        if (row.session !== undefined && Object.hasOwn(chat, row.session)) return true;
+        const role = row.agent_role ? AGENT_ROLE_LABELS[row.agent_role] : '';
+        const text = `${row.session ?? ''} ${row.auto_name ?? ''} ${role}`.toLocaleLowerCase();
+        return terms.every((term) => text.includes(term));
+    });
     return with_context(rows, matches);
 }
 

@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 from tldrack import paths
 from tldrack import antigravity_hooks, headless
 from tldrack.atomic_store import atomic_write
+from tldrack.session_costs import is_fixer
 from tldrack.session_lineage import prepare_lineage, lineage_args
 from tldrack.codex_usage import CodexUsageReader
 from tldrack.transcript import real_path_of
@@ -1359,6 +1360,8 @@ class ProfileRegistry:
             shell=self.shell_path(),
         )
         stamp = lineage or prepare_lineage()
+        if profile.kind != "shell" and "purpose" not in stamp and is_fixer(session):
+            stamp = {**stamp, "purpose": "fix"}
         argv += lineage_args(session, stamp)
         return argv + (runner_trial_args(session, stamp["id"]) if runner_trial else [])
 

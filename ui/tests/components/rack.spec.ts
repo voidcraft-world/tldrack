@@ -85,6 +85,30 @@ function list() {
     return { view, names, open_history };
 }
 
+test('dedicated launches have searchable role marks alongside status, with the crown taking priority', async () => {
+    const { view, names } = list();
+    const session = (name: string, purpose: 'plan' | 'fix' | 'skill') => ({
+        session: name, live: true, state: 'attention' as const, repo: 'project', lineage: { id: name, purpose },
+    });
+    await update({
+        sessions: [
+            ...rows.sessions,
+            { ...session('vc-2', 'plan'), auto_name: 'Faster first load' },
+            session('renamed', 'fix'),
+            session('audit', 'skill'),
+            { ...session('lead', 'plan'), lead: { run: null, open_decisions: 0 } },
+        ],
+    });
+    const marks = view.findAll('.row__role-mark');
+    expect(marks.map((m) => m.attributes('aria-label')).sort()).toEqual(['Auto-fix', 'Coordinator session', 'Planner', 'Skill run']);
+    expect(new Set(marks.map((m) => m.get('path').attributes('d'))).size).toBe(4);
+    await view.get('input[type=search]').setValue('plan faster');
+    expect(names()).toEqual(['Faster first load']);
+    expect(view.get('.row__role-mark').attributes('title')).toBe('Planner');
+    expect(view.find('.row--session .mark').exists()).toBe(true);
+    view.unmount();
+});
+
 test('an inferred job stays in Services while focused and leaves when an agent reports', async () => {
     const { view, names } = list();
     const job = { session: 'render-all', live: true, state: 'unknown', inferred_job: true, repo: 'project' } as const;

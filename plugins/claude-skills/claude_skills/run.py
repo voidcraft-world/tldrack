@@ -281,7 +281,13 @@ class SkillRunner:
                     return 500, {"code": "replace_failed", "error": failure}
                 replaced = True
             try:
-                argv = profiles.spawn_argv(profile_id, spec.session, str(self._project), extra_args=[spec.prompt])
+                argv = profiles.spawn_argv(
+                    profile_id,
+                    spec.session,
+                    str(self._project),
+                    extra_args=[spec.prompt],
+                    lineage={**profiles.prepare_lineage(), "purpose": "skill"},
+                )
             except KeyError:
                 return 503, {
                     "code": "no_claude_profile",

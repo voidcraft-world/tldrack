@@ -23,6 +23,7 @@
 import { defineAsyncComponent, computed, nextTick, useId, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import {
+    AGENT_ROLE_LABELS,
     build_rack_rows,
     cohort_label_for,
     hold_row_order,
@@ -113,6 +114,9 @@ import {
     mdiCog,
     mdiTuneVariant,
     mdiCrown,
+    mdiFileEdit,
+    mdiLightningBolt,
+    mdiWrench,
     mdiOfficeBuildingOutline,
     mdiPause,
     mdiPauseCircle,
@@ -294,6 +298,7 @@ const summary_counts = computed(() =>
         : ''
 );
 
+const role_icons = { coordinator: mdiCrown, plan: mdiFileEdit, fix: mdiWrench, skill: mdiLightningBolt };
 const session_search = ref('');
 /** The bridge's answer for what the box says now: sessions whose CHAT met the terms their titles
  *  did not. The host asks (`chat-search.ts`); while a newer question is out the last answer stands,
@@ -2645,8 +2650,8 @@ onUnmounted(() => {
                 <input
                     v-model="session_search"
                     type="search"
-                    aria-label="Find a session by name or by what was said"
-                    placeholder="Find a session — name or chat…"
+                    aria-label="Find a session by name, role or chat"
+                    placeholder="Find a session — name, role or chat…"
                     autocomplete="off"
                     spellcheck="false"
                     @keydown.enter="open_history?.(session_search)"
@@ -2836,7 +2841,7 @@ onUnmounted(() => {
                             </span>
                         </span>
 
-                        <span class="row__main">
+                        <span class="row__main" :data-agent-role="row.agent_role">
                             <!-- Family depth indents the row's LEADING part, never the row: a
                              padded row would shift its trailing columns too. The mark steps
                              right `--rack-depth-mark-step` a level, by `translate` — the mark
@@ -2870,13 +2875,13 @@ onUnmounted(() => {
                                 >{{ row.attention_count }} need you</span
                             >
                             <span
-                                v-if="row.lead"
-                                class="row__lead-mark"
+                                v-if="row.agent_role"
+                                class="row__role-mark"
                                 role="img"
-                                aria-label="Coordinator session"
-                                title="Coordinator session"
+                                :aria-label="AGENT_ROLE_LABELS[row.agent_role]"
+                                :title="AGENT_ROLE_LABELS[row.agent_role]"
                             >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrown" /></svg>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons[row.agent_role]" /></svg>
                             </span>
                             <span
                                 v-if="step_warning_of(row)"
@@ -4621,7 +4626,6 @@ onUnmounted(() => {
 }
 /* The name cell uses all remaining width; controls overlay it only while interacting. */
 .row__main {
-    --rack-lead: #ffda78;
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -5073,22 +5077,34 @@ span.mark__open-work {
     opacity: 1;
     pointer-events: auto;
 }
-.row__lead-mark,
+.row__main[data-agent-role='coordinator'] {
+    --rack-role: #ffda78;
+}
+.row__main[data-agent-role='plan'] {
+    --rack-role: #c6abff;
+}
+.row__main[data-agent-role='fix'] {
+    --rack-role: #ffab87;
+}
+.row__main[data-agent-role='skill'] {
+    --rack-role: #86d5ff;
+}
+.row__role-mark,
 .row__star-mark,
 .row__pause-mark {
     display: inline-flex;
     flex: 0 0 auto;
 }
-.row__lead-mark {
-    color: var(--rack-lead);
+.row__role-mark {
+    color: var(--rack-role);
 }
-.row__lead-mark ~ .row__name {
-    color: color-mix(in srgb, var(--rack-lead) 40%, var(--rack-text));
+.row__role-mark ~ .row__name {
+    color: color-mix(in srgb, var(--rack-role) 40%, var(--rack-text));
 }
 .row__star-mark {
     color: var(--rack-star);
 }
-.row__lead-mark svg {
+.row__role-mark svg {
     width: 18px;
     height: 18px;
     fill: currentColor;
