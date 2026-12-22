@@ -107,6 +107,11 @@ class TestBilling:
         assert info == {"logged_in": True, "auth_method": "claude.ai", "api_provider": "firstParty", "subscription": "max"}
         assert headless.billing_of(info) == "subscription"
 
+    def test_only_recognized_tiers_on_max_are_kept(self):
+        auth = json.loads(self.MAX)
+        assert headless.parse_auth_status(json.dumps({**auth, "planTier": "max_20x"}))["plan_tier"] == "max_20x"
+        assert "plan_tier" not in headless.parse_auth_status(json.dumps({**auth, "planTier": "unknown"}))
+
     def test_the_email_never_leaves_the_parse(self):
         assert "x@y.z" not in json.dumps(headless.parse_auth_status(self.MAX))
 

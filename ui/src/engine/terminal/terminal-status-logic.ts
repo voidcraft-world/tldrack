@@ -585,6 +585,9 @@ export interface ProfileInfo {
     cli_found: boolean;
     /** Display model for a kind whose model the bridge cannot read. */
     model_label: string | null;
+    subscription?: string;
+    capacity?: number;
+    five_hour_limit?: boolean;
     /** This profile's OWN account usage — two Claude accounts no longer share
      *  one last-writer-wins slot. Null for antigravity/shell, or before a report. */
     usage: UsageLimits | null;
@@ -675,6 +678,11 @@ export function parse_profiles(value: unknown): ProfileInfo[] | null {
             // Absent counts as found: never disable a launch on missing data.
             cli_found: raw.cli_found !== false,
             model_label: typeof raw.model_label === 'string' && raw.model_label.trim() !== '' ? raw.model_label.trim().slice(0, 40) : null,
+            ...(typeof raw.subscription === 'string' && /^(?:[a-z]{1,24}|max (?:5|20)x)$/.test(raw.subscription)
+                ? { subscription: raw.subscription }
+                : {}),
+            ...(typeof raw.capacity === 'number' && raw.capacity > 0 && raw.capacity <= 10 ? { capacity: raw.capacity } : {}),
+            ...(typeof raw.five_hour_limit === 'boolean' ? { five_hour_limit: raw.five_hour_limit } : {}),
             usage: parse_usage_limits(raw.usage),
             standing: parse_profile_standing(raw.standing),
             ...(typeof raw.paused === 'boolean' ? { paused: raw.paused } : {}),

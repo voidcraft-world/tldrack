@@ -193,6 +193,16 @@ test('a vanished row or a cancelled rename invalidates a pending kill confirmati
     expect(send.mock.calls.filter(([a]) => a === 'kill').map(([, name]) => name)).toEqual(['alpha']);
 });
 
+test('the launch tooltip distinguishes the plan, AUTO weight and five-hour exemption', async () => {
+    const { view } = list();
+    const profile = { ...rows.profiles![0], id: 'a', label: 'A', kind: 'claude' as const, subscription: 'max', capacity: 0.5 };
+    await update({ profiles: [{ ...profile, five_hour_limit: false }] });
+    expect(view.get('.rack__chip').attributes('title')).toContain('claude max · AUTO weight ×0.5 · no 5h cap');
+    await update({ profiles: [profile] });
+    expect(view.get('.rack__chip').attributes('title')).not.toContain('no 5h cap');
+    view.unmount();
+});
+
 test('launch requests name the chosen profile and directory, then a detached feed disables them', async () => {
     const { view } = list();
     const path = '/work/docs';

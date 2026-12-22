@@ -484,8 +484,9 @@ def status_text(
     stalled: Mapping[str, Any] | None = None,
     wait: Mapping[str, Any] | None = None,
     hold: Mapping[str, Any] | None = None,
+    accounts: Iterable[str] = (),
 ) -> str:
-    lines = [ROLE, ""]
+    lines = [ROLE, *accounts, ""]
     if run is None:
         lines.append("You lead no run.")
         lines.append(f"merge: {merge} · {merge_line(merge)}")

@@ -64,6 +64,30 @@ The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) 
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,
 and holds every switch below.
 
+## Which account gets the next session?
+
+`tldrack profiles --routing` shows the same account order a coordinator sees in
+`tldrack lead status`. Read each percentage as **remaining**. A question mark means
+the rack has no current reading. The launch chips show **used** percentages.
+Hover over a chip for the plan and limits.
+
+The rack reads Claude's plan from `claude auth status` at startup for active profiles
+and again during billing checks. Codex supplies its plan with its last live quota
+reading. The bridge exposes recognized plan names only. The plan name alone cannot
+establish whether a five-hour cap applies.
+
+If you know an account has no five-hour cap, add `"five_hour_limit": false` to
+that profile in [profiles.json](#individual-path-overrides) and restart the bridge.
+Remove the field to return to the default. A live five-hour meter always takes
+precedence. Weekly limits, actual cutoffs and work already running still count.
+A manual reset counts once the provider reports the new usage.
+
+AUTO uses a relative weight of 0.25 for Max 5x alongside an enabled Max 20x,
+based on the ratio of their tier labels. Other profiles default to 1. Set
+`"capacity": 0.5`, for example, to give a profile half the standard weight.
+An explicit weight wins. A coordinator's configured `routing.json` order and
+quota floors still take precedence over AUTO.
+
 ## Running lighter
 
 **Settings → Features** lists what each part costs and what changes when you turn it off.

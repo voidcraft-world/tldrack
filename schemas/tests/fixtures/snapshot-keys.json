@@ -10,7 +10,7 @@
     "usage_limits": "after the first statusline report that carries usage windows (usage.py)",
     "clients": "while a rack surface has reported itself on screen within the presence TTL (presence.py)",
     "state_sources": "after the first public read of `claude agents --json` (agents_cli.py)",
-    "profiles": "on a bridge with launch profiles (profiles.py): its presence is the /spawn capability",
+    "profiles": "on a bridge with launch profiles (profiles.py): its presence is the /spawn capability. Rows include subscription, capacity and five_hour_limit",
     "launch_pick": "beside `profiles`: where `profile: auto` would launch now (launch_pick.py)",
     "restorable": "when a recorded session could be restored (session_records.py); omitted at 0",
     "for_you_rev": "with rack.sqlite, the revision of the operator checklist and the local day",

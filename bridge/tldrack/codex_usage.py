@@ -23,7 +23,7 @@ TAIL_BYTES = 512 * 1024
 WINDOWS = {300: "five_hour", 10080: "seven_day"}
 
 
-def parse_codex_usage(row: object) -> tuple[float, dict] | None:
+def parse_codex_usage(row: object) -> tuple[float, dict, str | None] | None:
     if not isinstance(row, dict) or row.get("type") != "event_msg":
         return None
     payload = row.get("payload")
@@ -50,10 +50,13 @@ def parse_codex_usage(row: object) -> tuple[float, dict] | None:
         if not 0 <= used <= 100:
             continue
         windows[WINDOWS[duration]] = {"used_percentage": float(used), "resets_at": float(resets)}
-    return (at, windows) if windows else None
+    plan = limits.get("plan_type")
+    return (at, windows, plan if isinstance(plan, str) else None) if windows else None
 
 
-def read_usage_tail(path: Path) -> tuple[float, dict] | None:
+def read_usage_tail(path: Path) -> tuple[float, dict, str | None] | None:
+    from voidcraft_world_bridge.shape import typed
+
     with path.open("rb") as handle:
         size = handle.seek(0, 2)
         handle.seek(max(0, size - TAIL_BYTES))
@@ -64,7 +67,7 @@ def read_usage_tail(path: Path) -> tuple[float, dict] | None:
         if b'"token_count"' not in line:
             continue
         try:
-            reading = parse_codex_usage(json.loads(line))
+            reading = parse_codex_usage(typed(json.loads(line), dict, {}))
         except (ValueError, UnicodeDecodeError):
             continue
         if reading is not None:
@@ -79,8 +82,12 @@ class CodexUsageReader:
         self._roots: dict[str, tuple[float, dict]] = {}
 
     def get(self, config_dir: str | None) -> dict | None:
+        return self.account(config_dir)[0]
+
+    def account(self, config_dir: str | None) -> tuple[dict | None, str | None]:
+        """Usage and plan from the same account event. Both expire with its last window."""
         if not config_dir:
-            return None
+            return None, None
         with self._lock:
             now = self._clock()
             checked, cached = self._roots.get(config_dir, (float("-inf"), {}))
@@ -113,7 +120,7 @@ class CodexUsageReader:
                 self._roots[config_dir] = (now, cached)
             readings = [entry[1] for entry in cached.values() if entry[1] is not None]
             if not readings:
-                return None
-            at, windows = max(readings, key=lambda reading: reading[0])
+                return None, None
+            at, windows, plan = max(readings, key=lambda reading: reading[0])
             live = {name: dict(window) for name, window in windows.items() if window["resets_at"] > now}
-            return {**live, "age_seconds": round(max(0, now - at), 1)} if live else None
+            return ({**live, "age_seconds": round(max(0, now - at), 1)}, plan) if live else (None, None)

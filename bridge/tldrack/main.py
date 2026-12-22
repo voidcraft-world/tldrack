@@ -210,7 +210,7 @@ from tldrack.agents_cli import PublicStatus
 from tldrack.permission_ledger import PermissionLedger
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
-from tldrack.launch_pick import pick_launch_profile
+from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
@@ -244,7 +244,6 @@ from tldrack.profiles import (
     PROMPT_KINDS,
     RUNNER_KINDS,
     ProfileRegistry,
-    auth_status,
     claude_relay_transport,
     codex_reply_command,
     install_hooks,
@@ -1714,7 +1713,6 @@ def build_status_handler(
                         profile_summaries,
                         sessions,
                         time.time(),
-                        profiles.capacities(),
                     ).as_wire()
                 }
                 if profile_summaries is not None
@@ -2556,8 +2554,7 @@ def build_status_handler(
 
     def ranked_profiles() -> list[str]:
         pick = snapshot_payload().get("launch_pick") or {}
-        ranking = [c for c in pick.get("ranking") or [] if isinstance(c, dict)]
-        return [c["id"] for c in ranking if not c.get("spent")] + [c["id"] for c in ranking if c.get("spent")]
+        return [row["id"] for row in ranked_accounts(pick)]
 
     # The decision inbox (rung 2) stands alone; the LEAD is its first source and needs the profiles.
     decision_inbox = Inbox(rack_db) if rack_db is not None else None
@@ -2623,6 +2620,7 @@ def build_status_handler(
                 rows=lambda: snapshot_payload().get("sessions") or [],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
+                accounts=lambda: account_lines(snapshot_payload(), time.time()),
                 kind_of=profiles.kind_of,
                 prepare_lineage=profiles.prepare_lineage,
                 spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None, runner_trial=False: (
@@ -5839,6 +5837,8 @@ def start_status_server(
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
+    if profiles is not None:
+        threading.Thread(target=profiles.probe_subscriptions, daemon=True, name="subscription-labels").start()
     if handler.reviews is not None:
         # After the bind: a second bridge that could not have this port must not end the first one's reviews.
         open_reviews(handler.reviews)
@@ -7169,6 +7169,7 @@ def install_hooks_for(registry: ProfileRegistry, install_id: str, status_port: i
 
 
 @main.command(name="profiles")
+@click.option("--routing", is_flag=True, help="Show live plan limits, load and AUTO order as a coordinator sees them.")
 @click.option(
     "--install-hooks",
     "install_id",
@@ -7180,7 +7181,7 @@ def install_hooks_for(registry: ProfileRegistry, install_id: str, status_port: i
 @click.option(
     "--status-port", default=None, type=int, help="Status listener port (env TLDRACK_STATUS_PORT). [default: --port + 1]"
 )
-def profiles_command(install_id: str | None, port: int, status_port: int | None) -> None:
+def profiles_command(install_id: str | None, port: int, status_port: int | None, routing: bool) -> None:
     """List the launch profiles `+ NEW` / `+ WORKTREE` can start (profiles.py).
 
     Each line says whether the CLI is installed, whether that account's hooks
@@ -7189,6 +7190,14 @@ def profiles_command(install_id: str | None, port: int, status_port: int | None)
     what `--install-hooks` fixes.
     """
     status_port = resolve_status_port(port, status_port)
+    if routing:
+        if install_id is not None:
+            raise click.UsageError("Choose --routing or --install-hooks")
+        snapshot = fetch_snapshot(status_port)
+        if snapshot is None:
+            raise click.ClickException("No live rack. Run tldrack up to see routing.")
+        click.echo("\n".join(account_lines(snapshot, time.time())) or "No available agent profiles")
+        return
     registry = load_profiles(log=lambda message: click.echo(message, err=True))
 
     if install_id is not None:
@@ -7196,18 +7205,22 @@ def profiles_command(install_id: str | None, port: int, status_port: int | None)
 
     click.echo(f"tldrack: {len(registry.ids())} launch profiles ({registry.source}: {resolve_profiles_path()})")
     missing = []
-    for profile_id in registry.ids():
+    auth_by_id = {pid: (registry.auth_info(pid) or {}).get("signed_in") for pid in registry.ids()}
+    for account in registry.summary(status_port, HOOK_EVENTS_BY_KIND):
+        profile_id = account["id"]
         profile = registry.get(profile_id)
-        cli = registry.cli_path(profile_id)
-        hooks = registry.hooks_ok(profile, status_port, HOOK_EVENTS_BY_KIND)
-        auth = auth_status(profile, cli)
+        hooks = account["hooks_ok"]
+        auth = auth_by_id[profile_id]
+        plan = f"  {account['subscription']}" if account["subscription"] else ""
+        if account["five_hour_limit"] is False:
+            plan += "  no 5h cap"
         marker = "*" if profile_id == registry.default_id else " "
         # Only where it differs: the AUTO weight (launch_pick.py) of a smaller plan.
-        capacity = f"  ×{profile.capacity:g}" if profile.capacity != 1.0 else ""
+        capacity = f"  ×{account['capacity']:g}" if account["capacity"] != 1.0 else ""
         click.echo(
             f" {marker} {profile_id:<18} {profile.label:<10} {profile.kind:<11}"
-            f" cli {_mark(cli is not None)}  hooks {_mark(hooks)}  auth {_mark(auth)}"
-            f"  {profile.config_dir or ''}{capacity}"
+            f" cli {_mark(account['cli_found'])}  hooks {_mark(hooks)}  auth {_mark(auth)}"
+            f"  {profile.config_dir or ''}{plan}{capacity}"
         )
         if hooks is False:
             missing.append(profile_id)
