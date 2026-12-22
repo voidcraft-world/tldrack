@@ -23,6 +23,7 @@ import {
     offers_lead_runner,
     place_of,
     plan_tiles,
+    run_as_options,
     session_label,
     type PlanSessionRow,
 } from '../../src/plans/plans-model.ts';
@@ -249,6 +250,30 @@ describe('the PLANS page\'s verbs', () => {
         // Switched off between the poll and the press: the bridge's own words reach the notice.
         const off = 'the script runner is off for this rack: switch it on in Settings first';
         assert.deepEqual(await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(400, { ok: false, error: off }, [])), { ok: false, error: off });
+    });
+
+    test('RUN AS offers AUTO and the two strongest families, each with workers the bridge accepts', () => {
+        const families = ['haiku', 'sonnet', 'opus', 'fable'];
+        const lead = (worker_model: string | null) => ({ runs: [], models: { model: 'fable', worker_model, families } });
+        const rows: PlanSessionRow[] = ['claude-opus-5-5', 'claude-opus-5-6', 'claude-fable-5-2', 'gpt-5-codex', null].map((model, n) => ({ session: `vc-${n}`, model }));
+        const options = run_as_options(lead('opus'), rows);
+        assert.deepEqual(options.map(({ label, workers, pair }) => [label, workers, pair]), [
+            ['Auto', 'your default models', undefined],
+            ['Fable 5.2', 'workers Opus 5.6', { model: 'fable', worker_model: 'opus' }],
+            // Opus cannot lead Opus, so its workers step down one family; no live session says which Sonnet.
+            ['Opus 5.6', 'workers Sonnet', { model: 'opus', worker_model: 'sonnet' }],
+        ]);
+        // A weaker standing worker model is kept, a pinned id too, and a split switched off stays off.
+        assert.deepEqual(run_as_options(lead('haiku'), []).map((row) => row.pair?.worker_model), [undefined, 'haiku', 'haiku']);
+        assert.deepEqual(run_as_options(lead('claude-opus-5-5'), []).map((row) => row.pair?.worker_model), [undefined, 'claude-opus-5-5', 'sonnet']);
+        assert.deepEqual(run_as_options(lead(null), []).map((row) => row.pair?.worker_model), [undefined, null, null]);
+        // A bridge that keeps no pair has nothing to choose from.
+        assert.deepEqual(run_as_options({ runs: [] }, rows).map((row) => row.id), ['auto']);
+        // The pair survives every hop's schema, and AUTO sends none.
+        const request = lead_plan_request(A, false, options[2].pair);
+        assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'sonnet' });
+        assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request);
+        assert.deepEqual(lead_plan_request(A, false, options[0].pair), { profile: 'auto', plan: A });
     });
 
     test('COORDINATOR+RUNNER is drawn only while the runner is on and the bridge launches a COORDINATOR', () => {

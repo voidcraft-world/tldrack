@@ -14,6 +14,7 @@ import type { LeadRun, LeadState } from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { fork_offers } from '../agent-rack/launch-fork.ts';
 import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
+import { format_model_name } from '../engine/terminal/terminal-status-logic.ts';
 import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
@@ -21,6 +22,8 @@ export interface PlanSessionRow {
     session: string;
     state?: string;
     auto_name?: string;
+    /** The Claude model id it last ran on, as the bridge read it. */
+    model?: string | null;
     lineage?: { id: string } | null;
     lead?: { run: string | null } | null;
     worker?: { run: string; step: string } | null;
@@ -114,12 +117,61 @@ export function offers_lead_runner(lead: LeadState | null | undefined, runner_on
     return fork_offers({ lead_available: !!lead, runner_on, eligible: true }).lead_runner;
 }
 
+/** One choice in START COORDINATOR's RUN AS row. */
+export interface RunAs {
+    id: string;
+    label: string;
+    /** What the coordinator's workers run on, in words. */
+    workers: string;
+    /** The pair this launch asks for; absent on AUTO, which leaves the standing pair and may pick a Codex account. */
+    pair?: { model: string; worker_model: string | null };
+}
+
+/** `opus` → `Opus 5.6`: a family with the newest version a live session reports, or its bare name when none runs it.
+ *  The launch sends the family, and the CLI resolves it to its latest, so a version here is a reading, never a pin. */
+export function family_label(family: string, sessions: readonly PlanSessionRow[]): string {
+    const name = format_model_name(family) ?? family;
+    const seen = sessions.flatMap((row) => format_model_name(row.model) ?? []).filter((label) => label.startsWith(`${name} `));
+    return seen.sort((left, right) => left.localeCompare(right, 'en', { numeric: true })).at(-1) ?? name;
+}
+
+/**
+ * What a plan's coordinator can run as: AUTO, then the two strongest Claude families, strongest first. The workers keep the
+ * standing worker model while it is weaker than the coordinator's, else take the next family down, because the
+ * bridge refuses any other pair. Owned by `bridge/tldrack/lead/models.py` — see the note there.
+ */
+export function run_as_options(lead: LeadState | null | undefined, sessions: readonly PlanSessionRow[]): RunAs[] {
+    const auto: RunAs = { id: 'auto', label: 'Auto', workers: 'your default models' };
+    const models = lead?.models;
+    if (!models) return [auto];
+    const { families, worker_model: standing } = models;
+    const family_of = (model: string): string | undefined => families.find((family) => model.split('-').includes(family));
+    const strongest = families.slice(1).slice(-2).reverse();
+    return [
+        auto,
+        ...strongest.map((family): RunAs => {
+            const tier = families.indexOf(family);
+            const standing_family = standing === null ? undefined : family_of(standing);
+            const keeps = standing === null || (standing_family !== undefined && families.indexOf(standing_family) < tier);
+            const worker_model = keeps ? standing : families[tier - 1];
+            const worker_family = worker_model === null ? undefined : family_of(worker_model);
+            return {
+                id: family,
+                label: family_label(family, sessions),
+                workers: worker_family ? `workers ${family_label(worker_family, sessions)}` : "workers on the account's model",
+                pair: { model: family, worker_model },
+            };
+        }),
+    ];
+}
+
 /**
  * The body for START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: a coordinator on AUTO that starts on the plan `key`
- * names. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm.
+ * names. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm, and
+ * a model pair only when RUN AS named one.
  */
-export function lead_plan_request(key: string, runner_trial: boolean): LeadLaunchRequest {
-    return runner_trial ? { profile: 'auto', plan: key, runner_trial: true } : { profile: 'auto', plan: key };
+export function lead_plan_request(key: string, runner_trial: boolean, pair?: RunAs['pair']): LeadLaunchRequest {
+    return { profile: 'auto', plan: key, ...(runner_trial ? { runner_trial: true as const } : {}), ...pair };
 }
 
 export interface AskTarget {

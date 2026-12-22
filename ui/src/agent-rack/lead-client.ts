@@ -502,6 +502,9 @@ export interface LeadLaunchRequest {
     plan?: string;
     /** COORDINATOR+RUNNER: the coordinator starts in the script runner trial (`launch-fork.ts`). */
     runner_trial?: true;
+    /** RUN AS: this launch's model pair over the standing one; absent leaves it (`bridge/tldrack/lead/models.py`). */
+    model?: string | null;
+    worker_model?: string | null;
 }
 
 /** The `'lead'` action's JSON value, re-validated on every hop; null for anything else. */

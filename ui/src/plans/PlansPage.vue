@@ -5,7 +5,8 @@
  * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
  * - **Coordinator**: START COORDINATOR starts a coordinator that already has the plan, so it does not ask for one. It
- *   starts an agent on an account, so it takes two presses. While the operator has the script runner
+ *   starts an agent on an account, so it takes two presses: the first opens RUN AS, the second picks the model
+ *   and starts it (`plans-model.ts` `run_as_options`). While the operator has the script runner
  *   on, COORDINATOR+RUNNER beside it starts that same coordinator in the runner's trial (when it is drawn: owned by
  *   `agent-rack/launch-fork.ts` — see the note there).
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
@@ -49,8 +50,10 @@ import {
     matching_plans,
     offers_lead_runner,
     plan_tiles,
+    run_as_options,
     type PlanSessionRow,
     type PlanTile,
+    type RunAs,
 } from './plans-model.ts';
 
 const POLL_MS = 4000;
@@ -128,12 +131,18 @@ const tiles = computed(() => ({
     finished: matching_plans(all_tiles.value.finished, query.value),
 }));
 const matches = computed(() => tiles.value.running.length + tiles.value.finished.length);
-watch(query, arm.disarm);
+watch(query, () => {
+    arm.disarm();
+    run_as.value = null;
+});
 
 function remember_done(event: Event): void {
     if (!searching.value && event.currentTarget instanceof HTMLDetailsElement) done_open.value = event.currentTarget.open;
 }
 
+/** The plan whose RUN AS row is open, and which of its two buttons opened it. */
+const run_as = ref<{ key: string; runner_trial: boolean } | null>(null);
+const run_as_choices = computed(() => run_as_options(lead.value, sessions.value));
 const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
@@ -256,25 +265,35 @@ async function copy_path(tile: PlanTile): Promise<void> {
     notice.value = { text: `Copied ${tile.plan.path}`, bad: false, copy: null };
 }
 
-/** START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER. Each arms on its own, so the second press starts the
- *  one the first press named. */
-function lead_plan(tile: PlanTile, runner_trial = false): void {
-    arm.press(`${runner_trial ? 'lead-runner' : 'lead'}\u0000${tile.plan.key}`, () => {
-        void post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial)).then((result) => {
-            const trial = runner_trial ? ' in the script runner trial' : '';
-            notice.value = result.ok
-                ? {
-                      text: `Coordinator started${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
-                      bad: false,
-                      copy: null,
-                  }
-                : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
-            void poll();
-        });
-    });
+const choosing = (tile: PlanTile, runner_trial: boolean): boolean =>
+    run_as.value?.key === tile.plan.key && run_as.value.runner_trial === runner_trial;
+
+/** START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: open RUN AS for it, or close it again. */
+function choose_run_as(tile: PlanTile, runner_trial = false): void {
+    arm.disarm();
+    run_as.value = choosing(tile, runner_trial) ? null : { key: tile.plan.key, runner_trial };
+}
+
+/** The second press: start what the first one named, on the model this one names. */
+async function lead_plan(tile: PlanTile, choice: RunAs): Promise<void> {
+    if (run_as.value?.key !== tile.plan.key) return;
+    const { runner_trial } = run_as.value;
+    run_as.value = null;
+    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice.pair));
+    const as = choice.pair ? ` as ${choice.label}` : '';
+    const trial = runner_trial ? ' in the script runner trial' : '';
+    notice.value = result.ok
+        ? {
+              text: `Coordinator started${as}${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
+              bad: false,
+              copy: null,
+          }
+        : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
+    void poll();
 }
 
 function forget_plan(tile: PlanTile): void {
+    run_as.value = null;
     arm.press(`forget\u0000${tile.plan.key}`, () => {
         void post_plan_forget(base_url, tile.plan.key).then((result) => {
             notice.value = result.ok
@@ -289,7 +308,7 @@ function forget_plan(tile: PlanTile): void {
     });
 }
 
-const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean => arm.armed.value === `${kind}\u0000${tile.plan.key}`;
+const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `${kind}\u0000${tile.plan.key}`;
 </script>
 
 <template>
@@ -460,38 +479,31 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                         ><span>pushed {{ tile.pushed }}</span>
                         <span v-if="tile.on_it.length > 0">on it: {{ tile.on_it.join(', ') }}</span>
                     </div>
-                    <div class="plans__acts">
+                    <div class="plans__acts" @keydown.esc="run_as = null">
                         <button
                             type="button"
                             class="plans__btn"
-                            :class="{ 'plans__btn--armed': armed('lead', tile) }"
+                            :class="{ 'plans__btn--open': choosing(tile, false) }"
+                            :aria-expanded="tile.run ? undefined : choosing(tile, false)"
                             :disabled="!!tile.run"
                             :title="
-                                tile.run
-                                    ? `COORDINATOR run ${tile.run.id} is already on this plan`
-                                    : armed('lead', tile)
-                                      ? 'Press again: this starts an agent on one of your accounts'
-                                      : 'Start a coordinator with this plan'
+                                tile.run ? `COORDINATOR run ${tile.run.id} is already on this plan` : 'Start a coordinator with this plan'
                             "
-                            @click="lead_plan(tile)"
+                            @click="choose_run_as(tile)"
                         >
-                            {{ tile.run ? `COORDINATOR ${tile.run.id}` : armed('lead', tile) ? 'START NOW?' : 'START COORDINATOR' }}
+                            {{ tile.run ? `COORDINATOR ${tile.run.id}` : 'START COORDINATOR' }}
                         </button>
                         <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
-                        <!-- The armed label is no wider than the resting one, so arming never wraps the row under it. -->
                         <button
                             v-if="lead_runner && !tile.run"
                             type="button"
                             class="plans__btn"
-                            :class="{ 'plans__btn--armed': armed('lead-runner', tile) }"
-                            :title="
-                                armed('lead-runner', tile)
-                                    ? 'Press again: this starts an agent on one of your accounts, in the script runner trial'
-                                    : 'Start a coordinator with this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial.'
-                            "
-                            @click="lead_plan(tile, true)"
+                            :class="{ 'plans__btn--open': choosing(tile, true) }"
+                            :aria-expanded="choosing(tile, true)"
+                            title="Start a coordinator with this plan, in the script runner trial (experimental): it may also hand the rack one Node script (tldrack run). Its workers are not in the trial."
+                            @click="choose_run_as(tile, true)"
                         >
-                            {{ armed('lead-runner', tile) ? 'START IT?' : 'COORDINATOR+RUNNER' }}
+                            COORDINATOR+RUNNER
                         </button>
                         <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
                             COPY PATH
@@ -509,6 +521,23 @@ const armed = (kind: 'lead' | 'lead-runner' | 'forget', tile: PlanTile): boolean
                         >
                             {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
                         </button>
+                        <div v-if="!tile.run && run_as?.key === tile.plan.key" class="plans__run-as" role="group" aria-label="Run as">
+                            <span class="plans__run-as-label">RUN AS</span>
+                            <button
+                                v-for="choice in run_as_choices"
+                                :key="choice.id"
+                                type="button"
+                                class="plans__btn plans__btn--choice"
+                                :title="
+                                    choice.pair
+                                        ? `Starts now on a Claude account: the coordinator on ${choice.label}, ${choice.workers}`
+                                        : 'Starts now on the freest Claude or Codex account, on your default models'
+                                "
+                                @click="lead_plan(tile, choice)"
+                            >
+                                <b>{{ choice.label }}</b><small>{{ choice.workers }}</small>
+                            </button>
+                        </div>
                     </div>
                 </article>
             </div>
@@ -766,6 +795,34 @@ summary.plans__h {
 .plans__btn--quiet {
     color: var(--rack-muted, #b5bdc6);
     margin-left: auto;
+}
+.plans__btn--open {
+    border-color: rgba(244, 247, 255, 0.6);
+    background: rgba(244, 247, 255, 0.14);
+}
+/* RUN AS takes its own line under the buttons, so opening it moves none of them. */
+.plans__run-as {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.plans__run-as-label {
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+    color: var(--rack-muted, #b5bdc6);
+}
+.plans__btn--choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 6px 10px;
+    letter-spacing: 0.02em;
+}
+.plans__btn--choice small {
+    color: var(--rack-muted, #b5bdc6);
 }
 /* The armed amber every armed control on the rack wears: look at this before the second press. */
 .plans__btn--armed {

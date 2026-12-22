@@ -83,7 +83,7 @@ test('changing the request disarms a pending launch and a rejected import leaves
     expect(page.get('[role=alert]').text()).toContain('by hand');
 });
 
-test('search reveals completed plans, distinguishes no matches and cancels an armed launch', async () => {
+test('search reveals completed plans, distinguishes no matches and closes an open RUN AS', async () => {
     const mirrored = [false, true].map((done) => ({
         key: done ? 'aaaaaaaaaaaaaaaa' : 'bbbbbbbbbbbbbbbb',
         path: done ? '/archive/old.html' : '/current/new.html',
@@ -101,7 +101,7 @@ test('search reveals completed plans, distinguishes no matches and cancels an ar
     const search = page.get('input[type=search]');
     expect(page.get('details').attributes('open')).toBeUndefined();
     await page.get('button[title="Start a coordinator with this plan"]').trigger('click');
-    expect(page.text()).toContain('START NOW?');
+    expect(page.text()).toContain('RUN AS');
     await search.setValue('/ARCHIVE');
     expect(page.get('details').attributes('open')).toBeDefined();
     expect(page.get('article').text()).toContain('Archived work');
@@ -112,7 +112,7 @@ test('search reveals completed plans, distinguishes no matches and cancels an ar
     await page.get('button[aria-label="Clear search"]').trigger('click');
     expect(page.findAll('article')).toHaveLength(2);
     expect(page.get('details').attributes('open')).toBeUndefined();
-    expect(page.text()).not.toContain('START NOW?');
+    expect(page.text()).not.toContain('RUN AS');
     await search.setValue('new work');
     expect(page.get('article').text()).toContain('new.html');
     await search.trigger('keydown', { key: 'Escape' });
