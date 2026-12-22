@@ -18,13 +18,17 @@ POST /plugin/agent-canvas/drawn {session, rev, diagrams, failed: [{index, messag
 POST /plugin/agent-canvas/reply {session, rev?, answers: {id: value}} → 200 delivered · 202 queued
 POST /plugin/agent-canvas/reply {session, rev?, answer, question?}    → the same, one value
 POST /plugin/agent-canvas/artifacts/register {session, path} → saves a file on the session's shelf (native callers)
-GET  /plugin/agent-canvas/artifact?key=<key>&id=<id> → a sandboxed viewer for one saved file
+GET  /plugin/agent-canvas/artifact?key=<key>&id=<id>[&revision=<rev>][&base=<rev>] → a sandboxed viewer for one saved file; with `base`, CHANGES against that older version
+POST /plugin/agent-canvas/artifacts/seen {key, id, revision, base} → {artifact}: the versions the shelf keeps for CHANGES (the rack page only)
+POST /plugin/agent-canvas/artifacts/comment {key, id, revision, notes: [{note, place, older?}]} → 200 delivered · 202 queued: the operator's comments (the rack page only)
 GET  /plugin/agent-canvas/mermaid.js               → the vendored Mermaid bundle
 ```
 
 Ideas taken from [Lavish](https://github.com/kunchenguid/lavish-axi) (agent-written HTML, reviewed
 and answered in a browser) and [OpenUI](https://github.com/thesysdev/openui) (a registered component
-library the model is told about and the runtime validates). No code or dependency from either.
+library the model is told about and the runtime validates), and from
+[PeerSpec](https://github.com/stefan-foo/peer-spec) (comments pinned to a place in the page). No code or
+dependency from any of them.
 
 ## Enabling
 
@@ -204,15 +208,38 @@ file registers itself through the nudge hook.
 
 `artifacts.py` is the storage boundary: the session's starting workspace only, regular files, no
 hidden path parts, no symlinks, 8 MiB a file, 32 files a session. Copies and their index live in
-`<canvas dir>/artifacts/<key>/`. Registering the same relative path again replaces it; unchanged
-bytes are a no-op. A deleted source, a bridge restart or a renamed session keeps the copy, and
-nothing deletes copies automatically.
+`<canvas dir>/artifacts/<key>/`. Registering the same relative path again makes a new version; unchanged
+bytes are a no-op. A deleted source, a bridge restart or a renamed session keeps the copy. Beside the
+newest version the shelf keeps at most two older ones, the last one the operator looked at and the one
+CHANGES compares with, and drops the rest (that file's docstring owns why).
 
 `GET /artifact` serves a trusted viewer, never the raw file. `artifact_page.py` and
 `assets/artifact-viewer.js` own the isolation: HTML runs in an opaque-origin `allow-scripts` sandbox
 whose CSP blocks network requests, external assets, forms and nested frames; it cannot navigate the
 parent, open popups or download. A page that exports a picture hands it to the viewer, which saves
 PNG, JPEG and WebP only, after a click. PDFs are download-only. Registration refuses every browser caller.
+
+### Comments
+
+In the rack's preview, **POINT** turns a press into a comment: press a part of the page or select text,
+write the note beside it, repeat, then **SEND** them all at once. In a text file a comment names its line,
+in a picture its spot, and **COMMENT ON FILE** takes any file, a PDF too. While POINT is on, the page's own
+buttons and links do nothing. Unsent notes stay in the browser through a close or a reload, and the preview
+holds its version until they are sent or removed; a newer one waits behind its own button.
+
+One short comment is typed to the agent as one line, `artifact › my comment on '<file>', "<quote>" (…) → <note>`.
+More, or a note with line breaks, is kept whole in a Markdown file in the bridge's
+state directory, and the line names it.
+`comments.py` owns the format, which words are the operator's and which the page's, and the queue.
+
+### Changes
+
+A file with an older version worth comparing opens with **NOW | CHANGES | BEFORE**. CHANGES lists what was
+added, removed or reworded since the operator last looked, or since the version they commented on, and
+outlines it in the page; a press on an entry scrolls to it. HTML is compared by the text and pictures it
+shows, so a page drawn by script works and a reformatted source is no change. Text files are compared by
+line. A picture has NOW and BEFORE only. Which version is the older one: owned by
+`ui/src/agent-rack/canvas-artifacts.ts` — see the note there.
 
 ## Prompt images
 
@@ -241,9 +268,10 @@ sessions by name, so every route resolves name → key with one `tmux display-me
 
 `delivery.py` owns the gate and its reasons. An answer is QUEUED, never dropped and never typed
 blind, while the agent is working, while a permission dialog or a terminal question is up (Enter
-would confirm it), while a draft sits in the input box, or when the pane holds no Claude prompt.
-The watcher (`desk.py`, every 1.5 s) retries until it is safe; an answer waits at most 10 minutes,
-and a second click replaces a queued one.
+would confirm it), while a draft sits in the input box, or when the pane holds no empty Claude or
+Codex prompt. The watcher (`desk.py`, every 1.5 s) retries until it is safe; an answer waits at most
+10 minutes, and a second click replaces a queued one. Artifact comments go through the same gate from a
+queue of their own (`comments.py`): they wait up to a day, in order, and none replaces another.
 
 ## Security
 
@@ -261,6 +289,10 @@ and a second click replaces a queued one.
 - **`/reply` is narrowed to the bridge's own origin** (`plugin.py` `same_origin`), on top of the
   host's guards: it types into an agent, and no other page on this machine may. `/drawn` is narrowed
   the same way: its message is printed to an agent by the check hook.
+- **An artifact cannot comment.** It can say where the operator pressed, no more: the note and SEND are
+  the rack page's, outside the sandbox. The place is quoted, bounded and introduced to the agent as the
+  page's text, and page text a shell would act on is never typed (`comments.py`). `/artifacts/comment` and `/artifacts/seen` take the bridge's own pages and the operator's
+  `allowed_origins`, and a sandboxed page's origin is neither.
 - **The hook routes take native callers only.** A symlinked canvas is refused, keys are digits and
   one dash, and reads stop at 256 KiB.
 
@@ -268,7 +300,11 @@ and a second click replaces a queued one.
 
 - **Over a tailnet** the page renders but answers are refused: the host's Origin guard does not
   admit that origin. The page says to answer in the terminal; ◧ DRAW says the same beside the button.
-- **State is in memory.** A bridge restart forgets queued answers (`busy_reasons` names them first).
+- **Queued answers are in memory.** A bridge restart forgets them (`busy_reasons` names them first).
+  Queued comments are kept in the bridge's state directory and survive one.
+- **POINT is in the rack's preview only.** A preview in its own tab, or in the canvas page's fallback
+  shelf, has no rack around it to send from. The own tab still shows CHANGES.
+- **CHANGES does not compare style or script.** It says so, and BEFORE shows the older version.
 - **One markup question per canvas.** A typed doc asks as many as it likes; the server tracks one
   answer set per canvas revision.
 

@@ -14,7 +14,7 @@ const activation = { isActive: true };
 let now = 1_000_000;
 Date.now = () => now;
 const sandbox = { postMessage: reply => replies.push(reply) };
-const frame = { contentWindow: sandbox, setAttribute() {}, set srcdoc(value) {} };
+const frame = { contentWindow: sandbox, setAttribute() {}, addEventListener() {}, set srcdoc(value) {} };
 
 globalThis.window = { addEventListener: (name, handler) => { listeners[name] = handler; } };
 Object.defineProperty(globalThis, 'navigator', { value: { userActivation: activation }, configurable: true });
@@ -24,6 +24,7 @@ globalThis.document = {
             metadata: base64(JSON.stringify({ name: 'sheet.html', mime: 'text/html' })),
             payload: base64('<p>sheet</p>'),
             policy: "default-src 'none'",
+            picker: base64(''),
         },
     },
     getElementById: () => ({ append() {} }),

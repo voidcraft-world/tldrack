@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artifact_viewer_url, parse_canvas_artifacts, read_opened_artifacts, remember_artifact } from '../../src/agent-rack/canvas-artifacts.ts';
+import {
+    artifact_changes_url, artifact_viewer_url, base_on_open, parse_canvas_artifacts, read_opened_artifacts, remember_artifact,
+} from '../../src/agent-rack/canvas-artifacts.ts';
 
 const file = {
     id: 'a'.repeat(24), revision: 'b'.repeat(64), name: 'diagram.html', path: 'output/diagram.html', bytes: 120,
@@ -53,4 +55,22 @@ test('history ignores damaged storage and keeps recent opens, including reopens'
     assert.ok(next.has('0'));
     assert.ok(!next.has('1'));
     assert.ok(next.has('512'));
+});
+
+test('a file opens against the version last seen, and keeps that comparison when nothing is new', () => {
+    const [now, seen, older] = ['b', 'c', 'd'].map((char) => char.repeat(64));
+    assert.equal(base_on_open(file), null, 'never opened: nothing to compare');
+    assert.equal(base_on_open({ ...file, seen }), seen);
+    assert.equal(base_on_open({ ...file, seen, base: older }), seen, 'a new version is compared with the last look');
+    assert.equal(base_on_open({ ...file, seen: now, base: older }), older, 'opened again: the same comparison');
+    const url = artifact_viewer_url('http://127.0.0.1:7791', shelf.key, file);
+    assert.equal(new URL(artifact_changes_url(url, seen)).searchParams.get('base'), seen);
+    assert.equal(artifact_changes_url(url, null), url);
+});
+
+test('the shelf reads kept versions and what became of the comments', () => {
+    const row = { ...file, seen: 'c'.repeat(64), comments: { state: 'queued', count: 2, at: 5, reason: 'agent is working' } };
+    assert.deepEqual(parse_canvas_artifacts({ ...shelf, artifacts: [row] })?.artifacts, [row]);
+    assert.ok(parse_canvas_artifacts({ ...shelf, artifacts: [{ ...file, comments: null }] }));
+    assert.equal(parse_canvas_artifacts({ ...shelf, artifacts: [{ ...file, base: '../x' }] }), null);
 });

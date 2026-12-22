@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from agent_canvas.paths import CANVAS_DIR_ENV
+from agent_canvas.paths import CANVAS_DIR_ENV, STATE_DIR_ENV
 
 RULE = "─" * 40
 IDLE_PANE = f"output\n{RULE}\n❯ \n{RULE}\n  92% left\n"
@@ -49,6 +49,13 @@ class FakeHost:
         self.rows.setdefault(session, {})["state"] = "attention"
         self.rows[session]["message"] = message
         return True
+
+
+@pytest.fixture(autouse=True)
+def private_root(tmp_path, monkeypatch):
+    root = tmp_path / "state"
+    monkeypatch.setenv(STATE_DIR_ENV, str(root))
+    return root / "agent-canvas"
 
 
 @pytest.fixture()
