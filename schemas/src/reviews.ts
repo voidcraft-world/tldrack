@@ -39,8 +39,27 @@ import {
   finding_submission_reply_schema,
   finding_text_schema,
 } from './findings.ts';
-import { CHECKLIST_MAX_ITEMS, checklist_item_schema } from './plan.ts';
+import { checklist_item_schema } from './plan.ts';
+import {
+  type ReviewCounts,
+  REVIEW_CONCERNS_MAX,
+  REVIEW_DIGEST_RE,
+  REVIEW_INCOMPLETE_REASONS,
+  REVIEW_LIST_USD_MAX,
+  REVIEW_MODELS,
+  REVIEW_OMISSIONS_MAX,
+  REVIEW_TASKS_MAX,
+  REVIEW_UNAVAILABLE_REASONS,
+  review_counts_schema,
+  review_id_schema,
+  review_incomplete_reason_schema,
+  review_list_usd_schema,
+  review_model_schema,
+} from './review-summary.ts';
 import { MEMORY_REV_MAX, type MemoryValue, memory_author_schema, memory_value_bytes, query_fields, query_string } from './shared-memory.ts';
+
+/** The names, limits and reasons a LEAD run's wire shares, part of this one. */
+export * from './review-summary.ts';
 
 /** GET: a page of statuses, or one review with its report (`?id=`). */
 export const REVIEWS_ROUTE = '/reviews';
@@ -59,10 +78,6 @@ export const REVIEWS_ACTION_ROUTE = '/reviews/action';
 /** One attempt. Its time and price are the most `claude_cli.py` allows any agent call; its turns are fewer. */
 export const REVIEW_TIMEOUT_SECONDS = 180;
 export const REVIEW_TURNS_MAX = 5;
-/** List price. On a subscription it is a measure of usage, not a charge. */
-export const REVIEW_LIST_USD_MAX = 2;
-/** The models an operator can pick: the client's own aliases. The one that ran is in `usage.model`. */
-export const REVIEW_MODELS = ['sonnet', 'opus', 'fable', 'haiku'] as const;
 
 /** The whole packet as JSON: what goes in on stdin. */
 export const REVIEW_PACKET_MAX_BYTES = 256 * 1024;
@@ -74,11 +89,7 @@ export const REVIEW_ANSWER_MAX_BYTES = 128 * 1024;
 /** A stored report as JSON. The rest always fits without excerpts, so those are what the bridge drops to fit. */
 export const REVIEW_REPORT_MAX_BYTES = 512 * 1024;
 
-/** Any checklist fits whole. */
-export const REVIEW_TASKS_MAX = CHECKLIST_MAX_ITEMS;
 export const REVIEW_EVIDENCE_MAX = 64;
-export const REVIEW_OMISSIONS_MAX = 64;
-export const REVIEW_CONCERNS_MAX = 40;
 /** Evidence one verdict or one concern cites. */
 export const REVIEW_CITED_MAX = 8;
 /** Each text of a verdict or a concern. */
@@ -101,19 +112,13 @@ export const REVIEWS_PAGE_MAX = 100;
 
 // ── Parts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** One attempt's id, stamped by the bridge. It is the `audit_id` of a finding's reviewer. */
-export const REVIEW_ID_RE = /^audit-[0-9a-f]{12}$/;
 export const REVIEW_EVIDENCE_ID_RE = /^e[1-9][0-9]{0,2}$/;
 export const REVIEW_CONCERN_ID_RE = /^concern-[1-9][0-9]?$/;
-export const REVIEW_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** The model a call says it ran on. */
 export const REVIEW_MODEL_ID_RE = /^claude-[a-z0-9][a-z0-9.-]{1,62}$/;
 /** A client release that was proven to hold the reviewer in. */
 export const REVIEW_CLIENT_VERSION_RE = /^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
 
-export const review_id_schema = z.string().regex(REVIEW_ID_RE);
-export const review_model_schema = z.enum(REVIEW_MODELS);
-export type ReviewModel = z.infer<typeof review_model_schema>;
 
 const lineage_schema = memory_author_schema.shape.lineage;
 const stamp_schema = z.string().regex(FINDING_STAMP_RE);
@@ -165,17 +170,6 @@ export function review_same_target(a: ReviewTarget, b: ReviewTarget): boolean {
 }
 
 // ── Capability: GET /reviews/capability ───────────────────────────────────────────────────────────────────────
-
-/**
- * Why nothing can be sent. `off`: the operator has not switched reviews on; every route but the capability then refuses with
- * it, and a page draws nothing of reviews. `platform`: no sandbox this bridge trusts. `client_version`: the client is
- * missing or its release was never proven. `no_login`: the operator added none (`tldrack review login`). `login_refused`:
- * its file is not private or not whole. `not_subscription`: a call would be, or was, billed another way. `canary_failed`:
- * the sandbox let the test program through. `plan_unknown`: no reading, or none recent enough, says how full the plan is
- * (`review_plan.py`). `plan_window`: the plan is at its stop (`claude_cli.py` PLAN_STOP_UTILIZATION) or in overage.
- */
-export const REVIEW_UNAVAILABLE_REASONS = ['off', 'platform', 'client_version', 'no_login', 'login_refused', 'not_subscription', 'canary_failed', 'plan_unknown', 'plan_window'] as const;
-export type ReviewUnavailableReason = (typeof REVIEW_UNAVAILABLE_REASONS)[number];
 
 /** Checked again just before each launch, so `available` is a reading and never a promise. */
 export const review_capability_schema = z.discriminatedUnion('state', [
@@ -413,18 +407,6 @@ export const review_report_schema = z
   });
 export type ReviewReport = z.infer<typeof review_report_schema>;
 
-const count_schema = (max: number) => z.int().min(0).max(max);
-export const review_counts_schema = z.object({
-  tasks: z.int().min(1).max(REVIEW_TASKS_MAX),
-  /** Tasks the evidence could not decide. */
-  unproven: count_schema(REVIEW_TASKS_MAX),
-  defects: count_schema(REVIEW_CONCERNS_MAX),
-  missing_proof: count_schema(REVIEW_CONCERNS_MAX),
-  improvements: count_schema(REVIEW_CONCERNS_MAX),
-  omissions: count_schema(REVIEW_OMISSIONS_MAX),
-});
-export type ReviewCounts = z.infer<typeof review_counts_schema>;
-
 /** A report in numbers: what a status may say of it. */
 export function review_counts(report: Pick<ReviewReport, 'tasks' | 'coverage' | 'concerns' | 'omissions'>): ReviewCounts {
   const of_kind = (kind: ReviewConcernKind) => report.concerns.filter((concern) => concern.kind === kind).length;
@@ -461,39 +443,6 @@ export function review_finding_submission(audit_id: string, concern: ReviewConce
 export const REVIEW_STATES = ['reserved', 'running', 'complete', 'incomplete'] as const;
 export type ReviewState = (typeof REVIEW_STATES)[number];
 
-/**
- * Every reason an attempt is Incomplete, and whether anything had been sent by then: `before` used nothing, `after`
- * may have. The unavailable ones: REVIEW_UNAVAILABLE_REASONS. `evidence_missing`, `evidence_changed` (between offer and
- * launch) and `evidence_too_large`: the packet. `output_too_large`: stdout or stderr. `limit_reached`: turns or price.
- * `no_answer`: it ended without a structured one; plain text is not one. `invalid_answer`: the answer failed a check.
- * `interrupted`: the bridge stopped; the attempt is never sent again by itself. `missing_proof`: the one reason with a report.
- */
-export const REVIEW_INCOMPLETE_REASONS = {
-  off: 'before',
-  platform: 'before',
-  client_version: 'before',
-  no_login: 'before',
-  login_refused: 'before',
-  not_subscription: 'either',
-  canary_failed: 'before',
-  plan_unknown: 'before',
-  plan_window: 'either',
-  evidence_missing: 'before',
-  evidence_changed: 'before',
-  evidence_too_large: 'before',
-  cancelled: 'either',
-  interrupted: 'either',
-  timeout: 'after',
-  limit_reached: 'after',
-  output_too_large: 'after',
-  client_error: 'after',
-  no_answer: 'after',
-  invalid_answer: 'after',
-  missing_proof: 'after',
-} as const satisfies Record<ReviewUnavailableReason, 'before' | 'either'> & Record<string, 'before' | 'after' | 'either'>;
-export type ReviewIncompleteReason = keyof typeof REVIEW_INCOMPLETE_REASONS;
-export const review_incomplete_reason_schema = z.enum(Object.keys(REVIEW_INCOMPLETE_REASONS) as [ReviewIncompleteReason, ...ReviewIncompleteReason[]]);
-
 /** How an attempt with this report ended. */
 export function review_report_end(counts: Pick<ReviewCounts, 'unproven'>): { state: 'complete'; reason: null } | { state: 'incomplete'; reason: 'missing_proof' } {
   return counts.unproven === 0 ? { state: 'complete', reason: null } : { state: 'incomplete', reason: 'missing_proof' };
@@ -508,8 +457,7 @@ export const review_usage_schema = z.object({
   output_tokens: tokens_schema,
   turns: z.int().min(1).max(MEMORY_REV_MAX),
   duration_ms: tokens_schema,
-  /** At list price (REVIEW_LIST_USD_MAX). Null: not reported, which is never zero. */
-  list_usd: z.number().finite().nonnegative().nullable(),
+  list_usd: review_list_usd_schema,
   /** How full the plan's windows were after it, 0 to 1. Null: not reported. */
   plan: z.object({ five_hour: utilization_schema, seven_day: utilization_schema }).nullable(),
 });
