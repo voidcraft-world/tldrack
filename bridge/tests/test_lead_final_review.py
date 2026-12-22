@@ -98,8 +98,13 @@ class World(Policy):
             git(self.root, "checkout", "-q", "-B", branch, "main")
         for path, text in files.items():
             place = self.root / path
+            if text is None:
+                place.unlink()
+                if place.parent != self.root and not any(place.parent.iterdir()):
+                    place.parent.rmdir()
+                continue
             place.parent.mkdir(parents=True, exist_ok=True)
-            place.write_text(text) if text is not None else place.unlink()
+            place.write_text(text)
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", branch)
         head = git(self.root, "rev-parse", "HEAD")
@@ -346,6 +351,23 @@ def test_a_file_named_like_a_pattern_brings_in_no_other(world):
     world.merged(run_id, "S1", first, world.land(first))
     ok(world.end(lead))
     assert "+a star" in world.evidence_of("The change of step 1.2") and "hidden-words" not in json.dumps(world.packet)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_folder_in_a_files_place_brings_in_none_of_its_files(world, before):
+    """Git takes `config` for the file and for everything under a folder of that name."""
+    shapes = [{"config": "plain\n"}, {"config": None, "config/.env": "PLAIN=hidden-words\n", "config/a.py": "shown\n"}]
+    if not before:
+        shapes = [{"config/.env": "PLAIN=hidden-words\n"}, {"config/.env": None, "config": "plain\n"}]
+    lead, run_id = world.run(**ONLY_FINAL)
+    world.step(lead, "S1", "1.2")
+    world.commit("main", shapes[0])
+    first = world.commit("b1", shapes[1])
+    world.merged(run_id, "S1", first, world.land(first))
+    ok(world.end(lead))
+    change = world.evidence_of("The change of step 1.2")
+    assert "=== config\n" in change and "plain" in change and "hidden-words" not in json.dumps(world.packet)
+    assert "config/.env, step S1 (secret)" in world.left_out()
 
 
 def test_a_large_run_fits_and_says_what_was_cut(world):

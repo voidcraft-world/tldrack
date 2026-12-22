@@ -237,19 +237,31 @@ class _Git:
         return out.decode("utf-8", "replace"), [os.fsdecode(path) for path in out.split(b"\0")[1::2]]
 
     def patches(self, span: tuple[str, str], paths: Sequence[str]) -> dict[str, str | None]:
-        """Each path's hunks. None: git shows none (a binary file, a mode), or could not be read."""
-        whole = self._patch(span, paths)
-        parts = re.split(r"^(?=diff --git )", whole, flags=re.MULTILINE)[1:] if whole is not None else []
-        if len(parts) != len(paths):  # past git's cap: file by file, so one huge file hides no other
-            parts = [self._patch(span, [path]) or "" for path in paths[:FILES_ONE_BY_ONE]]
-            parts += [""] * (len(paths) - len(parts))
-        hunks = (re.split(r"^(?=@@ )", part, maxsplit=1, flags=re.MULTILINE) for part in parts)
-        return {path: found[1] if len(found) > 1 else None for path, found in zip(paths, hunks, strict=True)}
+        """Each path's hunks. None: git shows none (a binary file, a mode), or could not be read.
 
-    def _patch(self, span: tuple[str, str], paths: Sequence[str]) -> str | None:
-        shape = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U3")
-        out = self._ask("diff", "-p", *shape, *span, "--", *paths)
-        return out.decode("utf-8", "replace") if out is not None else None
+        A PATH ASKED FOR IS NOT THE ONLY ONE ANSWERED. Git takes `config` for a file and for all that is in a folder of that
+        name, `config/.env` too. So each part is kept by the path its own header names, and any other is dropped."""
+        whole = self._parts(span, paths)
+        if whole is None:  # past git's cap: file by file, so one huge file hides no other
+            each = {path: (self._parts(span, [path]) or {}).get(path) for path in paths[:FILES_ONE_BY_ONE]}
+            return {path: each.get(path) for path in paths}
+        return {path: whole.get(path) for path in paths}
+
+    def _parts(self, span: tuple[str, str], paths: Sequence[str]) -> dict[str, str] | None:
+        """The hunks of those of `paths` whose header names them exactly. None: git printed no diff that can be used."""
+        # The operator's git configuration can change both names in a header, so both are set here.
+        shape = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U3")
+        out = self._ask("-c", "core.quotePath=false", "diff", "-p", *shape, *span, "--", *paths)
+        if out is None:
+            return None
+        asked = {f"diff --git a/{path} b/{path}": path for path in paths}
+        found: dict[str, str] = {}
+        for part in re.split(r"^(?=diff --git )", out.decode("utf-8", "replace"), flags=re.MULTILINE)[1:]:
+            path = asked.get(part.split("\n", 1)[0])
+            hunks = re.split(r"^(?=@@ )", part, maxsplit=1, flags=re.MULTILINE)[1:]
+            if path is not None and hunks:  # a file that became a link has two parts
+                found[path] = found.get(path, "") + hunks[0]
+        return found
 
 
 # ── Text to its room ──────────────────────────────────────────────────────────────────────────────────────────
