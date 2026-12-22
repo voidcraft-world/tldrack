@@ -85,14 +85,18 @@ The Canvas pane puts the 3D office first. When the focused lead needs an answer,
 appears just below the office, above **FOR YOU**. Numbered choices such as (1) and (2) each start
 on a new line in the card and its pop-out.
 
-**FOR YOU** pools the operator's tasks across sessions. Select a live session to open its terminal, press a task to open it where the task was asked
+**FOR YOU** starts collapsed and counts requests from live sessions. Press the heading to see them.
+Closing a session hides its questions and completions. Reopening it from **CLOSED** brings them
+back under its current name, with completed items still subject to the daily cutoff.
+Select a live session to open its terminal, press a task to open it where the task was asked
 (the terminal pages back to the request and marks its text; `bridge/tldrack/index_patch.py` owns how),
 press the ▸ beside an item for the preceding reply excerpt, or tick the box to record completion. The box beside a session's name ticks every open task
 shown under it at once. A tick sends nothing to the agent. Undo an accidental tick under Completed today. The counts cover all open
 items, new requests today and completions today, using the bridge's local day.
 
 The rack briefs ordinary Claude and Codex sessions on their first prompt through a reply-capable hook.
-End a final reply with a heading `### FOR YOU` and one `- [ ]` line per required action. Prose alone
+When work needs the operator's decision or approval to proceed, end the reply with `### FOR YOU`
+and one `- [ ]` line per question. Leave out routine reminders such as deploying changes. Prose alone
 stays in the conversation. The bridge keeps up to 32 actions of 1,000 characters each per reply and
 the preceding 600 characters locally in `rack.sqlite`. Repeating the same open line in the same
 conversation counts once. The list survives session changes and bridge restarts. Capture and
