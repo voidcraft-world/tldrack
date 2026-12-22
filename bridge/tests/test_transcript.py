@@ -938,6 +938,34 @@ NODE_TIMED_OUT = """\
 ℹ todo 0
 ℹ duration_ms 1560.642042
 """
+NODE_TIMED_OUT_TAP = """\
+TAP version 13
+# Subtest: a
+ok 1 - a
+  ---
+  duration_ms: 0.41725
+  type: 'test'
+  ...
+# Subtest: b
+not ok 2 - b
+  ---
+  duration_ms: 1502.480959
+  type: 'test'
+  location: 'a.test.mjs:3:1'
+  failureType: 'testTimeoutFailure'
+  error: 'test timed out after 1500ms'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 1
+# fail 0
+# cancelled 1
+# skipped 0
+# todo 0
+# duration_ms 1568.524583
+"""
 # The two counts of a passing and a failing run with FORCE_COLOR=1.
 NODE_COLOR_PASS = "\x1b[34mℹ pass 2\x1b[39m\n\x1b[34mℹ fail 0\x1b[39m\n"
 NODE_COLOR_FAIL = "\x1b[34mℹ pass 1\x1b[39m\n\x1b[34mℹ fail 1\x1b[39m\n"
@@ -951,6 +979,8 @@ NODE_COLOR_FAIL = "\x1b[34mℹ pass 1\x1b[39m\n\x1b[34mℹ fail 1\x1b[39m\n"
         (NODE_FAIL, False, False),  # `node --test | cat`: the pipe hid the exit code
         (NODE_NO_TESTS, False, None),
         (NODE_TIMED_OUT, False, False),
+        (NODE_TIMED_OUT_TAP, False, False),
+        ("# pass 9\n# fail 0\n# cancelled 0", False, True),
         (NODE_COLOR_PASS, False, True),
         (NODE_COLOR_FAIL, False, False),
         (NODE_PASS, True, False),
@@ -958,7 +988,7 @@ NODE_COLOR_FAIL = "\x1b[34mℹ pass 1\x1b[39m\n\x1b[34mℹ fail 1\x1b[39m\n"
         ("a line that says ℹ pass 2", False, None),
     ],
 )
-def test_nodes_default_summary_is_read_like_its_tap(output, errored, passed):
+def test_nodes_summary_is_read_in_both_its_forms(output, errored, passed):
     assert read_test_result(output, errored=errored) is passed
 
 

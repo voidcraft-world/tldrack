@@ -373,12 +373,11 @@ TRACE_EDITS_MAX = 256
 
 #: How much of a test call's output is read: its end, where every runner prints its summary.
 TEST_RESULT_TAIL_CHARS = 4000
-#: The start of a summary line (`ℹ `) of `node --test`'s default reporter, which Node also prints into a pipe.
-#: With FORCE_COLOR set the line opens with a colour code, and a tool result keeps it.
-_NODE_SUMMARY = r"^(?:\x1b\[\d+m)?\u2139\s*"
+#: The start of a `node --test` summary line: `# ` in TAP, `ℹ ` in the default reporter, which Node also
+#: prints into a pipe. With FORCE_COLOR set that one opens with a colour code, and a tool result keeps it.
+_NODE_SUMMARY = r"^(?:#|(?:\x1b\[\d+m)?\u2139)\s*"
 TEST_FAILED_RE = re.compile(
     r"\b[1-9]\d*\s+(?:failed|failing|failures?|errors?)\b"  # pytest, vitest, jest, mocha
-    r"|^#\s*fail\s+[1-9]"  # node --test (TAP)
     rf"|{_NODE_SUMMARY}(?:fail|cancelled)\s+[1-9]"  # node --test; a test that timed out is `cancelled 1`, `fail 0`
     r"|\bFAILED\b|^FAIL\b"  # pytest, jest, go, cargo (`test result: FAILED`)
     r"|^BUILD FAILED\b",  # gradle
@@ -386,7 +385,6 @@ TEST_FAILED_RE = re.compile(
 )
 TEST_PASSED_RE = re.compile(
     r"\b[1-9]\d*\s+(?:passed|passing)\b"  # pytest, vitest, jest, mocha
-    r"|^#\s*pass\s+[1-9]"  # node --test (TAP)
     rf"|{_NODE_SUMMARY}pass\s+[1-9]"  # node --test
     r"|\btest result: ok\b|^ok\s+\S|^PASS\b"  # cargo, go, jest
     r"|^BUILD SUCCESSFUL\b",  # gradle
