@@ -341,7 +341,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key, runner_trial?"| lead
+    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file

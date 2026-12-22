@@ -26,7 +26,7 @@ describe('the PLANS page from a sealed rack', () => {
         assert.equal(await page.locator('.plans__tile').count(), 2);
     });
 
-    test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and its second press launches into the trial', async () => {
+    test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and RUN AS launches into the trial on the picked model', async () => {
         const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
         const page = await open_page(PLANS_PAGE);
         const tile = page.locator('.plans__tile', { hasText: 'load.html' });
@@ -39,15 +39,16 @@ describe('the PLANS page from a sealed rack', () => {
         await set_feature(SCRIPT_RUNNER_FEATURE, true);
         await lead_runner.waitFor();
         await lead_runner.click();
-        // The first press arms that button alone, and sends nothing.
-        const armed = tile.getByRole('button', { name: 'START IT?', exact: true });
-        await armed.waitFor();
+        // The first press only opens RUN AS, and sends nothing.
+        const run_as = tile.getByRole('group', { name: 'Run as' });
+        await run_as.waitFor();
+        assert.equal(await run_as.getByRole('button').count(), 3);
         assert.equal(await lead.count(), 1);
         const [launch] = await Promise.all([
             page.waitForRequest((request) => new URL(request.url()).pathname === '/lead/launch'),
-            armed.click(),
+            run_as.getByRole('button', { name: /^Opus/ }).click(),
         ]);
-        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true });
+        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true, model: 'opus', worker_model: 'opus' });
         // The sealed rack has no Claude or Codex account (its one profile is a shell), so the bridge starts nothing and the
         // page says so in the bridge's words: the launch reached `verb_launch` whole.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started: no Claude or Codex account is available right now' }).waitFor();

@@ -23,8 +23,10 @@ import {
     offers_lead_runner,
     place_of,
     plan_tiles,
+    run_as_options,
     session_label,
     type PlanSessionRow,
+    type RunAsProfile,
 } from '../../src/plans/plans-model.ts';
 import type { LeadRun, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
@@ -249,6 +251,44 @@ describe('the PLANS page\'s verbs', () => {
         // Switched off between the poll and the press: the bridge's own words reach the notice.
         const off = 'the script runner is off for this rack: switch it on in Settings first';
         assert.deepEqual(await post_lead_launch(base_url, lead_plan_request(A, true), fake_fetch(400, { ok: false, error: off }, [])), { ok: false, error: off });
+    });
+
+    test('RUN AS offers AUTO and the two strongest families, each with workers the bridge accepts', () => {
+        const families = ['haiku', 'sonnet', 'opus', 'fable'];
+        const lead = (worker_model: string | null) => ({ runs: [], models: { model: 'fable', worker_model, families } });
+        const rows: PlanSessionRow[] = ['claude-opus-5-5', 'claude-opus-5-6', 'claude-fable-5-2', 'gpt-5-codex', null].map((model, n) => ({ session: `vc-${n}`, model }));
+        const options = run_as_options(lead('opus'), rows);
+        assert.deepEqual(options.map(({ label, workers, pair }) => [label, workers, pair]), [
+            ['Auto', 'your default models', undefined],
+            ['Fable 5.2', 'workers Opus 5.6', { model: 'fable', worker_model: 'opus' }],
+            ['Opus 5.6', 'workers Opus 5.6', { model: 'opus', worker_model: 'opus' }],
+        ]);
+        // A weaker standing worker model is kept, a pinned id too, and a split switched off stays off.
+        assert.deepEqual(run_as_options(lead('haiku'), []).map((row) => row.pair?.worker_model), [undefined, 'haiku', 'haiku']);
+        assert.deepEqual(run_as_options(lead('claude-opus-5-5'), []).map((row) => row.pair?.worker_model), [undefined, 'claude-opus-5-5', 'claude-opus-5-5']);
+        // A stronger one than Opus may lead becomes Opus, not Sonnet.
+        assert.deepEqual(run_as_options(lead('fable'), []).map((row) => row.pair?.worker_model), [undefined, 'fable', 'opus']);
+        assert.deepEqual(run_as_options(lead(null), []).map((row) => row.pair?.worker_model), [undefined, null, null]);
+        // A bridge that keeps no pair has nothing to choose from.
+        assert.deepEqual(run_as_options({ runs: [] }, rows).map((row) => row.id), ['auto']);
+        // The pair survives every hop's schema, and AUTO sends none.
+        const request = lead_plan_request(A, false, options[2]);
+        assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'opus' });
+        assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request);
+        assert.deepEqual(lead_plan_request(A, false, options[0]), { profile: 'auto', plan: A });
+    });
+
+    test('RUN AS names each Codex account that can launch, and sends its profile with no Claude model', () => {
+        const lead = { runs: [], models: { model: 'fable', worker_model: 'opus', families: ['haiku', 'sonnet', 'opus', 'fable'] } };
+        const profile = (id: string, more: Partial<RunAsProfile> = {}): RunAsProfile => ({ id, label: id.toUpperCase(), kind: 'codex', cli_found: true, ...more });
+        const profiles = [profile('claude-a', { kind: 'claude' }), profile('cx'), profile('gone', { cli_found: false }), profile('off', { paused: true })];
+        const options = run_as_options(lead, [], profiles);
+        assert.deepEqual(options.map((row) => row.id), ['auto', 'fable', 'opus', 'profile:cx']);
+        assert.deepEqual([options[3].label, options[3].workers], ['CX', 'Claude workers Opus']);
+        // The bridge refuses a Claude model on a Codex coordinator, so neither key is sent, in the trial or out of it.
+        assert.deepEqual(lead_plan_request(A, false, options[3]), { profile: 'cx', plan: A });
+        assert.deepEqual(lead_plan_request(A, true, options[3]), { profile: 'cx', plan: A, runner_trial: true });
+        assert.deepEqual(run_as_options({ runs: [] }, [], profiles).map((row) => row.id), ['auto', 'profile:cx']);
     });
 
     test('COORDINATOR+RUNNER is drawn only while the runner is on and the bridge launches a COORDINATOR', () => {

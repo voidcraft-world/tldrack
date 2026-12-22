@@ -265,7 +265,7 @@ def test_spawn_takes_a_launch_model_and_refuses_a_pair_that_would_not_hold(spawn
     assert " --model opus;" in argv[17] and argv[argv.index("@vc_model") + 1] == "opus"
 
     for body, why in (
-        ({"model": "opus", "subagent_model": "opus"}, "not weaker"),
+        ({"model": "opus", "subagent_model": "fable"}, "is stronger"),
         ({"model": "gpt-5-codex"}, "unknown launch model"),
     ):
         _with_body(spawner, {"name": "vc-3", "profile": "claude-a", **body})

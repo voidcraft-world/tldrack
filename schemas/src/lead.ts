@@ -10,8 +10,16 @@ import { z } from 'zod';
 export const MAX_RUN_STEPS = 800;
 
 export const LEAD_STEP_STATES = [
-    'pending', 'spawning', 'working', 'ready', 'published', 'reported',
-    'closed', 'reopened', 'failed', 'abandoned',
+    'pending',
+    'spawning',
+    'working',
+    'ready',
+    'published',
+    'reported',
+    'closed',
+    'reopened',
+    'failed',
+    'abandoned',
 ] as const;
 
 /**
@@ -42,7 +50,10 @@ export const LEAD_STEP_KINDS = ['change', 'report'] as const;
 /** The part of bridge/tldrack/lead/close.py merge_proof the canvas reads. A by-hand close may
  *  have only the URL for its PR number. A malformed record must never cost the rack the whole run. */
 const merge_proof_schema = z.object({
-    url: z.string().max(2048).regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/),
+    url: z
+        .string()
+        .max(2048)
+        .regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/),
     head: z.string().regex(/^[0-9a-f]{40}$/),
     at: z.number().nonnegative().max(8.64e12).nullable(),
 });
@@ -190,7 +201,7 @@ export const lead_run_schema = z.preprocess(renamed_lead_fields, lead_run_fields
 export type LeadRun = z.infer<typeof lead_run_fields>;
 
 /**
- * The standing model pair a NEW lead launches with: the lead's model, and the weaker one its workers
+ * The standing model pair a NEW lead launches with: the lead's model, and the one, never stronger, its workers
  * and its own subagents run on. `null` worker model = no split; `null` model = the account's own. The rules
  * and the default: owned by `bridge/tldrack/lead/models.py` — see the note there.
  */
@@ -228,7 +239,10 @@ export const lead_launch_request_schema = z.object({
     resume: z.string().min(1).max(40).optional(),
     /** LEAD THIS PLAN: the key of a plan the bridge mirrors (`plan.ts`). The lead starts on it instead of asking.
      *  A key, never a path: only the bridge's own mirror names the file (`lead/plan_link.py` `picked_plan`). */
-    plan: z.string().regex(/^[0-9a-f]{16}$/).optional(),
+    plan: z
+        .string()
+        .regex(/^[0-9a-f]{16}$/)
+        .optional(),
     /** LEAD+RUNNER: the lead starts in the script runner trial, its workers never. Only ever asked, so only `true`;
      *  a RESUME keeps its run's choice. Owned by `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL. */
     runner_trial: z.literal(true).optional(),
