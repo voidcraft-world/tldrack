@@ -1,9 +1,9 @@
 """A finished turn, pinned: what can be reviewed of it, the packet a reviewer gets, and whether the work moved since.
 
 THE WIRE is `schemas/src/reviews.ts`: the target, the offer, the packet, its omissions, the freshness and every bound.
-The constants below are its Python twin, pinned by `schemas/tests/twins.test.ts`; `schemas/tests/fixtures/reviews.json`
-is replayed against `packet_issue`, `clean_target` and `evidence_digest`. This module owns the evidence and nothing
-after it: no launch, no store, no route.
+The constants below are its Python twin, pinned by `schemas/tests/twins.test.ts` (what other review modules need too:
+owned by `review_wire.py`); `schemas/tests/fixtures/reviews.json` is replayed against `packet_issue`, `clean_target` and
+`evidence_digest`. This module owns the evidence and nothing after it: no launch, no store, no route.
 
 THREE CALLS. `resolve_target` says what of a session can be reviewed now (the offer). `collect_evidence` takes one
 offered target back and pins its packet. `check_freshness` says later whether the work is still what was read. A packet
@@ -48,7 +48,6 @@ it refused, and nothing logs.
 from __future__ import annotations
 
 import difflib
-import hashlib
 import itertools
 import json
 import math
@@ -65,12 +64,19 @@ from typing import Any, BinaryIO
 
 from tldrack.checklists import ITEM_ID, LINEAGE, WRITTEN_MARK, ChecklistStore
 from tldrack.checkouts import checkout_root
-from tldrack.findings import FINDING_REVISION_RE, FINDING_STAMP_RE
+from tldrack.findings import FINDING_REVISION_RE, FINDING_STAMP_RE, compact_json, utf8_bytes
 from tldrack.ledger.claude_fold import block_text
 from tldrack.ledger.relay import rack_tag
 from tldrack.open_work import turn_request
 from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import REDACTED, REJECT_MARKER
+from tldrack.review_wire import (
+    REVIEW_DIGEST_RE,
+    REVIEW_PACKET_MAX_BYTES,
+    REVIEW_TASKS_MAX,
+    TARGET_FIELDS,
+    digest_of,
+)
 from tldrack.session_lineage import clean_lineage
 from tldrack.transcript import (
     COMMIT_COMMAND_RE,
@@ -94,19 +100,15 @@ from tldrack.transcript import (
 # ── The twin of schemas/src/reviews.ts ────────────────────────────────────────────────────────────────────────────
 # Bounds, patterns, scopes, kinds and reasons: owned by schemas/src/reviews.ts — see the notes there.
 
-REVIEW_PACKET_MAX_BYTES = 256 * 1024
-REVIEW_TASKS_MAX = 200
 REVIEW_EVIDENCE_MAX = 64
 REVIEW_OMISSIONS_MAX = 64
 REVIEW_CHOICES_MAX = 8
-REVIEW_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 REVIEW_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,2}")
 REVIEW_SCOPES = ("turn", "commit", "artifact", "reply")
 REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_result", "artifact")
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
 REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "ambiguous")
 
-TARGET_FIELDS = ("lineage", "conversation", "turn", "scope", "revision")
 LINE_MAX = 200
 
 # ── This module's own caps ────────────────────────────────────────────────────────────────────────────────────────
@@ -178,18 +180,9 @@ class _NotOurs(Exception):
 # ── Text: lines, digests, secrets ─────────────────────────────────────────────────────────────────────────────────
 
 
-def digest_of(data: bytes | str) -> str:
-    raw = data.encode("utf-8", "replace") if isinstance(data, str) else data
-    return "sha256:" + hashlib.sha256(raw).hexdigest()
-
-
 def evidence_digest(evidence: Iterable[Mapping[str, Any]]) -> str:
     """The digest of a packet's evidence: over each item's own, in order (`review_evidence_digest_input`)."""
     return digest_of("\n".join(item["digest"] for item in evidence))
-
-
-def _json_bytes(value: object) -> int:
-    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8"))
 
 
 def _units(text: str) -> int:
@@ -1511,7 +1504,7 @@ def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
         "omissions": [{"kind": kind, "label": label, "reason": reason} for kind, label, reason in omissions],
         "evidence": evidence,
     }
-    if _json_bytes(packet) > REVIEW_PACKET_MAX_BYTES:
+    if utf8_bytes(compact_json(packet)) > REVIEW_PACKET_MAX_BYTES:
         raise _TooLarge
     return packet, provenance
 
@@ -1771,4 +1764,4 @@ def packet_issue(packet: Mapping[str, Any]) -> str | None:
             or not _is_line(left["label"])
         ):
             return "an omission is malformed"
-    return "the packet is too large" if _json_bytes(packet) > REVIEW_PACKET_MAX_BYTES else None
+    return "the packet is too large" if utf8_bytes(compact_json(packet)) > REVIEW_PACKET_MAX_BYTES else None

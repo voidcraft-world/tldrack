@@ -873,6 +873,95 @@ def test_a_test_runs_result_says_passed_failed_or_nothing(output, errored, passe
     assert read_test_result(output, errored=errored) is passed
 
 
+# What `node --test` printed into a pipe (Node 26.15), from real runs of throwaway files. The first failure's stack is
+# shortened to its first frame.
+NODE_PASS = """\
+✔ a (0.360167ms)
+✔ b (0.044292ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 68.7995
+"""
+NODE_FAIL = """\
+✔ a (0.353834ms)
+✖ b (0.465209ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 96.9105
+
+✖ failing tests:
+
+test at a.test.mjs:4:1
+✖ b (0.465209ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (a.test.mjs:4:26) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+"""
+NODE_NO_TESTS = """\
+ℹ tests 0
+ℹ suites 0
+ℹ pass 0
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12.65225
+"""
+NODE_TIMED_OUT = """\
+✔ a (0.340917ms)
+✖ b (1502.156125ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 1
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1560.642042
+"""
+# The two counts of a passing and a failing run with FORCE_COLOR=1.
+NODE_COLOR_PASS = "\x1b[34mℹ pass 2\x1b[39m\n\x1b[34mℹ fail 0\x1b[39m\n"
+NODE_COLOR_FAIL = "\x1b[34mℹ pass 1\x1b[39m\n\x1b[34mℹ fail 1\x1b[39m\n"
+
+
+@pytest.mark.parametrize(
+    "output, errored, passed",
+    [
+        (NODE_PASS, False, True),
+        (NODE_FAIL, True, False),
+        (NODE_FAIL, False, False),  # `node --test | cat`: the pipe hid the exit code
+        (NODE_NO_TESTS, False, None),
+        (NODE_TIMED_OUT, False, False),
+        (NODE_COLOR_PASS, False, True),
+        (NODE_COLOR_FAIL, False, False),
+        (NODE_PASS, True, False),
+        (NODE_PASS + NODE_FAIL, False, False),
+        ("a line that says ℹ pass 2", False, None),
+    ],
+)
+def test_nodes_default_summary_is_read_like_its_tap(output, errored, passed):
+    assert read_test_result(output, errored=errored) is passed
+
+
 def test_the_last_test_run_decides_and_unknown_stays_unknown():
     passed = fold_turn_trace(None, [_call("a", "pytest -q"), _answer("a", "3 passed in 0.1s")])
     assert (passed["tests"], passed["tests_passed"], passed["pending"]) == (True, True, {})
