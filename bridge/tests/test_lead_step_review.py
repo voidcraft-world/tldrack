@@ -19,7 +19,9 @@ from test_lead_review_policy import PRIVATE, WAIT, H1, S2, Policy
 from test_review_evidence import TOKEN, git
 from test_reviewer import stream
 from tldrack.checklists import ChecklistStore
+from tldrack.findings import FindingStore
 from tldrack.lead import cli as lead_cli
+from tldrack.lead.final_review import FinalReview
 from tldrack.lead.merge import MERGE_BUDGET
 from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.step_review import Landed, StepReviews, fork_of, review_line
@@ -754,3 +756,85 @@ def test_the_workers_next_turn_does_not_make_the_report_stale(steps, tmp_path, k
     steps.settle()
     (packet,) = steps.packets
     assert check_freshness(steps.sources, packet["target"], evidence_digest(packet["evidence"]))["state"] == "unknown"
+
+
+@pytest.mark.parametrize("before", ["a file", "a folder"])
+def test_a_folder_in_a_files_place_brings_in_none_of_its_files(steps, before):
+    """Git takes `config` for the file and for everything under a folder of that name."""
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    tree = steps.tree(run_id)
+
+    def shape(name: str) -> None:
+        if (tree / "config").is_dir():
+            (tree / "config" / ".env").unlink()
+            (tree / "config").rmdir()
+        (tree / "config").unlink(missing_ok=True)
+        if name == "a file":
+            steps.commit(run_id, "config", "plain\n")
+        else:
+            steps.commit(run_id, "config/.env", "PLAIN=hidden-words\n")
+
+    shape(before)
+    git(tree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    shape("a folder" if before == "a file" else "a file")
+    steps.ready(run_id, worker, git(tree, "rev-parse", "HEAD"))
+    steps.settle()
+    (packet,) = steps.packets
+    assert "plain" in evidence(packet, "change")["config"] and "hidden-words" not in json.dumps(packet)
+    assert ("change", "config/.env", "secret") in left_out(packet)
+
+
+@pytest.mark.parametrize("verb", ["merge", "close"])
+def test_a_lead_that_leads_another_run_after_the_wait_touches_none_of_its_steps(steps, verb):
+    """Both runs have an S1. The one that was asked about is the only one the command may be for."""
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    steps.ready(run_id, worker, steps.commit(run_id))
+    steps.settle()
+    runs, asked = steps.service.runs, []
+
+    def replaced(event) -> None:
+        asked.append(event.run["id"])
+        run = runs.run(run_id)
+        with runs.db.write() as conn:
+            conn.execute("UPDATE lead_runs SET state = 'ended' WHERE id = ?", (run_id,))
+        other = runs.start(
+            lead_identity=run["lead_identity"], lead_session=lead, profile=None, title="Another", plan_path=None,
+            plan_text="# plan", run_dir=lambda name: steps.folder / name,
+        )  # fmt: skip
+        runs.add_step(other["id"], step_id="S1", title="another S1", brief="b", kind="change")
+
+    steps.reviews.plug(before=replaced)
+    if verb == "close":
+        steps.fake.gh.pr["state"] = "MERGED"
+    status, body = steps.service.handle(verb, {"step": "S1"}, lead)
+    assert asked == [run_id] and status == 409 and f"not {run_id}" in body["error"]
+    assert steps.fake.gh.merges() == [] and steps.fake.killed == []
+    assert runs.step(run_id, "S1")["state"] != "closed"
+
+
+def test_the_final_review_reads_what_the_chosen_steps_review_said(steps):
+    """Both modes on one bridge, as main.py builds them."""
+    lead, run_id = steps.chosen(final=True)
+    worker = steps.spawned(lead, run_id)
+    tree = str(steps.tree(run_id))
+    final = FinalReview(
+        steps.service.runs,
+        lambda: steps.reviews,
+        steps.reviewer.store,
+        FindingStore(steps.service.runs.db),
+        plan_of=lambda _key: steps.plan,
+        findings_on=lambda: False,
+        checkout=lambda _run, _fetch: tree,
+        clock=steps.clock,
+    )
+    steps.reviews.plug(end=final.at_end)
+    head = steps.commit(run_id)
+    steps.ready(run_id, worker, head)
+    ok(steps.service.handle("merge", {"step": "S1"}, lead))
+    ok(steps.service.handle("close", {"step": "S1"}, lead))
+    ended = ok(steps.service.handle("end", {}, lead))
+    assert ended["final_review"]["state"] == "finished" and len(steps.launches) == 2
+    assert f"of {head}, before this one." in evidence(steps.packets[1], "artifact")["The review of step S1"]
+    assert steps.reviews.view(steps.service.runs.run(run_id))["calls_used"] == 2

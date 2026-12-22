@@ -127,7 +127,8 @@ from tldrack.lead.merge import (
 )
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
-from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice
+from tldrack.lead.final_review import end_words
+from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice, end_wait_words
 from tldrack.lead.reviews import LeadReviews
 from tldrack.lead.step_review import Delivered, Landed, review_line
 from tldrack.lead.runs import (
@@ -842,6 +843,17 @@ class LeadService:
         if code or not SHA_RE.fullmatch(sha):
             raise LeadError(f"could not read origin/{base}", 503)
         return sha
+
+    def checkout_of(self, run: Mapping, fetch: bool) -> str | None:
+        """Where the run's commits are, its base fetched first when asked, or None. For the final review, which reads git
+        and refuses nothing: a base that could not be fetched is read as it was fetched last."""
+        try:
+            if fetch:
+                with contextlib.suppress(LeadError):
+                    self._origin_base(run)
+            return self._repo_root(run)
+        except LeadError:
+            return None
 
     # ── dispatch ──────────────────────────────────────────────────────────────
 
@@ -1691,7 +1703,9 @@ class LeadService:
     def _reviews_line(run: Mapping) -> list[str]:
         """What a starting run's lead hears of the reviews it was launched with; nothing when it was launched with none."""
         if run.get("reviews"):
-            return [f"Reviews the operator allowed: {choice_words(run['reviews']['choice'])}. They only advise."]
+            waits = end_wait_words(run)
+            allowed = f"Reviews the operator allowed: {choice_words(run['reviews']['choice'])}. They only advise."
+            return [allowed, *([f"`{brief.CLI} end`: {waits}."] if waits else [])]
         if run.get("reviews_unbound"):
             return [f"No review runs for it: {run['reviews_unbound']}."]
         return []
@@ -2256,17 +2270,27 @@ class LeadService:
             return
         self.reviews.notify("before", run, step, revision)
 
-    def _review_before_close(self, payload: Mapping[str, Any], caller: Caller) -> None:
+    def _still_leads(self, run: Mapping, caller: Caller) -> dict:
+        """`run`, read again after a wait. The key may have been rotated, or the run ended, meanwhile, and another run of
+        this lead's can have a step of the same id."""
+        _, again = self._lead(caller, self._live())
+        if again["id"] != run["id"]:
+            raise LeadError(f"this lead now leads {again['id']}, not {run['id']}", 409)
+        return again
+
+    def _review_before_close(self, payload: Mapping[str, Any], caller: Caller) -> dict:
         """Wait for a chosen step's review when its close would go on (lead/step_review.py, THE WAIT). It decides nothing:
-        `verb_close` starts from its first read after this."""
+        `verb_close` reads every fact after this, of the run it answers."""
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
         if step["state"] == "closed" or self.reviews.chosen(run, step) is None:
-            return
+            return run
         facts = self.close_facts(run, step, live, open_pr=payload.get("open_pr") is True)
-        if decide_close(facts)[0] is None and not _stays_abandoned(step, facts):
-            self._await_review(run, step)
+        if decide_close(facts)[0] is not None or _stays_abandoned(step, facts):
+            return run
+        self._await_review(run, step)
+        return self._still_leads(run, caller)
 
     def _review_before_merge(self, run: Mapping, step_id: str, caller: Caller) -> Mapping:
         """The same for a merge, before its budget of time starts. Answers the run this lead leads after the wait."""
@@ -2277,15 +2301,11 @@ class LeadService:
         if code is not None and not retryable(code, why):
             return run
         self._await_review(run, step)
-        _, again = self._lead(caller, self._live())  # the key may have been rotated, the run ended, while this waited
-        if again["id"] != run["id"]:
-            raise LeadError(f"this lead now leads {again['id']}, not {run['id']}", 409)
-        return again
+        return self._still_leads(run, caller)
 
     def verb_close(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        self._review_before_close(payload, caller)
+        run = self._review_before_close(payload, caller)
         live = self._live()
-        _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
         if step["state"] == "closed":
             raise LeadError(f"{step['step_id']} is already closed", 409)
@@ -3049,8 +3069,14 @@ class LeadService:
 
     def verb_end(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
-        if self.runs.may_end(run["id"]):
+        reviewed = None
+        if run.get("reviews") and self.runs.may_end(run["id"]):
             self.reviews.notify("end", run)
+            # That can wait for minutes. Whoever leads the run now may end it, and `end` asks again whether it may.
+            _, now = self._lead(caller, self._live())
+            if now["id"] != run["id"]:
+                raise LeadError(f"this lead leads {now['id']} now, not {run['id']}", 409)
+            reviewed = end_words(self.reviews.view(run))
         ended = self.runs.end(run["id"], payload.get("report"))
         # Nothing still waiting for this run's workers will be wanted: each says so on its receipt (§ A TELL WHILE
         # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
@@ -3063,7 +3089,8 @@ class LeadService:
                 del self._spawns[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
         self.keys.revoke(run["lead_identity"], ENDED)
-        return 200, {"ok": True, "run": ended["id"], "state": ended["state"]}
+        said = {"final_review": reviewed[0], "note": reviewed[1]} if reviewed is not None else {}
+        return 200, {"ok": True, "run": ended["id"], "state": ended["state"], **said}
 
     def verb_adopt(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         """A fresh LEAD takes over a run whose lead is gone ("resume R7" typed to it). The run's key is re-issued

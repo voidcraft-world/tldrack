@@ -18,6 +18,7 @@ Who owns what here:
 - `review_choice.py` — the reviews the operator allowed at a launch: the choice, and whether a run may take it.
 - `reviews.py` — the reviews a run reserves against that choice: one per target and revision, inside its calls.
 - `step_review.py` — the review of a chosen step: what of it is sent, and how long a merge or a close waits for it.
+- `final_review.py` — what a whole run came to, reviewed against its plan before the run ends.
 - `routing.py` (core, `tldrack/routing.py`) — which profile a worker step runs on (rung 7).
 - `subscription.py` — subscription logins only.
 - `models.py` — the model a lead runs on and the one, never stronger, its workers and subagents run on.

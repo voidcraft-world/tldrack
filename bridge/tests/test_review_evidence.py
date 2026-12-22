@@ -456,6 +456,24 @@ def test_a_large_new_file_is_the_turns_only_when_nobody_else_is_there(rack: Rack
     assert rack.offer()["state"] == "narrow"
 
 
+def test_a_folder_in_a_files_place_brings_in_none_of_its_files(rack: Rack) -> None:
+    """Git takes `config` for the file and for everything under a folder of that name."""
+    (rack.repo / "config").write_text("plain\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "A file", at=time.time() - 600)
+    a = rack.agent()
+    a.ask("Make it a folder")
+    (rack.repo / "config").unlink()
+    a.write("config/.env", f"PLAIN={FOREIGN}\n")
+    git(rack.repo, "add", "-A")
+    sha = a.commit()
+    a.say("Done.")
+    offer = rack.offer()
+    pinned = rack.pin(offer["target"] if offer["state"] == "ready" else choice(offer, "commit"))
+    assert pinned.packet["target"]["revision"] == sha
+    assert ("config/.env", "secret") in omitted(pinned), "and `pin` holds that no foreign byte is in the packet"
+
+
 def test_an_amended_commit_leaves_one_revision(rack: Rack) -> None:
     a = rack.agent()
     a.ask("Change it")

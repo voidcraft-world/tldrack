@@ -879,15 +879,20 @@ def line_diff(before: str, after: str, context: int) -> str:
 
 
 def _hunks_between(git: GitRunner, root: str, trees: Sequence[str], path: str, context: int) -> tuple[list[str], str]:
-    """The hunks of one file in one commit, or between two, and why there are none (an omission's reason)."""
+    """The hunks of one file in one commit, or between two, and why there are none (an omission's reason).
+
+    Git takes `config` for a file and for all that is in a folder of that name, `config/.env` too: only the part whose own
+    header names `path` is kept. The operator's git configuration can change the names in a header, so they are set here."""
     out = git(
-        root, "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--no-color",
-        "--no-renames", f"-U{context}", *trees, "--", path,
+        root, "-c", "core.quotePath=false", "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv",
+        "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", f"-U{context}", *trees, "--", path,
     )  # fmt: skip
     text = _text_of(out)
     if text is None:
         return [], "too_large" if out is None else "unreadable"
-    hunks = re.split(r"^(?=@@ )", text, flags=re.MULTILINE)[1:]
+    parts = re.split(r"^(?=diff --git )", text, flags=re.MULTILINE)
+    own = [part for part in parts if part.split("\n", 1)[0] == f"diff --git a/{path} b/{path}"]
+    hunks = [hunk for part in own for hunk in re.split(r"^(?=@@ )", part, flags=re.MULTILINE)[1:]]
     return hunks, "" if hunks else "unreadable"  # none: binary, or only a mode
 
 
@@ -1504,10 +1509,12 @@ _ORDER = {kind: at for at, kind in enumerate(REVIEW_EVIDENCE_KINDS)}
 
 def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
     """One scope of the capture as the wire's packet, and where each item came from. `_TooLarge` when it does not fit."""
-    return _packet_of(_target(capture.session, scope, revision), capture.tasks, _parts(capture, scope, revision))
+    return pack(_target(capture.session, scope, revision), capture.tasks, _parts(capture, scope, revision))
 
 
-def _packet_of(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part]) -> tuple[Json, Json]:
+def pack(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part]) -> tuple[Json, Json]:
+    """Parts as the wire's packet about `target`, and where each item came from. `_TooLarge` when they do not fit. A LEAD
+    run brings its own parts: a step's (`pin_delivery`), and its final review's (lead/final_review.py)."""
     items = sorted((item for part in parts for item in part.items), key=lambda item: _ORDER[item.kind])
     if len(items) > REVIEW_EVIDENCE_MAX or any(part.crowded for part in parts):
         raise _TooLarge
@@ -1779,7 +1786,7 @@ def pin_delivery(
     it does: a task whose proof went is then unproven, never held."""
     while True:
         try:
-            packet, provenance = _packet_of(target, tasks, parts)
+            packet, provenance = pack(target, tasks, parts)
             break
         except _TooLarge:
             if not spare.items:
