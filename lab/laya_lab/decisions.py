@@ -130,11 +130,20 @@ class Turn(NamedTuple):
 
 
 class PrivateRows(bench.Rows):
-    """A private set's rows, with each one's `Turn` in the same order."""
+    """A private set's rows, with each one's `Turn` in the same order. `sessions` is the ledger's, by key: it names
+    conversations, so it stays in memory."""
 
-    def __init__(self, rows: Sequence[bench.Row], raws: Sequence[Any], turns: Sequence[Turn]) -> None:
-        super().__init__(rows, raws)
+    def __init__(
+        self,
+        rows: Sequence[bench.Row],
+        raws: Sequence[Any],
+        turns: Sequence[Turn],
+        excluded: Mapping[str, int] | None = None,
+        sessions: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(rows, raws, excluded)
         self.turns = list(turns)
+        self.sessions = sessions or {}
 
 
 def rows_at(rows: Sequence[bench.Row], index: Sequence[int]) -> Sequence[bench.Row]:
@@ -146,9 +155,12 @@ def rows_at(rows: Sequence[bench.Row], index: Sequence[int]) -> Sequence[bench.R
     return bench.Rows(kept, theirs) if turns is None else PrivateRows(kept, theirs, [turns[i] for i in index])
 
 
-def turns_of(base: Path, rows: Sequence[bench.Row]) -> list[Turn]:
+def conversation(session: str) -> str:
+    return digest(["study-session", session])[:12]
+
+
+def turns_of(base: Path, rows: Sequence[bench.Row], sessions: Mapping[str, str]) -> list[Turn]:
     labels = source.operator_fold(base).labels
-    sessions = source.ledger_sessions()
     out = []
     for key, _state, _is_open in rows:
         label, session = labels.get(key), sessions.get(key)
@@ -156,7 +168,7 @@ def turns_of(base: Path, rows: Sequence[bench.Row]) -> list[Turn]:
             Turn(
                 label.get("stratum") if label else None,
                 review_data.grade_of(label) if label else None,
-                digest(["study-session", session])[:12] if session else None,
+                conversation(session) if session else None,
                 label.get("at") if label else None,
             )
         )
@@ -177,6 +189,7 @@ def datasets(private: bool, hosted: bool, names: Sequence[str] = (*voters.PUBLIC
     }
     if hosted and digest([sets, questions("golden"), questions("intent")]) != PUBLIC:
         raise ValueError("review changed public cases before sending")
+    sessions: Mapping[str, str] = {}
     for name, labels in PRIVATE_SETS.items():
         if not private or name not in names:
             continue
@@ -185,7 +198,9 @@ def datasets(private: bool, hosted: bool, names: Sequence[str] = (*voters.PUBLIC
         if "heldout" not in local:
             raise ValueError(why or "no operator holdout")
         rows = local["heldout"]
-        sets[name] = PrivateRows(rows, getattr(rows, "raws", []), turns_of(base, rows))
+        sessions = sessions or source.ledger_sessions()
+        turns = turns_of(base, rows, sessions)
+        sets[name] = PrivateRows(rows, getattr(rows, "raws", []), turns, getattr(rows, "excluded", None), sessions)
     return {name: rows for name, rows in sets.items() if name in names}
 
 
@@ -395,10 +410,14 @@ def fingerprint(job: Job, rows: Sequence[bench.Row]) -> dict[str, Any]:
     }
 
 
+class OtherInputs(ValueError):
+    """A file answers other rows or questions than today's, or came from another voter than the one asked now."""
+
+
 def refuse_changed(name: str, header: Mapping[str, Any], found: Mapping[str, Any]) -> None:
     changed = [key for key in SAME if key in found and header[key] != found[key]]
     if changed:
-        raise ValueError(f"{name}: mismatched {', '.join(changed)}; collect under a new --run")
+        raise OtherInputs(f"{name}: mismatched {', '.join(changed)}; collect under a new --run")
 
 
 def held_revision(folder: Path, config: Mapping[str, Any], entry: Mapping[str, Any], dataset: str) -> str | None:

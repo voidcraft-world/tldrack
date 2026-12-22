@@ -66,6 +66,8 @@ NANO = 1_000_000_000
 #: Where a hosted request goes on openrouter.ai unless the study's config says otherwise: the path the first study used.
 HOSTED_PATH = "/api/alpha/decisions"
 REPLY_CAP = 65536
+#: `spend-count.json` for a ledger a person has put right: whatever its lines hold, and the next request counts them.
+COUNT_AGAIN = '{"lines": 0, "nanos": 0}'
 ATTEMPTS = 4
 RETRIED = (429, 500, 502, 503, 504)
 
@@ -111,7 +113,7 @@ class Spend:
     @contextlib.contextmanager
     def _locked(self) -> Iterator[int]:
         if not self.path.exists():
-            self._read(b"")  # a ledger that went missing is refused, not started again
+            self._missing()  # refused, not started again
         data.make_private_dirs(self.path.parent)
         fd = files.open_regular(self.path, os.O_RDWR | os.O_CREAT)
         try:
@@ -120,13 +122,28 @@ class Spend:
         finally:
             os.close(fd)
 
+    def _missing(self) -> Held | None:
+        """What a ledger that is not there holds: nothing, or a refusal when it went missing. None when another process
+        has just made the first request."""
+        try:
+            return self._read(b"")
+        except ValueError:
+            if self.path.exists():
+                return None
+            raise
+
     @staticmethod
     def _bytes(fd: int) -> bytes:
         return os.pread(fd, os.fstat(fd).st_size, 0)
 
-    @staticmethod
-    def _damaged(how: str) -> ValueError:
-        return ValueError(f"the spend ledger {how}: no hosted request is sent until spend.jsonl is put right")
+    def _damaged(self, how: str) -> ValueError:
+        return ValueError(
+            f"the spend ledger {how}, so no hosted request is sent.\n"
+            f"Check {self.path}: every line is {WIDTH} bytes, a request's JSON padded with spaces, and their `usd` add up to at"
+            " least what openrouter.ai says the key has spent.\n"
+            "To recover, cut off what is not a whole line, add a line with any cost that is missing, then write"
+            f" {COUNT_AGAIN} to {self.count_path}."
+        )
 
     def _usd_of(self, line: bytes) -> int:
         try:
@@ -153,7 +170,7 @@ class Spend:
         torn = raw[end:]
         if torn:
             if not torn.startswith(b"{") or b"\n" in torn:
-                raise self._damaged("was edited")
+                raise self._damaged("ends in bytes that no request wrote")
             total += nanos(MOST_ONE_USD)
         held = Held(end // WIDTH + bool(torn), total, end, bool(torn))
         text = files.read_capped(self.count_path, 1024)
@@ -161,7 +178,12 @@ class Spend:
             if held.lines:
                 raise self._damaged("has lost its count")
         else:
-            count = files.loads(text)
+            try:
+                count = files.loads(text)
+            except ValueError:
+                count = None
+            if not isinstance(count, dict) or not all(files.is_count(count.get(key)) for key in ("lines", "nanos")):
+                raise self._damaged("has a count that cannot be read")
             if held.lines < count["lines"] or held.nanos < count["nanos"]:
                 raise self._damaged("holds less than it did")
         if not held.lines and self._answered():
@@ -185,8 +207,8 @@ class Spend:
         return line.ljust(WIDTH - 1) + b"\n"
 
     def total(self) -> float:
-        if not self.path.exists():
-            return self._read(b"").nanos / NANO
+        if not self.path.exists() and (nothing := self._missing()) is not None:
+            return nothing.nanos / NANO
         with self._locked() as fd:
             return self._read(self._bytes(fd)).nanos / NANO
 
@@ -496,13 +518,20 @@ class Rules(Voter):
         return {"answers": {name: {"noul": 1.0 if says else 0.0} for name in asked}}
 
 
-def trained_on(entry: Mapping[str, Any], revision: str, base: Path) -> frozenset[str] | None:
-    """The keys of every private row that the voter which answered as `revision` trained on: none for a released model
-    and for the rules. None when that cannot be known, and then no private row may score it."""
+class Record(NamedTuple):
+    """The keys of the private rows that shaped a voter: none for a released model and for the rules."""
+
+    trained: frozenset[str] = frozenset()
+    #: The rows its temperature was fitted on, or its training step chosen on. None when its record does not say.
+    calibrated: frozenset[str] | None = frozenset()
+
+
+def trained_on(entry: Mapping[str, Any], revision: str, base: Path) -> Record | None:
+    """What shaped the voter that answered as `revision`. None when that cannot be known, and then no private row may score it."""
     kind = entry["kind"]
     if kind == "laya":
         if BUILTIN_REVISION.fullmatch(revision):
-            return frozenset()
+            return Record()
         # By the revision, not the alias: the alias may name another checkpoint since.
         found = registry.available_checkpoints(base, WORK.surface).items()
         return next((_record(path) for name, path in found if infer.checkpoint_digest(name, path) == revision), None)
@@ -511,17 +540,23 @@ def trained_on(entry: Mapping[str, Any], revision: str, base: Path) -> frozenset
         return _record(folder) if folder.is_dir() and folder_digest(folder) == revision else None
     if kind == "endpoint":
         said = entry.get("record")
-        return frozenset() if said == RELEASED else _record(base / said) if said else None
+        return Record() if said == RELEASED else _record(base / said) if said else None
     if kind == "floor":
         _name, path = registry.resolve_model(base, WORK.surface, registry.SERVED)
         same = path is not None and floor_rows(*floor.checkpoint_rows(base, path.name)) == revision.split(":")[1]
-        return _record(path) if path is not None and same else None
-    return frozenset()
+        fitted_on = _record(path) if path is not None and same else None
+        return fitted_on and Record(fitted_on.trained)  # the checkpoint's calibration is not the floor's
+    return Record()
 
 
-def _record(model: Path) -> frozenset[str] | None:
-    """An empty record is no record: a tuned model trained on something."""
-    return rows.record_keys(model) or None
+def _record(model: Path) -> Record | None:
+    """An empty record is no record: a tuned model trained on something. Laya's trainer fits its temperatures on
+    `eval.jsonl`. One that keeps a `validation.jsonl` calibrated on that and only scored `eval.jsonl`."""
+    trained = rows.record_keys(model)
+    if not trained:
+        return None
+    validated = (rows.record_folder(model) / "validation.jsonl").exists()
+    return Record(trained, rows.record_keys(model, "validation.jsonl" if validated else "eval.jsonl"))
 
 
 def voter_of(entry: Mapping[str, Any], *, device: str, base: Path | None = None, hosted_path: str = HOSTED_PATH) -> Voter:

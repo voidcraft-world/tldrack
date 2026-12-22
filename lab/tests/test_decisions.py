@@ -514,7 +514,7 @@ def test_a_private_row_carries_its_stratum_grade_and_hashed_session(lab):
         )
     conn.commit()
     conn.close()
-    turns = d.turns_of(lab.base, [(key, "state", False) for key in keys])
+    turns = d.turns_of(lab.base, [(key, "state", False) for key in keys], d.source.ledger_sessions())
     assert (turns[0].stratum, turns[0].needs, turns[0].labelled_at) == ("uncertain", "done", "2026-12-01T00:00:00Z")
     assert turns[1][:2] == (None, None)
     assert turns[0].session == turns[1].session == turns[2].session and len(turns[0].session) == 12
@@ -558,8 +558,9 @@ def test_the_first_studys_files_still_report_and_are_not_asked_again(study, caps
     assert cli.main(["study", "report", "--run", "trial1", "--private", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["heldout"]["scores"]["kev-4b"]["auc"] == 1
     study.rows = study.rows[::-1]
-    assert cli.main(["study", "report", "--run", "trial1", "--private"]) == 1
-    assert "mismatched" in capsys.readouterr().out
+    assert cli.main(["study", "report", "--run", "trial1", "--private"]) == 0
+    text = capsys.readouterr().out
+    assert "collected on other inputs, collect again: kev-4b" in text and "kev-4b/seven" not in text
     with pytest.raises(ValueError, match="mismatched"):
         study.go(folder, answers=[], setup=first)
 
@@ -632,7 +633,14 @@ def test_a_voter_is_drawn_at_the_codes_cut_unless_its_checkpoint_has_its_own(mon
     monkeypatch.setattr(report.infer, "checkpoint_digest", lambda *a: "now")
     monkeypatch.setattr(report.registry, "swept_cut", lambda *a: None)
     assert report.check_cut(entry, "now") == report.check_cut(KEV, "x") == code
-    measured = {"needs_graded": 1, "unsplit_misses": 0, "inside_limit": True, "needs_inside": True, "proven": False}
+    measured = {
+        "needs_graded": 1,
+        "unsplit_misses": 0,
+        "inside_limit": True,
+        "needs_inside": True,
+        "proven": False,
+        "compared": None,
+    }
     assert report.standing(measured) == "inside, not proven"
 
     def gone(*args):
@@ -666,7 +674,7 @@ def test_local_cli(monkeypatch, capsys, tmp_path):
         v.Laya("served", "cpu", tmp_path)
     monkeypatch.setattr(v.infer, "checkpoint_digest", lambda name, path: f"digest-{name}")
     monkeypatch.setattr(v.rows, "checkpoint_keys", lambda *a: frozenset())
-    monkeypatch.setattr(v, "trained_on", lambda *a: frozenset())
+    monkeypatch.setattr(v, "trained_on", lambda *a: v.Record())
     calls = []
 
     def predict(state, asked, model):
@@ -1053,9 +1061,10 @@ def test_a_resumed_session_and_its_children_are_one_conversation(lab):
     assert of(6) and of(7), "a loop of parents ends"
 
 
-def test_an_unreadable_session_ledger_is_refused(lab, monkeypatch):
+def test_an_unreadable_session_ledger_is_refused(monkeypatch):
+    monkeypatch.setattr(d.bench, "load_sets", lambda *a, **kw: ({"heldout": [("k", "s", False)]}, None))
     with pytest.raises(ValueError, match="session ledger"):
-        d.turns_of(lab.base, [("k", "s", False)])
+        d.datasets(True, False)
 
 
 def test_a_checkpoint_with_no_training_record_never_answers_private_rows(monkeypatch, tmp_path):
@@ -1140,7 +1149,7 @@ def test_a_tuned_voter_is_scored_only_on_rows_it_never_trained_on(study, one_dea
     verdict = scores["tuned"]["win_rule"]
     assert scores["tuned"]["left_out"] == 9 and verdict["misses"]["count"] == verdict["misses"]["n"] == 17
     assert verdict["checked"]["n"] == 34 and scores["tuned"]["auc"] == 0.5
-    assert verdict["needs_inside"] is False and verdict["compared_on"] == 51
+    assert verdict["needs_inside"] is False and verdict["compared"]["rows"] == 51
     capsys.readouterr()
     report.study_report(study.folder, setup, private=True)
     text = capsys.readouterr().out
@@ -1153,26 +1162,30 @@ def test_a_comparison_and_a_stack_use_only_rows_clean_for_all(one_deal):
     # Served Laya trained on row 0 and misses row 3; the other trained on row 3 and misses row 0.
     votes = {"laya-served": {"q": [0.1 if i == 3 else p for i, p in enumerate(sure)]}}
     votes["kev-4b"] = {"q": [0.1 if i == 0 else p for i, p in enumerate(sure)]}
-    found = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": frozenset({0}), "kev-4b": frozenset({3})})
+    found = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": met([0]), "kev-4b": met([3])})
     scores = found["scores"]
     kev, served = scores["kev-4b"]["win_rule"], scores["laya-served"]["win_rule"]
     assert kev["misses"]["count"] == served["misses"]["count"] == 1 and kev["misses"]["n"] == 29
-    assert kev["needs_inside"] is True and kev["compared_on"] == 88, "row 0 is not clean for served Laya"
+    assert kev["needs_inside"] is True and kev["compared"]["rows"] == 88, "row 0 is not clean for served Laya"
     assert scores["laya-served+kev-4b/mean"]["left_out"] == scores["laya-served+kev-4b/stack"]["left_out"] == 2
     assert scores["laya-served+kev-4b/stack"]["by_session"]["misses"]["n"] == 28
     unknown = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": None})["scores"]
     assert unknown["laya-served"] == unknown["laya-served+kev-4b/mean"] == {"skipped": "training record missing"}
     assert unknown["kev-4b"]["win_rule"]["needs_inside"] is None, "served Laya has no figure to compare with"
-    every = report.evaluate(rows, "heldout", votes, None, None, {"kev-4b": frozenset(range(90))})["scores"]
+    every = report.evaluate(rows, "heldout", votes, None, None, {"kev-4b": met(range(90))})["scores"]
     assert every["kev-4b"] == {"skipped": "it trained on every row"} and every["laya-served"]["left_out"] == 0
-    apart = {"laya-served": frozenset(range(45)), "kev-4b": frozenset(range(45, 90))}
+    apart = {"laya-served": met(range(45)), "kev-4b": met(range(45, 90))}
     assert report.evaluate(rows, "heldout", votes, None, None, apart)["scores"]["kev-4b"]["win_rule"]["needs_inside"] is None
 
 
 def test_each_kind_of_voter_says_what_it_trained_on(lab, monkeypatch):
     rows = private(6)
     keys = {row_keys.state_key(state) for _, state, _ in rows[:2]}
-    of = lambda entry, revision: v.trained_on(entry, revision, lab.base)
+
+    def of(entry, revision):
+        found = v.trained_on(entry, revision, lab.base)
+        return found and found.trained
+
     assert of(KEV, KEV_RUN) == of({"name": "rules", "kind": "rules"}, "rules:1") == frozenset()
     # A server says it in its config, or has no private figure.
     endpoint = {"name": "e", "kind": "endpoint", "url": "http://127.0.0.1:1", "revision": "1"}
@@ -1218,3 +1231,178 @@ def test_a_stacks_row_fold_figures_are_labelled(one_deal):
     found = report.evaluate(private(), "heldout", {"laya-served": {"q": ps}, "kev-4b": {"q": ps}})
     lines = report.table_lines("heldout", found)
     assert [line.split()[0] for line in lines if "row folds" in line] == ["laya-served+kev-4b/stack"]
+
+
+# ── what the re-check of PR 375 reproduced ────────────────────────────────────
+
+
+def met(trained=(), calibrated=(), near=()):
+    return report.Seen(frozenset(trained), frozenset(calibrated), frozenset(near))
+
+
+def line_of(found, system):
+    return next(line for line in report.table_lines("heldout", found) if line.startswith(f"  {system} "))
+
+
+def test_a_stack_is_read_on_every_row_it_is_clean_for(one_deal):
+    rows = private(90)
+    # Served Laya trained on the first 30 rows, 10 of them open, and Kev's every p there is low.
+    ps = [0.9 if y and i >= 30 else 0.1 for i, (_, _, y) in enumerate(rows)]
+    votes = {"laya-served": {"q": [0.9 if y else 0.1 for _, _, y in rows]}, "kev-4b": dict.fromkeys(("q", *d.PANEL), ps)}
+    found = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": met(range(30))})
+    alone, stack = found["scores"]["kev-4b"], found["scores"]["kev-4b/six"]
+    assert alone["left_out"] == stack["left_out"] == 0
+    assert alone["win_rule"]["misses"]["n"] == stack["by_session"]["misses"]["n"] == 30, "its own clean rows, all of them"
+    assert alone["win_rule"]["checked"]["n"] == stack["by_session"]["checked"]["n"] == 60
+    assert alone["win_rule"]["compared"]["rows"] == stack["by_session"]["compared"]["rows"] == 60
+    assert alone["win_rule"]["compared"]["needs"] == stack["by_session"]["compared"]["needs"] == 10
+    # Its misses on the rows served Laya trained on are said, not dropped.
+    assert alone["win_rule"]["needs_misses"]["count"] == alone["win_rule"]["compared"]["needs_misses_outside"] == 5
+    assert "NEEDS YOU compared on 60 shared rows, 10 of them NEEDS YOU, 5 NEEDS YOU misses outside them" in line_of(
+        found, "kev-4b"
+    )
+    assert "NEEDS YOU compared on 60 shared rows, 10 of them NEEDS YOU, " in line_of(found, "kev-4b/six")
+
+
+def test_no_verdict_without_a_shared_needs_you_turn(one_deal):
+    rows = private(240)
+    ps = [0.9 if y else 0.1 for _, _, y in rows]
+    votes = {"laya-served": {"q": ps}, "kev-4b": dict.fromkeys(("q", *d.PANEL), ps)}
+    needs = [i for i, turn in enumerate(rows.turns) if turn.needs == "you"]
+    found = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": met(needs)})
+    verdict = found["scores"]["kev-4b"]["win_rule"]
+    assert verdict["misses"] == {**verdict["misses"], "count": 0, "n": 80} and verdict["miss_upper"] < 5
+    assert verdict["inside_limit"] is verdict["proven"] is verdict["needs_inside"] is None
+    for system in ("kev-4b", "kev-4b/six"):
+        line = line_of(found, system)
+        assert "no verdict: " in line and "0 of them NEEDS YOU" in line and "inside" not in line and "proven" not in line
+    whole = report.evaluate(rows, "heldout", votes)
+    assert "inside, proven" in line_of(whole, "kev-4b") and "misses outside" not in line_of(whole, "kev-4b")
+
+
+def test_rows_that_calibrated_a_voter_or_share_a_conversation_with_its_training_are_marked(one_deal):
+    rows = private()
+    ps = [0.9 if y else 0.1 for _, _, y in rows]
+    seen = {"laya-served": met([0], [0, 1, 2], [1]), "kev-4b": met([], [2, 3], [1, 5])}
+    found = report.evaluate(rows, "heldout", {"laya-served": {"q": ps}, "kev-4b": {"q": ps}}, None, None, seen)
+    served, kev, stack = (line_of(found, s) for s in ("laya-served", "kev-4b", "laya-served+kev-4b/stack"))
+    # A row left out is neither: it scores nothing.
+    assert "1 row left out: trained on" in served and "2 rows used to calibrate or choose the step" in served
+    assert "at least 1 row shares a conversation with its training rows" in served
+    assert "left out" not in kev and "at least 2 rows share a conversation with its training rows" in kev
+    assert "3 rows used to calibrate or choose the step" in stack and "at least 2 rows share" in stack
+    unknown = report.evaluate(rows, "heldout", {"kev-4b": {"q": ps}}, None, None, {"kev-4b": report.Seen(calibrated=None)})
+    assert "rows used to calibrate: unknown" in line_of(unknown, "kev-4b")
+
+
+def test_the_calibration_rows_are_the_validation_file_s_or_else_the_eval_file_s(lab):
+    rows = private(6)
+    tuned, keys = lab.base / "voters" / "t", [row_keys.state_key(state) for _, state, _ in rows]
+    entry = {"name": "e", "kind": "endpoint", "url": "http://127.0.0.1:1", "revision": "1", "record": "voters/t"}
+    record(tuned, rows[:2])
+    assert v.trained_on(entry, "1", lab.base) == v.Record(frozenset(keys[:2]), None)
+    for name, theirs in (("eval", rows[2:4]), ("validation", rows[4:])):
+        text = "".join(json.dumps({"state": state}) + "\n" for _, state, _ in theirs)
+        (lab.base / "voters" / "t.data" / f"{name}.jsonl").write_text(text)
+        assert v.trained_on(entry, "1", lab.base).calibrated == {row_keys.state_key(state) for _, state, _ in theirs}
+    assert v.trained_on({**entry, "record": "released"}, "1", lab.base) == v.Record() == (frozenset(), frozenset())
+
+
+def test_a_training_row_s_conversation_is_known_from_the_ledger_or_from_the_set():
+    turns = [d.Turn(None, None, session) for session in ("a", "a", d.conversation("thread"), None)]
+    keys = [c * 16 for c in "abcd"]
+    rows = d.PrivateRows([(key, "s", True) for key in keys], [None] * 4, turns, sessions={"e" * 16: "thread"})
+    seen = report.seen_in(rows, v.Record(frozenset({keys[0], "e" * 16}), frozenset({keys[3]})))
+    assert seen == met([0], [3], [1, 2])
+
+
+def test_one_voter_with_other_inputs_does_not_stop_the_report(study, capsys):
+    rows = study.rows = private()
+    setup = config(KEV, voters=[KEV, {**KEV, "name": "old"}], datasets=["heldout"], question_sets={"alone": ["q"]})
+    for name in ("kev-4b", "old"):
+        study.kev.card, study.kev.run = KEV_CARD, KEV_RUN
+        study.kev.replies = [answer(["q"], 0.9 if y else 0.1) for _, _, y in rows]
+        d.collect(setup, name, True, "cpu", study.folder)
+    path = study.folder / "old-heldout.alone.r1.jsonl"
+    header, *answers = path.read_text().splitlines(keepends=True)
+    path.write_text(json.dumps({**json.loads(header), "inputs": "0" * 64}) + "\n" + "".join(answers))
+    (study.folder / "study.json").unlink()
+    found = report.scored(study.folder, setup, {"heldout": rows})["heldout"]
+    assert found["other_inputs"] == ["old"] and list(found["scores"]) == ["kev-4b"]
+    assert "  collected on other inputs, collect again: old" in report.table_lines("heldout", found)
+    # The first study's one-file form, the same.
+    path.unlink()
+    asked = dict.fromkeys(d.questions("heldout"), "")
+    first = {"voter": "old", "digest": "0", "results": [], "revision": "1"}
+    (study.folder / "old-heldout.json").write_text(json.dumps(first))
+    panel = {**setup, "question_sets": {"panel": list(asked)}}
+    assert report.scored(study.folder, panel, {"heldout": rows})["heldout"]["other_inputs"] == ["old"]
+    (study.folder / "old-heldout.json").write_text(json.dumps({**first, "voter": "another"}))
+    with pytest.raises(ValueError, match="not this voter's"):
+        report.scored(study.folder, panel, {"heldout": rows})
+
+
+def test_the_rows_a_recorded_checkpoint_trained_on_are_counted(monkeypatch, one_deal):
+    monkeypatch.setattr(d.source, "ledger_sessions", dict)
+    held = d.bench.Rows([("key", "sample", False)], [None], {"trained": 7, "golden": 1})
+    monkeypatch.setattr(d.bench, "load_sets", lambda *a, **kw: ({"heldout": held}, None))
+    assert d.datasets(True, False)["heldout"].excluded == {"trained": 7, "golden": 1}
+    rows = private()
+    rows.excluded = {"trained": 7}
+    found = report.evaluate(rows, "heldout", {"kev-4b": {"q": [0.9 if y else 0.1 for _, _, y in rows]}})
+    assert "  7 labelled rows are not in this set: a recorded Laya checkpoint trained on them" in report.table_lines(
+        "heldout", found
+    )
+    assert not any("not in this set" in line for line in report.table_lines("heldout", {**found, "never_in": 0}))
+
+
+@pytest.mark.parametrize("broken", [None, "", "{", "[]", "{}", '{"lines": 3}', '{"lines": "3", "nanos": 1}', "nul", "nul line"])
+def test_a_refused_ledger_says_what_to_check_and_how_to_recover(ledger, broken):
+    whole = ledger.path.read_bytes()
+    if broken is None:
+        ledger.count_path.unlink()
+    elif broken.startswith("nul"):
+        ledger.path.write_bytes(whole + b"\0" * (v.WIDTH if broken == "nul line" else 40))
+    else:
+        ledger.count_path.write_text(broken)
+    refuses(ledger)
+    with pytest.raises(ValueError) as refused:
+        ledger.total()
+    text = str(refused.value)
+    assert "no hosted request is sent" in text and str(ledger.path) in text and str(v.WIDTH) in text and "openrouter.ai" in text
+    # The way out it names works, and the total is what the lines say.
+    ledger.path.write_bytes(whole)
+    ledger.count_path.write_text(v.COUNT_AGAIN)
+    assert v.COUNT_AGAIN in text and ledger.total() == pytest.approx(4.8)
+    ledger.hold("m", 0.01)
+    assert json.loads(ledger.count_path.read_text())["lines"] == 4
+
+
+@pytest.mark.parametrize(("use", "total"), [(lambda spend: spend.hold("m", 0.1), 0.2), (lambda spend: spend.total(), 0.1)])
+def test_two_first_requests_at_once_are_both_sent(tmp_path, monkeypatch, use, total):
+    spend = v.Spend(v.spend_path(tmp_path))
+    exists = v.Path.exists
+    races = []
+
+    def another_starts_it(path):
+        """The other process makes its first request just after this one saw no ledger."""
+        found = exists(path)
+        if path == spend.path and not found and not races:
+            races.append(1)
+            v.Spend(spend.path).hold("other", 0.1)
+        return found
+
+    monkeypatch.setattr(v.Path, "exists", another_starts_it)
+    use(spend)
+    assert races and spend.total() == pytest.approx(total)
+
+
+@pytest.mark.parametrize("at", [None, "", "yesterday"])
+def test_a_swept_cut_without_a_date_counts_as_chosen_on_these_rows(at):
+    rows = private()
+    assert report.chosen_here(report.Cut(0.3, swept=True, swept_at=at, labels="operator"), rows)
+    assert not report.chosen_here(report.Cut(0.3), rows)
+    dated = report.Cut(0.3, swept=True, swept_at="2026-12-01T00:00:00+00:00", labels="operator")
+    assert report.chosen_here(dated, rows), "one instant, however it is written"
+    undated = d.PrivateRows(rows, [None] * 60, [turn._replace(labelled_at="?") for turn in rows.turns])
+    assert report.chosen_here(dated, undated)

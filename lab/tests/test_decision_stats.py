@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+from dataclasses import replace
+
 import pytest
 
 from laya_lab import decision_stats as ds
@@ -402,6 +404,26 @@ def test_named_candidates_are_the_only_choice():
     found = ds.nested_cv(columns, expected, needs, groups, candidates=[["noise"], ["good"]], repeats=1)[0]
     assert {pick.columns for pick in found.picks} == {("good",)}
     assert all(found.rows.cuts[i] == found.picks[f].cut for i, f in enumerate(found.folds))
+
+
+def test_the_comparison_reads_only_the_turns_served_laya_may_be_scored_on():
+    expected, needs = [T] * 20 + [F], [T] * 20 + [F]
+    system = rows([0.1] + [0.9] * 19 + [0.1], expected, needs, cut=0.5)  # one NEEDS YOU miss, on the first turn
+    served = rows([0.9] * 21, expected, needs, cut=0.5)
+    whole = ds.skip_verdict(system, served=served)
+    assert whole["needs_inside"] is False and whole["compared"] == {"rows": 21, "needs": 20, "needs_misses_outside": 0}
+    apart = ds.skip_verdict(system, served=replace(served, shared=[F] + [T] * 20))
+    assert apart["needs_inside"] is True and apart["compared"] == {"rows": 20, "needs": 19, "needs_misses_outside": 1}
+    assert apart["misses"] == whole["misses"], "the first half of the limit reads every turn"
+    nothing = ds.skip_verdict(system, served=replace(served, shared=[F] * 20 + [T]))
+    assert nothing["needs_inside"] is None and nothing["compared"]["needs"] == 0
+    assert ds.skip_verdict(system)["compared"] is None
+    # The cut is held to served Laya's misses on those turns only.
+    assert ds.pick_check_cut(system, 0.05, served) == 0.1
+    assert ds.pick_check_cut(system, 0.05, replace(served, shared=[F] + [T] * 20)) == 0.9
+    assert replace(served, shared=[F] + [T] * 20).take([1, 0]).shared == [T, F]
+    with pytest.raises(ValueError, match="columns"):
+        replace(served, shared=[T])
 
 
 def test_the_nested_cut_is_held_to_served_laya_s_needs_you_misses():
