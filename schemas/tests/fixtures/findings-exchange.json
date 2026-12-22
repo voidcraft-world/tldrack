@@ -1,0 +1,363 @@
+{
+  "about": "One store from empty: capture, retry, promotion, decisions, repeats, links, counts, pages and history. Replayed in order, every status and reply must match (a refusal's wording is the store's own). Owner: schemas/src/findings.ts. A step is one of: submit (POST /findings, or the internal capture for a reviewer), act (POST /findings/action), read (GET /findings?), count (GET /findings/counts?) or memory (POST /memory). `producers` is what the bridge resolves for each writer, `at` the clock, and finding ids are given as f-000000000001 onward. `invalid` holds requests every parser refuses. `descriptions` says how a promoted note becomes a description: `unit` repeated `times` keeps `keeps` units. Sessions and text are invented.",
+  "producers": {
+    "rs-dev-a": {"observer":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"place":{"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null}},
+    "rs-dev-b": {"observer":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"place":{"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null}},
+    "audit-1": {"observer":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"place":{"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"}}
+  },
+  "steps": [
+    {
+      "note": "An empty store counts zero in every state",
+      "at": 1797847210,
+      "count": "",
+      "status": 200,
+      "reply": {"open":0,"deferred":0,"resolved":0,"dismissed":0}
+    },
+    {
+      "note": "A reports the lost label",
+      "as": "rs-dev-a",
+      "at": 1797847220,
+      "submit": {"submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+    },
+    {
+      "note": "A never saw the reply and sends the same submission again, fields in another order: the first receipt, no second finding",
+      "as": "rs-dev-a",
+      "at": 1797847230,
+      "submit": {"next_check":"Rename a labelled board and read the label back","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"impact":"The board list shows an empty row","description":"Renaming a board drops its label","submission_id":"sub-label-01"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":true}
+    },
+    {
+      "note": "A reuses the id for another body: refused, with the finding the id made",
+      "as": "rs-dev-a",
+      "at": 1797847240,
+      "submit": {"submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"Something else","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back"},
+      "status": 409,
+      "reply": {"ok":false,"code":"submission_conflict","error":"this submission id already carried another body","id":"f-000000000001"}
+    },
+    {
+      "note": "B uses the same submission id: it is B's own, so it makes a second finding",
+      "as": "rs-dev-b",
+      "at": 1797847250,
+      "submit": {"submission_id":"sub-label-01","description":"The export repeats its last row","impact":"Totals made from the export are too high","evidence":[{"text":"Three rows on the page, four in the file","link":"https://example.com/exports/7#row-4"}],"next_check":"Export a three row board and count the lines"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+    },
+    {
+      "note": "A writes an ordinary observation, which is still a plain note",
+      "as": "rs-dev-a",
+      "at": 1797847260,
+      "memory": {"op":"set","scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","if_rev":0,"value":"the board list flickers when it is sorted"},
+      "status": 200,
+      "reply": {"ok":true,"record":{"scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","value":"the board list flickers when it is sorted","rev":1,"author":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"updated_at":1797847260}}
+    },
+    {
+      "note": "The operator promotes the note at the rev on the page: A stays its author, and what the note does not say is null",
+      "as": "operator",
+      "at": 1797847270,
+      "act": {"action":"promote","scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","rev":1},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":1,"state":"open","submission_id":null,"note":{"key":"observations/20261221T100000Z-0a0a0a0a","rev":1,"text":"the board list flickers when it is sorted","updated_at":1797847260},"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"description":"the board list flickers when it is sorted","impact":null,"evidence":[],"next_check":null,"repeats":0,"created_at":1797847270,"updated_at":1797847270}}
+    },
+    {
+      "note": "B overwrites the note, as any rack session may",
+      "as": "rs-dev-b",
+      "at": 1797847280,
+      "memory": {"op":"set","scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","if_rev":1,"value":"never mind"},
+      "status": 200,
+      "reply": {"ok":true,"record":{"scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","value":"never mind","rev":2,"author":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"updated_at":1797847280}}
+    },
+    {
+      "note": "The promotion is sent again: the same finding, with A's words",
+      "as": "operator",
+      "at": 1797847290,
+      "act": {"action":"promote","scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a","rev":1},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":1,"state":"open","submission_id":null,"note":{"key":"observations/20261221T100000Z-0a0a0a0a","rev":1,"text":"the board list flickers when it is sorted","updated_at":1797847260},"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"description":"the board list flickers when it is sorted","impact":null,"evidence":[],"next_check":null,"repeats":0,"created_at":1797847270,"updated_at":1797847270}}
+    },
+    {
+      "note": "A writes a second note",
+      "as": "rs-dev-a",
+      "at": 1797847300,
+      "memory": {"op":"set","scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","if_rev":0,"value":"the clock is an hour off"},
+      "status": 200,
+      "reply": {"ok":true,"record":{"scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","value":"the clock is an hour off","rev":3,"author":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"updated_at":1797847300}}
+    },
+    {
+      "note": "A corrects it",
+      "as": "rs-dev-a",
+      "at": 1797847310,
+      "memory": {"op":"set","scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","if_rev":3,"value":"the clock is an hour off in winter"},
+      "status": 200,
+      "reply": {"ok":true,"record":{"scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","value":"the clock is an hour off in winter","rev":4,"author":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"updated_at":1797847310}}
+    },
+    {
+      "note": "The operator promotes the rev from before the correction: refused, with the note as it stands",
+      "as": "operator",
+      "at": 1797847320,
+      "act": {"action":"promote","scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","rev":3},
+      "status": 409,
+      "reply": {"ok":false,"code":"stale_note","error":"the note is not at that rev","current":{"scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","value":"the clock is an hour off in winter","rev":4,"author":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"updated_at":1797847310}}
+    },
+    {
+      "note": "A removes it",
+      "as": "rs-dev-a",
+      "at": 1797847330,
+      "memory": {"op":"rm","scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","if_rev":4},
+      "status": 200,
+      "reply": {"ok":true,"scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","removed_rev":4}
+    },
+    {
+      "note": "A removed note cannot be promoted: current is null",
+      "as": "operator",
+      "at": 1797847340,
+      "act": {"action":"promote","scope":"rack","key":"observations/20261221T100500Z-0b0b0b0b","rev":4},
+      "status": 409,
+      "reply": {"ok":false,"code":"stale_note","error":"the note is not at that rev","current":null}
+    },
+    {
+      "note": "A stores an object under an observation key",
+      "as": "rs-dev-a",
+      "at": 1797847350,
+      "memory": {"op":"set","scope":"rack","key":"observations/20261221T100600Z-0c0c0c0c","if_rev":0,"value":{"count":3}},
+      "status": 200,
+      "reply": {"ok":true,"record":{"scope":"rack","key":"observations/20261221T100600Z-0c0c0c0c","value":{"count":3},"rev":5,"author":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"updated_at":1797847350}}
+    },
+    {
+      "note": "Only text becomes a finding",
+      "as": "operator",
+      "at": 1797847360,
+      "act": {"action":"promote","scope":"rack","key":"observations/20261221T100600Z-0c0c0c0c","rev":5},
+      "status": 422,
+      "reply": {"ok":false,"code":"not_a_note","error":"only a text note can be promoted"}
+    },
+    {
+      "note": "The operator defers the lost label",
+      "as": "operator",
+      "at": 1797847370,
+      "act": {"action":"defer","id":"f-000000000001","if_rev":1,"reason":"After the release"},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":2,"state":"deferred","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797847220,"updated_at":1797847370}}
+    },
+    {
+      "note": "B sees the same bug: its report joins the finding",
+      "as": "rs-dev-b",
+      "at": 1797847380,
+      "submit": {"submission_id":"sub-label-02","repeats":"f-000000000001","description":"A renamed board has no label","impact":"Search by label misses it","evidence":[{"text":"Seen on a board made today"}],"next_check":"Search for the old label after a rename"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000001","rev":3,"replayed":false}
+    },
+    {
+      "note": "Another tab resolves from rev 2: stale, and the 409 shows it still deferred, now seen twice",
+      "as": "operator",
+      "at": 1797847390,
+      "act": {"action":"resolve","id":"f-000000000001","if_rev":2,"reason":"Fixed"},
+      "status": 409,
+      "reply": {"ok":false,"code":"stale_rev","error":"the finding has changed since that rev","current":{"id":"f-000000000001","seq":1,"rev":3,"state":"deferred","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847380}}
+    },
+    {
+      "note": "The operator attaches the fix: the state does not move",
+      "as": "operator",
+      "at": 1797847400,
+      "act": {"action":"link","id":"f-000000000001","if_rev":3,"link":{"kind":"fix","ref":"https://example.com/changes/12"}},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":4,"state":"deferred","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847400}}
+    },
+    {
+      "note": "Then resolves it",
+      "as": "operator",
+      "at": 1797847410,
+      "act": {"action":"resolve","id":"f-000000000001","if_rev":4,"reason":"The fix is in"},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":5,"state":"resolved","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847410}}
+    },
+    {
+      "note": "A resolved finding cannot be dismissed without reopening it",
+      "as": "operator",
+      "at": 1797847420,
+      "act": {"action":"dismiss","id":"f-000000000001","if_rev":5,"reason":"Duplicate"},
+      "status": 422,
+      "reply": {"ok":false,"code":"bad_transition","error":"that decision does not apply to its state"}
+    },
+    {
+      "note": "The label is lost again: reopened, it is Open",
+      "as": "operator",
+      "at": 1797847430,
+      "act": {"action":"reopen","id":"f-000000000001","if_rev":5,"reason":"Still lost on a copied board"},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":6,"state":"open","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847430}}
+    },
+    {
+      "note": "The tab that still shows rev 4 cannot undo the reopen",
+      "as": "operator",
+      "at": 1797847440,
+      "act": {"action":"resolve","id":"f-000000000001","if_rev":4,"reason":"The fix is in"},
+      "status": 409,
+      "reply": {"ok":false,"code":"stale_rev","error":"the finding has changed since that rev","current":{"id":"f-000000000001","seq":1,"rev":6,"state":"open","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847430}}
+    },
+    {
+      "note": "B sends its repeat again after the finding moved on: the receipt still names the entry it made",
+      "as": "rs-dev-b",
+      "at": 1797847450,
+      "submit": {"submission_id":"sub-label-02","repeats":"f-000000000001","description":"A renamed board has no label","impact":"Search by label misses it","evidence":[{"text":"Seen on a board made today"}],"next_check":"Search for the old label after a rename"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000001","rev":3,"replayed":true}
+    },
+    {
+      "note": "A reviewer of A's turn reports a concern, stored under A's lineage with the reviewer as its author",
+      "as": "audit-1",
+      "at": 1797847460,
+      "submit": {"submission_id":"audit-1.concern-1","description":"The rename test never reads the label","impact":"It passes while the label is lost","evidence":[{"text":"The test asserts the new name only"}],"next_check":"Assert the label in the same test"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000004","rev":1,"replayed":false}
+    },
+    {
+      "note": "The operator links two independent findings: each keeps its observer and its state",
+      "as": "operator",
+      "at": 1797847470,
+      "act": {"action":"link","id":"f-000000000004","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000004","seq":4,"rev":2,"state":"open","submission_id":"audit-1.concern-1","description":"The rename test never reads the label","impact":"It passes while the label is lost","evidence":[{"text":"The test asserts the new name only"}],"next_check":"Assert the label in the same test","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797847460,"updated_at":1797847470}}
+    },
+    {
+      "note": "A repeat of a finding that is not there is refused, not stored as a new one",
+      "as": "rs-dev-b",
+      "at": 1797847480,
+      "submit": {"submission_id":"sub-label-03","repeats":"f-ffffffffffff","description":"A renamed board has no label","impact":"Search by label misses it","evidence":[{"text":"Seen on a board made today"}],"next_check":"Search for the old label after a rename"},
+      "status": 422,
+      "reply": {"ok":false,"code":"unknown_finding","error":"no such finding"}
+    },
+    {
+      "note": "A decision on a finding that is not there",
+      "as": "operator",
+      "at": 1797847490,
+      "act": {"action":"dismiss","id":"f-ffffffffffff","if_rev":1,"reason":"No such thing"},
+      "status": 422,
+      "reply": {"ok":false,"code":"unknown_finding","error":"no such finding"}
+    },
+    {
+      "note": "The operator dismisses the promoted note",
+      "as": "operator",
+      "at": 1797847500,
+      "act": {"action":"dismiss","id":"f-000000000003","if_rev":1,"reason":"Expected while sorting"},
+      "status": 200,
+      "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":2,"state":"dismissed","submission_id":null,"note":{"key":"observations/20261221T100000Z-0a0a0a0a","rev":1,"text":"the board list flickers when it is sorted","updated_at":1797847260},"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"description":"the board list flickers when it is sorted","impact":null,"evidence":[],"next_check":null,"repeats":0,"created_at":1797847270,"updated_at":1797847500}}
+    },
+    {
+      "note": "Counts for the whole rack",
+      "at": 1797847510,
+      "count": "",
+      "status": 200,
+      "reply": {"open":3,"deferred":0,"resolved":0,"dismissed":1}
+    },
+    {
+      "note": "Counts for A: its own report, its promoted note and the audit of its turn",
+      "at": 1797847520,
+      "count": "lineage=a0a0a0a0-0000-4000-8000-00000000000a",
+      "status": 200,
+      "reply": {"open":2,"deferred":0,"resolved":0,"dismissed":1}
+    },
+    {
+      "note": "The newest two findings",
+      "at": 1797847530,
+      "read": "limit=2",
+      "status": 200,
+      "reply": {"findings":[{"id":"f-000000000004","seq":4,"rev":2,"state":"open","submission_id":"audit-1.concern-1","description":"The rename test never reads the label","impact":"It passes while the label is lost","evidence":[{"text":"The test asserts the new name only"}],"next_check":"Assert the label in the same test","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797847460,"updated_at":1797847470},{"id":"f-000000000003","seq":3,"rev":2,"state":"dismissed","submission_id":null,"note":{"key":"observations/20261221T100000Z-0a0a0a0a","rev":1,"text":"the board list flickers when it is sorted","updated_at":1797847260},"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"description":"the board list flickers when it is sorted","impact":null,"evidence":[],"next_check":null,"repeats":0,"created_at":1797847270,"updated_at":1797847500}],"next_before":3}
+    },
+    {
+      "note": "A reports another bug between the two pages",
+      "as": "rs-dev-a",
+      "at": 1797847540,
+      "submit": {"submission_id":"sub-late-01","description":"The import button stays disabled after an error","impact":"The page must be reloaded to try again","evidence":[{"text":"Chose a broken file, then a good one: still disabled"}],"next_check":"Import a good file straight after a broken one"},
+      "status": 200,
+      "reply": {"ok":true,"id":"f-000000000005","rev":1,"replayed":false}
+    },
+    {
+      "note": "The next page is what it would have been: nothing skipped, nothing twice",
+      "at": 1797847550,
+      "read": "limit=2&before=3",
+      "status": 200,
+      "reply": {"findings":[{"id":"f-000000000002","seq":2,"rev":1,"state":"open","submission_id":"sub-label-01","description":"The export repeats its last row","impact":"Totals made from the export are too high","evidence":[{"text":"Three rows on the page, four in the file","link":"https://example.com/exports/7#row-4"}],"next_check":"Export a three row board and count the lines","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797847250,"updated_at":1797847250},{"id":"f-000000000001","seq":1,"rev":6,"state":"open","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847430}],"next_before":null}
+    },
+    {
+      "note": "A page of one state",
+      "at": 1797847560,
+      "read": "state=dismissed",
+      "status": 200,
+      "reply": {"findings":[{"id":"f-000000000003","seq":3,"rev":2,"state":"dismissed","submission_id":null,"note":{"key":"observations/20261221T100000Z-0a0a0a0a","rev":1,"text":"the board list flickers when it is sorted","updated_at":1797847260},"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"description":"the board list flickers when it is sorted","impact":null,"evidence":[],"next_check":null,"repeats":0,"created_at":1797847270,"updated_at":1797847500}],"next_before":null}
+    },
+    {
+      "note": "A page of one session",
+      "at": 1797847570,
+      "read": "lineage=b0b0b0b0-0000-4000-8000-00000000000b",
+      "status": 200,
+      "reply": {"findings":[{"id":"f-000000000002","seq":2,"rev":1,"state":"open","submission_id":"sub-label-01","description":"The export repeats its last row","impact":"Totals made from the export are too high","evidence":[{"text":"Three rows on the page, four in the file","link":"https://example.com/exports/7#row-4"}],"next_check":"Export a three row board and count the lines","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797847250,"updated_at":1797847250}],"next_before":null}
+    },
+    {
+      "note": "The lost label with its whole history, newest first",
+      "at": 1797847580,
+      "read": "id=f-000000000001",
+      "status": 200,
+      "reply": {"finding":{"id":"f-000000000001","seq":1,"rev":6,"state":"open","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847430},"history":[{"kind":"decided","actor":{"kind":"operator"},"decision":"reopen","from":"resolved","to":"open","reason":"Still lost on a copied board","rev":6,"at":1797847430},{"kind":"decided","actor":{"kind":"operator"},"decision":"resolve","from":"deferred","to":"resolved","reason":"The fix is in","rev":5,"at":1797847410},{"kind":"linked","actor":{"kind":"operator"},"link":{"kind":"fix","ref":"https://example.com/changes/12"},"rev":4,"at":1797847400},{"kind":"repeated","actor":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"submission_id":"sub-label-02","description":"A renamed board has no label","impact":"Search by label misses it","evidence":[{"text":"Seen on a board made today"}],"next_check":"Search for the old label after a rename","rev":3,"at":1797847380},{"kind":"decided","actor":{"kind":"operator"},"decision":"defer","from":"open","to":"deferred","reason":"After the release","rev":2,"at":1797847370},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"rev":1,"at":1797847220}],"next_before":null}
+    },
+    {
+      "note": "Further back in the same history",
+      "at": 1797847590,
+      "read": "id=f-000000000001&before=3",
+      "status": 200,
+      "reply": {"finding":{"id":"f-000000000001","seq":1,"rev":6,"state":"open","submission_id":"sub-label-01","description":"Renaming a board drops its label","impact":"The board list shows an empty row","evidence":[{"text":"Renamed Alpha to Beta: the label field was empty after a reload"}],"next_check":"Rename a labelled board and read the label back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797847220,"updated_at":1797847430},"history":[{"kind":"decided","actor":{"kind":"operator"},"decision":"defer","from":"open","to":"deferred","reason":"After the release","rev":2,"at":1797847370},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"rev":1,"at":1797847220}],"next_before":null}
+    },
+    {
+      "note": "A finding that is not there",
+      "at": 1797847600,
+      "read": "id=f-ffffffffffff",
+      "status": 200,
+      "reply": {"finding":null,"history":[],"next_before":null}
+    }
+  ],
+  "invalid": [
+    {"why":"a state","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n","state":"resolved"}},
+    {"why":"a status","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n","status":"resolved"}},
+    {"why":"a forged author","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n","author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"}}},
+    {"why":"a forged source","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n","source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"}}},
+    {"why":"a run of its own choosing","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n","run":{"id":"R1221-0a0a","step":"S2"}}},
+    {"why":"an unknown field inside evidence","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","path":"x"}],"next_check":"n"}},
+    {"why":"no evidence","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[],"next_check":"n"}},
+    {"why":"no impact","submit":{"submission_id":"sub-invalid-01","description":"d","evidence":[{"text":"e"}],"next_check":"n"}},
+    {"why":"blank text","submit":{"submission_id":"sub-invalid-01","description":" \n\t","impact":"i","evidence":[{"text":"e"}],"next_check":"n"}},
+    {"why":"a retry id too short to be unique","submit":{"submission_id":"sub-1","description":"d","impact":"i","evidence":[{"text":"e"}],"next_check":"n"}},
+    {"why":"the link \"http://example.com/\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"http://example.com/"}],"next_check":"n"}},
+    {"why":"the link \"javascript:alert(1)\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"javascript:alert(1)"}],"next_check":"n"}},
+    {"why":"the link \"data:text/html,x\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"data:text/html,x"}],"next_check":"n"}},
+    {"why":"the link \"//example.com/x\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"//example.com/x"}],"next_check":"n"}},
+    {"why":"the link \"https://user@example.com/\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://user@example.com/"}],"next_check":"n"}},
+    {"why":"the link \"https://user:pass@example.com/\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://user:pass@example.com/"}],"next_check":"n"}},
+    {"why":"the link \"https://example.com/a b\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://example.com/a b"}],"next_check":"n"}},
+    {"why":"the link \"https://example.com/\\\"onclick\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://example.com/\"onclick"}],"next_check":"n"}},
+    {"why":"the link \"https://example.com/<b>\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://example.com/<b>"}],"next_check":"n"}},
+    {"why":"the link \"https://example.com\\\\@x\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://example.com\\@x"}],"next_check":"n"}},
+    {"why":"the link \"https://\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://"}],"next_check":"n"}},
+    {"why":"the link \" https://example.com/\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":" https://example.com/"}],"next_check":"n"}},
+    {"why":"the link \"https://example.com/\\n\"","submit":{"submission_id":"sub-invalid-01","description":"d","impact":"i","evidence":[{"text":"e","link":"https://example.com/\n"}],"next_check":"n"}},
+    {"why":"a run note","act":{"action":"promote","scope":"run","key":"observations/20261221T100000Z-0a0a0a0a","rev":1}},
+    {"why":"a session note","act":{"action":"promote","scope":"session","key":"observations/20261221T100000Z-0a0a0a0a","rev":1}},
+    {"why":"a rack key that is no observation","act":{"action":"promote","scope":"rack","key":"notes/build-cache","rev":1}},
+    {"why":"a promotion without its rev","act":{"action":"promote","scope":"rack","key":"observations/20261221T100000Z-0a0a0a0a"}},
+    {"why":"a decision without a reason","act":{"action":"resolve","id":"f-000000000001","if_rev":1}},
+    {"why":"a decision with a blank reason","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"  "}},
+    {"why":"a decision without the rev it read","act":{"action":"resolve","id":"f-000000000001","reason":"r"}},
+    {"why":"a decision naming its actor","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","actor":{"kind":"operator"}}},
+    {"why":"an unknown action","act":{"action":"delete","id":"f-000000000001","if_rev":1,"reason":"r"}},
+    {"why":"a finding that repeats itself","act":{"action":"link","id":"f-000000000001","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}}},
+    {"why":"an unsafe fix link","act":{"action":"link","id":"f-000000000001","if_rev":1,"link":{"kind":"fix","ref":"http://example.com/"}}}
+  ],
+  "descriptions": [
+    {"unit":"x","times":4096,"keeps":4096},
+    {"unit":"x","times":4097,"keeps":4096},
+    {"unit":"é","times":2049,"keeps":2048},
+    {"unit":"€","times":1366,"keeps":1365},
+    {"unit":"🙂","times":1025,"keeps":1024}
+  ]
+}
