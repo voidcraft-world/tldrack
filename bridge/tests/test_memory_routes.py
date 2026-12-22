@@ -79,7 +79,8 @@ class Rack:
             return conn.execute("SELECT COUNT(*) FROM memory_records").fetchone()[0]
 
 
-def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True) -> tuple[Rack, ThreadingHTTPServer]:
+def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True, db: RackDb | None = None, **parts):
+    """A handler on a real port, and its server. `parts` are more of `build_status_handler`'s own."""
     live = live_rows(tmp_path)
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
     (tmp_path / ".claude-a").mkdir(exist_ok=True)
@@ -93,7 +94,7 @@ def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True) -> tuple[Rack, T
     switches = FeatureSwitches(tmp_path / "config" / "features.json")
     if on:
         switches.save({"set": {SHARED_MEMORY: True}})
-    db = RackDb(tmp_path / "rack.sqlite")
+    db = db or RackDb(tmp_path / "rack.sqlite")
     handler = build_status_handler(
         store=StatusStore(),
         icon_store=SessionIconStore(tmp_path / "icons.json"),
@@ -103,15 +104,15 @@ def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True) -> tuple[Rack, T
         bridge_info={"pid": 1, "started_at": 0, "port": 7781, "status_port": 7791},
         control=ShutdownControl("status-only"),
         rack_db=db,
-        decision_secret=DecisionSecret("s" * 43),
         profiles=registry,
         pane_sessions=PaneSessionCache(read=lambda: dict(PANES)),
         features=switches,
+        **{"decision_secret": DecisionSecret("s" * 43), **parts},
     )
     # A session's run is what the LEAD service's roles say (lead/service.py `role_of`); the test hands them over.
     monkeypatch.setattr(handler.lead, "role_of", lambda session: ROLES.get(session))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()  # a short poll: `shutdown` waits one
     return Rack(httpd.server_address[1], MemoryStore(db), switches, handler), httpd
 
 
@@ -410,7 +411,9 @@ def test_switching_it_off_stops_the_next_request_and_keeps_what_was_stored(rack)
     assert rack.stored() == 1
 
 
-def test_a_bridge_with_no_rack_database_answers_503(tmp_path):
+@pytest.fixture
+def bare(tmp_path):
+    """A bridge built with no rack database, with the switch on."""
     switches = FeatureSwitches(tmp_path / "features.json")
     switches.save({"set": {SHARED_MEMORY: True}})
     handler = build_status_handler(
@@ -423,14 +426,15 @@ def test_a_bridge_with_no_rack_database_answers_503(tmp_path):
         features=switches,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        built = Rack(httpd.server_address[1], None, switches, handler)  # type: ignore[arg-type]
-        assert built.get("scope=rack")[0] == 503
-        assert built.post(setv("rack", "a", 1))[0] == 503
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
+    threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()  # a short poll: `shutdown` waits one
+    yield Rack(httpd.server_address[1], None, switches, handler)  # type: ignore[arg-type]
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_a_bridge_with_no_rack_database_answers_503(bare):
+    assert bare.get("scope=rack")[0] == 503
+    assert bare.post(setv("rack", "a", 1))[0] == 503
 
 
 # ── values stay on their route ──────────────────────────────────────────────────────────────────────────────
