@@ -733,16 +733,46 @@ class TestStateWorktreePaths:
     def test_trees_carry_each_path_with_its_branch(self, plugin):
         _s, body = plugin.handle_get("/state", {})
         assert body["worktree_trees"] == [
-            {"path": "~/other-tool/worktrees/spike-one/demo-app", "branch": "add-stopwatch-feed", "pr": None, "landing": None},
-            {"path": "~/worktrees/demo-app/pr-demo", "branch": "pr-demo", "pr": None, "landing": {"how": "ancestor", "pr": None}},
-            {"path": "~/worktrees/demo-app/cache-all-pages", "branch": "feat/cache-all-pages", "pr": None, "landing": None},
+            {
+                "path": "~/other-tool/worktrees/spike-one/demo-app",
+                "branch": "add-stopwatch-feed",
+                "pr": None,
+                "landing": None,
+                "has_work": True,
+                "dirty": None,
+            },
+            {
+                "path": "~/worktrees/demo-app/pr-demo",
+                "branch": "pr-demo",
+                "pr": None,
+                "landing": {"how": "ancestor", "pr": None},
+                "has_work": None,
+                "dirty": None,
+            },
+            {
+                "path": "~/worktrees/demo-app/cache-all-pages",
+                "branch": "feat/cache-all-pages",
+                "pr": None,
+                "landing": None,
+                "has_work": True,
+                "dirty": None,
+            },
             {
                 "path": "~/worktrees/demo-app/stale-wt",
                 "branch": "stale-wt",
                 "pr": None,
                 "landing": {"how": "ancestor", "pr": None},
+                "has_work": None,  # nothing ahead, and no dirty sweep has reached it yet
+                "dirty": None,
             },
-            {"path": "~/other-tool/worktrees/spike/demo-app", "branch": None, "pr": None, "landing": None},  # detached
+            {
+                "path": "~/other-tool/worktrees/spike/demo-app",
+                "branch": None,
+                "pr": None,
+                "landing": None,
+                "has_work": None,
+                "dirty": None,
+            },  # detached
         ]
         assert body["pr_known"] is False, "no index fetched yet: every null is unknown, never 'no PR'"
         assert [tree["path"] for tree in body["worktree_trees"]] == body["worktree_paths"]
@@ -777,12 +807,15 @@ class TestStateWorktreePaths:
         _s, body = plugin.handle_get("/state", {})
         prs = {tree["branch"]: tree["pr"] for tree in body["worktree_trees"]}
         assert body["pr_known"] is True
-        assert prs["pr-demo"] == {"number": 41, "state": "open", "url": "https://github.com/o/r/pull/41"}
+        assert prs["pr-demo"] == {"number": 41, "state": "open", "url": "https://github.com/o/r/pull/41", "merge": None}
         assert prs["add-stopwatch-feed"]["state"] == "merged", "any tree, not only the managed ones"
         assert prs["stale-wt"]["state"] == "closed"
-        assert prs["feat/cache-all-pages"] == {"number": None, "state": "open", "url": "https://github.com/o/r/pull/99"}, (
-            "the button's PR shows before the index's next refresh"
-        )
+        assert prs["feat/cache-all-pages"] == {
+            "number": 99,
+            "state": "open",
+            "url": "https://github.com/o/r/pull/99",
+            "merge": None,
+        }, "the button's PR shows before the index's next refresh"
         assert prs[None] is None
 
     def test_a_merged_pr_the_index_knows_beats_the_buttons_open_record(self, plugin):
@@ -798,6 +831,65 @@ class TestStateWorktreePaths:
         _s, body = plugin.handle_get("/state", {})
         prs = {tree["branch"]: tree["pr"] for tree in body["worktree_trees"]}
         assert prs["feat/cache-all-pages"]["state"] == "open" and prs["feat/cache-all-pages"]["url"].endswith("/120")
+
+    @staticmethod
+    def _button(plugin, branch: str) -> tuple:
+        plugin._invalidate()  # as every writer of the button's record does
+        rows = {row["branch"]: row for row in plugin.handle_get("/state", {})[1]["worktrees"]}
+        return rows[branch]["pr_status"], rows[branch]["pr_url"], rows[branch]["pr_error"]
+
+    def test_the_button_knows_a_pr_it_did_not_open(self, plugin):
+        url = "https://github.com/o/r/pull/41"
+        assert self._button(plugin, "pr-demo") == (None, None, None)
+        plugin._pr_index.replace({"pr-demo": {"number": 41, "state": "open", "url": url}}, time.time())
+        assert self._button(plugin, "pr-demo") == ("open", url, None), "live over the cached rows, like `dirty`"
+        plugin._store.set("pr-demo", status="error", error="push failed")
+        assert self._button(plugin, "pr-demo") == ("open", url, None), "an old failure hides no open PR"
+
+    def test_a_running_pr_job_keeps_the_button(self, plugin):
+        plugin._pr_index.replace(
+            {"pr-demo": {"number": 41, "state": "open", "url": "https://github.com/o/r/pull/41"}}, time.time()
+        )
+        plugin._store.set("pr-demo", status="opening")
+        assert self._button(plugin, "pr-demo") == ("opening", None, None)
+
+    def test_a_finished_pr_is_no_pr_to_open_and_a_failure_still_shows(self, plugin):
+        url = "https://github.com/o/r/pull/41"
+        for state in ("merged", "closed"):
+            plugin._pr_index.replace({"pr-demo": {"number": 41, "state": state, "url": url}}, time.time())
+            plugin._store.set("pr-demo", status="open", url=url)
+            assert self._button(plugin, "pr-demo") == (None, None, None), state
+        plugin._store.set("pr-demo", status="error", error="push failed")
+        assert self._button(plugin, "pr-demo") == ("error", None, "push failed")
+
+    def test_the_later_pull_request_wins_with_its_own_number_and_url(self):
+        from worktree.plugin import tree_pr
+
+        def job(number):
+            return {"status": "open", "url": f"https://github.com/o/r/pull/{number}"}
+
+        def indexed(number, state):
+            return {"number": number, "state": state, "url": f"https://github.com/o/r/pull/{number}"}
+
+        for state in ("open", "merged", "closed"):
+            assert tree_pr(indexed(12, state), job(9)) == indexed(12, state), "made by hand after the button's"
+            assert tree_pr(indexed(9, state), job(9)) == indexed(9, state), "the same one: only the index hears of a merge"
+            assert tree_pr(indexed(9, state), job(12)) == indexed(12, "open"), "the button's, not in the index yet"
+        assert tree_pr(None, {"status": "error", "url": None}) is None
+
+    def test_has_work_is_false_only_when_both_halves_are_known_empty(self):
+        from worktree.plugin import tree_has_work
+
+        assert [tree_has_work(*pair) for pair in ((2, None), (0, True), (None, True))] == [True] * 3
+        assert tree_has_work(0, False) is False
+        assert [tree_has_work(*pair) for pair in ((0, None), (None, False), (None, None))] == [None] * 3
+
+    def test_has_work_reads_the_swept_dirt(self, plugin, monkeypatch):
+        for dirty in (True, False):  # `pr-demo` is 0 ahead: its uncommitted changes alone are the work
+            monkeypatch.setattr(plugin._dirty, "read", lambda paths, dirty=dirty: dict.fromkeys(paths, dirty))
+            trees = {tree["branch"]: tree["has_work"] for tree in plugin.handle_get("/state", {})[1]["worktree_trees"]}
+            assert trees["pr-demo"] is dirty
+            assert trees["stale-wt"] is None, "its folder is gone, so no sweep can say"
 
     def test_it_rides_the_same_ttl_cache(self, plugin, monkeypatch):
         plugin.handle_get("/state", {})
@@ -841,6 +933,7 @@ class TestOpenPrWatch:
         assert len(jobs) == 1, "one job: the watch"
         jobs[0]()
         # PR 41 left the open list, so the whole index was read again, at once.
+        # Nothing is open after it, so nobody is asked what an open one waits for.
         assert [call[0][:5] for call in rec.calls] == [
             ["gh", "pr", "list", "--state", "open"],
             ["gh", "pr", "list", "--state", "all"],
@@ -848,12 +941,26 @@ class TestOpenPrWatch:
         assert plugin._pr_index.get("pr-demo")["state"] == "merged"
         assert plugin._pr_refreshing is False
 
-    def test_a_pr_still_open_costs_the_short_question_and_nothing_more(self, plugin, monkeypatch):
+    #: GitHub's answer to "what do these wait for", as `gh api graphql` prints it.
+    MERGE = ("gh", "api", "graphql")
+
+    @staticmethod
+    def _merge_answer(**prs) -> tuple:
+        return 0, json.dumps({"data": {"repository": {f"p{pr['number']}": pr for pr in prs.values()}}}), ""
+
+    def test_a_pr_still_open_costs_two_short_questions_and_no_refresh(self, plugin, monkeypatch):
         rec, jobs = self._polled(
-            plugin, monkeypatch, {("gh", "pr", "list", "--state", "open"): (0, json.dumps([{"number": 41}]), "")}
+            plugin,
+            monkeypatch,
+            {
+                ("gh", "pr", "list", "--state", "open"): (0, json.dumps([{"number": 41}]), ""),
+                self.MERGE: self._merge_answer(demo={"number": 41, "state": "OPEN", "mergeable": "CONFLICTING"}),
+            },
         )
         jobs[0]()
-        assert len(rec.calls) == 1 and plugin._pr_index.get("pr-demo")["state"] == "open"
+        assert [call[0][:3] for call in rec.calls] == [["gh", "pr", "list"], ["gh", "api", "graphql"]]
+        assert "pullRequest(number:41)" in rec.calls[1][0][-1]
+        assert plugin._pr_index.get("pr-demo")["state"] == "open"
         assert plugin._pr_refreshing is False
         # Not again inside the watch interval, however often `/state` is polled; then once more.
         plugin.handle_get("/state", {})
@@ -864,14 +971,50 @@ class TestOpenPrWatch:
 
     def test_an_answer_that_proves_nothing_refreshes_nothing(self, plugin, monkeypatch):
         for answer in ((1, "", "rate limited"), (0, "not json", "")):
-            rec, jobs = self._polled(plugin, monkeypatch, {("gh", "pr", "list", "--state", "open"): answer})
+            rec, jobs = self._polled(
+                plugin, monkeypatch, {("gh", "pr", "list", "--state", "open"): answer, self.MERGE: (1, "", "rate limited")}
+            )
             jobs[0]()
-            assert len(rec.calls) == 1 and plugin._pr_index.get("pr-demo")["state"] == "open"
+            assert len(rec.calls) == 2 and plugin._pr_index.get("pr-demo")["state"] == "open"
+            assert plugin._merge_words.get(41) is None
             assert plugin._pr_refreshing is False
             plugin.clock.advance(61.0)
 
-    def test_no_open_pr_on_any_tree_asks_nothing(self, plugin, monkeypatch):
+    def test_a_pr_made_by_hand_on_a_waiting_branch_refreshes_the_index(self, plugin, monkeypatch):
+        branch, url = "feat/cache-all-pages", "https://github.com/o/r/pull/50"
+        listed = [{"number": 41, "headRefName": "pr-demo"}, {"number": 50, "headRefName": branch}]
+        rec, jobs = self._polled(
+            plugin,
+            monkeypatch,
+            {
+                ("gh", "pr", "list", "--state", "open"): (0, json.dumps(listed), ""),
+                ("gh", "pr", "list", "--state", "all"): (0, json.dumps([{**listed[1], "state": "OPEN", "url": url}]), ""),
+                self.MERGE: self._merge_answer(made={"number": 50, "state": "OPEN", "mergeable": "MERGEABLE"}),
+            },
+        )
+        jobs[0]()
+        assert len(rec.calls) == 3 and plugin._pr_index.get(branch)["state"] == "open"
+        assert "number:50" in rec.calls[2][0][-1] and "number:41" not in rec.calls[2][0][-1], "the index as it reads now"
+        tree = {t["branch"]: t for t in plugin.handle_get("/state", {})[1]["worktree_trees"]}[branch]
+        assert tree["pr"] == {"number": 50, "state": "open", "url": url, "merge": "ready"}
+        rows = {row["branch"]: row for row in plugin.handle_get("/state", {})[1]["worktrees"]}
+        assert (rows[branch]["pr_status"], rows[branch]["pr_url"]) == ("open", url)
+
+    def test_an_open_pr_on_a_branch_with_nothing_of_its_own_is_not_awaited(self, plugin, monkeypatch):
+        # `stale-wt` holds no commits, so no PR can be waiting on it: an open one of that name is not news.
+        listed = [{"number": 41, "headRefName": "pr-demo"}, {"number": 51, "headRefName": "stale-wt"}]
+        rec, jobs = self._polled(
+            plugin,
+            monkeypatch,
+            {("gh", "pr", "list", "--state", "open"): (0, json.dumps(listed), ""), self.MERGE: self._merge_answer()},
+        )
+        jobs[0]()
+        assert not any("all" in call[0] for call in rec.calls), "no refresh"
+
+    def test_no_open_pr_and_no_unlanded_work_on_any_tree_asks_nothing(self, plugin, monkeypatch):
         monkeypatch.setattr("worktree.plugin.shutil.which", lambda _name: "/usr/bin/gh")
+        idle = [dict(r) for r in RECORDS if r.get("branch") not in ("add-stopwatch-feed", "feat/cache-all-pages")]
+        monkeypatch.setattr("worktree.plugin.list_worktrees", lambda _root: idle)
         # Open, but on a branch no worktree has checked out; and a merged one on a tree.
         plugin._pr_index.replace(
             {
@@ -884,6 +1027,50 @@ class TestOpenPrWatch:
         jobs = self._pr_jobs(plugin)
         plugin.handle_get("/state", {})
         assert jobs == []
+
+
+class TestPullRequestView:
+    """What a worktree owes a pull request, as the bridge asks it from inside an agent's hook."""
+
+    PATH = Path(f"{MANAGED}/cache-all-pages")
+
+    @pytest.fixture(autouse=True)
+    def quiet_tiers(self, plugin, monkeypatch):
+        monkeypatch.setattr("worktree.pr.dirty_count", lambda _path: 3)
+        self.jobs: list = []
+        plugin._start_background = lambda target, name: self.jobs.append(name)
+
+    def test_work_and_no_pull_request(self, plugin):
+        plugin._pr_index.replace({}, time.time())
+        view = plugin.pull_request_view(self.PATH)
+        assert view["commits"] > 0
+        assert {**view, "commits": 1} == {
+            "branch": "feat/cache-all-pages",
+            "base": "main",
+            "commits": 1,
+            "dirty": 3,
+            "pr": None,
+            "open": False,
+        }
+
+    def test_an_open_one_and_the_press_making_one_both_count_as_open(self, plugin):
+        plugin._pr_index.replace({"feat/cache-all-pages": {"number": 9, "state": "open", "url": "u"}}, time.time())
+        assert plugin.pull_request_view(self.PATH)["open"] is True
+        plugin._pr_index.replace({}, time.time())
+        plugin._store.set("feat/cache-all-pages", status="opening")
+        assert plugin.pull_request_view(self.PATH)["open"] is True
+
+    def test_landed_commits_are_not_owed(self, plugin):
+        plugin._pr_index.replace({}, time.time())
+        assert plugin.pull_request_view(Path(f"{MANAGED}/stale-wt"))["commits"] == 0
+
+    def test_it_says_nothing_where_it_cannot_know(self, plugin, monkeypatch):
+        assert plugin.pull_request_view(self.PATH) is None, "the index was never fetched"
+        assert "worktree-prs" in self.jobs, "but asking for it started the fetch"
+        plugin._pr_index.replace({}, time.time())
+        assert plugin.pull_request_view(Path(os.path.dirname(MANAGED))) is None, "not a worktree"
+        monkeypatch.setattr("worktree.plugin.gh_found", lambda: False)
+        assert plugin.pull_request_view(self.PATH) is None, "no gh to open one with"
 
 
 class Recorder:

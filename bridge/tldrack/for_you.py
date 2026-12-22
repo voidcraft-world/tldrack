@@ -18,7 +18,7 @@ from tldrack.checklists import BOX, clean_text
 from tldrack.once_per_conversation import OncePerConversation
 from tldrack.rack_db import RackDb
 
-HINT = "If only the operator can do something, end your reply with '### FOR YOU' and one '- [ ] action' line per required task. Omit optional suggestions."
+HINT = "Only if blocked on an operator decision or approval, end with '### FOR YOU' and one '- [ ] question' per decision. Skip routine deploy reminders."
 HEADING = re.compile(r"(?:#{1,6} +)?(?:\*\*)?FOR YOU:?(?:\*\*)?:?", re.IGNORECASE)
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 MAX_TASKS = 32

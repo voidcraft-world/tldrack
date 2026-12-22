@@ -52,6 +52,54 @@ def test_revisions_replace_one_file_and_unchanged_write_is_idempotent(canvas_roo
     assert len(list(store.directory(KEY).glob("*.bin"))) == 1
 
 
+def _versions(store):
+    return {path.name.split("-")[1].removesuffix(".bin") for path in store.directory(KEY).glob("*.bin")}
+
+
+def test_the_versions_the_operator_knows_are_kept_and_no_others(canvas_root, tmp_path):
+    source = tmp_path / "out.html"
+    store = ArtifactStore()
+
+    def write(text):
+        source.write_text(text)
+        return store.register(KEY, tmp_path, str(source))["revision"]
+
+    first = write("one")
+    artifact_id = store.list(KEY)[0]["id"]
+    store.mark(KEY, artifact_id, first)
+    write("two")
+    third = write("three")
+    assert _versions(store) == {first, third}
+    assert store.read(KEY, artifact_id, first)[1] == b"one"
+    assert store.read(KEY, artifact_id)[0]["revision"] == third
+    # Opened: CHANGES now compares with the first, and the next write keeps both.
+    store.mark(KEY, artifact_id, third, first)
+    fourth = write("four")
+    assert _versions(ArtifactStore()) == {first, third, fourth}
+    store.mark(KEY, artifact_id, fourth, third)
+    assert _versions(store) == {third, fourth}
+    with pytest.raises(FileNotFoundError):
+        store.read(KEY, artifact_id, first)
+    # A page that named a version already replaced changes nothing it can still use.
+    assert store.mark(KEY, artifact_id, first, first)["seen"] == fourth
+    assert _versions(store) == {third, fourth}
+    assert "base" not in store.mark(KEY, artifact_id, fourth, first)
+
+
+@pytest.mark.parametrize("bad", ["../../index", "", None, 7, "A" * 64])
+def test_a_pointer_is_a_kept_revision_and_nothing_else(canvas_root, tmp_path, bad):
+    source = tmp_path / "out.html"
+    source.write_text("one")
+    store = ArtifactStore()
+    row = store.register(KEY, tmp_path, str(source))
+    with pytest.raises(ValueError, match="invalid artifact revision"):
+        store.mark(KEY, row["id"], bad)
+    index = store.directory(KEY) / "index.json"
+    index.write_text(json.dumps([{**row, "seen": bad}]))
+    with pytest.raises(ValueError, match="invalid artifact entry"):
+        store.list(KEY)
+
+
 def test_source_boundary_rejects_traversal_hidden_and_symlinks(canvas_root, tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -162,3 +210,21 @@ def test_viewer_saves_only_clicked_images_from_its_own_sandbox():
         assert replies[refused]["error"] == "saving needs a click: press the button again"
     for refused in ("past-budget", "same-minute-click", "live-flood", "live-bytes"):
         assert replies[refused]["error"] == "this click has saved its limit: press the button again in a minute"
+
+
+def test_the_older_version_travels_encoded_and_only_when_there_is_one():
+    row = {"name": "a.html", "mime": "text/html", "revision": "b" * 64}
+    assert "data-base" not in build_artifact_page(row, b"now")
+    page = build_artifact_page(row, b"now", b"</body><script>older_page()</script>")
+    assert 'data-base="' in page and "older_page()" not in page
+    assert page.count("<script>") == 1
+
+
+def test_changes_pair_what_was_reworded_and_keep_reading_order():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node on PATH")
+    harness = Path(__file__).parent / "fixtures/artifact-diff-harness.cjs"
+    script = Path(__file__).parents[1] / "agent_canvas/assets/artifact-diff.js"
+    result = subprocess.run([node, str(harness), str(script)], capture_output=True, text=True, timeout=60, check=False)
+    assert result.returncode == 0, result.stderr.strip()

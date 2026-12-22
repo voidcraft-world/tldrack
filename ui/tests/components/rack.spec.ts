@@ -120,6 +120,43 @@ test('a search temporarily reveals folded rows and Enter carries the query to hi
     expect(names()).toEqual([]);
 });
 
+test('a stage chip shows only the sessions whose branch stands there, and lets go when the last one leaves', async () => {
+    const { view, names } = list();
+    const tree = (stage: string, more = {}) => ({ path: '~/w/x', label: null, title: 'Worktree', stage, ...more });
+    const session = (name: string, island?: object) => ({ session: name, live: true, state: 'free', repo: 'project', ...(island && { island }) });
+    const sessions = [
+        session('on-main'),
+        session('no-pr', tree('create')),
+        session('no-pr-too', tree('create')),
+        session('green', tree('merge', { ready: true })),
+        session('conflicted', tree('fix')),
+    ];
+    await update({ sessions } as never);
+    const chips = () => view.findAll('.pr-stages__chip').map((chip) => chip.text().replace(/\s+/g, ' '));
+    expect(chips()).toEqual(['NEEDS PR 2', 'FIX PR 1', 'MERGE 1']);
+    await view.get('.row__directory-toggle').trigger('click');
+    expect(names()).toEqual([]);
+    const needs = view.get('.pr-stages__chip--create');
+    await needs.trigger('click');
+    expect(needs.attributes('aria-pressed')).toBe('true');
+    expect(names().sort()).toEqual(['no-pr', 'no-pr-too']);
+    // One stage at a time; and FIND searches inside it.
+    await view.get('.pr-stages__chip--merge').trigger('click');
+    expect(names()).toEqual(['green']);
+    expect(view.get('.pr-stages__chip--merge').attributes('title')).toContain('(1 ready now)');
+    await needs.trigger('click');
+    await view.get('input[type=search]').setValue('too');
+    expect(names()).toEqual(['no-pr-too']);
+    await view.get('input[type=search]').setValue('');
+    // Both got their PR: the filter lets go, and the folded list is back as it was.
+    await update({ sessions: sessions.filter((row) => !row.session.startsWith('no-pr')) } as never);
+    expect(chips()).toEqual(['FIX PR 1', 'MERGE 1']);
+    expect(names()).toEqual([]);
+    await update();
+    expect(view.find('.pr-stages').exists()).toBe(false);
+    view.unmount();
+});
+
 test('a press selects another session, then rename waits for the pane and validates the draft', async () => {
     const { view } = list();
     await update();
@@ -261,6 +298,8 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     const card = view.get('.canvas [aria-label="For you"]');
     const decisions = view.get('#' + LEAD_DECISIONS_SLOT_ID).element;
     expect(decisions.compareDocumentPosition(card.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.text()).not.toContain(item.text);
+    await card.get('.heading').trigger('click');
     expect(card.text()).toContain(item.text);
     expect(card.get('.session').text()).toContain('Login flow');
     expect(card.text()).not.toContain(item.session);

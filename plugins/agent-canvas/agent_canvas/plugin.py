@@ -17,6 +17,15 @@ POST /nudge?session=<name> <PostToolUse hook stdin> → the hook's stdout: a can
 GET  /mermaid.js              → the vendored Mermaid bundle, checked (`vendor.py`)
 POST /drawn {session, rev, diagrams, failed: [{index, message}]} → {recorded}: the page's own
                                 report of the Mermaid blocks it could not draw (`drawn.py`)
+POST /artifacts/register {session, path} → {key, artifact}: a file onto the session's shelf
+                                (`artifacts.py`); native callers only
+GET  /artifact?key=<key>&id=<id>[&revision=<rev>][&base=<rev>] → the sandboxed viewer of one version, with
+                                CHANGES and BEFORE when `base` is another version still kept
+                                (`artifact_page.py`); a `revision` no longer kept answers the current one
+POST /artifacts/seen {key, id, revision, base} → {artifact}: which versions the shelf keeps for
+                                CHANGES (`artifacts.py`); the rack page only
+POST /artifacts/comment {key, id, revision, notes: [{note, place, older?}]} → 200 delivered · 202 queued:
+                                the operator's comments, typed to the agent (`comments.py`); the rack page only
 POST /reply {session, rev, answers: {id: value}} → 200 delivered · 202 queued
 POST /reply {session, rev, answer, question?}    → the same, for one value
 
@@ -32,6 +41,7 @@ from urllib.parse import urlparse
 
 from agent_canvas.artifact_page import build_artifact_page
 from agent_canvas.artifacts import ArtifactStore
+from agent_canvas.comments import CommentDesk
 from agent_canvas.desk import CanvasDesk
 from agent_canvas.drawn import DRAW_WAIT_SECONDS, UNDRAWN_CODE
 from agent_canvas.host import HostClient
@@ -108,14 +118,22 @@ class AgentCanvasPlugin:
     max_body_bytes = NUDGE_MAX_BODY_BYTES
 
     def __init__(
-        self, context, *, desk: CanvasDesk | None = None, nudger: Nudger | None = None, start_watcher: bool = True
+        self,
+        context,
+        *,
+        desk: CanvasDesk | None = None,
+        comments: CommentDesk | None = None,
+        nudger: Nudger | None = None,
+        start_watcher: bool = True,
     ) -> None:
         self._context = context
         # Read once: the operator's origins, besides loopback, that may frame the page.
         self._framers = framer_origins(getattr(context, "allowed_origins", None))
-        self._desk = desk or CanvasDesk(HostClient(context.status_port))
+        host = HostClient(context.status_port)
+        self._desk = desk or CanvasDesk(host)
         self._nudger = nudger or Nudger()
         self._artifacts = ArtifactStore()
+        self._comments = comments or CommentDesk(host, self._artifacts)
         self._stop = threading.Event()
         if start_watcher:
             threading.Thread(target=self._watch, name="agent-canvas-watcher", daemon=True).start()
@@ -135,11 +153,13 @@ class AgentCanvasPlugin:
             f"{base}/nudge",
             f"{base}/view",
             f"{base}/artifacts/register",
+            f"{base}/artifacts/seen",
+            f"{base}/artifacts/comment",
             f"{base}/artifact",
         ]
 
     def busy_reasons(self) -> list[str]:
-        """A restart drops queued answers, so say so before one."""
+        """A restart drops queued answers, so say so before one. Queued comments are kept (`comments.py`)."""
         return [f"answer queued for {name}" for name in self._desk.queued_sessions()]
 
     def stop(self) -> None:
@@ -147,10 +167,19 @@ class AgentCanvasPlugin:
 
     def _watch(self) -> None:
         while not self._stop.wait(TICK_SECONDS):
-            try:
-                self._desk.tick()
-            except Exception as exc:  # noqa: BLE001 — a bad beat must not end the watcher
-                self._context.log(f"agent-canvas: watcher beat failed: {type(exc).__name__}: {exc}")
+            for beat in (self._desk.tick, self._comments.tick):
+                try:
+                    beat()
+                except Exception as exc:  # noqa: BLE001 — a bad beat must not end the watcher
+                    self._context.log(f"agent-canvas: watcher beat failed: {type(exc).__name__}: {exc}")
+
+    def _rack_caller(self, headers: dict) -> bool:
+        """Is this POST from a page that may hold the rack: the bridge's own (`same_origin`), under either loopback
+        name, or one the operator configured? A comment types into an agent, so no other page may send one, and an
+        artifact never can: its sandbox's origin is "null"."""
+        port = self._context.status_port
+        own = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+        return same_origin(headers) or headers.get("origin") in (*own, *self._framers)
 
     # -- dispatch -----------------------------------------------------------
     def handle_request(self, method, subpath, query, body, headers) -> tuple:
@@ -159,6 +188,8 @@ class AgentCanvasPlugin:
                 return 403, {"error": "replies and draw reports come from the canvas page only"}
             if subpath in ("/nudge", "/check", "/artifacts/register") and not native_caller(headers or {}):
                 return 403, {"error": "hook relays and artifact registration require a native caller"}
+            if subpath in ("/artifacts/seen", "/artifacts/comment") and not self._rack_caller(headers or {}):
+                return 403, {"error": "artifact comments come from the rack page only"}
             return self.handle_post(subpath, query, body)
         return self.handle_get(subpath, query, artifact_host=(headers or {}).get("host"))
 
@@ -168,8 +199,7 @@ class AgentCanvasPlugin:
             if key is None:
                 return 400, {"error": "invalid artifact session key"}
             try:
-                row, data = self._artifacts.read(key, (query.get("id") or [""])[0])
-                return 200, build_artifact_page(row, data).encode(), "text/html; charset=utf-8"
+                return 200, self._artifact_page(key, query).encode(), "text/html; charset=utf-8"
             except FileNotFoundError:
                 return 404, {"error": "saved artifact is missing; register the file again"}
             except (ValueError, OSError) as exc:
@@ -200,7 +230,8 @@ class AgentCanvasPlugin:
                 return self._desk.draw_view(session)
             view = self._desk.fragment_view(session, showing=(query.get("showing") or [""])[0] == "1")
             try:
-                view["artifacts"] = self._artifacts.list(view["key"]) if view.get("key") else []
+                rows = self._artifacts.list(view["key"]) if view.get("key") else []
+                view["artifacts"] = [{**row, "comments": self._comments.status(view["key"], row["id"])} for row in rows]
             except (ValueError, OSError) as exc:
                 view.update(artifacts=[], artifact_error=f"Cannot read artifacts: {exc}")
             return 200, view
@@ -211,6 +242,8 @@ class AgentCanvasPlugin:
     def handle_post(self, subpath: str, query: dict[str, list[str]], body: dict | None) -> tuple:
         if subpath == "/artifacts/register":
             return self._register_artifact(body)
+        if subpath in ("/artifacts/seen", "/artifacts/comment"):
+            return self._review(subpath, body)
         if subpath == "/nudge":
             return self._nudge(query, body)
         if subpath == "/check":
@@ -274,6 +307,39 @@ class AgentCanvasPlugin:
         except (OSError, ValueError) as exc:
             return 400, {"error": str(exc)}
         return 200, {"key": key, "artifact": row}
+
+    def _artifact_page(self, key: str, query: dict[str, list[str]]) -> str:
+        """The asked version, or the current one once the asked one is gone; the page names the one it holds."""
+        artifact_id = (query.get("id") or [""])[0]
+        try:
+            row, data = self._artifacts.read(key, artifact_id, (query.get("revision") or [""])[0] or None)
+        except FileNotFoundError:
+            row, data = self._artifacts.read(key, artifact_id)
+        wanted = (query.get("base") or [""])[0]
+        base = None
+        if wanted and wanted != row["revision"]:
+            try:
+                base = self._artifacts.read(key, artifact_id, wanted)[1]
+            except (OSError, ValueError):
+                pass  # no longer kept: the page opens without CHANGES
+        return build_artifact_page(row, data, base)
+
+    def _review(self, subpath: str, body: dict | None) -> tuple:
+        """The rack page's two writes about one artifact: what the operator saw, and what they said."""
+        if not isinstance(body, dict):
+            return 400, {"error": "JSON body required"}
+        raw = body.get("key")
+        key = normalize_key(raw) if isinstance(raw, str) else None
+        if key is None or key != raw:
+            return 400, {"error": "invalid artifact session key"}
+        try:
+            if subpath == "/artifacts/seen":
+                return 200, {"artifact": self._artifacts.mark(key, body.get("id"), body.get("revision"), body.get("base"))}
+            return self._comments.submit(key, body.get("id"), body.get("revision"), body.get("notes"))
+        except FileNotFoundError as exc:
+            return 404, {"error": str(exc)}
+        except (OSError, ValueError) as exc:
+            return 400, {"error": str(exc)}
 
     def _mermaid(self) -> tuple:
         try:

@@ -1173,3 +1173,47 @@ def test_tracker_keeps_prior_when_the_transcript_turns_unreadable(tmp_path):
     finally:
         path.chmod(0o600)
     assert tracker.update("s", str(path)) == ("claude-opus-5", _usage(o=12)), "readable again: the new line folds once"
+
+
+# ── linked pull requests: a session is not one PR ────────────────────────────
+from tldrack.transcript import PR_LINKS_MAX, fold_pr_links  # noqa: E402
+
+
+def _pr_link(number: int, repo: str = "o/shelf", **over) -> dict:
+    url = f"https://github.com/{repo}/pull/{number}"
+    return {"type": "pr-link", "prNumber": number, "prRepository": repo, "prUrl": url, **over}
+
+
+def test_pr_links_keep_each_pr_once_the_last_mentioned_first():
+    links = fold_pr_links((), [_pr_link(4), _pr_link(5), _pr_link(4), {"type": "user"}, _pr_link(5, "o/other")])
+    assert [(link["repo"], link["number"]) for link in links] == [("o/other", 5), ("o/shelf", 4), ("o/shelf", 5)]
+    assert links[1] == {"url": "https://github.com/o/shelf/pull/4", "number": 4, "repo": "o/shelf"}
+
+
+def test_pr_links_drop_a_malformed_entry_and_cap_the_list():
+    bad = [
+        _pr_link(1, prUrl="javascript:alert(1)"),
+        _pr_link(1, prUrl="http://github.com/o/shelf/pull/1"),
+        _pr_link(1, prUrl=None),
+        _pr_link(1, prNumber="1"),
+        _pr_link(1, prNumber=True),
+        _pr_link(0),
+        _pr_link(1, prRepository=""),
+    ]
+    assert fold_pr_links((), bad) == ()
+    many = fold_pr_links((), [_pr_link(n) for n in range(1, PR_LINKS_MAX + 6)])
+    assert len(many) == PR_LINKS_MAX and many[0]["number"] == PR_LINKS_MAX + 5
+
+
+def test_tracker_folds_pr_links_across_reads_and_drops_them_with_the_conversation(tmp_path):
+    path, tracker = tmp_path / "t.jsonl", TranscriptTracker()
+    path.write_text(json.dumps(_pr_link(4)) + "\n")
+    tracker.update("vc-1", str(path))
+    with path.open("a") as handle:
+        handle.write(json.dumps(_pr_link(5)) + "\n")
+    tracker.refresh("vc-1")
+    assert [link["number"] for link in tracker.pr_links("vc-1")] == [5, 4]
+    other = tmp_path / "next.jsonl"
+    other.write_text("")
+    tracker.update("vc-1", str(other))
+    assert tracker.pr_links("vc-1") == [] and tracker.pr_links("nobody") == []

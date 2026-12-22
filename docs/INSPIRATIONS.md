@@ -28,6 +28,7 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 |---|---|
 | [OpenUI](https://github.com/thesysdev/openui) by thesysdev (MIT) | The generative-UI move behind the canvas: register typed components, tell the model exactly those, and check every document it writes. An invalid action is skipped and the rest still run. |
 | [Lavish](https://github.com/kunchenguid/lavish-axi) by kunchenguid (MIT) | **Agent-written HTML, reviewed and answered in a browser.** An agent draws a page beside its terminal, and the operator answers its questions on that page. |
+| [PeerSpec](https://github.com/stefan-foo/peer-spec) by stefan-foo (source available; ideas only) | **A comment is pinned to a place in the page.** The operator points at the part they mean, collects several notes and sends them as one review, and the agent is told where each belongs. |
 
 ## Evaluation
 

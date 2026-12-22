@@ -31,6 +31,8 @@ GIT_TIMEOUT_SECONDS = 60
 NETWORK_TIMEOUT_SECONDS = 120
 #: Read-only local probes.
 PROBE_TIMEOUT_SECONDS = 10
+#: The one probe that runs inside an agent's hook, whose whole budget is 2 s.
+HOOK_PROBE_TIMEOUT_SECONDS = 1
 
 DEFAULT_REMOTE = "origin"
 
@@ -62,8 +64,13 @@ def build_push_command(branch: str, remote: str = DEFAULT_REMOTE) -> list[str]:
 
 
 def build_pr_view_command() -> list[str]:
-    """The idempotency probe: does this branch already have a PR?"""
-    return ["gh", "pr", "view", "--json", "url", "-q", ".url"]
+    """The idempotency probe: does this branch already have an OPEN PR?
+
+    The state is asked for because `gh pr view` falls back to the branch's last
+    merged or closed one: work pushed after a merge then read as already having
+    a pull request, and none was made. Prints nothing when none is open.
+    """
+    return ["gh", "pr", "view", "--json", "url,state", "-q", 'select(.state == "OPEN") | .url']
 
 
 def build_pr_create_command(title: str | None) -> list[str]:
@@ -136,6 +143,12 @@ def _run(command: list[str], cwd: Path, timeout: int, env: dict[str, str] | None
 def is_dirty(path: Path) -> bool:
     code, out, _err = _run(["git", "status", "--porcelain"], path, PROBE_TIMEOUT_SECONDS)
     return code == 0 and bool(out)
+
+
+def dirty_count(path: Path) -> int | None:
+    """Files with uncommitted changes, untracked ones included; None when git did not answer in a hook's time."""
+    code, out, _err = _run(["git", "status", "--porcelain"], path, HOOK_PROBE_TIMEOUT_SECONDS)
+    return len(out.splitlines()) if code == 0 else None
 
 
 def has_commits(path: Path, base: str) -> bool:

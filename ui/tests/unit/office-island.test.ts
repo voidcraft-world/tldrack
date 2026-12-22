@@ -70,9 +70,19 @@ describe('worktree islands in the office', () => {
         assert.equal(island_status(island('open')).label, 'PR OPEN');
     });
 
+    test('an island with nothing to PR says so in mint, and work turns it blue', () => {
+        for (const state of ['none', 'closed'] as const) {
+            const tree: WorktreeIsland = { ...TREE, pr: { state, number: null, url: null } };
+            const status = (has_work?: boolean | null) =>
+                island_status(relay([with_island(AGENT, [{ ...tree, has_work }])]).sessions[0].island!);
+            assert.deepEqual([status(false).label, status(false).color], ['NOTHING TO PR', '#93ffd4']);
+            for (const known of [true, null, undefined]) assert.equal(status(known).color, '#58a6ff', `${known}: only a known empty tree is idle`);
+        }
+    });
+
     test('a malformed island is dropped without dropping the agent', () => {
         for (const bad of [null, [], 'island', { ...island(), path: '' }, { ...island(), label: 4 },
-            { ...island(), title: 'x'.repeat(4097) }, { ...island(), pr: 'merged' }, { ...island(), pr_state: 'maybe' }]) {
+            { ...island(), title: 'x'.repeat(4097) }, { ...island(), pr: 'merged' }, { ...island(), pr_state: 'maybe' }, { ...island(), idle: 1 }]) {
             const message = parse_office_message({ type: 'office:rack', rack: { sessions: [{ ...AGENT, island: bad }] } });
             assert.ok(message?.type === 'office:rack');
             assert.equal(message.rack.sessions.length, 1);
