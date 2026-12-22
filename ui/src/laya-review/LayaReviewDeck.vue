@@ -79,7 +79,6 @@
             @surface="(s) => (surface = s)"
             @order="set_order"
             @session="set_session"
-            @study="open_study"
         />
 
         <template v-else>
@@ -782,17 +781,10 @@ function on_go(event: MessageEvent): void {
     view.value = view_from_search(search);
     order.value = order_from_search(search);
     session.value = session_from_search(search);
-    // An address that names a deal is asking for it (the ⚠️ menu's BLIND STUDY); one that names none keeps the deck's.
+    // An address that names a deal is asking for it (`?stratum=study`); one that names none keeps the deck's.
     const dealt = deal_from_search(search);
     if (view.value === 'deck' && dealt !== null) set_deal(dealt);
     keep_address(surface.value, view.value);
-}
-
-/** RECENT's way to the turns it holds back: the deck, on the blind study. */
-function open_study(): void {
-    if (in_flight.value) return;
-    set_view('deck');
-    set_deal('study');
 }
 
 /** DEAL one stratum or band, or (null) the plugin's mix: a fresh hand from the plugin, never the old one filtered here. */

@@ -294,9 +294,20 @@ export const reviewStatsSchema = z.object({
   // what counts): what PROMOTE CHALLENGER reads. Null without a @challenger; absent from an older bridge.
   challenger: z.object({ name: basename, graded: n, with_challenger: n, remaining: n }).nullable().optional(),
   // The open blind study (`review_data.py` `study_stats`): how many turns it drew and how many are graded. Never how
-  // they were graded. Null with none open; absent from an older bridge.
+  // they were graded. Null with none open; absent from an older bridge. `faults`: the draws it cannot deal, by code
+  // (`study.py` owns them: IT FAILS CLOSED); a code this page does not know is still a fault.
   study: z
-    .object({ total: n, graded: n, skipped: n, remaining: n, last_answer_id: z.string().regex(REVIEW_ANSWER_ID).nullable() })
+    .object({
+      total: n,
+      graded: n,
+      skipped: n,
+      remaining: n,
+      last_answer_id: z.string().regex(REVIEW_ANSWER_ID).nullable(),
+      faults: z
+        .array(z.object({ draw: z.string().regex(REVIEW_DRAW_ID), code: z.string().max(16) }))
+        .max(100)
+        .optional(),
+    })
     .nullable()
     .optional(),
   // The turn signals' sign-off (`signals.py` owns the rule): the sampled claims and each batch's standing. `bound`: how
@@ -649,6 +660,18 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
     text_key: textKey, // the text it was signed on: a case rewritten since is unanswered again
     answer: z.enum(REVIEW_SIGNOFF_ANSWERS),
   }),
+  // The record of a draw, written by `laya-lab study draw` (`review_log.py` owns why it is here: DRAW).
+  z
+    .strictObject({
+      ...operatorRowHead,
+      op: z.literal('draw'),
+      draw: z.string().regex(REVIEW_DRAW_ID),
+      digest: z.string().regex(/^[0-9a-f]{64}$/), // the draw file's SHA-256
+      part: n.min(1), // 1-based: a large draw's keys take several rows
+      parts: n.min(1),
+      keys: z.array(textKey).min(1).max(64),
+    })
+    .refine((row) => row.part <= row.parts, { path: ['part'], message: 'part is one of parts' }),
   // Great examples: owned by plugins/laya/laya_bridge/review_log.py — see the note there.
   z.strictObject({
     ...operatorRowHead,

@@ -905,20 +905,33 @@ function progress_of(part: StudyPart, done: number, total: number, title: string
     return { part, done, total, text: `${done} of ${total}`, title };
 }
 
+/** What is wrong with a draw, by the plugin's code (`study.py` owns them: IT FAILS CLOSED). */
+const STUDY_FAULTS: Readonly<Record<string, string>> = {
+    lost: 'its file is gone',
+    changed: 'its file is not the one that was drawn',
+    unrecorded: 'the operator log has no record of it',
+};
+
+/** One line per draw the lane cannot deal. */
+export function study_faults(stats: Pick<ReviewStats, 'study'>): string[] {
+    return (stats.study?.faults ?? []).map(({ draw, code }) => `Draw ${draw}: ${STUDY_FAULTS[code] ?? 'its file cannot be read'}`);
+}
+
+/** What a draw at fault means and how it is put right. */
+export const STUDY_FAULT_NOTE =
+    'Its turns stay held: none is dealt here, shown with a mark on RECENT, trained on or tuned on. laya-lab refuses to run until the file is back as it was drawn.';
+
 /** The parts this bridge has, the drawn turns first. Empty without a study: no part, no lane. */
 export function study_parts(stats: ReviewStats): StudyProgress[] {
     const { study, signoff } = stats;
     const parts: StudyProgress[] = [];
     if (study) {
         const skipped = study.skipped ? `, ${study.skipped} of them skipped` : '';
-        parts.push(
-            progress_of(
-                'turns',
-                study.graded + study.skipped,
-                study.total,
-                `${study.graded + study.skipped} of ${study.total} drawn turns graded${skipped}`
-            )
-        );
+        const faults = study_faults(stats);
+        const counted = `${study.graded + study.skipped} of ${study.total} drawn turns graded${skipped}`;
+        const turns = progress_of('turns', study.graded + study.skipped, study.total, [...faults, counted].join(' · '));
+        // With nothing left to deal, "0 of 0" would read as a study that is finished.
+        parts.push(faults.length && study.total === 0 ? { ...turns, text: 'cannot deal' } : turns);
     }
     if (signoff && signoff.total > 0) {
         parts.push(
@@ -934,8 +947,10 @@ export function study_progress(stats: ReviewStats): { text: string; title: strin
     return parts.length ? { text: parts[0].text, title: parts.map((p) => p.title).join(' · ') } : null;
 }
 
-/** The part the lane opens on: the first with anything left, so a finished study hands over to the sign-off. */
+/** The part the lane opens on: the first with anything left, so a finished study hands over to the sign-off. A draw at
+ *  fault is said first. */
 export function study_opening(stats: ReviewStats): StudyPart {
+    if (study_faults(stats).length) return 'turns';
     const parts = study_parts(stats);
     return (parts.find((p) => p.done < p.total) ?? parts[0])?.part ?? 'turns';
 }

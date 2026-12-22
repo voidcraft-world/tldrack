@@ -2064,7 +2064,7 @@ def test_grade_verdict_names_each_outcome():
     assert laya.grades == [(decision_id(1), False)]
 
 
-def test_a_turn_the_blind_study_holds_says_so_on_its_row_and_takes_no_grade(bridge):
+def test_a_turn_the_blind_study_holds_says_so_on_its_row_and_takes_no_grade(bridge, live):
     """plugins/laya/laya_bridge/study.py: the plugin refuses a grade given beside a mark, so the menu offers none."""
     warn(bridge)
     assert "open_work_held" not in snapshot_row(bridge), "a plugin without the method holds nothing"

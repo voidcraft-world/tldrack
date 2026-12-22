@@ -9,7 +9,7 @@ import pytest
 
 from laya_lab import golden, heldout, open_work_data, promote, score
 from laya_lab.open_work_data import build, effective_labels, text_key, training_rows
-from laya_bridge import label_budget, review_data, review_log, rows
+from laya_bridge import label_budget, review_data, review_log, rows, turns
 from laya_bridge.ledger import Ledger
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import clean_request
@@ -308,11 +308,13 @@ def test_a_refused_operator_log_stops_every_command_that_reads_it(lab, public_go
     assert not list(lab.base.glob("evals/*.json")), "refused before any report was written"
 
 
-@pytest.mark.parametrize("cap,part", [("UNLABELLED_CAP_BYTES", "unlabelled"), ("LABELS_CAP_BYTES", "labels")])
+@pytest.mark.parametrize(
+    "owner,cap,part", [(turns, "UNLABELLED_CAP_BYTES", "unlabelled"), (review_data, "LABELS_CAP_BYTES", "labels")]
+)
 @pytest.mark.parametrize("command", ["build", "sweep", "promote", "score"])
-def test_a_source_past_the_readers_cap_is_refused_never_read_as_empty(lab, public_golden, monkeypatch, cap, part, command):
+def test_a_source_past_the_readers_cap_is_refused_never_read_as_empty(lab, public_golden, monkeypatch, owner, cap, part, command):
     before = trained_set(lab)
-    monkeypatch.setattr(review_data, cap, 16)
+    monkeypatch.setattr(owner, cap, 16)
     with pytest.raises(SystemExit, match=rf"agent-open-work-{part}\.jsonl is too_large"):
         commands(lab)[command]()
     assert (lab.base / "data" / "agent_open_work.jsonl").read_bytes() == before, "never rebuilt from part of the data"

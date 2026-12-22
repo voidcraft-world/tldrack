@@ -58,9 +58,13 @@ owns how), so their names and exit codes are a contract. `golden` and `compare` 
 registers what passes its gate (as @challenger by default).
 
 **The blind study** (`laya-lab study draw`) picks live turns by hash alone and writes them to
-`<data>/laya/study/draw-<id>.json`. The deck's BLIND STUDY choice deals them with their text and nothing any model said,
-and while the file is there no label, fit, sweep or promotion reads one. It stays so once every turn is graded: closing a
-study is a decision to make with its numbers in hand. What a draw is: owned by `plugins/laya/laya_bridge/study.py`; what the pool leaves out: `laya_lab/study_draw.py` — see the notes there.
+`<data>/laya/study/draw-<id>.json`, with a record of the draw in the operator log. The deck's BLIND STUDY choice deals
+them with their text and nothing any model said, and no label, fit, sweep or promotion reads one under any key the turn
+goes by. It stays so once every turn is graded: closing a study is a decision to make with its numbers in hand. Never
+move or edit the file: the log says what was drawn, so its turns stay held, the deck deals none of them, and every command
+here that reads the labels refuses until the file is back. Only turns that ended a day before the draw are in it. What a
+draw is: owned by `plugins/laya/laya_bridge/study.py`; which texts are one turn: `turns.py` beside it; what the pool
+leaves out: `laya_lab/study_draw.py` — see the notes there.
 
 **The nightly pack** (`laya-lab nightly agent-open-work`, one command for a scheduler to run each night, under one
 gpu-slot take when the machine has a lease) runs them together: golden on the base, @champion and every registered version (an

@@ -1,23 +1,33 @@
 """`laya-lab study draw`: the blind study's one writer. What a draw is, and why: owned by `laya_bridge/study.py` —
 see the note there.
 
-THE POOL is every live turn end the ledger still holds with a verdict and a text, one per text, less:
-- `graded`: a text the operator already answered or skipped. A second look is the retest's business, and the first
-  one saw a model's answer;
+THE POOL is every live turn the ledger still holds with a verdict and a text, once each, less the ones a rule names. In
+the order a turn is counted, under the first rule that does:
+- `graded`: the operator already answered or skipped it. A second look is the retest's business, and the first one saw
+  a model's answer;
+- `seen`: it was answered and the answer undone, or it was kept as a great example. There is no label, and its verdict
+  was seen all the same;
 - `golden`: a case of either golden suite;
-- `trained`: a text any checkpoint of the fine-tune trained on. Its p is memory, not judgement;
-- `agent`: a turn written for another agent (`tldrack/ledger/addressee.py`), which is not the operator's to grade;
-- `drawn`: a turn an earlier draw holds.
-Each is read by every key the turn goes by: a hand-off past Laya's window is graded under its export key and judged
-under another (`open_work_data.judged_key`), and a rule that knew one of the two would draw a graded turn.
+- `trained`: a checkpoint of the fine-tune trained on it. Its p is memory, not judgement;
+- `agent`: written for another agent (`tldrack/ledger/addressee.py`), so not the operator's to grade;
+- `unattributed`: the session ledger does not say who it was for. It may be another agent's, so it is not drawn;
+- `fresh`: it ended less than `study.MIN_AGE_HOURS` before the draw (`laya_bridge/study.py` owns why);
+- `doubled`: another key of a turn already counted here;
+- `drawn`: an earlier draw holds it.
 
-NOTHING ELSE LEAVES IT. No p, band, stratum, length or age is read, because a rule on any of them would make the sample
+A TURN, NOT A KEY. Every rule is asked of all the keys the turn goes by (`laya_bridge/turns.py`: which texts are one
+turn), since a turn is graded under one and judged under another. Of a turn's live keys the newest verdict's is the one
+that can be drawn, and the others are counted as `doubled`: one is always kept, so two keys never drop each other.
+
+NOTHING ELSE LEAVES IT. No p, band, stratum or length is read, because a rule on any of them would make the sample
 about that rule. `ordered` then takes the first `n` by hash.
 
 ONCE. The list is written whole or not at all, and never over another: a draw taken again until it looked right would
 be a choice. A second draw under the same id is refused, and `main` is every draw's id unless another is given, so the
 plain command cannot quietly draw twice. The pool is read and the file written under the operator log's own lock, so no
-grade lands on a turn between the two.
+grade lands on a turn between the two. The same lock covers its record in that log (`review_log.py`: DRAW), written
+after the file: a draw cut short between them is a file nobody recorded, which deals nothing, can hold no grade and can
+be deleted and drawn again. A record that cannot be written takes the file back.
 
 WHAT IT REFUSES. A source it cannot read (`require_sources`), a pool smaller than `n`, and a session ledger that
 cannot say who a turn was for: the plugin then keeps every turn, which is right for a deck one can skip a card in,
@@ -30,22 +40,23 @@ import json
 import os
 import secrets
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
 from laya_lab import open_work_data as source
 from laya_lab.data import make_private_dirs, open_private
-from laya_bridge import review_data, review_log, rows, study
+from laya_bridge import review_data, review_log, rows, study, turns
 from laya_bridge.envelope import Refusal
+from tldrack import open_work
 
 SURFACE = source.SURFACE
 DEFAULT_N = 200
 DEFAULT_ID = "main"
-#: The rules that keep a turn out of the pool, in the order a turn is counted under the first that names it.
-RULES = ("graded", "golden", "trained")
+#: The rules that keep a turn out of the pool (the module note).
+RULES = ("graded", "seen", "golden", "trained", "agent", "unattributed", "fresh", "doubled", "drawn")
 REFUSED = 3
 
 
@@ -69,56 +80,88 @@ def session_ledger() -> Callable[[], Any]:
     return AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path()))
 
 
-def other_keys(base: Path, live: Mapping[str, Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
-    """live key → the export keys of the same message: the texts Laya judged as that very state
-    (`open_work_data.judged_key`: ONE TEXT, TWO KEYS), and the ones that end as its reply does (`message_end`), which
-    is how a message whose request was never recorded is still found."""
-    sides = source.read_sides(base)
-    by_state: dict[str, set[str]] = {}
-    by_end: dict[str, set[str]] = {}
-    for key, text in review_data.unlabelled_texts(base, source.SPEC)[1].items():
-        by_state.setdefault(source.judged_key(text, sides.raw(key, text)), set()).add(key)
-        by_end.setdefault(source.message_end(text), set()).add(key)
-    found = {}
-    for key, meta in live.items():
-        reply = meta["read"]["reply"] if meta["read"] else meta["text"]
-        found[key] = tuple(sorted((by_state.get(key, set()) | by_end.get(source.message_end(reply), set())) - {key}))
+def stored_turns(base: Path) -> turns.Index:
+    """Every text of the store as the turn it is of: the ledger's states, the export and the golden cases. An exported
+    text knows no conversation, so it carries the request it answered where the store knows that."""
+    sides, found = source.read_sides(base), turns.Index()
+    exported = review_data.unlabelled_texts(base, source.SPEC)[1]
+    for said in turns.Store(base, SURFACE).fresh():
+        text = exported.get(said.key) if said.decision_id is None else None
+        found.add(said if text is None else replace(said, request=sides.request(said.key, text)[1]))
+    for text, request in source.golden_texts(base):
+        found.add(turns.said_text(rows.state_key(text), text, request=request))
     return found
 
 
-def read_pool(base: Path, addressees: Callable[[], Any]) -> Pool:
-    """The pool now (the module note), from what the deck itself would call a live turn."""
+def judged_keys(base: Path, exported: Iterable[str]) -> dict[str, frozenset[str]]:
+    """Of each exported key, the keys of the states its text is judged as at every question version: what a training
+    record names it by, which may be a version the ledger never asked."""
+    sides, found = source.read_sides(base), review_data.unlabelled_texts(base, source.SPEC)[1]
+    return {
+        key: frozenset(rows.state_key(source.raw_state(sides.raw(key, found[key]), each)) for each in open_work.STATE_VERSIONS)
+        for key in exported
+        if key in found
+    }
+
+
+def read_pool(base: Path, addressees: Callable[[], Any], ended: str) -> Pool:
+    """The pool now (the module note), from what the deck itself would call a live turn. `ended`: `study.ended_before`."""
     fold = source.require_sources(base)
-    if addressees() is None:
+    told = addressees()
+    if told is None:
         raise Refusal(503, "no_ledger", "the session ledger cannot say who each turn was for: run `tldrack ledger ingest` first")
-    review_data.use_addressees(addressees)
-    try:
-        items = review_data.snapshot(base, SURFACE).items
-    finally:
-        review_data.use_addressees(None)
+    items = review_data.snapshot(base, SURFACE).items
     trained, unrecorded = rows.trained_keys(base, source.SPEC.fine_tune)
-    rules = {"graded": fold.labels.keys() | fold.skipped, "golden": source.golden_held(base), "trained": trained}
-    live = dict(items.recent)
-    others = other_keys(base, live)
-    # A turn judged once whole and once fitted is in the ledger under both keys: one turn, drawn under the fitted one.
-    doubled = {other for key in live for other in others[key]}
-    left_out = dict.fromkeys((*RULES, "drawn", "agent"), 0)
-    left_out["drawn"], left_out["agent"] = len(items.study.turns), items.agent_turns
-    turns = {}
-    for key, meta in live.items():
-        if key in doubled:
+    named = {
+        "graded": fold.labels.keys() | fold.skipped,
+        "seen": fold.seen,
+        "golden": source.golden_held(base),
+        "trained": trained,
+    }
+    stored = stored_turns(base)
+    same = {}
+    for key, meta in items.recent:
+        judged = next((said for said in stored.of.get(key, ()) if said.decision_id == meta["decision_id"]), None)
+        judged = judged or turns.said_text(key, meta["text"], conversation=meta["conversation"])
+        same[key] = stored.matches(judged)
+    versions = judged_keys(base, {said.key for found in same.values() for said in found if said.decision_id is None})
+
+    def rule_for(key: str) -> str | None:
+        found = same[key]
+        keys = {key, *(said.key for said in found)}
+        keys = keys.union(*(versions.get(each, ()) for each in keys))
+        for name, held in named.items():
+            if not keys.isdisjoint(held):
+                return name
+        who = {told.of(said.decision_id, said.subject) for said in found if said.decision_id is not None}
+        if review_data.AGENT_ADDRESSEE in who:
+            return "agent"
+        if not who - {None}:
+            return "unattributed"
+        return "fresh" if any(said.at is not None and said.at[:19] > ended[:19] for said in found) else None
+
+    left_out = dict.fromkeys(RULES, 0)
+    left_out["drawn"] = len(items.study.turns)
+    pool: dict[str, tuple[Mapping[str, Any], tuple[str, ...]]] = {}
+    counted: set[str] = set()
+    for key, meta in items.recent:  # newest first
+        others = {said.key for said in same[key]} - {key}
+        # Asked both ways: a short text judged in two conversations is two turns under one key, and matches as either.
+        if key in counted or not others.isdisjoint(pool):
+            left_out["doubled"] += 1
             continue
-        also = others[key]
-        rule = next((name for name in RULES if not rules[name].isdisjoint((key, *also))), None)
+        counted |= {key, *others}
+        rule = rule_for(key)
         if rule is not None:
             left_out[rule] += 1
         else:
-            turns[key] = (meta, also)
-    return Pool(turns, left_out, unrecorded)
+            pool[key] = (meta, tuple(sorted(others)))
+    return Pool(pool, left_out, unrecorded)
 
 
-def write_once(path: Path, payload: Mapping[str, Any]) -> None:
-    """The whole file, 0600, or nothing: written beside its name and linked to it, and a link never replaces a file."""
+def write_once(path: Path, payload: Mapping[str, Any]) -> str:
+    """The whole file, 0600, or nothing: written beside its name and linked to it, and a link never replaces a file.
+    Its digest."""
     make_private_dirs(path.parent)
     scratch = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
     try:
@@ -126,13 +169,26 @@ def write_once(path: Path, payload: Mapping[str, Any]) -> None:
             json.dump(payload, handle, ensure_ascii=False, allow_nan=False, sort_keys=True)
             handle.flush()
             os.fsync(handle.fileno())
-        if study.parse_draw(scratch.read_bytes()) is None:
+        written = scratch.read_bytes()
+        if study.parse_draw(written) is None:
             raise Refusal(500, "bad_draw", "the draw would not read back: nothing was written")
         os.link(scratch, path)
+        return study.digest_of(written)
     except FileExistsError:
         raise Refusal(409, "drawn_already", f"{path.name} exists: a draw is made once (--id names another)") from None
     finally:
         scratch.unlink(missing_ok=True)
+
+
+def record(base: Path, path: Path, payload: Mapping[str, Any], digest: str) -> None:
+    """The draw's rows in the operator log (call inside `review_log.writing`), or the file goes too."""
+    keys = [key for turn in payload["turns"] for key in (turn["key"], *turn["also"])]
+    written = review_log.draw_rows(at=payload["drawn_at"], surface=SURFACE, draw=payload["id"], digest=digest, keys=keys)
+    try:
+        review_log.append_many(base, SURFACE, written, source.operator_fold(base))
+    except BaseException:
+        path.unlink()
+        raise
 
 
 def counted(left_out: Mapping[str, int]) -> str:
@@ -155,6 +211,8 @@ def draw(
         say(f"[laya-lab] study draw: --n is 1 to {study.DRAW_MAX}")
         return REFUSED
     seed = secrets.token_hex(8) if seed is None else seed
+    now = datetime.now(timezone.utc) if now is None else now
+    ended = study.ended_before(now)
     if not study.DRAW_ID.fullmatch(draw_id) or not study.SEED.fullmatch(seed):
         say("[laya-lab] study draw: an id is lower-case letters, digits and dashes; a seed letters, digits, dots and dashes")
         return REFUSED
@@ -163,16 +221,19 @@ def draw(
         with review_log.writing(base, SURFACE):
             if os.path.lexists(path) and not dry_run:
                 raise Refusal(409, "drawn_already", f"{path.name} exists: a draw is made once (--id names another)")
-            pool = read_pool(base, addressees or session_ledger())
+            pool = read_pool(base, addressees or session_ledger(), ended)
             for name in pool.unrecorded:
                 say(f"[laya-lab] study draw: {name} has no training record: a turn it trained on may be drawn")
-            say(f"[laya-lab] study draw: {len(pool.turns)} live turns to draw from · left out: {counted(pool.left_out)}")
+            say(
+                f"[laya-lab] study draw: {len(pool.turns)} live turns that ended by {ended} to draw from · left out: {counted(pool.left_out)}"
+            )
             if len(pool.turns) < n:
                 raise Refusal(409, "small_pool", f"the pool is smaller than --n {n}: nothing was written")
             if dry_run:
                 say(f"[laya-lab] study draw: dry run, nothing was written (--n {n} fits)")
                 return 0
-            write_once(path, payload_of(pool, n, draw_id, seed, rows.utc_stamp(now)))
+            payload = payload_of(pool, n, draw_id, seed, rows.utc_stamp(now), ended)
+            record(base, path, payload, write_once(path, payload))
     except Refusal as refusal:
         say(f"[laya-lab] study draw: refusing: {refusal}")
         return REFUSED
@@ -181,8 +242,8 @@ def draw(
     return 0
 
 
-def payload_of(pool: Pool, n: int, draw_id: str, seed: str, drawn_at: str) -> dict[str, Any]:
+def payload_of(pool: Pool, n: int, draw_id: str, seed: str, drawn_at: str, ended: str) -> dict[str, Any]:
     """The draw file over `pool`: the first `n` by hash, in that order. Pure."""
     taken: Iterable[str] = study.ordered(pool.turns, seed)[:n]
-    turns = [study.drawn_turn(key, *pool.turns[key]) for key in taken]
-    return study.draw_payload(draw_id, SURFACE, seed, drawn_at, len(pool.turns), pool.left_out, turns)
+    drawn = [study.drawn_turn(key, *pool.turns[key]) for key in taken]
+    return study.draw_payload(draw_id, SURFACE, seed, drawn_at, ended, len(pool.turns), pool.left_out, drawn)

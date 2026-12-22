@@ -177,7 +177,7 @@ test('a press selects another session, then rename waits for the pane and valida
     expect(view.find('.row__rename').exists()).toBe(false);
 });
 
-test('a ⚠️ the blind study holds offers no grade and leads to the study', async () => {
+test('a ⚠️ the blind study holds offers no grade and no way to the study', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { view } = list();
     const warned = { session: 'beta', live: true, state: 'free', repo: 'project' } as const;
@@ -186,11 +186,14 @@ test('a ⚠️ the blind study holds offers no grade and leads to the study', as
     const answers = () => view.findAll('.mark__answers button').map((b) => b.attributes('aria-label'));
     expect(answers()).toEqual(['Seen, not now', 'Not open, Laya was wrong', 'Still open, Laya was right']);
     await update({ sessions: [{ ...warned, open_work: { p: 0.9, held: true } }] });
-    expect(answers()).toEqual(['Seen, not now', 'Not open, clear the mark', 'Held for the blind study']);
-    await view.get('.mark__answer--held').trigger('click');
-    expect(open).toHaveBeenCalledOnce();
+    expect(answers()).toEqual(['Seen, not now', 'Not open, clear the mark']);
+    // The mark is right beside it: a press that led to grading the turn would tie the two together.
+    const held = view.get('.mark__held');
+    expect([held.text(), held.attributes('aria-label')]).toEqual(['HELD', 'Held for the blind study: it takes no grade here']);
+    await held.trigger('click');
+    expect(open).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    expect(view.find('.mark__answers').exists()).toBe(false);
+    expect(view.find('.mark__answers').exists()).toBe(true);
     open.mockRestore();
     view.unmount();
 });

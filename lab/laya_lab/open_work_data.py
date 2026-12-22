@@ -53,7 +53,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab import clock
 from laya_lab.data import EVAL_PERCENT, jsonl_line, open_private, read_jsonl, state_bucket, write_jsonl
-from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows, study
+from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows, study, turns
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from tldrack import open_work
@@ -117,23 +117,35 @@ def operator_fold(base: Path, surface: str = SURFACE) -> OperatorFold:
     return fold
 
 
+#: What is wrong with a draw, in the words of the refusal (`laya_bridge/study.py`: IT FAILS CLOSED).
+STUDY_FAULTS = {
+    study.LOST: "is in the operator log and its file is gone",
+    study.CHANGED: "is not the file that was drawn",
+    study.UNRECORDED: "is a file the operator log has no record of",
+}
+
+
 def require_study(base: Path, surface: str = SURFACE) -> study.Study:
-    """The open blind study's draws (`laya_bridge.study`), refusing one that does not read: taken as "nothing drawn",
-    it would label, train on and sweep the very turns it was drawn to keep apart."""
+    """The open blind study's draws (`laya_bridge.study`), refusing one that is gone, changed or does not read: taken as
+    "nothing drawn", it would label, train on and sweep the very turns it was drawn to keep apart."""
     found = study.read(base, surface)
     if found.code not in (files.OK, files.MISSING):
+        said = [f"draw {draw_id} {STUDY_FAULTS.get(code, f'is {code}')}" for draw_id, code in found.faults]
         raise SystemExit(
-            f"[laya-lab] refusing: a draw in {study.study_dir(base)} is {found.code}, so nobody can say which turns the "
-            "blind study holds; every command that reads it would use them"
+            f"[laya-lab] refusing: the blind study in {study.study_dir(base)} cannot be trusted: "
+            f"{'; '.join(said) or found.code}. Put the file back as it was drawn; a draw the log never recorded and "
+            "nobody graded may be deleted and drawn again"
         )
     return found
 
 
 def require_sources(base: Path, surface: str = SURFACE) -> OperatorFold:
-    """`require_texts` and `require_study`, then `operator_fold`: what build, label, sweep and promote all read."""
+    """`require_texts`, `operator_fold` and `require_study`: what build, label, sweep and promote all read. The log
+    first, since a study's own record is in it."""
     require_texts(base, surface)
+    fold = operator_fold(base, surface)
     require_study(base, surface)
-    return operator_fold(base, surface)
+    return fold
 
 
 #: A closing message shorter than this is "Done." — it carries no signal either way worth paying for.
@@ -532,7 +544,7 @@ def export(
     closings_out: Path | None = None,
 ) -> tuple[int, int, int]:
     """Merge up to `limit` NEW distinct turn ends, sampled across transcripts, into `out`, never past
-    the size the bridge's reader takes (`review_data.UNLABELLED_CAP_BYTES`): past it, the deck and
+    the size the bridge's reader takes (`turns.UNLABELLED_CAP_BYTES`): past it, the deck and
     `build()` could read none of it. `(added, total, seen)`.
 
     With `requests_out`, every turn walked also tells its request (`closings`), and `merge_requests` writes it for each
@@ -573,7 +585,7 @@ def export(
     picked = list(fresh.values())
     rng.shuffle(picked)
     kept = merge_unlabelled(read_jsonl(out) if out.exists() else [], [], 0)
-    cap = review_data.UNLABELLED_CAP_BYTES
+    cap = turns.UNLABELLED_CAP_BYTES
     total = write_jsonl(out, merge_unlabelled(kept, picked, limit, max_bytes=cap))
     added = total - len(kept)
     known = {row["key"] for row in kept}
@@ -1376,31 +1388,11 @@ def held_out(keys: Iterable[str], found: Mapping[str, str], sides: TurnSides | N
     return keys | {judged_key(found[key], sides.raw(key, found[key])) for key in keys if key in found}
 
 
-#: How much of a message's end names it (`message_end`): a fitted state keeps its closing's end whole.
-MESSAGE_END_CHARS = 400
-
-
-def message_end(text: str) -> str:
-    """The end of a closing message, white space aside and fenced code collapsed as the fit collapses it: the same for
-    the whole message and for the part of it a fitted state kept. A shorter message is its own end. What finds a turn's other key when nothing says what its request
-    was, so its judged state cannot be rebuilt (`judged_key`)."""
-    return " ".join(open_work.CODE_FENCE.sub(open_work.CODE_PLACEHOLDER, text).split())[-MESSAGE_END_CHARS:]
-
-
 def drawn_exports(base: Path, exported: Mapping[str, str]) -> frozenset[str]:
-    """The exported texts whose turn the blind study drew: what no model labels. By the text's own key, the state Laya
-    judged for it (`judged_key`) or its end (`message_end`), since a message exported after the draw has a key the draw
-    never saw. A label
-    would never be used (`label_budget`), and it would put the turn back in the deck with that label on its card."""
+    """The exported texts whose turn the blind study drew (`turns.py`: which texts are one turn): what no model labels.
+    A label would never be used (`label_budget`), and it is an answer the study is there to do without."""
     drawn = require_study(base)
-    if not drawn.held:
-        return frozenset()
-    sides, ends = read_sides(base), {message_end(turn.reply) for turn in drawn.turns.values()}
-    return frozenset(
-        key
-        for key, text in exported.items()
-        if key in drawn.held or message_end(text) in ends or judged_key(text, sides.raw(key, text)) in drawn.held
-    )
+    return frozenset(key for key, text in exported.items() if drawn.holds(turns.said_text(key, text)))
 
 
 def reserve_held(base: Path, operator: OperatorFold, surface: str = SURFACE) -> tuple[label_budget.Budget, frozenset[str]]:
@@ -1408,6 +1400,12 @@ def reserve_held(base: Path, operator: OperatorFold, surface: str = SURFACE) -> 
     (`train.withhold_reserve`) checks again, so the two never disagree about a fresh build."""
     budget = label_budget.read(base, surface, operator)
     return budget, held_out(budget.reserve, texts(base, surface), read_sides(base))
+
+
+def golden_texts(base: Path) -> list[tuple[str, str | None]]:
+    """(closing, request) of every golden case, public and private, from the case itself."""
+    public, _public_code, private, _private_code = review_data.golden_suites(base, SUITE)
+    return [(case["state"]["hand_off"], case["state"].get("request")) for case in (*public, *private)]
 
 
 def golden_held(base: Path) -> frozenset[str]:

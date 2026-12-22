@@ -26,7 +26,15 @@
             <LayaUndoButton :disabled="in_flight || undo_target === null" :title="undo_title" @undo="undo" />
         </div>
 
+        <PanelDownState v-if="part === 'turns' && faults.length" head="A DRAW CANNOT BE TRUSTED">
+            <template #why>
+                <span v-for="line in faults" :key="line" class="ls-fault">{{ line }}</span>
+            </template>
+            <template #how>{{ STUDY_FAULT_NOTE }}</template>
+        </PanelDownState>
+
         <LayaDownState v-if="down" :down="down" @retry="load" />
+        <template v-else-if="part === 'turns' && faults.length && shown?.total === 0" />
         <div v-else-if="loading && !turn && !claim" class="fui-techtext lr-loading" role="status">ASKING THE BRIDGE…</div>
 
         <div v-else-if="part === 'turns' && turn" class="lr-play">
@@ -137,6 +145,7 @@ import {
     PAGE,
     REFILL_AT,
     SIGNOFF_NOTE,
+    STUDY_FAULT_NOTE,
     STUDY_NOTE,
     batch_line,
     choice_key,
@@ -145,6 +154,7 @@ import {
     signoff_choices,
     signoff_request,
     study_choices,
+    study_faults,
     study_opening,
     study_parts,
     study_request,
@@ -175,6 +185,7 @@ let writes = 0;
 let loads = 0;
 
 const parts = computed(() => study_parts(props.stats));
+const faults = computed(() => study_faults(props.stats));
 const shown = computed(() => parts.value.find((p) => p.part === part.value) ?? null);
 const turn = computed(() => turns.value[0] ?? null);
 const claim = computed(() => claims.value[0] ?? null);
@@ -347,6 +358,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', on_key));
 }
 .ls-count {
     margin-left: 6px;
+}
+.ls-fault {
+    display: block;
 }
 .ls-question {
     margin: 0;

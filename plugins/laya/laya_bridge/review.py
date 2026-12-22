@@ -148,7 +148,7 @@ def _no_card(snap: review_data.Snapshot, key: str, tail: str = "") -> Refusal:
     """Why `key` has no card with a verdict on it: an open study holds the turn (`review_data.py`: THE BLIND STUDY),
     or no source has it. THE one wording, for every route that reads such a card."""
     if key in snap.items.study.held:
-        return Refusal(409, "study_held", f"That turn is held for the blind study: grade it there{tail}")
+        return Refusal(409, "study_held", f"That turn is held for the blind study: it takes no grade here{tail}")
     return Refusal(409, "unknown_item", f"No current source holds that item{tail}")
 
 

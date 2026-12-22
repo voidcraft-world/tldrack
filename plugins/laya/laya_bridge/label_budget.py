@@ -28,7 +28,8 @@ in the reserve is in no training record, so it never becomes spent.
 DRAWN FOR THE BLIND STUDY (`study.py`). A drawn key is RESERVE whatever its hash, whoever labelled it, and before
 anyone did: a turn measured blind must not have taught the model it measures. It is held harder than the rest of the
 reserve, which exists to be swept: no sweep reads a drawn key either (`review_data.clean_label_rows`), so a cut is
-never set on the turns that judge it. It leaves with its study, not before.
+never set on the turns that judge it. It leaves with its study, not before. "A drawn key" is any key of a drawn TURN,
+one it gets after the draw included (`turns.py` owns which texts are one turn).
 
 WHAT A SWEEP READS. Every clean row of either half: a label nothing trained on is held out, whichever half it is in.
 The TRAIN half's rows are clean only until the next retrain takes them; the reserve's stay. `review_data.sweep_readiness`

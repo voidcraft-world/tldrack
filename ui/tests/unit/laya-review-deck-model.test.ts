@@ -45,6 +45,7 @@ import {
     signoff_choices,
     signoff_request,
     study_choices,
+    study_faults,
     study_opening,
     study_parts,
     study_request,
@@ -293,6 +294,24 @@ describe('DEAL', () => {
             assert.equal(study_opening(OPEN), 'turns');
             assert.equal(study_opening({ ...OPEN, study: { ...study, graded: 198, remaining: 0 } }), 'signoff');
             assert.equal(study_opening(MIXED), 'turns');
+        });
+
+        it('says which draw cannot be dealt, and never calls that a finished study', () => {
+            const none = { total: 0, graded: 0, skipped: 0, remaining: 0, last_answer_id: null };
+            const faults = [
+                { draw: 'main', code: 'changed' },
+                { draw: 'next', code: 'a_newer_code' },
+            ];
+            const broken: ReviewStats = { ...OPEN, study: { ...none, faults } };
+            assert.deepEqual(study_faults(broken), [
+                'Draw main: its file is not the one that was drawn',
+                'Draw next: its file cannot be read',
+            ]);
+            assert.equal(study_parts(broken)[0].text, 'cannot deal');
+            assert.equal(study_opening(broken), 'turns', 'before the sign-off, which has cards');
+            const partly = study_parts({ ...OPEN, study: { ...study, faults: [faults[0]] } })[0];
+            assert.deepEqual([partly.text, partly.title.startsWith('Draw main: ')], ['37 of 200', true]);
+            assert.deepEqual(study_faults(OPEN), []);
         });
 
         it('grades with the four-way answers and SKIP, and sends the OPEN half', () => {

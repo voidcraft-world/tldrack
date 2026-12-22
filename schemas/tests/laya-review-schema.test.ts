@@ -359,6 +359,23 @@ describe('the blind study', () => {
             assert.equal(operatorAnswerRowSchema.safeParse(bad).success, false, JSON.stringify(bad));
         }
     });
+
+    it('records a draw with its file’s digest and its keys, over as many rows as they take', () => {
+        const { key: _k, decision_id: _d, blind: _b, open: _o, needs: _n, ...head } = ROW;
+        const draw = { ...head, op: 'draw', digest: 'c'.repeat(64), part: 1, parts: 2, keys: [KEY] };
+        assert.deepEqual(operatorAnswerRowSchema.parse(draw), draw);
+        for (const bad of [{ ...draw, part: 3 }, { ...draw, part: 0 }, { ...draw, digest: 'main' }, { ...draw, keys: [] }, { ...draw, keys: Array(65).fill(KEY) }, { ...draw, laya: 0.9 }]) {
+            assert.equal(operatorAnswerRowSchema.safeParse(bad).success, false, JSON.stringify(bad));
+        }
+    });
+
+    it('says which draw cannot be dealt, in a code a page may not know yet', () => {
+        const study = { total: 0, graded: 0, skipped: 0, remaining: 0, last_answer_id: null };
+        assert.ok(reviewStatsSchema.safeParse({ ...STATS, study }).success, 'an older bridge sends no faults');
+        const faults = [{ draw: 'main', code: 'lost' }, { draw: 'next', code: 'a_newer_code' }];
+        assert.deepEqual(reviewStatsSchema.parse({ ...STATS, study: { ...study, faults } }).study?.faults, faults);
+        assert.equal(reviewStatsSchema.safeParse({ ...STATS, study: { ...study, faults: [{ draw: '../main', code: 'lost' }] } }).success, false);
+    });
 });
 
 describe('the blind retest', () => {

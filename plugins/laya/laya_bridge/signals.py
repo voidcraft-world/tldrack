@@ -144,11 +144,18 @@ def read_cases() -> tuple[tuple[Case, ...], str]:
     return (cases if code == files.OK else ()), code
 
 
+def given(claim: Claim, signoffs: Mapping[tuple[str, str], Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The live row that answers exactly this claim: its text and its proposed label as they are now."""
+    row = signoffs.get((claim.case.id, claim.signal))
+    exact = row is not None and row["text_key"] == claim.case.text_key and row["proposed"] is claim.proposed
+    return row if exact else None
+
+
 def _said(claim: Claim, signoffs: Mapping[tuple[str, str], Mapping[str, Any]]) -> str | None:
     """The live answer given on exactly this claim: AGREE, FLIP, or None. A claim whose case has lost its
     `provisional` tag was signed off before (`lab_files.batch_standing` owns why the file itself says so)."""
-    row = signoffs.get((claim.case.id, claim.signal))
-    if row is not None and row["text_key"] == claim.case.text_key and row["proposed"] is claim.proposed:
+    row = given(claim, signoffs)
+    if row is not None:
         return row["answer"]
     return None if claim.case.provisional else "agree"
 

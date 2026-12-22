@@ -94,7 +94,7 @@ is a `retest` row (`review_log.py` owns why it is its own op), paired with the l
 `intra_rater` alone: the operator's agreement with themselves, per answer. That κ is the ceiling of every Laya
 metric measured against these labels (the Saturation Trap: annotators barely agree on when to interrupt).
 
-THE BLIND STUDY. `study.py` owns what a draw is and why it is blind. A drawn turn is taken out of the items before a
+THE BLIND STUDY. `study.py` owns what a draw is and why it is blind, `turns.py` which keys are one turn. A drawn turn is taken out of the items before a
 stratum is chosen, so `card` has none for it, and with it goes every path that shows or records a verdict: the
 lanes, the bands, the waves, RECENT, an answer, an example, the rack's menu. Each says `study_held` instead of
 `unknown_item`, so the page can say where the turn went. It has its own list of cards (`study_cards`), its own row
@@ -121,6 +121,7 @@ from laya_bridge import agreement, files, label_budget, lab_files, landing, ledg
 from laya_bridge.files import clip, is_p, utf16_len, utf16_tail
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES, ReviewSurface, surface_for_suite
+from laya_bridge.turns import decision_key, unlabelled_texts
 from laya_bridge.wire import BUILTIN_MODELS
 
 STUDY_STRATUM = "study"
@@ -187,7 +188,6 @@ BANDS = ("done", "reply", "open")
 #: The lanes the band deal never takes from (the module doc: THE BAND DEAL): the uniform samples, whose order is a
 #: hash's so no signal sets which of them is graded first. Dealt nearest a cut, a half-graded sample would lean.
 BAND_NEVER = ("sample", "live_sample", "unflagged")
-UNLABELLED_CAP_BYTES = 16 * 1024 * 1024
 LABELS_CAP_BYTES = 8 * 1024 * 1024
 CARD_TEXT_MAX = 4_000
 WHY_MAX = 400
@@ -255,29 +255,10 @@ def training_record(base: Path, spec: ReviewSurface, served: Served) -> tuple[fr
 
 
 # ── sources ───────────────────────────────────────────────────────────────────
+# The export's reader (`unlabelled_texts`): owned by turns.py.
 
 _SOURCES = files.StampedCache()
-_PARSERS: dict[str, Any] = {}
 _MEMO_LOCK = threading.Lock()
-
-
-def _unlabelled_parser(spec: ReviewSurface):
-    """One parser per surface (the cache keys on the function), keyed by `rows.state_key(text)`; a text the
-    surface does not admit (`ReviewSurface.admits`) is not read at all."""
-    parser = _PARSERS.get(spec.name)
-    if parser is None:
-
-        def parse(data: bytes) -> dict[str, str]:
-            parsed, _bad = files.parse_jsonl(data)
-            found: dict[str, str] = {}
-            for row in parsed:
-                text = row.get(spec.text_field)
-                if isinstance(text, str) and text.strip() and spec.admits(text):
-                    found[rows.state_key(text)] = text
-            return found
-
-        parser = _PARSERS[spec.name] = parse
-    return parser
 
 
 def _parse_labels(data: bytes) -> dict[str, dict]:
@@ -291,11 +272,6 @@ def _parse_labels(data: bytes) -> dict[str, dict]:
             why = row.get("why") if isinstance(row.get("why"), str) else ""
             found[key] = {"open": row["open"], "why": clip(why, WHY_MAX), "by": clip(by, BY_MAX)}
     return found
-
-
-def unlabelled_texts(base: Path, spec: ReviewSurface) -> tuple[str, dict[str, str]]:
-    code, found = _SOURCES.get(paths.data_file(base, spec.stem, "unlabelled"), UNLABELLED_CAP_BYTES, _unlabelled_parser(spec))
-    return code, found or {}
 
 
 def sonnet_labels(base: Path, spec: ReviewSurface) -> tuple[str, dict[str, dict]]:
@@ -332,22 +308,13 @@ def for_agent(addressees: Any | None, decision: Mapping[str, Any] | None) -> boo
     return addressees.of(decision.get("decision_id"), decision.get("subject")) == AGENT_ADDRESSEE
 
 
-def _decision_key(decision: Mapping[str, Any] | None, surface: str) -> str | None:
-    """A ledger decision's text key (`state_hash[:16]`, `rows.state_key`'s), or None for a row of another surface or
-    without a whole hash."""
-    if decision is None or decision.get("surface") != surface:
-        return None
-    digest = decision.get("state_hash")
-    return digest[:16] if isinstance(digest, str) and len(digest) == 64 else None
-
-
 def _ledger_decisions(base: Path, surface: str) -> tuple[dict[str, dict], dict[str, dict]]:
     """(newest decision entry per state_key, every folded entry): `{key: {"decision", "actions"}}`."""
     folded = ledger.fold(ledger.iter_rows(base, surface))
     newest: dict[str, dict] = {}
     for entry in folded.values():
         decision = entry["decision"]
-        key = _decision_key(decision, surface)
+        key = decision_key(decision, surface)
         if key is None:
             continue
         held = newest.get(key)
@@ -1013,7 +980,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     dated: dict[str, list[tuple[str, str]]] = {}
     for decision_id, entry in folded.items():
         decision = entry["decision"]
-        key = _decision_key(decision, spec.name)
+        key = decision_key(decision, spec.name)
         found = _ledger_laya(decision, spec) if key is not None else None
         if found is None:
             continue
@@ -1058,9 +1025,11 @@ def _recent_meta(decision: Mapping[str, Any], spec: ReviewSurface) -> dict | Non
     conversation = decision.get("conversation")  # absent from a row recorded before 2026-11-07
     if not (isinstance(conversation, str) and ledger.CONVERSATION.fullmatch(conversation)):
         conversation = None
+    version = decision.get("question_version")
     return {
         "decision_id": decision["decision_id"],
         "at": decision["at"],
+        "version": version if files.is_count(version) else None,
         "subject": subject if isinstance(subject, str) and ledger.SUBJECT.fullmatch(subject) else None,
         "conversation": conversation,
         "p": laya["p"],
@@ -1243,7 +1212,7 @@ def _source_stamps(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | 
     ]
     return (
         tuple(files.stamp_of(path) for path in watched),
-        study.stamps(base),
+        study.stamps(base, spec.name),
         None if loaded is None else tuple(sorted(loaded.items())),
     )
 
@@ -1650,9 +1619,10 @@ def study_cards(snap: Snapshot, limit: int) -> list[dict]:
 
 def study_stats(snap: Snapshot) -> dict | None:
     """`reviewStatsSchema.study`: how far the open study is, or None with none open. Counts only, and no split by
-    grade: a running "31 of 37 were OPEN" would tell the operator what the next card is likely to be."""
-    turns = snap.items.study.turns
-    if not turns:
+    grade: a running "31 of 37 were OPEN" would tell the operator what the next card is likely to be. `faults`: each
+    draw the lane cannot deal and why (`study.py`: IT FAILS CLOSED), so a study that vanished is never "no study"."""
+    turns, faults = snap.items.study.turns, snap.items.study.faults
+    if not turns and not faults:
         return None
     graded = [row for key, row in snap.fold.studies.items() if key in turns]
     skipped = sum(1 for row in graded if "open" not in row)
@@ -1662,6 +1632,7 @@ def study_stats(snap: Snapshot) -> dict | None:
         "skipped": skipped,
         "remaining": len(turns) - len(graded),
         "last_answer_id": graded[-1]["answer_id"] if graded else None,
+        "faults": [{"draw": draw_id, "code": code} for draw_id, code in faults],
     }
 
 
@@ -1682,7 +1653,9 @@ def signoff_stats(snap: Snapshot) -> dict | None:
     batches = signoff_standing(snap)
     if not batches:
         return None
-    last = next(reversed(snap.fold.signoffs.values()), None)
+    # The newest that still answers a claim: one signed on a text rewritten since is on no card to go back to.
+    given = {(c.case.id, c.signal) for batch in batches for c in batch.sample if signals.given(c, snap.fold.signoffs)}
+    last = next((row for claim, row in reversed(snap.fold.signoffs.items()) if claim in given), None)
     total = sum(len(batch.sample) for batch in batches)
     remaining = sum(len(batch.waiting) for batch in batches)
     return {

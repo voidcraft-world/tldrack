@@ -1233,8 +1233,8 @@ function on_kill_click(row: RackRow): void {
 // an 11px badge never answers Laya: ⏸ NOT NOW parks the loop (seen, nothing posted — its repeats
 // draw nothing until you next prompt that session), ✗ NOT OPEN clears the ⚠️ and ✓ STILL OPEN
 // keeps it, and each of those two is the operator's GRADE of that verdict. After a ✓ the turn has
-// its grade, so the menu draws no second ✓; a turn the blind study holds takes no grade here and draws HELD, the way to
-// where it does. This menu is the rack's one grading control: no second pair, no hover strip.
+// its grade, so the menu draws no second ✓; a turn the blind study holds takes no grade here and draws HELD, which is
+// not a button: its mark is right beside it, and a way from there to the study would tie the two (`study.py`). This menu is the rack's one grading control: no second pair, no hover strip.
 // Owners: `tldrack/attention.py` § 3 (the loop) and `open_work.py` § The operator's grade.
 // Closes itself after `OPEN_WORK_MENU_MS`, on any rack update that retires the ⚠️, and on
 // unmount: an armed state must not outlive its button (`engine/terminal/arm-logic.ts`).
@@ -1730,12 +1730,6 @@ function open_label(row: RackRow): void {
     if (!row.session) return;
     const opened = open_laya_review(undefined, 'recent', { session: { name: row.session, since: row.created_at ?? null } });
     label_blocked.value = opened === 'blocked' ? row.session : null;
-}
-
-/** The ⚠️ menu's way to a turn the blind study holds (`open_work_held`). */
-function open_blind_study(): void {
-    close_open_work_menu();
-    open_laya_review(undefined, 'deck', { stratum: 'study' });
 }
 
 // ── rename ──────────────────────────────────────────────────────────────
@@ -2845,17 +2839,15 @@ onUnmounted(() => {
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg>
                                 </button>
-                                <!-- Held for the blind study: no grade beside a mark, and the way to where it is given. -->
-                                <button
+                                <!-- Held for the blind study (`open_work_held`): said, and nothing to press. -->
+                                <span
                                     v-if="row.open_work?.held"
-                                    type="button"
-                                    class="fui-btn rack__icon mark__answer mark__answer--held"
-                                    title="Held for the blind study: graded there from the text alone. Opens it on Laya REVIEW"
-                                    aria-label="Held for the blind study"
-                                    @click.stop="open_blind_study"
+                                    class="mark__held"
+                                    role="note"
+                                    title="Held for the blind study: it takes no grade here"
+                                    aria-label="Held for the blind study: it takes no grade here"
+                                    >HELD</span
                                 >
-                                    HELD
-                                </button>
                                 <button
                                     v-else-if="!row.open_work?.graded"
                                     type="button"
@@ -5011,9 +5003,11 @@ span.mark__open-work {
     min-height: 28px;
     padding: 0;
 }
-.mark__answer--held {
-    padding: 0 8px;
+.mark__held {
+    align-self: center;
+    padding: 0 6px;
     font-size: 11px;
+    color: var(--rack-muted);
 }
 @media (hover: none) {
     .mark__answer {

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from laya_bridge import files, lab_files, label_budget, paths, review_data, review_log, rows, signals, study
+from laya_bridge import files, lab_files, label_budget, paths, review_data, review_log, rows, signals, study, turns
 from laya_bridge.envelope import Refusal
 from laya_bridge.plugin import LayaPlugin
 
@@ -52,9 +52,25 @@ def drawn(tree, texts, *, draw_id="first", seed="seed-1", also=None, drawn_at="2
     live = dict(snap(tree).items.recent)
     keys = study.ordered(keys_of(texts), seed)
     turns = [study.drawn_turn(key, live[key], (also or {}).get(key, ())) for key in keys]
-    payload = study.draw_payload(draw_id, SURFACE, seed, drawn_at, len(live), {"graded": 0}, turns)
-    tree.path(f"study/draw-{draw_id}.json").write_text(json.dumps(payload))
+    ended = study.ended_before(datetime.strptime(drawn_at, "%Y-%m-%dT%H:%M:%SZ"))
+    payload = study.draw_payload(draw_id, SURFACE, seed, drawn_at, ended, len(live), {"graded": 0}, turns)
+    data = json.dumps(payload).encode()
+    tree.path(f"study/draw-{draw_id}.json").write_bytes(data)
+    named = [key for turn in turns for key in (turn["key"], *turn["also"])]
+    tree.path("data/x")
+    with review_log.writing(tree.base, SURFACE):
+        current = review_log.read_fold(tree.base, SURFACE)[1]
+        logged = review_log.draw_rows(at=drawn_at, surface=SURFACE, draw=draw_id, digest=study.digest_of(data), keys=named)
+        review_log.append_many(tree.base, SURFACE, logged, current)
     return keys
+
+
+TALK, OTHER_TALK = "0f9d1c1e-0000-4000-8000-000000000001", "0f9d1c1e-0000-4000-8000-000000000002"
+
+
+def asked(request, reply):
+    """The same turn as question versions 3 and up judge it: its request ahead of its reply."""
+    return f"Request: {request}\n\nReply: {reply}"
 
 
 def fields(value):
@@ -107,8 +123,19 @@ def test_a_draw_file_is_taken_whole_or_not_at_all(tree):
     path.write_text(json.dumps(broken[4]))
     os.utime(path, ns=(1, 1))
     held = study.read(tree.base, SURFACE)
-    assert held.code == files.REFUSED and not held.held
-    assert review_data.sources(snap(tree))["study"] == files.REFUSED, "the deck says the file did not read"
+    assert held.code == study.CHANGED and held.held == set(keys_of(texts)) and not held.turns
+    assert review_data.sources(snap(tree))["study"] == study.CHANGED, "the deck says the file is not the one drawn"
+
+
+def test_a_draw_of_another_surface_is_not_this_ones(tree):
+    [text] = pick_where("one surface", 1, sample=True)
+    record(tree, text, 0.9)
+    drawn(tree, [text])
+    [path] = study.study_dir(tree.base).iterdir()
+    payload = {**json.loads(path.read_text()), "id": "other", "surface": "another"}
+    path.with_name("draw-other.json").write_text(json.dumps(payload))
+    found = study.read(tree.base, SURFACE)
+    assert found.code == "ok" and not found.faults and found.held == set(keys_of([text]))
 
 
 def test_no_study_is_not_a_missing_source(tree):
@@ -121,7 +148,117 @@ def test_a_draw_whose_name_is_not_its_id_is_refused(tree):
     record(tree, text, 0.9)
     drawn(tree, [text])
     study.draw_path(tree.base, "first").rename(study.draw_path(tree.base, "second"))
+    found = study.read(tree.base, SURFACE)
+    assert found.faults == (("second", study.UNRECORDED), ("first", study.LOST)) and not found.turns
+    assert found.held == {rows.state_key(text)}
+
+
+# -- it fails closed -------------------------------------------------------------------
+
+
+def lose(path):
+    path.unlink()
+
+
+def link_the_folder(path):
+    elsewhere = path.parent.rename(path.parent.with_name("elsewhere"))
+    path.parent.symlink_to(elsewhere, target_is_directory=True)
+
+
+def spoil(path):
+    path.write_text("{")
+
+
+def reorder(path):
+    payload = json.loads(path.read_text())
+    payload["turns"].reverse()
+    path.write_text(json.dumps(payload))
+
+
+@pytest.mark.parametrize(
+    "harm,code",
+    [(lose, study.LOST), (link_the_folder, study.LOST), (spoil, study.CHANGED), (reorder, study.CHANGED)],
+)
+def test_a_draw_whose_file_is_not_the_one_drawn_deals_nothing_and_holds_everything(tree, plugin, harm, code):
+    """The log remembers which turns were drawn, so nothing done to the file brings one back with its mark."""
+    texts = in_half(label_budget.TRAIN, "harm", 3)
+    tree.register(train_texts=[])
+    for text in texts:
+        record(tree, text, 0.9, conversation=TALK)
+    keys = drawn(tree, texts)
+    harm(study.draw_path(tree.base, "first"))
+    again = asked("move the tables", texts[0])
+    record(tree, again, 0.9, conversation=TALK, version=5)
+    held = {*keys, rows.state_key(again)}
+    view = snap(tree)
+    assert view.items.study.held == held and view.items.recent == [] and strata(view) == {}
+    body = blind_queue(tree, plugin)
+    assert body["studies"] == [] and body["sources"]["study"] == code
+    [stats] = body["surfaces"]
+    assert stats["study"] == {
+        "total": 0,
+        "graded": 0,
+        "skipped": 0,
+        "remaining": 0,
+        "last_answer_id": None,
+        "faults": [{"draw": "first", "code": code}],
+    }
+    assert label_budget.read(tree.base, SURFACE).study == held
+    clean = review_data.clean_label_rows(tree.base, SURFACE, dict.fromkeys(held, True))
+    assert (clean.rows, clean.excluded["study"]) == ([], 4)
+    digests = [rows.state_digest(text) for text in (*texts, again)]
+    assert plugin.study_holds(digests) == set(digests)
+    assert_refusal(get(plugin, "/review/item", key=keys[0], surface=SURFACE), 409, "study_held")
+    assert_refusal(post(plugin, "/review/study", {"surface": SURFACE, "key": keys[0], "open": None}), 409, "not_drawn")
+
+
+def test_a_file_the_log_never_heard_of_deals_nothing_and_is_held(tree):
+    texts = pick_where("unlogged", 2)
+    for text in texts:
+        record(tree, text, 0.9)
+    drawn(tree, texts)
+    review_log.operator_path(tree.base, SURFACE).unlink()  # moved aside, say, once it was full
+    found = study.read(tree.base, SURFACE)
+    assert (found.faults, found.turns) == ((("first", study.UNRECORDED),), {}) and found.held == set(keys_of(texts))
+
+
+def test_an_operator_log_that_cannot_be_read_is_not_no_study(tree):
+    [text] = pick_where("log", 1)
+    record(tree, text, 0.9)
+    drawn(tree, [text])
+    path = review_log.operator_path(tree.base, SURFACE)
+    path.rename(path.with_name("moved.jsonl"))
+    path.symlink_to(path.with_name("moved.jsonl"))
+    found = study.read(tree.base, SURFACE)
+    assert found.code == study.UNRECORDED and found.held == {rows.state_key(text)} and not found.turns
+    study.draw_path(tree.base, "first").unlink()
     assert study.read(tree.base, SURFACE).code == files.REFUSED
+
+
+def test_one_lost_draw_leaves_the_others_dealing(tree):
+    one, two = pick_where("two draws", 2)
+    record(tree, one, 0.9)
+    record(tree, two, 0.9)
+    [kept] = drawn(tree, [one])
+    [gone] = drawn(tree, [two], draw_id="second")
+    study.draw_path(tree.base, "second").unlink()
+    view = snap(tree)
+    assert view.drawn == [kept] and view.items.study.held == {kept, gone}
+
+
+def test_a_draw_is_recorded_in_rows_of_a_bounded_size_and_no_undo_takes_one_back(tree):
+    keys = [rows.state_key(f"turn {i}") for i in range(3 * review_log.KEYS_PER_ROW)]
+    written = review_log.draw_rows(at="2026-12-01T00:00:00Z", surface=SURFACE, draw="main", digest="d" * 64, keys=keys)
+    assert [row["part"] for row in written] == [1, 2, 3] and {row["parts"] for row in written} == {3}
+    assert max(len(json.dumps(row)) for row in written) < review_log.ROW_MAX_BYTES
+    undo = review_log.undo_row(answer_id=written[0]["answer_id"], at="2026-12-01T00:01:00Z", surface=SURFACE)
+    assert review_log.fold([*written, undo]).draws == {"main": review_log.DrawRecord("d" * 64, frozenset(keys), True)}
+    assert not review_log.fold(written[1:]).draws["main"].whole, "a row lost is a draw nobody can check"
+    other = review_log.draw_rows(at="2026-12-01T00:00:00Z", surface=SURFACE, draw="main", digest="e" * 64, keys=["f" * 16])
+    both = review_log.fold([*written, *other]).draws["main"]
+    assert not both.whole and both.keys == {*keys, "f" * 16}
+    for bad in ({"digest": "d"}, {"keys": []}, {"keys": ["golden:one"]}, {"part": 4}, {"draw": "../up"}):
+        assert review_log.fold([{**written[0], **bad}]).bad_lines == 1
 
 
 # -- a drawn key leaves every other lane ---------------------------------------------
@@ -167,14 +304,81 @@ def test_a_drawn_turn_is_held_under_its_other_key_too(tree):
     view = snap(tree)
     assert strata(view) == {} and view.items.study.held == {key, twin}
     assert view.drawn == [key], "one turn, dealt once"
-    assert view.items.study.turn_of(twin) is view.items.study.turn_of(key) is not None
-    assert view.items.study.turn_of("f" * 16) is None
     assert review_data.study_card(view, "f" * 16) is None
 
 
 def test_the_first_lane_is_the_study():
     assert review_data.STRATA[0] == review_data.STUDY_STRATUM
     assert review_data.STUDY_STRATUM not in review_data.TO_REVIEW, "a study is not a backlog to clear"
+
+
+# -- one turn, several keys: after the draw --------------------------------------------
+
+
+def test_a_turn_judged_again_after_the_draw_is_held_under_its_new_key(tree, plugin):
+    """A new question version asks about the same closing as another state: another key, with its own p."""
+    [reply] = in_half(label_budget.TRAIN, "again", 1)
+    tree.register(train_texts=[])
+    record(tree, reply, 0.9, conversation=TALK)
+    [key] = drawn(tree, [reply])
+    again = asked("move the tables", reply)
+    decision = record(tree, again, 0.2, conversation=TALK, version=5)
+    twin = rows.state_key(again)
+    operator(tree, twin, "flip")  # what a door without this rule would have written
+    view = snap(tree)
+    assert view.items.study.held == {key, twin} and view.items.recent == [] and strata(view) == {}
+    assert view.drawn == [key], "one turn, dealt once"
+    assert label_budget.read(tree.base, SURFACE).half(twin) == label_budget.RESERVE
+    clean = review_data.clean_label_rows(tree.base, SURFACE, {twin: True})
+    assert (clean.rows, clean.excluded["study"]) == ([], 1)
+    assert review_data.promotion_candidates(tree.base, "agent-open-work") == []
+    assert plugin.study_holds([rows.state_digest(again)]) == {rows.state_digest(again)}
+    assert_refusal(get(plugin, "/review/item", key=twin, surface=SURFACE), 409, "study_held")
+    assert_refusal(plugin.rack_grade({"decision_id": decision, "open": True}, RACK_HEADERS), 409, "study_held")
+
+
+def test_another_turn_that_ends_on_the_same_words_is_not_held(tree):
+    """The same reply in another conversation is another turn, and so is a longer reply with the same end."""
+    [reply] = pick_where("same words", 1)
+    record(tree, reply, 0.9, conversation=TALK)
+    drawn(tree, [reply])
+    elsewhere, longer = asked("another ask", reply), f"The first half is written. {reply}"
+    record(tree, elsewhere, 0.9, conversation=OTHER_TALK, version=5)
+    record(tree, longer, 0.9, conversation=TALK)
+    assert {key for key, _meta in snap(tree).items.recent} == {rows.state_key(elsewhere), rows.state_key(longer)}
+
+
+def test_an_export_made_after_the_draw_is_held_with_the_label_it_brings(tree):
+    [reply] = pick_where("late export", 1, sample=True)
+    state = asked("move the tables", reply)
+    record(tree, state, 0.9, conversation=TALK, version=5)
+    drawn(tree, [state])
+    held = snap(tree).items.study
+    assert held.holds(turns.said_text("e" * 16, reply)) and not held.holds(turns.said_text("e" * 16, "Another reply."))
+    [export] = tree.unlabelled([reply])
+    tree.labels({export: True})
+    assert strata(snap(tree)) == {} and export in snap(tree).items.study.held
+
+
+def test_undo_after_a_reload_finds_the_newest_sign_off(tree):
+    """A claim signed again, on a rewritten text, is the newest row however early its first one was."""
+
+    def signed(case, text_key, at):
+        return review_log.signoff_row(
+            answer_id=review_log.new_answer_id(),
+            at=at,
+            surface=SURFACE,
+            case_id=case,
+            signal="s",
+            proposed=True,
+            text_key=text_key,
+            answer="agree",
+        )
+
+    first, between = signed("one", "a" * 16, "2026-12-01T00:00:00Z"), signed("two", "b" * 16, "2026-12-01T00:01:00Z")
+    again = signed("one", "c" * 16, "2026-12-01T00:02:00Z")
+    fold = review_log.fold([first, between, again])
+    assert [row["answer_id"] for row in fold.signoffs.values()] == [between["answer_id"], again["answer_id"]]
 
 
 # -- the card is blind ---------------------------------------------------------------
@@ -225,7 +429,7 @@ def test_the_response_is_the_same_bytes_whatever_any_model_thought(tree, plugin,
         if sonnet is not None:
             other.unlabelled([text])
             other.labels({rows.state_key(text): sonnet})
-        drawn(other, [text])
+        drawn(other, [text], drawn_at="2026-12-04T00:00:00Z")
         plugin._params_dir = lambda base=other.base: base
         bodies.append(json.dumps(blind_queue(other, plugin), sort_keys=True))
     assert bodies[0] == bodies[1] and text in bodies[0] and plain not in bodies[0]
@@ -241,7 +445,8 @@ def test_every_door_that_shows_or_takes_a_verdict_says_the_turn_is_held(tree, pl
     assert_refusal(post(plugin, "/review/answer", answer), 409, "study_held")
     assert_refusal(post(plugin, "/review/example", {"surface": SURFACE, "key": key, "great_example": True}), 409, "study_held")
     assert_refusal(plugin.rack_grade({"decision_id": decision, "open": True}, RACK_HEADERS), 409, "study_held")
-    assert not review_log.operator_path(tree.base, SURFACE).exists(), "nothing was recorded"
+    fold = review_log.read_fold(tree.base, SURFACE)[1]
+    assert fold.rows == 1 and fold.draws.keys() == {"first"}, "nothing was recorded beside the draw itself"
     assert_refusal(get(plugin, "/review/item", key="0" * 16, surface=SURFACE), 409, "unknown_item")
     assert get(plugin, "/review/item", key=rows.state_key(free), surface=SURFACE)[0] == 200
 
@@ -286,7 +491,7 @@ def test_a_blind_grade_is_its_own_row_and_moves_no_label_no_count_and_no_kappa(t
         record(tree, text, 0.9)
     keys = drawn(tree, texts)
     before = get(plugin, "/review/queue", limit="0")[1]["surfaces"][0]
-    assert before["study"] == {"total": 5, "graded": 0, "skipped": 0, "remaining": 5, "last_answer_id": None}
+    assert before["study"] == {"total": 5, "graded": 0, "skipped": 0, "remaining": 5, "last_answer_id": None, "faults": []}
     grades = [
         {"open": True, "needs": "you"},
         {"open": True, "needs": "running"},
@@ -303,6 +508,7 @@ def test_a_blind_grade_is_its_own_row_and_moves_no_label_no_count_and_no_kappa(t
         "skipped": 1,
         "remaining": 0,
         "last_answer_id": skipped["study"]["answer_id"],
+        "faults": [],
     }
     moved = {name for name in stats if stats[name] != before[name]}
     assert moved == {"study", "by_stratum"}, "no other number heard it"
@@ -515,6 +721,32 @@ def test_a_sign_off_counts_only_for_the_claim_it_was_given_on(tree, plugin, publ
     )
 
 
+def test_undo_after_a_reload_is_the_newest_sign_off_that_still_counts(tree, plugin, public_golden):  # noqa: F811
+    """Signed, rewritten, signed again: UNDO takes the second. A sign-off on words no longer there is never offered."""
+    cases = suite()
+    write_suite(cases)
+    first, second = blind_queue(tree, plugin)["signoffs"][:2]
+
+    def sign(card):
+        claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
+        return post(plugin, "/review/signoff", {**claim, "answer": "agree"})[1]["signoff"]["answer_id"]
+
+    def offered():
+        return review_data.stats(snap(tree), tree.base)["signoff"]["last_answer_id"]
+
+    sign(first)
+    other = sign(second)
+    for case in cases:
+        if case["id"] == first["case_id"]:
+            case["state"]["hand_off"] += " Rewritten."
+    write_suite(cases)
+    assert offered() == other
+    again = sign(next(c for c in blind_queue(tree, plugin)["signoffs"] if c["case_id"] == first["case_id"]))
+    assert offered() == again
+    post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": again})
+    assert offered() == other
+
+
 def test_a_settled_batch_is_accepted_by_its_file_and_a_malformed_case_makes_no_claim(tree, plugin, public_golden):  # noqa: F811
     good = suite(4, provisional=False)
     odd = [
@@ -550,7 +782,7 @@ def test_the_blind_lane_parses_as_the_schema_says_and_a_card_with_a_verdict_does
     signed = [post(plugin, "/review/signoff", body)[1] for body in (claim, claim)]
     undone = post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": said[1]["study"]["answer_id"]})[1]
     log = [json.loads(line) for line in review_log.operator_path(tree.base, SURFACE).read_text().splitlines()]
-    assert [row["op"] for row in log] == ["study", "study", "signoff", "undo"]
+    assert [row["op"] for row in log] == ["draw", "study", "study", "signoff", "undo"]
     out = run_node(
         {
             "accept": {
@@ -572,14 +804,16 @@ def test_the_blind_lane_parses_as_the_schema_says_and_a_card_with_a_verdict_does
                 "queue": [{**queue, "studies": [{**queue["studies"][0], name: 0.9}]} for name in ("p", "laya", "stratum")],
                 "study_request": [{**grade, "needs": "read"}, {**grade, "answer": "agree"}],
                 "operator": [
-                    {**log[0], "blind": False},
-                    {**log[0], "against": {"by": "english", "open": True}},
-                    {**log[2], "answer": "skip"},
+                    {**log[1], "blind": False},
+                    {**log[1], "against": {"by": "english", "open": True}},
+                    {**log[3], "answer": "skip"},
+                    {**log[0], "part": 2},
+                    {**log[0], "digest": "main"},
                 ],
             },
         }
     )
-    assert out["failures"] == [] and out["refused"] == [True] * 8
+    assert out["failures"] == [] and out["refused"] == [True] * 10
 
 
 def test_the_names_the_two_languages_share(tree):
@@ -636,14 +870,6 @@ def test_a_study_folder_that_cannot_be_listed_is_refused_not_missing(tree):
         assert study.read(tree.base, SURFACE).code == files.REFUSED
     finally:
         folder.chmod(0o700)
-
-
-def test_a_turn_says_what_its_reply_was(tree):
-    """What laya-lab compares a message exported later by (`open_work_data.message_end`)."""
-    whole = study.Turn("first", "0" * 16, (), "d", "2026-12-01T00:00:00Z", None, None, "All done.", None)
-    split = {"request": "Move it", "facts": None, "reply": "Moved."}
-    parts = study.Turn("first", "0" * 16, (), "d", "2026-12-01T00:00:00Z", None, None, "Request: …", split)
-    assert (whole.reply, parts.reply) == ("All done.", "Moved.")
 
 
 def test_a_study_that_cannot_be_asked_holds_nothing_and_says_so(plugin):

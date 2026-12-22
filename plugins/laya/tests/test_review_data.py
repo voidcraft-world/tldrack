@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from laya_bridge import files, label_budget, lab_files, landing, paths, review_data, review_log, rows
+from laya_bridge import files, label_budget, lab_files, landing, paths, review_data, review_log, rows, turns
 from laya_bridge.ledger import Ledger
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import clean_request
@@ -69,10 +69,11 @@ def record(
     conversation=None,
     parts=None,
     closing_chars=None,
+    version=1,
 ):
     book = Ledger(lambda: tree.base, clock=clock or (lambda: NOW))
     payload = {"answers": {"q": {"noul": p}}}
-    tag = {"surface": SURFACE, "threshold": threshold, "question_version": 1}
+    tag = {"surface": SURFACE, "threshold": threshold, "question_version": version}
     if done_threshold is not None:
         tag["done_threshold"] = done_threshold
     if subject is not None:
@@ -459,7 +460,7 @@ def test_missing_too_large_and_refused_sources_are_empty_with_codes(tree, tmp_pa
     assert codes["unlabelled"] == codes["labels"] == codes["scores"] == codes["operator"] == "missing"
     assert codes["golden"] == "ok" and codes["golden_private"] == "missing"
     tree.unlabelled(["a text"])
-    monkeypatch.setattr(review_data, "UNLABELLED_CAP_BYTES", 3)
+    monkeypatch.setattr(turns, "UNLABELLED_CAP_BYTES", 3)
     outside = tmp_path / "labels.jsonl"
     outside.write_text("{}\n")
     tree.path("data/agent-open-work-labels.jsonl").symlink_to(outside)

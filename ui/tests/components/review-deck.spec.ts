@@ -507,7 +507,7 @@ test('the sign-off asks one question of one text, and a changed label is asked a
     ]);
 });
 
-test('RECENT names the turns the study holds, without their marks, and leads to it', async () => {
+test('RECENT names the turns the study holds, without their marks and with no way to it', async () => {
     const held = [{ key: first.key, at: generated_at, subject: 'vc-7', conversation: null, graded: false }];
     const { view, button } = study_deck({
         recent: () => Response.json({ ...ok, surface, generated_at, sources: {}, rows: [], summary: null, stats: counts, held }),
@@ -517,7 +517,20 @@ test('RECENT names the turns the study holds, without their marks, and leads to 
     await flushPromises();
     expect(view.text()).toContain('Held for the blind study: 1 turn not listed here, 1 to grade');
     expect(view.text()).not.toContain(first.text);
+    expect(view.get('.rl-held').findAll('button, a')).toHaveLength(0);
+});
+
+test('a study whose draw is not the one recorded says so, deals none of it and still deals the rest', async () => {
+    const gone = { total: 0, graded: 0, skipped: 0, remaining: 0, last_answer_id: null, faults: [{ draw: 'main', code: 'lost' }] };
+    const { view, button } = study_deck({}, { studies: [], surfaces: [{ ...counts, study: gone }] });
+    await flushPromises();
     await button('BLIND STUDY').trigger('click');
     await flushPromises();
-    expect(view.text()).toContain(first.text);
+    const lane = view.get('[aria-label="Blind study"]');
+    expect(lane.text()).toContain('A DRAW CANNOT BE TRUSTED');
+    expect(lane.text()).toContain('Draw main: its file is gone');
+    expect(lane.text()).not.toContain('GRADED');
+    await button('SIGN-OFF').trigger('click');
+    expect(lane.text()).toContain(claim.text);
+    expect(lane.text()).not.toContain('CANNOT BE TRUSTED');
 });

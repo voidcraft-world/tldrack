@@ -86,7 +86,8 @@
             }}<template v-if="join_state === 'old_bridge' || join_state === 'unavailable'"> · grouped by rack name</template>
         </p>
 
-        <!-- The turns a blind study holds: that they are held, and nothing of what the rack drew for them. -->
+        <!-- The turns a blind study holds: that they are held, and nothing of what the rack drew for them. No way to the
+             study from here: the page is made of marks, and one of them may still be on the operator's mind. -->
         <details v-if="!down && held.length" class="rl-held">
             <summary>{{ held_line }}</summary>
             <ul>
@@ -95,9 +96,6 @@
                     {{ h.graded ? 'graded blind' : 'to grade' }}
                 </li>
             </ul>
-            <button type="button" class="board-btn" title="Grade them from the text alone" @click="emit('study')">
-                <span class="fui-corner tl"></span><span class="fui-corner br"></span>BLIND STUDY
-            </button>
         </details>
 
         <LayaDownState v-if="down" :down="down" @retry="load" />
@@ -466,8 +464,6 @@ const emit = defineEmits<{
     surface: [surface: string | null];
     order: [order: ReviewRecentOrder];
     session: [session: ReviewSession | null];
-    /** To the deck's blind study, where a held turn is graded. */
-    study: [];
 }>();
 
 /** The preview's lines: the end of the closing message. */

@@ -26,7 +26,12 @@ read one by accident: a reader that wants the blind grades asks for them by name
 
 SIGN-OFF. A `signoff` row is the operator's AGREE or FLIP of one proposed label of one invented case (`signals.py`
 owns the rule). It keeps the text's key and the label it was asked about, because the public file can change under it.
-The fold holds it in `signoffs` only. Both have their own `answer_id`, so UNDO takes either back.
+The fold holds it in `signoffs` only, the newest last, so the one to UNDO after a reload is the last. Both have their own `answer_id`, so UNDO takes either back.
+
+DRAW. The record that a blind study was drawn (`study.py` owns why it is here): `draw` rows, written by
+`laya-lab study draw` beside the draw file, name the draw, that file's digest and every key it drew. The keys of a
+large draw take several rows (`part` of `parts`, `KEYS_PER_ROW` each), all in one append. The fold holds them in
+`draws`. No UNDO takes one back: a draw that could be undone could be drawn again until it looked right.
 
 GREAT EXAMPLES. An `example` row sets a text key's `great_example` flag for future synthetic
 training candidates. The last setting wins; it survives grading and label undo. It is curation,
@@ -67,6 +72,8 @@ LOG_MAX_ROWS = 20_000
 READ_CAP_BYTES = 2 * LOG_CAP_BYTES
 ROW_MAX_BYTES = 2048
 FLOCK_WAIT_S = 2.0
+#: How many drawn keys one `draw` row names: well inside `ROW_MAX_BYTES`.
+KEYS_PER_ROW = 64
 
 ANSWER_ID = re.compile(r"a_[0-9a-f]{16}")
 #: One press that graded a whole wave (`review_data.py` owns waves): every answer row it wrote carries the same id, so ONE
@@ -79,6 +86,7 @@ SIGNOFF_ANSWERS = ("agree", "flip")
 KEY = re.compile(r"[0-9a-f]{16}")
 DRAW_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 SIGNAL = re.compile(r"[a-z][a-z0-9_]{0,63}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 #: The longest version name an answer row's `challenger` block carries (a checkpoint folder's basename).
 CHALLENGER_NAME_MAX = 120
 #: copy of schemas/src/laya-review.ts REVIEW_NEEDS and REVIEW_NEEDS_OPEN — pinned by tests/test_contract.py. Why each
@@ -105,6 +113,15 @@ def read_operator_log(path: Path) -> tuple[list[dict], int]:
     return rows, bad
 
 
+@dataclass(frozen=True)
+class DrawRecord:
+    """One draw as the log remembers it (the module doc: DRAW). `whole` is false when a row of it is missing."""
+
+    digest: str
+    keys: frozenset[str]
+    whole: bool
+
+
 @dataclass
 class OperatorFold:
     """`labels`: key → its live non-skip answer row; `skipped`: keys whose live answer is a skip;
@@ -121,6 +138,11 @@ class OperatorFold:
     #: STUDY, SIGN-OFF).
     studies: dict[str, dict] = field(default_factory=dict)
     signoffs: dict[tuple[str, str], dict] = field(default_factory=dict)
+    #: draw id → what the log recorded of it (the module doc: DRAW).
+    draws: dict[str, DrawRecord] = field(default_factory=dict)
+    #: Every key whose card showed the operator a verdict, by the row it left, live or undone: an answer, a retest or
+    #: an example. An undone answer is no label, but nobody unsees the card.
+    seen: set[str] = field(default_factory=set)
     bad_lines: int = 0
     rows: int = 0
 
@@ -164,6 +186,8 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
     op = row.get("op")
     if op == "undo":
         return True
+    if op == "draw":
+        return _draw_ok(row)
     if not (isinstance(row.get("key"), str) and REVIEW_KEY.fullmatch(row["key"]) is not None and _row_needs_ok(row)):
         return False
     if op == "example":
@@ -207,6 +231,22 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
     )
 
 
+def _draw_ok(row: Mapping[str, Any]) -> bool:
+    keys, part, parts = row.get("keys"), row.get("part"), row.get("parts")
+    return (
+        isinstance(row.get("draw"), str)
+        and DRAW_ID.fullmatch(row["draw"]) is not None
+        and isinstance(row.get("digest"), str)
+        and DIGEST.fullmatch(row["digest"]) is not None
+        and isinstance(keys, list)
+        and 0 < len(keys) <= KEYS_PER_ROW
+        and all(isinstance(key, str) and KEY.fullmatch(key) for key in keys)
+        and files.is_count(part)
+        and files.is_count(parts)
+        and 1 <= part <= parts
+    )
+
+
 def _row_needs_ok(row: Mapping[str, Any]) -> bool:
     """A stored row's `needs`: absent, or a half on its own side (a null one is no row this log writes)."""
     return "needs" not in row or (row["needs"] is not None and needs_ok(row["needs"], row.get("open")))
@@ -232,7 +272,8 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
     """Pure. Per key, the LAST live answer decides; an undo of an unknown or already-undone id is ignored.
     A `retest`, `study` or `signoff` row goes to its own table and nowhere else (the module doc)."""
     out = OperatorFold(bad_lines=bad_lines)
-    example_ids: set[str] = set()
+    apart_ids: set[str] = set()  # an example's and a draw's: no table of rows an UNDO takes back
+    drawn: dict[tuple[str, str], dict[int, dict]] = {}
     tables: dict[str, dict[str, dict]] = {"answer": out.live, "retest": out.retests, "study": {}, "signoff": {}}
     for row in rows:
         out.rows += 1
@@ -241,12 +282,17 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
             continue
         answer_id = row["answer_id"]
         if row["op"] != "undo":
-            if answer_id in out.undone or answer_id in example_ids or any(answer_id in table for table in tables.values()):
+            if answer_id in out.undone or answer_id in apart_ids or any(answer_id in table for table in tables.values()):
                 out.bad_lines += 1  # an id is written once; a repeat is not a second answer
                 continue
+            if row["op"] in ("answer", "retest", "example"):
+                out.seen.add(row["key"])
             if row["op"] == "example":
-                example_ids.add(answer_id)
+                apart_ids.add(answer_id)
                 out.examples[row["key"]] = dict(row)
+            elif row["op"] == "draw":
+                apart_ids.add(answer_id)
+                drawn.setdefault((row["draw"], row["digest"]), {})[row["part"]] = dict(row)
             else:
                 tables[row["op"]][answer_id] = dict(row)
             continue
@@ -254,10 +300,15 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
         if table is not None:
             del table[answer_id]
             out.undone.add(answer_id)
+    # Popped first: a dict keeps a key where it first stood, and the last of each is what a reload offers to UNDO.
     for row in tables["study"].values():
+        out.studies.pop(row["key"], None)
         out.studies[row["key"]] = row
     for row in tables["signoff"].values():
-        out.signoffs[(row["key"].removeprefix("golden:"), row["signal"])] = row
+        claim = (row["key"].removeprefix("golden:"), row["signal"])
+        out.signoffs.pop(claim, None)
+        out.signoffs[claim] = row
+    out.draws = _draws(drawn)
     last: dict[str, dict] = {}
     for row in out.live.values():
         last[row["key"]] = row
@@ -267,6 +318,33 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
         else:
             out.labels[key] = row
     return out
+
+
+def _draws(drawn: Mapping[tuple[str, str], Mapping[int, Mapping[str, Any]]]) -> dict[str, DrawRecord]:
+    """The `draw` rows as one record per draw. Two digests under one id are a draw nobody can check: its keys are held
+    from both and it is not whole, so no file matches it."""
+    found: dict[str, DrawRecord] = {}
+    for (draw_id, digest), parts in drawn.items():
+        keys = frozenset(key for row in parts.values() for key in row["keys"])
+        whole = {row["parts"] for row in parts.values()} == {len(parts)}
+        held = found.get(draw_id)
+        found[draw_id] = DrawRecord(digest, keys, whole) if held is None else DrawRecord(held.digest, held.keys | keys, False)
+    return found
+
+
+_DRAW_RECORDS: dict[str, tuple[Any, tuple[str, dict[str, DrawRecord]]]] = {}
+
+
+def read_draws(base: Path, surface: str) -> tuple[str, dict[str, DrawRecord]]:
+    """(the log's source code, its draws), memoised on the file's stamp: the rack asks on every snapshot."""
+    path = operator_path(base, surface)
+    stamp = files.stamp_of(path)
+    held = _DRAW_RECORDS.get(str(path))
+    if held is not None and held[0] == stamp:
+        return held[1]
+    code, current = read_fold(base, surface)
+    _DRAW_RECORDS[str(path)] = (stamp, (code, current.draws))
+    return code, current.draws
 
 
 def read_fold(base: Path, surface: str) -> tuple[str, OperatorFold]:
@@ -441,6 +519,28 @@ def signoff_ref(row: Mapping[str, Any]) -> dict:
         "proposed": row["proposed"],
         "answer": row["answer"],
     }
+
+
+def draw_rows(*, at: str, surface: str, draw: str, digest: str, keys: Iterable[str]) -> list[dict]:
+    """The `op: draw` rows of one draw (the module doc: DRAW), for one `append_many`."""
+    named = sorted(set(keys))
+    chunks = [named[at_key : at_key + KEYS_PER_ROW] for at_key in range(0, len(named), KEYS_PER_ROW)]
+    return [
+        {
+            "v": 1,
+            "op": "draw",
+            "answer_id": new_answer_id(),
+            "at": at,
+            "by": "operator",
+            "surface": surface,
+            "draw": draw,
+            "digest": digest,
+            "part": part,
+            "parts": len(chunks),
+            "keys": chunk,
+        }
+        for part, chunk in enumerate(chunks, 1)
+    ]
 
 
 def undo_row(*, answer_id: str, at: str, surface: str) -> dict:
