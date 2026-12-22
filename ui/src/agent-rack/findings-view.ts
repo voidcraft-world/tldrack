@@ -3,7 +3,7 @@
  * When the bridge is asked and what an outcome means: owned by `findings-client.ts` — see the note there. What a
  * decision applies to, and the bounds: owned by `schemas/src/findings.ts`.
  *
- * A COUNT THAT IS NOT KNOWN IS NEVER DRAWN AS A NUMBER, and a checklist the bridge sent none for is `unknown`: it
+ * A COUNT THAT IS NOT KNOWN IS NEVER DRAWN AS A NUMBER, and a checklist the bridge sent none for reads `steps unknown`: it
  * says null for "none" and for "could not read it" alike. Outside the open section only counts are drawn, never a finding's text.
  *
  * Pure, and imported only by the section's own component: a value import from `AgentRackComponent.vue` would put the
@@ -66,7 +66,7 @@ export function state_count(count: FindingsCount | undefined, state: FindingStat
 
 /** `4 of 4 done`: the work's own total, which no finding moves. */
 export function progress_text(progress: PlanProgress | null | undefined): string {
-    return progress ? `${progress.done} of ${progress.total} done` : 'checklist unknown';
+    return progress ? `${progress.done} of ${progress.total} done` : 'steps unknown';
 }
 
 /** One session's work and what was noticed beside it: `4 of 4 done · 2 findings open`. */

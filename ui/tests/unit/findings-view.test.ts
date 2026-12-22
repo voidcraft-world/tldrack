@@ -39,9 +39,9 @@ const COUNTS = { open: 2, deferred: 0, resolved: 1, dismissed: 0 };
 describe('what the section says', () => {
     test('finished work and its open findings are two numbers, and neither is guessed', () => {
         assert.equal(source_summary(FOUR, { status: 'ready', counts: COUNTS }), '4 of 4 done · 2 findings open');
-        assert.equal(source_summary(null, { status: 'ready', counts: { ...COUNTS, open: 1, deferred: 3 } }), 'checklist unknown · 1 finding open · 3 deferred');
+        assert.equal(source_summary(null, { status: 'ready', counts: { ...COUNTS, open: 1, deferred: 3 } }), 'steps unknown · 1 finding open · 3 deferred');
         assert.equal(source_summary(FOUR, undefined), '4 of 4 done · findings counting…');
-        assert.equal(progress_text(undefined), 'checklist unknown');
+        assert.equal(progress_text(undefined), 'steps unknown');
     });
 
     test('only a ready count holds a digit', () => {

@@ -53,7 +53,7 @@ test('finished work reads 4 of 4 with its two findings beside it, live or closed
     const view = bar(listed({ lineage, state: undefined, progress, lineage_count: ready(2) }));
     expect(view.get('.findings__summary').text()).toBe('4 of 4 done · 2 findings open');
     await view.setProps({ findings: listed({ lineage, state: undefined, lineage_count: { status: 'failed', error: 'Offline' } }) });
-    expect(view.get('.findings__summary').text()).toBe('checklist unknown · findings count unavailable');
+    expect(view.get('.findings__summary').text()).toBe('steps unknown · findings count unavailable');
     await press(view, 'every session');
     expect(view.emitted('act')).toEqual([[{ do: 'open', lineage: undefined, state: 'open' }]]);
 });
