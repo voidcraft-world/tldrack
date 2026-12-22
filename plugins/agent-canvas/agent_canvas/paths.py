@@ -29,6 +29,8 @@ CANVAS_DIR_ENV = "AGENT_CANVAS_DIR"
 DATA_DIR_ENV = "TLDRACK_DATA_DIR"
 DEFAULT_DATA_DIR = "~/.local/share/tldrack"
 CANVAS_FOLDER = "canvas"
+#: The bridge's state directory, as the bridge exports it.
+STATE_DIR_ENV = "TLDRACK_STATE_DIR"
 
 #: The tmux format a key is built from (`tmux.py`). `$` is stripped from the id
 #: so the key is a plain filename token.
@@ -60,6 +62,13 @@ def ensure_canvas_dir() -> Path:
     path = canvas_dir()
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     return path
+
+
+def private_dir() -> Path | None:
+    """Where this plugin keeps what no agent is told to write: never the canvas directory, which every agent is.
+    None when no bridge exported a state directory, and then nothing is kept on disk."""
+    root = os.environ.get(STATE_DIR_ENV)
+    return Path(root).expanduser() / "agent-canvas" if root else None
 
 
 def normalize_key(raw: object) -> str | None:

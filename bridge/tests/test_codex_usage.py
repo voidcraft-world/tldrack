@@ -132,7 +132,9 @@ def test_appended_report_refreshes_and_truncation_discards_old_reading(tmp_path)
 
 
 def test_profile_summary_feeds_existing_chip_contract(tmp_path):
-    write_rollout(tmp_path, "codex", event(42, reset=4102444800))
+    row = event(42, reset=4102444800)
+    row["payload"]["rate_limits"].update(plan_type="pro", credits={"balance": "private"})
+    write_rollout(tmp_path, "codex", row)
     registry = ProfileRegistry(
         [
             Profile("codex", "CODEX", "codex", str(tmp_path), False),
@@ -146,6 +148,9 @@ def test_profile_summary_feeds_existing_chip_contract(tmp_path):
     )
     claude_usage = {"seven_day": {"used_percentage": 7}}
     rows = registry.summary(7682, {}, {"claude": claude_usage})
+    assert [r["subscription"] for r in rows] == ["pro", None, None]
+    assert "private" not in json.dumps(rows)
+    assert rows[0]["five_hour_limit"] is None
     assert rows[0]["usage"]["seven_day"]["used_percentage"] == 42
     assert rows[1]["usage"] == claude_usage
     assert rows[2]["usage"] is None

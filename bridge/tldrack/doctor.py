@@ -150,6 +150,10 @@ class Facts:
     node_version: str | None = None
     #: Whether the script runner is on for this rack: its switch, `features.py` `script_runner`, off until switched on.
     script_runner_on: bool = False
+    #: Whether adversarial review is on (`features.py` `adversarial_review`), and its login as `review_login.py`
+    #: `login_state` reads it: `none`, `ready`, or why it is refused. None when it was not read.
+    reviews_on: bool = False
+    review_login: str | None = None
 
 
 def served_worktree_repos(payload: object) -> tuple[str, ...] | None:
@@ -299,7 +303,22 @@ def optional_checks(facts: Facts) -> list[Check]:
     if (repos := worktree_repos_check(facts.snapshot, facts.worktree_repos)) is not None:
         checks.append(repos)
     checks.append(script_runner_check(facts.script_runner_on, facts.node_version, facts.system))
+    checks.append(review_check(facts.reviews_on, facts.review_login))
     return checks
+
+
+def review_check(on: bool, login: str | None) -> Check:
+    """Adversarial review (review_service.py): the switch, and whether there is a login. A review needs both, and neither
+    sends anything."""
+    name, there = "adversarial review", login not in (None, "none")
+    if not on:
+        kept = "; its login is still stored: `tldrack review logout` removes it" if there else ""
+        return Check(name, OFF, f"off  (experimental{kept})")
+    if login == "ready":
+        return Check(name, OK, "on, with a login: each REVIEW press is one call on your Claude plan")
+    if there:
+        return Check(name, WARN, f"on, but its login file is refused: {login}", "tldrack review logout, then login again")
+    return Check(name, WARN, "on, with no login: nothing can be sent", "claude setup-token, then tldrack review login")
 
 
 def script_runner_check(on: bool, version: str | None, system: str = sys.platform) -> Check:

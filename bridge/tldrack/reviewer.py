@@ -6,13 +6,16 @@ module owns the capability, the instruction, the launch, the checks on the answe
 packet comes from the evidence module, which also takes secrets out of it; the attempt is kept by the store. The process
 it runs in: owned by `review_sandbox.py` — see the note there.
 
-ONE PATH, NO FALLBACK. `run_review` asks `review_capability` again before each launch: the platform, the login, its bill,
-the plan's room, the client's release and the canary. Any one missing ends the attempt with that reason and nothing
-sent. `claude_cli.run_agent` is not used, because it starts the client with the operator's full access and takes plain
+ONE PATH, NO FALLBACK. `run_review` asks `review_capability` again before each launch: the switch, the platform, the
+login, its bill, the plan's room, the client's release and the canary. Any one missing ends the attempt with that reason
+and nothing sent. `claude_cli.run_agent` is not used, because it starts the client with the operator's full access and takes plain
 text where a structured answer was asked for. Its models, limits and plan readings are.
 
-NO LOGIN IS APPROVED YET. The sandbox closes the Keychain, so a review needs a `ReviewLogin` of its own, and nothing in
-this module reads, finds or stores one: without it the capability is `unavailable`, `no_login`.
+OFF, AND NO LOGIN, UNTIL THE OPERATOR SAYS OTHERWISE, TWICE. `ReviewSetup.on` is the operator's switch
+(`features.py` `adversarial_review`), off in a setup that names none. It is asked with the rest of the capability and once
+more just before the client starts, so no caller goes round it. The sandbox closes the Keychain, so a review also needs a
+`ReviewLogin` of its own. Nothing in this module reads, finds or stores one. The file it comes from, which any program
+running as the same user can read, and why no variable is ever a login: owned by `review_login.py` — see the note there.
 
 THE EVIDENCE IS DATA. The instruction is fixed and holds no word of the packet. The packet goes in on stdin as one JSON
 object, so no text in it can end its own string. Whatever a text in it asks for, the reviewer has no tool to do it with,
@@ -45,10 +48,10 @@ from tldrack.claude_cli import (
     SUBSCRIPTION_KEY_SOURCE,
     PlanLedger,
     parse_stream,
-    plan_block,
     plan_of,
 )
 from tldrack.findings import compact_json, utf8_bytes
+from tldrack.review_plan import Usage, plan_room
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
@@ -109,7 +112,7 @@ _BLANK = " \t\r\n"
 
 @dataclass(frozen=True)
 class ReviewLogin:
-    """The login the operator approved for reviews. `account` names its plan in the ledger: the launch profile it belongs
+    """The login the operator added for reviews. `account` names its plan in the ledger: the launch profile it belongs
     to, so a review and that profile's other calls stop at the same window."""
 
     account: str
@@ -135,12 +138,16 @@ class ReviewLimits:
 
 @dataclass(frozen=True)
 class ReviewSetup:
-    """What this bridge reviews with. `client` is the CLI as it was found, a link or not. The last three are what a test
-    replaces."""
+    """What this bridge reviews with. `client` is the CLI as it was found, a link or not. `on` is the operator's switch,
+    asked and never remembered. `login_refused`: there is a login file, and it is not one to use. `plans` and `usage` are
+    the two readings of how full the login's plan is (`review_plan.py`). The last three are what a test replaces."""
 
     client: str | None
+    on: Callable[[], bool] = lambda: False
     login: ReviewLogin | None = None
+    login_refused: bool = False
     plans: PlanLedger = field(default_factory=PlanLedger)
+    usage: Usage = lambda _account: None
     limits: ReviewLimits = field(default_factory=ReviewLimits)
     isolation: Isolation = field(default_factory=Seatbelt)
     canary: Callable[[Isolation], bool] = canary_holds
@@ -180,16 +187,21 @@ def review_capability(setup: ReviewSetup) -> dict[str, Any]:
 
 def _proven_client(setup: ReviewSetup) -> tuple[str | None, str]:
     """The client's real path and its release, or None and why nothing can be sent. What costs nothing is asked first."""
+    if not setup.on():
+        return None, "off"
     if not setup.isolation.available():
         return None, "platform"
     if setup.client is None:
         return None, "client_version"
+    if setup.login_refused:
+        return None, "login_refused"
     if setup.login is None:
         return None, "no_login"
     if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
         return None, "not_subscription"
-    if plan_block(setup.plans.get(setup.login.account), setup.clock()) is not None:
-        return None, "plan_window"
+    plan = plan_room(setup.login.account, setup.plans, setup.usage, setup.clock())
+    if plan.reason is not None:
+        return None, plan.reason
     if not setup.canary(setup.isolation):
         return None, "canary_failed"
     # Resolved once, and this path is what is launched: an update that moves the link does not change it.
@@ -341,6 +353,8 @@ def run_review(
     with room:
         if cancel.is_set():
             return _incomplete("cancelled")
+        if not setup.on():
+            return _incomplete("off")  # switched off since: the canary takes a moment
         on_sending()
         ended = room.run(
             client,
@@ -359,10 +373,11 @@ def run_review(
         return _incomplete(_stop_reason(ended.stopped) or "client_error", sent=True)
     setup.plans.set(login.account, events.plan)
     reason = _stop_reason(ended.stopped) or events.refusal(ended.code)
+    if login.token.encode() in ended.stdout:
+        # Any text of its answer may hold the token, the model's name in `usage` too. So nothing it said is passed on.
+        return _incomplete(reason or "invalid_answer", sent=True)
     if reason is not None or events.usage is None:
         return _incomplete(reason or "client_error", sent=True, usage=events.usage)
-    if login.token.encode() in ended.stdout:
-        return _incomplete("invalid_answer", sent=True, usage=events.usage)
     try:
         report = validate_report(packet, events.answer)
     except AnswerRefused:

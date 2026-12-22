@@ -10,9 +10,11 @@ from the default, which for nearly every part is what is OFF:
 A part that reaches off this machine or acts on it with no click is the other way round: off until
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
-(pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
+(pull, build, restart), and `auto_pr` (an agent asked to push its branch and open a pull request; owned by
+`pr_ask.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
-it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
+(`/reviews`, the one part that can use the operator's Claude plan; owned by `review_service.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -135,8 +137,10 @@ UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
 QUIET_TURNS = "quiet_turns"
+AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
+ADVERSARIAL_REVIEW = "adversarial_review"
 
 
 @dataclass(frozen=True)
@@ -205,6 +209,18 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         default=False,
     ),
     Feature(
+        AUTO_PR,
+        BRIDGE,
+        "Agents open their pull requests",
+        "When a turn ends in a worktree whose branch holds work and has no open pull request, asks the agent once to "
+        "commit, push and open it, or to say why not. A Codex session hears the same rule beside its prompt. "
+        "A LEAD's workers are never asked: their run opens theirs.",
+        "One more reply per branch and conversation, and a `git status` as such a turn ends. The agent then pushes to "
+        "your remote with no click.",
+        "Work can sit on a branch with no pull request. The rack's NEEDS PR filter lists it, and the PR button opens one.",
+        default=False,
+    ),
+    Feature(
         SHARED_MEMORY,
         BRIDGE,
         "Shared memory",
@@ -261,6 +277,21 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "is flagged as always.",
         "A few hundred bytes beside each prompt the operator did not type, naming the command. Nothing is stored.",
         "No session hears of the command and it refuses; every turn end is marked as it is today.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        ADVERSARIAL_REVIEW,
+        BRIDGE,
+        "Adversarial review",
+        "Experimental. REVIEW on a session has a second model try to prove its finished turn wrong. It returns a report "
+        "and changes nothing.",
+        "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
+        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW. A review past the "
+        "plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and "
+        "switching extra usage off there is the sure way.",
+        "No REVIEW button and no REVIEWS section, and nothing can start one. A review that is running is cancelled. "
+        "Reports already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
     ),

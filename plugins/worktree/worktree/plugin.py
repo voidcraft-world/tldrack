@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import shutil
 import threading
 import time
@@ -74,6 +75,7 @@ from worktree import create as create_mod
 from worktree import brief as brief_mod
 from worktree import landing as landing_mod
 from worktree import pr as pr_mod
+from worktree import pr_merge as pr_merge_mod
 from worktree import ship as ship_mod
 from worktree.task_groups import TaskGroupConflict, TaskGroups, delivered, needs_repair, new_group
 from worktree.task_group_runner import GroupRunner
@@ -237,6 +239,8 @@ class WorktreePlugin:
         self._pr_refresh_after = 0.0
         # The open-PR watch's next turn (`_maybe_watch_open_prs`), on the same clock.
         self._pr_watch_after = 0.0
+        # What each of those open PRs waits for, as the watch last heard it (pr_merge.py).
+        self._merge_words = pr_merge_mod.MergeWords(clock=lambda: self._clock())
         # Branches whose `/pr` worker is running in THIS process. `PrStore`'s
         # `opening` cannot answer that: it is persisted, so it outlives the
         # worker a restart kills.
@@ -486,14 +490,14 @@ class WorktreePlugin:
         """
         taken, rows, worktree_trees, probe, refs = self._git_snapshot()
         dirty = self._dirty.read(probe)
-        # Each tree's PR, live like `dirty`: the rack's island turns from "no PR yet" to "PR handled" by it
-        # (`tree_pr`). The index refreshes itself while someone polls, here as from the harbor; not due is a
-        # stat and a compare. The trees' branches are the ones whose open PRs it watches for a merge.
-        self._maybe_refresh_prs(
-            branches_mod.fetch_head_mtime(self._repo_root), [tree["branch"] for tree in worktree_trees if tree["branch"]]
-        )
         fetched_at, prs = self._pr_index.snapshot()
         landing = self._state_landing(taken, refs, fetched_at)
+        ahead = {ref["branch"]: ref.get("ahead") for ref in refs}
+        # Each branch's PR, live like `dirty`: ONE answer (`tree_pr`) for the row's PR button and the tree's
+        # island, so neither can miss a PR the other shows.
+        drawn = self._watch_trees(worktree_trees, ahead, landing)
+        branch_prs = {branch: self._branch_pr(branch, prs.get(branch)) for branch in drawn}
+        dirt = {display_path(path): state for path, state in dirty.items()}
         cleanups = self._cleanups.snapshot()
         # Rebuilt with a spread, never mutated: the cached rows are read again
         # on every poll for the next four seconds.
@@ -501,6 +505,7 @@ class WorktreePlugin:
             {
                 **row,
                 "dirty": dirty.get(row["path"]),
+                **_pr_fields(row, branch_prs.get(row["branch"])),
                 **landing.get(row["branch"], UNJUDGED),
                 **_cleanup_fields(cleanups.get(row["branch"])),
             }
@@ -509,11 +514,16 @@ class WorktreePlugin:
         # ADDITIVE: `landing` (`{how, pr}`, or None) is the harbor's verdict on the tree's branch, the same
         # one its `worktrees` row carries. The island reads it first: a branch that landed inside another
         # branch's PR is handled whatever its own PR says (`rack-view.ts::island_pr`).
+        # ADDITIVE: `has_work` is whether the tree holds anything a PR could carry (`tree_has_work`), and `dirty` its
+        # uncommitted half alone: on a landed branch that is new work, where commits the base has squashed are not.
+        # ADDITIVE: an open `pr` carries `merge`, what it waits for (pr_merge.py), None while unknown.
         trees = [
             {
                 **tree,
-                "pr": tree_pr(prs.get(tree["branch"] or ""), self._store.get(tree["branch"] or "")),
+                "pr": branch_prs.get(tree["branch"]),
                 "landing": landing.get(tree["branch"] or "", UNJUDGED)["landing"],
+                "has_work": tree_has_work(ahead.get(tree["branch"]), dirt.get(tree["path"])),
+                "dirty": dirt.get(tree["path"]),
             }
             for tree in worktree_trees
         ]
@@ -551,6 +561,60 @@ class WorktreePlugin:
                 # `/create {model}` is honoured (`_model_for`).
                 "launch_models": hasattr(getattr(self._context, "profiles", None), "model_refusal"),
             },
+        }
+
+    def _watch_trees(self, trees: list[dict], ahead: dict[str, int | None], landing: dict[str, dict]) -> list[str]:
+        """Let the PR index refresh itself, and answer the trees' branches: the ones it watches, for a merge where
+        the PR is open and for a new PR where commits of its own have none yet. Not due is a stat and a compare, so
+        every reader of a tree's PR asks, as the harbor does. All the trees each time, never one caller's: the
+        watch replaces what it knows of open PRs whole."""
+        drawn = [tree["branch"] for tree in trees if tree["branch"]]
+        self._maybe_refresh_prs(
+            branches_mod.fetch_head_mtime(self._repo_root),
+            drawn,
+            [branch for branch in drawn if (ahead.get(branch) or 0) > 0 and landing.get(branch, UNJUDGED)["landed"] is not True],
+        )
+        return drawn
+
+    def _branch_pr(self, branch: str, indexed: dict | None) -> dict | None:
+        """`tree_pr`, with what an open one waits for."""
+        pr = tree_pr(indexed, self._store.get(branch))
+        return {**pr, "merge": self._merge_words.get(pr["number"])} if pr and pr["state"] == "open" else pr
+
+    def pull_request_view(self, path: Path) -> dict | None:
+        """What the worktree at `path` owes a pull request, for the bridge's turn-end ask (its `pr_ask.py`):
+        `{branch, base, commits, dirty, pr, open}`. `commits` are its own, not landed; `dirty` counts the files not
+        committed (None: git did not answer in time); `pr` is the newest PR known on the branch, `open` whether one is.
+
+        None where there is nothing to say: not a worktree of this repository, no branch, the base itself, no `gh`,
+        or an index GitHub never filled (a repository that is not on GitHub never gets one).
+
+        It runs inside an agent's hook, so nothing here waits on the network: the index is read as it stands, and
+        asked to refresh itself. The uncommitted half is read now, not off the dirty tier, which may predate the turn.
+        """
+        if not gh_found():
+            return None
+        taken, _rows, trees, _probe, refs = self._git_snapshot()
+        wanted = path.expanduser().resolve()
+        tree = next((tree for tree in trees if Path(tree["path"]).expanduser().resolve() == wanted), None)
+        branch = tree["branch"] if tree else None
+        if not branch or branch == self._base:
+            return None
+        ahead = {ref["branch"]: ref.get("ahead") for ref in refs}
+        fetched_at, prs = self._pr_index.snapshot()
+        landing = self._state_landing(taken, refs, fetched_at)
+        self._watch_trees(trees, ahead, landing)
+        if fetched_at is None:
+            return None
+        pr = tree_pr(prs.get(branch), self._store.get(branch))
+        return {
+            "branch": branch,
+            "base": self._base,
+            "commits": 0 if landing.get(branch, UNJUDGED)["landed"] is True else ahead.get(branch) or 0,
+            "dirty": pr_mod.dirty_count(wanted),
+            "pr": pr["number"] if pr else None,
+            # A press of the rack's own PR button is making one right now.
+            "open": (pr is not None and pr["state"] == "open") or (self._store.get(branch) or {}).get("status") == "opening",
         }
 
     def _handle_group(self, route: str, body: dict) -> tuple:
@@ -615,8 +679,8 @@ class WorktreePlugin:
 
     def _git_rows(self, records: list[dict], refs: list[dict]) -> list[dict]:
         """The cacheable half of each `/state` row: branch, path, ahead/behind,
-        PR outcome. `dirty` and `landed` are overlaid per read and not decided
-        here. A branch `refs` could not count (git < 2.41, an unparsable field,
+        the PR button's own outcome. `dirty`, `landed` and the branch's real PR
+        (`_pr_fields`) are overlaid per read and not decided here. A branch `refs` could not count (git < 2.41, an unparsable field,
         a failed sweep) falls back to its own `rev-list`."""
         counts = {
             ref["branch"]: (ref["ahead"], ref["behind"])
@@ -2197,7 +2261,7 @@ class WorktreePlugin:
         else:
             self._context.log(f"  worktree: could not fetch PR heads — {scrub_home((err or '').strip()[:200])}")
 
-    def _maybe_refresh_prs(self, fetch_at: float | None, watched: Iterable[str] = ()) -> None:
+    def _maybe_refresh_prs(self, fetch_at: float | None, watched: Iterable[str] = (), unopened: Iterable[str] = ()) -> None:
         """Schedule the PR index's own refresh when it is due — called from the
         harbor runner, so only while someone is looking. Due: never fetched,
         older than `PR_INDEX_TTL_SECONDS`, older than a terminal's last fetch
@@ -2206,7 +2270,9 @@ class WorktreePlugin:
         the index itself), never inside a failure's back-off.
 
         Not due, it still watches the open PRs of `watched` (the branches
-        the caller is drawing): `_maybe_watch_open_prs`."""
+        the caller is drawing), and `unopened` (those with unlanded commits
+        of their own) for a PR made outside the button:
+        `_maybe_watch_open_prs`."""
         fetched_at, prs = self._pr_index.snapshot()
         age = time.time() - fetched_at if fetched_at else None
         due = (
@@ -2218,7 +2284,7 @@ class WorktreePlugin:
         if due:
             self._start_pr_job(self._pr_refresh_worker)
         else:
-            self._maybe_watch_open_prs(prs, watched)
+            self._maybe_watch_open_prs(prs, watched, unopened)
 
     def _start_pr_job(self, worker: Callable[[], None]) -> bool:
         """Start `worker` as THE PR index job, single flight; False when one
@@ -2237,36 +2303,55 @@ class WorktreePlugin:
             return False
         return True
 
-    def _maybe_watch_open_prs(self, prs: dict[str, dict], watched: Iterable[str]) -> None:
-        """The open-PR watch (`harbor.PR_OPEN_WATCH_SECONDS` owns why): when the
-        index shows an open PR on a watched branch, ask GitHub which PRs are
-        still open, once a watch interval, and refresh the index at once if
-        one of them is not. A merge made on GitHub then reaches `landed`, and
-        the rack's CLEAN, within the interval and with no fetch here."""
-        numbers = branches_mod.watched_open_prs(prs, watched)
-        if not numbers or self._clock() < self._pr_watch_after:
+    def _maybe_watch_open_prs(self, prs: dict[str, dict], watched: Iterable[str], unopened: Iterable[str]) -> None:
+        """The open-PR watch (`harbor.PR_OPEN_WATCH_SECONDS` owns why): ask
+        GitHub which PRs are open, once a watch interval, and refresh the index
+        at once if one it shows open on a `watched` branch no longer is, or if
+        an `unopened` branch has one it does not show. A merge made on GitHub
+        then reaches the rack's CLEAN, and a `gh pr create` its `PR ↗`, within
+        the interval and with no fetch here."""
+        drawn = frozenset(watched)
+        numbers = branches_mod.watched_open_prs(prs, drawn)
+        waiting = frozenset(branch for branch in unopened if (prs.get(branch) or {}).get("state") != "open")
+        if not (numbers or waiting) or self._clock() < self._pr_watch_after:
             return
-        if self._start_pr_job(lambda: self._pr_watch_worker(numbers)):
+        if self._start_pr_job(lambda: self._pr_watch_worker(numbers, waiting, drawn)):
             self._pr_watch_after = self._clock() + PR_OPEN_WATCH_SECONDS
 
-    def _pr_watch_worker(self, numbers: frozenset[int]) -> None:
+    def _pr_watch_worker(self, numbers: frozenset[int], waiting: frozenset[str], drawn: frozenset[str]) -> None:
         """One turn of the watch: the short question, then the whole refresh
-        only when a watched PR left the open list. A question GitHub did not
-        answer proves nothing and refreshes nothing: the TTL still comes."""
+        only when a watched PR left the open list or a waiting branch joined it. A question GitHub did not
+        answer proves nothing and refreshes nothing: the TTL still comes. Either way it then asks what the
+        open PRs of the `drawn` branches wait for, the one just found among them."""
         moved = False
         try:
-            moved = self._open_prs_moved(numbers)
+            moved = self._open_prs_moved(numbers, waiting)
         except Exception:  # noqa: BLE001 — a probe crash must not wedge the refresh
             moved = False
         if moved:
             self._pr_refresh_worker()
-            return
-        with self._pr_refresh_lock:
-            self._pr_refreshing = False
+        self._read_merge_words(branches_mod.watched_open_prs(self._pr_index.snapshot()[1], drawn))
+        if not moved:
+            with self._pr_refresh_lock:
+                self._pr_refreshing = False
 
-    def _open_prs_moved(self, numbers: frozenset[int]) -> bool:
-        """Is one of `numbers` no longer open on GitHub? False on every unknown
-        (`branches.parse_open_pr_numbers`)."""
+    def _read_merge_words(self, numbers: frozenset[int]) -> None:
+        """Ask what `numbers` wait for (pr_merge.py). Best effort: with no answer the last one stands until it is stale."""
+        if not numbers or shutil.which("gh") is None:
+            return
+        try:
+            _code, out, _err = create_mod.run_bounded(
+                pr_merge_mod.build_merge_command(numbers), pr_mod.NETWORK_TIMEOUT_SECONDS, cwd=self._repo_root
+            )
+        except Exception:  # noqa: BLE001 — a probe crash must not wedge the watch
+            return
+        words = pr_merge_mod.parse_merge_words(out)
+        if words is not None:
+            self._merge_words.replace(words)
+
+    def _open_prs_moved(self, numbers: frozenset[int], waiting: frozenset[str]) -> bool:
+        """Is one of `numbers` no longer open on GitHub, or a PR open there on
+        one of `waiting`? False on every unknown (`branches.parse_open_prs`)."""
         if shutil.which("gh") is None:
             return False
         code, out, _err = create_mod.run_bounded(
@@ -2274,8 +2359,8 @@ class WorktreePlugin:
         )
         if code != 0:
             return False
-        still_open = branches_mod.parse_open_pr_numbers(out)
-        return still_open is not None and not numbers <= still_open
+        open_now = branches_mod.parse_open_prs(out)
+        return open_now is not None and (not numbers <= open_now.keys() or not waiting.isdisjoint(open_now.values()))
 
     def _pr_refresh_worker(self) -> None:
         ok = False
@@ -2827,26 +2912,52 @@ def own_landings(judged: dict[str, dict]) -> dict[str, dict]:
     }
 
 
-def tree_pr(indexed: dict | None, job: dict | None) -> dict | None:
-    """A tree's PR for `/state`: `{number, state, url}`, or None for none known.
+def _pr_number(url: str) -> int | None:
+    """The number a pull request's address ends in, or None for an address of another shape."""
+    match = re.search(r"/pull/(\d+)/?$", url)
+    return int(match.group(1)) if match else None
 
-    The PR button's own outcome wins while it says `open`, since the index learns of a new PR only on its next
-    refresh; otherwise the index's row (`gh pr list`, every state), which also knows PRs made outside the button.
-    Once the index says THAT pull request (the same url) is merged or closed, the index is the newer word: the
-    button's record stays `open` for good, and a tree whose PR merged read `open` until its branch was removed.
+
+def tree_pr(indexed: dict | None, job: dict | None) -> dict | None:
+    """A branch's PR for `/state`: `{number, state, url}`, or None for none known. The one answer both the row's
+    PR button (`_pr_fields`) and the island read.
+
+    Two records may know of it: the PR button's own outcome, which hears of a new PR first and then says `open`
+    for good, and the index's row (`gh pr list`, every state), which also knows PRs made outside the button. The
+    LATER pull request wins, by number: a branch gets a new one after its last was merged or closed, from either
+    side. On the same one the index wins, since only it hears of a merge.
     """
-    over = (
-        indexed is not None
-        and job is not None
-        and indexed.get("url") == job.get("url")
-        and indexed.get("state") in ("merged", "closed")
-    )
-    if not over and job and job.get("status") == "open" and isinstance(job.get("url"), str):
-        number = indexed.get("number") if indexed else None
-        return {"number": number, "state": "open", "url": job["url"]}
-    if indexed and indexed.get("state") in ("open", "merged", "closed"):
-        return {"number": indexed.get("number"), "state": indexed["state"], "url": indexed.get("url")}
-    return None
+    known = indexed if indexed and indexed.get("state") in ("open", "merged", "closed") else None
+    made = job.get("url") if job and job.get("status") == "open" else None
+    if isinstance(made, str):
+        number = _pr_number(made)
+        shown = known.get("number") if known else None
+        newer = isinstance(shown, int) and number is not None and shown >= number
+        if known is None or not (newer or known.get("url") == made):
+            return {"number": number, "state": "open", "url": made}
+    return {"number": known.get("number"), "state": known["state"], "url": known.get("url")} if known else None
+
+
+def _pr_fields(row: dict, pr: dict | None) -> dict:
+    """What `tree_pr` changes on a row whose PR fields hold only the button's own outcome.
+
+    An open PR is `open` whoever made it, over an old `error` too: the press that failed has its PR now. A button
+    record whose PR has since merged or closed is no PR to open: new work on that branch wants a new one. A job
+    in flight is left alone.
+    """
+    if row["pr_status"] == "opening":
+        return {}
+    if pr and pr["state"] == "open" and pr["url"]:
+        return {"pr_status": "open", "pr_url": pr["url"], "pr_error": None, "pr_merge": pr.get("merge")}
+    return {"pr_status": None, "pr_url": None} if row["pr_status"] == "open" else {}
+
+
+def tree_has_work(ahead: int | None, dirty: bool | None) -> bool | None:
+    """Does a tree hold anything a PR could carry: commits of its own, or uncommitted changes? None while either
+    half is unknown and the other finds nothing, so an unswept tree never reads as empty."""
+    if dirty or (ahead or 0) > 0:
+        return True
+    return None if ahead is None or dirty is None else False
 
 
 def _cleanup_fields(job: dict | None) -> dict:

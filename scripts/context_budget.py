@@ -98,6 +98,8 @@ def _of(module: str) -> Any:
 RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "hook.for-you": lambda f: _of("tldrack.for_you").HINT,
     "hook.finding": lambda f: _of("tldrack.memory_cli").FINDING_CUE,
+    "hook.pr-ask": lambda f: _of("tldrack.pr_ask").ASK,
+    "hook.pr-hint": lambda f: _of("tldrack.pr_ask").HINT,
     "hook.lead": lambda f: _of("tldrack.lead.brief").lead_context(f["run"]["id"]),
     "hook.worker": lambda f: _of("tldrack.lead.brief").worker_context(f["run"]["id"], f["step"]["step_id"]),
     "hook.mission-rules": lambda f: _of("tldrack.missions")._RULES,

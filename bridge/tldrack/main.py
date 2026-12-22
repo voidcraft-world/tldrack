@@ -103,6 +103,7 @@ from tldrack.rack_script.trial import ARM_ON as RUNNER_ARM_ON
 from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF, RunnerSwitch, kind_refusal as runner_kind_refusal
 from tldrack.rack_script.trial_arms import TrialArmLog, resolve_arms_path
 from tldrack import plan_ask
+from tldrack import pr_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import capture_pane, draft_line
@@ -203,13 +204,16 @@ from tldrack.review_service import ReviewService
 from tldrack.review_store import ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
 from tldrack.reviewer import ReviewSetup
+from tldrack.review_cli import review as review_group
+from tldrack.review_plan import Usage
+from tldrack.review_login import LoginRefused, login_state as review_login_state, read_login
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
 from tldrack.agents_cli import PublicStatus
 from tldrack.permission_ledger import PermissionLedger
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
-from tldrack.launch_pick import pick_launch_profile
+from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
@@ -217,10 +221,12 @@ from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
     PUBLIC_STATUS,
+    AUTO_PR,
     QUIET_TURNS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
     SESSION_INSPECTOR,
+    ADVERSARIAL_REVIEW,
     INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
@@ -242,7 +248,6 @@ from tldrack.profiles import (
     PROMPT_KINDS,
     RUNNER_KINDS,
     ProfileRegistry,
-    auth_status,
     claude_relay_transport,
     codex_reply_command,
     install_hooks,
@@ -1303,6 +1308,22 @@ def build_status_handler(
     # Which linked worktree holds a path, read off git's files behind a short cache (work_trees.py).
     tree_resolver = TreeResolver()
 
+    def pull_request_view(path: str) -> dict | None:
+        """What the worktree at `path` owes a pull request, from the mounted worktree plugin, asked in process."""
+        view = getattr(capability("worktree"), "pull_request_view", None)
+        try:
+            return view(path) if callable(view) else None
+        except Exception:  # noqa: BLE001 — a plugin bug is an agent not asked, never a hook without its state
+            return None
+
+    # Which agents have been asked to open their pull request (pr_ask.py).
+    pr_asks = pr_ask.PrAsks(pull_request_view)
+
+    def works_in(session: str, cwd: object) -> str | None:
+        """The linked worktree a session works in now, as its row says it (work_trees.py § WHAT WINS ON THE ROW)."""
+        tree = row_field(cwd, work_trees.get(session) if work_trees is not None else None, tree_resolver)
+        return tree["path"] if tree is not None else None
+
     def served_worktree_repos_now() -> tuple[str, ...] | None:
         """The mounted worktree plugin's repositories, asked in process (doctor.py `worktree_repos_check`)."""
         worktree = capability("worktree")
@@ -1400,6 +1421,7 @@ def build_status_handler(
             loops.forget(session)
         stuck.forget(session)
         finding_cues.forget(session)
+        pr_asks.forget(session)
         verdict_landed.pop(session, None)
 
     # cwd → repo name, cached for the life of the server. A session's repo is
@@ -1546,6 +1568,12 @@ def build_status_handler(
             owner = (row.get("lineage") or {}).get("id")
             if not row.get("plan") and owner in checklist_rows:
                 row["plan"] = checklist_rows[owner]
+        # Additive per-row `pr_links` `[{url, number, repo}]`, newest first, on a live row whose conversation
+        # linked TWO or more pull requests (transcript.py `fold_pr_links`). One is the usual case, and its
+        # branch's PR button already opens it, so the rack is told nothing new.
+        for row in sessions:
+            if row.get("live") and len(links := transcripts.pr_links(row["session"])) > 1:
+                row["pr_links"] = links
         # Additive per-row `fresh: true` on a live `free` row that has not been
         # prompted yet (§ Fresh sessions). Omitted otherwise, like `stop_failure`.
         fresh = {entry["session"] for entry in store_rows if entry.get("fresh")}
@@ -1689,7 +1717,6 @@ def build_status_handler(
                         profile_summaries,
                         sessions,
                         time.time(),
-                        profiles.capacities(),
                     ).as_wire()
                 }
                 if profile_summaries is not None
@@ -2531,8 +2558,7 @@ def build_status_handler(
 
     def ranked_profiles() -> list[str]:
         pick = snapshot_payload().get("launch_pick") or {}
-        ranking = [c for c in pick.get("ranking") or [] if isinstance(c, dict)]
-        return [c["id"] for c in ranking if not c.get("spent")] + [c["id"] for c in ranking if c.get("spent")]
+        return [row["id"] for row in ranked_accounts(pick)]
 
     # The decision inbox (rung 2) stands alone; the LEAD is its first source and needs the profiles.
     decision_inbox = Inbox(rack_db) if rack_db is not None else None
@@ -2564,7 +2590,8 @@ def build_status_handler(
     def hooked_conversation(session: str) -> object:
         return ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
 
-    # A finished turn's reviews (review_service.py), in the same file. Shared memory's switch holds back only their findings.
+    # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
+    # only their findings.
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
@@ -2576,6 +2603,7 @@ def build_status_handler(
             ),
             review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
             FindingStore(rack_db),
+            on=lambda: switches.on(ADVERSARIAL_REVIEW),
             findings_on=lambda: switches.on(SHARED_MEMORY),
         )
         if rack_db is not None
@@ -2598,6 +2626,7 @@ def build_status_handler(
                 rows=lambda: snapshot_payload().get("sessions") or [],
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
+                accounts=lambda: account_lines(snapshot_payload(), time.time()),
                 kind_of=profiles.kind_of,
                 prepare_lineage=profiles.prepare_lineage,
                 spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None, runner_trial=False: (
@@ -3239,6 +3268,8 @@ def build_status_handler(
             try:
                 view = switches.save(body)
                 diagnostics.clear_if_off()
+                if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
+                    review_service.switched_off()
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
@@ -3393,6 +3424,7 @@ def build_status_handler(
                 loops.rename(old, new)
             stuck.rename(old, new)
             finding_cues.rename(old, new)
+            pr_asks.rename(old, new)
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -5261,6 +5293,26 @@ def build_status_handler(
             # state_arbiter.py's refine_turn_end owns why.
             reported = state
             state = refine_turn_end(state, event, lambda: background_now(session))
+            # A plain session whose answer to this hook reaches it, while the operator has the switch on (pr_ask.py).
+            conversation = typed(payload.get("session_id"), str, "")
+            may_ask_pr = (
+                event in ("Stop", "UserPromptSubmit")
+                and answerable
+                and pane_resolved
+                and not antigravity
+                and bool(conversation)
+                and not is_subagent_hook(payload)
+                and switches.on(AUTO_PR)
+                and (lead_service is None or lead_service.role_of(session) is None)
+            )
+            # Asked to open its pull request, the agent goes on: this Stop ended no turn, so the row stays busy.
+            pr_answer = None
+            if event == "Stop" and may_ask_pr and pr_ask.turn_ended(payload, state):
+                reason = pr_asks.at_stop(session, conversation, works_in(session, payload.get("cwd")))
+                if reason is not None:
+                    pr_answer = {"decision": "block", "reason": reason}
+                    state = reported = "busy"
+                    click.echo(f"  pr: asked {session} to open its pull request")
             # A Codex hook names its model in the payload and keeps its
             # transcript under CODEX_HOME — outside the allowlist, correctly,
             # since the tracker parses Claude's JSONL. Only for a path the
@@ -5277,6 +5329,8 @@ def build_status_handler(
             if work_trees is not None and event == "PreToolUse" and not is_subagent_hook(payload):
                 found = work_tree_evidence(payload.get("tool_name"), payload.get("tool_input"), payload.get("cwd"))
                 work_trees.observe(session, found)
+            if event == "PreToolUse" and not is_subagent_hook(payload):
+                pr_asks.note_tool(session, payload)
             # A rebind's evidence: which conversation THIS pane's relay named (lead/keys.py § WHEN IT CHANGES).
             # The pane-resolved path only: a `?session=` hook is anyone's word.
             if lead_service is not None and pane_resolved and pane is not None:
@@ -5325,11 +5379,11 @@ def build_status_handler(
                 work_trees.forget(session)
             # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
-            conversation = typed(payload.get("session_id"), str, "")
             if operator_tasks is not None and event in ("SessionStart", "SessionEnd"):
                 operator_tasks.forget_hint(session)
             if event in ("SessionStart", "SessionEnd"):  # a compaction starts one too, and drops what was said
                 finding_cues.forget(session)
+                pr_asks.forget(session)
             if event == "UserPromptSubmit":
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
@@ -5359,6 +5413,9 @@ def build_status_handler(
                     else None
                 )
                 hook_contexts.append(finding_context)
+                # Codex's Stop cannot be answered, so it hears the rule here (pr_ask.py § THE MOMENT IS THE STOP).
+                if may_ask_pr and profiles is not None and profiles.profile_for_path(transcript_path, kind="codex") is not None:
+                    hook_contexts.append(pr_asks.at_prompt(session, conversation, works_in(session, payload.get("cwd"))))
                 # The script runner, named only to a session the access says yes to, on the one relay whose
                 # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
@@ -5465,7 +5522,7 @@ def build_status_handler(
             notify_snapshot()
             # Documented hook-output fields ONLY when answering: Claude validates the
             # body against its schema, and a failure drops the whole answer.
-            self._send_json(200, lead_answer or hook_output or {"ok": True})
+            self._send_json(200, lead_answer or pr_answer or hook_output or {"ok": True})
 
         def _keyed_lead_guard(self, event: str, body: bytes) -> dict | None:
             """A relay hook with no pane, from a lead outside tmux: its guards, found by the conversation its live
@@ -5740,6 +5797,7 @@ def start_status_server(
     rack_path = resolve_rack_db_path()
     # The session ledger's timer (ledger/scheduler.py) — production only, like the arbiter.
     agent_plans = agent_plans if agent_plans is not None else PlanLedger()
+    usage_limits = UsageLimitsStore(resolve_usage_path())
     ledger = LedgerScheduler(
         ledger_dir(),
         log=lambda message: click.echo(message, err=True),
@@ -5767,7 +5825,7 @@ def start_status_server(
         decisions=DecisionLedger(decisions_dir()),
         judge_worker=True,
         freshness=freshness,
-        usage_limits=UsageLimitsStore(resolve_usage_path()),
+        usage_limits=usage_limits,
         standing=AccountStandingStore(resolve_standing_path()),
         permissions=PermissionLedger(resolve_permissions_path(), log=lambda message: click.echo(message, err=True)),
         ledger=ledger,
@@ -5784,10 +5842,12 @@ def start_status_server(
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,
         updater=updater,
-        review_setup=lambda: bridge_review_setup(profiles, agent_plans),
+        review_setup=lambda: bridge_review_setup(profiles, agent_plans, usage_limits.highest),
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
+    if profiles is not None:
+        threading.Thread(target=profiles.probe_subscriptions, daemon=True, name="subscription-labels").start()
     if handler.reviews is not None:
         # After the bind: a second bridge that could not have this port must not end the first one's reviews.
         open_reviews(handler.reviews)
@@ -5813,11 +5873,17 @@ def claude_client(profiles: ProfileRegistry | None) -> str | None:
     return profiles.cli_path(profile_id) if profiles is not None and profile_id else None
 
 
-def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger) -> ReviewSetup:
-    """What a bridge reviews with (reviewer.py). It hands over no login, because the operator approved none, so the
-    capability is `no_login` at best. No flag, setting or variable changes that. A sealed dev rack can review with a double:
-    owned by `scripts/review_double.py` — see the note there."""
-    return ReviewSetup(client=claude_client(profiles), plans=plans)
+def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usage: Usage) -> ReviewSetup:
+    """What a bridge reviews with (reviewer.py), read again at each asking. The login is the one the operator added with
+    `tldrack review login`, and no flag, setting or variable is another: owned by `review_login.py` — see the note there. The
+    switch is not here: the service puts it in. A sealed dev rack can review with a double: owned by
+    `scripts/review_double.py` — see the note there."""
+    login, refused = None, False
+    try:
+        login = read_login()
+    except LoginRefused:
+        refused = True  # `tldrack review status` and `doctor` say why
+    return ReviewSetup(client=claude_client(profiles), login=login, login_refused=refused, plans=plans, usage=usage)
 
 
 def open_reviews(reviews: ReviewService) -> None:
@@ -6879,6 +6945,8 @@ def doctor_facts(
         worktree_repos=worktree_repos,
         node_version=node_version(tools.get("node")),
         script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
+        reviews_on=switches is not None and switches.on(ADVERSARIAL_REVIEW),
+        review_login=review_login_state() if "error" not in described else None,
     )
 
 
@@ -7066,6 +7134,7 @@ main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(turn_group)
+main.add_command(review_group)
 main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)
@@ -7118,6 +7187,7 @@ def install_hooks_for(registry: ProfileRegistry, install_id: str, status_port: i
 
 
 @main.command(name="profiles")
+@click.option("--routing", is_flag=True, help="Show live plan limits, load and AUTO order as a coordinator sees them.")
 @click.option(
     "--install-hooks",
     "install_id",
@@ -7129,7 +7199,7 @@ def install_hooks_for(registry: ProfileRegistry, install_id: str, status_port: i
 @click.option(
     "--status-port", default=None, type=int, help="Status listener port (env TLDRACK_STATUS_PORT). [default: --port + 1]"
 )
-def profiles_command(install_id: str | None, port: int, status_port: int | None) -> None:
+def profiles_command(install_id: str | None, port: int, status_port: int | None, routing: bool) -> None:
     """List the launch profiles `+ NEW` / `+ WORKTREE` can start (profiles.py).
 
     Each line says whether the CLI is installed, whether that account's hooks
@@ -7138,6 +7208,14 @@ def profiles_command(install_id: str | None, port: int, status_port: int | None)
     what `--install-hooks` fixes.
     """
     status_port = resolve_status_port(port, status_port)
+    if routing:
+        if install_id is not None:
+            raise click.UsageError("Choose --routing or --install-hooks")
+        snapshot = fetch_snapshot(status_port)
+        if snapshot is None:
+            raise click.ClickException("No live rack. Run tldrack up to see routing.")
+        click.echo("\n".join(account_lines(snapshot, time.time())) or "No available agent profiles")
+        return
     registry = load_profiles(log=lambda message: click.echo(message, err=True))
 
     if install_id is not None:
@@ -7145,18 +7223,22 @@ def profiles_command(install_id: str | None, port: int, status_port: int | None)
 
     click.echo(f"tldrack: {len(registry.ids())} launch profiles ({registry.source}: {resolve_profiles_path()})")
     missing = []
-    for profile_id in registry.ids():
+    auth_by_id = {pid: (registry.auth_info(pid) or {}).get("signed_in") for pid in registry.ids()}
+    for account in registry.summary(status_port, HOOK_EVENTS_BY_KIND):
+        profile_id = account["id"]
         profile = registry.get(profile_id)
-        cli = registry.cli_path(profile_id)
-        hooks = registry.hooks_ok(profile, status_port, HOOK_EVENTS_BY_KIND)
-        auth = auth_status(profile, cli)
+        hooks = account["hooks_ok"]
+        auth = auth_by_id[profile_id]
+        plan = f"  {account['subscription']}" if account["subscription"] else ""
+        if account["five_hour_limit"] is False:
+            plan += "  no 5h cap"
         marker = "*" if profile_id == registry.default_id else " "
         # Only where it differs: the AUTO weight (launch_pick.py) of a smaller plan.
-        capacity = f"  ×{profile.capacity:g}" if profile.capacity != 1.0 else ""
+        capacity = f"  ×{account['capacity']:g}" if account["capacity"] != 1.0 else ""
         click.echo(
             f" {marker} {profile_id:<18} {profile.label:<10} {profile.kind:<11}"
-            f" cli {_mark(cli is not None)}  hooks {_mark(hooks)}  auth {_mark(auth)}"
-            f"  {profile.config_dir or ''}{capacity}"
+            f" cli {_mark(account['cli_found'])}  hooks {_mark(hooks)}  auth {_mark(auth)}"
+            f"  {profile.config_dir or ''}{plan}{capacity}"
         )
         if hooks is False:
             missing.append(profile_id)

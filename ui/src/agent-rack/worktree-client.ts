@@ -28,6 +28,7 @@ import type {
 // `node --test` exactly as this file does. Every plugin call below routes
 // through it; see `local-network-gate.ts`.
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
+import { parse_pr_merge } from '../engine/terminal/pr-stage.ts';
 // Dependency-free like the gate, so it loads under `node --test` too. The ONE
 // profile-id rule, shared with the snapshot parser.
 import { parse_profile_id } from '../engine/terminal/terminal-status-logic.ts';
@@ -590,22 +591,29 @@ export async function fetch_worktree_state(
  * A tree's `pr` as the island reads it (`WorktreeIsland.pr`): the plugin's `{number, state, url}`, `none` for its
  * null once the index has been fetched (`pr_known`), and left out while nothing is known, never guessed. Its
  * `landing` rides along when the plugin sent a well-formed one (`island_pr` reads it first), and is dropped
- * otherwise.
+ * otherwise; so do `has_work`, `dirty` and an open PR's `merge`.
  */
 function with_pr(tree: WorktreeIsland, pr_known: boolean): WorktreeIsland {
     const raw = (tree as { pr?: unknown }).pr;
-    const { pr: _dropped, landing: _landing, ...base } = tree as WorktreeIsland & { pr?: unknown; landing?: unknown };
+    const { pr: _dropped, landing: _landing, has_work, dirty, ...kept } = tree as WorktreeIsland & { pr?: unknown; landing?: unknown };
+    const base: WorktreeIsland = {
+        ...kept,
+        ...(typeof has_work === 'boolean' ? { has_work } : {}),
+        ...(typeof dirty === 'boolean' ? { dirty } : {}),
+    };
     const landing = tree_landing((tree as { landing?: unknown }).landing);
     const rest: WorktreeIsland = landing ? { ...base, landing } : base;
     if (raw && typeof raw === 'object') {
         const record = raw as Record<string, unknown>;
         if (record.state === 'open' || record.state === 'merged' || record.state === 'closed') {
+            const merge = record.state === 'open' ? parse_pr_merge(record.merge) : null;
             return {
                 ...rest,
                 pr: {
                     state: record.state,
                     number: typeof record.number === 'number' ? record.number : null,
                     url: typeof record.url === 'string' ? record.url : null,
+                    ...(merge ? { merge } : {}),
                 },
             };
         }
@@ -638,10 +646,11 @@ const CLEANUP_ERROR_CAP = 300;
  * `POST /cleanup` never hands the rack a reason to offer it, so the button stays
  * PR. Each field present is parsed to its type or null; absent stays absent
  * (unknown, never false). `landing` rides a landed row only, as on `/branches`
- * (`normalize_triage`).
+ * (`normalize_triage`). `pr_merge` is checked on the way through, whatever the document can clean.
  */
 function with_cleanup(row: WorktreeRow, can_clean: boolean): WorktreeRow {
     const { landed: _landed, landing: _landing, cleanup_status: _status, cleanup_error: _error, ...rest } = row;
+    if ('pr_merge' in rest) rest.pr_merge = parse_pr_merge(rest.pr_merge);
     if (!can_clean) return rest;
     const out: WorktreeRow = rest;
     const raw = row as unknown as Record<string, unknown>;

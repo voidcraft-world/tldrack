@@ -168,14 +168,18 @@ def parse_auth_status(stdout: object) -> dict | None:
     login's email and org stay in the CLI."""
     if not isinstance(stdout, str) or not stdout.strip():
         return None
+    from voidcraft_world_bridge.shape import typed
+
     try:
-        document = json.loads(stdout)
+        document = typed(json.loads(stdout), dict, None)
     except ValueError:
         return None
     if not isinstance(document, dict):
         return None
     subscription = document.get("subscriptionType")
+    tier = document.get("planTier")
     return {
+        **({"plan_tier": tier} if subscription == "max" and tier in ("max_5x", "max_20x") else {}),
         "logged_in": document.get("loggedIn") is True,
         "auth_method": document.get("authMethod") if isinstance(document.get("authMethod"), str) else None,
         "api_provider": document.get("apiProvider") if isinstance(document.get("apiProvider"), str) else None,

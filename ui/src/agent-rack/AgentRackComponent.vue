@@ -77,6 +77,7 @@ import {
     repo_for_directory,
     request_review,
     reviewable_lineage,
+    worktree_button_kind,
     worktree_button_view,
     worktree_for_session,
 } from '../engine/terminal/rack-view.ts';
@@ -111,7 +112,7 @@ import {
     mdiClose,
     mdiCog,
     mdiTuneVariant,
-    mdiCrownOutline,
+    mdiCrown,
     mdiOfficeBuildingOutline,
     mdiPause,
     mdiPauseCircle,
@@ -152,7 +153,9 @@ import { attention_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
-import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
+import { chat_query, focus_snippet, highlight_terms, only_rack_rows, search_rack_rows, starred_rack_rows } from './rack-search.ts';
+import PrStageFilter from './PrStageFilter.vue';
+import { count_stages, row_stage, type PrStage } from '../engine/terminal/pr-stage.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
 import { PAUSE_CHOICES, pause_button_title, pause_known, pause_value } from './pause-client.ts';
 import { PAUSED_COHORT_LABEL, paused_title } from '../engine/terminal/paused-sessions.ts';
@@ -189,7 +192,7 @@ import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../con
 import { type SettingsTabId } from '../settings/settings-tabs.ts';
 import { notice_line, notice_words, update_notice } from '../update/update-status.ts';
 import { useUpdateStatus } from '../update/useUpdateStatus.ts';
-import { UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
+import { pr_link_label, UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
 import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
@@ -239,8 +242,8 @@ watch(services_open, (value) => save_sidebar_choice(SERVICES_OPEN_KEY, value ? '
 const PAUSED_OPEN_KEY = 'tldrack:rack-paused-open';
 const paused_open = ref(read_sidebar_choice(PAUSED_OPEN_KEY) === '1');
 watch(paused_open, (value) => save_sidebar_choice(PAUSED_OPEN_KEY, value ? '1' : '0'));
-// Search and stars reveal folded bands, just as they reveal folded families.
-const filter_active = computed(() => !!session_search.value.trim() || starred_only.value);
+// Search, stars and a PR stage reveal folded bands, just as they reveal folded families.
+const filter_active = computed(() => !!session_search.value.trim() || starred_only.value || stage_only.value !== null);
 const services_expanded = computed(() => services_open.value || filter_active.value);
 const paused_expanded = computed(() => paused_open.value || filter_active.value);
 function directory_expanded(row: RackRow): boolean {
@@ -1084,7 +1087,10 @@ function chip_title(chip: LaunchChip): string {
     ];
     if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.reason}`);
     if (!profile) return parts.join(' · ');
+    if (profile.subscription) parts.push(`${profile.kind} ${profile.subscription}`);
+    if (profile.capacity && profile.capacity !== 1) parts.push(`AUTO weight ×${profile.capacity}`);
     if (is_out(profile)) return [out_title(profile), ...parts].join(' · ');
+    if (profile.five_hour_limit === false && five_hour(profile) === null) parts.push('no 5h cap');
     const week = weekly(profile);
     if (week !== null) parts.push(`week ${Math.round(week)}%${resets_label(profile.usage?.seven_day?.resets_at)}`);
     const used = five_hour(profile);
@@ -1620,7 +1626,8 @@ function worktree_armed(session: string): boolean {
     return (
         armed?.session === session &&
         armed.path === worktree_by_session.value.get(session)?.path &&
-        armed.kind === worktree_buttons.value.get(session)?.kind
+        armed.kind === worktree_buttons.value.get(session)?.kind &&
+        worktree_buttons.value.get(session)?.press === 'arm'
     );
 }
 
@@ -1789,6 +1796,24 @@ watch(starred_total, (total) => {
     if (!total) starred_only.value = false;
 });
 
+// ── PR stages ───────────────────────────────────────────────────────────
+//
+// Which sessions still need a PR, a fix, a merge or a clean-up: owned by `engine/terminal/pr-stage.ts` — see the note
+// there. Counted over every session, folded or not. Not remembered, for the star filter's reason; and it lets go when
+// the last session leaves the stage (the last PR merged), as that one does.
+const stage_only = ref<PrStage | null>(null);
+function stage_of(row: RackRow): PrStage | null {
+    const worktree = row.kind === 'session' && row.session ? worktree_by_session.value.get(row.session) : undefined;
+    return row_stage(row.island, worktree && worktree_button_kind(worktree));
+}
+const stage_counts = computed(() => count_stages(rows.value, stage_of));
+watch(
+    () => stage_only.value !== null && stage_counts.value[stage_only.value] === 0,
+    (gone) => {
+        if (gone) stage_only.value = null;
+    }
+);
+
 /** The row draws the star: a starred row always (so it can be cleared), else a live agent row. */
 function shows_star(row: RackRow): boolean {
     return star_known(row) && (row.starred || can_rename(row));
@@ -1836,11 +1861,9 @@ function save_fold_choices(next: Map<string, boolean>): void {
         /* The choice still lasts this page. */
     }
 }
-/** FIND and ★ open every family (rule 4), so nothing reads as folded while either narrows the list. */
+/** FIND, ★ and a PR stage open every family (rule 4), so nothing reads as folded while one narrows the list. */
 const folded = computed<Set<string>>(() =>
-    session_search.value.trim() || starred_only.value
-        ? new Set()
-        : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
+    filter_active.value ? new Set() : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
 );
 function is_folded(row: RackRow): boolean {
     return !!row.node_id && folded.value.has(row.node_id);
@@ -1888,11 +1911,12 @@ const shown_rows = computed<RackRow[]>(() => {
                   paused: !paused_open.value,
               }
     );
-    // ★ narrows first, so FIND then searches inside the starred sessions.
-    const base = starred_only.value ? starred_rack_rows(grouped) : grouped;
+    // ★ and the PR stage narrow first, so FIND then searches inside them.
+    const starred = starred_only.value ? starred_rack_rows(grouped) : grouped;
+    const base = stage_only.value ? only_rack_rows(starred, (row) => stage_of(row) === stage_only.value) : starred;
     const visible = session_search.value.trim()
         ? search_rack_rows(base, session_search.value, chat_matches.value)
-        : starred_only.value
+        : filter_active.value
           ? base
           : fold_rows(base, folded.value, asks_now);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
@@ -1910,6 +1934,12 @@ const row_groups = computed(() => {
     }
     return parents;
 });
+/** The PRs panel's key, or null when the row has none to list: a parent's workers' PRs, or several of the
+ *  session's own. One PR is the usual case and the PR button's job, so it adds nothing to the row. */
+function pr_panel_key(row: RackRow): string | null {
+    if (row.node_id && row_groups.value.has(row.node_id)) return row.node_id;
+    return row.pr_links ? (row.node_id ?? row.session ?? null) : null;
+}
 // A suggested next step that reached the screen is reported `shown`, once per hash (§ suggested next step).
 watch(shown_rows, report_shown, { immediate: true });
 // The box's text goes to the host on every keystroke; the host debounces (`chat-search.ts`). A host
@@ -2650,6 +2680,8 @@ onUnmounted(() => {
                 </span>
             </div>
 
+            <PrStageFilter v-if="session_view === 'list'" v-model="stage_only" :counts="stage_counts" />
+
             <slot name="inspector" />
 
             <p v-if="payload?.launch_notice" class="fui-callout fui-callout--warn rack__notice">
@@ -2844,7 +2876,7 @@ onUnmounted(() => {
                                 aria-label="Coordinator session"
                                 title="Coordinator session"
                             >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrown" /></svg>
                             </span>
                             <span
                                 v-if="step_warning_of(row)"
@@ -2984,10 +3016,7 @@ onUnmounted(() => {
                                 </span>
                             </template>
 
-                            <span
-                                v-if="(row.actions.length || (row.node_id && row_groups.has(row.node_id))) && editing !== row.session"
-                                class="row__actions"
-                            >
+                            <span v-if="(row.actions.length || pr_panel_key(row)) && editing !== row.session" class="row__actions">
                                 <button
                                     v-if="shows_star(row)"
                                     type="button"
@@ -3070,35 +3099,47 @@ onUnmounted(() => {
                                 >
                                     {{ worktree_buttons.get(row.session)!.label }}
                                 </button>
-                                <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                <template v-if="pr_panel_key(row)">
                                     <button
                                         type="button"
                                         class="row__btn"
-                                        :popovertarget="pr_panel_prefix + row.node_id"
-                                        aria-label="Worker pull requests"
-                                        title="Worker pull requests"
+                                        :popovertarget="pr_panel_prefix + pr_panel_key(row)"
+                                        aria-label="All pull requests"
+                                        title="All pull requests"
                                         @click.stop
                                     >
                                         PRs
                                     </button>
                                     <div
-                                        :id="pr_panel_prefix + row.node_id"
+                                        :id="pr_panel_prefix + pr_panel_key(row)"
                                         popover="auto"
                                         role="region"
-                                        aria-label="Worker pull requests"
+                                        aria-label="All pull requests"
                                         class="worker-prs"
                                         @click.stop
                                         @contextmenu.stop
                                     >
-                                        <strong>Worker pull requests</strong>
-                                        <TaskGroupBar
-                                            v-for="group in row_groups.get(row.node_id)!.groups"
-                                            :key="group.id"
-                                            :group="group"
-                                            :disabled="frozen"
-                                            expanded
-                                            @control="(id, action) => send('group_control', id, action)"
-                                        />
+                                        <template v-if="row.pr_links">
+                                            <strong>This session</strong>
+                                            <ul class="worker-prs__own">
+                                                <li v-for="link in row.pr_links" :key="link.url">
+                                                    <a :href="link.url" :title="link.url" target="_blank" rel="noopener noreferrer"
+                                                        >{{ pr_link_label(link, row.pr_links) }} ↗</a
+                                                    >
+                                                </li>
+                                            </ul>
+                                        </template>
+                                        <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                            <strong>Worker pull requests</strong>
+                                            <TaskGroupBar
+                                                v-for="group in row_groups.get(row.node_id)!.groups"
+                                                :key="group.id"
+                                                :group="group"
+                                                :disabled="frozen"
+                                                expanded
+                                                @control="(id, action) => send('group_control', id, action)"
+                                            />
+                                        </template>
                                     </div>
                                 </template>
                                 <template v-for="action in visible_actions(row)" :key="action">
@@ -3393,7 +3434,7 @@ onUnmounted(() => {
             @act="send_findings"
             @select="(session) => send('select', session)"
         />
-        <!-- On no switch; absent on a bridge without the routes: owned by `review-client.ts`. -->
+        <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
         <ReviewPanel
             v-if="payload?.reviews"
             :reviews="payload.reviews"
@@ -4580,6 +4621,7 @@ onUnmounted(() => {
 }
 /* The name cell uses all remaining width; controls overlay it only while interacting. */
 .row__main {
+    --rack-lead: #ffda78;
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -5037,10 +5079,20 @@ span.mark__open-work {
     display: inline-flex;
     flex: 0 0 auto;
 }
+.row__lead-mark {
+    color: var(--rack-lead);
+}
+.row__lead-mark ~ .row__name {
+    color: color-mix(in srgb, var(--rack-lead) 40%, var(--rack-text));
+}
 .row__star-mark {
     color: var(--rack-star);
 }
-.row__lead-mark svg,
+.row__lead-mark svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+}
 .row__star-mark svg,
 .row__pause-mark svg {
     width: 12px;
@@ -5144,6 +5196,18 @@ span.mark__open-work {
     overflow: auto;
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+.worker-prs__own {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 6px 0 10px;
+    padding: 0;
+    list-style: none;
+}
+.worker-prs__own a {
+    color: #42ffa8;
 }
 
 /* PR / CLEAN sit in the same row strip as ✕ but act on the BRANCH (push it,

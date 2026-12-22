@@ -80,14 +80,14 @@ test('a narrower part is never picked for the operator, and a pick does not carr
 
 test('a bridge that cannot run one says why in words, with no START anywhere', async () => {
     const view = panel(opened(asking(ready!), { capability: no_login! }));
-    expect(view.text()).toContain('Reviews cannot run here: no login has been approved for reviews yet.');
+    expect(view.text()).toContain('Reviews cannot run here: no login has been added.');
     expect(button(view, 'START REVIEW')).toBeUndefined();
     expect(view.find('select').exists()).toBe(false);
     await view.setProps({ reviews: opened(asking(busy!), { capability: no_login! }) });
     expect(view.text()).toContain('Its turn is not over.');
-    expect(view.text()).toContain('no login has been approved');
+    expect(view.text()).toContain('no login has been added');
     await view.setProps({ reviews: opened({}, { capability: no_login! }) });
-    expect(view.text()).toContain('no login has been approved');
+    expect(view.text()).toContain('no login has been added');
 });
 
 test('work that has a review shows it in place of START', async () => {

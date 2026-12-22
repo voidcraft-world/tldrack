@@ -65,8 +65,9 @@ class TestArgv:
         argv = build_pr_create_command("My title")
         assert "--title" in argv and "My title" in argv and "--fill" in argv
 
-    def test_pr_view_asks_only_for_the_url(self):
-        assert build_pr_view_command() == ["gh", "pr", "view", "--json", "url", "-q", ".url"]
+    def test_pr_view_answers_only_for_an_open_pr(self):
+        # `gh pr view` falls back to a merged or closed one, which new work must not be told is its PR.
+        assert build_pr_view_command() == ["gh", "pr", "view", "--json", "url,state", "-q", 'select(.state == "OPEN") | .url']
 
 
 class TestCommitMessage:

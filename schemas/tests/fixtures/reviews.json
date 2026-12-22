@@ -950,7 +950,8 @@
       "note": "What a click may use",
       "reply": {"state": "available", "client_version": "2.1.355", "models": ["sonnet", "opus"], "default_model": "opus", "limits": {"seconds": 180, "turns": 5, "list_usd": 2.0}}
     },
-    {"note": "No login is approved", "reply": {"state": "unavailable", "reason": "no_login"}}
+    {"note": "The operator added no login", "reply": {"state": "unavailable", "reason": "no_login"}},
+    {"note": "Reviews are off, as on every new rack", "reply": {"state": "unavailable", "reason": "off"}}
   ],
   "offers": [
     {
@@ -1348,7 +1349,7 @@
         "model": "opus"
       },
       "status": 503,
-      "reply": {"ok": false, "code": "unavailable", "error": "No login is approved for reviews", "reason": "no_login"}
+      "reply": {"ok": false, "code": "unavailable", "error": "There is no login for reviews: run `claude setup-token`, then `tldrack review login`", "reason": "no_login"}
     },
     {
       "note": "The review store is full: refused before anything is sent",

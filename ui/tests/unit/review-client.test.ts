@@ -45,7 +45,7 @@ const fixture = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures
     offers: { reply: ReviewOffer }[];
     actions: { note: string; request: ReviewAction; status: number; reply: { review?: ReviewStatus; offer?: ReviewOffer; error?: string } }[];
 };
-const [CAN, NO_LOGIN] = fixture.capability.map(({ reply }) => reply);
+const [CAN, NO_LOGIN, OFF] = fixture.capability.map(({ reply }) => reply);
 const [READY, NARROW, BUSY] = fixture.offers.map(({ reply }) => reply) as [ReviewOffer & { state: 'ready' }, ReviewOffer & { state: 'narrow' }, ReviewOffer];
 const { clean, running, reserved, unsaved, stale, source_gone, missing_proof, cancelled, evidence_missing } = fixture.audits;
 const A = READY.target.lineage;
@@ -393,11 +393,45 @@ describe('the offer', () => {
         assert.equal(r.panel().source?.targets[0]?.latest, null);
     });
 
+    test('off, as on every new rack: nothing is drawn, and only the capability is asked', async () => {
+        const r = rack();
+        await r.answer('/reviews/capability', OFF);
+        await r.poll();
+        await r.fail('/reviews/capability');
+        await r.act({ do: 'send', action: START });
+        assert.equal(r.owner.view(), undefined, 'a bridge that hiccups does not bring the section');
+        assert.deepEqual([...new Set(r.log.map((one) => one.path))], ['/reviews/capability']);
+        assert.deepEqual(r.paces(), [REVIEWS_REST_POLL_MS]);
+        await r.poll();
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([clean!.review]));
+        assert.equal(r.view().recent.length, 1, 'switched on since');
+    });
+
+    test('switched off meanwhile: the section and every review held are gone, whichever answer says so', async () => {
+        const refused = { ok: false, code: 'unavailable', error: 'Adversarial review is off', reason: 'off' };
+        const polled = await offered(FRESH, [clean!.review]);
+        await polled.poll();
+        await polled.answer('/reviews', refused, 503, { lineage: undefined });
+        await polled.answer('/reviews', refused, 503, { lineage: A });
+        assert.equal(polled.owner.view(), undefined);
+        await polled.poll();
+        await polled.answer('/reviews/capability', CAN);
+        await polled.answer('/reviews', page([]));
+        assert.deepEqual([polled.view().panel, polled.view().recent], [null, []]);
+
+        const pressed = await offered();
+        await pressed.act({ do: 'send', action: START });
+        await pressed.answer('/decision-secret', SECRET);
+        await pressed.answer('/reviews/action', refused, 503);
+        assert.equal(pressed.owner.view(), undefined);
+    });
+
     test('a bridge that cannot run one never gets a start', async () => {
         const r = await offered(FRESH, [], NO_LOGIN);
         await r.act({ do: 'send', action: START });
         assert.deepEqual(r.posts(), []);
-        assert.match(cannot_start(r.view().capability)!, /no login has been approved for reviews yet/);
+        assert.match(cannot_start(r.view().capability)!, /no login has been added/);
     });
 });
 

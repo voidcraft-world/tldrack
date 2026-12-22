@@ -181,6 +181,11 @@ class RepoRouter:
         unit, refusal = self._pick(query, body)
         return refusal if unit is None else unit.handle_post(subpath, query, body)
 
+    def pull_request_view(self, path: str) -> dict | None:
+        """`WorktreePlugin.pull_request_view` of the repository holding `path`. The bridge calls it in process."""
+        unit, _refusal = self._pick({"repo": [path]}, None)
+        return unit.pull_request_view(Path(path)) if unit is not None else None
+
     def _repos_view(self) -> dict:
         found = gh_found()
         return {

@@ -121,6 +121,13 @@ def write_transcripts(root: Path) -> dict[str, Path]:
             )
         )
         + "\n"
+        + "".join(
+            json.dumps(
+                {"type": "pr-link", "prNumber": n, "prRepository": "o/shelf", "prUrl": f"https://github.com/o/shelf/pull/{n}"}
+            )
+            + "\n"
+            for n in (4, 5)
+        )
     )
     circling = project / f"{CIRCLING_ID}.jsonl"
     circling.write_text("")

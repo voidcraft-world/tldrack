@@ -28,7 +28,7 @@ import {
     build_rack_payload,
     cleaning_sessions,
     live_sessions,
-    worktree_button_kind,
+    worktree_button_view,
     worktree_for_session,
     type WorktreeRow,
 } from '../engine/terminal/rack-view.ts';
@@ -242,7 +242,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     let memory: MemoryOwner | null = null;
     /** FINDINGS, beside it, the same way: owned by `findings-client.ts` — see the note there. */
     let findings: FindingsOwner | null = null;
-    /** REVIEWS, beside them, the same way, on no switch: owned by `review-client.ts` — see the note there. */
+    /** REVIEWS, beside them, the same way, on a switch of its own: owned by `review-client.ts` — see the note there. */
     let reviews: ReviewOwner | null = null;
     /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
     let script_runs: ScriptRunsOwner | null = null;
@@ -708,7 +708,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             if ((action === 'pr' || action === 'cleanup') && session) {
                 const snapshot_row = ingestor.last_snapshot()?.sessions.find((r) => r.session === session);
                 const row = worktree_for_session(snapshot_row ?? { session }, worktrees.state()?.worktrees);
-                if (!row || worktree_button_kind(row) !== action || (value && row.path !== value)) return;
+                // Only a press the button itself would send: a PR found since the arm is opened, never made again.
+                const button = row ? worktree_button_view(row, null) : null;
+                if (!row || button?.kind !== action || button.press !== 'arm' || (value && row.path !== value)) return;
                 if (action === 'pr') void make_pr(row);
                 else void make_cleanup(row, session);
                 return;

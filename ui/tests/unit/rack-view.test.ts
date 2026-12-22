@@ -472,6 +472,20 @@ test('island_pr: a landed branch is handled whatever its own PR says; not landed
     assert.equal(island_pr({ landing: { how: 'ancestor', pr: null } }), 'unknown');
 });
 
+test('an empty tree asks for no PR, whatever else is known of it', () => {
+    const none = { state: 'none', number: null, url: null } as const;
+    const open = { state: 'open', number: 4, url: 'https://github.com/o/r/pull/4' } as const;
+    assert.equal(island_pr({ pr: none, has_work: false }), 'unknown');
+    assert.equal(island_pr({ pr: none, has_work: true }), 'needed');
+    assert.equal(island_pr({ pr: none, has_work: null }), 'needed', 'unknown is never empty');
+    assert.equal(island_pr({ pr: open, has_work: false }), 'handled');
+    assert.equal(island_pr({ pr: none, has_work: false, landing: { how: 'squash', pr: 4 } }), 'handled');
+    const island = session_island({ path: '~/w/lane', branch: 'lane', pr: none, has_work: false }, 'vc-3');
+    assert.equal(island.idle, true);
+    assert.equal('pr_state' in island, false);
+    assert.match(island.title, /· nothing to PR yet —/);
+});
+
 test('session_island names how a landed branch landed, and sends only the colour', () => {
     const at = (landing: WorktreeIsland['landing'], pr: WorktreeIsland['pr'] = { state: 'none', number: null, url: null }) =>
         session_island({ path: '~/worktrees/my-app/lane', branch: 'lane', pr, landing }, 'vc-3');
@@ -605,6 +619,10 @@ test('a session on main can clean its recorded landed checkout by exact branch a
     ]) {
         assert.equal(worktree_for_session(session, [other]), undefined);
     }
+    // Its open PR may be opened from anywhere: that writes nothing. Making one stays with the agent in the tree.
+    const open = { ...tree, landed: false, landing: null, pr_status: 'open' as const, pr_url: 'https://github.com/o/r/pull/9' };
+    assert.equal(worktree_for_session(session, [open]), open);
+    assert.equal(worktree_button_view(open, 'pr').press, 'open', 'an arm cannot turn it into a push');
     const standing = WT('another', main);
     assert.equal(worktree_for_session(session, [tree, standing]), standing);
 });
@@ -699,6 +717,10 @@ test('the PR button reads as it always did', () => {
     const open = pr({ pr_status: 'open', pr_url: 'https://github.com/o/r/pull/9' });
     assert.deepEqual([open.label, open.press, open.url, open.tone],
         ['PR ↗', 'open', 'https://github.com/o/r/pull/9', 'open']);
+    assert.equal(open.title, 'Open on GitHub: https://github.com/o/r/pull/9');
+    const found = pr({ pr_status: 'open', pr_url: 'https://github.com/o/r/pull/9', dirty: true }, 'pr');
+    assert.deepEqual([found.label, found.press], ['PR ↗', 'open'], 'a PR found under a live arm is opened, not made again');
+    assert.match(found.title, /pull\/9 · uncommitted changes are not in it yet$/);
     const failed = pr({ pr_status: 'error', pr_error: 'gh missing' });
     assert.deepEqual([failed.label, failed.title, failed.tone], ['PR !', 'PR failed: gh missing', 'error']);
 });
@@ -757,4 +779,29 @@ test('an inspector is offered only on a bridge advertising it', () => {
     const diagnostics = { mode: 'both' as const, ended: ['gone'] };
     assert.deepEqual(build_rack_payload({ ...COMMON, diagnostics }).diagnostics, diagnostics);
     assert.equal('diagnostics' in build_rack_payload(COMMON), false);
+});
+
+// ── a session's own pull requests, listed only at two or more ────────────────
+import { parse_pr_links, pr_link_label } from '../../src/engine/terminal/terminal-status-logic.ts';
+
+const LINK = (number: number, repo = 'o/shelf') => ({ url: `https://github.com/${repo}/pull/${number}`, number, repo });
+
+test('parse_pr_links keeps good https links and drops the rest', () => {
+    const bad = [null, 'x', { ...LINK(1), url: 'javascript:alert(1)' }, { ...LINK(1), url: 'http://github.com/x' },
+        { ...LINK(1), number: 0 }, { ...LINK(1), number: '1' }, { ...LINK(1), repo: '' }];
+    assert.deepEqual(parse_pr_links([...bad, LINK(4)]), [LINK(4)]);
+    assert.deepEqual(parse_pr_links('nope'), []);
+    assert.equal(parse_pr_links(Array.from({ length: 30 }, (_, n) => LINK(n + 1))).length, 20);
+});
+
+test('pr_links reach the row at two or more, never at one', () => {
+    const row = (pr_links: unknown) => parse_session_row({ session: 'vc-3', state: 'free', pr_links })!;
+    assert.deepEqual(row([LINK(5), LINK(4)]).pr_links, [LINK(5), LINK(4)]);
+    assert.equal('pr_links' in row([LINK(5)]), false);
+    assert.equal('pr_links' in row([LINK(5), { ...LINK(4), url: 'ftp://x' }]), false);
+});
+
+test('pr_link_label names the repository only when the list spans several', () => {
+    assert.equal(pr_link_label(LINK(5), [LINK(5), LINK(4)]), '#5');
+    assert.equal(pr_link_label(LINK(5), [LINK(5), LINK(4, 'o/other')]), 'shelf#5');
 });

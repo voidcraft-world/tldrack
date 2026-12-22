@@ -121,6 +121,20 @@ A row can carry one badge beside its mark:
 ✅, ☑️ and 📖 never carry ⚠️: one closing message is either done or open. 🙋 and 💀 never carry a badge. A ⚠️ you
 parked with ⏸ draws nothing until you next prompt that session.
 
+### From branch to main
+
+Under FIND, a chip counts the sessions at each step of their branch. Press one to list only those.
+
+| Chip | The session's worktree | Its row's button |
+|:---:|---|:---:|
+| `NEEDS PR` | holds commits or uncommitted changes, with no open pull request | `PR` |
+| `FIX PR` | has an open pull request that cannot merge: a conflict, a failed check, requested changes or a draft | `PR ✗` |
+| `MERGE` | has any other open pull request. `✓` is ready now | `PR ✓` `PR ↗` |
+| `CLEAN` | has landed: the worktree and its branch can go | `CLEAN` |
+
+This needs `gh`, and a repository the worktree plugin serves. Sessions on the main checkout have no step, and a LEAD's
+workers never count under `NEEDS PR`: their run opens theirs.
+
 ### Inspect a session
 
 Select an agent and press **Inspect** below the session search, or right-click a robot in **3D View**
@@ -140,6 +154,11 @@ process count means the rack could not check.
   stalled coordinator wakes and disagreements between a hook and the session index lasting at least 30 seconds.
   The bridge holds the latest 16 incidents across the rack in memory. Switching capture off or
   restarting the bridge clears them. The records exclude prompts, command lines and terminal text.
+
+**Adversarial review**, also off by default, has a second model challenge a finished turn. It is the one part that can use
+your Claude plan: each review is one call on your own login, at most 2.00 USD at list price, and nothing is sent until you
+switch it on, add a login and press REVIEW. A review past the plan's limit would be billed if extra usage is on in your
+Claude account: the rack refuses near the limit, and switching extra usage off there is the sure way. [How it is set up](bridge/README.md#adversarial-review-and-your-claude-plan).
 
 Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `tldrack inspect SESSION`.
 Replay checks the recorded decision using its saved inputs. It never contacts the agent or reruns work.
@@ -181,6 +200,7 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 | | Adds | Turn on |
 |---|---|---|
 | **Ollama** | a local model suggests the next step for a finished session | Settings → FEATURES → Next step |
+| **Agents open their pull requests** | an agent whose turn ends with work and no pull request is asked once to open it, or to say why not | Settings → FEATURES |
 | **ntfy** | a push to your phone when an agent has waited on you a while | `tldrack notify --init` once, then its switch in Settings |
 | **An Android phone** | grade Laya's verdicts from the phone, over USB | [`android/README.md`](android/README.md) |
 

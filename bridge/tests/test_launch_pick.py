@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from tldrack.launch_pick import (
+    account_lines,
+    ranked_accounts,
     ENGAGED_WITHIN_S,
     IDLE_SESSION_LOAD,
     PACE_FLOOR_S,
@@ -72,6 +74,59 @@ def test_a_half_size_plan_is_worth_half_of_what_it_has_left():
     assert pick.id == "a"
     assert [c.id for c in pick.ranking] == ["a", "b", "c"]
     assert pick.ranking[2].headroom == pytest.approx(0.4)
+
+
+def test_confirmed_no_five_hour_cap_allows_weekly_pacing_and_still_shares_load():
+    a = _profile("a", week=50, week_reset=NOW + DAY)
+    b = {**_profile("b", week=80, week_reset=NOW + DAY), "five_hour_limit": False}
+    pick = pick_launch_profile([a, b], [], NOW)
+    assert pick.id == "b" and "no 5h cap" in pick.reason
+    from tldrack.routing import resolve
+
+    ranked = [row["id"] for row in ranked_accounts(pick.as_wire())]
+    assert resolve({}, "ladder_step", "claude", [a, b], ranked)[0] == "b"
+    assert pick.ranking[0].rate == pytest.approx(1.4)
+    assert pick.ranking[1].rate == 1
+    assert pick_launch_profile([a, b], [_row("b")], NOW).id == "a"
+    assert pick_launch_profile([a, {**b, "capacity": 0.5}], [], NOW).id == "a"
+    assert pick_launch_profile([_profile("a"), {**_profile("b"), "five_hour_limit": False}], [], NOW).id == "b"
+
+
+def test_no_cap_never_erases_a_meter_or_cutoff():
+    a = _profile("a", week=80)
+    for usage in ({"five": 99}, {"week": 99}):
+        b = {**_profile("b", **usage), "five_hour_limit": False}
+        assert pick_launch_profile([a, b], [], NOW).id == "a"
+    b = {**_profile("b"), "five_hour_limit": False}
+    cut = _row("b", stop_failure={"limit": "five_hour", "resets_at": LATER})
+    assert pick_launch_profile([a, b], [cut], NOW).id == "a"
+
+
+def test_routing_view_has_worker_order_and_only_account_data():
+    a = {**_profile("a"), "subscription": "private", "standing": OUT}
+    b = {**_profile("b", week=46, week_reset=NOW + 7 * DAY), "five_hour_limit": False, "subscription": "max", "capacity": 0.5}
+    pick = pick_launch_profile([a, b], [_row("b")], NOW).as_wire()
+    assert [row["id"] for row in ranked_accounts(pick)] == ["b", "a"]
+    assert account_lines({"profiles": [a, b], "launch_pick": pick}, NOW) == [
+        "Accounts in AUTO order",
+        "b · claude · max · ×0.5 · no 5h cap · week 54% left (resets in 7d) · load 1",
+        "a · claude · 5h ? · week ? · load 0 · OUT",
+    ]
+    assert account_lines({"profiles": [{}], "launch_pick": {"ranking": [None, {"id": []}]}}, NOW) == []
+
+
+def test_profiles_routing_command_uses_snapshot_only(monkeypatch):
+    from click.testing import CliRunner
+    from tldrack import main
+
+    rows = [{**_profile("a", week=70), "subscription": "max 20x", "five_hour_limit": False}]
+    snapshot = {"profiles": rows, "launch_pick": pick_launch_profile(rows, [], NOW).as_wire()}
+    monkeypatch.setattr(main, "fetch_snapshot", lambda port: snapshot if port == 1234 else None)
+    runner = CliRunner()
+    result = runner.invoke(main.profiles_command, ["--routing", "--status-port", "1234"])
+    assert result.exit_code == 0 and "max 20x · no 5h cap · week 30% left" in result.output
+    assert "No live rack" in runner.invoke(main.profiles_command, ["--routing", "--status-port", "1235"]).output
+    assert runner.invoke(main.profiles_command, ["--routing", "--install-hooks", "a"]).exit_code == 2
 
 
 def test_the_tighter_window_binds():

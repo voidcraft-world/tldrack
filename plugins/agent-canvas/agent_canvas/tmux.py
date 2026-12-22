@@ -8,11 +8,15 @@ otherwise hang the thread forever.
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 
 from agent_canvas.paths import CANVAS_KEY_FORMAT, normalize_key
 
 PROBE_TIMEOUT_SECONDS = 4
+
+#: One line at a time: a canvas answer and an artifact comment come from different threads, and a line is two calls.
+_TYPING = threading.Lock()
 
 _SEP = "\x1f"  # unit separator — a session name cannot contain it
 
@@ -71,11 +75,12 @@ def capture(session: str) -> str | None:
 def type_line(session: str, line: str) -> bool:
     """Type one line, then Enter — two calls, because `-l` would type `Enter`
     as five letters. `--` ends send-keys' options so a leading `-` is text."""
-    for command in (
-        ["tmux", "send-keys", "-t", pane_target(session), "-l", "--", line],
-        ["tmux", "send-keys", "-t", pane_target(session), "Enter"],
-    ):
-        code, _out, _err = run_bounded(command)
-        if code != 0:
-            return False
+    with _TYPING:
+        for command in (
+            ["tmux", "send-keys", "-t", pane_target(session), "-l", "--", line],
+            ["tmux", "send-keys", "-t", pane_target(session), "Enter"],
+        ):
+            code, _out, _err = run_bounded(command)
+            if code != 0:
+                return False
     return True
