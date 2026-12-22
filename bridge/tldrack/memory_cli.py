@@ -18,6 +18,15 @@ so a script reads `code` and `current` without parsing prose. The exit is non-ze
 `observe TEXT` is the one-command finding: a new key `observations/<unique id>` in the rack scope (the operator's
 MEMORY section lists that prefix first), created with `if_rev: 0` so it can never land on another record. Its key is
 the one line on stdout.
+
+`finding` SENDS A STRUCTURED REPORT to `/findings` (the wire and its bounds: `findings.py`), and is safe to repeat. Its
+retry id is the digest of the report, so the same report has the same id in every run, and the store keeps one finding
+per id. The id is on stderr BEFORE anything is sent: a lost answer, or a killed command, still leaves it. `--retry-id`
+sends it by hand, for an agent whose second try may not be word for word the first: then the bridge refuses the other
+body and names what it saved, where a new id would have made a second finding. The command itself sends once.
+
+UNSAVED IS SAID. Only a receipt is a save. Everything else exits 1 with a line that starts with `unsaved` or, when the
+answer was lost, `not confirmed`, then the one thing that is safe to do next (`FINDING_NEXT`).
 """
 
 from __future__ import annotations
@@ -29,11 +38,22 @@ import sys
 import time
 import urllib.parse
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, NoReturn
 
 import click
 
-from tldrack.mission_cli import BridgeRefused, call
+from tldrack.findings import (
+    FINDING_BODY_MAX_BYTES,
+    FINDING_ID_RE,
+    FINDING_REFUSALS,
+    FINDING_SUBMISSION_MAX_BYTES,
+    FINDINGS_ROUTE,
+    FindingRefused,
+    FindingSubmission,
+    submission_request,
+)
+from tldrack.mission_cli import BridgeRefused, MissingRoute, call
 from tldrack.shared_memory import MEMORY_LIST_DEFAULT, MEMORY_LIST_MAX, MEMORY_REV_MAX, MEMORY_ROUTE, MEMORY_SCOPES
 
 #: The exit of a write refused for a stale rev: reread, then decide. Every other refusal exits 1.
@@ -43,6 +63,35 @@ OBSERVATIONS_PREFIX = "observations/"
 #: Fresh ids `observe` tries before giving up. A collision is a refused create (`if_rev: 0`), never an overwrite.
 OBSERVE_ATTEMPTS = 3
 MISSING_ROUTE = "this bridge has no shared memory yet: restart it"
+MISSING_FINDINGS_ROUTE = "this bridge is older than findings: it takes them once the operator restarts it"
+
+#: What a session hears once per conversation while Shared memory is on (`main.py` `_handle_hook`, `finding_context`).
+#: The report's form is the command's own help, read only by an agent that has something to report.
+FINDING_CUE = (
+    "Shared memory is on for this rack. If you notice a bug outside your task, record it once "
+    "(`tldrack memory finding --help` shows how); do not act on it."
+)
+FINDING_EXAMPLE = (
+    '{"description": "what is wrong", "impact": "what it costs", "evidence": [{"text": "what you saw"}],'
+    ' "next_check": "how to confirm it"}'
+)
+#: What an agent does with a finding it could not store: nothing else will tell the operator.
+HANDOFF = "Say in your reply that the bug is not recorded, and what you saw."
+#: The next step after each of the bridge's refusals (`FINDING_REFUSALS`). RETRY stands for the command that sends the
+#: same id, SAVED_ID for the finding a conflict names.
+FINDING_NEXT: Mapping[str, str] = MappingProxyType(
+    {
+        "off": f"only the operator switches it on; after that, `RETRY` with the same JSON is safe. {HANDOFF}",
+        "full": f"nothing makes room, so do not send it again. {HANDOFF}",
+        "no_writer": f"a finding comes from a rack session's own pane, so do not send it again from here. {HANDOFF}",
+        "invalid": f"correct the JSON and run it again: {FINDING_EXAMPLE}",
+        "unknown_finding": '"repeats" names no finding: correct it, or leave it out, and run it again without --retry-id',
+        "submission_conflict": "the first report under this retry id is saved, as SAVED_ID. Do not send this one again;"
+        ' to add what is new, send it without --retry-id and with "repeats": "SAVED_ID"',
+    }
+)
+#: The placeholder `retry_id_of` hashes a report under. Another value would give every report another retry id.
+UNNAMED_SUBMISSION = "unnamed-report"
 
 
 class MemoryCommandFailed(click.ClickException):
@@ -259,3 +308,93 @@ def observe_command(text: str, scope: str) -> None:
         flag = "" if scope == "rack" else f" --scope {scope}"
         click.echo(f"rev {record['rev']} in the {scope} scope: reread with `tldrack memory get {record['key']}{flag}`", err=True)
         return
+
+
+# ── finding ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def unsaved(message: str, next_step: str, envelope: Mapping[str, Any] | None = None, *, said: str = "unsaved") -> NoReturn:
+    """End the command: this report is not known to be stored, why, and what is safe to do about it."""
+    raise MemoryCommandFailed([f"{said}: {message}", next_step], envelope or {"ok": False, "error": message})
+
+
+def read_report() -> dict[str, Any]:
+    """The report on stdin: one JSON object, and never more of it read than the route would take."""
+    raw = sys.stdin.buffer.read(FINDING_BODY_MAX_BYTES + 1)
+    if len(raw) > FINDING_BODY_MAX_BYTES:
+        unsaved(f"a report is at most {FINDING_SUBMISSION_MAX_BYTES} bytes", "shorten it and run it again")
+    try:
+        report = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):  # RecursionError: brackets nested past what the parser follows
+        report = None
+    if not isinstance(report, dict):
+        unsaved("the report is one JSON object on stdin", FINDING_NEXT["invalid"])
+    if "submission_id" in report:
+        unsaved("submission_id is not a field of the report: pass it as --retry-id", FINDING_NEXT["invalid"])
+    return report
+
+
+def retry_id_of(report: Mapping[str, Any]) -> str:
+    """The id this report has in every run: a digest of what it says, whatever its spacing or field order."""
+    return f"r-{submission_request({**report, 'submission_id': UNNAMED_SUBMISSION}).digest()[:32]}"
+
+
+def submit(submission: FindingSubmission) -> dict[str, Any]:
+    """Send it once, and return the bridge's receipt. Anything but a receipt ends the command."""
+    retry = f"tldrack memory finding --retry-id {submission.submission_id}"
+    again = f"Run `{retry}` once more with the same JSON: it is never stored twice. If that is no save either: {HANDOFF}"
+    unconfirmed = f"It may be stored or not. {again}"
+    try:
+        receipt = call(FINDINGS_ROUTE, json.loads(submission.canonical()), missing=MISSING_FINDINGS_ROUTE)
+    except BridgeRefused as err:
+        if err.code is not None and err.code in FINDING_NEXT:
+            next_step = FINDING_NEXT[err.code].replace("RETRY", retry).replace("SAVED_ID", str(err.body.get("id")))
+            unsaved(err.message, next_step, err.body)
+        if err.status < 500 or err.code in FINDING_REFUSALS:
+            unsaved(err.message, f"do not send it again. {HANDOFF}", err.body)
+        unsaved(err.message, unconfirmed, err.body, said="not confirmed")  # it broke while answering
+    except MissingRoute as err:
+        unsaved(err.message, f"do not send it again before that. {HANDOFF}")
+    except click.ClickException as err:  # no answer, or one that is not JSON
+        if isinstance(getattr(err.__cause__, "reason", None), ConnectionRefusedError):
+            unsaved(err.message, f"No bridge is listening, so nothing was sent. {again}")
+        unsaved(err.message, unconfirmed, said="not confirmed")
+    held = receipt if isinstance(receipt, dict) else {}
+    if held.get("ok") is not True or not FINDING_ID_RE.fullmatch(str(held.get("id"))):
+        unsaved("the bridge's answer is not a receipt", unconfirmed, said="not confirmed")
+    return held
+
+
+@memory.command(name="finding")
+@click.option("--retry-id", default=None, help="The retry id an earlier run printed: sends the same report again, safely.")
+def finding_command(retry_id: str | None) -> None:
+    """Record one bug you noticed outside your task, for the operator. Prints its id.
+
+    The report is JSON on stdin:
+
+    \b
+    tldrack memory finding <<'JSON'
+    {"description": "Renaming a board drops its label",
+     "impact": "The board's row is empty until it is named again",
+     "evidence": [{"text": "Renamed a board, reloaded: no label"}],
+     "next_check": "Rename any board and reload"}
+    JSON
+
+    All four are needed. An evidence item may add "link", an https link. If this is another sighting of a finding you
+    know, add "repeats" with its id.
+
+    Report something concrete that you saw, with nothing private in it. Recording it is all: do not act on it. With
+    nothing to report, run nothing.
+
+    The retry id is printed first. After a lost answer, run the same command again with --retry-id: the report is stored
+    once. If the command says unsaved, say so in your reply.
+    """
+    report = read_report()
+    try:
+        submission = submission_request({**report, "submission_id": retry_id_of(report) if retry_id is None else retry_id})
+    except FindingRefused as refusal:
+        unsaved(refusal.message, FINDING_NEXT["invalid"], refusal.reply())
+    click.echo(f"retry id: {submission.submission_id}", err=True)
+    receipt = submit(submission)
+    click.echo(receipt["id"])
+    click.echo("saved already, by an earlier send of this report" if receipt.get("replayed") else "saved", err=True)

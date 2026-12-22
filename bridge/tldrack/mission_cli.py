@@ -109,9 +109,10 @@ def call(
     headers = {"Content-Type": "application/json", **(headers or {})}
     if os.environ.get("TMUX_PANE"):
         headers["X-VC-Pane"] = os.environ["TMUX_PANE"]
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{status_port()}{path}", data=json.dumps(body).encode() if body is not None else None, headers=headers
-    )
+    # UTF-8, not \u escapes: a route caps the body's bytes, and an escape triples most scripts (a lone surrogate, which
+    # the bridge's own checks refuse, still arrives as one).
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8", "surrogatepass") if body is not None else None
+    request = urllib.request.Request(f"http://127.0.0.1:{status_port()}{path}", data=data, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())

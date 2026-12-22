@@ -209,8 +209,9 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         BRIDGE,
         "Shared memory",
         "Experimental. Lets the rack's agents keep small notes under a key (`tldrack memory`), shared by the "
-        "whole rack, one LEAD run or one session, and shows the rack's notes in a MEMORY section.",
-        "A table in the rack's database, written only when an agent records a note. The open MEMORY section rereads every 5 s.",
+        "whole rack, one LEAD run or one session, and shows the rack's notes in a MEMORY section. Each agent is told once "
+        "per conversation how to record a bug outside its task.",
+        "A table in the rack's database, written only when an agent records something. The open MEMORY section rereads every 5 s.",
         "`/memory` and `/findings` refuse every read and write and store nothing; there is no MEMORY section. Notes "
         "and findings already stored stay on disk for when it is back on.",
         lite=True,
