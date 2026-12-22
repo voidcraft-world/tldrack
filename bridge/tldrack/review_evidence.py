@@ -27,7 +27,9 @@ operator picks a commit, an artifact or the reply. Alone in the checkout, the tu
 says that they are not all of it. A file that changed during the turn and that no record explains is always named.
 
 NOTHING FOREIGN GOES IN. Where another session wrote in the same file, only the changed lines are shown, with no context,
-and in a commit only the hunks this conversation wrote. The rest is an omission with a path and no text.
+and in a commit only the hunks this conversation wrote. In a shared checkout every file of a commit is held to that,
+claimed by somebody or not: a session whose transcript is not read claims nothing. The rest is an omission with a path
+and no text.
 
 WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its checklist, git objects of its checkout,
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
@@ -75,6 +77,7 @@ from tldrack.transcript import (
     _result_text,
     closing_of,
     entry_epoch,
+    json_object,
     normalize_transcript_path,
     parse_entries,
     read_test_result,
@@ -196,20 +199,28 @@ def one_line(text: str, longest: int = LINE_MAX) -> str:
     return flat.rstrip() + "…"
 
 
-_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z ]+-----|\Z)", re.DOTALL)
-_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/\s:@]*:[^@\s/]+@", re.IGNORECASE)
+# Every pattern is linear in the text: a file may be FILE_MAX_BYTES of anything, and it is scrubbed before it is cut. A
+# repeat that can fail is bounded, or can start in one place only.
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,40}-----.*?(?:-----END [A-Z ]+-----|\Z)", re.DOTALL)
+_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@]*:[^@\s/]+@", re.IGNORECASE)
 _KNOWN_TOKEN = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[\w-]{16,}|sk-[A-Za-z0-9_-]{16,}"
     r"|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{20,}"
-    r"|tskey-[\w-]{16,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?|\d{8,10}:AA[\w-]{33})"
+    r"|tskey-[\w-]{16,}|(?<!-)eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?|\d{8,10}:AA[\w-]{33})"
 )
 _BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE)
 _ASSIGNED = re.compile(
-    r"([\w.-]*(?:token|secret|passw(?:or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))[\w.-]*"
-    r"[\"']?\s*(?:=>|[:=])\s*)"
-    r"(\"[^\"\n]{6,}\"|'[^'\n]{6,}'|[A-Za-z0-9_+/=-]{16,}(?![\w(.\[]))",
+    r"((?:token|secret|passw(?:or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))[\w.-]{0,64}"
+    r"(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20})"
+    r"(\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'|[^\s\"'`,;(){}\[\]<>\\]{6,})",
     re.IGNORECASE,
 )
+_PASSWORD = re.compile(r"passw|passphrase", re.IGNORECASE)
+#: A value that is only a place for one: `${NAME}`, `<your password>`, `{{ name }}`, `%(name)s`.
+_TEMPLATE = re.compile(r"\$\{?\w+\}?|<[^<>]+>|\{\{[^{}]*\}\}|\{\w*\}|%\(\w+\)s|%\w+%|%s")
+#: A value read from somewhere else: `config.password2`, `process.env.DB_PASSWORD_1`.
+_LOOKUP = re.compile(r"(?:process|os|self|this|config|settings|options|opts|env|req|request|args|props)(?:\.\w+)+")
+_KEYLIKE = re.compile(r"[A-Za-z0-9_+/=-]{16,}")
 _LONG = re.compile(r"(?<![\w+/=.-])[A-Za-z0-9+/_=-]{32,}(?![\w+/=-])")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 _HEX = re.compile(r"[0-9a-f]+", re.IGNORECASE)
@@ -223,13 +234,29 @@ def _bits(text: str) -> float:
 
 def _assigned(match: re.Match[str]) -> str:
     name, value = match.group(1), match.group(2)
-    if value[0] in "\"'":
-        inner = value[1:-1]
-        words = any(char.isspace() for char in inner) and not re.search(r"passw|passphrase", name, re.IGNORECASE)
-        if inner[0] in "$<{%" or words or REDACTED in inner:
-            return match.group()
-        return f"{name}{value[0]}{REDACTED}{value[0]}"
-    return f"{name}{REDACTED}" if re.search(r"\d", value) and re.search(r"[A-Za-z]", value) else match.group()
+    password = _PASSWORD.match(name) is not None
+    quoted = re.match(r"\\*[\"']", value)
+    if quoted:
+        mark = quoted.group()
+        inner = value[len(mark) : -1].rstrip("\\")
+        rest = inner.replace(REDACTED, "").strip()
+        words = any(char.isspace() for char in rest) and not password
+        kept = _TEMPLATE.fullmatch(inner) or words or rest.lower() in ("", "bearer", "basic", "token")
+        return match.group() if kept else f"{name}{mark}{REDACTED}{mark}"
+    after = match.string[match.end() : match.end() + 1]
+    if password:
+        plain = (
+            _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or after in ("(", "[") or re.fullmatch(r"[A-Za-z_.]+", value)
+        )
+        return match.group() if plain else f"{name}{REDACTED}"
+    key = _KEYLIKE.match(value)
+    if key is None:
+        return match.group()
+    after = (value[key.end() :] + after)[:2]
+    code = after[:1] in ("(", "[") or re.match(r"\.\w", after)
+    if code or not re.search(r"\d", key.group()) or not re.search(r"[A-Za-z]", key.group()):
+        return match.group()
+    return f"{name}{REDACTED}{value[key.end() :]}"
 
 
 def _long(match: re.Match[str]) -> str:
@@ -512,17 +539,19 @@ def _created_hunk(content: str) -> tuple[_Hunk, ...]:
 def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
     """Every edit and Bash call of the main thread, joined to its result. Pure. A subagent's own calls are in another
     transcript: what it changed is a change nobody here explains, and is named as one."""
-    record, calls = _Record(), {}
+    record, calls, seen = _Record(), {}, set()
     for at, entry in enumerate(entries):
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
-        if entry.get("isSidechain") or not isinstance(content, list):
+        # Claude Code also logs what it sent to the model: an entry of another type that repeats the messages.
+        if entry.get("type") not in ("assistant", "user") or entry.get("isSidechain") or not isinstance(content, list):
             continue
         when = entry_epoch(entry.get("timestamp")) or 0.0
         for block in content:
             if not isinstance(block, dict):
                 continue
-            if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+            if block.get("type") == "tool_use" and isinstance(block.get("id"), str) and block["id"] not in seen:
+                seen.add(block["id"])
                 given = block.get("input")
                 calls[block["id"]] = (at, block.get("name"), given if isinstance(given, dict) else {}, when)
             elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
@@ -536,12 +565,24 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
     return record
 
 
-#: A here-document's body: text a command writes, where a `git commit` or a test runner is only a word.
-_HEREDOC = re.compile(r"(<<-?[ \t]*([\"']?)(\w+)\2[^\n]*\n).*?^[ \t]*\3[ \t]*$", re.DOTALL | re.MULTILINE)
+_HERE = re.compile(r"<<-?[ \t]{0,8}([\"']?)(\w{1,64})\1")
 
 
 def _shell(command: str) -> str:
-    return _HEREDOC.sub(lambda m: f"{m.group(1)}[…]\n{m.group(3)}", command)
+    """A command without the bodies of its here-documents: text it writes, where a `git commit` or a test runner is only
+    a word."""
+    lines, out, at = command.split("\n"), [], 0
+    ends = {line.strip(" \t"): number for number, line in enumerate(lines)}  # the last place each line stands
+    while at < len(lines):
+        out.append(lines[at])
+        at += 1
+        opened = _HERE.search(out[-1])
+        if opened and ends.get(opened.group(2), -1) >= at:
+            while lines[at].strip(" \t") != opened.group(2):
+                at += 1
+            out += ["[…]", lines[at]]
+            at += 1
+    return "\n".join(out)
 
 
 def _fold_result(
@@ -749,14 +790,15 @@ class _Commit:
 class _Others:
     """What other sessions did in this checkout, as far as their own transcripts say: paths and times, never text."""
 
-    #: Another live session works in the same checkout, or one wrote there during the turn.
+    #: Another live session works in the same checkout, one wrote there during the turn, or one's record of that time
+    #: could not be read: then nobody can say that it did not.
     shared: bool = False
     wrote: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     commits: list[tuple[float, float]] = field(default_factory=list)
 
 
-def _others(sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: _Session, began: float) -> _Others:
-    others = _Others()
+def _others(sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: _Session, turn: _Turn) -> _Others:
+    others, began = _Others(), turn.began
     if session.root is None:
         return others
     beside = set()
@@ -764,16 +806,27 @@ def _others(sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: 
         if row.get("live", True) and _lineage_of(row) != session.lineage and _workspace(row)[0] == session.root:
             others.shared = True
             beside.add(row.get("session"))
-    # A session that has ended is in no live row and may still have written here during the turn.
+    # A session that has ended is in no live row and may still have written here during the turn; before it, too, when the
+    # turn committed what it found.
+    committed = any(COMMIT_COMMAND_RE.search(command.command) for command in turn.commands)
     needle = json.dumps(session.root, ensure_ascii=False)[1:-1].encode("utf-8")
     for name, path in sources.transcripts.paths().items():
         if name == session.name or path == session.transcript:
             continue
         try:
-            if name not in beside and os.stat(path).st_mtime < began:
+            recent = name in beside or os.stat(path).st_mtime >= began
+            if not recent and not committed:
                 continue
-            lines, _ = _tail(path, CLAIMS_MAX_BYTES)
+            lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
+        except FileNotFoundError:
+            continue  # cleaned up long after it was written
         except OSError:
+            others.shared = True
+            continue
+        if clipped and recent:
+            stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines) if entry)
+            others.shared |= next((stamp for stamp in stamps if stamp is not None), math.inf) > began
+        if name not in beside and not any(needle in line for line in lines):
             continue
         # A result names the file; the call it answers may hold only a relative command.
         record = _record_of(
@@ -814,6 +867,11 @@ class _Part:
     omissions: list[Omission] = field(default_factory=list)
     #: More files than one packet has places for: none was read, and no scope with this part fits.
     crowded: bool = False
+
+    @property
+    def emptied(self) -> bool:
+        """Nothing is left of it, and at least one thing was somebody else's."""
+        return not self.items and any(reason == "unrelated" for _, _, reason in self.omissions)
 
     def leave_out(self, kind: str, label: str, reason: str) -> None:
         self.omissions.append((kind, label, reason))
@@ -864,7 +922,7 @@ class _Capture:
         return digest_of("\n".join(lines))
 
 
-def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None) -> _Capture:
+def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None, strict: bool | None = None) -> _Capture:
     """One whole reading of a session's finished turn: the current one, or an older one by its id (`check_freshness`)."""
     rows = list(sources.rows())
     session = _session_of(sources, _live_row(rows, lineage), lineage)
@@ -890,7 +948,7 @@ def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None) -
         raise _NoTurn("no_turn")
     capture = _Capture(session, turn.later, turn.partial, asked, tasks, reply)
     if not turn.partial:
-        _Work(sources, rows, session, turn, capture).collect()
+        _Work(sources, rows, session, turn, capture, strict).collect()
         _hints(sources, session, turn, capture)
     return capture
 
@@ -928,16 +986,24 @@ class _Work:
     """What one turn changed, tested and delivered (module note § WHOSE EDIT IS IT)."""
 
     def __init__(
-        self, sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: _Session, turn: _Turn, into: _Capture
+        self,
+        sources: ReviewSources,
+        rows: Sequence[Mapping[str, Any]],
+        session: _Session,
+        turn: _Turn,
+        into: _Capture,
+        strict: bool | None = None,
     ) -> None:
         self.session, self.turn, self.into = session, turn, into
         self.root = session.root or ""
         self._git = sources.git
-        self.others = _others(sources, rows, session, turn.began)
+        self.others = _others(sources, rows, session, turn)
         self.head = self._ask("rev-parse", "--verify", "HEAD")
         #: Path → its two status letters. None: git could not say.
         self.dirty = self._status() if session.git else {}
         self.unclear_commit = False
+        #: Whether a commit's files are held to what this conversation wrote (module note § NOTHING FOREIGN GOES IN).
+        self.strict = self.others.shared if strict is None else strict
 
     def _ask(self, *args: str) -> str | None:
         out = self._git(self.root, *args) if self.session.git else None
@@ -969,7 +1035,9 @@ class _Work:
             self.into.loose.leave_out("change", f"{count} outside this session's workspace", "unreadable")
         commits = self._commits()
         for commit in commits:
-            self.into.commits.append((commit, self._commit_part(commit)))
+            part = self._commit_part(commit)
+            self.into.commits.append((commit, part))
+            self.into.ambiguous |= part.emptied  # none of it is known to be this turn's: whose turn is it then?
         loose = {}
         for path, made in edits.items():
             # What a commit of this turn holds is that commit's evidence, not the file's.
@@ -1043,7 +1111,7 @@ class _Work:
             if keeps_secrets(path):
                 part.leave_out(kind, label, "secret")
                 continue
-            foreign = path in self.others.wrote
+            foreign = self.strict or path in self.others.wrote
             context = 0 if foreign else CONTEXT_LINES
             out = self._git(
                 self.root, "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--no-color",
@@ -1203,7 +1271,10 @@ class _Work:
                 part.leave_out("test_result", label, "missing")
                 continue
             passed = read_test_result(last.text, errored=last.errored)
-            head = [f"$ {_cut(_plain(last.command), 1000, tail_only=False)[0]}"]
+            typed = scrub(_plain(last.command))  # whole, before it is cut
+            if typed.count(REDACTED) > last.command.count(REDACTED):
+                part.leave_out("test_result", label, "secret")
+            head = [f"$ {_cut(typed, 1000, tail_only=False)[0]}"]
             head.append(f"Read as: {'passed' if passed else 'unclear' if passed is None else 'failed'}")
             if len(ran) > 1:
                 head.append(f"The last of {len(ran)} runs of this command in the turn.")
@@ -1232,7 +1303,8 @@ class _Work:
         for path in named[NAMED_TESTS_MAX:]:
             self.into.runs.leave_out("test", self._label(path), "too_large")
         for path in named[:NAMED_TESTS_MAX]:
-            if path in self.others.wrote or path in (self.dirty or ()):
+            swept = self.others.shared and any(path in commit.files for commit in commits)
+            if swept or path in self.others.wrote or path in (self.dirty or ()):
                 # Not what ran, or not ours to show: the committed text may hold what another session wrote.
                 self.into.runs.leave_out("test", self._label(path), "unrelated" if self.others.shared else "missing")
                 continue
@@ -1327,7 +1399,9 @@ def _narrower(capture: _Capture) -> list[tuple[str, str, str, str]]:
     shared = "another session works in this checkout" if capture.ambiguous else "the whole turn does not fit one review"
     out = []
     only = len(capture.commits) == 1
-    for commit, _ in reversed(capture.commits):
+    for commit, part in reversed(capture.commits):
+        if part.emptied:
+            continue  # only its message is this turn's: nothing to review in it
         includes = "The commit this turn made" if only else f"Commit {commit.sha[:12]} of this turn"
         out.append(
             ("commit", commit.sha, includes, f"Uncommitted edits: {shared}" if only else f"The turn's other changes: {shared}")
@@ -1469,13 +1543,29 @@ def check_freshness(sources: ReviewSources, target: object, digest: str | None =
             return stale("revision", now)
     if capture.later:
         return stale("turn", revision)
-    if digest is not None:
-        try:
-            if evidence_digest(_packet(capture, wanted["scope"], revision)[0]["evidence"]) != digest:
-                return stale("evidence", revision)
-        except _TooLarge:
-            return stale("evidence", revision)
+    if digest is not None and not _same_evidence(sources, capture, wanted, digest):
+        return stale("evidence", revision)
     return {"state": "current", "checked_at": checked_at}
+
+
+def _same_evidence(sources: ReviewSources, capture: _Capture, target: Json, digest: str) -> bool:
+    """Whether the target's packet still has this digest. A commit is shown in fewer lines while another session shares the
+    checkout, so one that came or went since is tried both ways: it is not a change of the work."""
+
+    def same(one: _Capture) -> bool:
+        try:
+            return evidence_digest(_packet(one, target["scope"], target["revision"])[0]["evidence"]) == digest
+        except _TooLarge:
+            return False
+
+    if same(capture):
+        return True
+    if not capture.commits:
+        return False
+    try:
+        return any(same(_capture(sources, target["lineage"], target["turn"], strict)) for strict in (True, False))
+    except (EvidenceRefused, _NoTurn):
+        return False
 
 
 def _revision_now(sources: ReviewSources, capture: _Capture, scope: str, revision: str) -> str | None:

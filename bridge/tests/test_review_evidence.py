@@ -365,6 +365,29 @@ def test_a_count_with_nothing_behind_it_is_named(rack: Rack, monkeypatch: pytest
     assert texts(pinned, "test_result") == {} and ("A test run of this turn", "missing") in omitted(pinned)
 
 
+def test_a_call_the_transcript_repeats_is_one_call(rack: Rack) -> None:
+    a = rack.agent()
+    rack.agent("rs-dev-b", B)  # shared, so an edit counted twice would not come off and would narrow the offer
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    sha = a.commit("-a")
+    a.edit("src/rename.ts", "line 3\n", "line three\n")
+    # Claude Code logs what it sent to the model as entries of their own: the same messages, with no time.
+    lines = [json.loads(line) for line in a.transcript.read_text(encoding="utf-8").splitlines()]
+    for kind in ("api-request-blob", None):
+        for entry in lines[1:]:
+            copy = {"type": kind or entry["type"], "sessionId": a.conversation, "message": entry["message"]}
+            copy |= {"toolUseResult": entry.get("toolUseResult")}
+            with a.transcript.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(copy) + "\n")
+    a.say("Changed.")
+    pinned = rack.pin()
+    assert omitted(pinned) == set() and len(texts(pinned, "change")) == 1
+    changes = [item["text"] for item in pinned.packet["evidence"] if item["kind"] == "change"]
+    assert ["twenty" in text for text in changes] == [True, False] and "+line three" in changes[1]
+    assert {"from": "commit", "commit": sha, "path": "src/rename.ts"} in pinned.provenance.values()
+
+
 def test_a_word_in_a_here_document_is_not_a_run(rack: Rack) -> None:
     a = rack.agent()
     a.ask("Write a script")
@@ -575,6 +598,115 @@ def test_a_commit_that_swept_in_another_sessions_work_shows_only_ours(rack: Rack
     pinned = rack.pin()
     assert texts(pinned, "change") == {"src/rename.ts": "@@ -20 +20 @@\n-line 20\n+line twenty"}
     assert omitted(pinned) == {("src/rename.ts", "unrelated"), ("src/board.ts", "unrelated")}
+
+
+def test_a_commit_beside_a_session_nobody_can_read_shows_only_ours(rack: Rack) -> None:
+    a = rack.agent()
+    rack.agent("rs-dev-b", B)  # a live row, no transcript: a Codex session, say
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    (rack.repo / "src/board.ts").write_text(BASE.replace("line 9\n", f"{FOREIGN}\n"), encoding="utf-8")
+    a.commit("-a")
+    a.say("Changed.")
+    pinned = rack.pin()
+    assert set(texts(pinned, "change")) == {"src/rename.ts"}
+    assert omitted(pinned) == {("src/board.ts", "unrelated")}
+
+
+def test_a_commit_with_nothing_of_ours_is_not_offered(rack: Rack) -> None:
+    a = rack.agent()
+    rack.agent("rs-dev-b", B)
+    a.ask("Commit it")
+    (rack.repo / "src/board.ts").write_text(BASE.replace("line 9\n", f"{FOREIGN}\n"), encoding="utf-8")
+    sha = a.commit("-a")
+    a.say("Committed.")
+    offer = rack.offer()
+    assert offer["state"] == "narrow" and offer["why"] == "shared_checkout"
+    assert [one["target"]["scope"] for one in offer["choices"]] == ["reply"]
+    pinned = rack.pin(choice(offer, "reply"))
+    with pytest.raises(EvidenceRefused) as refused:
+        collect_evidence(rack.sources, {**pinned.packet["target"], "scope": "commit", "revision": sha})
+    assert refused.value.code == "stale_target"
+
+
+def test_a_commit_alone_in_the_checkout_is_shown_whole(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Commit it")
+    (rack.repo / "src/board.ts").write_text(BASE.replace("line 9\n", "line nine\n"), encoding="utf-8")
+    a.commit("-a")
+    a.say("Committed.")
+    pinned = rack.pin()
+    assert " line 8\n-line 9\n+line nine\n line 10" in texts(pinned, "change")["src/board.ts"] and omitted(pinned) == set()
+
+
+def test_a_commit_that_swept_in_what_nobody_explains_shows_only_ours(rack: Rack) -> None:
+    a = rack.agent()
+    rack.agent("rs-dev-b", B)  # its transcript is not read, so it claims nothing
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    file = rack.repo / "src/rename.ts"
+    file.write_text(file.read_text(encoding="utf-8").replace("line 24\n", f"{FOREIGN}\n"), encoding="utf-8")
+    (rack.repo / "tests").mkdir()
+    (rack.repo / "tests/other.test.ts").write_text(FOREIGN, encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    a.commit()
+    a.call("Bash", {"command": "npx vitest run tests/other.test.ts"}, "1 passed", {"stdout": "1 passed"})
+    a.say("Changed.")
+    pinned = rack.pin()
+    assert texts(pinned, "change") == {"src/rename.ts": "@@ -20 +20 @@\n-line 20\n+line twenty"}
+    assert omitted(pinned) == {("src/rename.ts", "unrelated"), ("tests/other.test.ts", "unrelated")}
+
+
+def test_what_a_session_left_behind_before_the_turn_is_not_ours_once_committed(rack: Rack) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    b.edit("src/board.ts", "line 9\n", f"{FOREIGN}\n")
+    b.row["live"] = False
+    os.utime(b.transcript, (time.time() - 900, time.time() - 900))
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.commit("-a")
+    a.say("Changed.")
+    assert omitted(rack.pin()) == {("src/board.ts", "unrelated")}
+
+
+@pytest.mark.parametrize("why", ["unreadable", "clipped"])
+def test_a_record_that_cannot_be_read_is_not_a_record_of_nothing(rack: Rack, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    (rack.repo / "src/board.ts").write_text(FOREIGN, encoding="utf-8")
+    b.say("x" * 5000)
+    b.say("Done.")
+    a.say("Changed.")
+    b.row["live"] = False
+    assert rack.offer()["state"] == "ready"
+    read = evidence._tail
+
+    def tail(path: str, most: int) -> tuple[list[bytes], bool]:
+        if path == str(b.transcript) and why == "unreadable":
+            raise PermissionError
+        return read(path, most)
+
+    monkeypatch.setattr(evidence, "_tail", tail)
+    monkeypatch.setattr(evidence, "CLAIMS_MAX_BYTES", 1000)
+    assert rack.offer()["state"] == "narrow"
+
+
+def test_a_session_that_comes_or_goes_does_not_make_a_commit_stale(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.commit("-a")
+    a.say("Changed.")
+    alone = rack.pin()
+    b = rack.agent("rs-dev-b", B)
+    shared = rack.pin()
+    assert alone.digest != shared.digest
+    assert check_freshness(rack.sources, alone.packet["target"], alone.digest)["state"] == "current"
+    b.row["live"] = False
+    assert check_freshness(rack.sources, shared.packet["target"], shared.digest)["state"] == "current"
 
 
 def test_a_test_another_session_wrote_is_not_read_for_ours(rack: Rack) -> None:
@@ -814,6 +946,30 @@ def test_a_secret_split_by_a_cut_does_not_survive_in_part(rack: Rack) -> None:
     assert TOKEN[:12] not in reply
 
 
+def test_a_secret_in_a_long_command_does_not_survive_its_cut(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Test it")
+    head = len(evidence.CUT_MARK.encode())
+    for at in ((1000 - head) * 2 // 3 - 12, 990):
+        command = "pytest -q " + "x " * ((at - 10) // 2) + TOKEN + " y" * 900
+        a.call("Bash", {"command": command}, "1 passed", {"stdout": "1 passed"})
+    a.say("Tested.")
+    pinned = rack.pin()
+    assert TOKEN[:8] not in json.dumps(pinned.packet) and TOKEN[-8:] not in json.dumps(pinned.packet)
+    assert "secret" in {reason for _, reason in omitted(pinned)}
+
+
+@pytest.mark.parametrize(
+    "unit", ["a", "a.", "a-", "eyJ-", "token", "token=", "token='", "PRIVATE KEY ", "a://", "basic ", "<<x\n"]
+)
+def test_a_file_of_anything_is_scrubbed_in_time(unit: str) -> None:
+    text = "-----BEGIN " + (unit * evidence.FILE_MAX_BYTES)[: evidence.FILE_MAX_BYTES // 4] + "("
+    began = time.process_time()
+    scrub(text)
+    evidence._shell(text)
+    assert time.process_time() - began < 5, "the time grows faster than the text"
+
+
 @pytest.mark.parametrize(
     "code",
     [
@@ -826,6 +982,11 @@ def test_a_secret_split_by_a_cut_does_not_survive_in_part(rack: Rack) -> None:
         "a0a0a0a0-0000-4000-8000-00000000000a",
         "a basic understanding of tokens",
         "password: string;",
+        "password = config.password2",
+        "password = read_password1(stream)",
+        'password: "${DB_PASSWORD}"',
+        'password: "<your password>"',
+        "token: abcdef1234567890.decode()",
     ],
 )
 def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
@@ -838,6 +999,13 @@ def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
         'password: "hunter2-and-more"',
         '"client_secret": "abcdef123456"',
         "SESSION_TOKEN=abc123def456ghi789",
+        "https://example.com/?token=abc123def456ghi789&page=2",
+        "password=hunter2",
+        "DB_PASSWORD: s3cr3t!x",
+        'password: "$tr0ng-one"',
+        'password: "{odd}1234"',
+        '{\\"password\\": \\"hunter2x\\"}',
+        'password = "with \\"quotes\\" in"',
         "-----BEGIN " + "RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
         "eyJhbGciOiJI" + ".eyJzdWIiOiIx" + ".abc",
         "key " + "ab12" * 16,
