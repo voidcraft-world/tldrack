@@ -15,7 +15,7 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
-import { REVIEW_LIST_USD_MAX, REVIEW_MODELS, REVIEW_TIMEOUT_SECONDS, REVIEW_TURNS_MAX } from '../src/reviews.ts';
+import * as reviews from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
 /**
@@ -131,12 +131,12 @@ describe('the Python twins', () => {
 
   it('review limits: bridge/tldrack/claude_cli.py models, time and price, and headless.py turns', () => {
     const cli = python('bridge/tldrack/claude_cli.py');
-    assert.deepEqual(tuple(cli, 'MODEL_ALIASES'), [...REVIEW_MODELS]);
-    assert.equal(integer(cli, 'CALL_TIMEOUT_SECONDS'), REVIEW_TIMEOUT_SECONDS);
+    assert.deepEqual(tuple(cli, 'MODEL_ALIASES'), [...reviews.REVIEW_MODELS]);
+    assert.equal(integer(cli, 'CALL_TIMEOUT_SECONDS'), reviews.REVIEW_TIMEOUT_SECONDS);
     const price = /^MAX_TURN_BUDGET_USD\s*=\s*([\d.]+)$/m.exec(cli);
     assert.ok(price, 'MAX_TURN_BUDGET_USD is not a number literal any more: update this pin');
-    assert.equal(Number(price[1]), REVIEW_LIST_USD_MAX);
-    assert.ok(REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
+    assert.equal(Number(price[1]), reviews.REVIEW_LIST_USD_MAX);
+    assert.ok(reviews.REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
   });
 
   it('findings: bridge/tldrack/findings.py routes, bounds, patterns, transitions and refusals', () => {
@@ -159,5 +159,30 @@ describe('the Python twins', () => {
       { from: [...from!.matchAll(/"(\w+)"/g)].map((m) => m[1]!), to: to! },
     ]);
     assert.deepEqual(Object.fromEntries(transitions), FINDING_TRANSITIONS);
+  });
+
+  it('stored reviews: bridge/tldrack/review_store.py bounds, patterns, states, reasons and refusals', () => {
+    const store = python('bridge/tldrack/review_store.py');
+    const bounds = {
+      REVIEW_REPORT_MAX_BYTES: reviews.REVIEW_REPORT_MAX_BYTES,
+      REVIEW_CONCERNS_MAX: reviews.REVIEW_CONCERNS_MAX,
+      REVIEW_EXCERPT_MAX_BYTES: reviews.REVIEW_EXCERPT_MAX_BYTES,
+      REVIEW_STORE_MAX: reviews.REVIEW_STORE_MAX,
+      REVIEW_STORE_MAX_BYTES: reviews.REVIEW_STORE_MAX_BYTES,
+      REVIEWS_PAGE_DEFAULT: reviews.REVIEWS_PAGE_DEFAULT,
+      REVIEWS_PAGE_MAX: reviews.REVIEWS_PAGE_MAX,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(store, name), value, name);
+    assert.equal(pattern(store, 'REVIEW_ID_RE'), reviews.REVIEW_ID_RE.source);
+    assert.equal(pattern(store, 'REVIEW_DIGEST_RE'), reviews.REVIEW_DIGEST_RE.source);
+    assert.deepEqual(tuple(store, 'REVIEW_STATES'), [...reviews.REVIEW_STATES]);
+    const reasons = /^REVIEW_INCOMPLETE_REASONS\b[^{]*\{([^}]*)\}/m.exec(store);
+    assert.ok(reasons, 'REVIEW_INCOMPLETE_REASONS is not a dict literal any more: update this pin');
+    assert.deepEqual(Object.fromEntries([...reasons[1]!.matchAll(/"(\w+)": "(\w+)"/g)].map((m) => [m[1]!, m[2]!])), { ...reviews.REVIEW_INCOMPLETE_REASONS });
+    const [, unsaved] = reviews.review_save_schema.options;
+    assert.deepEqual(tuple(store, 'REVIEW_UNSAVED_REASONS'), [...unsaved.shape.reason.options]);
+    const refusals = numbers(store, 'REVIEW_STORE_REFUSALS');
+    assert.deepEqual(Object.keys(refusals).sort(), ['full', 'unknown_review']);
+    for (const [code, status] of Object.entries(refusals)) assert.equal(status, reviews.REVIEW_REFUSALS[code as reviews.ReviewRefusal], code);
   });
 });
