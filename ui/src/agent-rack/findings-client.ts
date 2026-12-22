@@ -50,12 +50,14 @@ import {
     findings_query,
     type FindingAction,
     type FindingCounts,
+    type FindingDetailReply,
     type FindingEntry,
+    type FindingPageReply,
     type FindingRecord,
     type FindingRefusal,
     type FindingState,
 } from '@tldrack/schemas/findings.ts';
-import { plan_progress_schema, type PlanProgress } from '@tldrack/schemas/plan.ts';
+import type { PlanProgress } from '@tldrack/schemas/plan.ts';
 import type { MemoryRecord } from '@tldrack/schemas/shared-memory.ts';
 
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
@@ -172,13 +174,6 @@ export function parse_findings_command(value: unknown): FindingsCommand | null {
         return null;
     }
 }
-
-// Until the wire has `progress` (plan 2.3 owns it, in `schemas/src/findings.ts`): then this stub goes.
-const progress = plan_progress_schema.nullable().optional();
-const page_reply_schema = finding_page_reply_schema.safeExtend({ progress });
-const detail_reply_schema = finding_detail_reply_schema.safeExtend({ progress });
-type FindingPageReply = z.infer<typeof page_reply_schema>;
-type FindingDetailReply = z.infer<typeof detail_reply_schema>;
 
 // ── one read ─────────────────────────────────────────────────────────────────
 
@@ -374,7 +369,11 @@ function create_findings_browser(deps: BrowserDeps): Browser {
 
     /** A page that holds a finding the filter excludes is another question's answer. */
     async function read_page({ lineage, state }: HeldList, limit: number, before?: number): Promise<Read<FindingPageReply>> {
-        const result = await read(url(FINDINGS_ROUTE, findings_query({ lineage, state, limit, before })), page_reply_schema, do_fetch);
+        const result = await read(
+            url(FINDINGS_ROUTE, findings_query({ lineage, state, limit, before })),
+            finding_page_reply_schema,
+            do_fetch
+        );
         if (result.kind !== 'ok') return result;
         const asked = result.reply.findings.every(
             (finding) => (lineage === undefined || finding.source.lineage === lineage) && (state === undefined || finding.state === state)
@@ -383,7 +382,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
     }
 
     async function read_detail(id: string, before?: number): Promise<Read<FindingDetailReply>> {
-        const result = await read(url(FINDINGS_ROUTE, findings_query({ id, before })), detail_reply_schema, do_fetch);
+        const result = await read(url(FINDINGS_ROUTE, findings_query({ id, before })), finding_detail_reply_schema, do_fetch);
         if (result.kind !== 'ok' || result.reply.finding === null || result.reply.finding.id === id) return result;
         return { kind: 'failed', error: 'the bridge sent another finding' };
     }
