@@ -58,7 +58,7 @@ async function open_decisions(state: LeadState = waiting) {
     return page;
 }
 
-test('only the twice-confirmed option is submitted and the completed decision leaves the list', async () => {
+test('only the explicitly confirmed option is submitted and the completed decision leaves the list', async () => {
     const page = await open_decisions();
     const buttons = page.findAll('.lead__btn--option');
     await buttons[0].trigger('click');
@@ -66,7 +66,7 @@ test('only the twice-confirmed option is submitted and the completed decision le
     expect(post_decision).not.toHaveBeenCalled();
     vi.mocked(post_decision).mockResolvedValue({ ok: true, reopened: ['S2'] });
     vi.mocked(fetch_lead_state).mockResolvedValue({ runs: [] });
-    await buttons[1].trigger('click');
+    await page.get('.lead__confirm').trigger('click');
     await flushPromises();
     expect(post_decision).toHaveBeenCalledOnce();
     expect(vi.mocked(post_decision).mock.calls[0][1]).toEqual({ verb: 'answer', key: 'store', kind: 'option', answer: 'Database' });
