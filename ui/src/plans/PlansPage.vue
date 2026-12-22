@@ -37,6 +37,7 @@ import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
+import { parse_profiles } from '../engine/terminal/terminal-status-logic.ts';
 import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
 import {
     NEW_SESSION,
@@ -54,6 +55,7 @@ import {
     type PlanSessionRow,
     type PlanTile,
     type RunAs,
+    type RunAsProfile,
 } from './plans-model.ts';
 
 const POLL_MS = 4000;
@@ -84,6 +86,7 @@ const page = (name: string): string => new URL(name, window.location.href).href;
 const plans = ref<PlansState | null>(null);
 const lead = ref<LeadState | null>(null);
 const sessions = ref<PlanSessionRow[]>([]);
+const profiles = ref<RunAsProfile[]>([]);
 /** The operator has the script runner on for this rack. A read that did not answer keeps the last one. */
 const runner_on = ref(false);
 /** False once a poll came back empty-handed: an older bridge, or none. */
@@ -96,16 +99,20 @@ const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(n
 const copied = ref(false);
 
 async function poll(): Promise<void> {
-    const [next_plans, next_lead, next_sessions, next_runner] = await Promise.all([
+    const [next_plans, next_lead, next_snapshot, next_runner] = await Promise.all([
         fetch_plans_state(base_url),
         fetch_lead_state(base_url),
-        fetch_plugin_state(base_url, '/snapshot', snapshot_sessions),
+        fetch_plugin_state(base_url, '/snapshot', (body) => ({
+            sessions: snapshot_sessions(body),
+            profiles: parse_profiles((body as { profiles?: unknown } | null)?.profiles),
+        })),
         read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
     ]);
     reachable.value = next_plans !== null;
     if (next_plans) plans.value = next_plans;
     lead.value = next_lead;
-    if (next_sessions) sessions.value = next_sessions;
+    if (next_snapshot?.sessions) sessions.value = next_snapshot.sessions;
+    if (next_snapshot?.profiles) profiles.value = next_snapshot.profiles;
     if (next_runner !== null) runner_on.value = next_runner;
     now.value = Date.now() / 1000;
 }
@@ -142,7 +149,7 @@ function remember_done(event: Event): void {
 
 /** The plan whose RUN AS row is open, and which of its two buttons opened it. */
 const run_as = ref<{ key: string; runner_trial: boolean } | null>(null);
-const run_as_choices = computed(() => run_as_options(lead.value, sessions.value));
+const run_as_choices = computed(() => run_as_options(lead.value, sessions.value, profiles.value));
 const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
@@ -279,8 +286,8 @@ async function lead_plan(tile: PlanTile, choice: RunAs): Promise<void> {
     if (run_as.value?.key !== tile.plan.key) return;
     const { runner_trial } = run_as.value;
     run_as.value = null;
-    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice.pair));
-    const as = choice.pair ? ` as ${choice.label}` : '';
+    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice));
+    const as = choice.pair || choice.profile ? ` as ${choice.label}` : '';
     const trial = runner_trial ? ' in the script runner trial' : '';
     notice.value = result.ok
         ? {
@@ -531,7 +538,9 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                                 :title="
                                     choice.pair
                                         ? `Starts now on a Claude account: the coordinator on ${choice.label}, ${choice.workers}`
-                                        : 'Starts now on the freest Claude or Codex account, on your default models'
+                                        : choice.profile
+                                          ? `Starts now on ${choice.label}, a Codex account, on its own model: ${choice.workers}`
+                                          : 'Starts now on the freest Claude or Codex account, on your default models'
                                 "
                                 @click="lead_plan(tile, choice)"
                             >

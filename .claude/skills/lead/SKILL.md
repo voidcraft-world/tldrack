@@ -68,8 +68,8 @@ may run somewhere else (a background host, a terminal) where nothing can be type
    `tldrack lead step add S1 --title "…" --brief-file <file> [--kind report] [--lane claude|codex|any] [--after S0]`.
    - The brief is the worker's whole world: the slice of the plan, the files it owns, what it must
      not touch, the acceptance test, and the tests to run. Write it so a cold agent can finish.
-   - `--lane` follows the plan (`**Lane:** Claude` / `Codex`); `any` lets routing choose. Mixing
-     accounts and vendors is the point: each step goes to the agent that does that kind of work best.
+   - `--lane` follows the plan (`**Lane:** Claude` / `Codex`); `any` lets routing choose. Each step
+     goes to the agent best at that work: reading images or producing graphics goes to `codex`.
    - `--kind report` for research that ends in a report, not a PR. The default, `change`, delivers a PR or a merge.
    - `--after` only for a real dependency (a change step waits for its dependency's PR to MERGE).
 4. `tldrack lead spawn <step>` for each step NEXT names. The bridge creates the worktree, picks

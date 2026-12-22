@@ -26,6 +26,7 @@ import {
     run_as_options,
     session_label,
     type PlanSessionRow,
+    type RunAsProfile,
 } from '../../src/plans/plans-model.ts';
 import type { LeadRun, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
@@ -271,10 +272,23 @@ describe('the PLANS page\'s verbs', () => {
         // A bridge that keeps no pair has nothing to choose from.
         assert.deepEqual(run_as_options({ runs: [] }, rows).map((row) => row.id), ['auto']);
         // The pair survives every hop's schema, and AUTO sends none.
-        const request = lead_plan_request(A, false, options[2].pair);
+        const request = lead_plan_request(A, false, options[2]);
         assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'opus' });
         assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request);
-        assert.deepEqual(lead_plan_request(A, false, options[0].pair), { profile: 'auto', plan: A });
+        assert.deepEqual(lead_plan_request(A, false, options[0]), { profile: 'auto', plan: A });
+    });
+
+    test('RUN AS names each Codex account that can launch, and sends its profile with no Claude model', () => {
+        const lead = { runs: [], models: { model: 'fable', worker_model: 'opus', families: ['haiku', 'sonnet', 'opus', 'fable'] } };
+        const profile = (id: string, more: Partial<RunAsProfile> = {}): RunAsProfile => ({ id, label: id.toUpperCase(), kind: 'codex', cli_found: true, ...more });
+        const profiles = [profile('claude-a', { kind: 'claude' }), profile('cx'), profile('gone', { cli_found: false }), profile('off', { paused: true })];
+        const options = run_as_options(lead, [], profiles);
+        assert.deepEqual(options.map((row) => row.id), ['auto', 'fable', 'opus', 'profile:cx']);
+        assert.deepEqual([options[3].label, options[3].workers], ['CX', 'Claude workers Opus']);
+        // The bridge refuses a Claude model on a Codex coordinator, so neither key is sent, in the trial or out of it.
+        assert.deepEqual(lead_plan_request(A, false, options[3]), { profile: 'cx', plan: A });
+        assert.deepEqual(lead_plan_request(A, true, options[3]), { profile: 'cx', plan: A, runner_trial: true });
+        assert.deepEqual(run_as_options({ runs: [] }, [], profiles).map((row) => row.id), ['auto', 'profile:cx']);
     });
 
     test('COORDINATOR+RUNNER is drawn only while the runner is on and the bridge launches a COORDINATOR', () => {
