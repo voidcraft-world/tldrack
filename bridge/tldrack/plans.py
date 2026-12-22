@@ -10,6 +10,11 @@ It is also the rack's LIST of plans (the PLANS page), so nothing here ages out: 
 ago is still a document the operator wants to find. A plan leaves when the operator forgets it
 (`forget`, which never touches the file) or when the cap pushes the least recently pushed one out.
 
+WHOSE PLAN. Each row names its `directory`: the main checkout that holds the plan, also for one pushed from
+a linked worktree, so one repository's plans are one group on the page. No checkout: the folder the file is
+in. It is worked out from git's own files (`checkouts.py`), never from the plan's, when the plan is pushed,
+and kept: a worktree removed since then does not move its plan to another group.
+
 MARKED COMPLETE. The operator can call a plan complete whatever its steps say (`set_completed`): the rest
 was done elsewhere, or is no longer wanted. It is kept here as `completed_at`, beside the plan and never in
 it, because the bridge does not write plan files and a step's state is a claim about work with its proof. So
@@ -50,7 +55,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from tldrack import paths, plan_doc
+from tldrack import checkouts, paths, plan_doc
 from tldrack.atomic_store import atomic_write
 from tldrack.plan_doc import PlanError
 
@@ -79,6 +84,16 @@ def resolve_plans_dir() -> Path:
 def plan_key(path: str) -> str:
     """A plan's key: a hash of its absolute path (`plan_file.plan_key` is the same on the CLI's side)."""
     return hashlib.sha256(path.encode()).hexdigest()[:16]
+
+
+def directory_of(path: str) -> str:
+    """The directory a plan belongs to (module note: whose plan)."""
+    folder = os.path.dirname(path)
+    root = checkouts.checkout_root(folder)
+    if root is None:
+        return folder
+    tree = checkouts.linked_tree(root)
+    return tree.main if tree is not None else root
 
 
 def same_file(left: str, right: str) -> bool:
@@ -124,8 +139,11 @@ class PlanStore:
                 and not plan_doc.validate(row.get("plan"))
             ):
                 followers = [item for item in row.get("followers") or [] if isinstance(item, str) and LINEAGE.fullmatch(item)]
+                directory = row.get("directory")
                 out[key] = {
                     "path": row["path"],
+                    # An index from before the directory was kept has none: worked out once, here.
+                    "directory": directory if isinstance(directory, str) and directory else directory_of(row["path"]),
                     "synced_at": row["synced_at"],
                     "followers": followers[:MAX_FOLLOWERS],
                     "completed_at": _moment(row.get("completed_at")),
@@ -163,6 +181,7 @@ class PlanStore:
         if page is not None and (not isinstance(page, str) or len(page.encode()) > MAX_PAGE_BYTES):
             raise PlanError(f"page must be text of at most {MAX_PAGE_BYTES // 1024} KiB")
         key = plan_key(path)
+        directory = directory_of(path)
         with self._lock:
             held = self._plans.get(key) or {}
             followers = list(held.get("followers") or [])
@@ -173,6 +192,7 @@ class PlanStore:
                 followers = [*(item for item in followers if item != follower), follower][-MAX_FOLLOWERS:]
             self._plans[key] = {
                 "path": path,
+                "directory": directory,
                 "synced_at": self._clock(),
                 "followers": followers,
                 "completed_at": held.get("completed_at"),
@@ -217,6 +237,7 @@ class PlanStore:
         return {
             "key": key,
             "path": row["path"],
+            "directory": row["directory"],
             "synced_at": row["synced_at"],
             "followers": list(row["followers"]),
             "has_page": self._page_file(key).is_file(),

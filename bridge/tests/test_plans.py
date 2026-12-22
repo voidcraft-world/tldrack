@@ -56,6 +56,37 @@ def test_a_push_is_kept_with_its_view_and_survives_a_restart(tmp_path):
     assert again.view()["plans"] == [row] and again.page(row["key"]) == "<html>page</html>"
 
 
+def test_a_plan_belongs_to_its_main_checkout_from_a_worktree_too_even_once_the_tree_is_gone(tmp_path):
+    main = tmp_path / "app"
+    private = main / ".git" / "worktrees" / "feat"
+    private.mkdir(parents=True)
+    (private / "commondir").write_text("../..\n", encoding="utf-8")
+    (private / "HEAD").write_text("ref: refs/heads/feat\n", encoding="utf-8")
+    tree = tmp_path / "trees" / "feat"
+    tree.mkdir(parents=True)
+    (tree / ".git").write_text(f"gitdir: {private}\n", encoding="utf-8")
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    assert store.put(str(main / "docs/plans/a.html"), base())["directory"] == str(main)
+    in_tree = store.put(str(tree / "docs/plans/b.html"), base())
+    assert in_tree["directory"] == str(main)
+    assert store.put(str(tmp_path / "loose/c.html"), base())["directory"] == str(tmp_path / "loose")
+    (tree / ".git").unlink()
+    assert PlanStore(tmp_path / "plans").get(in_tree["key"])["directory"] == str(main)
+
+
+@pytest.mark.parametrize("stored", ["absent", "", 7])
+def test_an_index_with_no_directory_or_a_bad_one_works_it_out_on_load(tmp_path, stored):
+    (tmp_path / "app/.git").mkdir(parents=True)
+    key = PlanStore(tmp_path / "plans").put(str(tmp_path / "app/docs/plan.html"), base())["key"]
+    index = tmp_path / "plans" / "index.json"
+    raw = json.loads(index.read_text(encoding="utf-8"))
+    raw["plans"][key]["directory"] = stored
+    if stored == "absent":
+        del raw["plans"][key]["directory"]
+    index.write_text(json.dumps(raw), encoding="utf-8")
+    assert PlanStore(tmp_path / "plans").get(key)["directory"] == str(tmp_path / "app")
+
+
 def test_the_newest_push_is_first_and_replaces_the_plan_not_the_followers(tmp_path):
     store = PlanStore(tmp_path / "plans", clock=Clock())
     store.put("/a/plan.html", base(), None, L1)

@@ -105,6 +105,9 @@ export const synced_plan_schema = z.object({
     key: z.string().regex(PLAN_KEY),
     /** The plan file, in its repository's main checkout. */
     path: z.string().min(1).max(4096),
+    /** The directory it belongs to: its repository's main checkout, else the file's folder. Absent on an older bridge.
+     *  Owned by `bridge/tldrack/plans.py` — see the note there. */
+    directory: z.string().min(1).max(4096).optional(),
     /** Epoch seconds of the last push. */
     synced_at: z.number(),
     /** The lineage ids of the sessions following this plan outside a LEAD run. */

@@ -26,6 +26,8 @@ describe('the PLANS page from a sealed rack', () => {
         await search.press('Escape');
         await page.getByText('first.html').waitFor();
         assert.equal(await page.locator('.plans__tile').count(), 2);
+        // Neither path is in a checkout, so each plan belongs to its own folder, and the two `docs` are told apart.
+        assert.deepEqual(await page.locator('.plans__dir b').allTextContents(), ['alpha/docs', 'beta/docs']);
     });
 
     test('MARK COMPLETE holds through a later push from the plan file, and REOPEN clears it', async () => {
@@ -33,7 +35,7 @@ describe('the PLANS page from a sealed rack', () => {
         await push_plan(path, PLAN);
         const page = await open_page(PLANS_PAGE);
         const tile = page.locator('.plans__tile', { hasText: 'half.html' });
-        const running = page.getByRole('region', { name: 'Plans still running' }).locator('.plans__tile', { hasText: 'half.html' });
+        const running = page.getByRole('group', { name: 'Plans still running' }).locator('.plans__tile', { hasText: 'half.html' });
         await running.getByRole('button', { name: 'MARK COMPLETE' }).click();
         await page.getByRole('status').filter({ hasText: 'Marked half.html complete' }).waitFor();
         await running.waitFor({ state: 'detached' });

@@ -145,6 +145,36 @@ test('a refused launch says why, and Auto sends no model', async () => {
     expect(page.get('[role=alert]').text()).toContain('Coordinator not started: No account');
 });
 
+test('plans sit under the directory they belong to, and each keeps its own DONE list', async () => {
+    const at = (key: string, path: string, directory: string, done = false) => ({
+        ...NEW_PLAN,
+        key: key.repeat(16),
+        path,
+        directory,
+        view: { ...NEW_PLAN.view, progress: { ...NEW_PLAN.view.progress, done: done ? 4 : 0 } },
+    });
+    const { page } = await plans(true, [
+        at('a', '/work/web/docs/a.html', '/work/web'),
+        at('b', '/work/api/docs/b.html', '/work/api'),
+        at('c', '/work/web/docs/c.html', '/work/web', true),
+        at('d', '/work/api/docs/d.html', '/work/api', true),
+    ]);
+    const groups = page.findAll('section.plans__group');
+    expect(groups.map((group) => group.get('h2 b').text())).toEqual(['api', 'web']);
+    expect(groups.map((group) => group.get('.plans__dir-path').text())).toEqual(['/work/api', '/work/web']);
+    expect(groups[1].findAll('article').map((tile) => tile.get('.plans__meta b').text())).toEqual(['a.html', 'c.html']);
+    const web_done = groups[1].get('details');
+    (web_done.element as HTMLDetailsElement).open = true;
+    await web_done.trigger('toggle');
+    expect(page.findAll('details').map((done) => done.attributes('open') !== undefined)).toEqual([false, true]);
+    (web_done.element as HTMLDetailsElement).open = false;
+    await web_done.trigger('toggle');
+    await page.get('input[type=search]').setValue('/work/api');
+    expect(page.findAll('section.plans__group h2 b').map((name) => name.text())).toEqual(['api']);
+    await page.get('input[type=search]').setValue('');
+    expect(page.findAll('details').map((done) => done.attributes('open') !== undefined)).toEqual([false, false]);
+});
+
 test('search reveals completed plans, distinguishes no matches and closes an open RUN AS', async () => {
     const mirrored = [false, true].map((done) => ({
         key: done ? 'aaaaaaaaaaaaaaaa' : 'bbbbbbbbbbbbbbbb',
@@ -462,14 +492,15 @@ test('MARK COMPLETE moves an unfinished plan to DONE in one press, and REOPEN br
     await flushPromises();
     expect(requests).toEqual([{ key: NEW_PLAN.key, completed: true }]);
     expect(page.get('[role=status]').text()).toContain('Marked new.html complete');
-    expect(page.find('section[aria-label="Plans still running"]').exists()).toBe(false);
+    expect(page.find('[aria-label="Plans still running"]').exists()).toBe(false);
     expect(page.get('details').text()).toContain('DONE · 1');
     expect(page.get('details article').text()).toMatch(/marked complete .+ · 4 steps not done/);
     expect(mark().text()).toBe('REOPEN');
     await mark().trigger('click');
     await flushPromises();
     expect(requests.at(-1)).toEqual({ key: NEW_PLAN.key, completed: false });
-    expect(page.get('section[aria-label="Plans still running"]').text()).toContain('IN PROGRESS · 1');
+    expect(page.get('[aria-label="Plans still running"]').text()).toContain('new.html');
+    expect(page.get('.plans__dir').text()).toContain('IN PROGRESS · 1');
     expect(page.text()).not.toContain('marked complete');
 });
 
