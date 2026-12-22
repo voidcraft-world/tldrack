@@ -1058,21 +1058,22 @@ def test_plan_labels_are_per_login_and_never_probed_by_snapshot(tmp_path, monkey
     assert probes == ["a", "api", "unknown"]
 
 
-def test_comparable_max_tiers_supply_only_missing_weights(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("subscription", "tier"), [("max", "max_20x"), ("max", "max_10x"), ("ultra", None)])
+def test_weekly_tiers_supply_only_missing_weights(tmp_path, monkeypatch, subscription, tier):
     def probe(profile, _cli):
         return True, {
             "logged_in": True,
             "auth_method": "claude.ai",
             "api_provider": "firstParty",
-            "subscription": "max",
-            "plan_tier": "max_20x" if profile.id == "large" else "max_5x",
+            "subscription": subscription if profile.id == "large" else "max",
+            "plan_tier": tier if profile.id == "large" else "max_5x",
         }
 
     monkeypatch.setattr("tldrack.profiles.auth_probe", probe)
     registry = ProfileRegistry(
         [
             parse_profile({"kind": "claude", **entry}, tmp_path)
-            for entry in ({"id": "small"}, {"id": "large"}, {"id": "half", "capacity": 0.5}, {"id": "full", "capacity": 1})
+            for entry in ({"id": "small"}, {"id": "large"}, {"id": "custom", "capacity": 0.75}, {"id": "full", "capacity": 1})
         ],
         "small",
         home=tmp_path,
@@ -1081,10 +1082,46 @@ def test_comparable_max_tiers_supply_only_missing_weights(tmp_path, monkeypatch)
     )
     registry.probe_subscriptions()
     rows = registry.summary(7682, {})
-    assert [row["subscription"] for row in rows] == ["max 5x", "max 20x", "max 5x", "max 5x"]
-    assert [row["capacity"] for row in rows] == [0.25, 1, 0.5, 1]
+    assert [row["subscription"] for row in rows] == ["max 5x", "ultra 10x weekly", "max 5x", "max 5x"]
+    assert [row["capacity"] for row in rows] == [0.5, 1, 0.75, 1]
+    assert rows[1]["five_hour_limit"] is None
     registry.availability.save({"profile": "large", "paused": True})
     assert registry.summary(7682, {})[0]["capacity"] == 1
+
+
+def test_same_legacy_tier_can_have_different_five_hour_limits(tmp_path, monkeypatch):
+    from tldrack.launch_pick import pick_launch_profile
+
+    def probe(_profile, _cli):
+        return True, {
+            "logged_in": True,
+            "auth_method": "claude.ai",
+            "api_provider": "firstParty",
+            "subscription": "max",
+            "plan_tier": "max_20x",
+        }
+
+    monkeypatch.setattr("tldrack.profiles.auth_probe", probe)
+    registry = ProfileRegistry(
+        [
+            Profile("a", "A", "claude", str(tmp_path / "a"), True),
+            Profile("b", "B", "claude", str(tmp_path / "b"), True, five_hour_limit=False),
+        ],
+        "a",
+        home=tmp_path,
+        source="file",
+        which=lambda _: "/bin/claude",
+    )
+    registry.probe_subscriptions()
+    week = {"seven_day": {"used_percentage": 40}}
+    capped = {**week, "five_hour": {"used_percentage": 98}}
+    rows = registry.summary(7682, {}, {"a": capped, "b": week})
+    assert [row["subscription"] for row in rows] == ["ultra 10x weekly"] * 2
+    assert [row["five_hour_limit"] for row in rows] == [True, False]
+    assert pick_launch_profile(rows, [], 0).id == "b"
+    rows = registry.summary(7682, {}, {"a": week, "b": capped})
+    assert [row["five_hour_limit"] for row in rows] == [None, True]
+    assert pick_launch_profile(rows, [], 0).id == "a"
 
 
 def test_profiles_command_shows_tier_and_weight_without_repeating_auth(tmp_path, monkeypatch):
@@ -1108,7 +1145,7 @@ def test_profiles_command_shows_tier_and_weight_without_repeating_auth(tmp_path,
         ),
     )
     result = CliRunner().invoke(main.profiles_command)
-    assert result.exit_code == 0 and "max 20x  no 5h cap  ×0.5" in result.output
+    assert result.exit_code == 0 and "ultra 10x weekly  no 5h cap  ×0.5" in result.output
 
 
 def test_summary_carries_exactly_the_contract_keys(tmp_path):

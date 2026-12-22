@@ -118,7 +118,7 @@
     "markmap-lib": "^0.18.13",
     "markmap-render": "^0.18.13",
     "markmap-view": "^0.18.13",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "three": "^0.187.0",
     "vue": "^3.5.47",
     "zod": "^4.6.7"
