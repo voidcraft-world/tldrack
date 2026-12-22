@@ -219,7 +219,7 @@ decides about it.
 ```mermaid
 flowchart TD
     switch["Settings: Shared memory<br/>features.json, off by default<br/>asked on every request"]
-    cli["tldrack memory<br/>observe · get · list · set · rm<br/>an agent in its own pane"]
+    cli["tldrack memory<br/>observe · get · list · set · rm · finding<br/>an agent in its own pane"]
     route["/memory (bridge)<br/>X-VC-Pane → session → lineage, coordinator run<br/>scope: rack · run · session"]
     store["MemoryStore (rack.sqlite)<br/>if_rev checked in one write transaction<br/>revs never go back"]
     stale["409 stale<br/>the current record, nothing written<br/>exit 3: reread, then decide"]
@@ -242,7 +242,8 @@ flowchart TD
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports and decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
-    pane -->|"POST /findings"| findingroute
+    pane -->|"tldrack memory finding, a JSON report on stdin"| cli
+    cli -->|"POST /findings, safe to send again"| findingroute
     page -->|"POST /findings/action, with the decision secret"| findingroute
     page -->|"GET /findings/counts · GET /findings"| findingroute
     findingroute --> findings

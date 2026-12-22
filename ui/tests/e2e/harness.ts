@@ -21,7 +21,7 @@
  * the one under test. `stop_rack` stops only that rack, through dev_rack.py, and keeps its root
  * (the bridge's log is in it) when a journey failed.
  *
- * THE BROWSER (`open_rack`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
+ * THE BROWSER (`open_rack`, `open_phone`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
  * library). With no browser a journey FAILS with the install line: a journey that skips is a
  * journey nobody notices is not running.
@@ -31,13 +31,15 @@
  * paths.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type BrowserContext, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
@@ -63,10 +65,13 @@ export interface Rack {
     url: string;
 }
 
+type Screen = 'desk' | 'phone';
+
 interface Run {
     rack: Rack | null;
     browser: Browser | null;
-    context: BrowserContext | null;
+    /** The desk's window, and the phone's once `open_phone` ran. */
+    contexts: Map<Screen, BrowserContext>;
     failed: boolean;
     /** `open_rack` ran: this file's run must account for every known finding. */
     opened_rack: boolean;
@@ -74,7 +79,7 @@ interface Run {
 }
 
 /** One journey file is one process (`node --test`), so one run of module state is the whole file. */
-const run: Run = { rack: null, browser: null, context: null, failed: false, opened_rack: false, known_seen: new Set() };
+const run: Run = { rack: null, browser: null, contexts: new Map(), failed: false, opened_rack: false, known_seen: new Set() };
 
 // -- the rack -----------------------------------------------------------------------------------
 
@@ -111,10 +116,10 @@ function build_page(out: string): void {
     if (!existsSync(join(out, 'index.html'))) throw new Error(`the page build wrote no index.html into ${out}`);
 }
 
-/** The CLI line dev_rack.py runs (module docstring § THE RACK owns why it carries the page). */
-function cli_line(page_dir: string): string {
-    const argv = ['env', `TLDRACK_UI_DIST=${page_dir}`, 'uv', 'run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), 'tldrack'];
-    return argv.map(quote).join(' ');
+/** This checkout's CLI as a shell line, with `env` set for it. */
+function cli_line(env: Record<string, string | number>): string {
+    const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`);
+    return ['env', ...vars, 'uv', 'run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), 'tldrack'].map(quote).join(' ');
 }
 
 /** Start a sealed rack serving this checkout. One per journey file; `stop_rack` (or the file's end)
@@ -127,7 +132,8 @@ export async function start_rack(): Promise<Rack> {
         build_page(page_dir);
         ran_ok(
             'scripts/dev_rack.py start',
-            spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', cli_line(page_dir)], {
+            // The line carries the page: module docstring § THE RACK owns why.
+            spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', cli_line({ TLDRACK_UI_DIST: page_dir })], {
                 cwd: REPO_DIR,
                 encoding: 'utf8',
                 timeout: 180_000,
@@ -147,6 +153,28 @@ export async function start_rack(): Promise<Rack> {
 export function current_rack(): Rack {
     if (!run.rack) throw new Error('no rack: call start_rack() first');
     return run.rack;
+}
+
+/** Restart the bridge the way Settings › RESTART BRIDGE does, and wait for the new process: the same rack directories and
+ *  tmux sessions, and nothing the old one held in memory. The pid stays (`bridge/tldrack/update.py` owns why), so the
+ *  start time is what tells the two apart. */
+export async function restart_bridge(): Promise<void> {
+    const started_at = async (): Promise<unknown> => ((await snapshot()).bridge as { started_at: unknown }).started_at;
+    const before = await started_at();
+    await bridge_json('/update', post_json({ action: 'restart' }), [202]);
+    let seen = '';
+    await eventually(
+        'the bridge back after its restart',
+        async () => {
+            try {
+                return (await started_at()) !== before;
+            } catch (error) {
+                seen = String(error); // between the two processes nothing listens
+                return false;
+            }
+        },
+        { timeout_ms: 60_000, last: () => seen },
+    );
 }
 
 /** Close the browser, stop the rack, and remove its root unless a test failed. Safe to call twice. */
@@ -198,6 +226,72 @@ export async function spawn_shell(name: string): Promise<Record<string, unknown>
     return bridge_json('/spawn', post_json({ name, profile: SHELL_PROFILE_ID }), [201]);
 }
 
+/** `POST /kill-session`: close `session`, as its row's ✕ does. */
+export async function close_session(session: string): Promise<void> {
+    const { killed } = await bridge_json<{ killed: boolean }>(`/kill-session?${new URLSearchParams({ session })}`, { method: 'POST' });
+    if (!killed) throw new Error(`no live session ${session} to close`);
+}
+
+/** The lineage id of the live `session`: what tells it from an earlier session of the same name. */
+export async function session_lineage(session: string): Promise<string> {
+    const row = (await snapshot()).sessions.find((candidate) => candidate.session === session && candidate.live !== false);
+    const id = (row?.lineage as { id?: unknown } | undefined)?.id;
+    if (typeof id !== 'string') throw new Error(`/snapshot gives ${session} no lineage`);
+    return id;
+}
+
+/** `GET /findings`, or `/findings/counts`: what the bridge holds, read past the page. */
+export async function read_findings<T>(query: Record<string, string>, route: '/findings' | '/findings/counts' = '/findings'): Promise<T> {
+    return bridge_json<T>(`${route}?${new URLSearchParams(query)}`);
+}
+
+/** What one `tldrack` command in a pane did. */
+export interface PaneCommand {
+    status: number;
+    stdout: string;
+    stderr: string;
+}
+
+/**
+ * Run this checkout's `tldrack <args>` in `session`'s own pane, with `stdin` if it takes any, and return what it did.
+ * The bridge knows an agent by its pane, so a command run anywhere else is nobody's. It is typed through tmux and not
+ * through the page: nobody has to open a session for its agent to work. `status_port` points it at another port
+ * (`lose_answers`).
+ */
+export async function run_in_pane(session: string, args: string[], { stdin = '', status_port = current_rack().status_port } = {}): Promise<PaneCommand> {
+    const { root } = current_rack();
+    const at = mkdtempSync(join(root, 'pane-'));
+    writeFileSync(join(at, 'in'), stdin);
+    // The exit is written last and moved into place, so whoever sees it can read the rest.
+    const line = `${cli_line({ TLDRACK_STATUS_PORT: status_port })} ${args.map(quote).join(' ')} < in > out 2> err`;
+    writeFileSync(join(at, 'run.sh'), `cd ${quote(at)} || exit 1\n${line}\necho $? > exit.part\nmv exit.part exit\n`);
+    // The rack's own tmux server: scripts/dev_rack.py `SEALED_DIRS` owns the directory.
+    const { TMUX: _live, ...env } = process.env;
+    const typed = ['send-keys', '-t', `=${session}:`, `sh ${quote(join(at, 'run.sh'))}`, 'Enter'];
+    ran_ok(`tmux send-keys to ${session}`, spawnSync('tmux', typed, { encoding: 'utf8', timeout: 10_000, env: { ...env, TMUX_TMPDIR: join(root, 'tmux') } }));
+    const read = (name: string): string => readFileSync(join(at, name), 'utf8');
+    await eventually(`tldrack ${args.join(' ')} done in ${session}`, async () => existsSync(join(at, 'exit')), { timeout_ms: 60_000 });
+    return { status: Number(read('exit')), stdout: read('out'), stderr: read('err') };
+}
+
+/** A port that hands every request to the bridge, waits for its answer and hangs up instead of passing it on: the
+ *  bridge stored what it was sent, and the caller never hears so. */
+export async function lose_answers(): Promise<{ port: number; lost: number[]; close: () => void }> {
+    const lost: number[] = [];
+    const server = createServer((request, response) => {
+        void (async () => {
+            const body: Buffer[] = [];
+            for await (const chunk of request) body.push(chunk as Buffer);
+            const headers = { 'Content-Type': 'application/json', 'X-VC-Pane': String(request.headers['x-vc-pane'] ?? '') };
+            const answer = await bridge(request.url ?? '/', { method: request.method, headers, body: Buffer.concat(body) });
+            await answer.arrayBuffer();
+            lost.push(answer.status);
+        })().catch(() => undefined).finally(() => response.destroy());
+    });
+    await new Promise<void>((up) => server.listen(0, '127.0.0.1', up));
+    return { port: (server.address() as AddressInfo).port, lost, close: () => server.close() };
+}
+
 /** A finished turn on a sealed shell, without starting a model. */
 export async function finish_turn(session: string, text: string): Promise<void> {
     const query = new URLSearchParams({ session, event: 'Stop' });
@@ -243,21 +337,30 @@ async function browser(): Promise<Browser> {
     return run.browser;
 }
 
-async function context(): Promise<BrowserContext> {
-    if (run.context) return run.context;
-    run.context = await (await browser()).newContext({ viewport: { width: 1400, height: 900 } });
-    await run.context.tracing.start({ screenshots: true, snapshots: true });
-    return run.context;
+/** A desk's window, and a phone held upright: touch, and narrower than the rack's two panes side by side. */
+const SCREENS: Record<Screen, BrowserContextOptions> = {
+    desk: { viewport: { width: 1400, height: 900 } },
+    phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+};
+
+async function context(screen: Screen = 'desk'): Promise<BrowserContext> {
+    const open = run.contexts.get(screen);
+    if (open) return open;
+    const made = await (await browser()).newContext(SCREENS[screen]);
+    run.contexts.set(screen, made);
+    await made.tracing.start({ screenshots: true, snapshots: true });
+    return made;
 }
 
 async function close_browser(): Promise<void> {
-    const { context: ctx, browser: open } = run;
-    run.context = null;
+    const { browser: open } = run;
+    const contexts = [...run.contexts];
+    run.contexts.clear();
     run.browser = null;
-    if (ctx) {
+    for (const [screen, ctx] of contexts) {
         if (run.failed) {
             mkdirSync(OUTPUT_DIR, { recursive: true });
-            const path = join(OUTPUT_DIR, `${evidence_stem('trace')}.zip`);
+            const path = join(OUTPUT_DIR, `${evidence_stem(screen === 'desk' ? 'trace' : `trace-${screen}`)}.zip`);
             await ctx.tracing.stop({ path }).catch(() => undefined);
             process.stderr.write(`journey: trace at ${path} (npx playwright show-trace)\n`);
         } else {
@@ -268,8 +371,8 @@ async function close_browser(): Promise<void> {
 }
 
 /** A page at `url`, watched (`watch`) from before its first request. */
-async function open_watched(url: string): Promise<Page> {
-    const page = await (await context()).newPage();
+async function open_watched(url: string, screen: Screen = 'desk'): Promise<Page> {
+    const page = await (await context(screen)).newPage();
     watch(page);
     const response = await page.goto(url, { waitUntil: 'load' });
     if (!response?.ok()) throw new Error(`GET ${url} in the browser: ${response?.status() ?? 'no response'}`);
@@ -282,10 +385,33 @@ export async function open_rack(): Promise<Page> {
     return open_watched(current_rack().url);
 }
 
+/** The rack on a phone, beside whatever the desk has open. */
+export async function open_phone(): Promise<Page> {
+    run.opened_rack = true;
+    return open_watched(current_rack().url, 'phone');
+}
+
 /** Another of the app's pages, by its file name (`src/config/pages.ts` owns them), beside the rack and watched the
  *  same way. */
 export async function open_page(name: string): Promise<Page> {
     return open_watched(new URL(name, current_rack().url).href);
+}
+
+/** Leave every read `page` makes of `path` unanswered until the returned function is called: the page keeps what it last
+ *  read, as a tab whose connection stalls does. What it sends still goes through. */
+export async function stall_reads(page: Page, path: string): Promise<() => Promise<void>> {
+    const matches = (url: URL): boolean => url.pathname === path || url.pathname.startsWith(`${path}/`);
+    let stalled = true;
+    const waiting: (() => void)[] = [];
+    await page.route(matches, async (route) => {
+        if (stalled && route.request().method() === 'GET') await new Promise<void>((go) => waiting.push(go));
+        await route.continue().catch(() => undefined); // the page gave up on it long ago
+    });
+    return async () => {
+        stalled = false;
+        for (const go of waiting) go();
+        await page.unroute(matches);
+    };
 }
 
 /** An empty page that holds the app's own DOMPurify build as `window.DOMPurify`, for a test that
@@ -628,7 +754,7 @@ function evidence_stem(label: string): string {
 afterEach(async (t) => {
     if (t.passed) return;
     run.failed = true;
-    const pages = run.context?.pages() ?? [];
+    const pages = [...run.contexts.values()].flatMap((open) => open.pages());
     if (!pages.length) return;
     mkdirSync(OUTPUT_DIR, { recursive: true });
     for (const [index, page] of pages.entries()) {
