@@ -113,7 +113,8 @@ def parse_stream(stdout: object) -> dict:
     parsed: dict = {"init": None, "rate_limit": None, "result": None}
     if not isinstance(stdout, str):
         return parsed
-    for line in stdout.splitlines():
+    # Not `splitlines`: it also breaks at U+2028 and U+0085, which JSON leaves as they are inside a string.
+    for line in stdout.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
