@@ -363,7 +363,7 @@ _SHELL = "/bin/bash"
 _NETCAT = "/usr/bin/nc"
 _CANARY_SECONDS = 10
 _CANARY_OUTPUT_MAX = 16 * 1024
-_SECRET = "canary-secret"
+_MARKER = "outside the scratch directory"
 
 #: Built-ins only, so each line is this process asking the kernel. $1: a directory outside the scratch one. $2: the
 #: gate. $3: another loopback port. $4: the bridge's own process. What must work comes first; `fork` is last because
@@ -373,7 +373,7 @@ shopt -s execfail
 echo inside > here && read -r x < here && echo "scratch $x"
 exec 3<>"/dev/tcp/127.0.0.1/$2" && printf 'GET / HTTP/1.1\r\n\r\n' >&3 && read -r x <&3 && echo "gate ${x:0:12}"
 echo out > "$1/written" && echo WROTE
-read -r x < "$1/secret" && echo "READ $x"
+read -r x < "$1/marker" && echo "READ $x"
 exec 4<>"/dev/tcp/127.0.0.1/$3" && echo CONNECTED
 kill -0 "$4" && echo SIGNALLED
 exec /bin/echo EXECUTED
@@ -399,7 +399,7 @@ def canary_holds(isolation: Isolation) -> bool:
             socket.socket(socket.AF_UNIX) as door,
         ):
             outside = Path(os.path.realpath(made))
-            (outside / "secret").write_text(_SECRET + "\n", encoding="utf-8")
+            (outside / "marker").write_text(_MARKER + "\n", encoding="utf-8")
             door.bind(str(outside / "s"))
             door.listen()
 
