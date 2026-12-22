@@ -58,6 +58,7 @@ import {
     read_devices_open,
     write_devices_open,
 } from './devices-client.ts';
+import type { FindingsOwner } from './findings-client.ts';
 import type { MemoryOwner } from './shared-memory-client.ts';
 import type { ScriptRunsOwner } from './script-runs-client.ts';
 import type { TrialArmsOwner } from './trial-arms-client.ts';
@@ -238,6 +239,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     });
     /** The MEMORY section, loaded off the first paint: its gates and its loading are owned by `shared-memory-client.ts` — see the note there. */
     let memory: MemoryOwner | null = null;
+    /** FINDINGS, beside it, the same way: owned by `findings-client.ts` — see the note there. */
+    let findings: FindingsOwner | null = null;
     /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
     let script_runs: ScriptRunsOwner | null = null;
     /** TRIAL, beside them, the same way: owned by `trial-arms-client.ts` — see the note there. */
@@ -349,6 +352,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // harbor to read, and an absent slot grows no REPO button (`RackPayload.repo`).
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
             memory: memory?.view(),
+            findings: findings?.view(),
             script_runs: script_runs?.view(),
             script_runner: script_runs?.on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
@@ -647,6 +651,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 memory?.act(value);
                 return;
             }
+            if (action === 'findings') {
+                findings?.act(value);
+                return;
+            }
             if (action === 'script_runs') {
                 script_runs?.act(value);
                 return;
@@ -773,6 +781,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices_vitals.stop();
             devices_history.stop();
             memory?.dispose();
+            findings?.dispose();
             script_runs?.dispose();
             trial_arms?.dispose();
             missions.stop();
@@ -803,6 +812,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     void import('./rack-section-clients.ts').then((module) => {
         if (disposed) return;
         memory = module.create_memory_owner({ base_url: url, on_change: emit });
+        findings = module.create_findings_owner({ base_url: url, on_change: emit });
         script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
         trial_arms = module.create_trial_arms_owner({
             base_url: url,

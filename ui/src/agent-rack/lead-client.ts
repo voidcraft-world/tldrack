@@ -78,10 +78,25 @@ export interface LeadPollerDeps extends PollerIoDeps {
 
 export type LeadPoller = PluginPoller<LeadState>;
 
+/**
+ * A MISSED POLL IS NOT "NO RUNS". The DECISIONS card is on the page only while this state names its run, and
+ * the operator may be typing in it: a bridge that restarts or answers late must not take the card away. So the
+ * last answer stands until the bridge gives another. Only a 404, a bridge without the route, clears it.
+ */
 export function create_lead_poller(deps: LeadPollerDeps): LeadPoller {
+    let last: LeadState | null = null;
     return create_plugin_poller({
         ...deps,
-        fetch: (do_fetch) => fetch_lead_state(deps.base_url, do_fetch),
+        fetch: async (do_fetch) => {
+            let absent = false;
+            const next = await fetch_lead_state(deps.base_url, async (...args) => {
+                const response = await do_fetch(...args);
+                absent = response.status === 404;
+                return response;
+            });
+            if (next || absent) last = next;
+            return last;
+        },
         signature: lead_signature,
         poll_interval_ms: deps.poll_interval_ms ?? LEAD_POLL_MS,
     });
@@ -435,6 +450,26 @@ export function decision_secret_headers(secret: string): Record<string, string> 
     return { [DECISION_SECRET_HEADER]: secret };
 }
 
+/** One POST with the secret, as `with_decision_secret` sends it. Status 0 is no answer. Never throws. */
+export async function post_with_secret(
+    url: string,
+    body: unknown,
+    secret: string,
+    fetch_impl: FetchImpl
+): Promise<{ status: number; body: unknown }> {
+    try {
+        const response = await fetch_impl(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
+        });
+        return { status: response.status, body: await response.json().catch(() => null) };
+    } catch {
+        return { status: 0, body: null };
+    }
+}
+
 /** The steps an answer reopened, off its 200 body; none when the body says nothing. */
 export function reopened_steps(body: unknown): string[] {
     const parsed = decision_answer_response_schema.safeParse(body);
@@ -466,19 +501,7 @@ export async function post_decision(
     const { path, body } = decision_route(request);
     const sent = await with_decision_secret(
         decision_secret_cache(base_url, fetch_impl),
-        async (secret) => {
-            try {
-                const response = await fetch_impl(base_url(path), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
-                    body: JSON.stringify(body),
-                    signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
-                });
-                return { status: response.status, body: (await response.json().catch(() => null)) as unknown };
-            } catch {
-                return { status: 0, body: null as unknown };
-            }
-        },
+        (secret) => post_with_secret(base_url(path), body, secret, fetch_impl),
         (result) => result.status === 403
     );
     if (!sent.ok) return { ok: false, error: sent.error, reopened: [] };

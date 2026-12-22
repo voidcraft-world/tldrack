@@ -34,6 +34,7 @@ PURE = (
     "card_files",
     "install",
     "env_names",
+    "model_env",
     "training",
 )
 SDK = ("guard", "runtime", "plugin")

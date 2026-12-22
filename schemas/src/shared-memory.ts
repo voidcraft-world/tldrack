@@ -161,21 +161,27 @@ export const memory_read_request_schema = z.union([memory_get_request_schema, me
 export type MemoryReadRequest = z.infer<typeof memory_read_request_schema>;
 
 const QUERY_INT_RE = /^(?:0|[1-9]\d{0,15})$/;
-const QUERY_INT_FIELDS = new Set(['limit', 'before']);
+
+/**
+ * A query string's parameters as a strict request schema reads them. One in `ints` that is a plain decimal integer
+ * becomes a number; one given twice becomes an array, which no field accepts.
+ */
+export function query_fields(params: URLSearchParams, ints: readonly string[]): Record<string, unknown> {
+  const raw: Record<string, unknown> = {};
+  for (const name of new Set(params.keys())) {
+    const values = params.getAll(name);
+    const value = values[0]!;
+    raw[name] = values.length > 1 ? values : ints.includes(name) && QUERY_INT_RE.test(value) ? Number(value) : value;
+  }
+  return raw;
+}
 
 /**
  * A read request from its query string. Every parameter at most once; `limit` and `before` are plain decimal
  * integers. What does not match either request is an error, never a guess.
  */
 export function parse_memory_query(params: URLSearchParams): z.ZodSafeParseResult<MemoryReadRequest> {
-  const raw: Record<string, unknown> = {};
-  const names = [...params.keys()];
-  for (const name of new Set(names)) {
-    const values = params.getAll(name);
-    raw[name] = values.length === 1 ? values[0] : values;
-    if (QUERY_INT_FIELDS.has(name) && typeof raw[name] === 'string' && QUERY_INT_RE.test(raw[name])) raw[name] = Number(raw[name]);
-  }
-  return memory_read_request_schema.safeParse(raw);
+  return memory_read_request_schema.safeParse(query_fields(params, ['limit', 'before']));
 }
 
 /** The query string (no `?`) a client sends for `request`. A default it would send unchanged is left out. */

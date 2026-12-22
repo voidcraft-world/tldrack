@@ -171,6 +171,7 @@ FAKE_SERVE = textwrap.dedent(
     KEY = os.environ["LAYA_API_KEY"]
     assert os.environ["LAYA_HOST"] == "127.0.0.1"
     assert os.environ["LAYA_REVISION"] == "reviewed"
+    assert os.environ["USE_HUB_KERNELS"] == "NO"
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -242,6 +243,17 @@ def test_bad_body_is_refused_before_anything_starts(runtime_dir):
     status, payload = LayaPlugin(context=None, runtime=runtime).handle_post("/decide", {}, {"state": "x"})
     assert status == 400 and "questions" in payload["detail"]
     assert runtime.state() == "stopped"
+
+
+def test_laya_serve_starts_with_hub_kernels_off_whatever_the_shell_exports(runtime_dir, monkeypatch):
+    """The fake laya-serve asserts the value it was started with, so a wrong one never becomes ready."""
+    monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+    runtime = LayaRuntime(runtime_dir=runtime_dir)
+    try:
+        runtime.ensure_started()
+        wait_for(runtime, "ready")
+    finally:
+        runtime.stop()
 
 
 def test_cold_decide_warms_then_answers_then_idles_out(runtime_dir, tree):

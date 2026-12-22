@@ -28,6 +28,8 @@
     let view = 'canvas';
     // The pictures in this session's prompts (images.js). Its own poll: the bridge's route, not this plugin's.
     const images = create_image_strip(document.getElementById('vc-images'), session, () => { if (latest) hello(latest); });
+    // Unsent answers, kept across a reload or a redraw (drafts.js owns when one goes).
+    const drafts = create_draft_store(() => window.localStorage);
     const views_bar = document.getElementById('vc-views');
     const skills_slot = document.getElementById('vc-skills');
     let mermaid_ready = null;
@@ -392,7 +394,8 @@
     }
 
     // ── questions ────────────────────────────────────────────────────────────
-    // A widget is `{ value() → answer | undefined, show(answer) }`. With ONE
+    // A widget is `{ value() → answer | undefined, show(answer), restore(answer) }`:
+    // `show` locks what was sent, `restore` puts an unsent draft back. With ONE
     // single-pick choice on the canvas a click sends at once (the old canvas's
     // behaviour); otherwise picks are held and the bar under the doc sends
     // every answer as one line (desk.py owns why one line).
@@ -402,7 +405,12 @@
         box.dataset.q = b.q;
         box.append(el('div', 'choice__q', b.q));
         if (b.note) box.append(el('p', 'muted', b.note));
-        return { box, id: ctx.next_id() };
+        const id = ctx.next_id();
+        // The question's name in the drafts. Two that read the same are told apart by their order.
+        const asked = JSON.stringify(b);
+        const twins = [...ctx.asked.values()].filter((name) => name.endsWith(asked)).length;
+        ctx.asked.set(id, `${twins}${asked}`);
+        return { box, id };
     }
 
     /** How long an armed option waits for its second press. */
@@ -524,6 +532,16 @@
                 }
                 return free || [...picked][0];
             },
+            restore(answer) {
+                const kept = (Array.isArray(answer) ? answer : [answer]).filter((value) => typeof value === 'string');
+                const known = kept.filter((value) => options.some((option) => option.reply === value));
+                const typed = kept.find((value) => !known.includes(value));
+                // A risky option takes two presses, and a reload is not one of them: it comes back unpicked.
+                known.filter((value) => options.some((option) => option.reply === value && !option.risk))
+                    .slice(0, b.multi ? undefined : 1).forEach((value) => picked.add(value));
+                if (typed && input) input.value = free = typed.slice(0, input.maxLength);
+                paint();
+            },
             show(answer) {
                 const chosen = new Set(Array.isArray(answer) ? answer : [answer]);
                 disarm();
@@ -549,6 +567,7 @@
         const { box, id } = question_box(b, ctx);
         const readers = [];
         const writers = [];
+        const restorers = [];
         b.fields.forEach((field) => {
             // A rank row is not a <label>: a label forwards a stray click to
             // its first button, which here would move an item.
@@ -562,6 +581,8 @@
                 input.addEventListener('input', () => ctx.changed());
                 row.append(input);
                 readers.push(() => (input.value.trim() ? [field.name, input.value.trim()] : null));
+                // An answer that lacks the field is one the operator had emptied, default and all.
+                restorers.push((answer) => { input.value = String(answer[field.name] ?? '').slice(0, input.maxLength); });
                 writers.push((answer) => {
                     if (field.name in answer) input.value = answer[field.name];
                     input.disabled = true;
@@ -579,6 +600,9 @@
                 select.addEventListener('change', () => ctx.changed());
                 row.append(select);
                 readers.push(() => (select.value ? [field.name, select.value] : null));
+                restorers.push((answer) => {
+                    select.value = field.options.includes(answer[field.name]) ? answer[field.name] : '';
+                });
                 writers.push((answer) => {
                     if (field.name in answer) select.value = answer[field.name];
                     select.disabled = true;
@@ -591,6 +615,7 @@
                 input.addEventListener('change', () => ctx.changed());
                 row.prepend(input);
                 readers.push(() => [field.name, input.checked]);
+                restorers.push((answer) => { input.checked = answer[field.name] === true; });
                 writers.push((answer) => {
                     if (field.name in answer) input.checked = Boolean(answer[field.name]);
                     input.disabled = true;
@@ -623,6 +648,13 @@
                 draw(false);
                 row.append(list);
                 readers.push(() => [field.name, [...order]]);
+                restorers.push((answer) => {
+                    const kept = answer[field.name];
+                    // The same options in another order, or the draft is not for this list.
+                    if (!Array.isArray(kept) || JSON.stringify([...kept].sort()) !== JSON.stringify([...order].sort())) return;
+                    order = [...kept];
+                    draw(false);
+                });
                 writers.push((answer) => {
                     if (Array.isArray(answer[field.name])) order = [...answer[field.name]];
                     draw(true);
@@ -634,6 +666,9 @@
             value() {
                 const entries = readers.map((read) => read()).filter(Boolean);
                 return entries.length ? Object.fromEntries(entries) : undefined;
+            },
+            restore(answer) {
+                if (answer && typeof answer === 'object') restorers.forEach((restore) => restore(answer));
             },
             show(answer) {
                 box.classList.add('is-answered');
@@ -653,7 +688,7 @@
             const answered = [...ctx.widgets.values()].filter((widget) => widget.value() !== undefined).length;
             show_state(ctx.state, `${answered}/${ctx.widgets.size} ANSWERED`);
         };
-        ctx.changed = count;
+        ctx.count = count;
         button.addEventListener('click', () => {
             const answers = {};
             ctx.widgets.forEach((widget, id) => {
@@ -683,10 +718,20 @@
         scan(data.doc.blocks);
         const ctx = {
             widgets: new Map(),
+            asked: new Map(),   // question id → its name in the drafts
             state: null,
             bar: null,
             fast: kinds.length === 1 && kinds[0].type === 'choice' && !kinds[0].multi,
-            changed: () => {},
+            count: () => {},
+            changed() {
+                ctx.count();
+                const answers = {};
+                ctx.widgets.forEach((widget, id) => {
+                    const value = widget.value();
+                    if (value !== undefined) answers[ctx.asked.get(id)] = value;
+                });
+                drafts.keep(data.key, answers);
+            },
             next_id: () => ids.shift() || `q${Date.now()}`,
             async send(answers) {
                 show_state(ctx.state, 'SENDING…');
@@ -702,6 +747,10 @@
         const nodes = [];
         if (data.doc.title) nodes.push(el('h1', null, data.doc.title));
         nodes.push(...build_all(data.doc.blocks, ctx));
+        const kept = drafts.read(data.key);
+        ctx.widgets.forEach((widget, id) => {
+            if (ctx.asked.get(id) in kept) widget.restore(kept[ctx.asked.get(id)]);
+        });
         if (ctx.widgets.size && !ctx.fast) nodes.push(submit_bar(ctx));
         root.replaceChildren(...nodes);
         asking = ctx.widgets.size ? ctx : null;
@@ -721,6 +770,7 @@
             const of = sent === asking.widgets.size ? '' : ` ${sent}/${asking.widgets.size}`;
             show_state(asking.state, `SENT${of} · THE AGENT HAS IT · THIS CANVAS UPDATES WHEN IT ACTS`, 'ok');
             asking.changed = () => {};
+            drafts.forget(latest.key);
         } else if (queued) {
             show_state(asking.state, `QUEUED · ${queued.reason}`, 'warn');
         }
@@ -763,6 +813,7 @@
         if (answered) {
             const answer = answered.answers.q1;
             choice.classList.add('is-answered');
+            drafts.forget(latest.key);
             buttons.forEach((button) => {
                 button.disabled = true;
                 button.classList.toggle('is-chosen', button.dataset.reply === answer);
@@ -796,6 +847,11 @@
             if (input.value.trim()) send_markup(choice, input.value.trim());
         };
         go.addEventListener('click', submit);
+        const { key } = latest;
+        const asked = question_of(choice);
+        const kept = drafts.read(key)[asked];
+        if (typeof kept === 'string') input.value = kept.slice(0, input.maxLength);
+        input.addEventListener('input', () => drafts.keep(key, { [asked]: input.value }));
         input.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') submit();
         });

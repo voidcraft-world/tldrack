@@ -159,6 +159,9 @@ document to the strip at its edges. A missing Canvas document does not hide the 
    `desk.py` owns why it is one line. A lone single-pick `choice` sends on click; anything more
    collects answers until the page's SEND bar. The server checks every answer against its question
    (an option, a field's options, a reordering of a rank) before typing anything.
+7. **Unsent answers are kept** in the browser, per question, so a reload, a bridge restart or a
+   rewrite that leaves the question as it was loses none. A risky pick is the exception: it comes back
+   unpicked, because it takes two presses. `assets/drafts.js` owns when a draft goes.
 
 ## Getting agents to draw at all
 
