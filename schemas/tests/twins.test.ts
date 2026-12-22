@@ -10,6 +10,7 @@ import {
   LAYA_LEDGER_KEEP_TEXT,
   LAYA_LEDGER_RACK_SURFACES,
 } from '../src/decide.ts';
+import * as findings from '../src/findings.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
@@ -50,6 +51,13 @@ function pattern(source: string, name: string): string {
   const match = new RegExp(`^${name}\\s*=\\s*re\\.compile\\(r"([^"]+)"\\)`, 'm').exec(source);
   assert.ok(match, `${name} is not a re.compile literal any more: update this pin`);
   return `^${match[1]}$`;
+}
+
+/** `NAME = MappingProxyType({"code": 400, …})`, wrapped or not → { code: 400, … }. */
+function numbers(source: string, name: string): Record<string, number> {
+  const match = new RegExp(`^${name}(?::[^=\\n]+)?\\s*=\\s*(?:MappingProxyType\\(\\s*)?\\{([^}]*)\\}`, 'm').exec(source);
+  assert.ok(match, `${name} is not a dict literal any more: update this pin`);
+  return Object.fromEntries([...match[1]!.matchAll(/"(\w+)":\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
 }
 
 describe('the Python twins', () => {
@@ -117,9 +125,28 @@ describe('the Python twins', () => {
     for (const [name, value] of Object.entries(bounds)) assert.equal(integer(store, name), value, name);
     assert.equal(pattern(store, 'MEMORY_KEY_RE'), memory.MEMORY_KEY_RE.source.replaceAll('\\/', '/'));
     assert.equal(pattern(store, 'MEMORY_PREFIX_RE'), memory.MEMORY_PREFIX_RE.source.replaceAll('\\/', '/'));
-    const refusals = /^MEMORY_REFUSALS(?::[^=\n]+)?\s*=\s*(?:MappingProxyType\(\s*)?\{([^}]*)\}/m.exec(store);
-    assert.ok(refusals, 'MEMORY_REFUSALS is not a dict literal any more: update this pin');
-    const pairs = Object.fromEntries([...refusals[1]!.matchAll(/"(\w+)":\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
-    assert.deepEqual(pairs, { ...memory.MEMORY_REFUSALS });
+    assert.deepEqual(numbers(store, 'MEMORY_REFUSALS'), { ...memory.MEMORY_REFUSALS });
+  });
+
+  it('findings: bridge/tldrack/findings.py routes, bounds, patterns, transitions and refusals', () => {
+    const store = python('bridge/tldrack/findings.py');
+    // Every constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
+    const constants = Object.entries(findings).filter(([name]) => /^FINDINGS?_[A-Z_]+$/.test(name));
+    const { FINDING_TRANSITIONS, FINDING_REFUSALS } = findings;
+    for (const [name, value] of constants) {
+      if (typeof value === 'number') assert.equal(integer(store, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(store, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(store, name), value.source.replaceAll('\\/', '/'), name);
+      else if (Array.isArray(value)) assert.deepEqual(tuple(store, name), [...value], name);
+      else assert.ok(value === FINDING_TRANSITIONS || value === FINDING_REFUSALS, `${name} has no pin: add one`);
+    }
+    assert.deepEqual(numbers(store, 'FINDING_REFUSALS'), { ...FINDING_REFUSALS });
+    const table = /^FINDING_TRANSITIONS\b[^{]*\{([^}]*)\}/m.exec(store);
+    assert.ok(table, 'FINDING_TRANSITIONS is not a dict literal any more: update this pin');
+    const transitions = [...table[1]!.matchAll(/"(\w+)":\s*\(\(([^)]*)\),\s*"(\w+)"\)/g)].map(([, decision, from, to]) => [
+      decision!,
+      { from: [...from!.matchAll(/"(\w+)"/g)].map((m) => m[1]!), to: to! },
+    ]);
+    assert.deepEqual(Object.fromEntries(transitions), FINDING_TRANSITIONS);
   });
 });

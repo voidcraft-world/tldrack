@@ -158,6 +158,7 @@ describe('text is bounded in bytes', () => {
     assert.equal(accepts(finding_submission_schema, items(4, findings.FINDING_EVIDENCE_MAX_BYTES)), false, 'each item fits, the whole does not');
     assert.ok(2 * findings.FINDING_SUBMISSION_MAX_BYTES < findings.FINDING_BODY_MAX_BYTES);
     assert.ok(findings.FINDING_REPEATS_MAX < findings.FINDING_HISTORY_MAX);
+    assert.ok(findings.FINDING_STORE_DECISION_BYTES < findings.FINDING_STORE_MAX_BYTES);
   });
 
   it('refuses text that is not Unicode, and keeps markup and control characters as text', () => {

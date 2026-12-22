@@ -1,9 +1,10 @@
-"""rack.sqlite — the decision inbox, the LEAD runs and shared memory, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory and findings, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
 stored and the work it contradicts still reads as verified. So `decisions` (rung 2's inbox) and the
-`lead_*` tables (lead/runs.py) share this database and its migration ladder.
+`lead_*` tables (lead/runs.py) share this database and its migration ladder. Promoting a memory note
+to a finding reads the one and writes the other in the same way (findings.py `promote`).
 
 WHERE. `rack.sqlite` in the `rack` store (paths.py), because these rows are the operator's decisions
 and the operator's plans: kept data, never state. `TLDRACK_RACK_DB` points tests at a scratch file.
@@ -367,6 +368,51 @@ CREATE INDEX operator_tasks_source ON operator_tasks(scope, mark, id);
 CREATE INDEX operator_tasks_done ON operator_tasks(done);
 """
 
+#: Findings, and the entries of their history: owned by findings.py — see the note there. A finding's columns are its
+#: head (`state`, `rev`, `repeats`, `updated_at`), which moves, and what it was made with, which never does. `bytes` on
+#: an entry is what it added to the store. The triggers hold what the contract promises whatever the code above them
+#: does: nothing removes a finding, and nothing edits what was reported or decided.
+_SCHEMA_V20 = """
+CREATE TABLE findings (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN ('open', 'deferred', 'resolved', 'dismissed')),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    repeats INTEGER NOT NULL CHECK (repeats >= 0),
+    source_lineage TEXT NOT NULL,
+    note_key TEXT,
+    note_rev INTEGER,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    made TEXT NOT NULL
+);
+CREATE INDEX findings_state ON findings(state, seq);
+CREATE INDEX findings_source ON findings(source_lineage, seq, state);
+CREATE UNIQUE INDEX findings_note ON findings(note_key, note_rev);
+CREATE TABLE finding_entries (
+    finding INTEGER NOT NULL REFERENCES findings(seq),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    at REAL NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    producer_kind TEXT,
+    producer TEXT,
+    submission_id TEXT,
+    digest TEXT,
+    entry TEXT NOT NULL,
+    PRIMARY KEY (finding, rev)
+);
+CREATE UNIQUE INDEX finding_entries_submission ON finding_entries(producer_kind, producer, submission_id);
+CREATE INDEX finding_entries_bytes ON finding_entries(bytes);
+CREATE TRIGGER findings_never_removed BEFORE DELETE ON findings
+BEGIN SELECT RAISE(ABORT, 'a finding is never removed'); END;
+CREATE TRIGGER findings_made_once BEFORE UPDATE OF seq, id, source_lineage, note_key, note_rev, created_at, made ON findings
+BEGIN SELECT RAISE(ABORT, 'what a finding was made with never changes'); END;
+CREATE TRIGGER finding_entries_never_removed BEFORE DELETE ON finding_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never removed'); END;
+CREATE TRIGGER finding_entries_never_edited BEFORE UPDATE ON finding_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -387,6 +433,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V17,
     _SCHEMA_V18,
     _SCHEMA_V19,
+    _SCHEMA_V20,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
