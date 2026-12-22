@@ -19,34 +19,46 @@ const task = z.object({
 });
 const listing = z.object({ items: z.array(task), requested: z.int().nonnegative() });
 type Item = z.infer<typeof task>;
-const data = shallowRef<z.infer<typeof listing>>();
+const inbox = shallowRef<z.infer<typeof listing>>();
 const error = ref('');
 const saving = ref(false);
 const folded = ref(true);
 /** The tasks whose context is unfolded: what the agent said before it asked. */
 const unfolded = ref(new Set<number>());
 const disabled = computed(() => props.stale || !props.rack?.reachable || props.rack.frozen);
-const completed = computed(() => data.value?.items.filter((item) => item.done !== null) ?? []);
+type Source = { session: string; label: string };
 
-function task_source(item: Item) {
-    const row = props.rack?.sessions.find((s) => (item.lineage ? s.lineage?.id === item.lineage : s.session === item.session));
-    const session = row?.session ?? item.session;
-    return { session, label: row?.auto_name || session, live: !!row?.live };
-}
-
-const groups = computed(() => {
-    const grouped = new Map<string, ReturnType<typeof task_source> & { items: Item[] }>();
-    for (const item of data.value?.items ?? []) {
-        if (item.done !== null) continue;
-        const key = item.lineage ?? item.session;
-        let group = grouped.get(key);
+// CLOSED restores the lineage even when a new session has claimed the old name.
+// Only unstamped sessions use their name as identity.
+const data = computed(() => {
+    if (!inbox.value) return;
+    const live = new Map<string, Source>();
+    for (const row of props.rack?.sessions ?? []) {
+        if (row.live) live.set(row.lineage?.id ?? `name:${row.session}`, { session: row.session, label: row.auto_name || row.session });
+    }
+    const groups = new Map<string, Source & { items: Item[] }>();
+    const completed: { item: Item; label: string }[] = [];
+    let requested = 0;
+    let open = 0;
+    for (const [index, item] of inbox.value.items.entries()) {
+        const key = item.lineage ?? `name:${item.session}`;
+        const source = live.get(key);
+        if (!source) continue;
+        // OperatorTasks.view orders newest first, so the first requested rows belong to the bridge's local day.
+        if (index < inbox.value.requested) requested++;
+        if (item.done !== null) {
+            completed.push({ item, label: source.label });
+            continue;
+        }
+        open++;
+        let group = groups.get(key);
         if (!group) {
-            group = { ...task_source(item), items: [] };
-            grouped.set(key, group);
+            group = { ...source, items: [] };
+            groups.set(key, group);
         }
         group.items.push(item);
     }
-    return grouped;
+    return open || completed.length ? { groups, completed, open, requested } : undefined;
 });
 
 const url = (path: string) => props.origin + path;
@@ -58,7 +70,7 @@ async function refresh(): Promise<void> {
         const body = response.ok && listing.parse(await response.json());
         if (current !== request) return;
         if (!body) throw new Error();
-        data.value = body;
+        inbox.value = body;
         error.value = '';
     } catch {
         if (current === request) error.value = 'Could not refresh tasks.';
@@ -110,16 +122,16 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
 </script>
 
 <template>
-    <section v-if="data?.items.length || error" class="for-you" aria-label="For you">
+    <section v-if="data || error" class="for-you" aria-label="For you">
         <button v-if="data" class="heading" type="button" :aria-expanded="!folded" @click="folded = !folded">
             <span aria-hidden="true">{{ folded ? '▸' : '▾' }}</span>
             <strong>FOR YOU</strong>
-            <b>{{ data.items.length - completed.length }} open</b>
+            <b>{{ data.open }} open</b>
             <span>{{ data.requested }} requested today</span>
         </button>
         <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">Refresh</button></p>
         <CanvasResizableSection
-            v-if="!folded && data?.items.length"
+            v-if="!folded && data"
             v-slot="{ resized }"
             section="for_you"
             label="Task list"
@@ -127,7 +139,7 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
             @dragging="emit('dragging', $event)"
         >
             <div class="list" :class="{ 'list--auto': !resized }">
-                <div v-for="[key, group] in groups" :key="key" class="group">
+                <div v-for="[key, group] in data.groups" :key="key" class="group">
                     <div class="item">
                         <button
                             type="button"
@@ -140,8 +152,8 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
                         >
                             <span aria-hidden="true">□</span>
                         </button>
-                        <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
-                            {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
+                        <button type="button" class="session" :disabled="disabled" @click="emit('select', group.session)">
+                            {{ group.label }} <span aria-hidden="true">↗</span>
                         </button>
                     </div>
                     <div v-for="item in group.items" :key="item.id" class="item">
@@ -158,7 +170,6 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
                         <!-- A press goes to where the task was asked: the page opens the session and its
                          terminal marks the text (bridge/tldrack/index_patch.py owns how). -->
                         <button
-                            v-if="group.live"
                             type="button"
                             class="task"
                             :disabled="disabled"
@@ -167,7 +178,6 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
                         >
                             {{ item.text }}
                         </button>
-                        <span v-else>{{ item.text }}</span>
                         <button
                             v-if="item.context"
                             type="button"
@@ -182,10 +192,10 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
                         <blockquote v-if="item.context && unfolded.has(item.id)">{{ item.context }}</blockquote>
                     </div>
                 </div>
-                <details v-if="completed.length" class="done">
-                    <summary>{{ completed.length }} completed today</summary>
-                    <p v-for="item in completed" :key="item.id">
-                        ✓ {{ task_source(item).label }} · {{ item.text }}
+                <details v-if="data.completed.length" class="done">
+                    <summary>{{ data.completed.length }} completed today</summary>
+                    <p v-for="{ item, label } in data.completed" :key="item.id">
+                        ✓ {{ label }} · {{ item.text }}
                         <button
                             type="button"
                             :disabled="disabled || saving"
@@ -282,7 +292,7 @@ blockquote {
 }
 .task {
     text-align: left;
-    padding-inline: 0;
+    padding: 3px 0;
 }
 .task:disabled {
     color: inherit;
@@ -295,10 +305,6 @@ blockquote {
     padding: 0;
     font-size: 1.35em;
     line-height: 1;
-}
-.task,
-.item > span {
-    padding-block: 3px;
 }
 blockquote,
 p {

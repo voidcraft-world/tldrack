@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import {
-    eventually, finish_turn, marked_rows, open_rack, spawn_shell, start_rack, stop_rack, terminal_holds, terminal_ready, type_in_terminal,
+    close_session, eventually, finish_turn, marked_rows, open_rack, spawn_shell, start_rack, stop_rack, terminal_holds, terminal_ready, type_in_terminal,
     UI_TIMEOUT_MS,
 } from './harness.ts';
 
@@ -60,4 +60,14 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
     await card.getByText('1 completed today').click();
     await card.getByRole('button', { name: /Undo completion/ }).click();
     await card.getByText('3 open').waitFor({ timeout: UI_TIMEOUT_MS });
+
+    await close_session('review');
+    await card.getByText('2 open').waitFor({ timeout: UI_TIMEOUT_MS });
+    assert.equal(await card.getByText('Check the new login flow').count(), 0);
+    await spawn_shell('review');
+    await page.getByRole('button', { name: /CLOSED 1/ }).click({ timeout: UI_TIMEOUT_MS });
+    await page.getByRole('button', { name: /^Reopen review / }).click({ timeout: UI_TIMEOUT_MS });
+    await card.getByRole('button', { name: 'review-2', exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
+    assert.equal(await card.getByText('3 open').isVisible(), true);
+    assert.equal(await card.getByText('Check the new login flow').isVisible(), true);
 });

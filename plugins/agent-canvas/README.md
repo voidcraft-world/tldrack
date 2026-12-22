@@ -81,7 +81,9 @@ The Canvas pane puts the 3D office first. When the focused lead needs an answer,
 appears just below the office, above **FOR YOU**. Numbered choices such as (1) and (2) each start
 on a new line in the card and its pop-out.
 
-**FOR YOU** starts collapsed and shows counts across sessions. Press the heading to see the requests.
+**FOR YOU** starts collapsed and counts requests from live sessions. Press the heading to see them.
+Closing a session hides its questions and completions. Reopening it from **CLOSED** brings them
+back under its current name, with completed items still subject to the daily cutoff.
 Select a live session to open its terminal, press a task to open it where the task was asked
 (the terminal pages back to the request and marks its text; `bridge/tldrack/index_patch.py` owns how),
 press the ▸ beside an item for the preceding reply excerpt, or tick the box to record completion. The box beside a session's name ticks every open task
