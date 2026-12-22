@@ -90,6 +90,9 @@ export interface SessionStatus {
     /** The linked worktree the session works in, by its cwd or by what its tools did (owned by
      *  `bridge/tldrack/work_trees.py`). Absent on main and on older bridges; validated by `parse_work_tree`. */
     work_tree?: WorkTree;
+    /** The pull requests its conversation linked, newest first, sent only at two or more (owned by
+     *  `bridge/tldrack/transcript.py` `fold_pr_links`). Validated by `parse_pr_links`. */
+    pr_links?: PrLink[];
     /** False when the tmux session no longer exists (the bridge keeps the last reported
      *  state of its most recent ended sessions as "store-only" rows: owned by
      *  `bridge/tldrack/main.py` `ENDED_ROWS_MAX` — see the note there). Absent on
@@ -359,6 +362,36 @@ export function parse_work_tree(value: unknown): WorkTree | null {
     return { path, main, branch, by: by as WorkTree['by'] };
 }
 
+/** One pull request a session's conversation linked. `repo` is `owner/name`. */
+export interface PrLink {
+    url: string;
+    number: number;
+    repo: string;
+}
+
+const MAX_PR_LINKS = 20;
+
+/** A row's `pr_links`, each bad one dropped. Https only: the rack opens the address. */
+export function parse_pr_links(value: unknown): PrLink[] {
+    if (!Array.isArray(value)) return [];
+    const links: PrLink[] = [];
+    for (const raw of value.slice(0, MAX_PR_LINKS)) {
+        if (typeof raw !== 'object' || raw === null) continue;
+        const { url, number, repo } = raw as Record<string, unknown>;
+        if (typeof url !== 'string' || url.length > 2048 || !URL.canParse(url) || new URL(url).protocol !== 'https:') continue;
+        if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) continue;
+        if (typeof repo !== 'string' || repo === '' || repo.length > 2048) continue;
+        links.push({ url, number, repo });
+    }
+    return links;
+}
+
+/** What a link in the list says: `#12`, with the repository in front only when the list spans several. */
+export function pr_link_label(link: PrLink, links: readonly PrLink[]): string {
+    const several = links.some((other) => other.repo !== link.repo);
+    return several ? `${link.repo.split('/').at(-1)}#${link.number}` : `#${link.number}`;
+}
+
 /**
  * One `/snapshot` row (poll, SSE frame, or a legacy `/status` body), checked at
  * the boundary. Null for anything that is not an object with a session name.
@@ -391,6 +424,11 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         const tree = parse_work_tree(raw.work_tree);
         if (tree) row.work_tree = tree;
         else delete row.work_tree;
+    }
+    if (raw.pr_links !== undefined) {
+        const links = parse_pr_links(raw.pr_links);
+        if (links.length > 1) row.pr_links = links;
+        else delete row.pr_links;
     }
     if (raw.background_jobs !== undefined) {
         const jobs = raw.background_jobs;

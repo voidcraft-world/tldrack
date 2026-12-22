@@ -90,7 +90,8 @@ PR_INDEX_MIN_INTERVAL_SECONDS = 60.0
 #: `/state` is polled and shows such a PR, the plugin asks GitHub which PRs
 #: are still open this often (`plugin._maybe_watch_open_prs`: one short
 #: `gh pr list --state open`), and refreshes the index the moment one it shows
-#: open is not.
+#: open is not. The same question finds the opposite: an agent that ran
+#: `gh pr create` itself, on a branch whose button still offers to make one.
 PR_OPEN_WATCH_SECONDS = 60.0
 
 #: Past this age (or with an error recorded) `pr_index.stale` is true and the
