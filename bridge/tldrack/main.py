@@ -84,7 +84,7 @@ from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
-from tldrack.memory_cli import memory as memory_group
+from tldrack.memory_cli import FINDING_CUE, memory as memory_group
 from tldrack.turn_cli import turn as turn_group
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
@@ -139,6 +139,7 @@ from tldrack.decisions import ANSWER_HOOK, DecisionLedger, ShadowJudge, capture_
 from tldrack import paths
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, SettingsError, load_settings, settings_path
+from tldrack.once_per_conversation import OncePerConversation
 from tldrack.open_work import (
     GRADE_KEPT,
     GRADE_RECORDED,
@@ -1284,6 +1285,8 @@ def build_status_handler(
     # The attention telemetry (rack_metrics.py § Attention signals): every interruption the bridge
     # raises and every one the policy holds back, written off the hook path.
     signals = SignalQueue(rack_metrics, records.get if records is not None else (lambda _: None), worker=signal_worker)
+    # Who has heard where a finding goes (`_handle_hook`, `finding_context`).
+    finding_cues = OncePerConversation()
     # Busy rows that are circling or silent (stuck.py). Evaluated at snapshot time.
     stuck = StuckDetector(on_flagged=lambda session, kind: signals.put("stuck_flagged", session, kind))
     # When each row's newest verdict landed (wall s): the digest's "done since the last one".
@@ -1387,6 +1390,7 @@ def build_status_handler(
         if loops is not None:
             loops.forget(session)
         stuck.forget(session)
+        finding_cues.forget(session)
         verdict_landed.pop(session, None)
 
     # cwd → repo name, cached for the life of the server. A session's repo is
@@ -3343,6 +3347,7 @@ def build_status_handler(
             if loops is not None:
                 loops.rename(old, new)
             stuck.rename(old, new)
+            finding_cues.rename(old, new)
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -5239,6 +5244,8 @@ def build_status_handler(
             conversation = typed(payload.get("session_id"), str, "")
             if operator_tasks is not None and event in ("SessionStart", "SessionEnd"):
                 operator_tasks.forget_hint(session)
+            if event in ("SessionStart", "SessionEnd"):  # a compaction starts one too, and drops what was said
+                finding_cues.forget(session)
             if event == "UserPromptSubmit":
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
@@ -5253,6 +5260,21 @@ def build_status_handler(
                     and (lead_service is None or lead_service.role_of(session) is None)
                 ):
                     hook_contexts.append(operator_tasks.hint(session, conversation))
+                # Where a bug outside the task goes (memory_cli.py `FINDING_CUE`): every role and both clients, whatever
+                # the script runner's opt-in, while Shared memory is on and this answer reaches the agent. The switch is
+                # asked before the cue counts as said, so switching it on mid-conversation still tells it.
+                finding_context = (
+                    FINDING_CUE
+                    if finding_routes is not None
+                    and switches.on(SHARED_MEMORY)
+                    and pane_resolved
+                    and conversation
+                    and not antigravity
+                    and not is_subagent_hook(payload)
+                    and finding_cues.due(session, conversation)
+                    else None
+                )
+                hook_contexts.append(finding_context)
                 # The script runner, named only to a session the access says yes to, on the one relay whose
                 # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
