@@ -9,7 +9,7 @@ installed, loaded or called on the operator's machine at run time, and stays
 under its own licence. No model weights ship with tldrack, and none that
 laya-lab trains.
 
-Each licence below was read at the source named, on 2026-11-13. A copyright
+Each licence below was read at the source named, on the date it states. A copyright
 line is quoted as that source states it. Where the source states none, this
 file says so and does not supply one.
 
@@ -53,6 +53,27 @@ gpt-oss 20B (model weights)
               text.
   Source:     https://huggingface.co/openai/gpt-oss-20b
   Checked:    2026-11-13 (model card metadata `license: apache-2.0`)
+
+Kev 0.8B and Kev 4B (model weights)
+  Used for:   A second local decision model (`laya-lab kev`, optional). Each
+              is an adapter and a pointer head on the Qwen base below. The
+              Kev program in section 3 downloads them from Hugging Face, each
+              at the commit lab/laya_lab/kev_server.py pins.
+  Identifier: jaredpalmer/kev-0.8b, jaredpalmer/kev-4b (Hugging Face)
+  Licence:    Apache-2.0
+  Copyright:  Not read: only the licence metadata was checked.
+  Source:     https://huggingface.co/jaredpalmer/kev-0.8b
+              https://huggingface.co/jaredpalmer/kev-4b
+  Checked:    2026-12-22 (model card metadata `license: apache-2.0`)
+
+Qwen3.5 0.8B Base and Qwen3.5 4B Base (model weights)
+  Used for:   The frozen bases under the two Kev adapters above.
+  Identifier: Qwen/Qwen3.5-0.8B-Base, Qwen/Qwen3.5-4B-Base (Hugging Face)
+  Licence:    Apache-2.0
+  Copyright:  Not read: only the licence metadata was checked.
+  Source:     https://huggingface.co/Qwen/Qwen3.5-0.8B-Base
+              https://huggingface.co/Qwen/Qwen3.5-4B-Base
+  Checked:    2026-12-22 (model card metadata `license: apache-2.0`)
 
 Qwen3.5 4B (model weights)
   Used for:   Not used by lab/ or plugins/laya/: neither names a Qwen model
@@ -137,12 +158,23 @@ fastapi, uvicorn, python-multipart
 
 
 ========================================================================
-3. Programs called over loopback, never installed by tldrack
+3. Programs called over loopback
 ========================================================================
 
-The operator installs and starts these. tldrack imports none of them and
-declares none as a dependency: laya-lab only sends HTTP requests to a server
-on this machine.
+tldrack imports none of these and declares none as a dependency: laya-lab
+only sends HTTP requests to a server on this machine. The operator installs
+and starts each of them, except Kev, which `laya-lab kev` fetches and starts.
+
+Kev
+  Used for:   A local `/v1/systemone` decision-model server. `laya-lab kev`
+              clones it at one pinned commit into the laya store on this
+              machine, builds its environment from its own uv.lock, runs it
+              from there and stops it. It is not bundled: no file of it is in
+              this repository or in a release.
+  Licence:    Apache-2.0
+  Copyright:  "Copyright 2026 Jared Palmer"
+  Source:     https://github.com/jaredpalmer/kev/blob/c81e69a95987f5bc66e42914492c4e1da675b98e/LICENSE
+  Checked:    2026-12-22
 
 Ollama
   Used for:   Runs the local teacher above. laya-lab calls its HTTP API on

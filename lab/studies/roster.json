@@ -1,0 +1,25 @@
+{
+  "name": "roster",
+  "about": "Every voter this study can ask, on every set it may see, each with the panel in one request and the served question alone. A hosted model is named by its role: its id is in the variable the entry names.",
+  "hosted_path": "/api/alpha/decisions",
+  "voters": [
+    {"name": "rules", "kind": "rules"},
+    {"name": "tfidf-floor", "kind": "floor"},
+    {"name": "laya-base", "kind": "laya", "model": "english"},
+    {"name": "laya-served", "kind": "laya", "model": "served"},
+    {"name": "laya-previous", "kind": "laya", "model": "previous"},
+    {"name": "laya-challenger", "kind": "laya", "model": "challenger"},
+    {"name": "kev-0.8b", "kind": "kev", "size": "0.8b"},
+    {"name": "kev-4b", "kind": "kev", "size": "4b"},
+    {"name": "hosted-1.13", "kind": "hosted", "model_env": "OPENROUTER_MODEL_1_13"},
+    {"name": "hosted-1.14", "kind": "hosted", "model_env": "OPENROUTER_MODEL_1_14"},
+    {"name": "hosted-1.16", "kind": "hosted", "model_env": "OPENROUTER_MODEL_1_16"},
+    {"name": "hosted-kev-4b", "kind": "hosted", "model": "jaredpalmer/kev-4b"}
+  ],
+  "question_sets": {
+    "panel": ["q", "approval", "failed", "promised", "asking", "read", "blocked"],
+    "alone": ["q"]
+  },
+  "datasets": ["golden", "long", "intent", "heldout", "merged"],
+  "repeats": 1
+}

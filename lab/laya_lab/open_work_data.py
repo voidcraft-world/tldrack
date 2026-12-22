@@ -47,8 +47,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
-from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, NamedTuple, TypeVar
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab import clock
@@ -797,7 +797,7 @@ LEDGER_TYPED = ("human", "command")
 _OPENER = "(SELECT o.text FROM messages o WHERE o.file_id = m.file_id AND o.turn_idx = m.turn_idx ORDER BY o.seq LIMIT 1)"
 #: Every linked verdict's closing: keyed by the state it judged, which is how the rack grades it.
 LEDGER_TURNS_SQL = (
-    f"SELECT l.state_key, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
+    f"SELECT l.state_key, m.file_id, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
     "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx "
     "WHERE l.method != 'none' AND l.state_key IS NOT NULL"
@@ -805,14 +805,17 @@ LEDGER_TURNS_SQL = (
 #: Every agent message, linked or not: the texts the export took before the rack judged anything (most of a training
 #: record) are found by their tail's own key. Measured 2026-12-05: a quarter of the long rows linked none, half this.
 LEDGER_MESSAGES_SQL = (
-    f"SELECT m.text, t.origin, {_OPENER} AS opener FROM messages m "
+    f"SELECT m.file_id, m.text, t.origin, {_OPENER} AS opener FROM messages m "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx WHERE m.role = 'agent'"
 )
+LEDGER_SESSIONS_SQL = "SELECT file_id, kind, session_id, parent_session_id FROM sessions"
+
+T = TypeVar("T")
 
 
-def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
-    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL`, opened READ-ONLY (`store.connect(readonly=True)`: it
-    creates, migrates and writes nothing). None for no ledger, or one that will not read."""
+def _ledger_read(root: Path | None, read: Callable[[sqlite3.Connection], T]) -> T | None:
+    """What `read` finds in the ledger, opened READ-ONLY (`store.connect(readonly=True)`: it creates, migrates and writes
+    nothing). None for no ledger, or one that will not read."""
     from tldrack.ledger import store
 
     root = store.ledger_dir() if root is None else root
@@ -821,11 +824,18 @@ def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row
     try:
         conn = store.connect(root, readonly=True)
         try:
-            return conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall()
+            return read(conn)
         finally:
             conn.close()
     except sqlite3.Error:
         return None
+
+
+def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
+    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL` (`_ledger_read`)."""
+    return _ledger_read(
+        root, lambda conn: (conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall())
+    )
 
 
 def _keyed_turns(
@@ -878,6 +888,45 @@ def ledger_wholes(wanted: Iterable[str], root: Path | None = None) -> dict[str, 
         for key in wanted.intersection(keys):
             if key not in out or (out[key][1] is None and request is not None):
                 out[key] = (row["text"], request)
+    return out
+
+
+def _conversations(conn: sqlite3.Connection) -> dict[int, str]:
+    """The conversation of each transcript file: its thread (`laya_links.thread_of`, the same for a session and every
+    file it was resumed into); a session another one spawned belongs to its parent's."""
+    from tldrack.ledger import laya_links
+
+    # A main file last: it is the one an id names when a session it spawned kept the same id.
+    sessions = sorted(conn.execute(LEDGER_SESSIONS_SQL).fetchall(), key=lambda row: row["kind"] == "main")
+    by_id = {row["session_id"]: row for row in sessions if row["session_id"]}
+    out = {}
+    for row in sessions:
+        top, seen = row, set()
+        while top["parent_session_id"] in by_id and top["file_id"] not in seen:
+            seen.add(top["file_id"])
+            top = by_id[top["parent_session_id"]]
+        thread = top["parent_session_id"] or laya_links.thread_of(conn, top["file_id"])
+        if thread:
+            out[row["file_id"]] = thread
+    return out
+
+
+def ledger_sessions(root: Path | None = None) -> dict[str, str]:
+    """`{key: conversation}` of every turn the ledger holds, keyed as `ledger_turns` keys a turn, and also by the state
+    key of a verdict whose closing the index cut. Turns of one conversation are not independent, so a study redraws and
+    folds whole conversations. The value is a session id: a caller hashes it before it leaves memory. ValueError for a
+    ledger that is not there or will not read: with none, every turn would pass for a conversation of its own."""
+    rows, named = _ledger_rows(root), _ledger_read(root, _conversations)
+    if rows is None or named is None:
+        raise ValueError("the session ledger cannot be read, so which turns share a conversation is unknown")
+    out: dict[str, str] = {}
+    for keys, row, *_turn in _keyed_turns(*rows):
+        if row["file_id"] in named:
+            for key in keys:
+                out.setdefault(key, named[row["file_id"]])
+    for row in rows[0]:
+        if row["file_id"] in named:
+            out.setdefault(row["state_key"], named[row["file_id"]])
     return out
 
 

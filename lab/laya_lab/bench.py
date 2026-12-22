@@ -119,11 +119,13 @@ Predict = Callable[[Any], float]
 
 class Rows(list):
     """One set's rows `(id, state, expected)`, the state built at the protocol's question version, and beside them each
-    row's raw state (`raws`: the case's text and its request), from which a challenger builds its own version's."""
+    row's raw state (`raws`: the case's text and its request), from which a challenger builds its own version's.
+    `excluded` is how many labelled rows were kept out of a private set, by reason (`review_data.clean_label_rows`)."""
 
-    def __init__(self, rows: Sequence[Row] = (), raws: Sequence[Any] = ()) -> None:
+    def __init__(self, rows: Sequence[Row] = (), raws: Sequence[Any] = (), excluded: Mapping[str, int] | None = None) -> None:
         super().__init__(rows)
         self.raws = list(raws)
+        self.excluded = dict(excluded or {})
 
 
 class Unavailable(RuntimeError):
@@ -615,7 +617,9 @@ def load_sets(
             meta = {"skipped": "a retrain in the plan trained on every labelled turn end the served model held out"}
     if held:
         sets["heldout"] = Rows(
-            [(key, suite.build_state(raw), is_open) for key, raw, is_open in held], [raw for _key, raw, _is_open in held]
+            [(key, suite.build_state(raw), is_open) for key, raw, is_open in held],
+            [raw for _key, raw, _is_open in held],
+            meta.get("excluded"),
         )
         return sets, None
     return sets, meta.get("skipped") or "the store holds no labelled turn ends outside the training rows"

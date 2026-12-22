@@ -31,7 +31,10 @@
     laya-lab teacher-kappa             # gpt-oss:20b labels the Sonnet + operator keys; κ vs both (teacher_local.py)
     laya-lab study draw --n 200        # turns drawn at random for the operator to grade blind (study_draw.py)
     laya-lab study abandon main        # give up a draw whose file is lost: it asks for the name, its turns stay held
+    laya-lab study collect --run trial2 --study roster --voter rules   # one voter's answers, resumable (decisions.py)
+    laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
+    laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
 (`plugins/laya/laya_bridge/lab_jobs.py` owns how, and why `train` is never one); their names and exit
@@ -287,6 +290,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="also write the verdict's evidence, trimmed to numbers, as a test fixture at this path",
     )
     gate.add_argument("--device", default="mps", help=DEVICE_HELP)
+    kev = commands.add_parser("kev", help="start Kev from its pinned checkout, ask it one invented case, stop it")
+    kev.add_argument("target", nargs="?", default="0.8b", help="0.8b (default), 4b, or a local checkpoint folder")
     drop = commands.add_parser("unregister", help="stop serving a surface's fine-tune (and its swept cut)")
     drop.add_argument("surface", choices=SURFACES)
     verdict = commands.add_parser(
@@ -308,10 +313,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def add_study(commands: Any) -> None:
-    """The decision study's own commands, each a verb of `study`."""
+    """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
+    (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
 
-    verbs = commands.add_parser("study", help="the blind study of live turns").add_subparsers(dest="study_verb", required=True)
+    verbs = commands.add_parser(
+        "study", help="the blind study of live turns (draw, abandon), and one set of questions put to many voters (collect …)"
+    ).add_subparsers(dest="study_verb", required=True)
     draw = verbs.add_parser(
         "draw", help="draw live turns at random for the operator to grade blind; they leave every other lane, fit and sweep"
     )
@@ -323,6 +331,20 @@ def add_study(commands: Any) -> None:
         "abandon", help="give up a draw whose file cannot be put back: its turns stay held, and the lab runs again"
     )
     give_up.add_argument("id", help="the draw's name; it is asked for once more before anything is written")
+    collect = verbs.add_parser("collect", help="ask one voter every row it has not answered in this run")
+    report = verbs.add_parser("report", help="score a run's answers offline: misses, checked turns, then the rest")
+    status = verbs.add_parser("status", help="how far each voter is, and what hosted requests have cost")
+    for verb in (collect, report, status):
+        verb.add_argument("--run", required=True, help="the run's name, letters and digits; its folder keeps the study's config")
+    for verb in (collect, report):
+        verb.add_argument("--private", action="store_true", help="also the operator's sets; a hosted voter refuses them")
+    collect.add_argument("--voter", required=True, help="a voter of the study's config")
+    collect.add_argument("--study", help="lab/studies/<name>.json, or a path to a config (default: the run's own, else first)")
+    collect.add_argument("--device", default="auto", help=DEVICE_HELP)
+    report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
+    report.add_argument(
+        "--json", action="store_true", help="the figures as JSON; with --private it holds row positions, so it stays private"
+    )
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -492,6 +514,12 @@ def add_teacher_kappa(commands: Any) -> None:
     )
 
 
+def cmd_kev(args: argparse.Namespace, base: Path) -> int:
+    from laya_lab import kev_server
+
+    return kev_server.run(base, args.target)
+
+
 def cmd_intent_bench(args: argparse.Namespace, base: Path) -> int:
     from laya_lab.intent import run
 
@@ -509,7 +537,7 @@ def reads_only(args: argparse.Namespace) -> bool:
     return (
         (args.command == "retrain" and args.owed)
         or args.command in ("status", "verdict", "bench")
-        or (args.command == "study" and args.study_verb == "draw" and args.dry_run)
+        or (args.command == "study" and (args.study_verb in ("report", "status") or (args.study_verb == "draw" and args.dry_run)))
         or (args.command == "registry" and args.registry_verb == "show")
         or (args.command == "teacher-kappa" and (args.check or args.verdict_json))
     )
@@ -755,6 +783,10 @@ LEGACY_COMMANDS = {"fleet": "rack"}
 
 
 def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
+    if args.study_verb not in ("draw", "abandon"):
+        from laya_lab.decisions import command
+
+        return command(args)
     from laya_lab.study_draw import REFUSED, abandon, draw
 
     if base is None:
@@ -797,6 +829,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "teacher-kappa": cmd_teacher_kappa,
     "intent-bench": cmd_intent_bench,
     "study": cmd_study,
+    "kev": cmd_kev,
 }
 
 
