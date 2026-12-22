@@ -359,6 +359,7 @@ class Bridge:
     notify: Callable[[str, str], None]  # one pointer push
     git: Callable[[list[str]], tuple[int, str]]
     start_dir: str | None
+    accounts: Callable[[], list[str]] = list
     # A lead's rack label from its run's title (session_names.py `title`); the label, or None.
     label_lead: Callable[[str, str], str | None] = lambda session, title: None
     label_worker: Callable[[str, str], None] = lambda session, prompt: None
@@ -1028,6 +1029,7 @@ class LeadService:
             orphans = [r for r in self.runs.runs() if self._lead_row(r, live) is None]
             text = brief.status_text(
                 None,
+                accounts=self.bridge.accounts(),
                 merge=self.runs.merge_mode(identity),
                 ceiling=self.runs.ceiling(identity),
                 steps=[],
@@ -1052,6 +1054,7 @@ class LeadService:
         limit = step_limit(run, self._mirrored_steps(run))
         text = brief.status_text(
             run,
+            accounts=self.bridge.accounts(),
             step_limit=limit,
             merge=view["merge"],
             ceiling=self.runs.ceiling(run["lead_identity"]),

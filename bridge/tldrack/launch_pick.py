@@ -25,8 +25,7 @@ as that far, so a window minutes from its reset reads generous, not infinite.
 
 The score is the share of that rate a new agent would get if it split it
 evenly with the agents already there. Highest wins; a tie goes to the account
-whose week has the most to burn (the higher week rate), then to the earlier
-profile in profiles.json.
+with no five-hour cap, then to the higher week rate and finally file order.
 
 LOAD is per live session on the profile: an ENGAGED one counts 1, any other
 `IDLE_SESSION_LOAD`. Engaged is working (busy/attention/background), or
@@ -39,8 +38,10 @@ in every sense that matters for the account.
 
 A window absent from a reading counts as FULL with its whole length ahead
 (rate 1.0): `usage.py` drops a window once its `resets_at` has passed, and Codex
-on this plan reports only a weekly one. An account with no reading at all is
-likewise taken at full — it is unused. A window with no `resets_at` is not paced.
+can report only a weekly one. Only an explicit `five_hour_limit: false`
+removes that pacing ceiling. A live five-hour reading always overrides the
+setting. An account with no reading at all is likewise taken at full.
+A window with no `resets_at` is not paced.
 
 SPENT accounts are skipped: under `SPENT_BELOW` of a window left, or a live
 session on it whose turn a rate limit cut off (`stop_failure`) with the reset
@@ -62,6 +63,10 @@ import math
 
 from dataclasses import dataclass
 from collections.abc import Iterable, Mapping
+
+from voidcraft_world_bridge.shape import typed
+
+from tldrack.profiles import PLANS, PROFILE_ID_RE, parse_capacity
 
 #: Kinds AUTO may choose. A shell runs no agent and spends no account.
 #: `antigravity` is left out: no reading of its quota reaches the bridge yet,
@@ -121,6 +126,7 @@ class Candidate:
     paced_reset: float | None = None
     #: The account cannot run a turn at all (module docstring § OUT).
     out: bool = False
+    no_five_hour_cap: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,7 +236,8 @@ def score_profile(summary: Mapping, rows: list[Mapping], capacity: float, now: f
     readings = {window: window_left(usage, window) for window in WINDOWS}
     left, binding_reset = min(readings.values(), key=lambda reading: reading[0])
     rates = {window: window_rate(*readings[window], window, now) for window in WINDOWS}
-    rate = min(rates.values())
+    uncapped = summary.get("five_hour_limit") is False and not (isinstance(usage, Mapping) and "five_hour" in usage)
+    rate = rates["seven_day"] if uncapped else min(rates.values())
     week_left, week_reset = readings["seven_day"]
     paced = week_left > 0 and rates["seven_day"] >= PACE_NOTE_FACTOR * week_left
     load, engaged = session_load(rows, now)
@@ -257,6 +264,7 @@ def score_profile(summary: Mapping, rows: list[Mapping], capacity: float, now: f
         resets_at=resets_at,
         paced_reset=week_reset if paced else None,
         out=out,
+        no_five_hour_cap=uncapped,
     )
 
 
@@ -269,6 +277,54 @@ def _until(seconds: float) -> str:
     return f"{round(seconds / 86400)}d"
 
 
+def ranked_accounts(pick: dict) -> list[dict]:
+    """Worker dispatch order. Keep spent profiles behind every available one."""
+    rows = [
+        row
+        for row in typed(pick.get("ranking"), list, [])
+        if isinstance(row, dict) and PROFILE_ID_RE.fullmatch(typed(row.get("id"), str, ""))
+    ]
+    return sorted(rows, key=lambda row: (row["id"] != pick.get("id"), bool(row.get("spent")), bool(row.get("out"))))
+
+
+def account_lines(snapshot: dict, now: float) -> list[str]:
+    """A coordinator sees only routing data. Never pass through CLI text or a session row."""
+    profiles = {
+        row["id"]: row
+        for row in typed(snapshot.get("profiles"), list, [])
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    lines = []
+    for rank in ranked_accounts(typed(snapshot.get("launch_pick"), dict, {})):
+        profile = profiles.get(rank["id"], {})
+        kind = typed(profile.get("kind"), str, "")
+        if kind not in AGENT_KINDS:
+            continue
+        plan = profile.get("subscription")
+        parts = [rank["id"], kind]
+        if plan in PLANS[kind]:
+            parts.append(plan)
+        capacity = _number(profile.get("capacity"))
+        if capacity and capacity != 1:
+            parts.append(f"×{capacity:g}")
+        usage = typed(profile.get("usage"), dict, {})
+        for key, label in (("five_hour", "5h"), ("seven_day", "week")):
+            window = typed(usage.get(key), dict, {})
+            if _number(window.get("used_percentage")) is None:
+                parts.append("no 5h cap" if key == "five_hour" and profile.get("five_hour_limit") is False else f"{label} ?")
+                continue
+            left, reset = window_left(usage, key)
+            when = f" (resets in {_until(reset - now)})" if reset and reset > now else ""
+            parts.append(f"{label} {left:.0%} left{when}")
+        load = _number(rank.get("load"))
+        if load is not None:
+            parts.append(f"load {load:g}")
+        if rank.get("spent"):
+            parts.append("OUT" if rank.get("out") else "spent")
+        lines.append(" · ".join(parts))
+    return ["Accounts in AUTO order", *lines] if lines else []
+
+
 def reason_for(pick: Candidate, now: float) -> str:
     """The short mono line the clients print as AUTO's tooltip."""
     if pick.out:
@@ -277,7 +333,8 @@ def reason_for(pick: Candidate, now: float) -> str:
         return f"{pick.label} · all spent · resets first"
     busy = f"{pick.engaged} busy" if pick.engaged else "idle"
     resets = f" · resets in {_until(pick.paced_reset - now)}" if pick.paced_reset is not None else ""
-    return f"{pick.label} · {round(pick.left * 100)}% left{resets} · {busy}"
+    cap = " · no 5h cap" if pick.no_five_hour_cap else ""
+    return f"{pick.label} · {round(pick.left * 100)}% left{resets}{cap} · {busy}"
 
 
 def pick_launch_profile(
@@ -293,13 +350,16 @@ def pick_launch_profile(
         if row.get("live") and isinstance(profile, str):
             by_profile.setdefault(profile, []).append(row)
     candidates = [
-        score_profile(summary, by_profile.get(str(summary["id"]), []), (capacities or {}).get(str(summary["id"]), 1.0), now)
+        score_profile(
+            summary,
+            by_profile.get(str(summary["id"]), []),
+            (capacities or {}).get(str(summary["id"]), parse_capacity(summary.get("capacity"))),
+            now,
+        )
         for summary in summaries
         if summary.get("kind") in AGENT_KINDS and summary.get("cli_found") and summary.get("paused") is not True
     ]
-    # Stable sort: equal scores go to the week with most to burn, then keep
-    # profiles.json order.
-    ranking = tuple(sorted(candidates, key=lambda c: (-c.score, -c.week_rate)))
+    ranking = tuple(sorted(candidates, key=lambda c: (-c.score, not c.no_five_hour_cap, -c.week_rate)))
     open_ = [c for c in ranking if not c.spent]
     if open_:
         best = open_[0]

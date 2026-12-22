@@ -1079,7 +1079,10 @@ function chip_title(chip: LaunchChip): string {
     ];
     if (chip.kind === 'auto' && auto_pick.value) parts.push(`now ${auto_pick.value.reason}`);
     if (!profile) return parts.join(' · ');
+    if (profile.subscription) parts.push(`${profile.kind} ${profile.subscription}`);
+    if (profile.capacity && profile.capacity !== 1) parts.push(`AUTO weight ×${profile.capacity}`);
     if (is_out(profile)) return [out_title(profile), ...parts].join(' · ');
+    if (profile.five_hour_limit === false && five_hour(profile) === null) parts.push('no 5h cap');
     const week = weekly(profile);
     if (week !== null) parts.push(`week ${Math.round(week)}%${resets_label(profile.usage?.seven_day?.resets_at)}`);
     const used = five_hour(profile);

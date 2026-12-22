@@ -41,6 +41,13 @@ def test_a_fresh_codex_worker_on_unknown_gets_its_brief_once(tmp_path):
     assert names == [(session, "art\nb")]
 
 
+def test_lead_status_reads_current_account_limits(tmp_path):
+    service, fake, _ = build(tmp_path)
+    lead, _run = launch_and_start(service, fake, steps=())
+    service.bridge.accounts = lambda: ["b · claude · max · no 5h cap"]
+    assert "b · claude · max · no 5h cap" in ok(service.handle("status", {}, lead))["text"]
+
+
 def test_status_names_a_worker_as_the_rack_does(tmp_path):
     """The operator's page shows the label, never `wt-lead-…`: status leads with the label (else the step's title)."""
     service, fake, _ = build(tmp_path)

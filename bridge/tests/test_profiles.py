@@ -1029,6 +1029,88 @@ def test_relay_marker_matches_the_real_hook_command():
 # ── the wire ─────────────────────────────────────────────────────────────
 
 
+def test_plan_labels_are_per_login_and_never_probed_by_snapshot(tmp_path, monkeypatch):
+    probes = []
+
+    def probe(profile, _cli):
+        probes.append(profile.id)
+        return True, {
+            "logged_in": True,
+            "auth_method": "apiKey" if profile.id == "api" else "claude.ai",
+            "api_provider": "firstParty",
+            "subscription": "private" if profile.id == "unknown" else "Max",
+        }
+
+    monkeypatch.setattr("tldrack.profiles.auth_probe", probe)
+    profiles = [
+        parse_profile({"id": name, "kind": "claude", "five_hour_limit": value}, tmp_path)
+        for name, value in (("a", False), ("api", "false"), ("unknown", 0), ("paused", None))
+    ]
+    registry = _registry(profiles, home=tmp_path)
+    registry.availability.save({"profile": "paused", "paused": True})
+    assert registry.summary(7682, {})[0]["subscription"] is None and not probes
+    registry.probe_subscriptions()
+    rows = registry.summary(7682, {})
+    assert [r["subscription"] for r in rows] == ["max", None, None, None]
+    assert [r["five_hour_limit"] for r in rows] == [False, None, None, None]
+    live = registry.summary(7682, {}, {"a": {"five_hour": {"used_percentage": 99}}})
+    assert live[0]["five_hour_limit"] is True
+    assert probes == ["a", "api", "unknown"]
+
+
+def test_comparable_max_tiers_supply_only_missing_weights(tmp_path, monkeypatch):
+    def probe(profile, _cli):
+        return True, {
+            "logged_in": True,
+            "auth_method": "claude.ai",
+            "api_provider": "firstParty",
+            "subscription": "max",
+            "plan_tier": "max_20x" if profile.id == "large" else "max_5x",
+        }
+
+    monkeypatch.setattr("tldrack.profiles.auth_probe", probe)
+    registry = ProfileRegistry(
+        [
+            parse_profile({"kind": "claude", **entry}, tmp_path)
+            for entry in ({"id": "small"}, {"id": "large"}, {"id": "half", "capacity": 0.5}, {"id": "full", "capacity": 1})
+        ],
+        "small",
+        home=tmp_path,
+        source="file",
+        which=lambda _: "/bin/claude",
+    )
+    registry.probe_subscriptions()
+    rows = registry.summary(7682, {})
+    assert [row["subscription"] for row in rows] == ["max 5x", "max 20x", "max 5x", "max 5x"]
+    assert [row["capacity"] for row in rows] == [0.25, 1, 0.5, 1]
+    registry.availability.save({"profile": "large", "paused": True})
+    assert registry.summary(7682, {})[0]["capacity"] == 1
+
+
+def test_profiles_command_shows_tier_and_weight_without_repeating_auth(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from tldrack import main
+
+    profile = Profile("a", "A", "claude", str(tmp_path), True, capacity=0.5, five_hour_limit=False)
+    registry = _registry([profile], home=tmp_path)
+    monkeypatch.setattr(main, "load_profiles", lambda log: registry)
+    monkeypatch.setattr(
+        "tldrack.profiles.auth_probe",
+        lambda *_: (
+            True,
+            {
+                "logged_in": True,
+                "auth_method": "claude.ai",
+                "api_provider": "firstParty",
+                "subscription": "max",
+                "plan_tier": "max_20x",
+            },
+        ),
+    )
+    result = CliRunner().invoke(main.profiles_command)
+    assert result.exit_code == 0 and "max 20x  no 5h cap  ×0.5" in result.output
+
+
 def test_summary_carries_exactly_the_contract_keys(tmp_path):
     registry = _registry(
         [
@@ -1041,7 +1123,22 @@ def test_summary_carries_exactly_the_contract_keys(tmp_path):
     usage = {"claude-a": {"five_hour": {"used_percentage": 3.0}, "age_seconds": 1.0}}
     rows = registry.summary(7682, {"claude": ["Stop"]}, usage)
     assert [set(row) for row in rows] == [
-        {"id", "label", "kind", "default", "hooks_ok", "hooks_missing", "cli_found", "model_label", "usage", "standing", "paused"}
+        {
+            "id",
+            "label",
+            "kind",
+            "default",
+            "hooks_ok",
+            "hooks_missing",
+            "cli_found",
+            "model_label",
+            "usage",
+            "standing",
+            "paused",
+            "capacity",
+            "subscription",
+            "five_hour_limit",
+        }
     ] * 2
     assert [row["paused"] for row in rows] == [False, False]
     registry.availability.save({"profile": "claude-a", "paused": True})

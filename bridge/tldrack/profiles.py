@@ -3,7 +3,7 @@
 One machine runs several agent CLIs, and several accounts of the same one —
 plain `claude`, `claude` pinned to a second account by `CLAUDE_CONFIG_DIR`, and
 Codex. A profile names one of them: `{id, label, kind, config_dir, pin_env,
-args, model_label, capacity}`. The bridge owns the list because the bridge is what
+args, model_label, capacity, five_hour_limit}`. The bridge owns the list because the bridge is what
 spawns; every client names a profile by id and nothing more.
 
 THE SESSION → PROFILE LINK LIVES IN TMUX, not here. `spawn_argv` stamps the new
@@ -495,6 +495,8 @@ class Profile:
     args: tuple[str, ...] = ()
     model_label: str | None = None
     capacity: float = DEFAULT_CAPACITY
+    five_hour_limit: bool | None = None
+    capacity_explicit: bool = False
 
     def describe(self) -> dict:
         """Plain-dict view — what plugins and the wire get, never the class."""
@@ -507,6 +509,7 @@ class Profile:
             "args": list(self.args),
             "model_label": self.model_label,
             "capacity": self.capacity,
+            "five_hour_limit": self.five_hour_limit,
         }
 
 
@@ -563,7 +566,19 @@ def parse_profile(entry: object, home: Path) -> Profile | None:
         if not is_default_dir:
             return None  # see CONFIG_ENV — a second dir could not be honoured
         pin_env = False
-    return Profile(profile_id, label, kind, config_dir, pin_env, tuple(args), model_label, capacity)
+    limit = entry.get("five_hour_limit")
+    return Profile(
+        profile_id,
+        label,
+        kind,
+        config_dir,
+        pin_env,
+        tuple(args),
+        model_label,
+        capacity,
+        limit if kind in ("claude", "codex") and isinstance(limit, bool) else None,
+        capacity_explicit="capacity" in entry,
+    )
 
 
 def detect_profiles(home: Path, codex_found: bool, antigravity_found: bool = False) -> list[Profile]:
@@ -1065,10 +1080,12 @@ def auth_probe(profile: Profile, cli_bin: str | None) -> tuple[bool | None, dict
     return result.returncode == 0, headless.parse_auth_status(result.stdout)
 
 
-def auth_status(profile: Profile, cli_bin: str | None) -> bool | None:
-    """`claude auth status` under the profile's env: True signed in, False
-    not, None unknown (not Claude, no CLI, or the probe failed)."""
-    return auth_probe(profile, cli_bin)[0]
+# Only recognized plan names cross into snapshots and agent context. A plan
+# label is independent of the billing gate and the presence of any window.
+PLANS = {
+    "claude": ("free", "pro", "max", "max 5x", "max 20x", "team", "enterprise"),
+    "codex": ("free", "go", "plus", "pro", "team", "business", "enterprise", "edu"),
+}
 
 
 class ProfileRegistry:
@@ -1163,9 +1180,6 @@ class ProfileRegistry:
         return None
 
     # -- AUTO -----------------------------------------------------------------
-    def capacities(self) -> dict[str, float]:
-        return {p.id: p.capacity for p in self._profiles}
-
     def set_launch_picker(self, picker: Callable[[], dict | None]) -> None:
         """The host's live `launch_pick` block (main.py builds it from the same
         rows `/snapshot` serves). Injected because the registry knows the
@@ -1529,7 +1543,7 @@ class ProfileRegistry:
 
     def auth_info(self, profile_id: object, *, fresh: bool = False) -> dict | None:
         """Who a headless call on this profile bills: `{"profile", "signed_in",
-        "auth_method", "api_provider", "subscription", "billing"}` with
+        "auth_method", "api_provider", "subscription", "plan_tier", "billing"}` with
         `billing` in `subscription | api | unknown` (`headless.billing_of`), or
         None for a profile that is not Claude. Cached AUTH_CACHE_SECONDS;
         `fresh` skips the cache."""
@@ -1548,6 +1562,7 @@ class ProfileRegistry:
             "auth_method": (details or {}).get("auth_method"),
             "api_provider": (details or {}).get("api_provider"),
             "subscription": (details or {}).get("subscription"),
+            "plan_tier": (details or {}).get("plan_tier"),
             "billing": headless.billing_of(details) if signed_in else "unknown",
         }
         with self._lock:
@@ -1584,6 +1599,30 @@ class ProfileRegistry:
                 self._hooks_cache[str(path)] = (stamp, document)
         return hooks_missing(profile.kind, document, status_port, events.get(profile.kind, ()))
 
+    def probe_subscriptions(self) -> None:
+        """Warm Claude labels once off the snapshot path. Later auth checks refresh them."""
+        for profile in self._profiles:
+            if profile.kind == "claude" and not self.availability.paused(profile.id):
+                self.auth_info(profile.id)
+
+    def _account(self, profile: Profile, usage: dict | None = None) -> dict:
+        """Last observed plan and current constraints, without probing a CLI on a poll."""
+        plan = None
+        if profile.kind == "codex":
+            usage, plan = self._codex_usage.account(profile.config_dir)
+        elif profile.kind == "claude":
+            with self._lock:
+                cached = self._auth_cache.get(profile.id)
+            if cached and cached[1]["billing"] == "subscription":
+                plan = cached[1]["plan_tier"] or cached[1]["subscription"]
+        plan = plan.lower().replace("_", " ") if isinstance(plan, str) else None
+        return {
+            "subscription": plan if plan in PLANS.get(profile.kind, ()) else None,
+            "capacity": profile.capacity,
+            "five_hour_limit": True if usage and "five_hour" in usage else profile.five_hour_limit,
+            "usage": usage,
+        }
+
     # -- wire -----------------------------------------------------------------
     def summary(
         self,
@@ -1593,7 +1632,7 @@ class ProfileRegistry:
         standing: Mapping[str, dict] | None = None,
     ) -> list[dict]:
         """The `/snapshot` `profiles` list, in config order."""
-        return [
+        rows = [
             {
                 "id": profile.id,
                 "label": profile.label,
@@ -1605,15 +1644,19 @@ class ProfileRegistry:
                 "hooks_missing": missing,
                 "cli_found": self.cli_found(profile.id),
                 "model_label": self.launch_settings.apply(profile).model_label,
-                "usage": (
-                    self._codex_usage.get(profile.config_dir) if profile.kind == "codex" else (usage or {}).get(profile.id)
-                ),
+                **self._account(profile, (usage or {}).get(profile.id)),
                 # Additive: `{"state": "out", …}` while the account cannot run a turn at all, else
                 # null (account_standing.py). `usage` above may still hold its last windows.
                 "standing": (standing or {}).get(profile.id),
             }
             for profile in self._profiles
         ]
+        # Compare like tiers only. No multiplier is implied between providers.
+        if any(row["subscription"] == "max 20x" and not row["paused"] and row["cli_found"] for row in rows):
+            for row, profile in zip(rows, self._profiles, strict=True):
+                if row["subscription"] == "max 5x" and not profile.capacity_explicit and profile.capacity == DEFAULT_CAPACITY:
+                    row["capacity"] = 5 / 20
+        return rows
 
 
 def load_profiles(
