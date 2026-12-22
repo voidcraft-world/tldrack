@@ -113,3 +113,26 @@ test('long detail can be expanded and newly received text starts collapsed', asy
     await view.setProps({ lines: 0 });
     expect(view.find('button').exists()).toBe(false);
 });
+
+test('the canvas and pop-out break inline lists into lines without changing ordinary prose', async () => {
+    const question = {
+        ...decision, title: 'Which? (1) Files (2) Database',
+        detail: 'Options: (1) Files at v1.2 (2) Database (3) Other\nSee note (7) for costs.',
+        assumption: 'Local • One copy • No sync',
+    };
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [question], frozen: false } });
+    const items = (selector: string) => view.get(selector).findAll('[role=listitem]').map((item) => item.text());
+    expect(items('.lead__title')).toEqual(['(1) Files', '(2) Database']);
+    expect(items('.lead__stance')).toEqual(['• One copy', '• No sync']);
+    const detail = ['(1) Files at v1.2', '(2) Database', '(3) Other\nSee note (7) for costs.'];
+    expect(items('.xt__body')).toEqual(detail);
+    expect(view.get('.xt__body').text()).toBe(question.detail);
+    await view.setProps({ reader: true });
+    expect(items('.xt__body')).toEqual(detail);
+    await view.setProps({ decisions: [{ ...question, detail: '1) <b>Now</b> 2) Later' }] });
+    expect(items('.xt__body')).toEqual(['1) <b>Now</b>', '2) Later']);
+    expect(view.find('.xt__body b').exists()).toBe(false);
+    await view.setProps({ decisions: [{ ...question, detail: 'See (1) above and section 2.4.' }] });
+    expect(view.get('.xt__body').text()).toBe('See (1) above and section 2.4.');
+    expect(items('.xt__body')).toEqual([]);
+});
