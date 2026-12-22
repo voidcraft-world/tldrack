@@ -29,8 +29,8 @@ says that they are not all of it. A file that changed during the turn and that n
 NOTHING FOREIGN GOES IN. Where another session wrote in the same file, only the changed lines are shown, with no context,
 and in a commit only the hunks this conversation wrote. In a shared checkout every file of a commit is held to that,
 claimed by somebody or not: a session whose transcript is not read claims nothing. Nor is a Bash command's diff proof while
-such a session, or another session's subagent, may have been writing: the diff is of the files, not of the command. The
-rest is an omission with a path and no text.
+such a session, another session's subagent, or a command of its that had not ended, may have been writing: the diff is of
+the files, not of the command. The rest is an omission with a path and no text.
 
 WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its checklist, git objects of its checkout,
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -66,14 +67,20 @@ from tldrack.checklists import ITEM_ID, LINEAGE, WRITTEN_MARK, ChecklistStore
 from tldrack.checkouts import checkout_root
 from tldrack.findings import FINDING_REVISION_RE, FINDING_STAMP_RE
 from tldrack.ledger.claude_fold import block_text
+from tldrack.ledger.relay import rack_tag
 from tldrack.open_work import turn_request
+from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import REDACTED, REJECT_MARKER
 from tldrack.session_lineage import clean_lineage
 from tldrack.transcript import (
     COMMIT_COMMAND_RE,
     EDIT_TOOLS,
+    TASK_DONE_RE,
+    TASK_ID_RE,
+    TASK_NOTIFICATION_RE,
     TEST_COMMAND_RE,
     TranscriptTracker,
+    _entry_text,
     _is_turn_start,
     _result_text,
     closing_of,
@@ -203,19 +210,20 @@ def one_line(text: str, longest: int = LINE_MAX) -> str:
 # Every pattern is linear in the text: a file may be FILE_MAX_BYTES of anything, and it is scrubbed before it is cut. A
 # repeat that can fail is bounded, or can start in one place only.
 _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,40}-----.*?(?:-----END [A-Z ]+-----|\Z)", re.DOTALL)
-_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@]*:[^@\s/]+@", re.IGNORECASE)
+_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://)([^/\s:@]*:[^@\s/]+)@", re.IGNORECASE)
 _KNOWN_TOKEN = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[\w-]{16,}|sk-[A-Za-z0-9_-]{16,}"
     r"|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{20,}"
     r"|tskey-[\w-]{16,}|(?<!-)eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?|\d{8,10}:AA[\w-]{33})"
 )
-_BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE)
+_BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)([A-Za-z0-9._~+/=-]{12,})", re.IGNORECASE)
 _KEY = r"(?:token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))"
 _NAMED = r"[\w.-]{0,64}(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20}"
 _QUOTED = r"\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'"
-# Three passes over the whole text, so that what one steps over (words in quotes, the rest of a query string) is still read
-# by the next. A name is found by the word itself, never by what stands before it: `AUTH_PASSWORD` is a password.
-_PASSWORD = re.compile(rf"((?:passw(?:or)?d|passphrase){_NAMED})({_QUOTED}|[^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
+# A name is found by the word itself, never by what stands before it: `AUTH_PASSWORD` is a password.
+_WORD = r"(?:passw(?:or)?d|passphrase)"
+_PASSWORD_QUOTED = re.compile(rf"({_WORD}{_NAMED})({_QUOTED})", re.IGNORECASE)
+_PASSWORD_BARE = re.compile(rf"({_WORD}{_NAMED})([^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
 _KEY_QUOTED = re.compile(rf"({_KEY}{_NAMED})({_QUOTED})", re.IGNORECASE)
 _KEY_BARE = re.compile(rf"({_KEY}{_NAMED})([A-Za-z0-9_+/=-]{{16,}})", re.IGNORECASE)
 #: A value that is only a place for one: `${NAME}`, `<your password>`, `{{ name }}`, `%(name)s`.
@@ -233,43 +241,28 @@ def _bits(text: str) -> float:
     return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
 
-def _in_quotes(name: str, value: str, *, words: bool) -> str:
-    """A quoted value without its text. `words`: more than one word is prose, and stays."""
-    mark = value[: len(value) - len(value.lstrip("\\")) + 1]
-    inner = value[len(mark) : -1].rstrip("\\")
-    rest = inner.replace(REDACTED, "").strip()
-    prose = words and any(char.isspace() for char in rest)
-    kept = prose or _TEMPLATE.fullmatch(inner) or rest.lower() in ("", "bearer", "basic", "token")
-    return f"{name}{mark}{inner if kept else REDACTED}{value[len(mark) + len(inner) :]}"
-
-
-def _password(match: re.Match[str]) -> str:
-    name, value = match.group(1), match.group(2)
-    if value[0] in "\\\"'":
-        return _in_quotes(name, value, words=False)
+def _is_password(match: re.Match[str]) -> bool:
+    value = match.group(2)
     called = match.string[match.end() : match.end() + 1] in ("(", "[")
-    code = called or _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or re.fullmatch(r"[A-Za-z_.]+", value)
-    return match.group() if code else f"{name}{REDACTED}"
+    return not (called or _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or re.fullmatch(r"[A-Za-z_.]+", value))
 
 
-def _bare_key(match: re.Match[str]) -> str:
+def _is_bare_key(match: re.Match[str]) -> bool:
     value, after = match.group(2), match.string[match.end() : match.end() + 2]
     code = after[:1] in ("(", "[") or re.match(r"\.\w", after)
-    if code or not re.search(r"\d", value) or not re.search(r"[A-Za-z]", value):
-        return match.group()
-    return f"{match.group(1)}{REDACTED}"
+    return not code and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None
 
 
-def _long(match: re.Match[str]) -> str:
+def _is_long_key(match: re.Match[str]) -> bool:
     value = match.group()
     if _UUID.fullmatch(value):
-        return value
+        return False
     if _HEX.fullmatch(value):
         # A commit id, and a digest that says it is one, are evidence. Any other long hex may be a key.
         labelled = match.string[max(0, match.start() - 7) : match.start()].endswith(("sha256:", "sha512:"))
-        return value if len(value) == 40 or labelled else REDACTED
+        return len(value) != 40 and not labelled
     mixed = re.search(r"[a-z]", value) and re.search(r"[A-Z]", value) and len(re.findall(r"\d", value)) >= 2
-    return REDACTED if mixed and _bits(value) >= _RANDOM_BITS and not _reads_as_words(value) else value
+    return bool(mixed) and _bits(value) >= _RANDOM_BITS and not _reads_as_words(value)
 
 
 def _reads_as_words(text: str) -> bool:
@@ -278,17 +271,65 @@ def _reads_as_words(text: str) -> bool:
     return sum(map(len, re.findall(r"[A-Z]?[a-z]{2,}|[A-Z]{2,}|\d{1,4}", parts))) >= 0.9 * len(parts)
 
 
+class _Redaction:
+    """What of one text goes. Every pattern reads the text as it was given and marks its own part, and the parts are
+    replaced together, once: no pattern reads what another left, so none can hide a neighbour from the next."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        #: One byte a character: 1 stays, 0 goes.
+        self.stays = bytearray(b"\1") * len(text)
+
+    def take(self, start: int, end: int) -> None:
+        self.stays[start:end] = bytes(end - start)
+
+    def values(self, pattern: re.Pattern[str], group: int, is_secret: Callable[[re.Match[str]], bool] | None = None) -> None:
+        """What `group` holds in every match that `is_secret`."""
+        for match in pattern.finditer(self.text):
+            if is_secret is None or is_secret(match):
+                self.take(*match.span(group))
+
+    def quoted(self, pattern: re.Pattern[str], *, words: bool) -> None:
+        """What a name's quotes hold. `words`: more than one word is prose, and stays.
+
+        Which mark opens and which closes cannot be told: in `label="Auth:" token="…"` the first closing mark reads as the
+        opening of a value. So the search goes on from inside every value, taken or not, and no pairing steps over the next
+        one. Still linear: a value ends at the next mark of its own kind, so a character is in at most one of each kind."""
+        found, at = [], 0
+        while match := pattern.search(self.text, at):
+            value, at = match.group(2), match.start(2) + 1
+            mark = len(value) - len(value.lstrip("\\")) + 1
+            found.append((match.start(2) + mark, match.end() - 1 - (len(value[:-1]) - len(value[:-1].rstrip("\\")))))
+        for start, end in reversed(found):  # the inner ones first: what they take is no word of a sentence around them
+            inner = self.text[start:end]
+            rest = "".join(itertools.compress(inner, self.stays[start:end])).replace(REDACTED, "").strip()
+            prose = words and any(char.isspace() for char in rest)
+            if not (prose or _TEMPLATE.fullmatch(inner) or rest.lower() in ("", "bearer", "basic", "token")):
+                self.take(start, end)
+
+    def result(self) -> str:
+        out, at = [], 0
+        for gone in re.finditer(rb"\0+", self.stays):
+            out += [self.text[at : gone.start()], REDACTED]
+            at = gone.end()
+        return "".join([*out, self.text[at:]])
+
+
 def scrub(text: str) -> str:
     """`text` without what looks like a credential. Pure, and idempotent on its own output. `permission_ledger.redact`
     is for a one-line summary and takes every long word; this one is for code a reviewer must still be able to read, so
     `token = next_token()` stays and a literal value goes."""
-    text = _PRIVATE_KEY.sub(REDACTED, text)
-    text = _USERINFO.sub(lambda m: f"{m.group(1)}{REDACTED}@", text)
-    text = _KNOWN_TOKEN.sub(REDACTED, text)
-    text = _BEARER.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
-    text = _PASSWORD.sub(_password, text)
-    text = _KEY_QUOTED.sub(lambda m: _in_quotes(m.group(1), m.group(2), words=True), text)
-    return _LONG.sub(_long, _KEY_BARE.sub(_bare_key, text))
+    gone = _Redaction(text)
+    gone.values(_PRIVATE_KEY, 0)
+    gone.values(_USERINFO, 2)
+    gone.values(_KNOWN_TOKEN, 0)
+    gone.values(_BEARER, 2)
+    gone.values(_PASSWORD_BARE, 2, _is_password)
+    gone.values(_KEY_BARE, 2, _is_bare_key)
+    gone.values(_LONG, 0, _is_long_key)
+    gone.quoted(_PASSWORD_QUOTED, words=False)
+    gone.quoted(_KEY_QUOTED, words=True)
+    return gone.result()
 
 
 _SECRET_PATH = re.compile(
@@ -479,6 +520,9 @@ class _Command:
     text: str | None
     errored: bool = False
     partial: bool = False
+    #: It ran on after its result, or has none: until when it may have written. Infinite when no end is recorded. None: an
+    #: ordinary command, over by `ended`.
+    lingers: float | None = None
 
 
 @dataclass
@@ -489,6 +533,8 @@ class _Record:
     commands: list[_Command] = field(default_factory=list)
     #: When it started a subagent: what one writes is in a transcript of its own, and it may outlive the call.
     delegated: list[float] = field(default_factory=list)
+    #: Background task → its place in `commands`, until its end is read.
+    background: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -564,6 +610,7 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
     transcript: what it changed is a change nobody here explains, and is named as one."""
     record, calls, seen = _Record(), {}, set()
     for at, entry in enumerate(entries):
+        _fold_ends(record, entry)
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         # Claude Code also logs what it sent to the model: an entry of another type that repeats the messages.
@@ -585,9 +632,35 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
                     _fold_result(record, block, entry.get("toolUseResult"), call, when)
     for call_id, (at, name, given, began) in calls.items():
         if name == "Bash" and isinstance(given.get("command"), str):
-            record.commands.append(_Command(_shell(given["command"]), at, call_id, began, began, None))
+            record.commands.append(_Command(_shell(given["command"]), at, call_id, began, began, None, lingers=math.inf))
     record.commands.sort(key=lambda command: command.at)
     return record
+
+
+def _own_notice(entry: Mapping[str, Any]) -> str:
+    """The text of a task notification Claude Code itself recorded, else nothing. Its origin says so: `turnOrigin` where it
+    opened a turn, the attachment's own where it came during one. A prompt or an output that quotes a notification has
+    another origin or none, and a queue entry says nothing of who wrote it."""
+    if entry.get("isSidechain"):
+        return ""
+    if entry.get("type") == "user" and entry.get("turnOrigin") == "task_notification":
+        return _entry_text(dict(entry)).lstrip()
+    queued = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if not isinstance(queued, dict) or queued.get("type") != "queued_command":
+        return ""
+    origin, text = queued.get("origin"), queued.get("prompt")
+    own = isinstance(origin, dict) and origin.get("kind") == "task-notification" and isinstance(text, str)
+    return str(text).lstrip() if own else ""
+
+
+def _fold_ends(record: _Record, entry: Mapping[str, Any]) -> None:
+    """The background command this entry says is over, at the notification's own time."""
+    said = TASK_NOTIFICATION_RE.match(_own_notice(entry)) if record.background else None
+    when = entry_epoch(entry.get("timestamp"))
+    task = TASK_ID_RE.search(said.group(1)) if said and TASK_DONE_RE.search(said.group(1)) else None
+    place = record.background.pop(task.group(1), None) if task and when is not None else None
+    if place is not None:
+        record.commands[place] = replace(record.commands[place], lingers=when)
 
 
 _HERE = re.compile(r"<<-?[ \t]{0,8}([\"']?)(\w{1,64})\1")
@@ -638,7 +711,11 @@ def _fold_result(
         record.commands.append(_Command(command, at, call_id, began, ended, None))  # it never ran
         return
     partial = isinstance(said.get("persistedOutputPath"), str)
-    record.commands.append(_Command(command, at, call_id, began, ended, text, errored, partial))
+    task = said.get("backgroundTaskId")  # also of a command nobody sent there: one that ran past its time limit
+    lingers = math.inf if isinstance(task, str) or (given.get("run_in_background") is True and not errored) else None
+    if isinstance(task, str):
+        record.background[task] = len(record.commands)
+    record.commands.append(_Command(command, at, call_id, began, ended, text, errored, partial, lingers))
     diff = said.get("bashEditDiff")
     if not isinstance(diff, dict):
         return
@@ -818,7 +895,7 @@ class _Others:
     wrote: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     commits: list[tuple[float, float]] = field(default_factory=list)
     #: Times in which a session of this checkout may have written what no record here shows: it has no transcript, the part
-    #: is past what is read, or its subagent was at work.
+    #: is past what is read, its subagent was at work, or a command of its had not ended.
     unseen: list[tuple[float, float]] = field(default_factory=list)
 
 
@@ -850,10 +927,9 @@ def _other(others: _Others, path: str, root: str, since: float | None, began: fl
     needles = (here + b'"', here + b"/")
     try:
         until = math.inf if since is not None else os.stat(path).st_mtime
-        if until < began and not committed:
-            return
+        if since is None and not _mentions(path, needles):
+            return  # it never was in this checkout
         lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
-        known = since is not None or _mentions(path, needles)
     except FileNotFoundError:
         if since is not None:
             others.unseen.append((since, math.inf))
@@ -861,24 +937,21 @@ def _other(others: _Others, path: str, root: str, since: float | None, began: fl
     except OSError:
         others.unseen.append((since or 0.0, math.inf))
         return
-    if not known:
-        return  # it never was in this checkout
+    # A result names the file; the call it answers may hold only a relative command.
+    marks = (here, b'"tool_use"', b'"tool_result"', b"<task-notification>")
+    record = _record_of(parse_entries([line for line in lines if any(mark in line for mark in marks)]))
+    others.unseen += [(c.began, c.lingers) for c in record.commands if c.lingers is not None]
+    if until < began and not committed:
+        return  # over before the turn: only a command it left running can matter
     if clipped:
         stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines) if entry)
         others.unseen.append((0.0, min(until, next((stamp for stamp in stamps if stamp is not None), math.inf))))
-    # A result names the file; the call it answers may hold only a relative command.
-    record = _record_of(
-        parse_entries([line for line in lines if here in line or b'"tool_use"' in line or b'"tool_result"' in line])
-    )
-    wrote = False
     for edit in record.edits:
         rel = _inside(root, edit.path)
         if rel is not None:
-            wrote = True
             others.wrote.setdefault(rel, []).append((edit.began, edit.ended))
             others.shared |= edit.ended >= began
-    if since is not None or wrote:
-        others.unseen += [(start, until) for start in record.delegated]
+    others.unseen += [(start, until) for start in record.delegated]
     if since is not None:
         others.commits += [(c.began, c.ended) for c in record.commands if COMMIT_COMMAND_RE.search(c.command)]
 
@@ -922,7 +995,7 @@ class _Part:
         text and is never cut away. Blank text is no evidence."""
         whole = head + _plain(text)
         head, clean = scrub(head), scrub(_plain(text))
-        if (head + clean).count(REDACTED) > whole.count(REDACTED):
+        if head + clean != whole:
             self.leave_out(kind, label, "secret")
         room = TEXT_MAX_BYTES[kind] - len(head.encode("utf-8"))
         clean, cut = _cut(clean, room, tail_only=kind == "test_result")
@@ -994,12 +1067,17 @@ def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None, s
     return capture
 
 
+#: Who a prompt is from when the rack typed it. Claude Code records one as typed by a person, and `turn_request` believes it.
+_RACK_LABELS = dict(zip(RACK_TAGS, ("The rack's message", "The lead's message"), strict=True))
+
+
 def _request_and_tasks(sources: ReviewSources, session: _Session, turn: _Turn) -> tuple[_Part, list[tuple[str, str]]]:
     part = _Part()
     message = turn.opening.get("message")
     raw = block_text(message.get("content") if isinstance(message, dict) else None)
-    typed = turn_request(dict(turn.opening))
-    label = "The operator's request" if typed is not None else "The message that opened the turn"
+    tag = rack_tag(raw)
+    typed = None if tag else turn_request(dict(turn.opening))
+    label = _RACK_LABELS[tag] if tag else "The message that opened the turn" if typed is None else "The operator's request"
     part.add("request", label, typed or raw, {"from": "transcript", "entry": session.turn})
     view = sources.checklists.get(session.lineage) if sources.checklists is not None else None
     if view is not None and view["items"]:
@@ -1314,8 +1392,9 @@ class _Work:
                 part.leave_out("test_result", label, "missing")
                 continue
             passed = read_test_result(last.text, errored=last.errored)
-            typed = scrub(_plain(last.command))  # whole, before it is cut
-            if typed.count(REDACTED) > last.command.count(REDACTED):
+            whole = _plain(last.command)
+            typed = scrub(whole)  # before it is cut
+            if typed != whole:
                 part.leave_out("test_result", label, "secret")
             head = [f"$ {_cut(typed, 1000, tail_only=False)[0]}"]
             head.append(f"Read as: {'passed' if passed else 'unclear' if passed is None else 'failed'}")
