@@ -195,6 +195,7 @@ from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversat
 from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews
+from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns, worker_sessions
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
@@ -2593,15 +2594,16 @@ def build_status_handler(
 
     # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
     # only their findings.
+    review_sources = ReviewSources(
+        rows=lambda: snapshot_payload().get("sessions") or [],
+        conversation_of=hooked_conversation,
+        transcripts=transcripts,
+        checklists=checklists,
+    )
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
-            ReviewSources(
-                rows=lambda: snapshot_payload().get("sessions") or [],
-                conversation_of=hooked_conversation,
-                transcripts=transcripts,
-                checklists=checklists,
-            ),
+            review_sources,
             review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
             FindingStore(rack_db),
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
@@ -2671,6 +2673,12 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
             ),
         )
+        StepReviews(
+            lead_service,
+            review_sources,
+            plan_of=plans.get if plans is not None else (lambda _key: None),
+            log=lambda message: click.echo(message, err=True),
+        ).plug()
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this

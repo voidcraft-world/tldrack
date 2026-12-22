@@ -299,6 +299,7 @@ WAKING = frozenset(
         "scope_kept",
         "scope_unclear",
         "hold_lifted",
+        "reviewed",
     }
 )
 

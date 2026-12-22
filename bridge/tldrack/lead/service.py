@@ -129,6 +129,7 @@ from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
 from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice
 from tldrack.lead.reviews import LeadReviews
+from tldrack.lead.step_review import Delivered, Landed, review_line
 from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
@@ -198,6 +199,8 @@ from tldrack.pane_typist import (
 )
 
 BODY_MAX = 600 * 1024
+#: Step states that have no pull request a LEAD could merge.
+NO_PR_STATES = ("pending", "spawning", "failed", "abandoned")
 #: The longest a tell waits for its step's spawn to queue the brief it follows, well inside the CLI's own timeout.
 TELL_WAIT_SECONDS = 20.0
 #: Why a waiting line never reached its worker, when the worker's spawn attempt ended (§ A TELL WHILE ITS WORKER SPAWNS).
@@ -1138,6 +1141,7 @@ class LeadService:
         waiting = self._waiting()
         brief_holds = self._brief_holds()
         outside = outside_steps(run, steps)
+        reviews = self.reviews.view(run)
         lines = [
             brief.step_line(
                 s,
@@ -1148,6 +1152,7 @@ class LeadService:
                 brief_hold=brief_holds.get(s.get("worker_session") or ""),
                 label=self.bridge.worker_label(s["worker_session"]) if s.get("worker_session") else None,
                 outside_plan=outside.get(s["step_id"]),
+                review=self._review_line(run, s, workers.get(s.get("branch") or "") or {}, reviews),
             )
             for s in steps
         ]
@@ -2193,15 +2198,99 @@ class LeadService:
         self.runs.event(run["id"], "withdrawn", None, {"decision": key, "reason": reason, "steps": row["steps"]})
         return 200, {"ok": True, "key": key, "outcome": "withdrawn", "unparked": row["steps"]}
 
+    # ── a chosen step's review (lead/step_review.py) ──
+
+    def delivered(self, run_id: str, step_id: str) -> Delivered:
+        """What the step stands at now, read anew: owned by lead/step_review.py `Delivered` — see the note there."""
+        run, step = self.runs.run(run_id), self.runs.step(run_id, step_id)
+        group = self._groups(run.get("repo")).get(run.get("group_id") or "") or {}
+        workers = merged_overlay([step], {w["branch"]: w for w in group.get("workers", []) if isinstance(w, dict)})
+        worker = workers.get(step.get("branch") or "") or {}
+        revision, lineage = self._revision(step, worker), step.get("worker_lineage")
+        if step["kind"] == "report":
+            return Delivered(revision, lineage, report=step.get("report_path"))
+        tree = (self._trees(run.get("repo")).get(step.get("branch") or "") or {}).get("path")
+        root = tree if isinstance(tree, str) and Path(tree).is_dir() else self._repo_root(run)
+        return Delivered(revision, lineage, root=root, start=worker.get("start_sha"), title=worker.get("title"))
+
+    @staticmethod
+    def _revision(step: Mapping, worker: Mapping) -> str | None:
+        """The commit or digest a step has delivered: its claim, else the head its own PR merged at (close.py § DELIVERED BY
+        HAND), or its saved report."""
+        if step["kind"] == "report":
+            return f"sha256:{step['report_sha256']}" if step.get("report_sha256") else None
+        head = worker.get("head") if worker.get("stage") == "ready" else None
+        head = head or (worker.get("pr_head") if worker.get("pr_state") == "merged" else None)
+        return head if isinstance(head, str) and SHA_RE.fullmatch(head) else None
+
+    def _review_line(self, run: Mapping, step: Mapping, worker: Mapping, reviews: Mapping | None) -> str | None:
+        """What a chosen step's review came to, or None for a step nobody chose."""
+        if reviews is None or self.reviews.chosen(run, step) is None:
+            return None
+        landed = None
+        if step["kind"] == "change" and worker.get("pr_state") == "merged":
+            landed = Landed(worker.get("pr_head"), (step.get("merged") or {}).get("by") == "lead merge")
+        plan_step = plan_step_in(step, run.get("plan_waves") or {}) or ""
+        return review_line(reviews["summaries"], plan_step, self._revision(step, worker), landed)
+
+    def _review_said(self, run_id: str, step_id: str) -> dict:
+        """The answer of a merge or a close, when its step was chosen: `review`, the same phrase as in `lead status`. What it
+        is added to is done, so a fault here leaves it out and changes nothing."""
+        try:
+            run, step = self.runs.run(run_id), self.runs.step(run_id, step_id)
+            if self.reviews.chosen(run, step) is None:
+                return {}
+            worker = self._workers(run).get(step.get("branch") or "") or {}
+            line = self._review_line(run, step, worker, self.reviews.view(run))
+        except Exception as err:  # noqa: BLE001 — the merge or the close is made, and its answer says so
+            self.bridge.log(f"lead reviews: {run_id} {step_id} is answered without its review ({type(err).__name__})")
+            return {}
+        return {"review": f"{line}. It only advises"} if line else {}
+
+    def _await_review(self, run: Mapping, step: Mapping) -> None:
+        """The one wait for a chosen step's review. Its fault, too, stops nothing."""
+        try:
+            revision = self.delivered(run["id"], step["step_id"]).revision
+        except Exception as err:  # noqa: BLE001 — a review only advises
+            self.bridge.log(f"lead reviews: {run['id']} went on without its review ({type(err).__name__})")
+            return
+        self.reviews.notify("before", run, step, revision)
+
+    def _review_before_close(self, payload: Mapping[str, Any], caller: Caller) -> None:
+        """Wait for a chosen step's review when its close would go on (lead/step_review.py, THE WAIT). It decides nothing:
+        `verb_close` starts from its first read after this."""
+        live = self._live()
+        _, run = self._lead(caller, live)
+        step = self.runs.step(run["id"], str(payload.get("step")))
+        if step["state"] == "closed" or self.reviews.chosen(run, step) is None:
+            return
+        facts = self.close_facts(run, step, live, open_pr=payload.get("open_pr") is True)
+        if decide_close(facts)[0] is None and not _stays_abandoned(step, facts):
+            self._await_review(run, step)
+
+    def _review_before_merge(self, run: Mapping, step_id: str, caller: Caller) -> Mapping:
+        """The same for a merge, before its budget of time starts. Answers the run this lead leads after the wait."""
+        step = self.runs.step(run["id"], step_id)
+        if self.reviews.chosen(run, step) is None or step["state"] in NO_PR_STATES:
+            return run
+        code, why = decide_merge(self.merge_facts(run, step, self._live()))
+        if code is not None and not retryable(code, why):
+            return run
+        self._await_review(run, step)
+        _, again = self._lead(caller, self._live())  # the key may have been rotated, the run ended, while this waited
+        if again["id"] != run["id"]:
+            raise LeadError(f"this lead now leads {again['id']}, not {run['id']}", 409)
+        return again
+
     def verb_close(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        self._review_before_close(payload, caller)
         live = self._live()
         _, run = self._lead(caller, live)
         step = self.runs.step(run["id"], str(payload.get("step")))
         if step["state"] == "closed":
             raise LeadError(f"{step['step_id']} is already closed", 409)
         facts = self.close_facts(run, step, live, open_pr=payload.get("open_pr") is True)
-        if step["state"] == "abandoned" and (facts.claim_head or not facts.merged_head):
-            # Only the by-hand proof reopens the record (close.py § DELIVERED BY HAND).
+        if _stays_abandoned(step, facts):
             raise LeadError(f"{step['step_id']} is abandoned, and its branch has no merged PR to close it on", 409)
         code, why = decide_close(facts)
         if code is not None:
@@ -2250,7 +2339,7 @@ class LeadService:
             out["merged"] = facts.merge_check == MERGED
         if open_pr:
             out["note"] = "closed with its PR open: the plan ticks this step once the bridge sees that PR merge"
-        return 200, out
+        return 200, {**out, **self._review_said(run["id"], step["step_id"])}
 
     def close_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict], *, open_pr: bool = False) -> CloseFacts:
         row = live.get(step.get("worker_session") or "")
@@ -2411,7 +2500,8 @@ class LeadService:
                 return 409, {"ok": False, "code": "merging", "error": why}
             self._merging.add(key)
         try:
-            return self._merge(run, step_id, caller)
+            status, body = self._merge(self._review_before_merge(run, step_id, caller), step_id, caller)
+            return status, {**body, **self._review_said(run["id"], step_id)} if status == 200 else body
         finally:
             self._gh_end.at = None
             with self._merging_lock:
@@ -2479,7 +2569,7 @@ class LeadService:
                 if landed is not None:
                     return landed
             step = self.runs.step(run["id"], step_id)
-            if step["state"] in ("pending", "spawning", "failed", "abandoned"):
+            if step["state"] in NO_PR_STATES:
                 return refuse(409, "no_pr", f"{step_id} is {step['state']}: it has no pull request to merge")
             facts = self.merge_facts(run, step, self._live())
             code, why = decide_merge(facts)
@@ -3275,7 +3365,7 @@ class LeadService:
         body = {"stage": "ready", "validated": True, "head": head, "title": payload.get("title"), "body": payload.get("body")}
         status, answer = self._report_stage(run, step, body)
         if status < 400:
-            self.reviews.notify("ready", run, step, head)
+            self.reviews.notify("ready", run, step, head, said=f"{body['title']}\n\n{body['body']}")
         return status, answer
 
     def _report_stage(self, run: Mapping, step: Mapping, fields: dict) -> tuple[int, dict]:
@@ -3945,6 +4035,11 @@ class _PerRepo:
         if repo not in self._seen:
             self._seen[repo] = self._read(repo)
         return self._seen[repo]
+
+
+def _stays_abandoned(step: Mapping, facts: CloseFacts) -> bool:
+    """Only the by-hand proof reopens an abandoned step's record (close.py § DELIVERED BY HAND)."""
+    return step["state"] == "abandoned" and bool(facts.claim_head or not facts.merged_head)
 
 
 def _absolute(value: object) -> Path | None:

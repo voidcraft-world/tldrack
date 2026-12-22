@@ -802,7 +802,7 @@ def test_the_cli_waits_as_long_as_a_merge_may_take(monkeypatch):
     monkeypatch.setattr(lead_cli, "post", post)
     result = CliRunner().invoke(lead_cli.lead, ["merge", "S1"])
     assert result.exit_code == 0 and "merged (merge, after 3 tries: mergeable UNKNOWN ×2)" in result.output
-    assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT}
+    assert seen == {"verb": "merge", "timeout": MERGE_CLI_TIMEOUT + lead_cli.REVIEW_CLI_TIMEOUT}
     assert MERGE_CLI_TIMEOUT == MERGE_BUDGET + METHOD_GIT_CALLS * GIT_TIMEOUT + CLI_SLACK
     assert MERGE_BUDGET == MERGE_DEADLINE + 2 * GH_TIMEOUT, "a try begun at the deadline still has room to merge and record"
 

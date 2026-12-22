@@ -137,6 +137,8 @@ TEXT_MAX_BYTES: Mapping[str, int] = {
 }
 #: Tests a run named that the turn did not write: at most this many are read from the commit.
 NAMED_TESTS_MAX = 4
+#: Test commands of a whole conversation: the newest this many are evidence.
+CONVERSATION_RUNS_MAX = 12
 CONTEXT_LINES = 3
 CUT_MARK = "\n[… cut here …]\n"
 
@@ -876,6 +878,19 @@ def line_diff(before: str, after: str, context: int) -> str:
     return "\n".join(out)
 
 
+def _hunks_between(git: GitRunner, root: str, trees: Sequence[str], path: str, context: int) -> tuple[list[str], str]:
+    """The hunks of one file in one commit, or between two, and why there are none (an omission's reason)."""
+    out = git(
+        root, "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--no-color",
+        "--no-renames", f"-U{context}", *trees, "--", path,
+    )  # fmt: skip
+    text = _text_of(out)
+    if text is None:
+        return [], "too_large" if out is None else "unreadable"
+    hunks = re.split(r"^(?=@@ )", text, flags=re.MULTILINE)[1:]
+    return hunks, "" if hunks else "unreadable"  # none: binary, or only a mode
+
+
 @dataclass(frozen=True)
 class _Commit:
     sha: str
@@ -1098,6 +1113,40 @@ def _spans(command: _Command, when: int) -> bool:
     return math.floor(command.began) <= when <= math.ceil(command.ended)
 
 
+def _test_runs(commands: Iterable[_Command]) -> dict[str, list[_Command]]:
+    """Each test command, and its runs in order."""
+    runs: dict[str, list[_Command]] = {}
+    for command in commands:
+        if TEST_COMMAND_RE.search(command.command):
+            runs.setdefault(" ".join(command.command.split()), []).append(command)
+    return runs
+
+
+def _add_runs(part: _Part, runs: Mapping[str, list[_Command]], edits: Iterable[_Edit], within: str) -> None:
+    """The last run of each command with the output that answered it. `within` is what `edits` and the runs are of."""
+    edited = max((edit.at for edit in edits), default=-1)
+    for line, ran in runs.items():
+        last, label = ran[-1], one_line(scrub(line))
+        if last.text is None:
+            part.leave_out("test_result", label, "missing")
+            continue
+        passed = read_test_result(last.text, errored=last.errored)
+        whole = _plain(last.command)
+        typed = scrub(whole)  # before it is cut
+        if typed != whole:
+            part.leave_out("test_result", label, "secret")
+        head = [f"$ {_cut(typed, 1000, tail_only=False)[0]}"]
+        head.append(f"Read as: {'passed' if passed else 'unclear' if passed is None else 'failed'}")
+        if len(ran) > 1:
+            head.append(f"The last of {len(ran)} runs of this command in the {within}.")
+        if last.at < edited:
+            head.append(f"The {within} edited files after this run.")
+        if last.partial:
+            part.leave_out("test_result", label, "truncated")
+        source = {"from": "transcript", "call": last.call}
+        part.add("test_result", label, last.text, source, head="\n".join(head) + "\n\n")
+
+
 class _Work:
     """What one turn changed, tested and delivered (module note § WHOSE EDIT IS IT)."""
 
@@ -1229,17 +1278,9 @@ class _Work:
                 continue
             foreign = self.strict or path in self.others.wrote
             context = 0 if foreign else CONTEXT_LINES
-            out = self._git(
-                self.root, "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv", "--no-color",
-                "--no-renames", f"-U{context}", commit.sha, "--", path,
-            )  # fmt: skip
-            text = _text_of(out)
-            if text is None:
-                part.leave_out(kind, label, "too_large" if out is None else "unreadable")
-                continue
-            hunks = re.split(r"^(?=@@ )", text, flags=re.MULTILINE)[1:]
-            if not hunks:
-                part.leave_out(kind, label, "unreadable")  # binary, or only a mode
+            hunks, unread = _hunks_between(self._git, self.root, (commit.sha,), path, context)
+            if unread:
+                part.leave_out(kind, label, unread)
                 continue
             if foreign:
                 kept = [hunk for hunk in hunks if self._wrote(path, hunk)]
@@ -1378,31 +1419,8 @@ class _Work:
 
     def _tests(self, commits: list[_Commit]) -> None:
         """The last run of each test command with the output that answered it, and the tests those runs named."""
-        runs: dict[str, list[_Command]] = {}
-        for command in self.turn.commands:
-            if TEST_COMMAND_RE.search(command.command):
-                runs.setdefault(" ".join(command.command.split()), []).append(command)
-        part, edited = self.into.runs, max((edit.at for edit in self.turn.edits), default=-1)
-        for line, ran in runs.items():
-            last, label = ran[-1], one_line(scrub(line))
-            if last.text is None:
-                part.leave_out("test_result", label, "missing")
-                continue
-            passed = read_test_result(last.text, errored=last.errored)
-            whole = _plain(last.command)
-            typed = scrub(whole)  # before it is cut
-            if typed != whole:
-                part.leave_out("test_result", label, "secret")
-            head = [f"$ {_cut(typed, 1000, tail_only=False)[0]}"]
-            head.append(f"Read as: {'passed' if passed else 'unclear' if passed is None else 'failed'}")
-            if len(ran) > 1:
-                head.append(f"The last of {len(ran)} runs of this command in the turn.")
-            if last.at < edited:
-                head.append("The turn edited files after this run.")
-            if last.partial:
-                part.leave_out("test_result", label, "truncated")
-            source = {"from": "transcript", "call": last.call}
-            part.add("test_result", label, last.text, source, head="\n".join(head) + "\n\n")
+        runs = _test_runs(self.turn.commands)
+        _add_runs(self.into.runs, runs, self.turn.edits, "turn")
         self._named_tests([ran[-1].command for ran in runs.values()], commits)
 
     def _named_tests(self, commands: list[str], commits: list[_Commit]) -> None:
@@ -1486,7 +1504,10 @@ _ORDER = {kind: at for at, kind in enumerate(REVIEW_EVIDENCE_KINDS)}
 
 def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
     """One scope of the capture as the wire's packet, and where each item came from. `_TooLarge` when it does not fit."""
-    parts = _parts(capture, scope, revision)
+    return _packet_of(_target(capture.session, scope, revision), capture.tasks, _parts(capture, scope, revision))
+
+
+def _packet_of(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part]) -> tuple[Json, Json]:
     items = sorted((item for part in parts for item in part.items), key=lambda item: _ORDER[item.kind])
     if len(items) > REVIEW_EVIDENCE_MAX or any(part.crowded for part in parts):
         raise _TooLarge
@@ -1503,8 +1524,8 @@ def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
         over = len(omissions) - REVIEW_OMISSIONS_MAX + 1
         omissions = [*omissions[: REVIEW_OMISSIONS_MAX - 1], ("change", f"{over} more things left out", "missing")]
     packet = {
-        "target": _target(capture.session, scope, revision),
-        "tasks": [{"id": task, "text": text, "source": source} for task, text in capture.tasks],
+        "target": target,
+        "tasks": [{"id": task, "text": text, "source": source} for task, text in tasks],
         "omissions": [{"kind": kind, "label": label, "reason": reason} for kind, label, reason in omissions],
         "evidence": evidence,
     }
@@ -1706,6 +1727,69 @@ def _revision_now(sources: ReviewSources, capture: _Capture, scope: str, revisio
         if head == last or sources.git(root, "diff-tree", "-r", "--name-only", "-z", last, head, "--", *files) == b"":
             return revision
     return head if FINDING_REVISION_RE.fullmatch(head) and head != revision else None
+
+
+# ── What a LEAD step delivered ────────────────────────────────────────────────────────────────────────────────────────
+# A step is more than one turn, and what it delivered is a commit or a saved text: neither moves, so nothing here waits for
+# the worker's turn to be over and one reading is enough. Which step, and when: owned by lead/step_review.py.
+
+
+def delivered_change(git: GitRunner, root: str, base: str, head: str) -> _Part:
+    """Every file that differs between two commits, in path order."""
+    listed = git(root, "diff-tree", "-r", "--name-only", "--no-renames", "-z", base, head)
+    if listed is None:
+        raise EvidenceRefused("stale_target", "evidence_missing", "The delivered commit cannot be read")
+    part = _Part()
+    for number, path in enumerate(os.fsdecode(name) for name in listed.split(b"\0") if name):
+        kind, label = _kind(path), one_line(scrub(path)) or "a file"
+        if number >= REVIEW_EVIDENCE_MAX:
+            part.leave_out(kind, label, "too_large")
+            continue
+        hunks, unread = ([], "secret") if keeps_secrets(path) else _hunks_between(git, root, (base, head), path, CONTEXT_LINES)
+        if unread:
+            part.leave_out(kind, label, unread)
+        else:
+            source = {"from": "commit", "commit": head, "base": base, "path": path}
+            part.add(kind, label, "".join(hunks).rstrip("\n"), source)
+    return part
+
+
+def conversation_runs(transcript: str | None) -> _Part:
+    """The newest test runs of a whole conversation, which may still be going on."""
+    part = _Part()
+    try:
+        lines, clipped = _tail(transcript, TRANSCRIPT_MAX_BYTES) if transcript is not None else ([], False)
+    except OSError:
+        lines, clipped = [], True
+    record = _record_of(parse_entries(lines))
+    runs = _test_runs(record.commands)
+    newest = sorted(runs, key=lambda line: runs[line][-1].at)[-CONVERSATION_RUNS_MAX:]
+    _add_runs(part, {line: runs[line] for line in newest}, record.edits, "conversation")
+    if clipped or len(runs) > len(newest):
+        part.leave_out("test_result", "Older test runs of this conversation", "too_large")
+    if not runs:
+        part.leave_out("test_result", "A test run of this conversation", "missing")
+    return part
+
+
+def pin_delivery(
+    target: Json, tasks: Sequence[tuple[str, str]], parts: Sequence[_Part], spare: _Part, captured_at: float
+) -> PinnedEvidence:
+    """The packet of a delivery. When it does not fit, the largest items of `spare` (one of `parts`) are left out by name until
+    it does: a task whose proof went is then unproven, never held."""
+    while True:
+        try:
+            packet, provenance = _packet_of(target, tasks, parts)
+            break
+        except _TooLarge:
+            if not spare.items:
+                raise EvidenceRefused("stale_target", "evidence_too_large", "The delivery does not fit one review") from None
+            largest = max(spare.items, key=lambda item: utf8_bytes(item.text))
+            spare.items.remove(largest)
+            spare.leave_out(largest.kind, largest.label, "too_large")
+    if packet_issue(packet) is not None:
+        raise EvidenceRefused("stale_target", "evidence_missing", "The delivery has nothing to check")
+    return PinnedEvidence(packet, evidence_digest(packet["evidence"]), provenance, captured_at)
 
 
 # ── The wire's own checks ─────────────────────────────────────────────────────────────────────────────────────────
