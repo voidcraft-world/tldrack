@@ -172,12 +172,12 @@ def _full(message: str) -> FindingRefused:
 # ── Parts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _json(value: object) -> str:
+def compact_json(value: object) -> str:
     """Compact JSON: what the byte caps count and what a row keeps."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def _bytes(text: str) -> int:
+def utf8_bytes(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
@@ -188,7 +188,7 @@ def _text_issue(value: object, most: int | None) -> str | None:
     if most is not None and len(value) > most:
         return f"is at most {most} bytes of UTF-8"
     try:
-        size = _bytes(value)
+        size = utf8_bytes(value)
     except UnicodeEncodeError:
         return "is valid Unicode (no lone surrogates)"
     return f"is at most {most} bytes of UTF-8" if most is not None and size > most else None
@@ -325,7 +325,7 @@ class FindingSubmission:
             raise _invalid(f"evidence is 1 to {FINDING_EVIDENCE_MAX} items")
         if self.repeats is not None:
             _id("repeats", self.repeats)
-        if _bytes(self.canonical()) > FINDING_SUBMISSION_MAX_BYTES:
+        if utf8_bytes(self.canonical()) > FINDING_SUBMISSION_MAX_BYTES:
             raise _invalid(f"a submission is at most {FINDING_SUBMISSION_MAX_BYTES} bytes of compact JSON")
 
     def report(self) -> dict[str, Any]:
@@ -339,7 +339,7 @@ class FindingSubmission:
     def canonical(self) -> str:
         """The submission as parsed, in one field order: two bodies that say the same are the same text."""
         repeats = {"repeats": self.repeats} if self.repeats is not None else {}
-        return _json({"submission_id": self.submission_id, **self.report(), **repeats})
+        return compact_json({"submission_id": self.submission_id, **self.report(), **repeats})
 
     def digest(self) -> str:
         return hashlib.sha256(self.canonical().encode("utf-8")).hexdigest()
@@ -691,7 +691,7 @@ class FindingStore:
         finding_id = self.new_id()
         while _find(conn, finding_id) is not None:
             finding_id = self.new_id()
-        at, text = float(self.clock()), _json(made)
+        at, text = float(self.clock()), compact_json(made)
         conn.execute(
             "INSERT INTO findings (seq, id, state, rev, repeats, source_lineage, note_key, note_rev, created_at, updated_at, made)"
             " VALUES (?, ?, 'open', 1, 0, ?, ?, ?, ?, ?, ?)",
@@ -706,7 +706,7 @@ class FindingStore:
                 text,
             ),
         )
-        self._enter(conn, newest + 1, 1, at, entry, retry, made_bytes=_bytes(text))
+        self._enter(conn, newest + 1, 1, at, entry, retry, made_bytes=utf8_bytes(text))
         return FindingRecord(finding_id, newest + 1, 1, "open", 0, at, at, json.loads(text))
 
     def _append(
@@ -741,8 +741,8 @@ class FindingStore:
         made_bytes: int = 0,
     ) -> None:
         """Write one history entry, if the store has room for it and, for a first entry, for the finding made with it."""
-        text = _json(entry)
-        size = _bytes(text) + made_bytes
+        text = compact_json(entry)
+        size = utf8_bytes(text) + made_bytes
         most = FINDING_STORE_MAX_BYTES - (0 if entry["kind"] in _DECIDING else FINDING_STORE_DECISION_BYTES)
         if conn.execute("SELECT COALESCE(SUM(bytes), 0) FROM finding_entries").fetchone()[0] + size > most:
             raise _full(f"the store would pass {most} bytes, the most this write may fill")

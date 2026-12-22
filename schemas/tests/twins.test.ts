@@ -188,4 +188,29 @@ describe('the Python twins', () => {
     const proven = tuple(reviewer, 'PROVEN_CLIENTS');
     assert.ok(proven.length > 0 && proven.every((version) => reviews.REVIEW_CLIENT_VERSION_RE.test(version)));
   });
+
+  it('stored reviews: bridge/tldrack/review_store.py bounds, patterns, states, reasons and refusals', () => {
+    const store = python('bridge/tldrack/review_store.py');
+    const bounds = {
+      REVIEW_REPORT_MAX_BYTES: reviews.REVIEW_REPORT_MAX_BYTES,
+      REVIEW_CONCERNS_MAX: reviews.REVIEW_CONCERNS_MAX,
+      REVIEW_EXCERPT_MAX_BYTES: reviews.REVIEW_EXCERPT_MAX_BYTES,
+      REVIEW_STORE_MAX: reviews.REVIEW_STORE_MAX,
+      REVIEW_STORE_MAX_BYTES: reviews.REVIEW_STORE_MAX_BYTES,
+      REVIEWS_PAGE_DEFAULT: reviews.REVIEWS_PAGE_DEFAULT,
+      REVIEWS_PAGE_MAX: reviews.REVIEWS_PAGE_MAX,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(store, name), value, name);
+    assert.equal(pattern(store, 'REVIEW_ID_RE'), reviews.REVIEW_ID_RE.source);
+    assert.equal(pattern(store, 'REVIEW_DIGEST_RE'), reviews.REVIEW_DIGEST_RE.source);
+    assert.deepEqual(tuple(store, 'REVIEW_STATES'), [...reviews.REVIEW_STATES]);
+    const reasons = /^REVIEW_INCOMPLETE_REASONS\b[^{]*\{([^}]*)\}/m.exec(store);
+    assert.ok(reasons, 'REVIEW_INCOMPLETE_REASONS is not a dict literal any more: update this pin');
+    assert.deepEqual(Object.fromEntries([...reasons[1]!.matchAll(/"(\w+)": "(\w+)"/g)].map((m) => [m[1]!, m[2]!])), { ...reviews.REVIEW_INCOMPLETE_REASONS });
+    const [, unsaved] = reviews.review_save_schema.options;
+    assert.deepEqual(tuple(store, 'REVIEW_UNSAVED_REASONS'), [...unsaved.shape.reason.options]);
+    const refusals = numbers(store, 'REVIEW_STORE_REFUSALS');
+    assert.deepEqual(Object.keys(refusals).sort(), ['full', 'unknown_review']);
+    for (const [code, status] of Object.entries(refusals)) assert.equal(status, reviews.REVIEW_REFUSALS[code as reviews.ReviewRefusal], code);
+  });
 });
