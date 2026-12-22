@@ -455,14 +455,15 @@ export async function post_with_secret(
     url: string,
     body: unknown,
     secret: string,
-    fetch_impl: FetchImpl
+    fetch_impl: FetchImpl,
+    timeout_ms = VERB_TIMEOUT_MS
 ): Promise<{ status: number; body: unknown }> {
     try {
         const response = await fetch_impl(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...decision_secret_headers(secret) },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
+            signal: AbortSignal.timeout(timeout_ms),
         });
         return { status: response.status, body: await response.json().catch(() => null) };
     } catch {

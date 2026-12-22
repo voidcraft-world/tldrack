@@ -113,7 +113,8 @@ def parse_stream(stdout: object) -> dict:
     parsed: dict = {"init": None, "rate_limit": None, "result": None}
     if not isinstance(stdout, str):
         return parsed
-    for line in stdout.splitlines():
+    # Not `splitlines`: it also breaks at U+2028 and U+0085, which JSON leaves as they are inside a string.
+    for line in stdout.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -324,9 +325,17 @@ class ClaudeCliRuntime:
     name = RUNTIME
     default_model = DEFAULT_MODEL
 
-    def __init__(self, profiles: object, *, run: Run | None = None, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        profiles: object,
+        *,
+        run: Run | None = None,
+        clock: Callable[[], float] = time.time,
+        plans: PlanLedger | None = None,
+    ) -> None:
+        """`plans` is the ledger a bridge shares with its reviews (reviewer.py), so both stop at the same window."""
         self._profiles = profiles
-        self._plans = PlanLedger()
+        self._plans = plans if plans is not None else PlanLedger()
         self._run = run
         self._clock = clock
 

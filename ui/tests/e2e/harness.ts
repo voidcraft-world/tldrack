@@ -21,6 +21,12 @@
  * the one under test. `stop_rack` stops only that rack, through dev_rack.py, and keeps its root
  * (the bridge's log is in it) when a journey failed.
  *
+ * A FINISHED CHANGE, WITH NO MODEL (`agent_session`, `review_double`). `start_rack({ reviewer: 'double' })` starts the
+ * bridge through `scripts/review_double.py`, which owns what that is, and gives the rack a second launch profile: a Claude
+ * account whose directory is `<root>/claude`. The bridge reads transcripts from an account's directory alone, and the
+ * sealed rack's one profile has none. Nothing is logged in there and no journey launches it: a journey writes the
+ * transcript a Claude session would have written, and posts its hooks, for a session that is a shell.
+ *
  * THE BROWSER (`open_rack`, `open_phone`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
  * library). With no browser a journey FAILS with the install line: a journey that skips is a
@@ -31,12 +37,15 @@
  * paths.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+    appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
@@ -44,6 +53,7 @@ import { chromium, type Browser, type BrowserContext, type BrowserContextOptions
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
 const DEV_RACK = join(REPO_DIR, 'scripts', 'dev_rack.py');
+const REVIEW_DOUBLE = join(REPO_DIR, 'scripts', 'review_double.py');
 const VITE = join(UI_DIR, 'node_modules', 'vite', 'bin', 'vite.js');
 /** Where a failure's screenshots and trace go: `output/` is git-ignored (the root's .gitignore). */
 const OUTPUT_DIR = join(UI_DIR, 'output', 'e2e');
@@ -117,23 +127,39 @@ function build_page(out: string): void {
 }
 
 /** This checkout's CLI as a shell line, with `env` set for it. */
-function cli_line(env: Record<string, string | number>): string {
+function cli_line(env: Record<string, string | number>, cli: readonly string[] = ['tldrack']): string {
     const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`);
-    return ['env', ...vars, 'uv', 'run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), 'tldrack'].map(quote).join(' ');
+    return ['env', ...vars, 'uv', 'run', '--frozen', '--quiet', '--project', join(REPO_DIR, 'bridge'), ...cli].map(quote).join(' ');
+}
+
+/** The Claude account of the rack at `root` (module docstring § A FINISHED CHANGE). */
+const account_dir = (root: string): string => join(root, 'claude');
+
+/** The sealed profile and that account, in a file of their own: dev_rack.py writes its `profiles.json` during the start. */
+function write_profiles(root: string): string {
+    const path = join(root, 'profiles.json');
+    const shell = { id: SHELL_PROFILE_ID, label: 'SHELL', kind: 'shell' };
+    const account = { id: 'invented', label: 'INVENTED', kind: 'claude', config_dir: account_dir(root) };
+    mkdirSync(account_dir(root));
+    writeFileSync(path, JSON.stringify({ version: 1, default: shell.id, profiles: [shell, account] }));
+    return path;
 }
 
 /** Start a sealed rack serving this checkout. One per journey file; `stop_rack` (or the file's end)
  *  stops it. Refuses, as dev_rack.py does, while anything holds a dev port. */
-export async function start_rack(): Promise<Rack> {
+export async function start_rack({ reviewer }: { reviewer?: 'double' } = {}): Promise<Rack> {
     if (run.rack) throw new Error(`a rack is already up at ${run.rack.url}: one per journey file`);
     const root = fresh_root();
     try {
         const page_dir = join(root, 'page');
         build_page(page_dir);
+        const line = reviewer
+            ? cli_line({ TLDRACK_UI_DIST: page_dir, TLDRACK_PROFILES_PATH: write_profiles(root) }, ['python', REVIEW_DOUBLE])
+            : cli_line({ TLDRACK_UI_DIST: page_dir });
         ran_ok(
             'scripts/dev_rack.py start',
             // The line carries the page: module docstring § THE RACK owns why.
-            spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', cli_line({ TLDRACK_UI_DIST: page_dir })], {
+            spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', line], {
                 cwd: REPO_DIR,
                 encoding: 'utf8',
                 timeout: 180_000,
@@ -245,6 +271,11 @@ export async function read_findings<T>(query: Record<string, string>, route: '/f
     return bridge_json<T>(`${route}?${new URLSearchParams(query)}`);
 }
 
+/** `GET /reviews`: a page of statuses, or one review and its report (`{ id }`), read past the page. */
+export async function read_reviews<T>(query: Record<string, string> = {}): Promise<T> {
+    return bridge_json<T>(`/reviews?${new URLSearchParams(query)}`);
+}
+
 /** What one `tldrack` command in a pane did. */
 export interface PaneCommand {
     status: number;
@@ -302,6 +333,131 @@ export async function lose_answers(method: 'POST', path: string): Promise<{ port
 export async function finish_turn(session: string, text: string): Promise<void> {
     const query = new URLSearchParams({ session, event: 'Stop' });
     await bridge_json(`/hook?${query}`, post_json({ session_id: session, last_assistant_message: text }));
+}
+
+/** `git` in `cwd`, as nobody and with none of this machine's settings. */
+export function git_in(cwd: string, ...args: string[]): string {
+    const nobody = ['user.name=t', 'user.email=t@example.com', 'commit.gpgsign=false', 'maintenance.auto=false', 'gc.auto=0'];
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const argv = [...nobody.flatMap((one) => ['-c', one]), '-C', cwd, ...args];
+    return ran_ok(`git ${args[0]}`, spawnSync('git', argv, { encoding: 'utf8', timeout: 30_000, env })).trim();
+}
+
+/** The digest of every file under each of `paths`, by its path: git's own files too. */
+export function digests_of(...paths: string[]): Record<string, string> {
+    const files = paths.flatMap((path) =>
+        statSync(path).isDirectory()
+            ? readdirSync(path, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => join(one.parentPath, one.name))
+            : [path],
+    );
+    return Object.fromEntries(files.sort().map((file) => [file, createHash('sha256').update(readFileSync(file)).digest('hex')]));
+}
+
+/** What a Claude session in `session`'s place does, a step at a time: each edits the disk where Claude would, and writes the
+ *  transcript entry Claude writes. What the bridge reads of an entry: `bridge/tldrack/review_evidence.py`. */
+export interface AgentSession {
+    transcript: string;
+    ask: (text: string) => Promise<void>;
+    /** Replace `before`, which is in the file once and is whole lines, by `now`. */
+    edit: (path: string, before: string, now: string) => void;
+    write: (path: string, content: string) => void;
+    /** A command that ran and what it printed. */
+    ran: (command: string, printed: string, began?: number) => void;
+    /** Commit these paths, and answer the commit's id. */
+    commit: (message: string, ...paths: string[]) => string;
+    /** The closing message: the turn is over. */
+    say: (text: string) => Promise<void>;
+}
+
+/** `session`, a shell of a rack with a reviewer, as an agent working in `cwd`. */
+export function agent_session(session: string, cwd: string): AgentSession {
+    const conversation = randomUUID();
+    const transcript = join(account_dir(current_rack().root), 'projects', 'p', `${conversation}.jsonl`);
+    mkdirSync(dirname(transcript), { recursive: true });
+    const entry = (type: 'user' | 'assistant', message: Record<string, unknown>, at = Date.now(), more = {}): void => {
+        const said = { type, uuid: randomUUID(), sessionId: conversation, timestamp: new Date(at).toISOString(), cwd, message, ...more };
+        appendFileSync(transcript, `${JSON.stringify(said)}\n`);
+    };
+    const hook = (event: string, more: object): Promise<unknown> =>
+        bridge_json(`/hook?${new URLSearchParams({ session, event })}`, post_json({ session_id: conversation, transcript_path: transcript, cwd, ...more }));
+    const call = (name: string, input: object, content: string, toolUseResult: object, began = Date.now()): void => {
+        const id = randomUUID();
+        entry('assistant', { id: `m-${id}`, content: [{ type: 'tool_use', id, name, input }] }, began);
+        entry('user', { content: [{ type: 'tool_result', tool_use_id: id, content }] }, Date.now(), { toolUseResult });
+    };
+    const lines = (text: string): string[] => text.replace(/\n$/, '').split('\n');
+    const ran: AgentSession['ran'] = (command, printed, began) => call('Bash', { command }, printed, { stdout: printed }, began);
+    return {
+        transcript,
+        ran,
+        async ask(text) {
+            entry('user', { content: text });
+            await hook('UserPromptSubmit', { prompt: text });
+            await new Promise((later) => setTimeout(later, 20)); // a file's clock is coarse: a write must not read as older than its prompt
+        },
+        edit(path, before, now) {
+            const file = join(cwd, path);
+            const was = readFileSync(file, 'utf8');
+            const [head, ...rest] = was.split(before);
+            if (rest.length !== 1) throw new Error(`${path} holds the text to replace ${rest.length} times`);
+            writeFileSync(file, was.replace(before, () => now));
+            const start = head!.split('\n').length;
+            const hunk = { oldStart: start, oldLines: lines(before).length, newStart: start, newLines: lines(now).length };
+            const changed = [...lines(before).map((line) => `-${line}`), ...lines(now).map((line) => `+${line}`)];
+            const said = { filePath: file, originalFile: was, structuredPatch: [{ ...hunk, lines: changed }] };
+            call('Edit', { file_path: file, old_string: before, new_string: now }, 'ok', said);
+        },
+        write(path, content) {
+            const file = join(cwd, path);
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, content);
+            call('Write', { file_path: file, content }, 'ok', { type: 'create', filePath: file, content, structuredPatch: [], originalFile: null });
+        },
+        commit(message, ...paths) {
+            const began = Date.now();
+            git_in(cwd, 'add', '--', ...paths);
+            git_in(cwd, 'commit', '-q', '-m', message);
+            ran(`git commit -m '${message}'`, `[main ${git_in(cwd, 'rev-parse', '--short', 'HEAD')}] ${message}`, began);
+            return git_in(cwd, 'rev-parse', 'HEAD');
+        },
+        async say(text) {
+            entry('assistant', { id: `m-${randomUUID()}`, stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+            await hook('Stop', { last_assistant_message: text });
+        },
+    };
+}
+
+/** The reviewer of a rack started with one. What each file does: owned by `scripts/review_double.py`. */
+export const review_double = {
+    /** Keep the next client waiting once it has its packet, or let it and the ones after it answer. */
+    hold: (on: boolean): void => double_flag('hold', on),
+    /** Take the login away, or give it back. The bridge shows a reading of it for a minute. */
+    unavailable: (on: boolean): void => double_flag('unavailable', on),
+    /** What it answers from now on; null: that every claim holds. */
+    answers(answer: object | null): void {
+        const path = double_file('answer.json');
+        rmSync(path, { force: true });
+        if (answer === null) return;
+        writeFileSync(`${path}.part`, JSON.stringify(answer));
+        renameSync(`${path}.part`, path);
+    },
+    /** What each launch was sent, oldest first. */
+    packets(): unknown[] {
+        const folder = double_file('packets');
+        const files = readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => join(folder, name));
+        return files.sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).map((file) => JSON.parse(readFileSync(file, 'utf8')));
+    },
+};
+
+function double_file(name: string): string {
+    const folder = join(current_rack().root, 'review-double');
+    mkdirSync(join(folder, 'packets'), { recursive: true });
+    return join(folder, name);
+}
+
+function double_flag(name: string, on: boolean): void {
+    if (on) writeFileSync(double_file(name), '');
+    else rmSync(double_file(name), { force: true });
 }
 
 /** `GET /capture`: the visible rows of the session's pane. `live` is false once it is gone. */

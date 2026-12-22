@@ -75,6 +75,8 @@ import {
     can_label,
     create_step_view,
     repo_for_directory,
+    request_review,
+    reviewable_lineage,
     worktree_button_view,
     worktree_for_session,
 } from '../engine/terminal/rack-view.ts';
@@ -180,6 +182,7 @@ import {
 } from './lead-client.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { FindingsCommand } from './findings-client.ts';
+import type { ReviewsCommand } from './review-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import { card_press, is_next_step_control, next_step_chip, press_next_step, shown_key, type CardPress } from './next-step-view.ts';
 import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
@@ -192,6 +195,8 @@ const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
 const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
 const FindingsBar = defineAsyncComponent(() => import('./FindingsBar.vue'));
+const ReviewPanel = defineAsyncComponent(() => import('./ReviewPanel.vue'));
+const ReviewLine = defineAsyncComponent(() => import('./ReviewLine.vue'));
 // The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
 const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
 // And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
@@ -1290,8 +1295,8 @@ function reveal_memory_key(key: string): void {
     if (memory.listing !== 'all') send('memory', undefined, 'all');
     memory_reveal.value = { key, at: Date.now() };
 }
-// FINDINGS finds a session's row by lineage and nothing else: owned by `findings-view.ts` `FindingsSource`.
-const findings_sources = computed(() =>
+// FINDINGS and REVIEWS find a session's row by lineage and nothing else: owned by `findings-view.ts` `FindingsSource`.
+const lineage_sources = computed(() =>
     Object.fromEntries(
         (payload.value?.sessions ?? []).flatMap((row) =>
             row.live && row.lineage ? [[row.lineage.id, { session: row.session, label: row.auto_name || row.session }]] : []
@@ -1306,6 +1311,33 @@ function show_finding(id: string): void {
     if (!payload.value?.findings?.list) send_findings({ do: 'open', state: 'open' });
     send_findings({ do: 'read', id });
 }
+
+// ── ADVERSARIAL REVIEW ────────────────────────────────────────────────────────
+//
+// What REVIEW does, and which sessions have it: owned by `engine/terminal/rack-view.ts` `request_review` — see the note
+// there. A report and its progress: owned by `ReviewPanel.vue`, which stays when the row goes.
+function send_review(command: ReviewsCommand): void {
+    send('reviews', undefined, JSON.stringify(command));
+}
+/** The rows REVIEW is drawn on: a turn still running has nothing finished to review. */
+const review_rows = computed<Set<string>>(
+    () =>
+        new Set(
+            (payload.value?.sessions ?? [])
+                .filter((row) => row.state !== 'busy' && reviewable_lineage(payload.value, row.session) !== null)
+                .map((row) => row.session)
+        )
+);
+/** Each row's newest review, while it is about the work the row still shows. The rest are in REVIEWS. */
+const row_reviews = computed(() => {
+    const reviews = payload.value?.reviews;
+    return new Map(
+        (payload.value?.sessions ?? []).flatMap((row) => {
+            const newest = row.live && row.lineage ? reviews?.recent.find(({ target }) => target.lineage === row.lineage?.id) : undefined;
+            return newest && (newest.ended_at === null || newest.freshness.state !== 'stale') ? [[row.session, newest] as const] : [];
+        })
+    );
+});
 function send_mission(request: MissionRequest): void {
     send('mission', undefined, JSON.stringify(request));
 }
@@ -3070,6 +3102,18 @@ onUnmounted(() => {
                                     </div>
                                 </template>
                                 <template v-for="action in visible_actions(row)" :key="action">
+                                    <!-- REVIEW: no `RackActionId`, for the PR button's reason above. It starts nothing. -->
+                                    <button
+                                        v-if="row.session && review_rows.has(row.session)"
+                                        type="button"
+                                        class="row__btn row__btn--review"
+                                        :disabled="frozen"
+                                        title="Adversarial review: a second model tries to prove this finished turn wrong. Shows the scope, the model and the extra usage first"
+                                        :aria-label="`Adversarial review of ${row.auto_name || row.session}`"
+                                        @click.stop="request_review(payload, row.session, send)"
+                                    >
+                                        REVIEW
+                                    </button>
                                     <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
                                      Not a `RackActionId` for the PR button's reason above. -->
                                     <button
@@ -3188,6 +3232,15 @@ onUnmounted(() => {
                             :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
                             >{{ next_chip(row) }}</span
                         >
+                        <!-- Its newest review, whatever the slot above says: progress and CANCEL, then the report. -->
+                        <ReviewLine
+                            v-if="row.session && row_reviews.has(row.session)"
+                            class="row__line2"
+                            :review="row_reviews.get(row.session)!"
+                            :outcome="payload?.reviews?.outcome"
+                            :disabled="frozen"
+                            @act="send_review"
+                        />
                         <!-- An opened COORDINATOR's open decisions: the canvas pane's slot when one is
                          mounted (`lead_decisions_target`), else right under the row. Ahead of
                          the next-step card: a decision is the operator's to make. -->
@@ -3335,10 +3388,21 @@ onUnmounted(() => {
         <FindingsBar
             v-if="payload?.findings"
             :findings="payload.findings"
-            :sources="findings_sources"
+            :sources="lineage_sources"
             :disabled="frozen"
             @act="send_findings"
             @select="(session) => send('select', session)"
+        />
+        <!-- On no switch; absent on a bridge without the routes: owned by `review-client.ts`. -->
+        <ReviewPanel
+            v-if="payload?.reviews"
+            :reviews="payload.reviews"
+            :sources="lineage_sources"
+            :has_findings="!!payload.findings"
+            :disabled="frozen"
+            @act="send_review"
+            @select="(session) => send('select', session)"
+            @show_finding="show_finding"
         />
         <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
         <TrialArmsBar
@@ -4011,11 +4075,12 @@ onUnmounted(() => {
     opacity: 0.55;
 }
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY, FINDINGS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
+   MEMORY, FINDINGS, REVIEWS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
 .rack :deep(.missions__head),
 .rack :deep(.memory__head),
 .rack :deep(.findings__head),
+.rack :deep(.reviews__head),
 .rack :deep(.trial__head),
 .rack :deep(.script-runs__head) {
     display: flex;
@@ -4032,7 +4097,7 @@ onUnmounted(() => {
     text-transform: uppercase;
     cursor: pointer;
 }
-/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, TRIAL, SCRIPT RUNS, DEVICES; each is
+/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, REVIEWS, TRIAL, SCRIPT RUNS, DEVICES; each is
    absent while its switch is off, so any subset is drawn) are parted by the rule each draws on its
    own top edge, and by nothing else. A head draws its bottom rule only when something follows it
    in its section (an open section's rows, MISSIONS' missions): that rule parts the head from its
@@ -4043,6 +4108,7 @@ onUnmounted(() => {
 .rack__devices,
 .rack :deep(.memory),
 .rack :deep(.findings),
+.rack :deep(.reviews),
 .rack :deep(.trial),
 .rack :deep(.script-runs) {
     border-top: 1px solid var(--rack-raised);
@@ -4052,6 +4118,7 @@ onUnmounted(() => {
 .rack :deep(.missions__head:not(:last-child)),
 .rack :deep(.memory__head:not(:last-child)),
 .rack :deep(.findings__head:not(:last-child)),
+.rack :deep(.reviews__head:not(:last-child)),
 .rack :deep(.trial__head:not(:last-child)),
 .rack :deep(.script-runs__head:not(:last-child)) {
     border-bottom: 1px solid var(--rack-raised);

@@ -7,7 +7,8 @@ default. Every decision answer (`/inbox/answer`, `/inbox/defer`, `/inbox/dismiss
 in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin present. So must a LEAD's
 limits (`/lead/merge-mode`, `/lead/ceiling`, main.py `OPERATOR_LEAD_VERBS`): they decide whether that lead
 may merge and how many workers it may run, so the lead's own shell must not change them.
-So must an action on a finding (`/findings/action`): the agent that reported one never settles it.
+So must an action on a finding (`/findings/action`): the agent that reported one never settles it. And one on a review
+(`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself.
 
 THIS IS FRICTION, NOT A WALL. An agent shell runs as the same user as the bridge and can forge both
 headers. The wall is the hard floor: an
