@@ -9,7 +9,7 @@ from typing import Any
 
 from laya_lab import bench, decisions, metrics, stack
 from laya_lab.latency import spread
-from laya_bridge import files
+from laya_bridge import agreement, files
 
 Columns = dict[str, list[float]]
 
@@ -64,11 +64,26 @@ def evaluate(rows: list[bench.Row], name: str, votes: dict[str, Columns], cut: f
             results[label] = {"skipped": why}
             return
         score(label, stack.out_of_fold(columns, expected, ids).probabilities, reference)
+        if name == "heldout" and len(reference) > 1:
+            # Change only the fold assignment. This spread measures split sensitivity, not sampling uncertainty.
+            aucs = []
+            for seed in range(50):
+                split = [f"{seed}:{key}" for key in ids]
+                if stack.check(columns, expected, split) is None:
+                    predicted = stack.out_of_fold(columns, expected, split).probabilities
+                    if (auc := metrics.auc(predicted, expected)) is not None:
+                        aucs.append(auc)
+            aucs.sort()
+            results[label]["split_auc"] = {
+                "n": len(aucs),
+                "p10_p50_p90": [round(agreement.percentile(aucs, p), 4) for p in (0.1, 0.5, 0.9)] if aucs else None,
+            }
 
     for voter, columns in votes.items():
         score(voter, columns["q"])
         if name != "intent":
             reference = {voter: columns["q"]}
+            score(voter + "/inverse-read", [1 - p for p in columns["read"]], reference)
             # logit(0.5) is zero. The neutral column lets the same multi-voter solver refit q alone.
             fit(voter + "/refit", [columns["q"], [0.5] * len(rows)], reference)
             results[voter]["signal_auc"] = {k: metrics.auc(columns[k], expected) for k in decisions.PANEL}

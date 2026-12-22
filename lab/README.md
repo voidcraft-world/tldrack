@@ -289,6 +289,10 @@ for both Laya entries.
 - Every fit uses five folds within each set. The paired bootstrap compares a combination with its
   strongest raw member on those rows. Intervals are exploratory across these many comparisons.
   The fitting and folds belong to `laya_lab/stack.py`.
+- For a simpler control, `inverse-read` uses one minus the probability of a completed answer worth reading.
+  On the operator holdout, `split_auc` reports the 10th, 50th and 90th percentiles over up to 50 alternate
+  five-fold splits of the same rows for each fitted ensemble. Splits lacking both training classes are skipped.
+  These percentiles describe sensitivity to the choice of folds. They give no new independent evidence.
 - Report scores at the suite's code threshold. `report --cut 0.60` changes the open-work comparison
   only. Read false warnings and misses alongside cost. Always predicting done can look cheap on a
   set with few positives.

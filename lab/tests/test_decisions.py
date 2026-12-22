@@ -204,6 +204,10 @@ def test_ensembles_and_panel_are_out_of_fold(monkeypatch):
         for method in ("mean", "stack", "panel"):
             assert result[key + "/" + method]["auc"] == 1
     assert result["kev-4b/seven"]["paired"]["delta_auc"] == 0
+    assert result["kev-4b/inverse-read"]["auc"] == 0
+    assert "split_auc" not in result["laya-served+kev-4b/panel"]
+    local = report.evaluate(rows, "heldout", {v: votes[v] for v in ("laya-served", "kev-4b")})["scores"]
+    assert local["laya-served+kev-4b/panel"]["split_auc"] == {"n": 50, "p10_p50_p90": [1, 1, 1]}
 
 
 def test_module_entrypoint(monkeypatch):
