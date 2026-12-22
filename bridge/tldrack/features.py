@@ -13,7 +13,8 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 (pull, build, restart), and `auto_pr` (an agent asked to push its branch and open a pull request; owned by
 `pr_ask.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
-it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
+(`/reviews`, the one part that can use the operator's Claude plan; owned by `review_service.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -139,6 +140,7 @@ QUIET_TURNS = "quiet_turns"
 AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
+ADVERSARIAL_REVIEW = "adversarial_review"
 
 
 @dataclass(frozen=True)
@@ -275,6 +277,19 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "is flagged as always.",
         "A few hundred bytes beside each prompt the operator did not type, naming the command. Nothing is stored.",
         "No session hears of the command and it refuses; every turn end is marked as it is today.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        ADVERSARIAL_REVIEW,
+        BRIDGE,
+        "Adversarial review",
+        "Experimental. REVIEW on a session has a second model try to prove its finished turn wrong. It returns a report "
+        "and changes nothing.",
+        "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
+        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW.",
+        "No REVIEW button and no REVIEWS section, and nothing can start one. A review that is running is cancelled. "
+        "Reports already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
     ),

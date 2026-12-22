@@ -67,9 +67,11 @@ REVIEW_STATES = ("reserved", "running", "complete", "incomplete")
 #: Whether anything had been sent by then.
 REVIEW_INCOMPLETE_REASONS: Mapping[str, str] = MappingProxyType(
     {
+        "off": "before",
         "platform": "before",
         "client_version": "before",
         "no_login": "before",
+        "login_refused": "before",
         "not_subscription": "either",
         "canary_failed": "before",
         "plan_window": "either",

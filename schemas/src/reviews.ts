@@ -167,12 +167,13 @@ export function review_same_target(a: ReviewTarget, b: ReviewTarget): boolean {
 // ── Capability: GET /reviews/capability ───────────────────────────────────────────────────────────────────────
 
 /**
- * Why nothing can be sent. `platform`: no sandbox this bridge trusts. `client_version`: the client is missing or its
- * release was never proven. `no_login`: no login approved for reviews. `not_subscription`: a call would be,
- * or was, billed another way. `canary_failed`: the sandbox let the test program through. `plan_window`: the plan is at
+ * Why nothing can be sent. `off`: the operator has not switched reviews on; every route but the capability then refuses with
+ * it, and a page draws nothing of reviews. `platform`: no sandbox this bridge trusts. `client_version`: the client is
+ * missing or its release was never proven. `no_login`: the operator added none (`tldrack review login`). `login_refused`:
+ * its file is not private or not whole. `not_subscription`: a call would be, or was, billed another way. `canary_failed`: the sandbox let the test program through. `plan_window`: the plan is at
  * its stop (`claude_cli.py` PLAN_STOP_UTILIZATION) or in overage.
  */
-export const REVIEW_UNAVAILABLE_REASONS = ['platform', 'client_version', 'no_login', 'not_subscription', 'canary_failed', 'plan_window'] as const;
+export const REVIEW_UNAVAILABLE_REASONS = ['off', 'platform', 'client_version', 'no_login', 'login_refused', 'not_subscription', 'canary_failed', 'plan_window'] as const;
 export type ReviewUnavailableReason = (typeof REVIEW_UNAVAILABLE_REASONS)[number];
 
 /** Checked again just before each launch, so `available` is a reading and never a promise. */
@@ -467,9 +468,11 @@ export type ReviewState = (typeof REVIEW_STATES)[number];
  * `interrupted`: the bridge stopped; the attempt is never sent again by itself. `missing_proof`: the one reason with a report.
  */
 export const REVIEW_INCOMPLETE_REASONS = {
+  off: 'before',
   platform: 'before',
   client_version: 'before',
   no_login: 'before',
+  login_refused: 'before',
   not_subscription: 'either',
   canary_failed: 'before',
   plan_window: 'either',

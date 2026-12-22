@@ -10,6 +10,7 @@ from voidcraft_world_bridge.plugins import PluginContext, load_plugins
 from tldrack import doctor, features, main, plugin_sources
 from tldrack.agents_cli import PublicEntry, PublicStatus
 from tldrack.features import (
+    ADVERSARIAL_REVIEW,
     AUTO_PR,
     AUTO_UPDATE,
     BRIDGE_FEATURES,
@@ -83,6 +84,7 @@ def test_no_file_runs_everything(tmp_path):
         INCIDENT_CAPTURE,
         SCRIPT_RUNNER,
         QUIET_TURNS,
+        ADVERSARIAL_REVIEW,
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes

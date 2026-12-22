@@ -15,23 +15,26 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from test_memory_routes import EVIL, PANE_OF, Rack, bare, build_rack, live_rows  # noqa: F401 — `bare` is a fixture
 from test_review_evidence import A, B, Agent, git, template  # noqa: F401 — `template` is a fixture
-from test_reviewer import SESSION, Bench, stream
+from test_reviewer import SESSION, TOKEN, Bench, Unheld, stream
 
 from tldrack import main as main_module
 from tldrack import review_service, transcript
 from tldrack.claude_cli import PlanLedger
 from tldrack.decision_secret import SECRET_HEADER
-from tldrack.features import SHARED_MEMORY
+from tldrack.features import ADVERSARIAL_REVIEW, SHARED_MEMORY
 from tldrack.findings import FindingStore
 from tldrack.review_service import UNAVAILABLE, ReviewService, finding_submission
 from tldrack.review_store import NoReportEnd, ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE
-from tldrack.reviewer import ReviewRun, ReviewSetup
+from tldrack.profiles import SHED_ENV
+from tldrack.review_login import login_path, write_login
+from tldrack.reviewer import ReviewLogin, ReviewRun, ReviewSetup
 from tldrack.session_records import SessionRecordStore
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/reviews.json").read_text(encoding="utf-8"))
@@ -229,6 +232,7 @@ def reviews(tmp_path: Path, template: Path, monkeypatch) -> Iterator[Reviews]:  
         records = SessionRecordStore(root / "records.json")
         rack, httpd = build_rack(root, monkeypatch, records=records, review_setup=setup)
         opened.append((rack, httpd))
+        rack.switches.save({"set": {ADVERSARIAL_REVIEW: True}})  # off on a new rack: § Off, and no login
         live = live_rows(root)
         # The others work elsewhere: a checkout two sessions share is the evidence's own test.
         for name, row in live.items():
@@ -459,6 +463,7 @@ class NoSandbox:
         ("platform", {"isolation": NoSandbox()}),
         ("client_version", {"client": None}),
         ("no_login", {"login": None}),
+        ("login_refused", {"login": None, "login_refused": True}),
         ("canary_failed", {"canary": lambda _isolation: False}),
     ],
 )
@@ -496,6 +501,160 @@ def test_a_page_that_polls_runs_one_canary_and_a_press_runs_its_own(reviews: Rev
     review = reviews.ended(reviews.start(target)["id"])  # the press asks, and so does the launch: that one fails
     assert (review["state"], review["reason"], review["sent_at"], len(ran)) == ("incomplete", "canary_failed", None, 3)
     assert reviews.launches == [] and review["usage"] is None
+
+
+# ── Off, and no login ─────────────────────────────────────────────────────────────────────────────────────────
+# What a rack of a stranger is, and each half of the two yeses alone. The login is read as a real bridge reads it; only the
+# client, its sandbox and the canary are this file's.
+
+
+@pytest.fixture
+def real(reviews: Reviews, monkeypatch) -> Reviews:
+    """A finished turn on a rack whose login is the file's, in a shell that holds a paid key and every other login."""
+    for name in SHED_ENV:
+        monkeypatch.setenv(name, "sk-" + "ant-api03-" + "invented" * 4)
+    reviews.turn()
+
+    def setup() -> ReviewSetup:
+        found = main_module.bridge_review_setup(None, reviews.bench.plans)
+        return replace(found, client=str(reviews.bench.client), isolation=Unheld(), canary=lambda _isolation: True)
+
+    reviews.setup = setup
+    return reviews
+
+
+def switch(reviews: Reviews, on: bool) -> None:
+    response, _ = reviews.rack.call("POST", "/features", {"set": {ADVERSARIAL_REVIEW: on}}, headers={"Origin": PAGE})
+    assert response.status == 200
+
+
+@pytest.mark.parametrize(
+    ("on", "token", "reason"),
+    [(False, False, "off"), (True, False, "no_login"), (False, True, "off"), (True, True, None)],
+    ids=["a new rack", "the switch alone", "the login alone", "both"],
+)
+def test_only_the_switch_and_a_login_together_can_send(real: Reviews, on: bool, token: bool, reason: str | None) -> None:
+    target = real.target()
+    if token:
+        write_login(ReviewLogin("a", TOKEN))
+    switch(real, on)
+    capability = real.ask("GET", "/reviews/capability")[1]
+    status, reply = real.act(action="start", target=target, model="opus")
+    if reason is None:
+        assert (capability["state"], status) == ("available", 200)
+        assert real.ended(reply["review"]["id"])["state"] == "complete" and len(real.launches) == 1
+        return
+    assert capability == {"state": "unavailable", "reason": reason}
+    assert (status, reply["code"], reply["reason"]) == (503, "unavailable", reason)
+    assert real.rows(*AUDITS) == [] and real.launches == []
+
+
+def test_a_new_rack_starts_with_reviews_off(tmp_path: Path, monkeypatch) -> None:
+    rack, httpd = build_rack(tmp_path, monkeypatch)
+    try:
+        assert not rack.switches.on(ADVERSARIAL_REVIEW)
+        assert json.loads(rack.call("GET", "/reviews/capability")[1]) == {"state": "unavailable", "reason": "off"}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_off_every_route_refuses_before_any_work_and_what_is_stored_stays(reviews: Reviews) -> None:
+    reviews.turn()
+    audit, target = reviews.reviewed()["id"], reviews.target()
+    before, report = reviews.rows(*AUDITS), reviews.ask("GET", f"/reviews?id={audit}")[1]["report"]
+    switch(reviews, False)
+
+    def touched() -> ReviewSetup:
+        raise AssertionError("off, so nobody looks for a client or a login")
+
+    reviews.setup = touched
+    refused = {"ok": False, "code": "unavailable", "error": UNAVAILABLE["off"], "reason": "off"}
+    for path in READS:
+        if path != "/reviews/capability":
+            assert reviews.ask("GET", path) == (503, refused), path
+    for body in ({"action": "start", "target": target}, {"action": "rerun", "id": audit}, {"action": "retry_save", "id": audit}):
+        assert reviews.act(model="opus", **body) == (503, refused)
+    assert reviews.rows(*AUDITS) == before and len(reviews.launches) == 1
+    reviews.setup = reviews.bench.setup
+    switch(reviews, True)
+    assert reviews.ask("GET", f"/reviews?id={audit}")[1]["report"] == report
+
+
+def test_switching_off_cancels_the_review_that_runs(reviews: Reviews) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    switch(reviews, False)
+    assert reviews.service.wait(WAIT), "the client is gone, though nobody let it go"
+    review = reviews.store.status(audit)
+    assert review is not None and review.reason == "cancelled" and reviews.store.detail(audit).report is None
+
+
+def test_another_switch_leaves_a_review_alone(reviews: Reviews) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    assert reviews.rack.call("POST", "/features", {"set": {SHARED_MEMORY: False}}, headers={"Origin": PAGE})[0].status == 200
+    reviews.hold(False)
+    assert reviews.ended(audit)["state"] == "complete"
+
+
+@pytest.mark.parametrize("moment", ["the canary", "the last look at the work"])
+def test_a_switch_that_goes_off_during_the_checks_sends_nothing(reviews: Reviews, monkeypatch, moment: str) -> None:
+    """The press passed, and the operator thought better of it. The file alone is written here, so the last reading before
+    the client starts is what is tested, and not the cancel that comes with the page's switch."""
+    reviews.turn()
+    target, ran = reviews.target(), []
+
+    def off() -> None:
+        reviews.rack.switches.save({"set": {ADVERSARIAL_REVIEW: False}})
+
+    def canary(_isolation: object) -> bool:
+        ran.append(1)
+        if moment == "the canary" and len(ran) == 2:  # the launch's own
+            off()
+        return True
+
+    real_look = review_service.check_freshness
+
+    def look(*args: object) -> dict:
+        if moment != "the canary":
+            off()
+        return real_look(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(review_service, "check_freshness", look)
+    reviews.setup = lambda: reviews.bench.setup(canary=canary)
+    audit = reviews.start(target)["id"]
+    assert reviews.service.wait(WAIT)
+    review = reviews.store.status(audit)
+    assert review is not None and (review.reason, review.sent_at, reviews.launches) == ("off", None, [])
+
+
+def test_the_token_reaches_the_client_and_nothing_that_can_be_read(real: Reviews, capfd) -> None:
+    write_login(ReviewLogin("a", TOKEN))
+    seen = real.bench.tmp_path / "seen"
+    script = real.bench.client.read_text(encoding="utf-8")
+    note = f"open({str(seen)!r}, 'w').write(os.environ['CLAUDE_CODE_OAUTH_TOKEN'])\n"
+    real.bench.client.write_text(
+        script.replace("packet = json.loads(raw)\n", f"packet = json.loads(raw)\n{note}"), encoding="utf-8"
+    )
+    audit = real.reviewed()["id"]
+    assert seen.read_text() == TOKEN, "the file's, not the shell's"
+    real.bench.does(f"sys.stderr.write({TOKEN!r})\nout({TOKEN!r})\nsys.exit(1)")  # a client that prints it
+    again = real.act(action="rerun", id=audit, model="opus")[1]["review"]["id"]
+    assert real.ended(again)["reason"] == "client_error"
+    paths = (
+        *READS,
+        f"/reviews?id={audit}",
+        f"/reviews?id={again}",
+        "/snapshot",
+        "/features",
+        "/doctor",
+        "/activity",
+        "/findings",
+    )
+    answers = "".join(real.rack.call("GET", path)[1].decode() for path in paths)
+    assert "adversarial review" in answers and "invented" not in answers + "".join(capfd.readouterr())
+    assert "invented" not in json.dumps(real.rows(*AUDITS, *FINDINGS))
 
 
 # ── The session closes, or its work moves ─────────────────────────────────────────────────────────────────────
@@ -868,10 +1027,18 @@ def test_a_starting_bridge_ends_what_was_open_and_stops_its_reviews_with_it(revi
     assert "could not be recovered (OperationalError)" in capsys.readouterr().err
 
 
-def test_a_real_bridge_hands_over_no_login() -> None:
+def test_a_real_bridge_hands_over_only_the_login_the_operator_added(monkeypatch) -> None:
+    for name in SHED_ENV:
+        monkeypatch.setenv(name, TOKEN)
     plans = PlanLedger()
     setup = main_module.bridge_review_setup(None, plans)
-    assert (setup.client, setup.login, setup.plans) == (None, None, plans)
+    assert (setup.client, setup.login, setup.login_refused, setup.plans) == (None, None, False, plans)
+    assert setup.on() is False, "the service puts the switch in"
+    write_login(ReviewLogin("a", TOKEN))
+    assert main_module.bridge_review_setup(None, plans).login == ReviewLogin("a", TOKEN)
+    login_path().chmod(0o644)
+    setup = main_module.bridge_review_setup(None, plans)
+    assert (setup.login, setup.login_refused) == (None, True)
 
 
 def test_a_restart_says_what_was_interrupted_and_sends_nothing(reviews: Reviews) -> None:

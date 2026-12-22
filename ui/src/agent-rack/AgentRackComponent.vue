@@ -3434,7 +3434,7 @@ onUnmounted(() => {
             @act="send_findings"
             @select="(session) => send('select', session)"
         />
-        <!-- On no switch; absent on a bridge without the routes: owned by `review-client.ts`. -->
+        <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
         <ReviewPanel
             v-if="payload?.reviews"
             :reviews="payload.reviews"

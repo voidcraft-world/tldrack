@@ -110,6 +110,7 @@ class Bench:
     def setup(self, **changed):
         given = {
             "client": str(self.client),
+            "on": lambda: True,
             "login": ReviewLogin("one", TOKEN),
             "plans": self.plans,
             "limits": ReviewLimits(seconds=20),
@@ -422,9 +423,11 @@ class NoSandbox(Unheld):
 @pytest.mark.parametrize(
     ("reason", "changed"),
     [
+        ("off", {"on": lambda: False}),
         ("platform", {"isolation": NoSandbox()}),
         ("client_version", {"client": None}),
         ("client_version", {"client": "/nonexistent/claude"}),
+        ("login_refused", {"login_refused": True}),
         ("no_login", {"login": None}),
         ("not_subscription", {"login": ReviewLogin("one", "sk-" + "ant-api03-" + "invented" * 4)}),
         ("not_subscription", {"login": ReviewLogin("one", "")}),
@@ -436,6 +439,18 @@ def test_what_is_not_proven_is_unavailable_and_sends_nothing(bench, reason, chan
     assert review_capability(bench.setup(**changed)) == {"state": "unavailable", "reason": reason}
     assert ended(bench.run(**changed)) == ("incomplete", reason, False)
     assert bench.sent == 0
+
+
+def test_a_setup_that_names_no_switch_is_off(bench):
+    setup = bench.setup()
+    unsaid = ReviewSetup(setup.client, login=setup.login, isolation=setup.isolation, canary=setup.canary)
+    assert review_capability(unsaid) == {"state": "unavailable", "reason": "off"}
+
+
+def test_a_switch_that_goes_off_during_the_checks_stops_the_launch(bench):
+    said = iter([True, False])
+    assert ended(bench.run(on=lambda: next(said))) == ("incomplete", "off", False)
+    assert bench.sent == 0 and next(said, "asked twice") == "asked twice"
 
 
 @pytest.mark.parametrize("version", ["2.1.356", "9.9.9", ""])

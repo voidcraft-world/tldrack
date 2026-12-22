@@ -9,7 +9,8 @@ login is invented, and it runs with no sandbox and no canary, because it is not 
 and opens no connection. **It proves the transport, never what a model would find.**
 
 WHY A NORMAL BRIDGE CANNOT DO THIS. The package holds no switch for it: no flag, no setting, no variable, no test client.
-`tldrack.main.bridge_review_setup` hands over no login, and only this file replaces it, in its own process. And this
+`tldrack.main.bridge_review_setup` hands over the operator's own login or none, and only this file replaces it, in its own
+process. The switch stays the rack's: a test sets `adversarial_review` on, as an operator does. And this
 file runs only inside the seal (`sealed_root`): the bridge directories in its environment are the ones of a rack that
 `scripts/dev_rack.py` recorded, on the ports of that record, which are never the live ones.
 

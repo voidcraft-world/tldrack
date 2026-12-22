@@ -588,8 +588,8 @@ export interface RackPayload {
      */
     findings?: import('../../agent-rack/findings-client.ts').FindingsView;
     /**
-     * REVIEWS: finished turns challenged by a reviewer. Present once the bridge has the routes, whatever its switches
-     * say; absent (an older bridge) grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
+     * REVIEWS: finished turns challenged by a reviewer. Present once the bridge has the routes and the
+     * operator has reviews on; absent grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
      * and no report's text. The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
      */
     reviews?: import('../../agent-rack/review-client.ts').ReviewsView;
@@ -662,8 +662,9 @@ export function can_label(row: RackRow, profiles: readonly ProfileInfo[]): boole
 }
 
 /**
- * The lineage a review of `session` is asked for by, or null where none can be: an older bridge, a shell, a service, an
- * ended pane, or a session the bridge gave no lineage. Whether its turn is over is the bridge's to say (`GET /reviews/offer`).
+ * The lineage a review of `session` is asked for by, or null where none can be: reviews off, an older bridge, a shell, a
+ * service, an ended pane, or a session the bridge gave no lineage. Whether its turn is over is the bridge's to say
+ * (`GET /reviews/offer`).
  */
 export function reviewable_lineage(
     payload: Pick<RackPayload, 'sessions' | 'profiles' | 'reviews'> | null,

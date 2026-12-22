@@ -4,6 +4,10 @@ THE WIRE is `schemas/src/reviews.ts`. Each part owns its why: the evidence `revi
 what is kept `review_store.py`, the findings `findings.py`. This file owns the order between them and what `/reviews`
 answers. The guards that need the request itself (Host, Origin, the decision secret) are `main.py` § Reviews.
 
+OFF BY DEFAULT. `on` is the operator's switch (`features.py` `adversarial_review`), asked on every request and, through the
+setup, before each launch (`reviewer.py`). Off, the capability says `off` and every other route refuses with it, before a
+transcript, git or the login file is touched. Switching it off ends what runs (`switched_off`). What is stored stays.
+
 ONLY A PRESS STARTS ONE. `start` and `rerun` are the only ways to a launch, and only the operator's route calls them. No
 timer, hook, restart or read does. Both answer a second press with the attempt that is there, before anything is read.
 
@@ -49,6 +53,7 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 
@@ -101,10 +106,12 @@ STOP_SECONDS = 3.0
 
 #: The capability's reasons (REVIEW_UNAVAILABLE_REASONS), as a refused start says them.
 UNAVAILABLE = {
+    "off": "Adversarial review is off: switch it on in Settings, under Features",
     "platform": "This machine has no sandbox a review can run in",
     "client_version": "The Claude client is missing, or its release was never proven for reviews",
-    "no_login": "No login is approved for reviews",
-    "not_subscription": "The login approved for reviews is not a subscription's",
+    "no_login": "There is no login for reviews: run `claude setup-token`, then `tldrack review login`",
+    "login_refused": "The login file is not private or not whole: `tldrack review status` says why",
+    "not_subscription": "The login for reviews is not a subscription's",
     "canary_failed": "The sandbox did not hold its test program",
     "plan_window": "The plan is at its limit, or in overage",
 }
@@ -126,14 +133,16 @@ class ReviewService:
         setup: Callable[[], ReviewSetup],
         findings: FindingStore,
         *,
+        on: Callable[[], bool],
         findings_on: Callable[[], bool],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`setup` is asked before each capability reading and each launch, so a client that moved is found. `findings_on` is
-        the Shared memory switch, asked before each save."""
+        """`setup` is asked before each capability reading and each launch, so a client that moved is found. `on` is the switch
+        of reviews, whatever a setup says of it. `findings_on` is the Shared memory switch, asked before each save."""
         self.store = store
         self._sources = sources
-        self._setup = setup
+        self._on = on
+        self._setup: Callable[[], ReviewSetup] = lambda: replace(setup(), on=on)
         self._findings = findings
         self._findings_on = findings_on
         self._clock = clock
@@ -173,6 +182,17 @@ class ReviewService:
                 cancel.set()
         self.wait(STOP_SECONDS)
 
+    def switched_off(self) -> None:
+        """The operator switched reviews off: end every attempt, as a cancel does. One that starts beside this finds the
+        switch off before it sends."""
+        with self._lock:
+            running = dict(self._running)
+        for _thread, cancel in running.values():
+            cancel.set()
+        with suppress(sqlite3.Error):  # each client is told, and its own thread writes the end again
+            for audit_id in running:
+                self.store.cancel(audit_id)
+
     def wait(self, seconds: float) -> bool:
         """Whether every attempt's thread is done within `seconds`."""
         deadline = time.monotonic() + seconds
@@ -192,6 +212,7 @@ class ReviewService:
         """The body of a 200 for one of the four `GET` routes. Raises ReviewRefused."""
         if path == REVIEWS_CAPABILITY_ROUTE:
             return self.capability()
+        self._need_on()
         raw = _query(query)
         if path == REVIEWS_OFFER_ROUTE:
             return self.offer(_lineage(_only("an offer", raw, ("lineage",))["lineage"]))
@@ -207,7 +228,9 @@ class ReviewService:
         )
 
     def capability(self) -> Json:
-        """Whether a review could be sent, as last read: for display, never for a launch."""
+        """Whether a review could be sent, as last read: for display, never for a launch. The switch is always read now."""
+        if not self._on():
+            return {"state": "unavailable", "reason": "off"}
         with self._capability_lock:
             if self._capability is not None and self._clock() - self._capability[0] < CAPABILITY_SECONDS:
                 return self._capability[1]
@@ -261,6 +284,7 @@ class ReviewService:
 
     def act(self, body: object) -> Json:
         """`POST /reviews/action`, once the caller has checked the decision secret. Raises ReviewRefused."""
+        self._need_on()
         action = body.get("action") if isinstance(body, dict) else None
         if action == "start":
             asked = _only("a start", body, ("action", "target", "model"))
@@ -311,6 +335,10 @@ class ReviewService:
 
     # ── Before anything is sent ──
 
+    def _need_on(self) -> None:
+        if not self._on():
+            raise _unavailable("off")
+
     def _known(self, audit_id: str) -> ReviewStatus:
         found = self.store.status(audit_id)
         if found is None:
@@ -340,8 +368,7 @@ class ReviewService:
         with self._capability_lock:
             capability = self._read_capability()
         if capability["state"] != "available":
-            reason = capability["reason"]
-            raise ReviewRefused("unavailable", UNAVAILABLE[reason], {"reason": reason})
+            raise _unavailable(capability["reason"])
         try:
             return collect_evidence(self._sources, dict(target), self._latest)
         except EvidenceRefused as refused:
@@ -391,6 +418,8 @@ class ReviewService:
             # The canary takes a moment, so the work is asked once more. A session that closed since moved nothing.
             if check_freshness(self._sources, audit.target, pinned.digest)["state"] == "stale":
                 raise _NotSent("evidence_changed")
+            if not self._on():
+                raise _NotSent("off")
             if not self.store.send(audit.id).changed:
                 raise _NotSent(None)
 
@@ -542,6 +571,10 @@ def finding_submission(audit_id: str, concern: Mapping[str, Any], evidence: Coll
 
 def _invalid(message: str) -> ReviewRefused:
     return ReviewRefused("invalid", message)
+
+
+def _unavailable(reason: str) -> ReviewRefused:
+    return ReviewRefused("unavailable", UNAVAILABLE[reason], {"reason": reason})
 
 
 def _refusal(refused: EvidenceRefused) -> ReviewRefused:

@@ -28,6 +28,10 @@ it anywhere else.
 - **The phone link** signs every request with a token the bridge pushes over USB. A caller without the
   token is refused.
 
+- **The login for reviews**, if you add one, is a Claude token in `review-login.json` in the config directory, in a
+  file only your user can read. Any program you run as that user can read it. `tldrack review logout` removes it;
+  revoke the token in your Claude account if you think it was read.
+
 An agent runs with your account's permissions, inside the permission mode of its own CLI. That boundary
 is the agent CLI's. tldrack treats what an agent writes as untrusted when it draws it: canvas output runs
 in a sandbox with no network, and agent text is sanitized before it is shown.
