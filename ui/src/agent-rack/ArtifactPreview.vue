@@ -204,6 +204,7 @@ defineExpose({ on_escape });
                             ✕
                         </button>
                     </div>
+                    <small v-if="item.place.heading">Under “{{ item.place.heading }}”</small>
                     <small v-if="item.revision !== revision">Written on an older version</small>
                     <textarea
                         v-model="item.note"
@@ -291,13 +292,12 @@ button:disabled {
 }
 .preview__place q,
 .preview__place em {
-    display: -webkit-box;
     flex: 1;
     min-width: 0;
-    overflow: hidden;
+    /* All of it, scrolled: SEND sends this text too, so none of it is hidden. */
+    max-height: 5.5em;
+    overflow: auto;
     overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
 }
 .preview__place button {
     min-width: 28px;

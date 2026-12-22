@@ -227,7 +227,7 @@ in a picture its spot, and **COMMENT ON FILE** takes any file, a PDF too. While 
 buttons and links do nothing. Unsent notes stay in the browser through a close or a reload, and the preview
 holds its version until they are sent or removed; a newer one waits behind its own button.
 
-One short comment is typed to the agent as one line, `artifact › my comment on '<file>', "<quote>" → <note>`.
+One short comment is typed to the agent as one line, `artifact › my comment on '<file>', "<quote>" (…) → <note>`.
 More, or a note with line breaks, is kept whole in a Markdown file beside the copies, and the line names it.
 `comments.py` owns the format, which words are the operator's and which the page's, and the queue.
 
@@ -300,7 +300,7 @@ queue of their own (`comments.py`): they wait up to a day, in order, and none re
 - **Over a tailnet** the page renders but answers are refused: the host's Origin guard does not
   admit that origin. The page says to answer in the terminal; ◧ DRAW says the same beside the button.
 - **Queued answers are in memory.** A bridge restart forgets them (`busy_reasons` names them first).
-  Queued comments are on disk and survive one.
+  Queued comments are kept in the bridge's state directory and survive one.
 - **POINT is in the rack's preview only.** A preview in its own tab, or in the canvas page's fallback
   shelf, has no rack around it to send from. The own tab still shows CHANGES.
 - **CHANGES does not compare style or script.** It says so, and BEFORE shows the older version.
