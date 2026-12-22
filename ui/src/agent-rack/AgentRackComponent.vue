@@ -178,6 +178,8 @@ import {
     type LeadRun,
     type LeadStalled,
 } from './lead-client.ts';
+// Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
+import type { FindingsCommand } from './findings-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import { card_press, is_next_step_control, next_step_chip, press_next_step, shown_key, type CardPress } from './next-step-view.ts';
 import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
@@ -189,6 +191,7 @@ import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
 const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
+const FindingsBar = defineAsyncComponent(() => import('./FindingsBar.vue'));
 // The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
 const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
 // And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
@@ -1286,6 +1289,22 @@ function reveal_memory_key(key: string): void {
     if (!memory.open) send('memory', undefined, 'open');
     if (memory.listing !== 'all') send('memory', undefined, 'all');
     memory_reveal.value = { key, at: Date.now() };
+}
+// FINDINGS finds a session's row by lineage and nothing else: owned by `findings-view.ts` `FindingsSource`.
+const findings_sources = computed(() =>
+    Object.fromEntries(
+        (payload.value?.sessions ?? []).flatMap((row) =>
+            row.live && row.lineage ? [[row.lineage.id, { session: row.session, label: row.auto_name || row.session }]] : []
+        )
+    )
+);
+function send_findings(command: FindingsCommand): void {
+    send('findings', undefined, JSON.stringify(command));
+}
+/** A note kept as a finding, opened in FINDINGS. */
+function show_finding(id: string): void {
+    if (!payload.value?.findings?.list) send_findings({ do: 'open', state: 'open' });
+    send_findings({ do: 'read', id });
 }
 function send_mission(request: MissionRequest): void {
     send('mission', undefined, JSON.stringify(request));
@@ -3307,7 +3326,19 @@ onUnmounted(() => {
             :memory="payload.memory"
             :disabled="frozen"
             :reveal="memory_reveal"
+            :findings="payload.findings"
             @act="(press) => send('memory', undefined, press)"
+            @promote="(key, rev) => send_findings({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } })"
+            @show_finding="show_finding"
+        />
+        <!-- Absent on the same switch: owned by `findings-client.ts`. -->
+        <FindingsBar
+            v-if="payload?.findings"
+            :findings="payload.findings"
+            :sources="findings_sources"
+            :disabled="frozen"
+            @act="send_findings"
+            @select="(session) => send('select', session)"
         />
         <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
         <TrialArmsBar
@@ -3980,10 +4011,11 @@ onUnmounted(() => {
     opacity: 0.55;
 }
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
+   MEMORY, FINDINGS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
 .rack :deep(.missions__head),
 .rack :deep(.memory__head),
+.rack :deep(.findings__head),
 .rack :deep(.trial__head),
 .rack :deep(.script-runs__head) {
     display: flex;
@@ -4000,7 +4032,7 @@ onUnmounted(() => {
     text-transform: uppercase;
     cursor: pointer;
 }
-/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, TRIAL, SCRIPT RUNS, DEVICES; each is
+/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, TRIAL, SCRIPT RUNS, DEVICES; each is
    absent while its switch is off, so any subset is drawn) are parted by the rule each draws on its
    own top edge, and by nothing else. A head draws its bottom rule only when something follows it
    in its section (an open section's rows, MISSIONS' missions): that rule parts the head from its
@@ -4010,6 +4042,7 @@ onUnmounted(() => {
    and an open section that drew nothing yet has nothing to part. */
 .rack__devices,
 .rack :deep(.memory),
+.rack :deep(.findings),
 .rack :deep(.trial),
 .rack :deep(.script-runs) {
     border-top: 1px solid var(--rack-raised);
@@ -4018,6 +4051,7 @@ onUnmounted(() => {
 .rack__devices-head:not(:last-child),
 .rack :deep(.missions__head:not(:last-child)),
 .rack :deep(.memory__head:not(:last-child)),
+.rack :deep(.findings__head:not(:last-child)),
 .rack :deep(.trial__head:not(:last-child)),
 .rack :deep(.script-runs__head:not(:last-child)) {
     border-bottom: 1px solid var(--rack-raised);

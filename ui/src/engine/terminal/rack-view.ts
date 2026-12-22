@@ -546,6 +546,12 @@ export interface RackPayload {
      */
     memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
     /**
+     * FINDINGS: the bugs sessions noticed beside their work. Present only while the bridge's `shared_memory` switch is
+     * on; absent grows no section. `list: null` is the folded head, which holds counts and no finding's text. The host
+     * owns it (`agent-rack/findings-client.ts`; the `'findings'` action).
+     */
+    findings?: import('../../agent-rack/findings-client.ts').FindingsView;
+    /**
      * SCRIPT RUNS: what each `tldrack run` script is doing, live: the head's readout, the rows of the ring and the
      * one open row's trace and source. Present only while the operator has the runner on and the bridge serves its
      * ring; absent grows no section. `open: false` is the folded head, which holds no rows. The host owns it
@@ -813,6 +819,7 @@ export interface RackViewInput extends Pick<
     | 'plans'
     | 'repo'
     | 'memory'
+    | 'findings'
     | 'script_runs'
     | 'for_you_rev'
     | 'diagnostics'
@@ -1088,6 +1095,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.plans !== undefined) payload.plans = input.plans;
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.memory !== undefined) payload.memory = input.memory;
+    if (input.findings !== undefined) payload.findings = input.findings;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;

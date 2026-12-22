@@ -57,6 +57,7 @@ import {
     type FindingRefusal,
     type FindingState,
 } from '@tldrack/schemas/findings.ts';
+import type { PlanProgress } from '@tldrack/schemas/plan.ts';
 import type { MemoryRecord } from '@tldrack/schemas/shared-memory.ts';
 
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
@@ -77,7 +78,7 @@ const ERROR_CHARS = 200;
 // ── what the section draws ───────────────────────────────────────────────────
 
 /** Numbers only when the bridge just gave them (file header). `missing`: a bridge from before the route. */
-type FindingsCount =
+export type FindingsCount =
     { status: 'loading' } | { status: 'ready'; counts: FindingCounts } | { status: 'missing' } | { status: 'failed'; error: string };
 
 /** The finding being read. `gone`: the store has no such id. `failed` keeps what was read before it. */
@@ -91,6 +92,8 @@ export interface FindingsDetail {
     history: readonly FindingEntry[];
     more: boolean;
     more_loading: boolean;
+    /** Its session's checklist. Null or absent is unknown (`schemas/src/findings.ts` owns why). */
+    progress?: PlanProgress | null;
 }
 
 /** What an open section holds. `failed` keeps the findings read before it. */
@@ -102,6 +105,8 @@ export interface FindingsList {
     error?: string;
     /** The filtered session's own counts, in every state. Present only with a `lineage`. */
     lineage_count?: FindingsCount;
+    /** The filtered session's checklist, as `FindingsDetail.progress`. */
+    progress?: PlanProgress | null;
     /** Newest first. */
     findings: readonly FindingRecord[];
     more: boolean;
@@ -110,7 +115,7 @@ export interface FindingsList {
 }
 
 /** The last action and what came of it. `rev` is the one the operator read. */
-type FindingsOutcome = {
+export type FindingsOutcome = {
     action: FindingAction['action'];
     /** The finding's id, or the note's key for a promotion. */
     target: string;
@@ -309,6 +314,7 @@ interface HeldDetail {
     error?: string;
     finding: FindingRecord | null;
     history: Pages<FindingEntry>;
+    progress?: PlanProgress | null;
 }
 
 interface HeldList {
@@ -317,6 +323,7 @@ interface HeldList {
     status: FindingsList['status'];
     error?: string;
     lineage_count?: FindingsCount;
+    progress?: PlanProgress | null;
     pages: Pages<FindingRecord>;
     detail: HeldDetail | null;
 }
@@ -426,6 +433,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
             held.pages = fold(held.pages, { items: result.reply.findings, next_before: result.reply.next_before }, by_seq);
             held.status = 'ready';
             held.error = undefined;
+            held.progress = result.reply.progress;
         } else if (result.kind === 'failed') {
             held.status = 'failed';
             held.error = result.error;
@@ -439,6 +447,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
             held.history = finding === null ? NO_PAGES : fold(held.history, { items: history, next_before }, by_rev);
             held.status = finding === null ? 'gone' : 'ready';
             held.error = undefined;
+            held.progress = result.reply.progress;
         } else if (result.kind === 'failed') {
             held.status = 'failed';
             held.error = result.error;
@@ -450,8 +459,22 @@ function create_findings_browser(deps: BrowserDeps): Browser {
         const { detail } = list ?? { detail: null };
         return JSON.stringify([
             count,
-            list && [list.status, list.error, list.lineage_count, list.pages.next_before, list.pages.items.map(({ id, rev }) => [id, rev])],
-            detail && [detail.status, detail.error, detail.finding?.rev, detail.history.next_before, detail.history.items.map(by_rev)],
+            list && [
+                list.status,
+                list.error,
+                list.lineage_count,
+                list.progress,
+                list.pages.next_before,
+                list.pages.items.map(({ id, rev }) => [id, rev]),
+            ],
+            detail && [
+                detail.status,
+                detail.error,
+                detail.progress,
+                detail.finding?.rev,
+                detail.history.next_before,
+                detail.history.items.map(by_rev),
+            ],
         ]);
     }
 
@@ -610,7 +633,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
         deps.on_change();
     }
 
-    function detail_view({ id, status, error, finding, history }: HeldDetail): FindingsDetail {
+    function detail_view({ id, status, error, finding, history, progress }: HeldDetail): FindingsDetail {
         return {
             id,
             status,
@@ -619,17 +642,19 @@ function create_findings_browser(deps: BrowserDeps): Browser {
             history: history.items,
             more: status === 'ready' && history.next_before !== null,
             more_loading: history_out === generation,
+            ...(progress !== undefined ? { progress } : {}),
         };
     }
 
     function list_view(held: HeldList): FindingsList {
-        const { lineage, state, status, error, lineage_count, pages, detail } = held;
+        const { lineage, state, status, error, lineage_count, progress, pages, detail } = held;
         return {
             ...(lineage !== undefined ? { lineage } : {}),
             ...(state !== undefined ? { state } : {}),
             status,
             ...(error !== undefined ? { error } : {}),
             ...(lineage_count !== undefined ? { lineage_count } : {}),
+            ...(progress !== undefined ? { progress } : {}),
             findings: pages.items,
             more: can_page(held),
             more_loading: more_out === generation,
