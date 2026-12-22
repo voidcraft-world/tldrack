@@ -189,7 +189,7 @@ import { DECISIONS_PAGE, DIAGRAM_PAGE, OFFICE_PAGE, SETTINGS_PAGE } from '../con
 import { type SettingsTabId } from '../settings/settings-tabs.ts';
 import { notice_line, notice_words, update_notice } from '../update/update-status.ts';
 import { useUpdateStatus } from '../update/useUpdateStatus.ts';
-import { UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
+import { pr_link_label, UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-status-logic.ts';
 import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
@@ -1620,7 +1620,8 @@ function worktree_armed(session: string): boolean {
     return (
         armed?.session === session &&
         armed.path === worktree_by_session.value.get(session)?.path &&
-        armed.kind === worktree_buttons.value.get(session)?.kind
+        armed.kind === worktree_buttons.value.get(session)?.kind &&
+        worktree_buttons.value.get(session)?.press === 'arm'
     );
 }
 
@@ -1910,6 +1911,12 @@ const row_groups = computed(() => {
     }
     return parents;
 });
+/** The PRs panel's key, or null when the row has none to list: a parent's workers' PRs, or several of the
+ *  session's own. One PR is the usual case and the PR button's job, so it adds nothing to the row. */
+function pr_panel_key(row: RackRow): string | null {
+    if (row.node_id && row_groups.value.has(row.node_id)) return row.node_id;
+    return row.pr_links ? (row.node_id ?? row.session ?? null) : null;
+}
 // A suggested next step that reached the screen is reported `shown`, once per hash (§ suggested next step).
 watch(shown_rows, report_shown, { immediate: true });
 // The box's text goes to the host on every keystroke; the host debounces (`chat-search.ts`). A host
@@ -2984,10 +2991,7 @@ onUnmounted(() => {
                                 </span>
                             </template>
 
-                            <span
-                                v-if="(row.actions.length || (row.node_id && row_groups.has(row.node_id))) && editing !== row.session"
-                                class="row__actions"
-                            >
+                            <span v-if="(row.actions.length || pr_panel_key(row)) && editing !== row.session" class="row__actions">
                                 <button
                                     v-if="shows_star(row)"
                                     type="button"
@@ -3070,35 +3074,47 @@ onUnmounted(() => {
                                 >
                                     {{ worktree_buttons.get(row.session)!.label }}
                                 </button>
-                                <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                <template v-if="pr_panel_key(row)">
                                     <button
                                         type="button"
                                         class="row__btn"
-                                        :popovertarget="pr_panel_prefix + row.node_id"
-                                        aria-label="Worker pull requests"
-                                        title="Worker pull requests"
+                                        :popovertarget="pr_panel_prefix + pr_panel_key(row)"
+                                        aria-label="All pull requests"
+                                        title="All pull requests"
                                         @click.stop
                                     >
                                         PRs
                                     </button>
                                     <div
-                                        :id="pr_panel_prefix + row.node_id"
+                                        :id="pr_panel_prefix + pr_panel_key(row)"
                                         popover="auto"
                                         role="region"
-                                        aria-label="Worker pull requests"
+                                        aria-label="All pull requests"
                                         class="worker-prs"
                                         @click.stop
                                         @contextmenu.stop
                                     >
-                                        <strong>Worker pull requests</strong>
-                                        <TaskGroupBar
-                                            v-for="group in row_groups.get(row.node_id)!.groups"
-                                            :key="group.id"
-                                            :group="group"
-                                            :disabled="frozen"
-                                            expanded
-                                            @control="(id, action) => send('group_control', id, action)"
-                                        />
+                                        <template v-if="row.pr_links">
+                                            <strong>This session</strong>
+                                            <ul class="worker-prs__own">
+                                                <li v-for="link in row.pr_links" :key="link.url">
+                                                    <a :href="link.url" :title="link.url" target="_blank" rel="noopener noreferrer"
+                                                        >{{ pr_link_label(link, row.pr_links) }} ↗</a
+                                                    >
+                                                </li>
+                                            </ul>
+                                        </template>
+                                        <template v-if="row.node_id && row_groups.has(row.node_id)">
+                                            <strong>Worker pull requests</strong>
+                                            <TaskGroupBar
+                                                v-for="group in row_groups.get(row.node_id)!.groups"
+                                                :key="group.id"
+                                                :group="group"
+                                                :disabled="frozen"
+                                                expanded
+                                                @control="(id, action) => send('group_control', id, action)"
+                                            />
+                                        </template>
                                     </div>
                                 </template>
                                 <template v-for="action in visible_actions(row)" :key="action">
@@ -5155,6 +5171,18 @@ span.mark__open-work {
     overflow: auto;
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+.worker-prs__own {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 6px 0 10px;
+    padding: 0;
+    list-style: none;
+}
+.worker-prs__own a {
+    color: #42ffa8;
 }
 
 /* PR / CLEAN sit in the same row strip as ✕ but act on the BRANCH (push it,

@@ -53,6 +53,10 @@ const SAMPLE: Record<string, unknown> = {
     auto_name: 'tidy-shelf',
     created_at: 1_764_300_000,
     work_tree: { path: '/fixture/shelf-tree', branch: 'shelf-step', main: '/fixture/shelf', by: 'cwd' },
+    pr_links: [
+        { url: 'https://github.com/o/shelf/pull/5', number: 5, repo: 'o/shelf' },
+        { url: 'https://github.com/o/shelf/pull/4', number: 4, repo: 'o/shelf' },
+    ],
     background_jobs: 2,
     open_work: true,
     work_done: false,

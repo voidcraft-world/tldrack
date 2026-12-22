@@ -1546,6 +1546,12 @@ def build_status_handler(
             owner = (row.get("lineage") or {}).get("id")
             if not row.get("plan") and owner in checklist_rows:
                 row["plan"] = checklist_rows[owner]
+        # Additive per-row `pr_links` `[{url, number, repo}]`, newest first, on a live row whose conversation
+        # linked TWO or more pull requests (transcript.py `fold_pr_links`). One is the usual case, and its
+        # branch's PR button already opens it, so the rack is told nothing new.
+        for row in sessions:
+            if row.get("live") and len(links := transcripts.pr_links(row["session"])) > 1:
+                row["pr_links"] = links
         # Additive per-row `fresh: true` on a live `free` row that has not been
         # prompted yet (§ Fresh sessions). Omitted otherwise, like `stop_failure`.
         fresh = {entry["session"] for entry in store_rows if entry.get("fresh")}

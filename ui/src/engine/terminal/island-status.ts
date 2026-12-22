@@ -3,15 +3,15 @@ import type { SessionIsland } from './multi-terminal-layout.ts';
 /** The three island hues, one owner: every surface that tints an island by its work's fate reads
  *  these (`island_status` here, the REPO view's plots in `repo-scene-logic.ts`). */
 export const ISLAND_HUES = {
-    /** Blue: the work asks the operator for something (a PR, a look). */
+    /** Blue: the work asks the operator for something (a PR, a look). A tree with no work in it asks nothing. */
     needed: '#58a6ff',
     /** Green: open, merged or landed. */
     handled: '#2ea043',
-    /** Mint: nothing known either way. */
+    /** Mint: nothing known either way, or nothing there to make a PR from. */
     unknown: '#93ffd4',
 } as const;
 
-/** Island hue: blue asks for a PR, green means open, merged or landed, mint is unknown.
+/** Island hue: blue asks for a PR, green means open, merged or landed, mint is unknown or nothing to PR yet.
  * Exact status stays in words too: green alone never proves a merge. A landed island
  * (its work is on the base, `rack-view.ts::work_landed`) says LANDED ahead of any PR state. */
 export function island_status(island: SessionIsland): { color: string; label: string; merged: boolean } {
@@ -29,10 +29,12 @@ export function island_status(island: SessionIsland): { color: string; label: st
               ? 'PR CLOSED'
               : state === 'none'
                 ? 'NO PR'
-                : tone === 'handled'
-                  ? 'PR OPEN / MERGED'
-                  : tone === 'needed'
-                    ? 'NEEDS PR'
-                    : 'PR UNKNOWN';
+                : island.idle
+                  ? 'NOTHING TO PR'
+                  : tone === 'handled'
+                    ? 'PR OPEN / MERGED'
+                    : tone === 'needed'
+                      ? 'NEEDS PR'
+                      : 'PR UNKNOWN';
     return { color, label, merged: island.landed === true || state === 'merged' };
 }

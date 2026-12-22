@@ -295,9 +295,9 @@ def build_pr_list_command(limit: int = PR_LIST_CEILING) -> list[str]:
 
 
 def build_open_prs_command(limit: int = PR_OPEN_PROBE_CEILING) -> list[str]:
-    """The open-PR watch's one question: which PR numbers are open now? Runs
-    with `cwd` = the repo, as `build_pr_list_command` does."""
-    return ["gh", "pr", "list", "--state", "open", "--limit", str(limit), "--json", "number"]
+    """The open-PR watch's one question: which PRs are open now, and on which
+    branches? Runs with `cwd` = the repo, as `build_pr_list_command` does."""
+    return ["gh", "pr", "list", "--state", "open", "--limit", str(limit), "--json", "number,headRefName"]
 
 
 # ── parsers (pure, total) ─────────────────────────────────────────────────
@@ -573,8 +573,8 @@ def parse_pr_list(text: object) -> dict[str, dict]:
     return index
 
 
-def parse_open_pr_numbers(text: object, ceiling: int = PR_OPEN_PROBE_CEILING) -> set[int] | None:
-    """`build_open_prs_command`'s output → the open PR numbers, or None when it
+def parse_open_prs(text: object, ceiling: int = PR_OPEN_PROBE_CEILING) -> dict[int, str | None] | None:
+    """`build_open_prs_command`'s output → `{number: head branch}`, or None when it
     proves nothing: not the JSON list asked for, or a list that fills the
     ceiling. None is "no verdict", never "none open"."""
     try:
@@ -583,13 +583,14 @@ def parse_open_pr_numbers(text: object, ceiling: int = PR_OPEN_PROBE_CEILING) ->
         return None
     if not isinstance(rows, list) or len(rows) >= ceiling:
         return None
-    numbers: set[int] = set()
+    prs: dict[int, str | None] = {}
     for row in rows:
         number = row.get("number") if isinstance(row, dict) else None
         if isinstance(number, bool) or not isinstance(number, int):
             return None
-        numbers.add(number)
-    return numbers
+        head = row.get("headRefName")
+        prs[number] = head if isinstance(head, str) and head else None
+    return prs
 
 
 def watched_open_prs(prs: dict[str, dict], branches: Iterable[str]) -> frozenset[int]:
