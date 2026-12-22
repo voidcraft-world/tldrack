@@ -242,7 +242,17 @@ export interface RowSegment {
     role?: 'context' | 'message' | 'model' | 'progress';
 }
 
+type AgentRole = 'coordinator' | NonNullable<SessionLineage['purpose']>;
+
+export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
+    coordinator: 'Coordinator session',
+    plan: 'Planner',
+    fix: 'Auto-fix',
+    skill: 'Skill run',
+};
+
 export interface RackRow {
+    agent_role?: AgentRole;
     inferred_job?: true;
     lead?: SessionLead;
     node_id?: string;
@@ -649,6 +659,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                 };
                 const is_focused = entry.session === focused;
                 const row_text = session_row_text(entry, is_focused, usual_model);
+                const agent_role = entry.lead ? 'coordinator' : entry.lineage?.purpose;
                 rows.push({
                     kind: 'session',
                     ...family_fields,
@@ -674,6 +685,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.stop_failure ? { stop_failure: entry.stop_failure } : {}),
                     ...(entry.fresh ? { fresh: true as const } : {}),
                     ...(entry.lead ? { lead: entry.lead } : {}),
+                    ...(agent_role ? { agent_role } : {}),
                     ...(entry.pr_links ? { pr_links: entry.pr_links } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.paused !== undefined ? { paused: entry.paused } : {}),

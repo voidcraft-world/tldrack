@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 class FakeProfiles:
-    """The three registry calls /run makes. `spawn_argv` returns a recognisable argv."""
+    """The registry calls /run makes. `spawn_argv` returns a recognisable argv."""
 
     def __init__(self, claude_id: str | None = "a", cli_found: bool = True) -> None:
         self.claude_id = claude_id
@@ -24,7 +24,11 @@ class FakeProfiles:
     def cli_found(self, profile_id: object) -> bool:
         return self._cli_found
 
-    def spawn_argv(self, profile_id, session, cwd, extra_args=(), cli_bin=None) -> list[str]:
+    def prepare_lineage(self) -> dict:
+        return {"id": "00000000-0000-0000-0000-000000000001"}
+
+    def spawn_argv(self, profile_id, session, cwd, extra_args=(), cli_bin=None, *, lineage) -> list[str]:
+        assert lineage == {**self.prepare_lineage(), "purpose": "skill"}
         if profile_id != self.claude_id:
             raise KeyError(profile_id)
         self.spawned.append((profile_id, session, cwd, tuple(extra_args)))
