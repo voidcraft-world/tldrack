@@ -12,6 +12,8 @@ afterEach(() => {
     localStorage.clear();
 });
 
+const LEAD_STATE = { runs: [], models: { model: 'fable', worker_model: 'opus', families: ['haiku', 'sonnet', 'opus', 'fable'] } };
+
 async function plans(success = true, mirrored: unknown[] = []) {
     const requests: unknown[] = [];
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
@@ -26,6 +28,13 @@ async function plans(success = true, mirrored: unknown[] = []) {
                 default_path: '/first',
                 bridge_path: '/first',
             });
+        if (path === '/lead/state') return Response.json(LEAD_STATE);
+        if (path === '/lead/launch') {
+            requests.push(JSON.parse(String(init?.body)));
+            return success
+                ? Response.json({ ok: true, session: 'lead-1', profile: 'claude', run: null }, { status: 201 })
+                : Response.json({ ok: false, error: 'No account' }, { status: 409 });
+        }
         if (path === '/plan/ask') {
             requests.push(JSON.parse(String(init?.body)));
             return success
@@ -81,6 +90,47 @@ test('changing the request disarms a pending launch and a rejected import leaves
     expect(page.get('.plans__line').text()).toBe('Draft to copy');
     await page.get('button.plans__copy').trigger('click');
     expect(page.get('[role=alert]').text()).toContain('by hand');
+});
+
+/** One plan as the bridge mirrors it, nothing done yet. */
+const NEW_PLAN = {
+    key: 'bbbbbbbbbbbbbbbb',
+    path: '/current/new.html',
+    synced_at: 100,
+    followers: [],
+    has_page: true,
+    plan: { ...vectors.base, title: 'New work' },
+    view: { wave: {}, status: {}, progress: { done: 0, doing: 0, ready: 4, waiting: 0, dropped: 0, owed: 4 } },
+};
+
+test('START COORDINATOR sends nothing until RUN AS names a model, and says what started', async () => {
+    const { page, requests } = await plans(true, [NEW_PLAN]);
+    const start = page.get('button[title="Start a coordinator with this plan"]');
+    await start.trigger('click');
+    expect(start.attributes('aria-expanded')).toBe('true');
+    expect(page.findAll('.plans__run-as button').map((button) => button.get('b').text())).toEqual(['Auto', 'Fable', 'Opus']);
+    // The same button closes the row again, and so does Escape.
+    await start.trigger('click');
+    expect(page.find('.plans__run-as').exists()).toBe(false);
+    await start.trigger('click');
+    await start.trigger('keydown', { key: 'Escape' });
+    expect(page.find('.plans__run-as').exists()).toBe(false);
+    expect(requests).toEqual([]);
+    await start.trigger('click');
+    await page.findAll('.plans__run-as button')[2].trigger('click');
+    await flushPromises();
+    expect(requests).toEqual([{ profile: 'auto', plan: NEW_PLAN.key, model: 'opus', worker_model: 'opus' }]);
+    expect(page.get('[role=status]').text()).toContain('Coordinator started as Opus: lead-1');
+    expect(page.find('.plans__run-as').exists()).toBe(false);
+});
+
+test('a refused launch says why, and Auto sends no model', async () => {
+    const { page, requests } = await plans(false, [NEW_PLAN]);
+    await page.get('button[title="Start a coordinator with this plan"]').trigger('click');
+    await page.get('.plans__run-as button').trigger('click');
+    await flushPromises();
+    expect(requests).toEqual([{ profile: 'auto', plan: NEW_PLAN.key }]);
+    expect(page.get('[role=alert]').text()).toContain('Coordinator not started: No account');
 });
 
 test('search reveals completed plans, distinguishes no matches and closes an open RUN AS', async () => {
