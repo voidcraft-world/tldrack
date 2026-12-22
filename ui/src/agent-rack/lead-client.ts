@@ -20,6 +20,7 @@ import {
     decision_secret_response_schema,
     lead_launch_request_schema,
     lead_launch_response_schema,
+    lead_ended_run_schema,
     lead_models_schema,
     lead_run_schema,
     type Decision,
@@ -52,12 +53,21 @@ const RESTART_BRIDGE = 'Restart the bridge to use coordinators';
 export function parse_lead_state(body: unknown): LeadState | null {
     const runs = (body as { runs?: unknown } | null)?.runs;
     if (!Array.isArray(runs)) return null;
-    const models = lead_models_schema.safeParse((body as { models?: unknown }).models);
+    const { models: pair, ended_runs } = body as { models?: unknown; ended_runs?: unknown };
+    const models = lead_models_schema.safeParse(pair);
     return {
         runs: runs.slice(0, 32).flatMap((run) => {
             const parsed = lead_run_schema.safeParse(run);
             return parsed.success ? [parsed.data] : [];
         }),
+        ...(Array.isArray(ended_runs)
+            ? {
+                  ended_runs: ended_runs.slice(0, 32).flatMap((run) => {
+                      const parsed = lead_ended_run_schema.safeParse(run);
+                      return parsed.success ? [parsed.data] : [];
+                  }),
+              }
+            : {}),
         ...(models.success ? { models: models.data } : {}),
     };
 }

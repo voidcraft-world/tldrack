@@ -218,7 +218,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from tldrack.inbox import InboxError, flat
-from tldrack.lead.review_choice import bind_issue
+from tldrack.lead.review_choice import ADOPTED_RUN, bind_issue, end_wait_words
 from tldrack.lead.watcher import brief_typed
 from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
@@ -269,6 +269,8 @@ DEFAULT_MERGE = MANUAL_MERGE
 DEFAULT_PARALLEL = 3
 MAX_PARALLEL = 8
 BASE_STEP_LIMIT = 64
+#: The most ended runs `/lead/state` serves for their reviews (`ended_with_reviews`).
+ENDED_SHOWN = 32
 STEPS_PER_PLAN_STEP = 4
 MAX_BRIEF = 12000
 MAX_REPORT_BYTES = 512 * 1024
@@ -299,6 +301,7 @@ WAKING = frozenset(
         "scope_kept",
         "scope_unclear",
         "hold_lifted",
+        "reviewed",
     }
 )
 
@@ -611,6 +614,39 @@ class LeadRuns:
     def _approval(conn: sqlite3.Connection, identity: str) -> dict | None:
         row = conn.execute("SELECT reviews FROM lead_sessions WHERE identity = ?", (identity,)).fetchone()
         return json.loads(row["reviews"]) if row is not None and row["reviews"] is not None else None
+
+    def unused_reviews(self, identity: str) -> str | None:
+        """What to say of the reviews this lead was launched with when it adopts a run instead of starting its first, or
+        None: it was launched with none, or a run of its own had them."""
+        with self.db.read() as conn:
+            if self._approval(conn, identity) is None:
+                return None
+            had_run = conn.execute("SELECT 1 FROM lead_runs WHERE lead_identity = ?", (identity,)).fetchone()
+        return ADOPTED_RUN if had_run is None else None
+
+    def reviews_unbound(self, run_id: str) -> str | None:
+        """Why the reviews the operator chose at the launch of this run's lead were not given to it, or None. The newest
+        event that says so: its start, or an adoption (lead/review_choice.py)."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT detail FROM lead_events WHERE run_id = ? AND kind IN ('started', 'resumed') ORDER BY id DESC", (run_id,)
+            ).fetchall()
+        return next((why for row in rows if (why := json.loads(row["detail"]).get("reviews_unbound"))), None)
+
+    def ended_with_reviews(self) -> list[dict]:
+        """Of each plan document, the newest ended run whose lead was launched with reviews, bound to it or not: newest
+        first, with `reviews_unbound` read in. The final review is over only as its run ends, so an open run never shows it."""
+        sql = (
+            "SELECT * FROM lead_runs AS run WHERE state = 'ended' AND plan_path IS NOT NULL AND (reviews IS NOT NULL OR EXISTS"
+            " (SELECT 1 FROM lead_events WHERE run_id = run.id AND kind IN ('started', 'resumed')"
+            " AND instr(detail, '\"reviews_unbound\"'))) ORDER BY ended_at DESC"
+        )
+        with self.db.read() as conn:
+            found = [_run_row(row) for row in conn.execute(sql)]
+        newest: dict[str, dict] = {}
+        for run in found:
+            newest.setdefault(run["plan_path"], run)
+        return [{**run, "reviews_unbound": self.reviews_unbound(run["id"])} for run in list(newest.values())[:ENDED_SHOWN]]
 
     def runner_trial(self, identity: str | None) -> bool:
         """Was the lead with this identity launched into the script runner trial (§ THE SCRIPT RUNNER TRIAL)? An
@@ -1669,7 +1705,9 @@ def next_actions(
     if dirty:
         actions = [refused_close(a, dirty[a["step"]], live=live, past=past) if _dirty_close(a, dirty) else a for a in actions]
     if steps and all(s["state"] in FINAL for s in steps):
-        actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
+        waits = end_wait_words(run)
+        why = "every step is closed or abandoned" + (f"; {waits}" if waits else "")
+        actions.append({"verb": "end", "step": None, "why": why})
     return actions
 
 

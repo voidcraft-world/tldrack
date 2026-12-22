@@ -23,6 +23,14 @@ async function plans(success = true, mirrored: unknown[] = []) {
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const path = new URL(String(input), window.location.href).pathname;
         if (path === '/plans') return Response.json({ plans: mirrored });
+        if (path === '/plan/complete') {
+            const request = JSON.parse(String(init?.body)) as { key: string; completed: boolean };
+            requests.push(request);
+            if (!success) return Response.json({ ok: false, error: 'no such plan on this bridge' }, { status: 404 });
+            const at = mirrored.findIndex((plan) => (plan as { key: string }).key === request.key);
+            mirrored[at] = { ...(mirrored[at] as object), completed_at: request.completed ? 1_764_300_000 : null };
+            return Response.json({ ok: true });
+        }
         if (path === '/launch-directories')
             return Response.json({
                 directories: [
@@ -135,6 +143,36 @@ test('a refused launch says why, and Auto sends no model', async () => {
     await flushPromises();
     expect(requests).toEqual([{ profile: 'auto', plan: NEW_PLAN.key }]);
     expect(page.get('[role=alert]').text()).toContain('Coordinator not started: No account');
+});
+
+test('plans sit under the directory they belong to, and each keeps its own DONE list', async () => {
+    const at = (key: string, path: string, directory: string, done = false) => ({
+        ...NEW_PLAN,
+        key: key.repeat(16),
+        path,
+        directory,
+        view: { ...NEW_PLAN.view, progress: { ...NEW_PLAN.view.progress, done: done ? 4 : 0 } },
+    });
+    const { page } = await plans(true, [
+        at('a', '/work/web/docs/a.html', '/work/web'),
+        at('b', '/work/api/docs/b.html', '/work/api'),
+        at('c', '/work/web/docs/c.html', '/work/web', true),
+        at('d', '/work/api/docs/d.html', '/work/api', true),
+    ]);
+    const groups = page.findAll('section.plans__group');
+    expect(groups.map((group) => group.get('h2 b').text())).toEqual(['api', 'web']);
+    expect(groups.map((group) => group.get('.plans__dir-path').text())).toEqual(['/work/api', '/work/web']);
+    expect(groups[1].findAll('article').map((tile) => tile.get('.plans__meta b').text())).toEqual(['a.html', 'c.html']);
+    const web_done = groups[1].get('details');
+    (web_done.element as HTMLDetailsElement).open = true;
+    await web_done.trigger('toggle');
+    expect(page.findAll('details').map((done) => done.attributes('open') !== undefined)).toEqual([false, true]);
+    (web_done.element as HTMLDetailsElement).open = false;
+    await web_done.trigger('toggle');
+    await page.get('input[type=search]').setValue('/work/api');
+    expect(page.findAll('section.plans__group h2 b').map((name) => name.text())).toEqual(['api']);
+    await page.get('input[type=search]').setValue('');
+    expect(page.findAll('details').map((done) => done.attributes('open') !== undefined)).toEqual([false, false]);
 });
 
 test('search reveals completed plans, distinguishes no matches and closes an open RUN AS', async () => {
@@ -425,6 +463,18 @@ test('the plan shows each review of its run and links a stored one to the rack; 
     expect(page.get('.plan-reviews').text()).not.toMatch(/manual/i);
 });
 
+test('reviews that were chosen and not bound are said on the card, with reviews switched off too', async () => {
+    const run = { ...RUN, reviews: null, reviews_unbound: 'they were chosen for another plan' } as never;
+    const props = { card: plan_card({ run, own_step: null, plan: null })!, origin: 'http://localhost' };
+    for (const reviews_at of ['', undefined]) {
+        const view = mount(PlanCard, { props: { ...props, reviews_at } });
+        await settle();
+        expect(view.get('.plan-reviews__unbound').text()).toMatch(/do not apply to this run: they were chosen for another plan$/);
+        expect(view.get('.plan-reviews__unbound').classes()).toContain('plan-reviews--warn');
+        expect(view.get('.plan-reviews').text()).not.toMatch(/manual/i);
+    }
+});
+
 test('a run whose document is no tldrack plan has its reviews on its card too', async () => {
     const { reviews } = lead_reviews.states.find(({ note }) => note.startsWith('use past the limit'))!;
     const card = plan_card({ run: { ...RUN, reviews } as never, own_step: null, plan: null })!;
@@ -432,4 +482,33 @@ test('a run whose document is no tldrack plan has its reviews on its card too', 
     await settle();
     expect(view.get('.plan-reviews__head').classes()).toContain('plan-reviews--warn');
     expect(view.get('[data-target="final"] a').attributes('href')).toBe('#review=audit-000000000008');
+});
+
+test('MARK COMPLETE moves an unfinished plan to DONE in one press, and REOPEN brings it back', async () => {
+    const { page, requests } = await plans(true, [{ ...NEW_PLAN, completed_at: null }]);
+    const mark = () => page.get('.plan__mark-btn');
+    expect(mark().text()).toBe('MARK COMPLETE');
+    await mark().trigger('click');
+    await flushPromises();
+    expect(requests).toEqual([{ key: NEW_PLAN.key, completed: true }]);
+    expect(page.get('[role=status]').text()).toContain('Marked new.html complete');
+    expect(page.find('[aria-label="Plans still running"]').exists()).toBe(false);
+    expect(page.get('details').text()).toContain('DONE · 1');
+    expect(page.get('details article').text()).toMatch(/marked complete .+ · 4 steps not done/);
+    expect(mark().text()).toBe('REOPEN');
+    await mark().trigger('click');
+    await flushPromises();
+    expect(requests.at(-1)).toEqual({ key: NEW_PLAN.key, completed: false });
+    expect(page.get('[aria-label="Plans still running"]').text()).toContain('new.html');
+    expect(page.get('.plans__dir').text()).toContain('IN PROGRESS · 1');
+    expect(page.text()).not.toContain('marked complete');
+});
+
+test('a refused mark says why, and a bridge that keeps no mark draws no button', async () => {
+    const { page } = await plans(false, [{ ...NEW_PLAN, completed_at: null }]);
+    await page.get('.plan__mark-btn').trigger('click');
+    await flushPromises();
+    expect(page.get('[role=alert]').text()).toContain('Plan not marked complete: no such plan on this bridge');
+    const older = await plans(true, [NEW_PLAN]);
+    expect(older.page.find('.plan__mark-btn').exists()).toBe(false);
 });

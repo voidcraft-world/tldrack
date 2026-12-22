@@ -192,10 +192,12 @@ from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusa
 from tldrack.inbox import Inbox, InboxError
 from tldrack.for_you import OperatorTasks
 from tldrack.lead.close import run_git
+from tldrack.lead.final_review import FinalReview
 from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversation_ok, key_dir as lead_key_dir
 from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
-from tldrack.lead.reviews import LeadReviews
+from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
+from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
@@ -2557,7 +2559,13 @@ def build_status_handler(
             if name is None:
                 return 409, {"ok": False, "error": "no free session name is left", "text": text}
             status, body = spawn_session_now(
-                name, profile_id, text, lambda: profiles.prepare_lineage(None), "PLANS page", auto=True, cwd=cwd
+                name,
+                profile_id,
+                text,
+                lambda: {**profiles.prepare_lineage(None), "purpose": "plan"},
+                "PLANS page",
+                auto=True,
+                cwd=cwd,
             )
         if status >= 400:
             return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
@@ -2608,15 +2616,16 @@ def build_status_handler(
 
     # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
     # only their findings.
+    review_sources = ReviewSources(
+        rows=lambda: snapshot_payload().get("sessions") or [],
+        conversation_of=hooked_conversation,
+        transcripts=transcripts,
+        checklists=checklists,
+    )
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
-            ReviewSources(
-                rows=lambda: snapshot_payload().get("sessions") or [],
-                conversation_of=hooked_conversation,
-                transcripts=transcripts,
-                checklists=checklists,
-            ),
+            review_sources,
             review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
             FindingStore(rack_db),
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
@@ -2629,6 +2638,16 @@ def build_status_handler(
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
         lead_runs = LeadRuns(rack_db)
+        plan_of = plans.get if plans is not None else (lambda _key: None)
+        final_review = FinalReview(
+            lead_runs,
+            lambda: lead_service.reviews,
+            review_service.store if review_service is not None else None,
+            FindingStore(rack_db),
+            plan_of=plan_of,
+            findings_on=lambda: switches.on(SHARED_MEMORY),
+            checkout=lambda run, fetch: lead_service.checkout_of(run, fetch),
+        )
         lead_service = LeadService(
             runs=lead_runs,
             inbox=decision_inbox,
@@ -2682,10 +2701,17 @@ def build_status_handler(
             reviews=LeadReviews(
                 lead_runs,
                 review_service,
-                plan_of=plans.get if plans is not None else (lambda _key: None),
+                plan_of=plan_of,
+                callbacks=ReviewCallbacks(end=final_review.at_end),
                 log=lambda message: click.echo(message, err=True),
             ),
         )
+        StepReviews(
+            lead_service,
+            review_sources,
+            plan_of=plan_of,
+            log=lambda message: click.echo(message, err=True),
+        ).plug()
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
@@ -2823,6 +2849,7 @@ def build_status_handler(
             "/plan/led": "_handle_plan_led",
             # The PLANS page's verbs (plans.py, plan_ask.py).
             "/plan/forget": "_handle_plan_forget",
+            "/plan/complete": "_handle_plan_complete",
             "/plan/ask": "_handle_plan_ask",
             # A session's own checklist (checklists.py; `tldrack plan sync <file.md>`, `plan tick`, `plan checklist`).
             "/checklist/sync": "_handle_checklist_sync",
@@ -4865,6 +4892,23 @@ def build_status_handler(
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge"})
                 return
             self._send_json(200, {"ok": True})
+
+        def _handle_plan_complete(self) -> None:
+            """POST /plan/complete {key, completed: bool}: the operator's mark on a plan, or its REOPEN. Its file
+            is not touched and no step is ticked (plans.py § marked complete)."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object() if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            completed = payload.get("completed")
+            if not isinstance(completed, bool):
+                self._send_json(400, {"ok": False, "error": "completed must be true or false"})
+                return
+            row = mirror.set_completed(payload.get("key"), completed)
+            if row is None:
+                self._send_json(404, {"ok": False, "error": "no such plan on this bridge"})
+                return
+            self._send_json(200, {"ok": True, "key": row["key"], "completed_at": row["completed_at"]})
 
         def _handle_plan_ask(self) -> None:
             """POST /plan/ask {kind: new|import, about?, path?, session | new_session: {cwd?}}: a NEW PLAN or

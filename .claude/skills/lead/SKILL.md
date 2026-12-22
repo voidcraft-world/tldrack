@@ -160,6 +160,8 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
     bridge checks it again itself (the step's own PR, open, not a draft, mergeable, its head the worker's
     tested commit, checks passing or none) and merges it the way the repository merges, or refuses and
     says why. The steps that waited on it can spawn at once.
+  - A step the operator chose for a review: its merge and its close first wait for that review, up to five minutes.
+    Give the command a ten-minute timeout. The review only advises: read it, then decide as you would without it.
   - MANUAL-MERGE: the operator merges. When a PR is reviewed and green, tell them once which PR waits on
     them (NEXT prints `S3 waits for the operator to merge PR 112`). Do not repeat it every wake.
 

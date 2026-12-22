@@ -2,12 +2,12 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DECISION_SECRET_HEADER, LEAD_REVIEWS_MAX, type LeadReviewChoice, type LeadRun, type LeadRunReviews } from '@tldrack/schemas/lead.ts';
+import { DECISION_SECRET_HEADER, LEAD_REVIEWS_MAX, type LeadEndedRun, type LeadReviewChoice, type LeadRun, type LeadRunReviews } from '@tldrack/schemas/lead.ts';
 import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 
 import { launch_lead, parse_lead_launch_request, parse_lead_state, post_lead_launch, type LeadLaunchRequest } from '../../src/agent-rack/lead-client.ts';
 import { review_target_text, run_reviews } from '../../src/agent-rack/lead-review-view.ts';
-import { plan_card, step_tooltip, type PlanCardModel } from '../../src/agent-rack/plan-client.ts';
+import { followed_plan, plan_card, step_tooltip, type PlanCardModel } from '../../src/agent-rack/plan-client.ts';
 import { addressed_review, review_address } from '../../src/agent-rack/review-basics.ts';
 import {
     NO_REVIEWS,
@@ -235,6 +235,17 @@ describe('what a run’s reviews came to', () => {
         assert.ok(!/manual/i.test(states[1]!.head));
     });
 
+    test('a run that did not get the reviews its launch chose says so and why, and is not called manual only', () => {
+        const why = 'they were chosen for another plan';
+        const lost = run_reviews(run({ reviews: null, reviews_unbound: why }));
+        assert.equal(lost.unbound, `The reviews chosen at the coordinator’s launch do not apply to this run: ${why}`);
+        assert.deepEqual([lost.state, lost.lines], ['manual', []]);
+        assert.ok(!/manual/i.test(lost.head));
+        const kept = run_reviews(run({ reviews: state_of('nothing delivered yet'), reviews_unbound: why }));
+        assert.deepEqual([kept.state, kept.lines.length, kept.unbound], ['chosen', 3, lost.unbound], 'an adopted run keeps its own');
+        for (const none of [null, undefined]) assert.equal(run_reviews(run({ reviews: null, reviews_unbound: none })).unbound, null);
+    });
+
     test('each chosen target has a line before it has a review', () => {
         assert.deepEqual(lines_of('nothing delivered yet'), [
             ['1.2', 'Waiting for its work'], ['1.3', 'Waiting for its work'], ['final', 'Waiting for the run’s last step'],
@@ -278,12 +289,34 @@ describe('what a run’s reviews came to', () => {
         assert.match(step_tooltip(card.steps.find(({ id }) => id === '1.2')!), /review: found defects/);
         assert.equal(card.steps.find(({ id }) => id === '1.5')!.review, null);
 
-        const card_of = (runs: LeadRun[]) => plan_tiles({ plans: [plan] }, { runs }, [], 0).running[0]!.card as PlanCardModel;
-        const ended = run({ id: 'R-old', state: 'ended', reviews });
-        assert.deepEqual([card_of([ended]).reviewed!.id, card_of([ended]).run], ['R-old', null]);
-        assert.equal(card_of([run({ reviews: null }), ended]).reviewed!.reviews, null, 'the open run speaks for itself');
-        assert.equal(card_of([run({ state: 'ended', reviews: null })]).reviewed, null);
-        assert.equal(card_of([]).reviewed, null);
+        const ended = { id: 'R-old', title: 'T', plan_path: '/p.html', plan_key: plan.key, ended_at: 9, reviews };
+        const card_of = (runs: LeadRun[], ended_runs?: LeadEndedRun[]) => {
+            const lead = parse_lead_state({ runs, ended_runs });
+            const follower = followed_plan({ plans: [{ ...plan, followers: ['l-1'] }] }, lead, { lineage: { id: 'l-1' } });
+            const tile = plan_tiles({ plans: [plan] }, lead, [], 0).running[0]!.card as PlanCardModel;
+            assert.deepEqual((plan_card(follower) as PlanCardModel).reviewed, runs.length ? null : tile.reviewed, 'the rack says the same');
+            return tile;
+        };
+        assert.deepEqual([card_of([], [ended]).reviewed!.id, card_of([], [ended]).run], ['R-old', null]);
+        assert.equal(card_of([run({ reviews: null })], [ended]).reviewed!.reviews, null, 'the open run speaks for itself');
+        assert.equal(card_of([], [{ ...ended, plan_key: 'f'.repeat(16) }]).reviewed, null, 'another plan');
+        assert.equal(card_of([], [{ ...ended, reviews: null, reviews_unbound: 'why' }]).reviewed!.reviews_unbound, 'why');
+        assert.equal(card_of([], [{ id: 'broken' } as never, ended]).reviewed!.id, 'R-old');
+        assert.equal(card_of([]).reviewed, null, 'an older bridge');
+    });
+
+    test('a report about earlier work says so, and is never good news', () => {
+        const reviews = structuredClone(state_of('a replaced commit used a second review, and its price was not reported'));
+        const line = () => run_reviews(run({ reviews })).lines.filter(({ step }) => step === '1.2');
+        assert.deepEqual(line().map(({ tone }) => tone), ['good', 'warn']);
+        Object.assign(reviews.summaries[1]!, { stale: true });
+        assert.match(line()[1]!.text, /^1 confirmed defect .* · about earlier work: it has changed since$/);
+        Object.assign(reviews.summaries[0]!, { stale: true });
+        assert.deepEqual(line().map(({ tone, has_report }) => [tone, has_report]), [['warn', true], ['warn', true]]);
+        Object.assign(reviews.summaries[1]!, { counts: (reviews.summaries[0] as { counts: object }).counts });
+        assert.equal(line()[1]!.tone, 'quiet', 'the newer line speaks for the step');
+        const card = plan_card({ run: run({ reviews }), own_step: null, plan }) as PlanCardModel;
+        assert.match(step_tooltip(card.steps.find(({ id }) => id === '1.2')!), /review: about earlier work/);
     });
 });
 

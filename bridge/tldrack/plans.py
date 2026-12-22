@@ -3,12 +3,22 @@
 A plan is a file (`plan_doc.py` owns what one is, and why the file owns its state). The bridge never
 opens that file: a path an agent named is not something this process reads. Instead `tldrack plan`
 is the plan's only writer, and after every write it pushes the plan and its page here
-(`POST /plan`). So this store is a mirror, kept in the state directory because losing it loses
-nothing: the next `tldrack plan` verb, or `tldrack plan sync`, puts it back.
+(`POST /plan`). So this store is a mirror, kept in the state directory: the next `tldrack plan` verb,
+or `tldrack plan sync`, puts a lost plan back. Only the operator's mark below is not in the file.
 
 It is also the rack's LIST of plans (the PLANS page), so nothing here ages out: a plan finished months
 ago is still a document the operator wants to find. A plan leaves when the operator forgets it
 (`forget`, which never touches the file) or when the cap pushes the least recently pushed one out.
+
+WHOSE PLAN. Each row names its `directory`: the main checkout that holds the plan, also for one pushed from
+a linked worktree, so one repository's plans are one group on the page. No checkout: the folder the file is
+in. It is worked out from git's own files (`checkouts.py`), never from the plan's, when the plan is pushed,
+and kept: a worktree removed since then does not move its plan to another group.
+
+MARKED COMPLETE. The operator can call a plan complete whatever its steps say (`set_completed`): the rest
+was done elsewhere, or is no longer wanted. It is kept here as `completed_at`, beside the plan and never in
+it, because the bridge does not write plan files and a step's state is a claim about work with its proof. So
+no step is ticked, a later push keeps the mark, and only the operator's REOPEN (or a forget) clears it.
 
 What it answers:
 
@@ -45,7 +55,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from tldrack import paths, plan_doc
+from tldrack import checkouts, paths, plan_doc
 from tldrack.atomic_store import atomic_write
 from tldrack.plan_doc import PlanError
 
@@ -76,8 +86,23 @@ def plan_key(path: str) -> str:
     return hashlib.sha256(path.encode()).hexdigest()[:16]
 
 
+def directory_of(path: str) -> str:
+    """The directory a plan belongs to (module note: whose plan)."""
+    folder = os.path.dirname(path)
+    root = checkouts.checkout_root(folder)
+    if root is None:
+        return folder
+    tree = checkouts.linked_tree(root)
+    return tree.main if tree is not None else root
+
+
 def same_file(left: str, right: str) -> bool:
     return left == right or os.path.realpath(left) == os.path.realpath(right)
+
+
+def _moment(value: object) -> float | None:
+    """Epoch seconds as stored, or None: an index from before the mark has no such key."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 class PlanStore:
@@ -114,10 +139,14 @@ class PlanStore:
                 and not plan_doc.validate(row.get("plan"))
             ):
                 followers = [item for item in row.get("followers") or [] if isinstance(item, str) and LINEAGE.fullmatch(item)]
+                directory = row.get("directory")
                 out[key] = {
                     "path": row["path"],
+                    # An index from before the directory was kept has none: worked out once, here.
+                    "directory": directory if isinstance(directory, str) and directory else directory_of(row["path"]),
                     "synced_at": row["synced_at"],
                     "followers": followers[:MAX_FOLLOWERS],
+                    "completed_at": _moment(row.get("completed_at")),
                     "plan": row["plan"],
                 }
         return out
@@ -152,8 +181,10 @@ class PlanStore:
         if page is not None and (not isinstance(page, str) or len(page.encode()) > MAX_PAGE_BYTES):
             raise PlanError(f"page must be text of at most {MAX_PAGE_BYTES // 1024} KiB")
         key = plan_key(path)
+        directory = directory_of(path)
         with self._lock:
-            followers = list((self._plans.get(key) or {}).get("followers") or [])
+            held = self._plans.get(key) or {}
+            followers = list(held.get("followers") or [])
             if follower is not None and LINEAGE.fullmatch(follower):
                 for other in self._plans.values():  # a session follows one plan: the one it last pushed
                     if follower in other["followers"]:
@@ -161,8 +192,10 @@ class PlanStore:
                 followers = [*(item for item in followers if item != follower), follower][-MAX_FOLLOWERS:]
             self._plans[key] = {
                 "path": path,
+                "directory": directory,
                 "synced_at": self._clock(),
                 "followers": followers,
+                "completed_at": held.get("completed_at"),
                 "plan": plan_doc.canonical(plan),
             }
             if page is not None:
@@ -183,6 +216,20 @@ class PlanStore:
             self._save()
             return True
 
+    def set_completed(self, key: object, completed: bool) -> dict | None:
+        """The operator marks a plan complete, or reopens it (module note: marked complete). The state asked
+        for, never a toggle: a second press keeps the first one's time. None when there is no such plan."""
+        if not isinstance(key, str) or not KEY.fullmatch(key):
+            return None
+        with self._lock:
+            row = self._plans.get(key)
+            if row is None:
+                return None
+            if completed != (row["completed_at"] is not None):
+                row["completed_at"] = self._clock() if completed else None
+                self._save()
+            return self._row(key)
+
     # ── reads ───────────────────────────────────────────────────────────────
 
     def _row(self, key: str) -> dict:
@@ -190,9 +237,11 @@ class PlanStore:
         return {
             "key": key,
             "path": row["path"],
+            "directory": row["directory"],
             "synced_at": row["synced_at"],
             "followers": list(row["followers"]),
             "has_page": self._page_file(key).is_file(),
+            "completed_at": row["completed_at"],
             "plan": row["plan"],
             "view": plan_doc.view(row["plan"]),
         }

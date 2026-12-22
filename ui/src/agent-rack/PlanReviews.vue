@@ -17,6 +17,7 @@ const reviews = computed(() => run_reviews(props.run));
         <p class="plan-reviews__head" :class="{ 'plan-reviews--warn': reviews.over }">
             <span class="plan-reviews__tag fui-techtext">REVIEWS</span> {{ reviews.run }} · {{ reviews.head }}
         </p>
+        <p v-if="reviews.unbound" class="plan-reviews__unbound plan-reviews--warn">{{ reviews.unbound }}</p>
         <ul v-if="reviews.lines.length > 0">
             <li v-for="line in reviews.lines" :key="line.key" :data-target="review_target_text(line)">
                 <span class="plan-reviews__target">{{ review_target_text(line) }}</span>
@@ -45,6 +46,10 @@ const reviews = computed(() => run_reviews(props.run));
 .plan-reviews--quiet {
     margin: 0;
     color: var(--rack-muted, #b5bdc6);
+}
+.plan-reviews__unbound {
+    margin: 0;
+    overflow-wrap: anywhere;
 }
 .plan-reviews__tag {
     margin-right: 4px;

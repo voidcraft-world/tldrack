@@ -456,6 +456,37 @@ def test_a_large_new_file_is_the_turns_only_when_nobody_else_is_there(rack: Rack
     assert rack.offer()["state"] == "narrow"
 
 
+@pytest.mark.parametrize("before", ["a file", "a folder"])
+def test_a_folder_in_a_files_place_brings_in_none_of_its_files(rack: Rack, before: str) -> None:
+    """Git takes `config` for the file and for everything under a folder of that name. The `.env` line is shaped like no token,
+    so only the file's name can keep it out."""
+    file, kept = rack.repo / "config", rack.repo / "config/.env"
+    a = rack.agent()
+    if before == "a file":
+        file.write_text("plain\n", encoding="utf-8")
+    else:
+        file.mkdir()
+        kept.write_text(f"COLOUR={FOREIGN}\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Before", at=time.time() - 600)
+    a.ask("Turn it round")
+    if before == "a file":
+        file.unlink()
+        a.write("config/.env", f"COLOUR={FOREIGN}\n")
+    else:
+        kept.unlink()
+        file.rmdir()
+        a.write("config", "plain\n")
+    git(rack.repo, "add", "-A")
+    sha = a.commit()
+    a.say("Done.")
+    offer = rack.offer()
+    pinned = rack.pin(offer["target"] if offer["state"] == "ready" else choice(offer, "commit"))
+    assert pinned.packet["target"]["revision"] == sha
+    assert "plain" in texts(pinned, "change")["config"]
+    assert ("config/.env", "secret") in omitted(pinned), "and `pin` holds that no foreign byte is in the packet"
+
+
 def test_an_amended_commit_leaves_one_revision(rack: Rack) -> None:
     a = rack.agent()
     a.ask("Change it")

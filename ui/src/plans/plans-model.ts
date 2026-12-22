@@ -25,7 +25,15 @@ import { fork_offers } from '../agent-rack/launch-fork.ts';
 import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
 import { plural, review_usd_max, usd } from '../agent-rack/review-basics.ts';
 import { format_model_name, type ProfileInfo } from '../engine/terminal/terminal-status-logic.ts';
-import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
+import {
+    ended_reviews,
+    plan_card,
+    steps_done,
+    type PlanAskRequest,
+    type PlanCardModel,
+    type PlansState,
+    type SyncedPlan,
+} from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
 export interface PlanSessionRow {
@@ -42,11 +50,13 @@ export interface PlanSessionRow {
 export interface PlanTile {
     plan: SyncedPlan;
     card: PlanCardModel;
-    /** Every step the plan owes is done. */
+    /** Every step the plan owes is done, or the operator marked it complete. */
     finished: boolean;
     /** The file's name, and the two folders above it: enough to tell two plans apart at a glance. */
     file: string;
     folder: string;
+    /** The directory it belongs to, whole: what the page groups by. */
+    directory: string;
     /** How long since the last push, in words. */
     pushed: string;
     /** The sessions on it now: the run's lead and live workers, then whoever follows it on their own. */
@@ -61,6 +71,11 @@ export interface PlanTile {
 export function place_of(path: string): { file: string; folder: string } {
     const parts = path.split('/').filter(Boolean);
     return { file: parts.at(-1) ?? path, folder: parts.slice(-3, -1).join('/') };
+}
+
+/** The directory a plan belongs to, as the bridge says it; the file's own folder on a bridge that does not say. */
+export function directory_of(plan: Pick<SyncedPlan, 'path' | 'directory'>): string {
+    return plan.directory ?? (plan.path.slice(0, plan.path.lastIndexOf('/')) || '/');
 }
 
 /** A span of seconds in the shortest words that are still true: `just now`, `12 min ago`, `3 h ago`, `5 d ago`. */
@@ -90,9 +105,7 @@ export function plan_tiles(
     const live = new Set(sessions.map((row) => row.session));
     const tiles = (plans?.plans ?? []).flatMap((plan): PlanTile[] => {
         const run = lead?.runs.find((candidate) => candidate.state === 'open' && candidate.plan_key === plan.key) ?? null;
-        // An ended run's reports stay on its plan until another run is on it. The bridge sends the newest run first.
-        const reviewed = run ? null : lead?.runs.find((candidate) => candidate.plan_key === plan.key && candidate.reviews);
-        const card = plan_card({ run, own_step: null, plan, reviewed });
+        const card = plan_card({ run, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) });
         if (!card || card.kind !== 'plan') return [];
         const led = run ? [run.lead_session, ...run.steps.filter((step) => step.worker_live).map((step) => step.worker_session)] : [];
         const following = plan.followers.flatMap((id) => {
@@ -100,13 +113,13 @@ export function plan_tiles(
             return follower ? [follower.session] : [];
         });
         const on_it = [...new Set([...led, ...following].filter((name): name is string => !!name && live.has(name)))];
-        const { progress } = plan.view;
         return [
             {
                 plan,
                 card,
-                finished: progress.owed > 0 && progress.done >= progress.owed,
+                finished: card.completed_at !== null || steps_done(plan),
                 ...place_of(plan.path),
+                directory: directory_of(plan),
                 pushed: ago(now - plan.synced_at),
                 on_it,
                 run,
@@ -117,10 +130,69 @@ export function plan_tiles(
     return { running: tiles.filter((tile) => !tile.finished), finished: tiles.filter((tile) => tile.finished) };
 }
 
+/** One directory's plans: a section of the page. */
+export interface PlanDirectory {
+    path: string;
+    /** Its name, with as many parents as it takes to tell it from the other directories listed. */
+    label: string;
+    running: PlanTile[];
+    finished: PlanTile[];
+}
+
+/** `/a/web/app` and `/b/api/app` → `web/app` and `api/app`; a name nobody else has stays one word. */
+function directory_labels(paths: readonly string[]): Map<string, string> {
+    const tail = (path: string, depth: number): string => path.split('/').filter(Boolean).slice(-depth).join('/');
+    return new Map(
+        paths.map((path) => {
+            const depths = path.split('/').filter(Boolean).length;
+            for (let depth = 1; depth <= depths; depth += 1) {
+                const label = tail(path, depth);
+                if (paths.every((other) => other === path || tail(other, depth) !== label)) return [path, label];
+            }
+            return [path, path];
+        })
+    );
+}
+
+/**
+ * The tiles by the directory they belong to, each group keeping its order. Directories with something running come
+ * first, then by name: a push moves a plan to the front of its own group and never moves a group.
+ */
+export function plan_directories({ running, finished }: { running: PlanTile[]; finished: PlanTile[] }): PlanDirectory[] {
+    const paths = [...new Set([...running, ...finished].map((tile) => tile.directory))];
+    const labels = directory_labels(paths);
+    return paths
+        .map((path): PlanDirectory => ({
+            path,
+            label: labels.get(path) ?? path,
+            running: running.filter((tile) => tile.directory === path),
+            finished: finished.filter((tile) => tile.directory === path),
+        }))
+        .sort(
+            (left, right) =>
+                Number(right.running.length > 0) - Number(left.running.length > 0) ||
+                left.label.localeCompare(right.label) ||
+                left.path.localeCompare(right.path)
+        );
+}
+
 export function matching_plans(tiles: PlanTile[], query: string): PlanTile[] {
     const term = query.trim().toLowerCase();
     if (!term) return tiles;
-    return tiles.filter(({ card, plan }) => card.title.toLowerCase().includes(term) || plan.path.toLowerCase().includes(term));
+    return tiles.filter(({ card, plan, directory }) =>
+        [card.title, plan.path, directory].some((text) => text.toLowerCase().includes(term))
+    );
+}
+
+/** The directories holding a match, each with only its matches. The order and the labels stay the whole list's. */
+export function matching_directories(directories: PlanDirectory[], query: string): PlanDirectory[] {
+    return directories
+        .map((group) => ({
+            ...group,
+            running: matching_plans(group.running, query),
+            finished: matching_plans(group.finished, query),
+        }))
+        .filter((group) => group.running.length + group.finished.length > 0);
 }
 
 /**

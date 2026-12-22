@@ -24,7 +24,7 @@ from tldrack import rack_db
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.findings import FindingStore
 from tldrack.lead import runs as runs_module
-from tldrack.lead.review_choice import ChoiceRefused, choice_issue, clean_choice
+from tldrack.lead.review_choice import ADOPTED_RUN, ChoiceRefused, choice_issue, clean_choice
 from tldrack.lead.reviews import _Row, FINAL, LEAD_REVIEW_SKIP_REASONS, LeadReviews, ReviewCallbacks, RunEvidence, step_target
 from tldrack.lead.runs import LeadError
 from tldrack.plans import PlanStore
@@ -145,8 +145,16 @@ class Policy:
         self.reviews.send_review(reserved, lambda: self.evidence(revision))
         return self.reviews.wait_review(reserved)
 
+    def served(self, run_id: str) -> dict:
+        """The run as `/lead/state` serves it, ended or not."""
+        state = self.service.state_view()
+        return next(run for run in state["runs"] + state["ended_runs"] if run["id"] == run_id)
+
     def view(self, run_id: str) -> dict | None:
-        return next(run for run in self.service.state_view()["runs"] if run["id"] == run_id)["reviews"]
+        return self.served(run_id)["reviews"]
+
+    def unbound(self, run_id: str) -> str | None:
+        return self.served(run_id)["reviews_unbound"]
 
     @property
     def launches(self) -> list[str]:
@@ -209,6 +217,7 @@ def test_a_launch_that_names_no_reviews_makes_no_call_to_the_reviewer(policy):
     ok(policy.service.handle("ready", {"head": H1, "title": "t", "body": "b"}, worker))
     assert policy.reviews.reserve_review(run_id, S2, H1) is None and policy.reviews.reserve_review(run_id, FINAL, DIGEST) is None
     assert policy.reviews.skip_review(run_id, S2, H1, "ambiguous_step") is None
+    assert policy.unbound(run_id) is None, "nothing was chosen, so nothing was lost"
     assert policy.view(run_id) is None and calls == [] and policy.asked == 0 and policy.launches == [] and policy.rows() == []
 
 
@@ -218,6 +227,7 @@ def test_an_approved_choice_reaches_the_run_it_was_made_for(policy):
     started = policy.start(body["session"])
     assert started["reviews"] == CHOICE and "steps 1.2, 1.3 and the finished run" in started["text"]
     assert policy.view(started["run"]) == {"choice": CHOICE, "calls_used": 0, "summaries": []}
+    assert policy.unbound(started["run"]) is None
     assert policy.asked == 0, "an approval alone asks nothing of the reviewer"
 
 
@@ -266,6 +276,8 @@ def test_only_the_operators_page_may_name_reviews(tmp_path, monkeypatch):
     rack, httpd = build_rack(tmp_path, monkeypatch, plans=plans)
     try:
         assert rack.handler.lead.reviews._service is rack.handler.reviews, "one reviewer for a press and for a run"
+        plugged = rack.handler.lead.reviews._callbacks
+        assert ReviewCallbacks().ready not in (plugged.ready, plugged.report, plugged.before), "a chosen step is reviewed"
         heard: list[dict] = []
         monkeypatch.setattr(
             rack.handler.lead, "handle", lambda _verb, payload, *_rest: (heard.append(payload), (201, {"ok": True}))[1]
@@ -301,13 +313,14 @@ def test_a_run_on_another_plan_gets_no_reviews_and_says_so(policy):
     started = policy.start(lead, "/work/app/docs/other.html")
     assert started["reviews_unbound"] == "they were chosen for another plan" in started["text"]
     assert policy.view(started["run"]) is None and policy.reviews.reserve_review(started["run"], S2, H1) is None
+    assert policy.unbound(started["run"]) == "they were chosen for another plan", "the operator is told too"
     ok(policy.service.handle("end", {}, lead))
     lead_id = next(iter(policy.service.runs.lead_identities()))
     again = policy.service.runs.start(
         lead_identity=lead_id, lead_session=lead, profile=None, title="T", plan_path=PLAN["path"], plan_text=json.dumps(PLAN["plan"]),
         run_dir=lambda run_id: policy.folder / run_id, plan_key=PLAN["key"],
     )  # fmt: skip
-    assert again["reviews"] is None and "first run" in again["reviews_unbound"]
+    assert again["reviews"] is None and "first run" in again["reviews_unbound"] == policy.unbound(again["id"])
 
 
 def test_a_plan_that_lost_a_chosen_step_before_the_start_binds_nothing(policy):
@@ -353,13 +366,27 @@ def test_an_adoption_never_brings_or_takes_reviews(policy, approved):
         assert policy.review(run_id, S2, H1)["state"] == "finished"
     policy.fake.drop(lead)
     fresh = ok(policy.launch(reviews={**CHOICE, "steps": ["1.5"]}))["session"]
-    ok(policy.service.handle("adopt", {"run": run_id}, fresh))
+    adopted = ok(policy.service.handle("adopt", {"run": run_id}, fresh))
+    assert adopted["reviews_unbound"] == ADOPTED_RUN == policy.unbound(run_id) and ADOPTED_RUN in adopted["text"]
     view = policy.view(run_id)
     assert (view and view["choice"]) == (CHOICE if approved else None), "the adopter's own approval is not the run's"
     assert policy.reviews.reserve_review(run_id, step_target("1.5"), H1) is None
     if approved:
         again = policy.reviews.reserve_review(run_id, S2, H1)
         assert again is not None and not again.new and len(policy.launches) == 1
+
+
+def test_only_a_lead_whose_reviews_no_run_had_brings_unused_ones_to_an_adoption(policy):
+    runs = policy.service.runs
+    before = runs.lead_identities()
+    lead = ok(policy.launch(reviews=CHOICE))["session"]
+    (identity,) = runs.lead_identities() - before
+    assert runs.unused_reviews(identity) == ADOPTED_RUN
+    policy.start(lead)
+    assert runs.unused_reviews(identity) is None, "its own run had them"
+    ok(policy.launch())
+    (other,) = runs.lead_identities() - before - {identity}
+    assert runs.unused_reviews(other) is None, "it was launched with none"
 
 
 def test_what_was_approved_is_never_written_again(policy):

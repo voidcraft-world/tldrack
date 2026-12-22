@@ -3,6 +3,9 @@
 The UUID stamp survives bridge restarts and renames. Restore saves/replays the
 same stamp; a fresh spawn gets a fresh UUID even when it reuses a name. A child
 keeps its parent's last label so a closed parent remains intelligible.
+The optional purpose identifies a dedicated launch before its first turn.
+It belongs to that session alone, never to its children or to an existing
+session that happens to be asked to do the same work.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ def clean_lineage(raw: object) -> dict | None:
     if not valid_id(raw.get("id")):
         return None
     out = {"id": raw["id"]}
+    if raw.get("purpose") in ("plan", "fix", "skill"):
+        out["purpose"] = raw["purpose"]
     parent = raw.get("parent_id")
     if valid_id(parent) and parent != raw["id"]:
         out["parent_id"] = parent

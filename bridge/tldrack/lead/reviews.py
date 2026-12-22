@@ -39,7 +39,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from tldrack.lead.review_choice import LEAD_REVIEWS_MAX
@@ -78,26 +78,32 @@ class ReviewEvent:
     target: str
     step: Mapping[str, Any] | None = None
     revision: str | None = None
+    #: What the worker said of its delivery (its pull request's title and body), where the moment has it: `ready` alone.
+    said: str | None = None
 
 
 def _nothing(_event: ReviewEvent) -> None:
     return None
 
 
-Callback = Callable[[ReviewEvent], None]
+#: What it answers is dropped.
+Callback = Callable[[ReviewEvent], object]
 
 
 @dataclass(frozen=True)
 class ReviewCallbacks:
     """What happens at each moment; nothing, until a mode is built. `ready` and `report` come after the delivery was
-    accepted, `merge` before the one call that merges, `close` before the worker is ended, and `end` before the run is.
-    A `merge` callback may not wait: the merge has one budget of time (lead/merge.py), and it is running."""
+    accepted, `before` when a merge or a close of the step would go on, `merge` before the one call that merges, `close`
+    before the worker is ended, and `end` before the run is. `before` is the one that may wait: no budget of time is running
+    yet, and the merge or the close reads every fact again after it. A `merge` callback may not: the merge has one budget
+    (lead/merge.py), and it is running."""
 
     ready: Callback = _nothing
     report: Callback = _nothing
     merge: Callback = _nothing
     close: Callback = _nothing
     end: Callback = _nothing
+    before: Callback = _nothing
 
 
 @dataclass(frozen=True)
@@ -170,9 +176,15 @@ class _Row:
         cost = (review.usage or {}).get("list_usd") if review.sent_at is not None else None
         if review.reason is None:
             counts = dict(review.counts or {})
-            return {**about, "at": at, "state": "finished", "review": review.id, "counts": counts, "list_usd": cost}
+            finished = {"state": "finished", "review": review.id, "counts": counts, "list_usd": cost}
+            return {**about, "at": at, **finished, **self._stale}
         ended = _incomplete(review.reason, review.id, sent=review.sent_at is not None)
-        return {**about, "at": at, **ended, "counts": dict(review.counts) if review.counts else None, "list_usd": cost}
+        found = dict(review.counts) if review.counts else None
+        return {**about, "at": at, **ended, "counts": found, "list_usd": cost, **(self._stale if found else {})}
+
+    @property
+    def _stale(self) -> Json:
+        return {"stale": True} if self.review is not None and self.review.freshness["state"] == "stale" else {}
 
 
 def _incomplete(reason: str | None, review: str | None, *, sent: bool) -> Json:
@@ -222,22 +234,40 @@ class LeadReviews:
     def switched_on(self) -> bool:
         return self._service is not None and self._service.is_on()
 
+    def plug(self, **callbacks: Callback) -> None:
+        """Add a mode's callbacks, by moment. After the service is built: a mode reads the step it reviews from it."""
+        self._callbacks = replace(self._callbacks, **callbacks)
+
     # ── From the LEAD's verbs ──
 
-    def notify(self, moment: str, run: Mapping[str, Any], step: Mapping[str, Any] | None = None, revision: object = None) -> None:
+    @staticmethod
+    def chosen(run: Mapping[str, Any], step: Mapping[str, Any]) -> str | None:
+        """The target of the plan step this run step delivers, when the operator chose it for this run."""
+        approval = run.get("reviews")
+        plan_step = plan_step_in(step, run.get("plan_waves") or {}) if approval is not None else None
+        target = step_target(plan_step) if plan_step is not None else None
+        return target if approval is not None and target in _targets(approval["choice"]) else None
+
+    def notify(
+        self,
+        moment: str,
+        run: Mapping[str, Any],
+        step: Mapping[str, Any] | None = None,
+        revision: object = None,
+        said: str | None = None,
+    ) -> None:
         """Tell the callback of `moment` (a field of ReviewCallbacks) about an approved target. Never raises."""
         approval = run.get("reviews")
         if approval is None:
             return
         try:
             if step is None:
-                target: str | None = FINAL
+                target = FINAL if approval["choice"]["final"] else None
             else:
-                plan_step = plan_step_in(step, run.get("plan_waves") or {})
-                target = step_target(plan_step) if plan_step is not None else None
-            if target not in _targets(approval["choice"]) or (step is not None and not _is_revision(revision)):
-                return
-            getattr(self._callbacks, moment)(ReviewEvent(run, str(target), step, str(revision) if step is not None else None))
+                target = self.chosen(run, step) if _is_revision(revision) else None
+            if target is not None:
+                about = str(revision) if step is not None else None
+                getattr(self._callbacks, moment)(ReviewEvent(run, target, step, about, said))
         except Exception as err:  # noqa: BLE001 — a review only advises: its fault may not stop a merge or a close
             self._log(f"lead reviews: {run.get('id')} went on without the review at {moment} ({type(err).__name__})")
 

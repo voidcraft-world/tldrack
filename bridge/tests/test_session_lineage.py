@@ -16,13 +16,14 @@ def test_parent_is_resolved_by_explicit_session_and_preserves_its_identity(monke
 
     def run(argv, **kwargs):
         calls.append(argv)
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"id": PARENT}))
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"id": PARENT, "purpose": "plan"}))
 
     monkeypatch.setattr("tldrack.session_lineage.subprocess.run", run)
     first = prepare_lineage("parent")
     second = prepare_lineage("parent")
     assert first["parent_id"] == second["parent_id"] == PARENT
     assert first["id"] != second["id"]
+    assert "purpose" not in first
     assert calls[0][4] == "=parent:"
 
 
@@ -50,7 +51,7 @@ def test_invalid_or_missing_parent_refuses(monkeypatch):
 
 
 def test_stamp_reaches_snapshot_and_keeps_title_intact():
-    lineage = {"id": CHILD, "parent_id": PARENT, "parent_name": "parent"}
+    lineage = {"id": CHILD, "parent_id": PARENT, "parent_name": "parent", "purpose": "plan"}
     raw = TMUX_FIELD_SEP.join([json.dumps(lineage), "child", "0", "1", "1", "/repo", "codex", "title\twith tabs"])
     panes = parse_tmux_panes(raw)
     assert panes["child"]["lineage"] == lineage
@@ -61,7 +62,7 @@ def test_stamp_reaches_snapshot_and_keeps_title_intact():
 def test_records_keep_ancestry_across_rename_and_restart(tmp_path):
     path = tmp_path / "records.json"
     store = SessionRecordStore(path)
-    lineage = {"id": CHILD, "parent_id": PARENT, "parent_name": "parent"}
+    lineage = {"id": CHILD, "parent_id": PARENT, "parent_name": "parent", "purpose": "skill"}
     store.observe_live([{"session": "child", "live": True, "cwd": "/repo", "lineage": lineage}], lambda _: None)
     store.rename("child", "renamed")
     assert SessionRecordStore(path).get("renamed")["lineage"] == lineage
@@ -69,6 +70,7 @@ def test_records_keep_ancestry_across_rename_and_restart(tmp_path):
 
 
 def test_bad_ids_and_self_parent_are_discarded():
+    assert clean_lineage({"id": CHILD, "purpose": ["plan"]}) == {"id": CHILD}
     assert parse_lineage("invalid") is None
     assert clean_lineage({"id": "bad"}) is None
     assert clean_lineage({"id": PARENT, "parent_id": PARENT}) == {"id": PARENT}
