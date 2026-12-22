@@ -286,7 +286,7 @@ export function review_scope(choice: LeadReviewChoice, { plan }: Pick<SyncedPlan
         terms: [
             `Each review: model ${model}, a limit of ${usd(list_usd_max)} at list price, and the coordinator waits at most ${minutes(wait_seconds)} for it.`,
             'Reviews use your own Claude login and count against its plan. With no login added, none runs and nothing is used.',
-            'If extra usage is on in your Claude account, a review past the plan’s limit is billed.',
+            'A review past the plan’s limit is billed if extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the sure way.',
             'A review only advises: it never blocks, permits or undoes a merge or a close.',
         ],
     };

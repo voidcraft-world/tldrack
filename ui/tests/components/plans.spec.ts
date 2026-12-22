@@ -280,7 +280,7 @@ test('either launch says exactly what may run and the most it can use before it 
         await tick('final');
         await page.get('.launch-reviews select').setValue(1);
         const scope = page.get('.plans__scope').text();
-        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'extra usage'])
+        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'billed if extra usage is on', 'refuses near the limit', 'switching extra usage off'])
             expect(scope).toContain(part);
         expect(confirm().exists()).toBe(false);
         await as('Opus').trigger('click');
