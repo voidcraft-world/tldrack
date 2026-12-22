@@ -552,17 +552,25 @@ class TestBuilders:
         assert env["PATH"] == "/usr/bin"  # the rest of the environment rides along
 
     def test_open_prs_argv(self):
-        assert b.build_open_prs_command() == ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "number"]
+        assert b.build_open_prs_command() == [
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "300",
+            "--json",
+            "number,headRefName",
+        ]
 
-    def test_open_pr_numbers_are_read_or_prove_nothing(self):
-        assert b.parse_open_pr_numbers('[{"number": 7}, {"number": 41}]') == {7, 41}
-        assert b.parse_open_pr_numbers("[]") == set(), "none open is an answer"
-        # Every unknown is None, never an empty set: an absent number must not read as a closed PR.
+    def test_open_prs_are_read_or_prove_nothing(self):
+        assert b.parse_open_prs('[{"number": 7, "headRefName": "feat/a"}, {"number": 41}]') == {7: "feat/a", 41: None}
+        assert b.parse_open_prs("[]") == {}, "none open is an answer"
+        # Every unknown is None, never an empty answer: an absent number must not read as a closed PR.
         for bad in ("", "not json", '{"number": 7}', '[{"number": "7"}]', '[{"number": true}]', "[7]", None, 5):
-            assert b.parse_open_pr_numbers(bad) is None, bad
-        assert b.parse_open_pr_numbers('[{"number": 1}, {"number": 2}]', ceiling=2) is None, (
-            "a list that fills the ceiling may be cut"
-        )
+            assert b.parse_open_prs(bad) is None, bad
+        assert b.parse_open_prs('[{"number": 1}, {"number": 2}]', ceiling=2) is None, "a list that fills the ceiling may be cut"
 
     def test_the_watch_asks_only_about_open_prs_on_the_branches_drawn(self):
         prs = {
