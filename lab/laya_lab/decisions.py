@@ -15,8 +15,12 @@ under the same run. A run without one is the first study's (`FIRST`).
 
 THE FILES are `<laya store>/evals/decisions/<run>/<voter>-<dataset>.<question set>.r<repeat>.jsonl`, private. The first
 line is the fingerprint: who answered (`decision_voters.IDENTITY`), what was asked (`asked`: the questions in order), of
-which rows in which order (`inputs`), and the code's commit. Then one line per answered row, written as it is answered:
+which rows in which order (`inputs`; for a voter that reads the raw states, those parts too), and the code's commit. Then one line per answered row, written as it is answered:
 `{"i": row, "p": {question: p}, "ms": time}`. No text, key or label is in it.
+
+ONE REVISION. All of a voter's files in a run come from one revision of it, across datasets and repeats: a repeat measures
+how far one model's answer moves, not one model against the next. A reply from another revision is refused before it is
+written. A Laya voter has one for the open-work sets and one for the intent set, which its base model answers.
 
 RESUMING. A second collect keeps every answered row and asks only the rest, so a killed run ends in the file one run
 writes. A line torn by the kill is dropped and its row asked again. A fingerprint that differs is refused, never mixed:
@@ -29,14 +33,16 @@ The first study wrote one `<voter>-<dataset>.json` per set, whole, with one dige
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -90,6 +96,7 @@ SET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RUN = re.compile(r"[A-Za-z0-9]{1,64}")
 HOSTED_PATH = re.compile(r"/api/[a-z0-9]{1,16}/decisions")
 REPEATS_MAX = 20
+ANOTHER_CONFIG = "this run was started under another config, choose a new --run"
 CONFIG_CAP = 256 * 1024
 SHEET_CAP = 32 * 1024 * 1024
 #: The parts of a fingerprint that must match for a row to be kept.
@@ -118,6 +125,8 @@ class Turn(NamedTuple):
     needs: str | None
     #: A hash of the conversation it came from (`open_work_data.ledger_sessions`).
     session: str | None
+    #: When the operator last answered its card.
+    labelled_at: str | None = None
 
 
 class PrivateRows(bench.Rows):
@@ -139,6 +148,7 @@ def turns_of(base: Path, rows: Sequence[bench.Row]) -> list[Turn]:
                 label.get("stratum") if label else None,
                 review_data.grade_of(label) if label else None,
                 digest(["study-session", session])[:12] if session else None,
+                label.get("at") if label else None,
             )
         )
     return out
@@ -255,13 +265,25 @@ def run_config(folder: Path, study: str | None = None) -> dict[str, Any]:
     if digest(config) != kept.get("digest"):
         raise ValueError("the run's study.json was edited: its config is not the one its digest names")
     if study is not None and digest(read_config(study)) != kept["digest"]:
-        raise ValueError("this run was started under another config, choose a new --run")
+        raise ValueError(ANOTHER_CONFIG)
     return config
 
 
+@contextlib.contextmanager
+def run_lock(folder: Path) -> Iterator[None]:
+    """Held for a moment, by whoever writes what the whole run must agree on: its config, a file's first answers."""
+    with data.open_private(folder / ".lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def keep_config(folder: Path, config: dict[str, Any]) -> None:
-    if not (folder / "study.json").exists():
-        data.atomic_write_text(folder / "study.json", data.jsonl_line({"config": config, "digest": digest(config)}))
+    with run_lock(folder):
+        kept = files.read_capped(folder / "study.json", CONFIG_CAP)
+        if kept is None:
+            data.atomic_write_text(folder / "study.json", data.jsonl_line({"config": config, "digest": digest(config)}))
+        elif files.loads(kept).get("digest") != digest(config):
+            raise ValueError(ANOTHER_CONFIG)
 
 
 # ── a voter's file ────────────────────────────────────────────────────────────
@@ -278,6 +300,7 @@ class Job:
     repeat: int
     #: The question ids, in the order asked.
     ids: tuple[str, ...]
+    kind: type[voters.Voter]
 
     @property
     def file(self) -> str:
@@ -305,7 +328,7 @@ def jobs_of(config: Mapping[str, Any], entry: Mapping[str, Any], names: Sequence
         sets = {INTENT_SET: ["q"]} if dataset == "intent" else {ONE: ["q"]} if kind.one_question else config["question_sets"]
         for name, ids in sets.items():
             for repeat in range(1, config["repeats"] + 1):
-                yield Job(entry["name"], dataset, name, repeat, tuple(ids))
+                yield Job(entry["name"], dataset, name, repeat, tuple(ids), kind)
 
 
 class Sheet(NamedTuple):
@@ -343,15 +366,21 @@ def read_sheet(path: Path) -> Sheet:
     return Sheet(header, answers, commits, end)
 
 
+def raws_of(rows: Sequence[bench.Row]) -> Sequence[Any]:
+    return getattr(rows, "raws", None) or [None] * len(rows)
+
+
 def fingerprint(job: Job, rows: Sequence[bench.Row]) -> dict[str, Any]:
     """The part of a file's fingerprint that the study decides; the voter's identity is the rest."""
+    read = [job.kind.reads(job.dataset, raw) for raw in raws_of(rows)]
+    inputs: Any = rows if all(part is None for part in read) else [rows, read]
     return {
         "voter": job.voter,
         "dataset": job.dataset,
         "questions": job.questions,
         "repeat": job.repeat,
         "asked": digest(list(job.asked().items())),
-        "inputs": digest(rows),
+        "inputs": digest(inputs),
         "rows": len(rows),
     }
 
@@ -362,14 +391,34 @@ def refuse_changed(name: str, header: Mapping[str, Any], found: Mapping[str, Any
         raise ValueError(f"{name}: mismatched {', '.join(changed)}; collect under a new --run")
 
 
+def held_revision(folder: Path, config: Mapping[str, Any], entry: Mapping[str, Any], dataset: str) -> str | None:
+    """The one revision this run already holds of what answers `dataset` for a voter; None when it has no answer yet."""
+    found = set()
+    for job in jobs_of(config, entry):
+        if job.kind.own_intent_model and (job.dataset == "intent") != (dataset == "intent"):
+            continue
+        first = files.read_capped(folder / job.first_file, SHEET_CAP) if job.first_file else None
+        header = files.loads(first) if first is not None else read_sheet(folder / job.file).header
+        if header is not None:
+            found.add(str(header["revision"]))
+    if len(found) > 1:
+        raise ValueError(f"{entry['name']}: this run holds two revisions of it, {' and '.join(sorted(found))}")
+    return found.pop() if found else None
+
+
+def refuse_another_revision(voter: str, held: str | None, answered: str) -> None:
+    if held and answered and held != answered:
+        raise ValueError(f"{voter}: mismatched revision, this run holds {held} and {answered} answers; collect under a new --run")
+
+
 def code_commit() -> str:
-    """The checkout's commit, marked when a tracked file differs from it."""
+    """The checkout's commit, with a digest of what the tracked files changed since."""
     commit = bench.head_commit(siblings.REPO)
     if commit is None:
         return voters.UNSTATED
-    command = ["git", "-C", str(siblings.REPO), "status", "--porcelain", "--untracked-files=no"]
-    changed = subprocess.run(command, capture_output=True, text=True, timeout=30)
-    return commit if changed.returncode == 0 and not changed.stdout.strip() else f"{commit}+changes"
+    command = ["git", "-C", str(siblings.REPO), "diff", "--no-ext-diff", "--binary", "HEAD"]
+    changed = subprocess.run(command, capture_output=True, timeout=30, check=True).stdout
+    return f"{commit}+{hashlib.sha256(changed).hexdigest()[:12]}" if changed else commit
 
 
 # ── collecting ────────────────────────────────────────────────────────────────
@@ -400,15 +449,20 @@ def first_study_holds(folder: Path, job: Job, rows: Sequence[bench.Row], revisio
     return True
 
 
-def collect_job(client: voters.Voter, job: Job, rows: Sequence[bench.Row], folder: Path, commit: str) -> int:
-    """Asks every row of the job that has no answer yet, and returns how many it asked."""
+Held = Callable[[], str | None]
+
+
+def collect_job(client: voters.Voter, job: Job, rows: Sequence[bench.Row], folder: Path, commit: str, held: Held) -> int:
+    """Asks every row of the job that has no answer yet, and returns how many it asked. `held` says which revision the
+    run's other files came from (ONE REVISION)."""
     asked = job.asked()
     # A hosted voter's revision is empty until it has answered once.
     known = {key: value for key, value in client.identity(job.dataset, asked).items() if value}
+    refuse_another_revision(job.voter, held(), known.get("revision", ""))
     if first_study_holds(folder, job, rows, known.get("revision", "")):
         return 0
     found = fingerprint(job, rows)
-    raws = getattr(rows, "raws", None) or [None] * len(rows)
+    raws = raws_of(rows)
     path = folder / job.file
     with data.open_private(path, "a") as handle:
         try:
@@ -418,6 +472,11 @@ def collect_job(client: voters.Voter, job: Job, rows: Sequence[bench.Row], folde
         sheet = read_sheet(path)
         os.ftruncate(handle.fileno(), sheet.end)
         header, done = sheet.header, len(sheet.answers)
+
+        def write(*lines: Mapping[str, Any]) -> None:
+            handle.write("".join(data.jsonl_line(dict(line)) for line in lines))
+            handle.flush()
+
         if header is not None:
             refuse_changed(path.name, header, {**found, **known})
         if done == len(rows):
@@ -429,18 +488,18 @@ def collect_job(client: voters.Voter, job: Job, rows: Sequence[bench.Row], folde
             start = time.perf_counter()
             scores = unpack(client.predict(job.dataset, rows[i][1], asked, raws[i]), asked)
             elapsed = (time.perf_counter() - start) * 1000
-            lines = []
-            if i == done:
+            answered = {"i": i, "p": scores, "ms": round(elapsed, 2)}
+            if i > done:
+                write(answered)
+            else:
                 identity = client.identity(job.dataset, asked)
-                if header is None:
-                    lines.append({**found, **identity, "commit": commit})
-                else:
-                    refuse_changed(path.name, header, identity)
-                    if sheet.commits[-1] != commit:
-                        lines.append({"commit": commit})
-            lines.append({"i": i, "p": scores, "ms": round(elapsed, 2)})
-            handle.write("".join(data.jsonl_line(line) for line in lines))
-            handle.flush()
+                with run_lock(folder):
+                    refuse_another_revision(job.voter, held(), identity["revision"])
+                    if header is None:
+                        write({**found, **identity, "commit": commit}, answered)
+                    else:
+                        refuse_changed(path.name, header, identity)
+                        write(*([] if sheet.commits[-1] == commit else [{"commit": commit}]), answered)
             if (i + 1) % 50 == 0:
                 print(job.voter, job.dataset, job.questions, i + 1, flush=True)
     return len(rows) - done
@@ -462,7 +521,8 @@ def collect(config: dict[str, Any], voter: str, private: bool, device: str, fold
     client = voters.voter_of(entry, device=device, hosted_path=config.get("hosted_path", voters.HOSTED_PATH))
     try:
         for job in jobs_of(config, entry, list(sets)):
-            asked = collect_job(client, job, sets[job.dataset], folder, commit)
+            held = functools.partial(held_revision, folder, config, entry, job.dataset)
+            asked = collect_job(client, job, sets[job.dataset], folder, commit, held)
             of = f"{len(sets[job.dataset])} rows, {asked} asked now, cumulative USD {client.cost:.6f}"
             print(voter, job.dataset, job.questions, f"r{job.repeat}", of, flush=True)
     finally:

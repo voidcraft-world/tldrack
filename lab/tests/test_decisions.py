@@ -1,11 +1,14 @@
 """All predictions, files and credentials here are synthetic. No network or model is required."""
 
 import contextlib
+import importlib.util
 import io
 import itertools
 import json
 import runpy
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -38,6 +41,7 @@ def test_only_operator_holdout(monkeypatch):
         return {"heldout": [("key", "sample", False)]}, None
 
     monkeypatch.setattr(d.bench, "load_sets", load)
+    monkeypatch.setattr(d.source, "ledger_sessions", dict)
     found = d.datasets(True, False)["heldout"]
     assert found == load(labels="operator")[0]["heldout"] and found.turns == [d.Turn(None, None, None)]
     monkeypatch.setattr(d.bench, "load_sets", lambda *a, **kw: ({}, None))
@@ -211,13 +215,7 @@ def test_the_spend_ledger_has_one_line_per_request_and_never_guesses_low(wire, t
     assert len(lines) == len(wire.calls) == 3 and path.stat().st_mode & 0o077 == 0
     assert [line["billed"] for line in lines] == [True, False, True]
     assert (lines[0]["usd"], lines[2]["usd"]) == (0.0003, 0.0002)
-    # A line torn by a kill was never followed by its request.
-    with path.open("a") as handle:
-        handle.write('{"usd": 4')
-    before = api.spend.total()
-    assert before == pytest.approx(sum(line["usd"] for line in lines))
-    api.spend.hold("m", 0.5)
-    assert api.spend.total() == pytest.approx(before + 0.5)
+    assert api.spend.total() == pytest.approx(sum(line["usd"] for line in lines))
     with pytest.raises(ValueError, match="too long"):
         api.spend.hold("m" * v.WIDTH, 0.1)
     path.write_text(json.dumps({"usd": -1}).ljust(v.WIDTH - 1) + "\n")
@@ -505,23 +503,16 @@ def test_a_private_row_carries_its_stratum_grade_and_hashed_session(lab):
     lab.operator(keys[0], "agree", against_open=False, stratum="uncertain", at="2026-12-01T00:00:00Z")
     conn = store.connect(store.ledger_dir())
     for file_id, session, parent in ((1, "first-session", None), (2, "resumed-session", None), (3, "child", "first-session")):
+        ledger_file(conn, file_id, session, parent=parent, started=10.0)
         conn.execute(
-            "INSERT INTO files (id, path, source, role, first_seen) VALUES (?, ?, 'codex', 'transcript', 0)",
-            (file_id, f"{file_id}.jsonl"),
-        )
-        conn.execute(
-            "INSERT INTO sessions (file_id, source, kind, session_id, parent_session_id) VALUES (?, 'codex', 'main', ?, ?)",
-            (file_id, session, parent),
-        )
-        conn.execute("INSERT INTO messages (file_id, seq, role, text) VALUES (?, 1, 'agent', ?)", (file_id, f"text {file_id}"))
-        conn.execute(
-            "INSERT INTO laya_links (decision_id, state_key, file_id, seq, thread, method) VALUES (?, ?, ?, 1, ?, 'id')",
-            (f"d{file_id}", keys[file_id - 1], file_id, "first-session" if file_id == 2 else None),
+            "INSERT INTO laya_links (decision_id, state_key, file_id, seq, thread, method) VALUES (?, ?, ?, 1, NULL, 'id')",
+            (f"d{file_id}", keys[file_id - 1], file_id),
         )
     conn.commit()
     conn.close()
     turns = d.turns_of(lab.base, [(key, "state", False) for key in keys])
-    assert (turns[0].stratum, turns[0].needs) == ("uncertain", "done") and turns[1][:2] == (None, None)
+    assert (turns[0].stratum, turns[0].needs, turns[0].labelled_at) == ("uncertain", "done", "2026-12-01T00:00:00Z")
+    assert turns[1][:2] == (None, None)
     assert turns[0].session == turns[1].session == turns[2].session and len(turns[0].session) == 12
     assert turns[3].session is None and "first" not in turns[0].session
     rows = d.PrivateRows(
@@ -577,9 +568,18 @@ def test_a_file_is_read_only_whole_and_only_with_probabilities(study):
     assert columns["q"] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] and times["n"] == 5 and revision == KEV_RUN
     with pytest.raises(ValueError, match="mismatched inputs"):
         read(study.rows[::-1])
+    first_study(study.folder, "kev-4b", "heldout", study.rows)
+    old = study.folder / "kev-4b-heldout.json"
+    record = json.loads(old.read_text())
+    old.write_text(json.dumps({**record, "results": record["results"] * 2}))
+    with pytest.raises(ValueError, match="not this set"):
+        read(study.rows)
+    old.unlink()
     lines = study.file.read_text().splitlines(keepends=True)
     study.file.write_text("".join(lines[:-1]))
-    with pytest.raises(ValueError, match="incomplete"):
+    assert read(study.rows) == 5
+    study.file.write_text("".join(lines).replace('"ms": 5.0', '"ms": -5.0'))
+    with pytest.raises(ValueError, match="invalid cached"):
         read(study.rows)
     study.file.write_text("".join([*lines[:-1], json.dumps({"i": 5, "p": {}, "ms": 1}) + "\n"]))
     with pytest.raises(ValueError, match="invalid cached"):
@@ -621,20 +621,21 @@ def test_question_sets_repeats_and_one_question_voters_in_one_study(monkeypatch,
     assert scores["rules"]["win_rule"]["misses"]["count"] == 0 and scores["other"]["win_rule"]["misses"]["count"] == 20
 
 
-def test_a_laya_voter_is_drawn_at_the_cut_of_the_checkpoint_that_answered(monkeypatch):
+def test_a_voter_is_drawn_at_the_codes_cut_unless_its_checkpoint_has_its_own(monkeypatch):
     entry = {"name": "laya-served", "kind": "laya", "model": "served"}
-    monkeypatch.setattr(d.voters.registry, "resolve_model", lambda *a: ("fine", None))
+    code = report.Cut(d.WORK.done_threshold)
+    monkeypatch.setattr(report.registry, "resolve_model", lambda *a: ("fine", None))
     monkeypatch.setattr(report.infer, "checkpoint_digest", lambda *a: "now")
-    monkeypatch.setattr(report.registry, "served_done_threshold", lambda *a: (0.25, "swept"))
-    assert report.check_cut(entry, "now") == 0.25
-    assert report.standing({"inside_limit": True, "needs_inside": True, "proven": False}) == "inside, not proven"
-    assert report.check_cut(entry, "before the promotion") == report.check_cut(KEV, "x") == d.WORK.done_threshold
+    monkeypatch.setattr(report.registry, "swept_cut", lambda *a: None)
+    assert report.check_cut(entry, "now") == report.check_cut(KEV, "x") == code
+    measured = {"needs_graded": 1, "unsplit_misses": 0, "inside_limit": True, "needs_inside": True, "proven": False}
+    assert report.standing(measured) == "inside, not proven"
 
     def gone(*args):
         raise SystemExit("no @previous")
 
     monkeypatch.setattr(report.registry, "resolve_model", gone)
-    assert report.check_cut(entry, "now") == d.WORK.done_threshold
+    assert report.check_cut(entry, "now").at is None
 
 
 def test_the_floor_trains_on_the_served_rows_and_skips_the_intent_set(lab, monkeypatch):
@@ -645,7 +646,6 @@ def test_the_floor_trains_on_the_served_rows_and_skips_the_intent_set(lab, monke
     texts = [f"{'still open' if i % 2 else 'all finished'} number {i}" for i in range(40)]
     monkeypatch.setattr(v.floor, "checkpoint_rows", lambda *a: (texts, [bool(i % 2) for i in range(40)]))
     floor = v.voter_of({"name": "tfidf-floor", "kind": "floor"}, device="cpu", base=lab.base)
-    assert floor.identity("golden", {})["runtime"] == "numpy"
     ask = lambda text: floor.predict("golden", text, {"q": {}})["answers"]["q"]["noul"]
     assert ask("still open") > ask("all finished") and floor.revision.startswith("tfidf-logistic:")
     setup = config({"name": "tfidf-floor", "kind": "floor"}, datasets=["golden", "intent"])
@@ -661,6 +661,7 @@ def test_local_cli(monkeypatch, capsys, tmp_path):
         unread.setattr(v.infer, "checkpoint_digest", lambda name, path: None)
         v.Laya("served", "cpu", tmp_path)
     monkeypatch.setattr(v.infer, "checkpoint_digest", lambda name, path: f"digest-{name}")
+    monkeypatch.setattr(v.rows, "checkpoint_keys", lambda *a: frozenset())
     calls = []
 
     def predict(state, asked, model):
@@ -675,8 +676,9 @@ def test_local_cli(monkeypatch, capsys, tmp_path):
     with pytest.raises(SystemExit):
         d.main()
     monkeypatch.setattr(sys, "argv", ["decisions", "report"])
-    with pytest.raises(ValueError, match="no scores"):
-        d.main()
+    d.main()
+    empty = json.loads(capsys.readouterr().out)["heldout"]
+    assert empty["scores"] == {} and empty["unfinished"]["laya-served"] == "0 of 4"
     monkeypatch.setattr(sys, "argv", ["decisions", "laya-base", "--cut", "0.6"])
     with pytest.raises(SystemExit):
         d.main()
@@ -749,14 +751,338 @@ def test_module_entrypoint(monkeypatch):
     assert stop.value.code == 0
 
 
-def test_the_commit_is_marked_when_the_tree_differs_and_a_long_run_says_how_far_it_is(monkeypatch, tmp_path, capsys):
+def test_a_long_run_says_how_far_it_is(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(d.bench, "head_commit", lambda root: None)
     assert d.code_commit() == v.UNSTATED
-    monkeypatch.setattr(d.bench, "head_commit", lambda root: "e" * 40)
-    for changed, commit in (("", "e" * 40), (" M lab/x.py", "e" * 40 + "+changes")):
-        monkeypatch.setattr(d.subprocess, "run", lambda *a, out=changed, **kw: SimpleNamespace(returncode=0, stdout=out))
-        assert d.code_commit() == commit
     rows = d.bench.Rows(sample(50), [{"hand_off": "Go?"}] * 50)
     monkeypatch.setattr(d, "datasets", lambda *a: {"golden": rows})
     d.collect(config({"name": "rules", "kind": "rules"}), "rules", False, "cpu", tmp_path)
     assert "rules golden q 50\n" in capsys.readouterr().out
+
+
+# ── what the review of PR 375 reproduced ──────────────────────────────────────
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    """A spend ledger of three requests of 1.60 USD."""
+    spend = v.Spend(v.spend_path(tmp_path))
+    for _ in range(3):
+        spend.hold("m", 1.6)
+    return spend
+
+
+def refuses(spend):
+    """The ledger is refused by a reader and a spender alike, and left as it was."""
+    before = spend.path.read_bytes() if spend.path.exists() else None
+    for use in (spend.total, lambda: spend.hold("m", 0.001)):
+        with pytest.raises(ValueError, match="spend"):
+            use()
+    assert (spend.path.read_bytes() if spend.path.exists() else None) == before
+
+
+@pytest.mark.parametrize("damage", ["cut", "trimmed", "line", "lowered", "edited", "garbled", "emptied", "deleted", "count"])
+def test_a_damaged_ledger_is_never_read_low(ledger, damage):
+    raw = ledger.path.read_bytes()
+    if damage == "deleted":
+        ledger.path.unlink()
+    elif damage == "count":
+        ledger.count_path.unlink()
+    else:
+        ledger.path.write_bytes(
+            {
+                "cut": raw[:-1],
+                "trimmed": b"".join(line.rstrip() + b"\n" for line in raw.splitlines()),
+                "line": raw[: -v.WIDTH],
+                "lowered": raw.replace(b"1.6", b"0.6", 1),
+                "edited": raw[: v.WIDTH] + b"\0" * v.WIDTH + raw[2 * v.WIDTH :],
+                "garbled": raw[: v.WIDTH] + b"x" * (v.WIDTH - 1) + b"\n" + raw[2 * v.WIDTH :],
+                "emptied": b"",
+            }[damage]
+        )
+    refuses(ledger)
+
+
+def test_a_line_torn_as_it_was_written_counts_as_a_whole_request(ledger):
+    with ledger.path.open("ab") as handle:
+        handle.write(b'{"at": "2026')
+    assert ledger.total() == pytest.approx(4.8 + v.MOST_ONE_USD)
+    ledger.hold("m", 0.01)
+    assert ledger.total() == pytest.approx(4.8 + v.MOST_ONE_USD + 0.01), "the torn line is written whole, not over"
+    with pytest.raises(v.BudgetReached):
+        ledger.hold("m", 0.18)
+
+
+@pytest.mark.parametrize("billed", [0.5, 2.0])
+def test_a_kill_between_the_ledger_and_its_count_never_locks_it(ledger, monkeypatch, billed):
+    place = ledger.hold("m", 0.1)
+    for victim in ("_count", "_write"):
+        with monkeypatch.context() as killed, pytest.raises(KeyboardInterrupt):
+            killed.setattr(v.Spend, victim, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
+            ledger.settle(place, "m", billed)
+        assert ledger.total() >= 4.9 or billed < 1.6
+    monkeypatch.setattr(v, "BUDGET_USD", 10.0)
+    ledger.hold("m", 0.1)
+
+
+def test_hosted_answers_without_a_ledger_are_refused(tmp_path):
+    spend = v.Spend(v.spend_path(tmp_path))
+    run = spend.path.parent / "run"
+    run.mkdir(parents=True)
+    (run / "rules-golden.q.r1.jsonl").write_text('{"runtime": "tldrack"}\n')
+    assert spend.total() == 0
+    (run / "hosted-golden.panel.r1.jsonl").write_text('{"runtime": "openrouter/api/alpha/decisions"}\n')
+    refuses(spend)
+
+
+def test_a_free_reply_keeps_its_charge_and_an_oversized_request_is_not_sent(wire, tmp_path):
+    api = hosted_voter(tmp_path)
+    wire.responses = [hosted_reply(0)]
+    api.request(b"{}")
+    assert api.spend.total() == pytest.approx(v.most_it_costs(b"{}")) == pytest.approx(api.cost)
+    with pytest.raises(ValueError, match="too large"):
+        api.request(b"x" * (v.BODY_CAP + 1))
+    assert len(wire.calls) == 1
+
+
+@pytest.mark.parametrize("key", ["sk-secret\nX-Other: 1", "sk-secret\r", "sk-sécret", "sk secret"])
+def test_a_key_that_cannot_be_one_is_refused_and_never_shown(wire, monkeypatch, tmp_path, key):
+    monkeypatch.setenv("OPENROUTER_API_KEY", key + "x")
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY") as error:
+        hosted_voter(tmp_path).request(b"{}")
+    assert "cret" not in str(error.value) and not wire.calls
+
+
+def test_one_run_holds_one_hosted_revision(wire, monkeypatch, tmp_path, capsys):
+    sets = {"golden": sample(2), "long": sample(2)}
+    monkeypatch.setattr(d, "datasets", lambda *a: dict(sets))
+    setup = config(HOSTED, question_sets={"alone": ["q"]}, datasets=["golden", "long"], repeats=2)
+    wire.responses = [hosted_reply(asked=["q"])] * 4
+    with pytest.raises(IndexError):
+        d.collect(setup, "hosted", False, "cpu", tmp_path)
+    later = hosted_reply(asked=["q"], model="example/decision-v2-later")
+    wire.responses = [later]
+    with pytest.raises(ValueError, match="mismatched revision"):
+        d.collect(setup, "hosted", False, "cpu", tmp_path)
+    assert not d.read_sheet(tmp_path / "hosted-long.alone.r1.jsonl").answers
+    wire.responses = [hosted_reply(asked=["q"])] * 4
+    d.collect(setup, "hosted", False, "cpu", tmp_path)
+    capsys.readouterr()
+    report.study_report(tmp_path, setup)
+    assert "hosted: example/decision-v2-release" in capsys.readouterr().out
+    mixed = tmp_path / "hosted-long.alone.r2.jsonl"
+    mixed.write_text(mixed.read_text().replace("v2-release", "v2-later"))
+    with pytest.raises(ValueError, match="two revisions"):
+        report.study_report(tmp_path, setup)
+
+
+def rules_module(tmp_path, monkeypatch, name, old="", new=""):
+    """`tldrack.transcript`, with `old` replaced by `new`, as the module the rules read."""
+    path = tmp_path / f"{name}.py"
+    source = Path(v.transcript.__file__).read_text()
+    assert old in source
+    path.write_text(source.replace(old, new))
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(v, "transcript", module)
+
+
+def test_changed_rules_and_changed_raw_states_are_another_study(monkeypatch, tmp_path):
+    setup = config({"name": "rules", "kind": "rules"}, datasets=["golden"])
+    raws = [{"hand_off": "Go?"}, {"hand_off": "Done."}]
+    monkeypatch.setattr(d, "datasets", lambda *a: {"golden": d.bench.Rows(sample(2), raws)})
+    go = lambda: d.collect(setup, "rules", False, "cpu", tmp_path / "run")
+    go()
+    raws[1] = {"hand_off": "Done?"}
+    with pytest.raises(ValueError, match="mismatched inputs"):
+        go()
+    raws[1] = {"hand_off": "Done.", "unread": 1}
+    go()
+    rules_module(tmp_path, monkeypatch, "inverted", 'return stripped.endswith("?")', 'return not stripped.endswith("?")')
+    with pytest.raises(ValueError, match="mismatched revision"):
+        go()
+
+
+def test_the_floor_says_what_fitted_it(lab, monkeypatch):
+    monkeypatch.setattr(v.registry, "resolve_model", lambda base, surface, model: ("fine", base / CHECKPOINT))
+    texts = [f"{'still open' if i % 2 else 'all finished'} number {i}" for i in range(40)]
+    monkeypatch.setattr(v.floor, "checkpoint_rows", lambda *a: (texts, [bool(i % 2) for i in range(40)]))
+    before = v.Floor(lab.base).identity("golden", {})
+    assert v.np.__version__ in before["runtime"] and "python-3" in before["runtime"]
+    monkeypatch.setattr(v, "code_digest", lambda *a: "another")
+    assert v.Floor(lab.base).identity("golden", {})["revision"] != before["revision"]
+
+
+def graded(n=60, needs=("you", "running"), session=lambda i: f"s{i // 2}", at="2026-12-01T00:00:00Z"):
+    """Private rows, every third one open, two turns a session."""
+    rows = [(str(i), "s", i % 3 == 0) for i in range(n)]
+    turns = [d.Turn("uncertain", needs[i // 3 % len(needs)] if y else "done", session(i), at) for i, (_, _, y) in enumerate(rows)]
+    return d.PrivateRows(rows, [None] * n, turns)
+
+
+@pytest.fixture
+def one_deal(monkeypatch):
+    monkeypatch.setattr(report.decision_stats, "REPEATS", 1)
+
+
+def test_no_verdict_where_needs_you_was_never_graded(one_deal):
+    ps = [0.9 if y else 0.1 for _, _, y in graded()]
+    votes = {"laya-served": {"q": ps}, "kev-4b": {"q": ps}}
+    invented = report.evaluate(sample(40), "golden", {"laya-served": {"q": [0.9 if i % 2 else 0.1 for i in range(40)]}})
+    ungraded = report.evaluate(graded(needs=(None,)), "heldout", votes)
+    for name, found in (("golden", invented), ("heldout", ungraded)):
+        verdict = found["scores"]["laya-served"]["win_rule"]
+        assert verdict["inside_limit"] is verdict["proven"] is verdict["needs_inside"] is None
+        text = "\n".join(report.table_lines(name, found))
+        assert "NEEDS YOU not measured" in text and "inside" not in text and "proven" not in text
+    # Graded in part: a miss nobody split is counted in the table, and nothing is proven by it.
+    partly = graded(needs=("you", None))
+    missed = [0.1 if i == 3 else p for i, p in enumerate(ps)]
+    found = report.evaluate(partly, "heldout", {"laya-served": {"q": ps}, "kev-4b": {"q": missed}})
+    verdict = found["scores"]["kev-4b"]["win_rule"]
+    assert verdict["unsplit_misses"] == 1 and verdict["needs_graded"] == 10
+    row = next(line for line in report.table_lines("heldout", found) if line.startswith("  kev-4b "))
+    assert " 1 " in row and "1 miss ungraded" in report.standing({**verdict, "inside_limit": True})
+
+
+def test_unfinished_voters_are_listed_beside_the_complete_ones(study, capsys):
+    study.setup = config(
+        KEV, voters=[KEV, {"name": "rules", "kind": "rules"}, {**KEV, "name": "kev-later"}], datasets=["heldout"]
+    )
+    study.rows = d.bench.Rows(sample(6), [{"hand_off": "Go?"}] * 6)
+    study.go()
+    d.collect(study.setup, "rules", True, "cpu", study.folder)
+    lines = study.file.read_text().splitlines(keepends=True)
+    study.file.write_text("".join(lines[:4]))
+    capsys.readouterr()
+    report.study_report(study.folder, study.setup, private=True)
+    text = capsys.readouterr().out
+    assert "  rules " in text and "not finished: kev-4b 3 of 6 · kev-later 0 of 6" in text
+    found = report.scored(study.folder, study.setup, {"heldout": study.rows})["heldout"]
+    assert set(found["scores"]) == {"rules"} and found["unfinished"] == {"kev-4b": "3 of 6", "kev-later": "0 of 6"}
+
+
+def test_a_stacks_verdict_never_splits_a_session(monkeypatch, one_deal):
+    rows = graded(60)
+    ps = [0.9 if y else 0.1 for _, _, y in rows]
+    votes = {name: dict.fromkeys(d.questions("heldout"), ps) for name in ("laya-served", "kev-4b")}
+    dealt = []
+    original = report.decision_stats.group_folds
+
+    def folds(groups, *rest):
+        found = original(groups, *rest)
+        dealt.append(len(set(zip(groups, found))) == len(set(groups)))
+        return found
+
+    monkeypatch.setattr(report.decision_stats, "group_folds", folds)
+    found = report.evaluate(rows, "heldout", votes)
+    panel = found["scores"]["laya-served+kev-4b/panel"]
+    assert dealt and all(dealt) and "win_rule" not in panel and "win_rule" in found["scores"]["laya-served+kev-4b/mean"]
+    assert panel["by_session"]["misses"]["n"] == 20 and panel["by_session"]["auc"] == 1 and panel["auc"] == 1
+    text = "\n".join(report.table_lines("heldout", found))
+    assert "inside in" in text and "deals" in text
+    few = report.evaluate(
+        graded(30, session=lambda i: "one"), "heldout", {name: dict.fromkeys(c, ps[:30]) for name, c in votes.items()}
+    )
+    assert "sessions" in few["scores"]["laya-served+kev-4b/panel"]["by_session"]["skipped"]
+    assert "no verdict: " in "\n".join(report.table_lines("heldout", few))
+
+
+def test_a_cut_chosen_on_these_rows_says_so_and_a_moved_alias_has_none(monkeypatch, one_deal):
+    entry = {"name": "laya-served", "kind": "laya", "model": "served"}
+    monkeypatch.setattr(report.registry, "resolve_model", lambda *a: ("fine", None))
+    monkeypatch.setattr(report.infer, "checkpoint_digest", lambda *a: "now")
+    swept = {"done_at": 0.3, "swept_at": "2026-12-18T00:00:00Z", "labels": "operator"}
+    monkeypatch.setattr(report.registry, "swept_cut", lambda *a: swept)
+    rows, later = graded(), graded(at="2026-12-19T00:00:00Z")
+    ps = [0.9 if y else 0.1 for _, _, y in rows]
+    votes = {"laya-served": {"q": ps}, "kev-4b": {"q": ps}}
+
+    def row_of(rows, revision):
+        cuts = {"laya-served": report.check_cut(entry, revision)}
+        found = report.evaluate(rows, "heldout", votes, None, cuts)
+        return found["scores"], next(line for line in report.table_lines("heldout", found) if line.startswith("  laya-served "))
+
+    scores, line = row_of(rows, "now")
+    assert scores["laya-served"]["check_at"] == 0.3 and "cut chosen on these rows" in line
+    assert "chosen" not in row_of(later, "now")[1]
+    swept["labels"] = "sonnet"
+    assert "cut chosen on these rows" in row_of(later, "now")[1]
+    scores, line = row_of(rows, "before the promotion")
+    assert "win_rule" not in scores["laya-served"] and "collect it" in line
+    assert scores["kev-4b"]["win_rule"]["needs_inside"] is None, "there is no served Laya to compare with"
+
+
+def ledger_file(conn, file_id, session, *, kind="main", parent=None, started=None, text=None):
+    conn.execute(
+        "INSERT INTO files (id, path, source, role, first_seen) VALUES (?, ?, 'codex', 'transcript', 0)",
+        (file_id, f"{file_id}.jsonl"),
+    )
+    conn.execute(
+        "INSERT INTO sessions (file_id, source, kind, session_id, parent_session_id, started_at, ended_at, first_prompt) "
+        "VALUES (?, 'codex', ?, ?, ?, ?, ?, 'go')",
+        (file_id, kind, session, parent, started, file_id),
+    )
+    conn.execute(
+        "INSERT INTO messages (file_id, seq, role, text) VALUES (?, 1, 'agent', ?)", (file_id, text or f"closing {file_id}")
+    )
+
+
+def test_a_resumed_session_and_its_children_are_one_conversation(lab):
+    conn = store.connect(store.ledger_dir())
+    ledger_file(conn, 1, "first", started=10.0)
+    ledger_file(conn, 2, "resumed", started=10.0)
+    ledger_file(conn, 3, "child", kind="subagent", parent="resumed", started=11.0)
+    ledger_file(conn, 4, "grandchild", kind="subagent", parent="child", started=12.0)
+    ledger_file(conn, 5, "other", started=20.0)
+    ledger_file(conn, 6, "loop-a", kind="subagent", parent="loop-b", started=30.0)
+    ledger_file(conn, 7, "loop-b", kind="subagent", parent="loop-a", started=31.0)
+    ledger_file(conn, 8, "orphan", kind="subagent", parent="gone", started=40.0)
+    conn.commit()
+    conn.close()
+    found = d.source.ledger_sessions()
+    of = lambda i: found[row_keys.state_key(f"closing {i}")]
+    assert of(1) == of(2) == of(3) == of(4) == "first" and of(5) == "other" and of(8) == "gone"
+    assert of(6) and of(7), "a loop of parents ends"
+
+
+def test_an_unreadable_session_ledger_is_refused(lab, monkeypatch):
+    with pytest.raises(ValueError, match="session ledger"):
+        d.turns_of(lab.base, [("k", "s", False)])
+
+
+def test_a_checkpoint_with_no_training_record_never_answers_private_rows(monkeypatch, tmp_path):
+    monkeypatch.setattr(v.registry, "resolve_model", lambda *a: ("fine", tmp_path / "checkpoints" / "fine-1"))
+    monkeypatch.setattr(v.infer, "checkpoint_digest", lambda name, path: f"digest-{name}")
+    agent = SimpleNamespace(device="cpu", dtype_for=lambda rows: "torch.float32")
+    monkeypatch.setattr(v.infer, "open_router", lambda *a: SimpleNamespace(load=lambda name: agent))
+    laya = v.Laya("fine-1", "cpu", tmp_path)
+    assert laya.identity("golden", {})["revision"] == "digest-fine"
+    with pytest.raises(ValueError, match="training record"):
+        laya.identity("heldout", {})
+    monkeypatch.setattr(v.rows, "checkpoint_keys", lambda *a: frozenset())
+    laya = v.Laya("fine-1", "cpu", tmp_path)
+    assert laya.identity("heldout", {})["revision"] == "digest-fine"
+
+
+def test_two_first_collects_with_two_configs_cannot_share_a_run(tmp_path):
+    d.keep_config(tmp_path, config(KEV))
+    d.keep_config(tmp_path, config(KEV))
+    with pytest.raises(ValueError, match="another config"):
+        d.keep_config(tmp_path, config(KEV, repeats=2))
+
+
+def test_an_uncommitted_tree_is_named_by_its_changes(monkeypatch, tmp_path):
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True)
+    git("init", "-q")
+    (tmp_path / "a").write_text("1")
+    git("add", "a")
+    git("commit", "-qm", "a")
+    monkeypatch.setattr(d.siblings, "REPO", tmp_path)
+    clean = d.code_commit()
+    (tmp_path / "a").write_text("2")
+    second = d.code_commit()
+    (tmp_path / "a").write_text("3")
+    assert len(clean) == 40 and second.startswith(clean + "+") and d.code_commit() != second

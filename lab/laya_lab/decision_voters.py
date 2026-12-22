@@ -9,9 +9,14 @@ connection. Everything else is in process or on loopback, through `infer.Endpoin
 
 MONEY (`Spend`). `<laya store>/evals/decisions/spend.jsonl` has one line per hosted request, for every run and study
 together. The line is written BEFORE the request goes out, at the most that request could cost (`most_it_costs`), and
-rewritten in place with the billed cost once a reply says it. So a killed process, a timeout or a refused reply stays
-charged at the most, and two collectors see each other's requests. A request whose most would take the total past
-`BUDGET_USD` is never sent. Lines are `WIDTH` bytes, padded, so the rewrite never moves another one.
+rewritten in place with the billed cost once a reply says it. So a killed process, a timeout, a refused reply or one
+billed at nothing stays charged at the most, and two collectors see each other's requests. A request whose most would
+take the total past `BUDGET_USD` is never sent. Lines are `WIDTH` bytes, padded, so the rewrite never moves another one.
+
+THE TOTAL IS NEVER READ LOW. `spend-count.json` beside the ledger holds how many lines and how much money it had at
+least. Each write keeps the ledger at or above that count whatever moment it is killed, so a ledger below it was cut,
+edited or deleted, and is refused; so is one with no count, and none at all beside hosted answers. The one damage a kill
+can do is a last line written in part: it counts as the most one request may cost (`MOST_ONE_USD`).
 """
 
 from __future__ import annotations
@@ -20,18 +25,23 @@ import contextlib
 import fcntl
 import hashlib
 import http.client
+import inspect
 import json
 import math
 import os
+import platform
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+
+import numpy as np
 
 from laya_lab import data, floor, golden, infer, kev_server, registry
-from laya_bridge import files, paths
+from laya_bridge import files, paths, rows
 from tldrack import open_work, transcript
 
 WORK = golden.SUITES["agent-open-work"]
@@ -45,11 +55,19 @@ WIDTH = 256
 #: model OpenRouter listed on 2026-12-22 asked 0.24 USD per million tokens or 0.001 USD per request.
 MOST_FLAT_USD = 0.002
 MOST_USD_PER_BYTE = 0.25e-6
+#: No larger request is sent, so no request may cost more than `MOST_ONE_USD`.
+BODY_CAP = 65536
+MOST_ONE_USD = MOST_FLAT_USD + BODY_CAP * MOST_USD_PER_BYTE
+NANO = 1_000_000_000
 #: Where a hosted request goes on openrouter.ai unless the study's config says otherwise: the path the first study used.
 HOSTED_PATH = "/api/alpha/decisions"
 REPLY_CAP = 65536
 ATTEMPTS = 4
 RETRIED = (429, 500, 502, 503, 504)
+
+
+#: What the floor's fit runs on.
+FITTED_WITH = f"numpy-{np.__version__} python-{platform.python_version()}"
 
 
 class BudgetReached(ValueError):
@@ -64,14 +82,32 @@ def spend_path(base: Path) -> Path:
     return base / "evals" / "decisions" / "spend.jsonl"
 
 
+def nanos(usd: float) -> int:
+    return math.ceil(usd * NANO)
+
+
+class Held(NamedTuple):
+    """What the ledger holds, in billionths of a USD, so that sums are exact."""
+
+    lines: int
+    nanos: int
+    #: Where its last whole line ends.
+    end: int
+    #: A last line written in part follows.
+    torn: bool
+
+
 class Spend:
-    """The ledger of hosted requests (the module note's MONEY)."""
+    """The ledger of hosted requests (the module note's MONEY and THE TOTAL IS NEVER READ LOW)."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.count_path = path.with_name("spend-count.json")
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[int]:
+        if not self.path.exists():
+            self._read(b"")  # a ledger that went missing is refused, not started again
         data.make_private_dirs(self.path.parent)
         fd = files.open_regular(self.path, os.O_RDWR | os.O_CREAT)
         try:
@@ -81,50 +117,102 @@ class Spend:
             os.close(fd)
 
     @staticmethod
-    def _read(fd: int) -> tuple[float, int]:
-        """`(total USD, where the next line goes)`. A torn last line was never followed by its request, so it is
-        written over. A whole line that will not read stops the run: a total is never guessed low."""
-        raw = os.pread(fd, os.fstat(fd).st_size, 0)
-        end = len(raw) - len(raw) % WIDTH
-        total = 0.0
-        for start in range(0, end, WIDTH):
-            row = files.loads(raw[start : start + WIDTH])
-            usd = row.get("usd") if isinstance(row, dict) else None
-            if usd is None or not files.is_number(usd) or usd < 0:
-                raise ValueError("spend.jsonl holds a line that is not a cost")
-            total += usd
-        return total, end
+    def _bytes(fd: int) -> bytes:
+        return os.pread(fd, os.fstat(fd).st_size, 0)
 
     @staticmethod
-    def _line(model: str, usd: float, billed: bool) -> bytes:
+    def _damaged(how: str) -> ValueError:
+        return ValueError(f"the spend ledger {how}: no hosted request is sent until spend.jsonl is put right")
+
+    def _usd_of(self, line: bytes) -> int:
+        try:
+            row = files.loads(line) if line.endswith(b"\n") and line.count(b"\n") == 1 else None
+        except ValueError:
+            row = None
+        usd = row.get("usd") if isinstance(row, dict) else None
+        if usd is None or not files.is_number(usd) or usd < 0:
+            raise self._damaged("holds a line that is not a cost")
+        return round(usd * NANO)
+
+    def _answered(self) -> bool:
+        """Whether a run beside the ledger holds a hosted voter's answers. (The first study's own files are from before
+        there was a ledger, and name no runtime.)"""
+        for path in self.path.parent.glob("*/*.jsonl"):
+            with path.open("rb") as handle:
+                if b'"runtime": "openrouter' in handle.readline(REPLY_CAP):
+                    return True
+        return False
+
+    def _read(self, raw: bytes) -> Held:
+        end = len(raw) - len(raw) % WIDTH
+        total = sum(self._usd_of(raw[start : start + WIDTH]) for start in range(0, end, WIDTH))
+        torn = raw[end:]
+        if torn:
+            if not torn.startswith(b"{") or b"\n" in torn:
+                raise self._damaged("was edited")
+            total += nanos(MOST_ONE_USD)
+        held = Held(end // WIDTH + bool(torn), total, end, bool(torn))
+        text = files.read_capped(self.count_path, 1024)
+        if text is None:
+            if held.lines:
+                raise self._damaged("has lost its count")
+        else:
+            count = files.loads(text)
+            if held.lines < count["lines"] or held.nanos < count["nanos"]:
+                raise self._damaged("holds less than it did")
+        if not held.lines and self._answered():
+            raise self._damaged("is missing, and there are hosted answers")
+        return held
+
+    def _count(self, lines: int, total: int) -> None:
+        data.atomic_write_text(self.count_path, data.jsonl_line({"lines": lines, "nanos": total}))
+
+    @staticmethod
+    def _write(fd: int, lines: bytes, place: int) -> None:
+        os.pwrite(fd, lines, place)
+        os.fsync(fd)
+
+    @staticmethod
+    def _line(model: str, cost: int, billed: bool) -> bytes:
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        row = {"at": at, "model": model, "usd": math.ceil(usd * 1e9) / 1e9, "billed": billed}
-        line = json.dumps(row).encode()
+        line = json.dumps({"at": at, "model": model, "usd": cost / NANO, "billed": billed}).encode()
         if len(line) >= WIDTH:
             raise ValueError("a hosted model's name is too long for the spend ledger")
         return line.ljust(WIDTH - 1) + b"\n"
 
     def total(self) -> float:
         if not self.path.exists():
-            return 0.0
+            return self._read(b"").nanos / NANO
         with self._locked() as fd:
-            return self._read(fd)[0]
+            return self._read(self._bytes(fd)).nanos / NANO
 
     def hold(self, model: str, usd: float) -> int:
         """Charge the next request's most and return its line's place, or raise `BudgetReached`."""
         with self._locked() as fd:
-            total, end = self._read(fd)
-            if total + usd > BUDGET_USD:
-                raise BudgetReached(f"{total:.4f} of {BUDGET_USD:.2f} USD is spent: the next request could pass it")
-            os.ftruncate(fd, end)
-            os.pwrite(fd, self._line(model, usd, False), end)
-            os.fsync(fd)
-            return end
+            held, cost = self._read(self._bytes(fd)), nanos(usd)
+            if held.nanos + cost > nanos(BUDGET_USD):
+                spent = held.nanos / NANO
+                raise BudgetReached(f"{spent:.4f} of {BUDGET_USD:.2f} USD is spent: the next request could pass it")
+            line = self._line(model, cost, False)
+            repair = self._line("torn", nanos(MOST_ONE_USD), False) if held.torn else b""
+            if not held.lines:
+                self._count(0, 0)
+            self._write(fd, repair + line, held.end)
+            self._count(held.lines + 1, held.nanos + cost)
+            return held.end + len(repair)
 
     def settle(self, place: int, model: str, usd: float) -> None:
-        """What the request at `place` was billed, in place of its most."""
+        """What the request at `place` was billed, in place of its most. Of the ledger and its count, the one that must
+        not end up below the other is written so that a kill in between leaves the ledger the higher."""
         with self._locked() as fd:
-            os.pwrite(fd, self._line(model, usd, True), place)
+            raw, cost = self._bytes(fd), nanos(usd)
+            held, before = self._read(raw), self._usd_of(raw[place : place + WIDTH])
+            count = (held.lines, held.nanos - before + cost)
+            if cost < before:
+                self._count(*count)
+            self._write(fd, self._line(model, cost, True), place)
+            if cost >= before:
+                self._count(*count)
 
 
 def stated(value: object) -> str:
@@ -132,10 +220,19 @@ def stated(value: object) -> str:
 
 
 def setting(name: str) -> str:
+    """A variable this command needs. One that no header can carry is refused here, because the HTTP client's own error
+    would print it."""
     value = os.environ.get(name, "").strip()
     if not value:
         raise ValueError(f"set {name} for this command")
+    if not re.fullmatch(r"[\x21-\x7e]+", value):
+        raise ValueError(f"{name} holds a space, a line break or a letter outside ASCII: set it again")
     return value
+
+
+def code_digest(*parts: Any) -> str:
+    """The identity of the modules and classes that answer: their source."""
+    return hashlib.sha256("\0".join(inspect.getsource(part) for part in parts).encode()).hexdigest()[:16]
 
 
 def folder_digest(folder: Path) -> str:
@@ -155,6 +252,8 @@ class Voter(ABC):
     one_question = False
     #: Reads the open-work sets only.
     work_only = False
+    #: Asks another of its models the intent question, so its two kinds of set have a revision each.
+    own_intent_model = False
     cost = 0.0
 
     @abstractmethod
@@ -164,6 +263,11 @@ class Voter(ABC):
     @abstractmethod
     def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
         """One reply to every question of `asked`."""
+
+    @classmethod
+    def reads(cls, dataset: str, raw: Any) -> Any:
+        """What its answer takes from a row's raw state, which the row itself does not show. None for nothing."""
+        return None
 
     def close(self) -> None:  # noqa: B027  (most voters hold nothing to close)
         """Let go of the connection, when there is one."""
@@ -182,8 +286,10 @@ class Hosted(Voter):
         return {"revision": self.revision, "runtime": f"openrouter{self.path}", "precision": UNSTATED, "device": "hosted"}
 
     def attempt(self, body: bytes) -> dict | None:
-        """One request, charged before it goes out; None when it may be tried again. A reply that names no cost stays
-        charged at the most."""
+        """One request, charged before it goes out; None when it may be tried again. A reply that names no cost, or a
+        cost of nothing, stays charged at the most."""
+        if len(body) > BODY_CAP:
+            raise ValueError("too large a hosted request")
         most = most_it_costs(body)
         place = self.spend.hold(self.model, most)
         self.conn.request("POST", self.path, body, self.headers)
@@ -202,8 +308,9 @@ class Hosted(Voter):
         cost = usage.get("cost") if isinstance(usage, dict) else None
         if cost is None or not files.is_number(cost) or cost < 0:
             raise ValueError("invalid cost")
-        self.spend.settle(place, self.model, cost)
-        self.cost += cost
+        if cost > 0:
+            self.spend.settle(place, self.model, cost)
+        self.cost += cost or most
         if cost > most:
             raise ValueError("a hosted request cost more than its most: raise MOST_USD_PER_BYTE before the next one")
         return reply
@@ -301,6 +408,8 @@ class Laya(Voter):
     """A Laya checkpoint in process: `model` is what `registry.resolve_model` takes. The intent question always asks the
     base model, as the rack does."""
 
+    own_intent_model = True
+
     def __init__(self, model: str, device: str, base: Path) -> None:
         self.model, path = registry.resolve_model(base, WORK.surface, model)
         if model == registry.SERVED and path is None:
@@ -309,12 +418,16 @@ class Laya(Voter):
         if None in digests.values():
             raise ValueError("a Laya checkpoint has no readable revision")
         self.digests = digests
+        #: Whether the store can say what it trained on. A built-in model trained on nothing of the operator's.
+        self.recorded = path is None or rows.checkpoint_keys(base, path.name) is not None
         self.router = infer.open_router(base, device, {"english": None, self.model: path})
 
     def _asks(self, dataset: str) -> str:
         return "english" if dataset == "intent" else self.model
 
     def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
+        if dataset not in PUBLIC_SETS and not self.recorded:
+            raise ValueError(f"{self.model} has no training record: it may have trained on these private rows")
         # The router's own agent says where it landed: `auto`, and a device that is not there, both resolve at load.
         agent = self.router.load(self._asks(dataset))
         return {
@@ -340,11 +453,11 @@ class Floor(Voter):
             raise ValueError("no fine-tune served: the floor trains on the served checkpoint's rows")
         texts, labels = floor.checkpoint_rows(base, path.name)
         self.router = floor.FloorRouter(floor.fit(texts, labels, WORK.false_warning_cost))
-        rows = hashlib.sha256(json.dumps([texts, labels]).encode()).hexdigest()
-        self.revision = f"tfidf-logistic:{rows[:16]}"
+        trained = hashlib.sha256(json.dumps([texts, labels]).encode()).hexdigest()
+        self.revision = f"tfidf-logistic:{trained[:16]}:{code_digest(floor, Floor)}"
 
     def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
-        return {"revision": self.revision, "runtime": "numpy", "precision": "float64", "device": "cpu"}
+        return {"revision": self.revision, "runtime": FITTED_WITH, "precision": "float64", "device": "cpu"}
 
     def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
         return self.router.predict(state, asked)
@@ -356,13 +469,21 @@ class Rules(Voter):
 
     one_question = True
 
-    def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
-        return {"revision": "ends-on-question", "runtime": "tldrack", "precision": "exact", "device": "cpu"}
+    def __init__(self) -> None:
+        self.revision = f"rules:{code_digest(Rules, open_work, transcript)}"
 
-    def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
+    def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
+        return {"revision": self.revision, "runtime": "tldrack", "precision": "exact", "device": "cpu"}
+
+    @classmethod
+    def reads(cls, dataset: str, raw: Any) -> Any:
         if not isinstance(raw, Mapping):
             raise ValueError("the rules read a row's raw state")
-        says = open_work.asks_question(raw["request"]) if dataset == "intent" else transcript.ends_on_question(raw["hand_off"])
+        return raw["request" if dataset == "intent" else "hand_off"]
+
+    def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
+        text = self.reads(dataset, raw)
+        says = open_work.asks_question(text) if dataset == "intent" else transcript.ends_on_question(text)
         return {"answers": {name: {"noul": 1.0 if says else 0.0} for name in asked}}
 
 

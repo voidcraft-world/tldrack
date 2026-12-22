@@ -298,19 +298,22 @@ uv run laya-lab study report --run study1 --private      # --json for the aggreg
 - **A killed collection resumes.** Each answer is written as it comes, and a second `collect` asks only the rest. The
   file's first line is its fingerprint: model revision, runtime, precision, device, questions, ordered rows and code
   commit. If anything but the commit differs, the collection is refused: use a new run name. That includes a changed
-  holdout.
+  holdout. One run holds one revision of each voter, over every dataset and repeat.
 - **Hosted requests stop at 5 USD**, over every run together. `<data>/laya/evals/decisions/spend.jsonl` has one line
-  per request, charged at its most before it is sent. The file and the reasons: `laya_lab/decision_voters.py`.
+  per request, charged at its most before it is sent. A ledger that was cut, edited or deleted is refused, never read low.
+  The file and the reasons: `laya_lab/decision_voters.py`.
 - **Private rows never leave.** A hosted voter refuses `--private` before it opens a connection, and a digest in
   `laya_lab/decisions.py` pins the public cases it may send. Review any change before updating that pin.
 - **The report** follows § The win rule: misses, then skippable turns checked, each with its interval, then AUC and the
-  ⚠️ counts. A Laya checkpoint's ✅ is drawn at its own cut and every other system's at the code's.
+  ⚠️ counts. A Laya checkpoint's ✅ is drawn at its own live cut and every other system's at the code's. A row whose cut
+  was swept on these turns says so. There is no verdict where NEEDS YOU was never graded. A voter that has not
+  finished is listed with how far it is.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.
 
 A Kev voter needs no server of yours: § Kev, a second local decision model. A server you started yourself is an
-`endpoint` voter, and takes no gpu slot. Skip `laya-served` and `tfidf-floor` without a registered fine-tune. No weights or live thresholds change.
+`endpoint` voter, and takes no gpu slot. Use a trusted local server for private rows. Skip `laya-served` and `tfidf-floor` without a registered fine-tune. No weights or live thresholds change.
 
 The open-work test uses 200 invented closings. A separate provisional test uses the 24 long cases at
 v5 so every model sees the opening. One request asks the original question and six more about
@@ -324,7 +327,8 @@ for both Laya entries.
 - `refit` recalibrates that answer alone. `six` fits only the extra answers. `seven` uses all of them.
 - For Laya with Kev-4B, and each triple adding Kev-0.8B or the hosted voter, `mean` averages original probabilities,
   `stack` fits them and `panel` fits every answer across models. Laya uses the served model when available.
-- Every fit uses five folds within each set. The paired bootstrap compares a combination with its
+- Every fit uses five folds within each set, by row, for its AUC and ⚠️ counts. Its win-rule reading comes from ten
+  deals of whole conversations, each with its own cut (`decision_stats.nested_cv`). The paired bootstrap compares a combination with its
   strongest raw member on those rows. Intervals are exploratory across these many comparisons.
   The fitting and folds belong to `laya_lab/stack.py`.
 - For a simpler control, `inverse-read` uses one minus the probability of a completed answer worth reading.
