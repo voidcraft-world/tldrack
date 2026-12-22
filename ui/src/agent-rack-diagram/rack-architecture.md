@@ -355,7 +355,7 @@ flowchart TD
     mirror["plans.py mirror (bridge state)<br/>the last push · followers by lineage"]
     page["GET /plan/page<br/>sandboxed, no network"]
     card["Rack PLAN card<br/>count · chart · who holds what"]
-    plans["PLANS page<br/>every plan · START COORDINATOR · COORDINATOR+RUNNER · NEW · IMPORT"]
+    plans["PLANS page<br/>every plan, by directory · START COORDINATOR · COORDINATOR+RUNNER · NEW · IMPORT"]
     draft["a session's input<br/>the request, no Enter"]
     fresh["a new vc-N session<br/>AUTO, a saved directory, the request as its first prompt"]
     lead["lead status · spawn · close<br/>reconcile: a verified close is the tick"]

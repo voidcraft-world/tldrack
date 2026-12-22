@@ -24,6 +24,8 @@ describe('the PLANS page from a sealed rack', () => {
         await search.press('Escape');
         await page.getByText('first.html').waitFor();
         assert.equal(await page.locator('.plans__tile').count(), 2);
+        // Neither path is in a checkout, so each plan belongs to its own folder, and the two `docs` are told apart.
+        assert.deepEqual(await page.locator('.plans__dir b').allTextContents(), ['alpha/docs', 'beta/docs']);
     });
 
     test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and RUN AS launches into the trial on the picked model', async () => {

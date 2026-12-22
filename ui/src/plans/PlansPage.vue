@@ -2,7 +2,7 @@
 /**
  * PLANS: every plan the rack knows, in one place, with the three things an operator does to one.
  *
- * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
+ * - **Look**: plans are grouped by the directory they belong to (`plans-model.ts` `plan_directories`), and each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
  * - **Coordinator**: START COORDINATOR starts a coordinator that already has the plan, so it does not ask for one. It
  *   starts an agent on an account, so it takes two presses: the first opens RUN AS, the second picks the model
@@ -48,8 +48,9 @@ import {
     initial_directory,
     initial_target,
     lead_plan_request,
-    matching_plans,
+    matching_directories,
     offers_lead_runner,
+    plan_directories,
     plan_tiles,
     run_as_options,
     type PlanSessionRow,
@@ -129,22 +130,23 @@ onBeforeUnmount(() => {
 });
 
 const all_tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
+const all_directories = computed(() => plan_directories(all_tiles.value));
 const total = computed(() => all_tiles.value.running.length + all_tiles.value.finished.length);
 const query = ref('');
 const searching = computed(() => query.value.trim() !== '');
-const done_open = ref(false);
-const tiles = computed(() => ({
-    running: matching_plans(all_tiles.value.running, query.value),
-    finished: matching_plans(all_tiles.value.finished, query.value),
-}));
-const matches = computed(() => tiles.value.running.length + tiles.value.finished.length);
+/** The directories whose DONE list is open. */
+const done_open = ref(new Set<string>());
+const directory_groups = computed(() => matching_directories(all_directories.value, query.value));
+const matches = computed(() => directory_groups.value.reduce((sum, group) => sum + group.running.length + group.finished.length, 0));
 watch(query, () => {
     arm.disarm();
     run_as.value = null;
 });
 
-function remember_done(event: Event): void {
-    if (!searching.value && event.currentTarget instanceof HTMLDetailsElement) done_open.value = event.currentTarget.open;
+function remember_done(path: string, event: Event): void {
+    if (searching.value || !(event.currentTarget instanceof HTMLDetailsElement)) return;
+    if (event.currentTarget.open) done_open.value.add(path);
+    else done_open.value.delete(path);
 }
 
 /** The plan whose RUN AS row is open, and which of its two buttons opened it. */
@@ -476,10 +478,13 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
 
         <p v-else-if="!matches" class="plans__empty" role="status">No plans match your search.</p>
 
-        <section v-if="tiles.running.length > 0" class="plans__group" aria-label="Plans still running">
-            <h2 class="plans__h fui-techtext">IN PROGRESS · {{ tiles.running.length }}</h2>
-            <div class="plans__grid">
-                <article v-for="tile in tiles.running" :key="tile.plan.key" class="plans__tile">
+        <section v-for="group in directory_groups" :key="group.path" class="plans__group" :aria-label="`Plans in ${group.label}`">
+            <h2 class="plans__dir">
+                <b>{{ group.label }}</b><span class="plans__dir-path" :title="group.path">{{ group.path }}</span
+                ><span v-if="group.running.length > 0" class="plans__h fui-techtext">IN PROGRESS · {{ group.running.length }}</span>
+            </h2>
+            <div v-if="group.running.length > 0" class="plans__grid">
+                <article v-for="tile in group.running" :key="tile.plan.key" class="plans__tile">
                     <PlanCard :card="tile.card" :origin="bridge_origin()" />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
@@ -550,38 +555,43 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                     </div>
                 </article>
             </div>
-        </section>
 
-        <details v-if="tiles.finished.length > 0" class="plans__group" :open="searching || done_open" @toggle="remember_done">
-            <summary class="plans__h fui-techtext">DONE · {{ tiles.finished.length }}</summary>
-            <div class="plans__grid">
-                <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
-                    <PlanCard :card="tile.card" :origin="bridge_origin()" />
-                    <div class="plans__meta" :title="tile.plan.path">
-                        <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
-                        ><span>pushed {{ tile.pushed }}</span>
-                    </div>
-                    <div class="plans__acts">
-                        <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
-                            COPY PATH
-                        </button>
-                        <button
-                            type="button"
-                            class="plans__btn plans__btn--quiet"
-                            :class="{ 'plans__btn--armed': armed('forget', tile) }"
-                            :title="
-                                armed('forget', tile)
-                                    ? 'Press again to drop it from this list'
-                                    : 'Drop it from this list. The file is not touched.'
-                            "
-                            @click="forget_plan(tile)"
-                        >
-                            {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
-                        </button>
-                    </div>
-                </article>
-            </div>
-        </details>
+            <details
+                v-if="group.finished.length > 0"
+                class="plans__done"
+                :open="searching || done_open.has(group.path)"
+                @toggle="remember_done(group.path, $event)"
+            >
+                <summary class="plans__h fui-techtext">DONE · {{ group.finished.length }}</summary>
+                <div class="plans__grid">
+                    <article v-for="tile in group.finished" :key="tile.plan.key" class="plans__tile">
+                        <PlanCard :card="tile.card" :origin="bridge_origin()" />
+                        <div class="plans__meta" :title="tile.plan.path">
+                            <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
+                            ><span>pushed {{ tile.pushed }}</span>
+                        </div>
+                        <div class="plans__acts">
+                            <button type="button" class="plans__btn" title="Copy the plan file's path" @click="copy_path(tile)">
+                                COPY PATH
+                            </button>
+                            <button
+                                type="button"
+                                class="plans__btn plans__btn--quiet"
+                                :class="{ 'plans__btn--armed': armed('forget', tile) }"
+                                :title="
+                                    armed('forget', tile)
+                                        ? 'Press again to drop it from this list'
+                                        : 'Drop it from this list. The file is not touched.'
+                                "
+                                @click="forget_plan(tile)"
+                            >
+                                {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
+                            </button>
+                        </div>
+                    </article>
+                </div>
+            </details>
+        </section>
     </div>
 </template>
 
@@ -737,6 +747,39 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
 
 .plans__group {
     min-width: 0;
+}
+/* The directory a group belongs to: its name first, then the whole path, which gives way before the count does. */
+.plans__dir {
+    display: flex;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin: 10px 2px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid color-mix(in srgb, var(--fui-accent) 30%, transparent);
+    font-size: 1rem;
+    font-weight: 400;
+}
+.plans__dir b {
+    flex: none;
+    max-width: 60%;
+    color: var(--fui-text);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.plans__dir-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8rem;
+    color: var(--fui-text-dim);
+}
+.plans__dir .plans__h {
+    flex: none;
+    margin: 0 0 0 auto;
+}
+.plans__done {
+    margin-top: 10px;
 }
 .plans__h {
     margin: 6px 2px 10px;
