@@ -2544,7 +2544,13 @@ def build_status_handler(
             if name is None:
                 return 409, {"ok": False, "error": "no free session name is left", "text": text}
             status, body = spawn_session_now(
-                name, profile_id, text, lambda: profiles.prepare_lineage(None), "PLANS page", auto=True, cwd=cwd
+                name,
+                profile_id,
+                text,
+                lambda: {**profiles.prepare_lineage(None), "purpose": "plan"},
+                "PLANS page",
+                auto=True,
+                cwd=cwd,
             )
         if status >= 400:
             return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
