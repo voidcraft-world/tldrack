@@ -42,6 +42,7 @@ FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtu
 FOREIGN = "FOREIGN-BYTES"
 #: Built here, so that this file holds nothing shaped like a token.
 TOKEN = "gh" + "p_" + "a1B2" * 9
+KEY, KEY_2 = "abc123" + "def456ghi789", "zyx987" + "wvu654tsr321"
 BASE = "".join(f"line {n}\n" for n in range(1, 41))
 
 
@@ -88,6 +89,7 @@ class Agent:
         uuid = f"entry-{next(self.ids)}"
         stamp = datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).isoformat()
         entry = {"type": kind, "uuid": uuid, "sessionId": self.conversation, "timestamp": stamp, "message": {"content": content}}
+        entry["cwd"] = str(self.cwd)
         entry["message"] |= more.pop("message", {})
         with self.transcript.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({**entry, **more}, ensure_ascii=False) + "\n")
@@ -694,6 +696,68 @@ def test_a_record_that_cannot_be_read_is_not_a_record_of_nothing(rack: Rack, mon
     assert rack.offer()["state"] == "narrow"
 
 
+def test_an_unseen_write_during_a_shell_command_is_not_ours(rack: Rack) -> None:
+    a = rack.agent()
+    rack.agent("rs-dev-b", B)  # no transcript: what it wrote while the command ran is in the command's own diff
+    a.ask("Change line 20")
+    a.shell_edit("src/rename.ts", "line 20", FOREIGN)
+    a.say("Changed.")
+    offer = rack.offer()
+    assert offer["state"] == "narrow" and FOREIGN not in json.dumps(offer)
+    a.ask("Commit it")
+    a.commit("-a")
+    a.say("Committed.")
+    assert [one["target"]["scope"] for one in rack.offer()["choices"]] == ["reply"]
+
+
+def test_another_sessions_subagent_is_unseen_too(rack: Rack) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    a.ask("Change it")
+    a.shell_edit("src/rename.ts", "line 20", "line twenty")
+    b.say("Not started.")
+    a.say("Changed.")
+    assert rack.offer()["state"] == "ready", "its whole record is read, and it wrote nothing"
+    b.call("Agent", {"prompt": "Do it"})
+    b.say("Started.")
+    a.ask("Change more")
+    a.shell_edit("src/rename.ts", "line 3\n", f"{FOREIGN}\n")
+    a.say("Changed.")
+    assert rack.offer()["state"] == "narrow"
+
+
+def test_a_session_that_started_after_the_command_did_not_write_during_it(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Change line 20")
+    a.shell_edit("src/rename.ts", "line 20", "line twenty")
+    a.say("Changed.")
+    pinned = rack.pin()
+    rack.agent("rs-dev-b", B).row["created_at"] = time.time() + 5
+    assert check_freshness(rack.sources, pinned.packet["target"], pinned.digest)["state"] == "current"
+    assert "+line twenty" in texts(rack.pin(), "change")["src/rename.ts"]
+
+
+@pytest.mark.parametrize("here", [True, False])
+def test_an_old_record_too_long_to_read_leaves_its_part_of_a_commit_out(
+    rack: Rack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, here: bool
+) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B, cwd=rack.repo if here else tmp_path)
+    b.ask("Do the other thing")
+    if here:
+        b.edit("src/board.ts", "line 9\n", f"{FOREIGN}\n")
+    else:  # a long session of another repository is nobody here
+        (rack.repo / "src/board.ts").write_text(BASE.replace("line 9\n", "line nine\n"), encoding="utf-8")
+    b.say("x" * 20_000)
+    b.row["live"] = False
+    os.utime(b.transcript, (time.time() - 900, time.time() - 900))
+    monkeypatch.setattr(evidence, "CLAIMS_MAX_BYTES", 10_000)
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.commit("-a")
+    a.say("Changed.")
+    assert omitted(rack.pin()) == ({("src/board.ts", "unrelated")} if here else set())
+
+
 def test_a_session_that_comes_or_goes_does_not_make_a_commit_stale(rack: Rack) -> None:
     a = rack.agent()
     a.ask("Change line 20")
@@ -960,7 +1024,24 @@ def test_a_secret_in_a_long_command_does_not_survive_its_cut(rack: Rack) -> None
 
 
 @pytest.mark.parametrize(
-    "unit", ["a", "a.", "a-", "eyJ-", "token", "token=", "token='", "PRIVATE KEY ", "a://", "basic ", "<<x\n"]
+    "unit",
+    [
+        "a",
+        "a.",
+        "a-",
+        "eyJ-",
+        "token",
+        "token=",
+        "token='",
+        "token=&",
+        "password=",
+        "password='",
+        'token="a ',
+        "PRIVATE KEY ",
+        "a://",
+        "basic ",
+        "<<x\n",
+    ],
 )
 def test_a_file_of_anything_is_scrubbed_in_time(unit: str) -> None:
     text = "-----BEGIN " + (unit * evidence.FILE_MAX_BYTES)[: evidence.FILE_MAX_BYTES // 4] + "("
@@ -997,9 +1078,14 @@ def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
     "line",
     [
         'password: "hunter2-and-more"',
-        '"client_secret": "abcdef123456"',
-        "SESSION_TOKEN=abc123def456ghi789",
-        "https://example.com/?token=abc123def456ghi789&page=2",
+        '"client_secret": "' + KEY[:12] + '"',
+        f"SESSION_TOKEN={KEY}",
+        f"https://example.com/?token={KEY}&page=2",
+        f"https://example.com/cb?token={KEY}&access_token={KEY_2}",
+        f"https://example.com/cb?token_type=bearer&access_token={KEY_2}",
+        f'auth: "send access_token={KEY_2} with it"',
+        "AUTH_PASSWORD=hunter2",
+        'private_key_passphrase = "several words 4 here"',
         "password=hunter2",
         "DB_PASSWORD: s3cr3t!x",
         'password: "$tr0ng-one"',
@@ -1015,7 +1101,7 @@ def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
 )
 def test_what_looks_like_a_secret_goes(line: str) -> None:
     clean = scrub(line)
-    assert evidence.REDACTED in clean
+    assert evidence.REDACTED in clean and KEY[:12] not in clean and KEY_2 not in clean and "hunter2" not in clean
     assert scrub(clean) == clean
 
 

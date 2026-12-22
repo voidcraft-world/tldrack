@@ -28,8 +28,9 @@ says that they are not all of it. A file that changed during the turn and that n
 
 NOTHING FOREIGN GOES IN. Where another session wrote in the same file, only the changed lines are shown, with no context,
 and in a commit only the hunks this conversation wrote. In a shared checkout every file of a commit is held to that,
-claimed by somebody or not: a session whose transcript is not read claims nothing. The rest is an omission with a path
-and no text.
+claimed by somebody or not: a session whose transcript is not read claims nothing. Nor is a Bash command's diff proof while
+such a session, or another session's subagent, may have been writing: the diff is of the files, not of the command. The
+rest is an omission with a path and no text.
 
 WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its checklist, git objects of its checkout,
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
@@ -59,7 +60,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, BinaryIO
 
 from tldrack.checklists import ITEM_ID, LINEAGE, WRITTEN_MARK, ChecklistStore
 from tldrack.checkouts import checkout_root
@@ -209,18 +210,18 @@ _KNOWN_TOKEN = re.compile(
     r"|tskey-[\w-]{16,}|(?<!-)eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?|\d{8,10}:AA[\w-]{33})"
 )
 _BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE)
-_ASSIGNED = re.compile(
-    r"((?:token|secret|passw(?:or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))[\w.-]{0,64}"
-    r"(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20})"
-    r"(\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'|[^\s\"'`,;(){}\[\]<>\\]{6,})",
-    re.IGNORECASE,
-)
-_PASSWORD = re.compile(r"passw|passphrase", re.IGNORECASE)
+_KEY = r"(?:token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))"
+_NAMED = r"[\w.-]{0,64}(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20}"
+_QUOTED = r"\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'"
+# Three passes over the whole text, so that what one steps over (words in quotes, the rest of a query string) is still read
+# by the next. A name is found by the word itself, never by what stands before it: `AUTH_PASSWORD` is a password.
+_PASSWORD = re.compile(rf"((?:passw(?:or)?d|passphrase){_NAMED})({_QUOTED}|[^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
+_KEY_QUOTED = re.compile(rf"({_KEY}{_NAMED})({_QUOTED})", re.IGNORECASE)
+_KEY_BARE = re.compile(rf"({_KEY}{_NAMED})([A-Za-z0-9_+/=-]{{16,}})", re.IGNORECASE)
 #: A value that is only a place for one: `${NAME}`, `<your password>`, `{{ name }}`, `%(name)s`.
 _TEMPLATE = re.compile(r"\$\{?\w+\}?|<[^<>]+>|\{\{[^{}]*\}\}|\{\w*\}|%\(\w+\)s|%\w+%|%s")
 #: A value read from somewhere else: `config.password2`, `process.env.DB_PASSWORD_1`.
 _LOOKUP = re.compile(r"(?:process|os|self|this|config|settings|options|opts|env|req|request|args|props)(?:\.\w+)+")
-_KEYLIKE = re.compile(r"[A-Za-z0-9_+/=-]{16,}")
 _LONG = re.compile(r"(?<![\w+/=.-])[A-Za-z0-9+/_=-]{32,}(?![\w+/=-])")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 _HEX = re.compile(r"[0-9a-f]+", re.IGNORECASE)
@@ -232,31 +233,31 @@ def _bits(text: str) -> float:
     return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
 
-def _assigned(match: re.Match[str]) -> str:
+def _in_quotes(name: str, value: str, *, words: bool) -> str:
+    """A quoted value without its text. `words`: more than one word is prose, and stays."""
+    mark = value[: len(value) - len(value.lstrip("\\")) + 1]
+    inner = value[len(mark) : -1].rstrip("\\")
+    rest = inner.replace(REDACTED, "").strip()
+    prose = words and any(char.isspace() for char in rest)
+    kept = prose or _TEMPLATE.fullmatch(inner) or rest.lower() in ("", "bearer", "basic", "token")
+    return f"{name}{mark}{inner if kept else REDACTED}{value[len(mark) + len(inner) :]}"
+
+
+def _password(match: re.Match[str]) -> str:
     name, value = match.group(1), match.group(2)
-    password = _PASSWORD.match(name) is not None
-    quoted = re.match(r"\\*[\"']", value)
-    if quoted:
-        mark = quoted.group()
-        inner = value[len(mark) : -1].rstrip("\\")
-        rest = inner.replace(REDACTED, "").strip()
-        words = any(char.isspace() for char in rest) and not password
-        kept = _TEMPLATE.fullmatch(inner) or words or rest.lower() in ("", "bearer", "basic", "token")
-        return match.group() if kept else f"{name}{mark}{REDACTED}{mark}"
-    after = match.string[match.end() : match.end() + 1]
-    if password:
-        plain = (
-            _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or after in ("(", "[") or re.fullmatch(r"[A-Za-z_.]+", value)
-        )
-        return match.group() if plain else f"{name}{REDACTED}"
-    key = _KEYLIKE.match(value)
-    if key is None:
-        return match.group()
-    after = (value[key.end() :] + after)[:2]
+    if value[0] in "\\\"'":
+        return _in_quotes(name, value, words=False)
+    called = match.string[match.end() : match.end() + 1] in ("(", "[")
+    code = called or _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or re.fullmatch(r"[A-Za-z_.]+", value)
+    return match.group() if code else f"{name}{REDACTED}"
+
+
+def _bare_key(match: re.Match[str]) -> str:
+    value, after = match.group(2), match.string[match.end() : match.end() + 2]
     code = after[:1] in ("(", "[") or re.match(r"\.\w", after)
-    if code or not re.search(r"\d", key.group()) or not re.search(r"[A-Za-z]", key.group()):
+    if code or not re.search(r"\d", value) or not re.search(r"[A-Za-z]", value):
         return match.group()
-    return f"{name}{REDACTED}{value[key.end() :]}"
+    return f"{match.group(1)}{REDACTED}"
 
 
 def _long(match: re.Match[str]) -> str:
@@ -285,7 +286,9 @@ def scrub(text: str) -> str:
     text = _USERINFO.sub(lambda m: f"{m.group(1)}{REDACTED}@", text)
     text = _KNOWN_TOKEN.sub(REDACTED, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
-    return _LONG.sub(_long, _ASSIGNED.sub(_assigned, text))
+    text = _PASSWORD.sub(_password, text)
+    text = _KEY_QUOTED.sub(lambda m: _in_quotes(m.group(1), m.group(2), words=True), text)
+    return _LONG.sub(_long, _KEY_BARE.sub(_bare_key, text))
 
 
 _SECRET_PATH = re.compile(
@@ -484,6 +487,8 @@ class _Record:
 
     edits: list[_Edit] = field(default_factory=list)
     commands: list[_Command] = field(default_factory=list)
+    #: When it started a subagent: what one writes is in a transcript of its own, and it may outlive the call.
+    delegated: list[float] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -503,12 +508,30 @@ class _Turn:
     partial: bool
 
 
+def _open_regular(path: str, dir_fd: int | None = None) -> BinaryIO:
+    """A regular file to read, never through a link and never waiting on a pipe."""
+    handle = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd), "rb")
+    if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        return handle
+    handle.close()
+    raise OSError("not a regular file")
+
+
+def _mentions(path: str, needles: Sequence[bytes]) -> bool:
+    """Whether a file holds one of `needles`, read a piece at a time."""
+    longest, held = max(map(len, needles)), b""
+    with _open_regular(path) as handle:
+        while piece := handle.read(1024 * 1024):
+            held += piece
+            if any(needle in held for needle in needles):
+                return True
+            held = held[-longest:]
+    return False
+
+
 def _tail(path: str, most: int) -> tuple[list[bytes], bool]:
     """A transcript's last complete lines, and whether its start was left out."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise OSError("not a regular file")
+    with _open_regular(path) as handle:
         start = max(0, handle.seek(0, os.SEEK_END) - most)
         handle.seek(start)
         data = handle.read(most)
@@ -552,6 +575,8 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
                 continue
             if block.get("type") == "tool_use" and isinstance(block.get("id"), str) and block["id"] not in seen:
                 seen.add(block["id"])
+                if block.get("name") in ("Agent", "Task"):
+                    record.delegated.append(when)
                 given = block.get("input")
                 calls[block["id"]] = (at, block.get("name"), given if isinstance(given, dict) else {}, when)
             elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
@@ -709,9 +734,7 @@ def _read_inside(root: str, rel: str) -> bytes | None:
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
-        with os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise OSError("not a regular file")
+        with _open_regular(parts[-1], fd) as handle:
             data = handle.read(FILE_MAX_BYTES + 1)
         if len(data) > FILE_MAX_BYTES:
             raise OSError("too large")
@@ -790,56 +813,74 @@ class _Commit:
 class _Others:
     """What other sessions did in this checkout, as far as their own transcripts say: paths and times, never text."""
 
-    #: Another live session works in the same checkout, one wrote there during the turn, or one's record of that time
-    #: could not be read: then nobody can say that it did not.
+    #: Another live session works in the same checkout, one wrote there during the turn, or one may have, unseen.
     shared: bool = False
     wrote: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     commits: list[tuple[float, float]] = field(default_factory=list)
+    #: Times in which a session of this checkout may have written what no record here shows: it has no transcript, the part
+    #: is past what is read, or its subagent was at work.
+    unseen: list[tuple[float, float]] = field(default_factory=list)
 
 
 def _others(sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: _Session, turn: _Turn) -> _Others:
-    others, began = _Others(), turn.began
-    if session.root is None:
+    others, began, root = _Others(), turn.began, session.root
+    if root is None:
         return others
-    beside = set()
+    #: Session → since when it is here. A session that started later wrote nothing before.
+    beside: dict[object, float] = {}
     for row in rows:
-        if row.get("live", True) and _lineage_of(row) != session.lineage and _workspace(row)[0] == session.root:
-            others.shared = True
-            beside.add(row.get("session"))
+        if row.get("live", True) and _lineage_of(row) != session.lineage and _workspace(row)[0] == root:
+            created = row.get("created_at")
+            beside[row.get("session")] = float(created) if isinstance(created, (int, float)) else 0.0
+    paths = sources.transcripts.paths()
+    others.unseen += [(since, math.inf) for name, since in beside.items() if name not in paths]
     # A session that has ended is in no live row and may still have written here during the turn; before it, too, when the
     # turn committed what it found.
     committed = any(COMMIT_COMMAND_RE.search(command.command) for command in turn.commands)
-    needle = json.dumps(session.root, ensure_ascii=False)[1:-1].encode("utf-8")
-    for name, path in sources.transcripts.paths().items():
-        if name == session.name or path == session.transcript:
-            continue
-        try:
-            recent = name in beside or os.stat(path).st_mtime >= began
-            if not recent and not committed:
-                continue
-            lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
-        except FileNotFoundError:
-            continue  # cleaned up long after it was written
-        except OSError:
-            others.shared = True
-            continue
-        if clipped and recent:
-            stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines) if entry)
-            others.shared |= next((stamp for stamp in stamps if stamp is not None), math.inf) > began
-        if name not in beside and not any(needle in line for line in lines):
-            continue
-        # A result names the file; the call it answers may hold only a relative command.
-        record = _record_of(
-            parse_entries([line for line in lines if needle in line or b'"tool_use"' in line or b'"tool_result"' in line])
-        )
-        for edit in record.edits:
-            rel = _inside(session.root, edit.path)
-            if rel is not None:
-                others.wrote.setdefault(rel, []).append((edit.began, edit.ended))
-                others.shared |= edit.ended >= began
-        if name in beside:
-            others.commits += [(c.began, c.ended) for c in record.commands if COMMIT_COMMAND_RE.search(c.command)]
+    for name, path in paths.items():
+        if name != session.name and path != session.transcript:
+            _other(others, path, root, beside.get(name), began, committed=committed)
+    others.shared |= bool(beside) or any(until > began for _, until in others.unseen)
     return others
+
+
+def _other(others: _Others, path: str, root: str, since: float | None, began: float, *, committed: bool) -> None:
+    """One other session's transcript, folded into `others`. `since`: when a live session of this checkout started."""
+    here = json.dumps(root, ensure_ascii=False)[1:-1].encode("utf-8")
+    needles = (here + b'"', here + b"/")
+    try:
+        until = math.inf if since is not None else os.stat(path).st_mtime
+        if until < began and not committed:
+            return
+        lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
+        known = since is not None or _mentions(path, needles)
+    except FileNotFoundError:
+        if since is not None:
+            others.unseen.append((since, math.inf))
+        return  # else cleaned up, long after it was written
+    except OSError:
+        others.unseen.append((since or 0.0, math.inf))
+        return
+    if not known:
+        return  # it never was in this checkout
+    if clipped:
+        stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines) if entry)
+        others.unseen.append((0.0, min(until, next((stamp for stamp in stamps if stamp is not None), math.inf))))
+    # A result names the file; the call it answers may hold only a relative command.
+    record = _record_of(
+        parse_entries([line for line in lines if here in line or b'"tool_use"' in line or b'"tool_result"' in line])
+    )
+    wrote = False
+    for edit in record.edits:
+        rel = _inside(root, edit.path)
+        if rel is not None:
+            wrote = True
+            others.wrote.setdefault(rel, []).append((edit.began, edit.ended))
+            others.shared |= edit.ended >= began
+    if since is not None or wrote:
+        others.unseen += [(start, until) for start in record.delegated]
+    if since is not None:
+        others.commits += [(c.began, c.ended) for c in record.commands if COMMIT_COMMAND_RE.search(c.command)]
 
 
 # ── The capture ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1003,7 +1044,7 @@ class _Work:
         self.dirty = self._status() if session.git else {}
         self.unclear_commit = False
         #: Whether a commit's files are held to what this conversation wrote (module note § NOTHING FOREIGN GOES IN).
-        self.strict = self.others.shared if strict is None else strict
+        self.strict = (self.others.shared or bool(self.others.unseen)) if strict is None else strict
 
     def _ask(self, *args: str) -> str | None:
         out = self._git(self.root, *args) if self.session.git else None
@@ -1200,8 +1241,10 @@ class _Work:
         return now
 
     def _mixed(self, path: str, edit: _Edit) -> bool:
-        """Claude Code compares the files around a Bash call: another session's write in that time is in there too."""
-        return edit.bash and any(a <= edit.ended and b >= edit.began for a, b in self.others.wrote.get(path, ()))
+        """Claude Code compares the files around a Bash call: another session's write in that time is in there too, and
+        one that nobody recorded cannot be told from the command's own."""
+        times = (*self.others.wrote.get(path, ()), *self.others.unseen)
+        return edit.bash and any(a <= edit.ended and b >= edit.began for a, b in times)
 
     def _beside(self, path: str, before: str | None, now: str | None) -> bool:
         """Whether the file held uncommitted changes that are not this turn's: what is left once the turn's come off is
@@ -1303,7 +1346,7 @@ class _Work:
         for path in named[NAMED_TESTS_MAX:]:
             self.into.runs.leave_out("test", self._label(path), "too_large")
         for path in named[:NAMED_TESTS_MAX]:
-            swept = self.others.shared and any(path in commit.files for commit in commits)
+            swept = self.strict and any(path in commit.files for commit in commits)
             if swept or path in self.others.wrote or path in (self.dirty or ()):
                 # Not what ran, or not ours to show: the committed text may hold what another session wrote.
                 self.into.runs.leave_out("test", self._label(path), "unrelated" if self.others.shared else "missing")
