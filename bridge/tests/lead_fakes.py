@@ -404,9 +404,10 @@ def ok(result):
     return body
 
 
-def launch_and_start(service: LeadService, fake: FakeBridge, steps=("S1", "S2", "S3"), parallel=3) -> tuple[str, str]:
-    """A launched lead with a run of independent ship steps. Returns (lead session, run id)."""
-    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+def launch_and_start(service: LeadService, fake: FakeBridge, steps=("S1", "S2", "S3"), parallel=3, **pair) -> tuple[str, str]:
+    """A launched lead with a run of independent ship steps; `pair` is the launch's own model keys.
+    Returns (lead session, run id)."""
+    lead = ok(service.handle("launch", {"profile": "auto", **pair}, None))["session"]
     run_id = ok(service.handle("start", {"title": "T", "plan_text": "# plan", "parallel": parallel}, lead))["run"]
     ok(service.handle("step", {"steps": [{"id": s, "title": f"step {s}", "brief": "do it"} for s in steps]}, lead))
     return lead, run_id

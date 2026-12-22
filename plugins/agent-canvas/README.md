@@ -77,8 +77,11 @@ No keys of its own. It reads two things the bridge provides:
 
 ## The rack strip
 
-The Canvas pane puts the 3D office first. **FOR YOU** below it pools the operator's tasks across
-sessions. Select a live session to open its terminal, press a task to open it where the task was asked
+The Canvas pane puts the 3D office first. When the focused lead needs an answer, **DECISIONS**
+appears just below the office, above **FOR YOU**. Numbered choices such as (1) and (2) each start
+on a new line in the card and its pop-out.
+
+**FOR YOU** pools the operator's tasks across sessions. Select a live session to open its terminal, press a task to open it where the task was asked
 (the terminal pages back to the request and marks its text; `bridge/tldrack/index_patch.py` owns how),
 press the ▸ beside an item for the preceding reply excerpt, or tick the box to record completion. The box beside a session's name ticks every open task
 shown under it at once. A tick sends nothing to the agent. Undo an accidental tick under Completed today. The counts cover all open
@@ -97,10 +100,10 @@ with 75% of the available width. Drag the vertical divider to change that share;
 on this device. Double-click or Home resets it to 75%; Left/Right adjusts the focused divider.
 `ui/src/agent-rack/CanvasDetailsRow.vue` owns that split, and both resize directions share pointer
 capture through `useCanvasPointerDrag.ts`.
-Decision and next-step cards follow, then the Canvas document. An empty document takes no space.
+Plan and next-step cards follow, then the Canvas document. An empty document takes no space.
 MAP hides only the map; UNDER / COLUMN / OFF controls placement. Scrollbars stay hidden.
 
-The handle below the office, compact row and document resizes that section's height. Heights persist
+Drag the bottom handle of the office, FOR YOU, recent merges, compact row or document to resize it. Heights persist
 on this device across session changes and reloads. Double-click or Home resets a section; Up/Down
 adjusts the focused handle. `ui/src/agent-rack/CanvasResizableSection.vue` owns the gesture and storage;
 `canvas-sections.ts` owns the limits. The office starts larger; the activity row fits its contents by default.

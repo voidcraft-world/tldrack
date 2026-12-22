@@ -41,12 +41,63 @@ test('switching decisions cancels the previous confirmation and sends only the s
     await keep.trigger('click');
     expect(keep.text()).toBe('KEEP?');
     const [first, second] = view.findAll('.lead__btn--option');
+    const confirm = view.get('.lead__confirm');
+    expect(confirm.attributes('disabled')).toBeDefined();
+    expect(first.attributes('aria-label')).toBe('1. A');
     await first.trigger('click');
     expect(keep.text()).toBe('KEEP');
+    expect(first.attributes('aria-pressed')).toBe('true');
     await second.trigger('click');
+    await second.trigger('click');
+    expect(first.attributes('aria-pressed')).toBe('false');
+    expect(second.attributes('aria-pressed')).toBe('true');
+    expect(confirm.text()).toBe('Confirm #2');
     expect(view.emitted('decide')).toBeUndefined();
-    await second.trigger('click');
+    await confirm.trigger('click');
+    expect(confirm.attributes('disabled')).toBeDefined();
     expect(view.emitted('decide')).toEqual([[{ verb: 'answer', key: 'd2', kind: 'option', answer: 'B' }]]);
+});
+
+test('a non-blocking choice offers KEEP and sends the original option unchanged', async () => {
+    const option = 'Enable search for 10% of active accounts';
+    const choice = { ...decision, options: ['Internal only', option] };
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [choice], frozen: false } });
+    const rows = view.findAll('.lead__btn--option');
+    const confirm = view.get('.lead__confirm');
+    expect(view.get('.lead__legend').text()).toContain('3 answers');
+    expect(rows[0].text()).toContain('Keep the current assumption');
+    await rows[0].trigger('click');
+    await confirm.trigger('click');
+    expect(view.emitted('decide')?.[0]).toEqual([{ verb: 'answer', key: decision.key, kind: 'keep' }]);
+    await rows[2].trigger('click');
+    await confirm.trigger('click');
+    expect(view.emitted('decide')?.[1]).toEqual([{ verb: 'answer', key: decision.key, kind: 'option', answer: option }]);
+});
+
+test('an unchanged poll retains the pick, but replacement, hiding, deferral and freezing clear it', async () => {
+    const choice = { ...decision, blocking: true, options: ['A', 'B'] };
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [choice], frozen: false } });
+    const pick = () => view.get('.lead__btn--option').trigger('click');
+    const disabled = () => view.get('.lead__confirm').attributes('disabled') !== undefined;
+    await pick();
+    await view.setProps({ decisions: [{ ...choice, options: [...choice.options] }] });
+    expect(disabled()).toBe(false);
+    await view.setProps({ decisions: [{ ...choice, options: ['B', 'A'] }] });
+    expect(disabled()).toBe(true);
+    await pick();
+    await view.setProps({ decisions: [] });
+    await view.setProps({ decisions: [choice] });
+    expect(disabled()).toBe(true);
+    await pick();
+    await view.get('.lead__acts .lead__btn--quiet').trigger('click');
+    expect(disabled()).toBe(true);
+    await pick();
+    expect(view.find('.lead__defer').exists()).toBe(false);
+    await view.setProps({ frozen: true });
+    expect(disabled()).toBe(true);
+    await view.setProps({ frozen: false });
+    expect(disabled()).toBe(true);
+    expect(view.emitted('decide')).toBeUndefined();
 });
 
 test('empty and frozen answers are blocked, text is trimmed and defer is a separate action', async () => {
@@ -112,4 +163,27 @@ test('long detail can be expanded and newly received text starts collapsed', asy
     expect(view.get('button').attributes('aria-expanded')).toBe('false');
     await view.setProps({ lines: 0 });
     expect(view.find('button').exists()).toBe(false);
+});
+
+test('the canvas and pop-out break inline lists into lines without changing ordinary prose', async () => {
+    const question = {
+        ...decision, title: 'Which? (1) Files (2) Database',
+        detail: 'Options: (1) Files at v1.2 (2) Database (3) Other\nSee note (7) for costs.',
+        assumption: 'Local • One copy • No sync',
+    };
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [question], frozen: false } });
+    const items = (selector: string) => view.get(selector).findAll('[role=listitem]').map((item) => item.text());
+    expect(items('.lead__title')).toEqual(['(1) Files', '(2) Database']);
+    expect(items('.lead__stance')).toEqual(['• One copy', '• No sync']);
+    const detail = ['(1) Files at v1.2', '(2) Database', '(3) Other\nSee note (7) for costs.'];
+    expect(items('.xt__body')).toEqual(detail);
+    expect(view.get('.xt__body').text()).toBe(question.detail);
+    await view.setProps({ reader: true });
+    expect(items('.xt__body')).toEqual(detail);
+    await view.setProps({ decisions: [{ ...question, detail: '1) <b>Now</b> 2) Later' }] });
+    expect(items('.xt__body')).toEqual(['1) <b>Now</b>', '2) Later']);
+    expect(view.find('.xt__body b').exists()).toBe(false);
+    await view.setProps({ decisions: [{ ...question, detail: 'See (1) above and section 2.4.' }] });
+    expect(view.get('.xt__body').text()).toBe('See (1) above and section 2.4.');
+    expect(items('.xt__body')).toEqual([]);
 });

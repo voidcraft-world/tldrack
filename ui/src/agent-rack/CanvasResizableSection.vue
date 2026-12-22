@@ -61,7 +61,7 @@ onBeforeUnmount(() => observer?.disconnect());
             minHeight: default_height === 'auto' ? `${CANVAS_SECTION_LIMITS[section].min}px` : undefined,
         }"
     >
-        <div class="canvas-section__body"><slot /></div>
+        <div class="canvas-section__body"><slot :resized="height !== null" /></div>
         <button
             class="canvas-section__grip"
             type="button"

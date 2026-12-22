@@ -315,7 +315,7 @@ def cli_offers_permission(kind: object, mode: object, help_text: object) -> bool
 
 
 # -- LAUNCH MODELS -------------------------------------------------------------
-#: A launch may name the model its agent runs on, and a WEAKER one for everything
+#: A launch may name the model its agent runs on, and one NO STRONGER for everything
 #: that agent delegates in process (its subagents, workflow agents, teammates).
 #: Claude only: a Codex profile's model is its own `args` (`-m …`).
 #: - `model` rides as `--model`, after the profile's args, like a permission mode.
@@ -328,7 +328,7 @@ def cli_offers_permission(kind: object, mode: object, help_text: object) -> bool
 #:   denies forks itself (`lead/service.py` `hook_tool`).
 #: - Both are stamped on the session (`MODEL_OPTION`, `SUBAGENT_MODEL_OPTION`) and
 #:   replayed by a restore, so a capped agent never comes back uncapped.
-#: Families, weakest first. "Weaker" is a strictly lower index.
+#: Families, weakest first. "Stronger" is a strictly higher index.
 MODEL_FAMILIES = ("haiku", "sonnet", "opus", "fable")
 LAUNCH_MODEL_ID_RE = re.compile(r"claude-[a-z0-9][a-z0-9.-]{0,63}")
 MODEL_OPTION = "@vc_model"
@@ -359,7 +359,7 @@ def model_tier(value: object) -> int | None:
 def clean_launch_model(value: object) -> str | None:
     """A family alias or a `claude-…` id that names exactly one family, or None.
     Pure — for every reader of a requested, stored or stamped model. An id whose
-    family cannot be read is refused: its rank is what "weaker" is checked against."""
+    family cannot be read is refused: its rank is what "stronger" is checked against."""
     return value if model_tier(value) is not None else None
 
 
@@ -1400,7 +1400,7 @@ class ProfileRegistry:
 
         Refused: a model that names no family; an unknown profile; a kind other
         than claude; a profile that pins its own model while the launch names one;
-        **a `subagent_model` that is not strictly weaker than the agent's model**
+        **a `subagent_model` that is stronger than the agent's model**
         (the launch's, else the profile's pin; unchecked when neither is known);
         and, for a `subagent_model`, a CLI too old to force it or whose version
         could not be read."""
@@ -1422,9 +1422,9 @@ class ProfileRegistry:
         effective = default_profile or self.launch_settings.apply(profile)
         own = model if model is not None else pinned_model(effective)
         if own is None and pinned_model_flag(effective):
-            return "cannot rank the configured model to enforce a weaker subagent model"
-        if own is not None and model_tier(subagent_model) >= model_tier(own):
-            return f"subagent model '{subagent_model}' is not weaker than '{own}'"
+            return "cannot rank the configured model to cap the subagent model"
+        if own is not None and model_tier(subagent_model) > model_tier(own):
+            return f"subagent model '{subagent_model}' is stronger than '{own}'"
         binary = cli_bin or self.cli_path(profile.id)
         if binary is None:
             return "no claude CLI found"

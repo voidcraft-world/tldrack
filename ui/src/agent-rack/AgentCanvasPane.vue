@@ -334,6 +334,8 @@ function nudge(delta: number): void {
                     />
                 </CanvasResizableSection>
             </div>
+            <!-- A waiting decision belongs above the pooled checklist. Empty Teleport slots take no space. -->
+            <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <ForYouCard
                 v-if="for_you_rev"
                 :revision="for_you_rev"
@@ -341,6 +343,7 @@ function nudge(delta: number): void {
                 :rack="rack"
                 :stale="stale"
                 @select="emit('select', $event)"
+                @dragging="section_dragging"
                 @find="(session, text) => emit('find', session, text)"
             />
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
@@ -362,10 +365,6 @@ function nudge(delta: number): void {
                     </template>
                 </CanvasDetailsRow>
             </CanvasResizableSection>
-            <!-- The opened row's cards land here (the rack teleports them in): a lead's open decisions,
-                 the plan it follows, then the suggested next step. Empty, a slot takes no height. The cards are the rack's,
-                 not the plugin page's, and the agent's own canvas doc below is untouched. -->
-            <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <div :id="PLAN_SLOT_ID" class="canvas__next" />
             <div :id="NEXT_STEP_SLOT_ID" class="canvas__next" />
             <CanvasResizableSection
@@ -488,12 +487,9 @@ function nudge(delta: number): void {
 /* No `:empty` styling: Teleport keeps its own (empty) anchor text nodes in the target, so the slot
    is never `:empty` even with no card. The card carries its own edge and fill.
 
-   THE PANE'S WIDTH SETS A CARD'S TYPE. `--canvas-card-font` is the size a card that must be READ
-   takes here (`LeadDecisionsCard.vue`): 13px in a pane at its floor, a pixel more for every 100px
-   the operator drags it wider, 17px from 760px on. `cqw` is `.canvas__content`'s width, so it is the
-   pane that is measured and never the window around it. */
+   Decision text grows with the canvas width, from 16px in the sidebar to 18px in a wide pane. */
 .canvas__next {
-    --canvas-card-font: clamp(13px, 9.4px + 1cqw, 17px);
+    --canvas-card-font: clamp(16px, 12px + 1cqw, 18px);
     flex: 0 0 auto;
     min-width: 0;
 }

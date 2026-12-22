@@ -1,5 +1,5 @@
 """Launch models (profiles.py § LAUNCH MODELS): the agent's `--model`, the model FORCED on its
-subagents, the "strictly weaker" gate, the stamps, and their replay through snapshot → records → restore."""
+subagents, the "never stronger" gate, the stamps, and their replay through snapshot → records → restore."""
 
 import os
 
@@ -131,8 +131,8 @@ def test_the_registry_refuses_what_would_not_hold(tmp_path):
     assert reg.model_refusal("a", "fable", "opus") is None
     assert reg.model_refusal("a", "claude-fable-5-2", "claude-opus-5-5") is None
     assert reg.model_refusal("a", None, "opus") is None, "the account's own model: nothing to rank against"
-    assert "not weaker" in reg.model_refusal("a", "opus", "opus")
-    assert "not weaker" in reg.model_refusal("a", "opus", "fable")
+    assert reg.model_refusal("a", "opus", "opus") is None, "the same model is not a stronger one"
+    assert "is stronger" in reg.model_refusal("a", "opus", "fable")
     assert "unknown subagent model" in reg.model_refusal("a", "fable", "gpt-5-codex")
     assert "unknown launch model" in reg.model_refusal("a", "best")
     assert "unknown profile" in reg.model_refusal("nope", "fable")
@@ -140,8 +140,8 @@ def test_the_registry_refuses_what_would_not_hold(tmp_path):
     assert pinned_model_flag(reg.get("pinned")) == "--model"
     assert "pins its own model" in reg.model_refusal("pinned", "fable")
     assert reg.model_refusal("pinned", None, "sonnet") is None, "weaker than the pin"
-    assert "not weaker" in reg.model_refusal("pinned", None, "opus"), "ranked against the pin"
-    with pytest.raises(ValueError, match="not weaker"):
+    assert "is stronger" in reg.model_refusal("pinned", None, "fable"), "ranked against the pin"
+    with pytest.raises(ValueError, match="is stronger"):
         reg.spawn_argv("a", "s", "/repo", model="sonnet", subagent_model="opus")
 
 

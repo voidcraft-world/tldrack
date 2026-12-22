@@ -6,9 +6,9 @@
  * the run: owned by `bridge/tldrack/lead/runs.py` — see the note there.
  *
  * It owns no transport. A press emits one `DecisionRequest`; the rack sends it through its payload
- * owner, which adds the decision secret (`lead-client.ts`). KEEP and an option ARM first (`KEEP?`):
- * an answer can contradict the lead's assumption and reopen the steps built on it, so the second
- * press is the one that answers. ANSWER's field and DEFER's presets are already a second press.
+ * owner, which adds the decision secret (`lead-client.ts`). A numbered row only selects an answer.
+ * Confirm sends it, since an answer can overturn an assumption and reopen the steps built on it.
+ * Without options the standalone KEEP still takes two presses, as do ANSWER and DEFER.
  * Placement (the canvas pane where one is mounted, under the row anywhere else) is the rack's
  * (`AgentRackComponent.vue`, the `<Teleport>`).
  *
@@ -19,10 +19,7 @@
  * where the reader can see it and opened with one press (`ExpandableText.vue` owns why it never
  * scrolls inside itself).
  *
- * THE TYPE FOLLOWS THE SURFACE. Every size here is an `em` of the card's own, which is
- * `--canvas-card-font`: the canvas pane sets it from its width, so a pane dragged wider reads
- * larger (`AgentCanvasPane.vue`), and the DECISIONS window sets a reading size. Under a row,
- * where nothing sets it, the card takes its floor.
+ * The pane and the reader set `--canvas-card-font`. Keep a 16px reading floor even in a narrow rail.
  *
  * WHAT IS TYPED IS KEPT, per decision, until that decision is answered: closing the field, opening another,
  * a refused send, a reload or a bridge restart loses nothing, and the newest draft is open again when
@@ -33,6 +30,7 @@
  */
 import './rack-card.css';
 import { computed, nextTick, ref, watch } from 'vue';
+import DecisionText from './DecisionText.vue';
 import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { read_drafts, save_draft, settle_drafts } from './answer-drafts.ts';
@@ -56,27 +54,33 @@ const emit = defineEmits<{
     (event: 'pop_out'): void;
 }>();
 
-/** A detail shows this many lines before it is cut: most are whole at any pane width, and the longest
- *  the bridge takes (2000 characters) still leaves its answers within a scroll. */
-const DETAIL_LINES = 12;
+/** Leave room for answers below the preview. The reader always shows the whole detail. */
+const DETAIL_LINES = 4;
+const KEEP_LABEL = 'Keep the current assumption';
 
-/** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
-const ARM_MS = 4000;
-const arm = useArmedAction(ARM_MS);
+// Only the standalone KEEP reuses its own button for confirmation. A selection has no timer.
+const arm = useArmedAction(4000);
+const selection = ref<{ question: string; index: number } | null>(null);
 
 interface CardLine {
     decision: Decision;
     stance: DecisionStance;
     choices: DecisionChoices;
+    question: string;
+    /** A null row keeps the assumption. Every string is an exact option from the bridge. */
+    rows: readonly (string | null)[];
 }
 
-const lines = computed<CardLine[]>(() =>
-    props.decisions.map((decision) => ({
-        decision,
-        stance: decision_stance(decision),
-        choices: decision_choices(decision),
-    }))
-);
+function card_line(decision: Decision): CardLine {
+    const choices = decision_choices(decision);
+    const rows = choices.keep && !choices.text ? [null, ...choices.options] : choices.options;
+    // A poll replaces the objects. Keep the selection only if the question and row order still match.
+    const { key, title, detail, assumption, blocking } = decision;
+    const question = JSON.stringify([props.run.id, key, title, detail, assumption, blocking, rows]);
+    return { decision, stance: decision_stance(decision), choices, rows, question };
+}
+
+const lines = computed(() => props.decisions.map(card_line));
 
 const drafts = ref(read_drafts());
 /** The newest unsent answer among this card's decisions: `drafts` lists the newest first. */
@@ -87,18 +91,17 @@ const answer_text = ref(unsent ? drafts.value[unsent].text : '');
 const presets = ref<DeferPreset[]>([]);
 let answer_field: HTMLInputElement | null = null;
 
-function keep_key(decision: Decision): string {
-    return `${decision.key}\u0000keep`;
-}
-function option_key(decision: Decision, index: number): string {
-    return `${decision.key}\u0000option\u0000${index}`;
+function clear_choice(): void {
+    selection.value = null;
+    arm.disarm();
 }
 
-// A decision answered elsewhere (another surface, the phone) leaves the card: its arm and its open
-// field must not outlive it, or the next decision's button would fire on one press.
+watch(() => props.frozen, clear_choice);
 watch(lines, (next) => {
+    if (selection.value && !next.some((line) => line.question === selection.value?.question)) selection.value = null;
     arm.retain(
-        next.flatMap(({ decision, choices }) => [keep_key(decision), ...choices.options.map((_, index) => option_key(decision, index))])
+        // Only questions with a standalone KEEP can carry an arm through a refresh.
+        next.filter((line) => line.choices.text && line.choices.keep).map((line) => line.question)
     );
     drafts.value = settle_drafts(
         props.run.id,
@@ -114,7 +117,7 @@ function is_open(decision: Decision, kind: 'answer' | 'defer'): boolean {
 }
 
 function toggle(decision: Decision, kind: 'answer' | 'defer'): void {
-    arm.disarm();
+    clear_choice();
     if (is_open(decision, kind)) {
         open.value = null;
         return;
@@ -142,18 +145,30 @@ function set_answer_field(el: unknown): void {
     answer_field = el instanceof HTMLInputElement ? el : null;
 }
 
-function press(arm_key: string, request: DecisionRequest): void {
+function keep(line: CardLine): void {
     if (props.frozen) return;
+    selection.value = null;
     open.value = null;
-    arm.press(arm_key, () => emit('decide', request));
+    arm.press(line.question, () => emit('decide', { verb: 'answer', key: line.decision.key, kind: 'keep' }));
 }
 
-function keep(decision: Decision): void {
-    press(keep_key(decision), { verb: 'answer', key: decision.key, kind: 'keep' });
+function select_row(line: CardLine, index: number): void {
+    if (props.frozen) return;
+    arm.disarm();
+    open.value = null;
+    selection.value = { question: line.question, index };
 }
 
-function pick(decision: Decision, option: string, index: number): void {
-    press(option_key(decision, index), { verb: 'answer', key: decision.key, kind: 'option', answer: option });
+function selected_index(line: CardLine): number {
+    return selection.value?.question === line.question ? selection.value.index : -1;
+}
+
+function confirm_row(line: CardLine): void {
+    const answer = line.rows[selected_index(line)];
+    if (props.frozen || answer === undefined) return;
+    selection.value = null;
+    const key = line.decision.key;
+    emit('decide', answer === null ? { verb: 'answer', key, kind: 'keep' } : { verb: 'answer', key, kind: 'option', answer });
 }
 
 function send_answer(decision: Decision): void {
@@ -205,46 +220,35 @@ function stance_title(line: CardLine): string {
         </header>
         <div v-for="line in lines" :key="line.decision.key" class="lead__item">
             <div class="lead__line">
-                <span class="lead__title" :title="line.decision.detail || line.decision.title">{{ line.decision.title }}</span>
-                <span :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]" :title="stance_title(line)">{{
-                    line.stance.text
-                }}</span>
+                <DecisionText class="lead__title" :title="line.decision.detail || line.decision.title" :text="line.decision.title" />
+                <DecisionText
+                    :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]"
+                    :title="stance_title(line)"
+                    :text="line.stance.text"
+                />
             </div>
             <ExpandableText
                 v-if="line.decision.detail.trim()"
                 class="lead__detail"
                 :text="line.decision.detail"
                 :lines="reader ? 0 : DETAIL_LINES"
-            />
+            >
+                <DecisionText :text="line.decision.detail" />
+            </ExpandableText>
             <div class="lead__acts">
                 <button
-                    v-if="line.choices.keep"
+                    v-if="line.choices.text && line.choices.keep"
                     type="button"
-                    :class="['lead__btn', { 'lead__btn--armed': arm.armed.value === keep_key(line.decision) }]"
+                    :class="['lead__btn', { 'lead__btn--armed': arm.armed.value === line.question }]"
                     :disabled="frozen"
                     :title="
-                        arm.armed.value === keep_key(line.decision)
+                        arm.armed.value === line.question
                             ? 'Press again: the assumption holds'
                             : 'The assumption holds — the coordinator goes on as it is'
                     "
-                    @click.stop="keep(line.decision)"
+                    @click.stop="keep(line)"
                 >
-                    {{ arm.armed.value === keep_key(line.decision) ? 'KEEP?' : 'KEEP' }}
-                </button>
-                <button
-                    v-for="(option, index) in line.choices.options"
-                    :key="index"
-                    type="button"
-                    :class="[
-                        'lead__btn',
-                        'lead__btn--option',
-                        { 'lead__btn--armed': arm.armed.value === option_key(line.decision, index) },
-                    ]"
-                    :disabled="frozen"
-                    :title="arm.armed.value === option_key(line.decision, index) ? `Press again to answer: ${option}` : `Answer: ${option}`"
-                    @click.stop="pick(line.decision, option, index)"
-                >
-                    {{ arm.armed.value === option_key(line.decision, index) ? `${option}?` : option }}
+                    {{ arm.armed.value === line.question ? 'KEEP?' : 'KEEP' }}
                 </button>
                 <button
                     v-if="line.choices.text"
@@ -257,16 +261,46 @@ function stance_title(line: CardLine): string {
                 >
                     {{ has_draft(line.decision) ? 'ANSWER · DRAFT' : 'ANSWER' }}
                 </button>
-                <button
-                    type="button"
-                    class="lead__btn lead__btn--quiet"
-                    :disabled="frozen"
-                    :aria-expanded="is_open(line.decision, 'defer')"
-                    title="Hide it for a while — a blocking decision keeps its steps parked meanwhile"
-                    @click.stop="toggle(line.decision, 'defer')"
-                >
-                    DEFER
-                </button>
+                <div v-if="line.rows.length" class="lead__options" role="group" :aria-label="line.decision.title">
+                    <div class="lead__legend">
+                        <strong>Choose one</strong><span>{{ line.rows.length }} answers</span>
+                    </div>
+                    <button
+                        v-for="(row, index) in line.rows"
+                        :key="index"
+                        type="button"
+                        class="lead__btn lead__btn--option"
+                        :aria-pressed="selected_index(line) === index"
+                        :aria-label="`${index + 1}. ${row ?? KEEP_LABEL}`"
+                        :disabled="frozen"
+                        @click.stop="select_row(line, index)"
+                    >
+                        <span class="lead__number" aria-hidden="true">{{ selected_index(line) === index ? '✓' : index + 1 }}</span>
+                        <span>{{ row ?? KEEP_LABEL }}</span>
+                    </button>
+                </div>
+                <div :class="{ lead__footer: line.rows.length }" class="lead__controls">
+                    <button
+                        type="button"
+                        class="lead__btn lead__btn--quiet"
+                        :disabled="frozen"
+                        :aria-expanded="is_open(line.decision, 'defer')"
+                        title="Hide it for a while — a blocking decision keeps its steps parked meanwhile"
+                        @click.stop="toggle(line.decision, 'defer')"
+                    >
+                        DEFER
+                    </button>
+                    <button
+                        v-if="line.rows.length"
+                        type="button"
+                        class="lead__btn lead__btn--send lead__confirm"
+                        :title="selected_index(line) < 0 ? undefined : (line.rows[selected_index(line)] ?? KEEP_LABEL)"
+                        :disabled="frozen || selected_index(line) < 0"
+                        @click.stop="confirm_row(line)"
+                    >
+                        {{ selected_index(line) < 0 ? 'Confirm answer' : `Confirm #${selected_index(line) + 1}` }}
+                    </button>
+                </div>
             </div>
             <form v-if="is_open(line.decision, 'answer')" class="lead__answer" @submit.prevent="send_answer(line.decision)">
                 <input
@@ -300,14 +334,12 @@ function stance_title(line: CardLine): string {
 </template>
 
 <style scoped>
-/* Graphite chrome: the only hue on this card is BLOCKS' amber, and the armed amber every armed
-   control in the rack wears — both mean "look at this". A decision is not a session STATE. */
 .lead {
     flex-direction: column;
     gap: 0.5em;
     padding: 0.5em 0.65em;
-    /* The one size every other size here is an `em` of. Who sets the variable: this file's note. */
-    font-size: var(--canvas-card-font, 13px);
+    font-size: var(--canvas-card-font, 16px);
+    background: var(--rack-surface, #2d3035);
     line-height: 1.45;
 }
 .lead__head {
@@ -351,12 +383,12 @@ function stance_title(line: CardLine): string {
 .lead__stance,
 .lead__detail {
     min-width: 0;
-    white-space: normal;
+    white-space: pre-line;
     overflow-wrap: anywhere;
 }
 /* The question itself: the strongest ink on the card. */
 .lead__title {
-    font-size: 1.08em;
+    font-size: 1.2em;
     font-weight: 600;
     line-height: 1.35;
 }
@@ -375,6 +407,7 @@ function stance_title(line: CardLine): string {
     color: var(--rack-text, #edf0f3);
 }
 .lead__acts,
+.lead__controls,
 .lead__defer {
     display: flex;
     flex-wrap: wrap;
@@ -406,20 +439,87 @@ function stance_title(line: CardLine): string {
     cursor: not-allowed;
     opacity: 0.45;
 }
-/* An option is the lead's own words: sentence case, not a mono verb, and it wraps whole. A button
-   may be as wide as the card and as tall as its words need. */
+.lead__options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5em;
+    margin-top: 0.5em;
+    width: 100%;
+}
+.lead__legend {
+    display: flex;
+    justify-content: space-between;
+    color: var(--rack-muted, #b5bdc6);
+    font-size: 0.875em;
+}
+.lead__legend strong {
+    color: var(--rack-text, #edf0f3);
+}
 .lead__btn--option {
-    flex: 0 1 auto;
-    max-width: 100%;
-    min-width: 0;
-    padding: 0.45em 0.9em;
+    display: grid;
+    grid-template-columns: 1.65em minmax(0, 1fr);
+    align-items: center;
+    gap: 0.65em;
+    min-height: 3.5em;
+    scroll-margin-bottom: 5em;
+    padding: 0.625em;
+    text-align: left;
     white-space: normal;
     overflow-wrap: anywhere;
-    text-align: left;
-    line-height: 1.3;
-    font-family: inherit;
-    font-size: 0.96em;
-    letter-spacing: 0;
+    font: inherit;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: normal;
+    background: var(--rack-raised, #383c42);
+    border-radius: 8px;
+}
+.lead__number {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    border: 1px solid #77808c;
+    background: var(--rack-surface, #2d3035);
+    font:
+        600 0.875em ui-monospace,
+        monospace;
+}
+.lead__btn--option[aria-pressed='true'],
+.lead__btn--option[aria-pressed='true']:hover:not(:disabled) {
+    background: #21463f;
+    border-color: var(--color-accent-green, #93ffd4);
+    box-shadow: inset 0 0 0 1px var(--color-accent-green, #93ffd4);
+}
+.lead__btn--option[aria-pressed='true'] .lead__number {
+    color: #10151a;
+    background: var(--color-accent-green, #93ffd4);
+    border-color: transparent;
+}
+.lead__footer {
+    width: 100%;
+    position: sticky;
+    bottom: 0;
+    padding: 0.6em 0;
+    border-top: 1px solid #50555e;
+    background: var(--rack-surface, #2d3035);
+}
+.lead__footer .lead__btn {
+    min-height: 44px;
+    border-radius: 7px;
+    padding-inline: 0.6em;
+    font: inherit;
+    font-weight: 600;
+    letter-spacing: normal;
+}
+.lead__footer .lead__confirm {
+    flex: 1 1 auto;
+    white-space: normal;
+}
+.lead__confirm:disabled {
+    opacity: 1;
+    background: #40464f;
+    color: #c1c9d1;
+    border-color: transparent;
 }
 .lead__btn--quiet {
     color: var(--rack-muted, #b5bdc6);
@@ -450,7 +550,6 @@ function stance_title(line: CardLine): string {
     outline: 1px solid #42ffa8;
     outline-offset: 1px;
 }
-/* SEND is the card's one bright action, in the rack's create accent. */
 .lead__btn--send {
     color: #10151a;
     background: var(--color-accent-green, #93ffd4);

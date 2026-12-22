@@ -59,7 +59,9 @@ watch(
 
 <template>
     <div class="xt">
-        <p ref="body" class="xt__body" :class="{ 'xt__body--cut': cut }" :style="{ '--xt-lines': lines, '--xt-line': LINE }">{{ text }}</p>
+        <p ref="body" class="xt__body" :class="{ 'xt__body--cut': cut }" :style="{ '--xt-lines': lines, '--xt-line': LINE }">
+            <slot>{{ text }}</slot>
+        </p>
         <button
             v-if="hidden > 0"
             type="button"

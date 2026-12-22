@@ -258,8 +258,8 @@ def ask_denial(qid: str) -> str:
 EDIT_DENIAL = f"A LEAD never does the work itself: spawn a worker step for this (`{CLI} step add`, then `{CLI} spawn <step>`)."
 
 FORK_DENIAL = (
-    "A LEAD never forks: a fork runs on the lead's own model, and this lead's delegated work runs on "
-    f"a weaker one. Changing work is a worker step in its own worktree (`{CLI} step add`, then "
+    "A LEAD never forks: a fork runs on the lead's own model, and this lead's work runs on "
+    f"the worker model. Changing work is a worker step in its own worktree (`{CLI} step add`, then "
     f"`{CLI} spawn <step>`); to read or review, use a typed subagent (Explore, general-purpose)."
 )
 

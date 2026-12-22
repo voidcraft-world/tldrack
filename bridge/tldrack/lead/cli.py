@@ -443,7 +443,13 @@ def step() -> None:
     show_default=True,
     help="change: delivers a PR or a merge. report: research that ends in a report. (ship and scout are their old names, taken for one release.)",
 )
-@click.option("--lane", type=click.Choice(["claude", "codex", "any"]), default="claude", show_default=True)
+@click.option(
+    "--lane",
+    type=click.Choice(["claude", "codex", "any"]),
+    default="claude",
+    show_default=True,
+    help="Who does it. codex suits a visual step: reading images or producing graphics.",
+)
 @click.option("--after", multiple=True, help="A step that must land first (repeat).")
 @click.option(
     "--outside-plan",
