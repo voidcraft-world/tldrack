@@ -307,6 +307,13 @@ def _checked_model(model: str) -> str:
     return model
 
 
+def _checked_request(target: Mapping[str, str], label: str, model: str) -> dict[str, str]:
+    """The target of a first attempt, once everything it is stored with is held to its bounds."""
+    _need(1 <= len(label) <= AUTHOR_NAME_MAX, f"a session's label is 1 to {AUTHOR_NAME_MAX} characters")
+    _checked_model(model)
+    return _checked_target(target)
+
+
 def _new_id() -> str:
     return f"audit-{secrets.token_hex(6)}"
 
@@ -326,9 +333,7 @@ class ReviewStore:
     def reserve(self, target: Mapping[str, str], *, label: str, model: str) -> ReviewWrite:
         """The first attempt at `target`. A target that has an audit, in any state, answers with its newest one: that is what
         a double click, a lost reply and a second page get. `label` is the session's name now."""
-        wanted = _checked_target(target)
-        _need(1 <= len(label) <= AUTHOR_NAME_MAX, f"a session's label is 1 to {AUTHOR_NAME_MAX} characters")
-        _checked_model(model)
+        wanted = _checked_request(target, label, model)
         with self.db.write() as conn:
             newest = _newest(conn, wanted)
             if newest is not None:
@@ -350,9 +355,7 @@ class ReviewStore:
         """The audit a LEAD run gets for `target`, tied to the run by `bind` in the same transaction, so no attempt is ever
         there without the call that was reserved for it. An attempt that is alive, or one of this model that has a report,
         is that audit and costs nothing. Any other one is history, and this makes the next."""
-        wanted = _checked_target(target)
-        _need(1 <= len(label) <= AUTHOR_NAME_MAX, f"a session's label is 1 to {AUTHOR_NAME_MAX} characters")
-        _checked_model(model)
+        wanted = _checked_request(target, label, model)
         with self.db.write() as conn:
             newest = _newest(conn, wanted)
             if newest is not None and (not newest.over or (newest.counts is not None and newest.model == model)):
