@@ -771,5 +771,7 @@ def end_words(view: Mapping[str, Any] | None) -> tuple[Json, str] | None:
     what = said["state"] if said["state"] == "finished" else f"{said['state']} ({said.get('reason') or 'not over yet'})"
     if counts:
         what += f": {counts['defects']} defects, {counts['unproven']} unproven, {counts['improvements']} improvements"
+    if said.get("stale"):
+        what += ". It is stale: the work changed while it was read"
     where = f" The operator reads it as {said['review']}." if said.get("review") else ""
     return dict(said), f"The final review is {what}.{where} It only advises: it changed no merge, no close and not this end."

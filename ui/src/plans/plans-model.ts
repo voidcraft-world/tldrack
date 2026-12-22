@@ -25,7 +25,14 @@ import { fork_offers } from '../agent-rack/launch-fork.ts';
 import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
 import { plural, review_usd_max, usd } from '../agent-rack/review-basics.ts';
 import { format_model_name, type ProfileInfo } from '../engine/terminal/terminal-status-logic.ts';
-import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
+import {
+    ended_reviews,
+    plan_card,
+    type PlanAskRequest,
+    type PlanCardModel,
+    type PlansState,
+    type SyncedPlan,
+} from '../agent-rack/plan-client.ts';
 
 /** What the page needs of a live session row. */
 export interface PlanSessionRow {
@@ -90,9 +97,7 @@ export function plan_tiles(
     const live = new Set(sessions.map((row) => row.session));
     const tiles = (plans?.plans ?? []).flatMap((plan): PlanTile[] => {
         const run = lead?.runs.find((candidate) => candidate.state === 'open' && candidate.plan_key === plan.key) ?? null;
-        // An ended run's reports stay on its plan until another run is on it. The bridge sends the newest run first.
-        const reviewed = run ? null : lead?.runs.find((candidate) => candidate.plan_key === plan.key && candidate.reviews);
-        const card = plan_card({ run, own_step: null, plan, reviewed });
+        const card = plan_card({ run, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) });
         if (!card || card.kind !== 'plan') return [];
         const led = run ? [run.lead_session, ...run.steps.filter((step) => step.worker_live).map((step) => step.worker_session)] : [];
         const following = plan.followers.flatMap((id) => {

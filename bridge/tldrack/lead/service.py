@@ -73,7 +73,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -130,7 +130,7 @@ from tldrack.lead.names import lead_name
 from tldrack.lead.final_review import end_words
 from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice, end_wait_words
 from tldrack.lead.reviews import LeadReviews
-from tldrack.lead.step_review import Delivered, Landed, review_line
+from tldrack.lead.step_review import Delivered, Landed, mark_replaced, review_line
 from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
@@ -3143,7 +3143,8 @@ class LeadService:
                 pass  # its pane's next bind takes the conversation back (`verb_bind`)
             raise LeadError("could not restamp this session with the run's identity: the run was not adopted", 500)
         self.runs.set_run(run["id"], lead_session=session)
-        self.runs.event(run["id"], "resumed", None, {"session": session})
+        unbound = self.runs.unused_reviews(identity)
+        self.runs.event(run["id"], "resumed", None, {"session": session, **({"reviews_unbound": unbound} if unbound else {})})
         # After the key and the restamp: its next prompt already names the run and its scope, not only after the
         # watcher's next tick.
         self._refresh_roles(self._live())
@@ -3153,8 +3154,11 @@ class LeadService:
         line = brief.scope_line(run.get("scope"), asked, self._outside(run))
         # An adoption changes who leads, never the hold (runs.py § A HELD RUN): the adopter hears it first thing.
         held = f" {brief.hold_line(run['hold'])}" if run.get("hold") else ""
+        # The reviews this lead was launched with are for a run it starts (lead/review_choice.py).
+        unread = f" The reviews chosen at your launch do not run: {unbound}." if unbound else ""
         text = (
-            f"You lead {run['id']} · {run['title']} now. {line}{held}{f' {failed}.' if failed else ''} Run `{brief.CLI} status`."
+            f"You lead {run['id']} · {run['title']} now. {line}{held}{unread}{f' {failed}.' if failed else ''} "
+            f"Run `{brief.CLI} status`."
         )
         return 200, {
             "ok": True,
@@ -3162,6 +3166,7 @@ class LeadService:
             "scope": run.get("scope"),
             "hold": run.get("hold"),
             "text": text,
+            **({"reviews_unbound": unbound} if unbound else {}),
             **({"scope_ask_failed": failed} if failed else {}),
             **({"label": label} if label else {}),
         }
@@ -3483,10 +3488,34 @@ class LeadService:
                     "wake": self._wake_of(run, live),
                     "stalled": self._stalled_view(run["id"]),
                     # What the operator allowed to be reviewed and what came of it (lead/reviews.py), or null: manual only.
-                    "reviews": self.reviews.view(run),
+                    "reviews": self._reviews_of(run, run_steps, workers),
+                    # Why the ones chosen at its lead's launch were not given to it (lead/review_choice.py), or null.
+                    "reviews_unbound": self.runs.reviews_unbound(run["id"]),
                 }
             )
-        return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}
+        # Ended runs, for their reviews alone and apart from `runs`, which every client reads as the open ones.
+        ended = [
+            {
+                **{key: run[key] for key in ("id", "title", "plan_path", "ended_at", "reviews_unbound")},
+                "reviews": self._reviews_of(run, steps := self.runs.steps(run["id"]), merged_overlay(steps, {})),
+            }
+            for run in self.runs.ended_with_reviews()
+        ]
+        return {"runs": out, "ended_runs": ended, **({"models": self.models.view()} if self.models is not None else {})}
+
+    def _reviews_of(self, run: Mapping, steps: Sequence[Mapping], workers: Mapping[str, Mapping]) -> dict | None:
+        """The run's reviews as its card shows them: a report on what a step has replaced since says so."""
+        view = self.reviews.view(run)
+        if view is None:
+            return None
+        standing: dict[str, set[str | None]] = {}
+        for step in steps:
+            if self.reviews.chosen(run, step) is not None and step["state"] != "abandoned":
+                worker = workers.get(step.get("branch") or "") or {}
+                landed = worker.get("pr_head") if step["kind"] == "change" and worker.get("pr_state") == "merged" else None
+                plan_step = plan_step_in(step, run.get("plan_waves") or {}) or ""
+                standing.setdefault(plan_step, set()).add(landed or self._revision(step, worker))
+        return {**view, "summaries": mark_replaced(view["summaries"], standing)}
 
     def _refresh_roles(self, live: Mapping[str, dict]) -> None:
         identities = self.runs.lead_identities()

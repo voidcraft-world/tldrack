@@ -13,6 +13,8 @@ THE APPROVAL IS A RECORD, `{plan_key, choice}`, and only `POST /lead/launch` wit
    lead starts inherits it, and a RESUME or an adoption, which carry a run's identity, find the run's own record.
 3. The lead's first run takes it, once, when that run follows the same plan and can reach a target (`bind_issue`).
    Otherwise the run starts with no reviews, and its lead is told why: an approval for one plan is none for another.
+   The run's own events keep that why, and `/lead/state` serves it (`reviews_unbound`), because the operator who chose the
+   reviews is the one who must see that none will run. A lead that takes over a run instead of starting one is told the same.
 
 A record never changes after that. rack_db.py holds both columns to it with a trigger.
 """
@@ -33,6 +35,10 @@ LEAD_REVIEW_WAIT_SECONDS = 300
 LEAD_REVIEW_MODELS = ("opus",)
 
 CHOICE_FIELDS = ("plan_version", "steps", "final", "model", "calls_max", "list_usd_max", "wait_seconds")
+
+
+#: Why a lead that adopts a run brings it no reviews.
+ADOPTED_RUN = "this run was started by another launch, and keeps what it was given then"
 
 
 class ChoiceRefused(ValueError):
@@ -92,7 +98,7 @@ def bind_issue(
     with it, `reach` those inside the operator's boundary (None: all)."""
     choice = approval["choice"]
     if had_run:
-        return "they were for this lead's first run"
+        return "they were for the first run after that launch"
     if plan_key != approval["plan_key"]:
         return "they were chosen for another plan"
     gone = [step for step in choice["steps"] if step not in frozen]

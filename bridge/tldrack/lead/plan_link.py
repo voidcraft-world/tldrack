@@ -98,6 +98,9 @@ def annotate(state: dict, plan_for_path: Callable[[object], dict | None]) -> dic
         run["plan_key"] = found["key"] if found else None
         for step in run.get("steps") or []:
             step["plan_step"] = plan_step_of(step, found["plan"]) if found else None
+    for run in state.get("ended_runs") or []:
+        found = plan_for_path(run.get("plan_path"))
+        run["plan_key"] = found["key"] if found else None
     return state
 
 

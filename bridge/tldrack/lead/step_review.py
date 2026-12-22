@@ -314,6 +314,17 @@ def _came_of_it(said: Mapping[str, Any]) -> str:
     return f"{head}{', '.join(found) or 'no defect found'} (/reviews?id={said['review']})"
 
 
+def mark_replaced(summaries: Sequence[Json], standing: Mapping[str, set[str | None]]) -> list[Json]:
+    """A run's summaries, with `stale` on each report whose plan step stands at something else now: the PLAN card's
+    `review_line`. `standing`: per plan step, what it delivered, None in it when that is not known."""
+    out = []
+    for said in summaries:
+        now = standing.get(said["target"].get("step") or "", {None})
+        replaced = None not in now and said["revision"] not in now
+        out.append({**said, "stale": True} if replaced and said.get("counts") else said)
+    return out
+
+
 def review_line(
     summaries: Sequence[Mapping[str, Any]], plan_step: str, revision: str | None, landed: Landed | None = None
 ) -> str | None:
