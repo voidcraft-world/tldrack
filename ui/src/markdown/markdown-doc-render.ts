@@ -1,18 +1,11 @@
 // markdown-doc-render.ts — the browser-only half of the markdown pipeline:
 // DOMPurify sanitization, mermaid rendering in isolation on the page, and the
-// standalone prose and mind-map documents. Here it renders the diagram page
+// standalone prose documents. Here it renders the diagram page
 // (`agent-rack-diagram/AgentRackDiagram.vue`); the document builders are for a
 // host application that shows markdown in a frame. Kept out of
 // markdown-pipeline.ts so that module stays importable under `node --test`
 // (DOMPurify and mermaid need a DOM; the `?raw` CSS import needs Vite).
 import DOMPurify from 'dompurify';
-import { Transformer } from 'markmap-lib';
-import { fillTemplate } from 'markmap-render';
-// The mind-map frame's two runtime scripts, served from our own build instead of the jsDelivr URLs
-// `fillTemplate` defaults to — same versions, the installed packages. d3's `exports` map does not
-// name its UMD file, so it is reached by its path under `node_modules`.
-import d3_umd_url from '../../node_modules/d3/dist/d3.min.js?url';
-import markmap_view_url from 'markmap-view/dist/browser/index.js?url';
 import github_dark_css from 'highlight.js/styles/github-dark.css?raw';
 import {
     MARKDOWN_PURIFY_CONFIG,
@@ -190,45 +183,4 @@ ${detail}
 ${button}
 </div>`;
     return build_prose_html_doc(body, { title: file_name, css_texts: [LIVE_FILE_CARD_CSS] });
-}
-
-// Markmap's Transformer is stateless across transforms — one shared instance.
-const markmap_transformer = new Transformer();
-/** A markmap tree node (markmap-common's `IPureNode`, a transitive dependency — derived, not imported). */
-type MarkmapNode = ReturnType<Transformer['transform']>['root'];
-// markmap-lib ships markdown-it with `html: true`, and markmap-view writes every node with
-// `.html()` into a frame that runs scripts, so raw HTML in a document would execute on sight for
-// anyone who opened it. Off at the parser; the sanitize walk below is the second lock.
-markmap_transformer.md.set({ html: false });
-
-/**
- * DOMPurify every node's `content` in place, with the one markdown config. Plugin output
- * (highlight, KaTeX, checkbox) is HTML the parser builds, so `html: false` alone does not
- * cover it.
- *
- * Then one more step, for the template: `fillTemplate` inlines the tree as JSON inside a
- * `<script>`, and its escape catches only a lowercase `</script>`. A sanitized node can still
- * carry `</SCRIPT` or `<!--` inside an attribute value, so both become `&lt;`. That is the
- * same value once markmap-view parses it, and it can no longer end the script block.
- */
-function sanitize_markmap_tree(node: MarkmapNode): void {
-    const clean = DOMPurify.sanitize(node.content, MARKDOWN_PURIFY_CONFIG);
-    node.content = clean.replace(/<(\/script|!--)/gi, '&lt;$1');
-    for (const child of node.children ?? []) sanitize_markmap_tree(child);
-}
-
-/** Full standalone markmap mind-map document. Synchronous. */
-// FOLLOW-UP: sandbox the mind-map frame too (it runs markmap's scripts, unsandboxed, same-origin).
-export function build_mindmap_doc(markdown: string): string {
-    const { root, features } = markmap_transformer.transform(markdown);
-    sanitize_markmap_tree(root);
-    const assets = markmap_transformer.getUsedAssets(features);
-    // Absolute: the frame is a blob: document, where a root-relative src resolves to nothing.
-    // `{ type: 'script', data: { src } }` is markmap-common's `buildJSItem`, spelled here because
-    // markmap-common is only a transitive dependency.
-    const base_js = [d3_umd_url, markmap_view_url].map((url) => ({
-        type: 'script' as const,
-        data: { src: new URL(url, location.href).href },
-    }));
-    return fillTemplate(root, assets, { baseJs: base_js });
 }

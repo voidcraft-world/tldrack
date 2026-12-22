@@ -57,13 +57,14 @@ lockfile is the record for any later release.
 
   vue 3.5            MIT            Copyright (c) 2018-present, Yuxi (Evan) You
   three 0.187        MIT            Copyright (c) 2010-2026 three.js authors
-  d3 7.9             ISC            Copyright 2010-2026 Mike Bostock
+  d3-color, d3-dispatch, d3-drag, d3-interpolate, d3-selection, d3-timer,
+  d3-transition, d3-zoom 3.0-3.1
+                     ISC            Copyright 2010-2026 Mike Bostock
+  d3-ease 3.0        BSD-3-Clause   Copyright 2010-2026 Mike Bostock
   dompurify 3.4      MPL-2.0 OR Apache-2.0, at the user's choice; the
                                     copyright line is in its LICENSE
   highlight.js 11    BSD-3-Clause   Copyright (c) 2006, Ivan Sagalaev.
   marked 18          MIT            Copyright (c) 2018+, MarkedJS
-  markmap-lib, markmap-render, markmap-view 0.18
-                     MIT            Copyright (c) 2020 Gerald
   mermaid 12         MIT            Copyright (c) 2014 - 2022 Knut Sveidqvist
   @vue-flow/core 1.48
                      MIT            Copyright (c) 2019-2025 webkid GmbH

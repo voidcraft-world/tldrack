@@ -8,9 +8,9 @@ import type { Config as PurifyConfig } from 'dompurify';
 import type { Tokens } from 'marked';
 
 /**
- * THE DOMPurify config for markdown a person or an agent wrote: a `v-html` sink, the prose
- * iframe document, and every markmap node (`markdown-doc-render.ts` runs them all through
- * it). Here, not there, so `node --test` can pin it.
+ * THE DOMPurify config for markdown a person or an agent wrote: a `v-html` sink and the prose
+ * iframe document (`markdown-doc-render.ts` runs both through it). Here, not there, so
+ * `node --test` can pin it.
  *
  * Markdown can come from someone else (a shared document, an agent's proposal), so it is an
  * attack surface, not a scratchpad. DOMPurify's default already removes script. What this adds:
