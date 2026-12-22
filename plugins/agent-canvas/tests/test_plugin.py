@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import re
 
 import pytest
 from conftest import IDLE_PANE, write_canvas, write_doc
 
+from agent_canvas.artifacts import ArtifactStore
+from agent_canvas.comments import CommentDesk
 from agent_canvas.desk import CanvasDesk
 from agent_canvas.page import build_page, content_security_policy, framer_origins
 from agent_canvas.paths import canvas_path, normalize_key, read_fragment
@@ -35,7 +38,8 @@ def plugin(tmp_path, canvas_root, tmux, host):
     tmux.panes["vc-1"] = IDLE_PANE
     host.rows["vc-1"] = {"state": "free"}
     desk = CanvasDesk(host, tmux=tmux)
-    return AgentCanvasPlugin(FakeContext(tmp_path), desk=desk, start_watcher=False)
+    comments = CommentDesk(host, ArtifactStore(), tmux=tmux)
+    return AgentCanvasPlugin(FakeContext(tmp_path), desk=desk, comments=comments, start_watcher=False)
 
 
 def test_routes_are_advertised(plugin):
@@ -69,6 +73,61 @@ def test_artifacts_register_only_natively_and_follow_session_key(plugin, tmp_pat
     assert status == 200 and mime.startswith("text/html")
     assert b"<h1>Proposal</h1>" not in page
     assert plugin.handle_get("/artifact", {"key": ["../bad"], "id": ["bad"]})[0] == 400
+
+
+OWN_PAGE = {"origin": "http://127.0.0.1:7682", "host": "127.0.0.1:7682"}
+
+
+def _register(plugin, tmp_path, monkeypatch, text):
+    monkeypatch.setattr("agent_canvas.plugin.workspace_for_session", lambda session: tmp_path)
+    (tmp_path / "proposal.html").write_text(text)
+    body = {"session": "vc-1", "path": "proposal.html"}
+    return plugin.handle_request("POST", "/artifacts/register", {}, body, {})[1]["artifact"]
+
+
+def test_only_a_rack_page_may_comment_or_mark(plugin, tmp_path, tmux, monkeypatch):
+    row = _register(plugin, tmp_path, monkeypatch, "<h1>One</h1>")
+    note = {"note": "Shorter", "place": {"kind": "element", "quote": "One"}}
+    body = {"key": KEY, "id": row["id"], "revision": row["revision"], "base": None, "notes": [note]}
+    for origin in ("null", "http://localhost:5173", "https://example.test"):
+        for route in ("/artifacts/comment", "/artifacts/seen"):
+            assert plugin.handle_request("POST", route, {}, body, {**OWN_PAGE, "origin": origin})[0] == 403
+    assert tmux.typed == []
+    assert plugin.handle_request("POST", "/artifacts/seen", {}, body, OWN_PAGE)[1]["artifact"]["seen"] == row["revision"]
+    other_name = {**OWN_PAGE, "origin": "http://localhost:7682"}
+    assert plugin.handle_request("POST", "/artifacts/comment", {}, body, other_name)[0] == 200
+    assert [session for session, _line in tmux.typed] == ["vc-1"]
+    status = plugin.handle_get("/frag", {"session": ["vc-1"]})[1]["artifacts"][0]["comments"]
+    assert (status["state"], status["count"]) == ("sent", 1)
+
+
+def test_the_operators_page_may_comment(tmp_path, canvas_root, tmux, host, monkeypatch):
+    comments = CommentDesk(host, ArtifactStore(), tmux=tmux)
+    context = FakeContext(tmp_path, ["https://rack.example"])
+    plugin = AgentCanvasPlugin(context, desk=CanvasDesk(host, tmux=tmux), comments=comments, start_watcher=False)
+    headers = {**OWN_PAGE, "origin": "https://rack.example"}
+    assert plugin.handle_request("POST", "/artifacts/comment", {}, {"key": KEY}, headers)[0] == 400
+
+
+def test_the_viewer_gets_the_asked_version_and_its_base_while_they_are_kept(plugin, tmp_path, monkeypatch):
+    first = _register(plugin, tmp_path, monkeypatch, "<h1>One</h1>")
+    seen = {"key": KEY, "id": first["id"], "revision": first["revision"], "base": None}
+    assert plugin.handle_request("POST", "/artifacts/seen", {}, seen, OWN_PAGE)[0] == 200
+    second = _register(plugin, tmp_path, monkeypatch, "<h1>Two</h1>")
+
+    def page(**extra):
+        query = {"key": [KEY], "id": [first["id"]], **{name: [value] for name, value in extra.items()}}
+        status, html, _mime = plugin.handle_get("/artifact", query)
+        assert status == 200
+        return html.decode()
+
+    one, two = (base64.b64encode(text).decode() for text in (b"<h1>One</h1>", b"<h1>Two</h1>"))
+    assert f'data-payload="{two}"' in page()
+    assert f'data-payload="{one}"' in page(revision=first["revision"])
+    changed = page(revision=second["revision"], base=first["revision"])
+    assert f'data-payload="{two}"' in changed and f'data-base="{one}"' in changed
+    assert "data-base" not in page(revision=second["revision"], base="c" * 64)
+    assert f'data-payload="{two}"' in page(revision="c" * 64)
 
 
 def test_html_write_hook_registers_output_even_without_a_canvas(plugin, tmp_path, monkeypatch):

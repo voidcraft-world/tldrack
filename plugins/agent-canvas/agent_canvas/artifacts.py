@@ -4,6 +4,18 @@ Sources are opened component-by-component below tmux's starting workspace with
 O_NOFOLLOW; neither a traversal nor a swapped symlink can escape that boundary.
 The shelf stores copies, so a rename, source deletion or bridge restart loses no output.
 Raw HTML is never served on the bridge origin: artifact_page.py owns the preview.
+
+── WHICH OLD VERSIONS ARE KEPT ────────────────────────────────────────────
+An agent rewrites a file many times between two looks, so "the previous version" is rarely the one
+the operator knows. Two pointers on a row name the versions worth keeping beside the current one:
+
+- `seen`: the version the operator last had on screen.
+- `base`: the version CHANGES compares with: the one they looked at before this visit, or the one
+  they sent comments on.
+
+The rack page decides what they are (`ui/src/agent-rack/canvas-artifacts.ts` § WHAT CHANGES COMPARES
+WITH) and says so through `mark`; this store only holds them. Every other version goes at the next
+write, so a file costs at most three copies. A file nobody opened keeps one, as before.
 """
 
 from __future__ import annotations
@@ -25,6 +37,10 @@ MAX_ARTIFACTS = 32
 MAX_INDEX_BYTES = 128 * 1024
 ARTIFACT_ID = re.compile(r"[a-f0-9]{24}")
 REVISION = re.compile(r"[a-f0-9]{64}")
+#: A row's optional pointers to older versions (module note).
+POINTERS = ("seen", "base")
+#: `ArtifactStore.list` hides the builtin from the annotations below it.
+Rows = list[dict]
 FILE_TYPES = {
     ".html": "text/html",
     ".htm": "text/html",
@@ -123,6 +139,7 @@ class ArtifactStore:
                 or row.get("mime") not in FILE_TYPES.values()
                 or not isinstance(row.get("name"), str)
                 or not isinstance(row.get("path"), str)
+                or any(name in row and not REVISION.fullmatch(str(row[name])) for name in POINTERS)
             ):
                 raise ValueError("invalid artifact entry")
         return rows
@@ -166,22 +183,60 @@ class ArtifactStore:
             rows = [r for r in rows if r["id"] != artifact_id]
             if len(rows) >= MAX_ARTIFACTS:
                 raise ValueError("artifact shelf is full (32 files)")
+            row.update({name: previous[name] for name in POINTERS if previous and name in previous})
             directory = self.directory(key, create=True)
             atomic_write(directory / f"{artifact_id}-{revision}.bin", data)
             rows.insert(0, row)
-            atomic_write(directory / "index.json", json.dumps(rows).encode())
-            if previous and previous["revision"] != revision:
-                (directory / f"{artifact_id}-{previous['revision']}.bin").unlink(missing_ok=True)
+            self._save(directory, rows, row)
         return row
 
-    def read(self, key: str, artifact_id: str) -> tuple[dict, bytes]:
-        if not ARTIFACT_ID.fullmatch(artifact_id):
+    def _save(self, directory: Path, rows: Rows, row: dict) -> None:
+        """Write the index, then drop every version of `row` it no longer names (module note)."""
+        atomic_write(directory / "index.json", json.dumps(rows).encode())
+        kept = {f"{row['id']}-{row[name]}.bin" for name in ("revision", *POINTERS) if name in row}
+        for path in directory.glob(f"{row['id']}-*.bin"):
+            if path.name not in kept:
+                path.unlink(missing_ok=True)
+
+    def _find(self, key: str, artifact_id: object) -> tuple[Rows, dict]:
+        """The shelf's rows and the one asked for."""
+        if not isinstance(artifact_id, str) or not ARTIFACT_ID.fullmatch(artifact_id):
             raise ValueError("invalid artifact id")
+        rows = self._index(key)
+        row = next((r for r in rows if r["id"] == artifact_id), None)
+        if row is None:
+            raise FileNotFoundError("artifact not registered for this session")
+        return rows, row
+
+    def mark(self, key: str, artifact_id: object, seen: object, base: object = None) -> dict:
+        """Point `seen` and `base` at versions of this file; `base` None clears it. A page names what its last poll
+        listed, and the agent may have replaced that since: a version no longer held is nothing to keep, so it is
+        passed over, never an error that would cost the operator the comment it came with."""
         with self._lock:
-            row = next((r for r in self._index(key) if r["id"] == artifact_id), None)
-            if row is None:
-                raise FileNotFoundError("artifact not registered for this session")
-            data = read_bounded(self.directory(key) / f"{artifact_id}-{row['revision']}.bin", MAX_FILE_BYTES)
-            if hashlib.sha256(data).hexdigest() != row["revision"]:
+            rows, row = self._find(key, artifact_id)
+            directory = self.directory(key)
+            wanted = {"seen": seen} if base is None else {"seen": seen, "base": base}
+            for name, revision in list(wanted.items()):
+                if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+                    raise ValueError("invalid artifact revision")
+                if not (directory / f"{row['id']}-{revision}.bin").is_file():
+                    del wanted[name]
+            if "seen" in wanted and {name: row[name] for name in POINTERS if name in row} != wanted:
+                for name in POINTERS:
+                    row.pop(name, None)
+                row.update(wanted)
+                self._save(directory, rows, row)
+            return row
+
+    def read(self, key: str, artifact_id: str, revision: str | None = None) -> tuple[dict, bytes]:
+        """One version's bytes, with the row's `revision` naming the version answered. A version no longer
+        kept is a FileNotFoundError; None asks for the current one."""
+        with self._lock:
+            _rows, row = self._find(key, artifact_id)
+            wanted = row["revision"] if revision is None else revision
+            if not REVISION.fullmatch(wanted):
+                raise ValueError("invalid artifact revision")
+            data = read_bounded(self.directory(key) / f"{artifact_id}-{wanted}.bin", MAX_FILE_BYTES)
+            if hashlib.sha256(data).hexdigest() != wanted:
                 raise ValueError("saved artifact failed its content check; register it again")
-            return row, data
+            return {**row, "revision": wanted}, data

@@ -20,7 +20,14 @@ safety is what the pane is showing at that moment:
   still writing the question" is not an answer to that question.
 
 Every one of those QUEUES the answer rather than dropping it; the plugin's
-watcher retries until the pane is safe (`watcher.py`).
+watcher retries until the pane is safe (`desk.py`, and `comments.py` for artifact comments).
+
+── WHICH PROMPTS IT KNOWS ─────────────────────────────────────────────────
+Claude's ruled `❯` box, also when a named session draws its name in the top rule, and Codex's empty
+composer, whose placeholder goes the moment anyone types, so the placeholder being there IS the
+no-draft check. Both, and the trust prompt that always holds, are the bridge's rules: owned by
+bridge/tldrack/pane_typist.py § WHEN IT IS SAFE and § A NAMED SESSION TITLES ITS BOX — see the notes
+there.
 """
 
 from __future__ import annotations
@@ -38,6 +45,14 @@ REPLY_MAX = 2000
 QUESTION_MAX = 120
 
 _RULE_MIN = 10
+#: A named session's top rule, its name drawn inside (the module's note).
+_TITLED_RULE = re.compile(r"─{%d,} \S.*? ─+" % _RULE_MIN)
+#: What Codex draws in an empty composer, and the prompts that ask whether to trust a folder.
+CODEX_COMPOSER = "Ask Codex to do anything"
+TRUST_MARKERS = ("Do you trust", "trust the files", "Trust this")
+#: What a running turn draws, lowercased: read only where no hook vouches for the agent.
+WORKING_MARKER = "esc to interrupt"
+KNOWN_STATES = ("free", "background", "attention")
 
 #: One escape sequence of a `capture-pane -e` capture: an SGR (its parameters are group 1), any other
 #: CSI, an OSC, or a two-byte escape.
@@ -98,11 +113,7 @@ def looks_ready(pane_text: object) -> bool:
     if any(char in pane_text for char in "│╭╰┌└") and ">" in pane_text:
         return True
     lines = pane_text.splitlines()
-    for above, line in zip(lines, lines[1:]):
-        rule = above.strip()
-        if len(rule) >= _RULE_MIN and set(rule) == {"─"} and line.lstrip().startswith(("❯", ">")):
-            return True
-    return False
+    return any(_is_top_rule(above) and line.lstrip().startswith(("❯", ">")) for above, line in zip(lines, lines[1:]))
 
 
 # jscpd:ignore-end
@@ -111,6 +122,11 @@ def looks_ready(pane_text: object) -> bool:
 def _is_rule(line: str) -> bool:
     stripped = line.strip()
     return len(stripped) >= _RULE_MIN and set(stripped) == {"─"}
+
+
+def _is_top_rule(line: str) -> bool:
+    """The rule ABOVE the input: bare, or carrying the session's name. The one below is always bare."""
+    return _is_rule(line) or bool(_TITLED_RULE.fullmatch(line.strip()))
 
 
 def input_box_draft(pane_text: object) -> str:
@@ -130,7 +146,7 @@ def input_box_draft(pane_text: object) -> str:
         typed = lines
     start = None
     for index in range(1, len(lines)):
-        if _is_rule(lines[index - 1]) and lines[index].lstrip().startswith(("❯", ">")):
+        if _is_top_rule(lines[index - 1]) and lines[index].lstrip().startswith(("❯", ">")):
             start = index
     if start is None:
         return ""
@@ -153,8 +169,15 @@ def decide_delivery(state: object, message: object, pane_text: object) -> tuple[
         return "queue", "agent is working"
     if state == "attention" and not (isinstance(message, str) and message.startswith(QUESTION_MESSAGE_PREFIX)):
         return "queue", "agent is asking something in the terminal"
+    text = plain(pane_text) if isinstance(pane_text, str) else ""
+    if any(marker in text for marker in TRUST_MARKERS):
+        return "queue", "a trust prompt is on screen"
+    if state not in KNOWN_STATES and WORKING_MARKER in text.lower():
+        return "queue", "agent is working"
+    if CODEX_COMPOSER in text and not input_box_draft(pane_text):
+        return "send", None
     if not looks_ready(pane_text):
-        return "queue", "no Claude prompt in the pane"
+        return "queue", "no empty agent prompt in the pane"
     if input_box_draft(pane_text):
         return "queue", "a draft is in the input box"
     return "send", None

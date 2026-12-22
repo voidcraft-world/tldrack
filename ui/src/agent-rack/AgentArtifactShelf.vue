@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import './rack-preview-dialog.css';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import ArtifactPreview from './ArtifactPreview.vue';
+import { tell_seen } from './artifact-review.ts';
 import {
     OPENED_ARTIFACTS_KEY,
+    artifact_changes_url,
     artifact_viewer_url,
+    base_on_open,
     read_opened_artifacts,
     remember_artifact,
+    type CanvasArtifact,
     type CanvasArtifacts,
 } from './canvas-artifacts.ts';
 
@@ -37,11 +42,16 @@ function mark_opened(url: string): void {
 const rows = computed(() =>
     props.shelf.artifacts.map((file) => {
         const url = props.shelf.key && !file.error ? artifact_viewer_url(props.bridge_origin, props.shelf.key, file) : null;
-        return { file, url, unopened: !!url && !opened.value.has(url) };
+        return { file, url, tab_url: url && artifact_changes_url(url, base_on_open(file)), unopened: !!url && !opened.value.has(url) };
     })
 );
+function open_tab(file: CanvasArtifact, url: string): void {
+    mark_opened(url);
+    if (props.shelf.key) void tell_seen({ origin: props.bridge_origin, key: props.shelf.key, id: file.id }, file.revision, base_on_open(file));
+}
 const unopened_count = computed(() => rows.value.filter((row) => row.unopened).length);
 const dialog = ref<HTMLDialogElement | null>(null);
+const review = ref<InstanceType<typeof ArtifactPreview> | null>(null);
 const selected_id = ref<string | null>(null);
 const selected = computed(() => rows.value.find((row) => row.file.id === selected_id.value));
 async function preview(id: string): Promise<void> {
@@ -54,12 +64,10 @@ function close(): void {
     selected_id.value = null;
 }
 watch(() => props.shelf.key, close);
-// An open preview follows new revisions as they arrive.
 watch(
-    () => selected.value?.url,
-    (url) => {
-        if (url) mark_opened(url);
-        else close();
+    () => !!selected.value?.url,
+    (there) => {
+        if (!there) close();
     }
 );
 </script>
@@ -73,7 +81,7 @@ watch(
         <p v-if="shelf.error" class="artifact-shelf__error">{{ shelf.error }}</p>
         <div class="artifact-shelf__files">
             <div
-                v-for="{ file, url, unopened } in rows"
+                v-for="{ file, url, tab_url, unopened } in rows"
                 :key="file.id"
                 class="artifact-shelf__file"
                 :class="{ 'artifact-shelf__file--unopened': unopened }"
@@ -90,10 +98,10 @@ watch(
                     <span>{{ file.name }}</span>
                 </button>
                 <a
-                    v-if="url"
-                    :href="url"
-                    @click="mark_opened(url)"
-                    @auxclick.middle="mark_opened(url)"
+                    v-if="url && tab_url"
+                    :href="tab_url"
+                    @click="open_tab(file, url)"
+                    @auxclick.middle="open_tab(file, url)"
                     :aria-description="unopened ? 'Unopened' : undefined"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -102,23 +110,27 @@ watch(
                     >↗</a
                 >
                 <span v-if="file.error" class="artifact-shelf__error">{{ file.error }}</span>
+                <span v-else-if="file.comments?.state === 'queued'" class="artifact-shelf__waiting">
+                    {{ file.comments.count }} comment{{ file.comments.count === 1 ? '' : 's' }} waiting for the agent
+                </span>
             </div>
         </div>
         <dialog
             ref="dialog"
             class="artifact-shelf__dialog rack-preview-dialog fui-panel"
             aria-label="Artifact preview"
+            @cancel="review?.on_escape($event)"
             @close="selected_id = null"
         >
-            <header>
-                <strong>{{ selected?.file.name }}</strong><button type="button" class="fui-btn" @click="close">Close ✕</button>
-            </header>
-            <iframe
-                v-if="selected?.url"
-                :src="selected.url"
-                title="Generated artifact"
-                sandbox="allow-scripts allow-downloads"
-                referrerpolicy="no-referrer"
+            <ArtifactPreview
+                v-if="selected?.url && shelf.key"
+                ref="review"
+                :key="`${shelf.key} ${selected.file.id}`"
+                :file="selected.file"
+                :shelf_key="shelf.key"
+                :bridge_origin="bridge_origin"
+                @close="close"
+                @shown="mark_opened"
             />
         </dialog>
     </section>
@@ -199,6 +211,15 @@ watch(
     color: var(--fui-warn);
     font-size: 0.78rem;
     overflow-wrap: anywhere;
+}
+.artifact-shelf__waiting {
+    width: 100%;
+    padding: 0 8px 5px;
+    color: var(--fui-control-dim);
+    font-size: 0.72rem;
+}
+.artifact-shelf__dialog {
+    --preview-width: 1440px;
 }
 @media (pointer: coarse) {
     .artifact-shelf__preview,

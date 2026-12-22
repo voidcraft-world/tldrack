@@ -54,7 +54,7 @@ def test_a_draft_queues_rather_than_appending_to_it():
 
 
 def test_a_shell_never_gets_typed_into():
-    assert decide_delivery("unknown", None, SHELL) == ("queue", "no Claude prompt in the pane")
+    assert decide_delivery("unknown", None, SHELL) == ("queue", "no empty agent prompt in the pane")
     assert decide_delivery("free", None, None)[0] == "queue"
 
 
@@ -101,3 +101,19 @@ def test_a_dim_suggestion_is_not_a_draft_and_typed_text_is():
     assert decide_delivery("free", None, SUGGESTED) == ("send", None)
     assert input_box_draft(TYPED) == "refactor the registry"
     assert decide_delivery("free", None, TYPED) == ("queue", "a draft is in the input box")
+
+
+def test_a_named_sessions_box_is_a_box_and_its_draft_is_a_draft():
+    named = f"{'─' * 20} my-task {'─' * 4}"
+    assert decide_delivery("free", None, f"out\n{named}\n❯ \n{RULE}\n") == ("send", None)
+    assert decide_delivery("free", None, f"out\n{named}\n❯ half\n{RULE}\n") == ("queue", "a draft is in the input box")
+
+
+def test_codex_takes_a_line_only_while_its_composer_is_empty():
+    assert decide_delivery("free", None, "out\n› Ask Codex to do anything\n  gpt · ~/x\n") == ("send", None)
+    assert decide_delivery("free", None, "out\n› half a thought\n  gpt · ~/x\n")[0] == "queue"
+
+
+def test_a_trust_prompt_and_an_unvouched_running_turn_hold():
+    assert decide_delivery("free", None, f"Do you trust the files here?\n{IDLE}") == ("queue", "a trust prompt is on screen")
+    assert decide_delivery(None, None, f"• Working (3s • esc to interrupt)\n{IDLE}") == ("queue", "agent is working")
