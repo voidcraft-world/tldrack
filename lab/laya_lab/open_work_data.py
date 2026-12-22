@@ -125,16 +125,31 @@ STUDY_FAULTS = {
 }
 
 
+def study_way_out(base: Path, draw_id: str, code: str, surface: str = SURFACE) -> str:
+    """What to do about a draw nobody can check. The two ways a file comes to have no record need opposite answers, and
+    only the person at the keyboard knows which it was."""
+    give_up = f"`laya-lab study abandon {draw_id}` gives it up and keeps its turns held"
+    if code != study.UNRECORDED:
+        return f"put the file back as it was drawn, or {give_up}"
+    log = review_log.operator_path(base, surface)
+    return (
+        f"if the draw was cut short while it was written, nobody graded it: delete {study.draw_path(base, draw_id)} and "
+        "draw again. If the operator log was moved aside, its record and its blind grades moved with it: bring them back "
+        f"with {review_log.CARRY_COMMAND} <the moved log> >> {log}. Or {give_up}"
+    )
+
+
 def require_study(base: Path, surface: str = SURFACE) -> study.Study:
     """The open blind study's draws (`laya_bridge.study`), refusing one that is gone, changed or does not read: taken as
     "nothing drawn", it would label, train on and sweep the very turns it was drawn to keep apart."""
     found = study.read(base, surface)
     if found.code not in (files.OK, files.MISSING):
-        said = [f"draw {draw_id} {STUDY_FAULTS.get(code, f'is {code}')}" for draw_id, code in found.faults]
+        said = [
+            f"draw {draw_id} {STUDY_FAULTS.get(code, f'is {code}')}: {study_way_out(base, draw_id, code, surface)}"
+            for draw_id, code in found.faults
+        ]
         raise SystemExit(
-            f"[laya-lab] refusing: the blind study in {study.study_dir(base)} cannot be trusted: "
-            f"{'; '.join(said) or found.code}. Put the file back as it was drawn; a draw the log never recorded and "
-            "nobody graded may be deleted and drawn again"
+            f"[laya-lab] refusing: the blind study in {study.study_dir(base)} cannot be trusted: {'. '.join(said) or found.code}"
         )
     return found
 

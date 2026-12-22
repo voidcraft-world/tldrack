@@ -364,6 +364,10 @@ describe('the blind study', () => {
         const { key: _k, decision_id: _d, blind: _b, open: _o, needs: _n, ...head } = ROW;
         const draw = { ...head, op: 'draw', digest: 'c'.repeat(64), part: 1, parts: 2, keys: [KEY] };
         assert.deepEqual(operatorAnswerRowSchema.parse(draw), draw);
+        const { digest: _digest, ...rest } = draw;
+        const given_up = { ...rest, op: 'abandon' };
+        assert.deepEqual(operatorAnswerRowSchema.parse(given_up), given_up);
+        assert.equal(operatorAnswerRowSchema.safeParse({ ...given_up, part: 3 }).success, false);
         for (const bad of [{ ...draw, part: 3 }, { ...draw, part: 0 }, { ...draw, digest: 'main' }, { ...draw, keys: [] }, { ...draw, keys: Array(65).fill(KEY) }, { ...draw, laya: 0.9 }]) {
             assert.equal(operatorAnswerRowSchema.safeParse(bad).success, false, JSON.stringify(bad));
         }

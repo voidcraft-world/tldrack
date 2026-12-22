@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import subprocess
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -261,6 +263,58 @@ def test_a_draw_is_recorded_in_rows_of_a_bounded_size_and_no_undo_takes_one_back
         assert review_log.fold([{**written[0], **bad}]).bad_lines == 1
 
 
+def test_a_draw_counts_from_its_last_row_and_a_grade_says_it_once_had_one():
+    keys = [rows.state_key(f"turn {i}") for i in range(2 * review_log.KEYS_PER_ROW)]
+    said = {"at": "2026-12-01T00:00:00Z", "surface": SURFACE, "draw": "main"}
+    first, last = review_log.draw_rows(digest="d" * 64, keys=keys, **said)
+    assert review_log.fold([first]).draws == {}
+    grade = {"answer_id": review_log.new_answer_id(), "key": keys[0], "decision_id": None, "said": None, "needs": None}
+    graded = review_log.fold([first, review_log.study_row(**said, **grade)]).draws["main"]
+    assert graded == review_log.DrawRecord("d" * 64, frozenset(first["keys"]), False)
+    again = review_log.draw_rows(digest="e" * 64, keys=keys, **said)
+    assert review_log.fold([first, *again, review_log.study_row(**said, **grade)]).draws["main"].whole
+    one, two = review_log.abandon_rows(keys=keys, **said)
+    assert not review_log.fold([first, last, one]).draws["main"].abandoned
+    assert review_log.fold([one, two]).draws == {"main": review_log.DrawRecord("", frozenset(keys), False, abandoned=True)}
+    undo = review_log.undo_row(answer_id=two["answer_id"], at=said["at"], surface=SURFACE)
+    assert review_log.fold([first, last, one, two, undo]).draws["main"].abandoned, "no undo"
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_an_abandoned_draw_is_dealt_no_more_and_its_turns_stay_held(tree, plugin, lost):
+    texts = pick_where("given up", 3)
+    for text in texts:
+        record(tree, text, 0.9, conversation=TALK)
+    keys = drawn(tree, texts)
+    path = study.draw_path(tree.base, "first")
+    if lost:
+        path.unlink()
+    record(tree, asked("move it", texts[0]), 0.9, conversation=TALK, version=5)
+    later = rows.state_key(asked("move it", texts[0]))
+    assert study.keys_of_draw(tree.base, SURFACE, "first") == {*keys, later}
+    assert study.keys_of_draw(tree.base, SURFACE, "nope") == frozenset()
+    with review_log.writing(tree.base, SURFACE):
+        given_up = review_log.abandon_rows(at="2026-12-02T00:00:00Z", surface=SURFACE, draw="first", keys=[*keys, later])
+        review_log.append_many(tree.base, SURFACE, given_up, review_log.read_fold(tree.base, SURFACE)[1])
+    found = study.read(tree.base, SURFACE)
+    assert (found.code, found.faults, dict(found.turns)) == ("ok", (), {}) and found.held == {*keys, later}
+    body = blind_queue(tree, plugin)
+    assert body["studies"] == [] and body["surfaces"][0]["study"] is None
+    assert_refusal(post(plugin, "/review/study", {"surface": SURFACE, "key": keys[0], "open": False}), 409, "not_drawn")
+    assert get(plugin, "/review/recent")[1]["rows"] == []
+
+
+def test_a_row_after_a_torn_one_is_a_row_of_its_own(tree):
+    keys = [rows.state_key("one turn")]
+    path = tree.path("data/x").with_name(review_log.operator_path(tree.base, SURFACE).name)
+    for before in (b"", b'{"op": "dr'):
+        path.write_bytes(before)
+        with review_log.writing(tree.base, SURFACE):
+            written = review_log.abandon_rows(at="2026-12-02T00:00:00Z", surface=SURFACE, draw="main", keys=keys)
+            review_log.append_many(tree.base, SURFACE, written, review_log.read_fold(tree.base, SURFACE)[1])
+        assert review_log.read_fold(tree.base, SURFACE)[1].draws["main"].abandoned
+
+
 # -- a drawn key leaves every other lane ---------------------------------------------
 
 
@@ -369,6 +423,7 @@ def test_undo_after_a_reload_finds_the_newest_sign_off(tree):
             at=at,
             surface=SURFACE,
             case_id=case,
+            batch="batch-1",
             signal="s",
             proposed=True,
             text_key=text_key,
@@ -653,10 +708,11 @@ def test_a_sample_is_forty_different_texts_asked_one_signal_each(public_golden):
     assert batch.state == "pending" and batch.wire()["bound"] is None
 
 
-def test_a_text_two_cases_share_is_asked_once_and_its_request_makes_it_another(public_golden):  # noqa: F811
+def test_a_text_two_cases_share_is_asked_once_and_its_request_makes_it_another(public_golden, monkeypatch):  # noqa: F811
     first, second, third = suite(3)
     second["state"] = dict(first["state"])
     third["state"] = {**first["state"], "request": "Write the notes"}
+    monkeypatch.setattr(lab_files, "BATCH_SAMPLE", 2)
     write_suite([first, second, third])
     [batch] = signals.standing(signals.read_cases()[0], {})
     assert sorted(claim.case.id for claim in batch.sample) == [first["id"], third["id"]]
@@ -688,12 +744,73 @@ def test_the_lane_deals_the_sign_off_and_every_agree_accepts_the_batch(tree, plu
 
 
 def test_one_flip_rejects_the_batch_and_the_rest_of_its_sample_is_still_dealt(tree, plugin, public_golden):  # noqa: F811
-    write_suite(suite() + suite(5, "batch-2", prefix="other-case"))
+    write_suite(suite() + suite(45, "batch-2", prefix="other-case"))
     card = blind_queue(tree, plugin)["signoffs"][0]
     claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
     out = post(plugin, "/review/signoff", {**claim, "answer": "flip"})[1]
     assert [batch["state"] for batch in out["stats"]["signoff"]["batches"]] == ["rejected", "pending"]
-    assert out["stats"]["signoff"]["remaining"] == 39 + 5
+    assert out["stats"]["signoff"]["remaining"] == 39 + 40
+
+
+def test_a_batch_of_fewer_than_forty_texts_is_not_dealt_and_never_accepted(tree, plugin, public_golden):  # noqa: F811
+    """39 texts, one of them under two ids: 40 cases, and not 40 looks. One that lost its tag is no way round."""
+    few = suite(39)
+    write_suite([*few, {**few[0], "id": "signal-case-again"}, *suite(12, "batch-2", provisional=False, prefix="settled")])
+    body = blind_queue(tree, plugin)
+    assert body["signoffs"] == []
+    for batch in body["surfaces"][0]["signoff"]["batches"]:
+        assert (batch["state"], batch["sample"], batch["bound"]) == ("short", 0, None)
+    claim = {"surface": SURFACE, "case_id": few[0]["id"], "signal": "asks_a_question"}
+    proposed = few[0]["labels"]["asks_a_question"]
+    assert_refusal(post(plugin, "/review/signoff", {**claim, "proposed": proposed, "answer": "agree"}), 409, "not_sampled")
+
+
+def test_a_flip_rejects_its_batch_for_good(tree, plugin, public_golden):  # noqa: F811
+    """Taken back, or its label mended under the old tag: the sample caught it, so the batch is rewritten."""
+    cases = suite()
+    write_suite(cases)
+    card = blind_queue(tree, plugin)["signoffs"][0]
+    claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
+    flipped = post(plugin, "/review/signoff", {**claim, "answer": "flip"})[1]["signoff"]["answer_id"]
+    undone = post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": flipped})[1]
+    [batch] = undone["stats"]["signoff"]["batches"]
+    assert (batch["state"], batch["flipped"], batch["bound"]) == ("rejected", 0, None)
+    assert undone["message"] == "sign-off undone; the batch stays rejected"
+    for each in blind_queue(tree, plugin)["signoffs"]:
+        again = {name: each[name] for name in ("surface", "case_id", "signal", "proposed")}
+        post(plugin, "/review/signoff", {**again, "answer": "agree"})
+    [batch] = review_data.stats(snap(tree), tree.base)["signoff"]["batches"]
+    assert (batch["state"], batch["agreed"]) == ("rejected", 40)
+    for case in cases:
+        case["tags"] = ["provisional", "batch-2"]
+    write_suite(cases)
+    [batch] = review_data.stats(snap(tree), tree.base)["signoff"]["batches"]
+    assert (batch["batch"], batch["state"]) == ("batch-2", "pending"), "a new tag starts clean"
+
+
+def test_a_full_log_says_how_its_study_and_its_sign_offs_come_along(tree, plugin, public_golden, monkeypatch):  # noqa: F811
+    write_suite(suite())
+    texts = pick_where("full", 2)
+    for text in texts:
+        record(tree, text, 0.9)
+    keys = drawn(tree, texts)
+    card = blind_queue(tree, plugin)["signoffs"][0]
+    claim = {name: card[name] for name in ("surface", "case_id", "signal", "proposed")}
+    answer_id = post(plugin, "/review/signoff", {**claim, "answer": "flip"})[1]["signoff"]["answer_id"]
+    post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": answer_id})
+    post(plugin, "/review/study", {"surface": SURFACE, "key": keys[0], "open": True, "needs": "running"})
+    path = review_log.operator_path(tree.base, SURFACE)
+    monkeypatch.setattr(review_log, "LOG_CAP_BYTES", path.stat().st_size + 10)
+    status, body = post(plugin, "/review/study", {"surface": SURFACE, "key": keys[1], "open": False})
+    assert (status, body["code"]) == (413, "review_full")
+    command = body["hint"].partition("then ")[2]
+    assert command.endswith(f"> data/{path.name}"), "whole, not clipped"
+    moved = path.rename(path.with_name("moved.jsonl"))
+    pick = shlex.split(command.partition(" <moved>")[0])
+    path.write_bytes(subprocess.run([*pick, str(moved)], capture_output=True, check=True).stdout)
+    said = review_data.stats(snap(tree), tree.base)
+    assert (said["study"]["graded"], said["study"].get("faults", [])) == (1, [])
+    assert said["signoff"]["batches"][0]["state"] == "rejected"
 
 
 def test_a_sign_off_counts_only_for_the_claim_it_was_given_on(tree, plugin, public_golden):  # noqa: F811
@@ -748,7 +865,7 @@ def test_undo_after_a_reload_is_the_newest_sign_off_that_still_counts(tree, plug
 
 
 def test_a_settled_batch_is_accepted_by_its_file_and_a_malformed_case_makes_no_claim(tree, plugin, public_golden):  # noqa: F811
-    good = suite(4, provisional=False)
+    good = suite(40, provisional=False)
     odd = [
         {**good[0], "id": "no-batch", "tags": ["provisional"]},
         {**good[0], "id": "no-such-signal", "labels": {**good[0]["labels"], "asks_nicely": True}},
@@ -760,7 +877,7 @@ def test_a_settled_batch_is_accepted_by_its_file_and_a_malformed_case_makes_no_c
     ]
     write_suite(good + odd)
     [batch] = signals.standing(signals.read_cases()[0], {})
-    assert batch.state == "accepted" and batch.size == 4 * len(signals.SIGNALS)
+    assert batch.state == "accepted" and batch.size == 40 * len(signals.SIGNALS)
     assert blind_queue(tree, plugin)["signoffs"] == []
 
 
@@ -783,6 +900,7 @@ def test_the_blind_lane_parses_as_the_schema_says_and_a_card_with_a_verdict_does
     undone = post(plugin, "/review/undo", {"surface": SURFACE, "answer_id": said[1]["study"]["answer_id"]})[1]
     log = [json.loads(line) for line in review_log.operator_path(tree.base, SURFACE).read_text().splitlines()]
     assert [row["op"] for row in log] == ["draw", "study", "study", "signoff", "undo"]
+    [given_up] = review_log.abandon_rows(at=log[0]["at"], surface=SURFACE, draw="main", keys=keys)
     out = run_node(
         {
             "accept": {
@@ -798,7 +916,7 @@ def test_the_blind_lane_parses_as_the_schema_says_and_a_card_with_a_verdict_does
                         plugin, "/review/answer", {"surface": SURFACE, "key": keys[0], "answer": "agree", "reference_open": True}
                     )[1],
                 ],
-                "operator": log,
+                "operator": [*log, given_up],
             },
             "refuse": {
                 "queue": [{**queue, "studies": [{**queue["studies"][0], name: 0.9}]} for name in ("p", "laya", "stratum")],
@@ -809,11 +927,13 @@ def test_the_blind_lane_parses_as_the_schema_says_and_a_card_with_a_verdict_does
                     {**log[3], "answer": "skip"},
                     {**log[0], "part": 2},
                     {**log[0], "digest": "main"},
+                    {**log[3], "batch": "main"},
+                    {**given_up, "part": 2},
                 ],
             },
         }
     )
-    assert out["failures"] == [] and out["refused"] == [True] * 10
+    assert out["failures"] == [] and out["refused"] == [True] * 12
 
 
 def test_the_names_the_two_languages_share(tree):

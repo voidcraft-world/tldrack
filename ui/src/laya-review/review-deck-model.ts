@@ -919,7 +919,7 @@ export function study_faults(stats: Pick<ReviewStats, 'study'>): string[] {
 
 /** What a draw at fault means and how it is put right. */
 export const STUDY_FAULT_NOTE =
-    'Its turns stay held: none is dealt here, shown with a mark on RECENT, trained on or tuned on. laya-lab refuses to run until the file is back as it was drawn.';
+    'Its turns stay held: none is dealt here, shown with a mark on RECENT, trained on or tuned on. laya-lab refuses to run until the file is back as it was drawn, or you give the draw up with laya-lab study abandon.';
 
 /** The parts this bridge has, the drawn turns first. Empty without a study: no part, no lane. */
 export function study_parts(stats: ReviewStats): StudyProgress[] {
@@ -933,10 +933,10 @@ export function study_parts(stats: ReviewStats): StudyProgress[] {
         // With nothing left to deal, "0 of 0" would read as a study that is finished.
         parts.push(faults.length && study.total === 0 ? { ...turns, text: 'cannot deal' } : turns);
     }
-    if (signoff && signoff.total > 0) {
-        parts.push(
-            progress_of('signoff', signoff.answered, signoff.total, `${signoff.answered} of ${signoff.total} proposed labels signed off`)
-        );
+    if (signoff?.batches.length) {
+        const signed = `${signoff.answered} of ${signoff.total} proposed labels signed off`;
+        const part = progress_of('signoff', signoff.answered, signoff.total, signed);
+        parts.push(signoff.total ? part : { ...part, text: 'cannot deal', title: signoff.batches.map(batch_line).join(' · ') });
     }
     return parts;
 }
@@ -994,6 +994,8 @@ export function signoff_request(card: ReviewSignoffCard, choice: SignoffChoice):
 /** Where one batch's sign-off stands, in one line. */
 export function batch_line(batch: NonNullable<ReviewStats['signoff']>['batches'][number]): string {
     const { state, agreed, flipped, sample, claims, bound } = batch;
+    if (state === 'short') return `${batch.batch}: too few different texts to sign off`;
+    if (state === 'rejected' && !flipped) return `${batch.batch}: rejected by a flip that was taken back`;
     if (state === 'rejected') return `${batch.batch}: rejected, ${flipped} of ${agreed + flipped} flipped`;
     if (state === 'accepted') return `${batch.batch}: accepted${bound === null ? '' : `, at most ${bound} of ${claims} labels wrong`}`;
     return `${batch.batch}: ${agreed} of ${sample} agreed`;
@@ -1004,7 +1006,7 @@ export const STUDY_NOTE =
     'Drawn at random from your live turns. Grade it from the text alone: what the rack marked, Laya’s score and every other label stay hidden, here and on RECENT.';
 /** What a sign-off asks. */
 export const SIGNOFF_NOTE =
-    'An invented text and one label proposed for it. 40 random texts, one label each, stand for their batch: agree with all of them and the batch is accepted. Flip a label that is wrong or that you cannot call: one flip rejects the batch.';
+    'An invented text and one label proposed for it. 40 random texts, one label each, stand for their batch: agree with all of them and the batch is accepted. Flip a label that is wrong or that you cannot call: one flip rejects the batch, and undoing it does not bring the batch back.';
 
 /** What a grade the study holds is answered with, on the rack's menu and on RECENT. */
 export const STUDY_HELD = 'Held for the blind study';

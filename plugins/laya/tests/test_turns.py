@@ -113,6 +113,13 @@ def test_who_was_asked_and_where_tell_two_turns_apart():
     assert not turns.same(asked, turns.said_text("e" * 16, "Done.", request="Now the indexes"))
 
 
+def test_two_requests_in_one_conversation_are_two_turns():
+    first, second = (said(f"Request: {ask}\n\nReply: Done.", 5) for ask in ("Move the tables", "Now the indexes"))
+    assert not turns.same(first, second) and one_turn(first, said("Done.")) and one_turn(second, said("Done."))
+    longer = said("Request: Move the tables\n\nFacts: tests ran\n\nReply: Done.", 4)
+    assert one_turn(first, longer)
+
+
 def test_a_row_is_read_again_field_by_field():
     state = "Request: move it\n\nReply: Moved."
     told = said(state, 5, parts={"request": [9, 16], "reply": [25, 31]}, subject="vc-7")

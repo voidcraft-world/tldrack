@@ -8,9 +8,10 @@ request and the reply, each cut to that version's budget). A turn can also be ju
 new version is served. A rule that knew one key let the same turn back in under another, with its verdict on it. So
 whatever must hold for a TURN (the blind study's draw, its holds, the label budget, the sweep) asks here.
 
-THE RULE. Two texts are one turn when both hold:
-- the same conversation, when both sides know it. A side that does not (the export; a row from before 2026-11-07) is
-  told apart by the request it answered when both sides know that, and by its reply alone when they do not;
+THE RULE. Two texts are one turn when all of these hold:
+- the same conversation, when both sides know it. The export does not, nor does a row from before 2026-11-07;
+- the same request, when both sides know it. Four requests in one conversation answered "Done." are four turns. A side
+  that knows neither is told apart by its reply alone;
 - the same whole reply. Two replies kept whole are compared letter for letter. A reply the state CUT is compared by
   everything that was kept of it: its length when both recorded one, its end, and its opening when both openings start
   at the same place. A text that was not cut is never matched by its end alone: "Done." is not the end of anything, and
@@ -23,8 +24,9 @@ HOW A REPLY IS CUT: owned by bridge/tldrack/open_work.py (`fit_hand_off`, `fit_c
 see the notes there. This plugin cannot import it, so `VERSIONS` and `split` are its twin, pinned to it over every
 version by lab/tests/test_turns.py.
 
-NOT TRANSITIVE. A text that knows no conversation can match two that know different ones. So this answers pairs, never
-groups: a caller that wants one key per turn keeps the first and drops what matches it (laya-lab `study_draw.py`).
+NOT TRANSITIVE. A text that knows no conversation can match two that know different ones, and one that knows no request
+two that answered different ones. So this answers pairs, never groups: a caller that wants one key per turn starts from
+the texts that know most (laya-lab `study_draw.py` `one_each`).
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -223,9 +227,16 @@ def said_decision(key: str, decision: Mapping[str, Any]) -> Said | None:
 # ── the comparison ────────────────────────────────────────────────────────────
 
 
+@lru_cache(maxsize=4096)
+def _flat(request: str) -> str:
+    return " ".join(CODE_FENCE.sub(CODE_PLACEHOLDER, request).split())
+
+
 def _same_request(one: str, other: str) -> bool:
     """Two stored requests, each a flattened head of the one typed (open_work.py `fit_request`)."""
-    short, long = sorted((" ".join(CODE_FENCE.sub(CODE_PLACEHOLDER, each).split()) for each in (one, other)), key=len)
+    if one == other:
+        return True
+    short, long = sorted((_flat(one), _flat(other)), key=len)
     return short == long or (short.endswith("…") and long.startswith(short[:-1]))
 
 
@@ -276,10 +287,9 @@ def _after_code(said: Said) -> set[str]:
 
 def same(one: Said, other: Said) -> bool:
     """Are the two texts one turn (the module note: THE RULE)? Symmetric, and pure."""
-    if one.conversation and other.conversation:
-        if one.conversation != other.conversation:
-            return False
-    elif one.request and other.request and not _same_request(one.request, other.request):
+    if one.conversation and other.conversation and one.conversation != other.conversation:
+        return False
+    if one.request and other.request and not _same_request(one.request, other.request):
         return False
     lengths = {said.chars for said in (one, other) if said.chars is not None}
     if len(lengths) > 1:
@@ -311,24 +321,27 @@ def _filed(said: Said) -> Iterator[object]:
 
 
 class Index:
-    """Texts filed so that `matches` compares a handful of them, never all."""
+    """Texts filed so that `matches` compares a handful of them, never all: by what they say (`_filed`), then by
+    conversation, since many turns end in the same short sentence."""
 
     def __init__(self, texts: Iterable[Said] = ()) -> None:
         self.of: dict[str, list[Said]] = {}
-        self._places: dict[object, list[Said]] = {}
+        self._places: dict[object, dict[str | None, list[Said]]] = {}
         for said in texts:
             self.add(said)
 
     def add(self, said: Said) -> None:
         self.of.setdefault(said.key, []).append(said)
         for place in dict.fromkeys(_filed(said)):
-            self._places.setdefault(place, []).append(said)
+            self._places.setdefault(place, {}).setdefault(said.conversation or None, []).append(said)
 
     def matches(self, said: Said) -> list[Said]:
         """Every text here that is the same turn as `said`, itself included when it is here."""
         found: dict[int, Said] = {}
         for place in dict.fromkeys(_filed(said)):
-            for other in self._places.get(place, ()):
+            talks = self._places.get(place, {})
+            near = [talks.get(said.conversation, ()), talks.get(None, ())] if said.conversation else talks.values()
+            for other in chain.from_iterable(near):
                 if id(other) not in found and same(said, other):
                     found[id(other)] = other
         return list(found.values())

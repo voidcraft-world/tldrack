@@ -1638,7 +1638,8 @@ def study_stats(snap: Snapshot) -> dict | None:
 
 def signoff_standing(snap: Snapshot) -> list[signals.Standing]:
     """The turn signals' batches as the operator left them (`signals.standing`); none on a surface that signs none."""
-    return signals.standing(signals.read_cases()[0], snap.fold.signoffs) if snap.spec.signs_signals else []
+    fold = snap.fold
+    return signals.standing(signals.read_cases()[0], fold.signoffs, fold.flipped) if snap.spec.signs_signals else []
 
 
 def signoff_cards(snap: Snapshot, limit: int) -> list[dict]:

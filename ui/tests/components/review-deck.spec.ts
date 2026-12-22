@@ -465,6 +465,18 @@ test('the blind study deals a drawn turn with its text and answers and nothing a
     ]);
 });
 
+test('a sign-off with no batch large enough says so and is not called finished', async () => {
+    const { view, button } = study_deck({}, { studies: [], signoffs: [] });
+    const batch = { batch: 'batch-1', claims: 65, sample: 0, agreed: 0, flipped: 0, state: 'short' as const, bound: null };
+    counts = { ...counts, study: null, signoff: { total: 0, answered: 0, remaining: 0, last_answer_id: null, batches: [batch] } };
+    await flushPromises();
+    await button('BLIND STUDY').trigger('click');
+    await flushPromises();
+    const lane = view.get('[aria-label="Blind study"]');
+    expect(lane.text()).toContain('NO BATCH CAN BE SIGNED OFF');
+    expect(lane.text()).toContain('no batch has that many');
+});
+
 test('a drawn card that carries a verdict is never drawn', async () => {
     const { view, button } = study_deck({}, { studies: [{ ...first, laya: { p: 0.93 } }] });
     await flushPromises();

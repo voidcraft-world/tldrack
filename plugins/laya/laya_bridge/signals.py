@@ -19,11 +19,15 @@ and one card asks one ("Does it ask the reader a question? proposed: YES"). `lab
 are 40 separate looks, and no signal goes unasked. All agreed accepts the batch, and `lab_files.batch_bound` says how
 many of its claims can still be wrong.
 
-One flip rejects it, for good, and nothing is redrawn. There is no SKIP to give: a label a careful reader cannot call
+One flip rejects it, for good, and nothing is redrawn. Taking the flip back, or mending the label it was on, does not
+lift that: the log keeps which batches were ever flipped (`review_log.py`: SIGN-OFF). There is no SKIP to give: a label a careful reader cannot call
 is a defect there too, so it is a FLIP here. What differs is what follows: that rule deals the whole batch, and a batch
 here holds thousands of claims, so its writer rewrites it under a NEW tag, which draws its own sample. The rest of the
 rejected sample is still dealt, because the share flipped says how bad it is. Mending labels under the old tag would
 fix only what the sample caught.
+
+A batch of fewer than `BATCH_SAMPLE` different texts is `short`: no sample is dealt and it is never accepted, whatever
+its file says. Its writer adds texts to it.
 
 A sign-off counts for the claim it was given on: its row keeps the text's key and the proposed answer, and a case
 rewritten or relabelled since is unanswered again (`_said`).
@@ -32,7 +36,7 @@ rewritten or relabelled since is unanswered again (`_said`).
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import cycle
 from pathlib import Path
@@ -170,10 +174,14 @@ class Standing:
     agreed: int
     flipped: int
     waiting: tuple[Claim, ...]
+    #: A flip was given in it once (the module note: for good).
+    rejected: bool = False
 
     @property
     def state(self) -> str:
-        return "rejected" if self.flipped else "pending" if self.waiting else "accepted"
+        if not self.sample:
+            return "short"
+        return "rejected" if self.flipped or self.rejected else "pending" if self.waiting else "accepted"
 
     def wire(self) -> dict[str, Any]:
         """`reviewSignoffStatsSchema.batches[]`."""
@@ -200,6 +208,8 @@ def _sample(batch: str, cases: Sequence[Case]) -> tuple[Claim, ...]:
     texts: dict[str, Case] = {}
     for case in sorted(cases, key=lambda case: case.id):
         texts.setdefault(case.text_key, case)
+    if len(texts) < lab_files.BATCH_SAMPLE:
+        return ()
     held = {case.id: case for case in texts.values()}
     # No one answer to a case here, so it has no open or done side of its own: `expected` is the same for all.
     drawn = lab_files.batch_sample(batch, [{"id": case.id, "expected": False, "tags": list(case.tags)} for case in held.values()])
@@ -207,8 +217,10 @@ def _sample(batch: str, cases: Sequence[Case]) -> tuple[Claim, ...]:
     return tuple(Claim(held[case_id], signal) for case_id, signal in zip(sorted(drawn, key=order), turns))
 
 
-def standing(cases: Sequence[Case], signoffs: Mapping[tuple[str, str], Mapping[str, Any]]) -> list[Standing]:
-    """Every batch, by number. `signoffs` is the operator fold's (`review_log.OperatorFold.signoffs`)."""
+def standing(
+    cases: Sequence[Case], signoffs: Mapping[tuple[str, str], Mapping[str, Any]], flipped: Collection[str] = ()
+) -> list[Standing]:
+    """Every batch, by number. `signoffs` and `flipped` are the operator fold's (`review_log.OperatorFold`)."""
     batches: dict[str, list[Case]] = {}
     for case in cases:
         batches.setdefault(case.batch, []).append(case)
@@ -224,6 +236,7 @@ def standing(cases: Sequence[Case], signoffs: Mapping[tuple[str, str], Mapping[s
                 agreed=said.count("agree"),
                 flipped=said.count("flip"),
                 waiting=tuple(claim for claim, answer in zip(sample, said) if answer is None),
+                rejected=batch in flipped,
             )
         )
     return out

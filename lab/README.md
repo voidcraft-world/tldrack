@@ -27,6 +27,7 @@ uv run laya-lab gate agent-open-work        # the promotion gate train runs: the
                                             # --fixture PATH also writes its evidence trimmed to numbers
 uv run laya-lab study draw --n 200 --dry-run   # the blind study: how many live turns it could draw from
 uv run laya-lab study draw --n 200          # draws them at random, once, for the operator to grade blind (study_draw.py)
+uv run laya-lab study abandon main         # gives a draw up whose file is lost; asks for the name, its turns stay held
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab bench --dry-run             # the plan: which voters can answer here, on which sets, how many rows
 uv run laya-lab bench                       # every available voter on the public golden set (and the private
@@ -62,7 +63,10 @@ registers what passes its gate (as @challenger by default).
 them with their text and nothing any model said, and no label, fit, sweep or promotion reads one under any key the turn
 goes by. It stays so once every turn is graded: closing a study is a decision to make with its numbers in hand. Never
 move or edit the file: the log says what was drawn, so its turns stay held, the deck deals none of them, and every command
-here that reads the labels refuses until the file is back. Only turns that ended a day before the draw are in it. What a
+here that reads the labels refuses until the file is back. When it cannot be put back, `laya-lab study abandon <id>`
+gives the draw up: it says how many blind grades there are and asks for the name, then the lab runs again and the draw's
+turns stay held for good. When you move a full operator log aside, bring its study and sign-off rows along with the
+command the refusal prints, or the study reads as never recorded. Only turns that ended a day before the draw are in it. What a
 draw is: owned by `plugins/laya/laya_bridge/study.py`; which texts are one turn: `turns.py` beside it; what the pool
 leaves out: `laya_lab/study_draw.py` — see the notes there.
 

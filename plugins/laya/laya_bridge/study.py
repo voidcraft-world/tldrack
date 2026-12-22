@@ -41,13 +41,18 @@ before its neighbour in the same conversation is graded. For the same reason not
 menu, RECENT) offers a way into the study: it says HELD and no more. Nothing here closes a study; that is a decision to
 make with its numbers in hand.
 
+GIVING ONE UP is another thing (`laya-lab study abandon`): a draw whose file cannot be put back would stop the lab for
+good. Its record in the log then says so (`review_log.py`: ABANDON). It is dealt no more and is no fault, its grades
+stay in the log, and every key it held stays held: a draw given up brings no turn back.
+
 IT FAILS CLOSED. The file alone cannot say it was there: deleted, it would read as "no study", and the drawn turns
 would be back in the deck with their marks and in the next training set. So the draw is also in the operator log, with
 the file's digest and every key (`review_log.py`: DRAW), and a draw is open when EITHER has it. When the two do not
 agree, none of its turns is dealt, its keys stay held from both, the lane says what is wrong (`faults`) and laya-lab
 refuses to run (`open_work_data.require_study`). `lost`: the log has a draw whose file is gone. `changed`: the file is
 not the one that was drawn, by one byte or by its order. `unrecorded`: a file the log never heard of, which is also what
-a draw cut short before its record leaves. Moving the operator log aside takes the record with it, so it reads the same.
+a draw cut short before its record leaves. Moving the operator log aside takes the record AND the grades with it, so it
+reads the same, and only its reader can tell which (laya-lab says both ways out).
 """
 
 from __future__ import annotations
@@ -295,7 +300,7 @@ def _draw_names(folder: Path) -> tuple[str, list[str]]:
 
 
 def _read_files(folder: Path, names: Iterable[str], surface: str, records: Mapping[str, DrawRecord]) -> _Files:
-    out, missing = _Files(), set(records)
+    out, missing = _Files(), {draw_id for draw_id, record in records.items() if not record.abandoned}
     for name in names:
         draw_id = name.removeprefix("draw-").removesuffix(".json")
         missing.discard(draw_id)
@@ -304,6 +309,9 @@ def _read_files(folder: Path, names: Iterable[str], surface: str, records: Mappi
         if payload is not None and payload["surface"] != surface and draw_id not in records:
             continue
         record = records.get(draw_id)
+        if record is not None and record.abandoned:
+            out.kept += [payload] if payload is not None else []
+            continue
         if code == files.OK and record is None:
             code = UNRECORDED if payload is not None else files.REFUSED
         elif code == files.OK and record is not None:
@@ -340,18 +348,38 @@ _HOLDS: dict[tuple[str, str], _Holds] = {}
 _STUDIES: dict[tuple[str, str], tuple[tuple, Study]] = {}
 
 
+def _seeds(base: Path, surface: str, found: Iterable[Turn], named: Iterable[str]) -> identity.Index:
+    """The drawn turns, to compare a text with. A draw whose file is gone left only its keys (`named`): the ledger still
+    knows what most of them said."""
+    seeds = identity.Index(turn.said for turn in found)
+    bare = set(named) - seeds.of.keys()
+    if bare:
+        for said in identity.Store(base, surface).fresh():
+            if said.key in bare:
+                seeds.add(said)
+    return seeds
+
+
+def keys_of_draw(base: Path, surface: str, draw_id: str) -> frozenset[str]:
+    """Every key one draw holds now, whatever is wrong with it: what its file and its record name, and each text of the
+    store that is one of those turns. Empty for a draw neither has, or whose file no longer says which turns it is."""
+    code, found = _DRAWS.get(draw_path(base, draw_id), DRAW_CAP_BYTES, _parsed)
+    payload = found[0] if code == files.OK and found is not None and files.is_real_dir(study_dir(base)) else None
+    drawn = _turns_of([payload]) if payload is not None and payload["surface"] == surface else {}
+    record = review_log.read_draws(base, surface)[1].get(draw_id)
+    named = {key for turn in drawn.values() for key in turn.keys} | (record.keys if record is not None else frozenset())
+    if not named:
+        return frozenset()
+    seeds = _seeds(base, surface, drawn.values(), named)
+    return frozenset(named | {said.key for said in identity.Store(base, surface).fresh() if seeds.matches(said)})
+
+
 def _held_now(base: Path, surface: str, drawn: tuple, found: Iterable[Turn], named: Iterable[str]) -> _Holds:
     """Every key the drawn turns go by now: `named`, and each text of the store that is one of them (`turns.same`).
     `drawn` stamps the draws. Call under `_LOCK`."""
     holds, texts = _HOLDS.get((str(base), surface)), identity.stamps(base, surface)
     if holds is None or holds.drawn != drawn:
-        holds = _Holds(drawn, identity.Store(base, surface), identity.Index(turn.said for turn in found), set(named))
-        # A draw whose file is gone left only its keys: the ledger still knows what most of them said.
-        bare = holds.keys - holds.seeds.of.keys()
-        if bare:
-            for said in identity.Store(base, surface).fresh():
-                if said.key in bare:
-                    holds.seeds.add(said)
+        holds = _Holds(drawn, identity.Store(base, surface), _seeds(base, surface, found, named), set(named))
         _HOLDS[(str(base), surface)] = holds
     if holds.texts != texts:
         holds.keys |= {said.key for said in holds.store.fresh() if holds.seeds.matches(said)}
@@ -400,5 +428,5 @@ def stamps(base: Path, surface: str) -> tuple:
         files.stamp_of(folder),
         *(files.stamp_of(folder / name) for name in _draw_names(folder)[1]),
         log_code,
-        *((draw_id, held.digest, held.whole, len(held.keys)) for draw_id, held in sorted(records.items())),
+        *((draw_id, held.digest, held.whole, held.abandoned, len(held.keys)) for draw_id, held in sorted(records.items())),
     )

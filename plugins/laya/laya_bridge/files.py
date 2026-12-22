@@ -23,6 +23,7 @@ import os
 import stat
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -334,19 +335,26 @@ def append_line(path: Path, line: bytes, *, fsync: bool = False) -> bool:
     """Append one whole line to a 0600 regular file, never through a link. Returns True when it created it.
 
     O_APPEND makes each write land at the end; the loop finishes a short write, so a line is never
-    interleaved with another writer's under the caller's lock. OSError and SourceError(refused) propagate.
+    interleaved with another writer's under the caller's lock. OSError and SourceError(refused) propagate, and what
+    was written of the line is taken back first: a full disk leaves the file as it was.
     """
     existed = os.path.lexists(path)
     fd = open_regular(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
     try:
         if stat.S_IMODE(os.fstat(fd).st_mode) & 0o077:
             os.fchmod(fd, 0o600)
-        view = memoryview(line)
-        while view:
-            written = os.write(fd, view)
-            view = view[written:]
-        if fsync:
-            os.fsync(fd)
+        before, view = os.fstat(fd).st_size, memoryview(line)
+        try:
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            if fsync:
+                os.fsync(fd)
+        except OSError:
+            with suppress(OSError):
+                if os.fstat(fd).st_size == before + len(line) - len(view):  # nobody wrote after it
+                    os.ftruncate(fd, before)
+            raise
     finally:
         os.close(fd)
     created = not existed

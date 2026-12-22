@@ -325,7 +325,7 @@ export const reviewStatsSchema = z.object({
             sample: n,
             agreed: n,
             flipped: n,
-            state: z.enum(['pending', 'accepted', 'rejected']),
+            state: z.enum(['pending', 'accepted', 'rejected', 'short']), // short: too few texts to sample
             bound: n.nullable(),
           })
         )
@@ -595,6 +595,17 @@ const needsSide = [
   (row: { needs?: z.infer<typeof reviewNeedsSchema>; open?: boolean }) => needs_side_ok(row.needs, row.open),
   { path: ['needs'] as PropertyKey[], message: NEEDS_SIDE },
 ] as const;
+/** What a row that names a draw's turns holds. A large draw takes several, numbered from 1, `part` of `parts`. */
+const drawPart = {
+  draw: z.string().regex(REVIEW_DRAW_ID),
+  part: n.min(1),
+  parts: n.min(1),
+  keys: z.array(textKey).min(1).max(64), // `draw`: every key drawn; `abandon`: every key that stays held
+};
+const onePart = [
+  (row: { part: number; parts: number }) => row.part <= row.parts,
+  { path: ['part'] as PropertyKey[], message: 'part is one of parts' },
+] as const;
 /** What a blind row says, a retest's and a study's alike. `open` absent: the operator could not say, or skipped. */
 const blindGrade = { open: z.boolean().optional(), needs: reviewNeedsSchema.optional() }; // `needs_side_ok` holds the pair
 
@@ -655,6 +666,7 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
     ...operatorRowHead,
     op: z.literal('signoff'),
     key: z.string().regex(/^golden:[a-z0-9][a-z0-9-]{0,63}$/),
+    batch: z.string().regex(/^batch-[1-9][0-9]{0,2}$/), // a flip rejects it for good, undone or not
     signal: z.string().regex(REVIEW_SIGNAL),
     proposed: z.boolean(),
     text_key: textKey, // the text it was signed on: a case rewritten since is unanswered again
@@ -664,14 +676,13 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
   z
     .strictObject({
       ...operatorRowHead,
+      ...drawPart,
       op: z.literal('draw'),
-      draw: z.string().regex(REVIEW_DRAW_ID),
       digest: z.string().regex(/^[0-9a-f]{64}$/), // the draw file's SHA-256
-      part: n.min(1), // 1-based: a large draw's keys take several rows
-      parts: n.min(1),
-      keys: z.array(textKey).min(1).max(64),
     })
-    .refine((row) => row.part <= row.parts, { path: ['part'], message: 'part is one of parts' }),
+    .refine(...onePart),
+  // The rows that give a draw up, written by `laya-lab study abandon` (`review_log.py`: ABANDON).
+  z.strictObject({ ...operatorRowHead, ...drawPart, op: z.literal('abandon') }).refine(...onePart),
   // Great examples: owned by plugins/laya/laya_bridge/review_log.py — see the note there.
   z.strictObject({
     ...operatorRowHead,

@@ -344,6 +344,21 @@ describe('DEAL', () => {
             ]);
         });
 
+        it('says why a batch whose flip was taken back, or that is too small, cannot be signed off', () => {
+            const none = { claims: 65, agreed: 0, flipped: 0, bound: null };
+            const batches = [
+                { ...none, batch: 'batch-4', sample: 40, state: 'rejected' as const },
+                { ...none, batch: 'batch-5', sample: 0, state: 'short' as const },
+            ];
+            assert.deepEqual(batches.map(batch_line), [
+                'batch-4: rejected by a flip that was taken back', 'batch-5: too few different texts to sign off',
+            ]);
+            const short = { ...signoff, total: 0, answered: 0, remaining: 0, batches: batches.slice(1) };
+            const [part] = study_parts({ ...OPEN, study: null, signoff: short });
+            assert.deepEqual([part.part, part.text, part.title], ['signoff', 'cannot deal', batch_line(batches[1])]);
+            assert.deepEqual(study_parts({ ...OPEN, study: null, signoff: { ...short, batches: [] } }), [], 'no batch, no part');
+        });
+
         it('undoes this page’s last press, else the part’s last recorded one', () => {
             const at = { surface: OPEN.surface };
             assert.deepEqual(study_undo_target([], OPEN, 'turns'), { ...at, answer_id: study.last_answer_id });

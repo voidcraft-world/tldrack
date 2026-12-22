@@ -650,6 +650,7 @@ def signoff(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
                 at=rows.utc_stamp(now),
                 surface=surface,
                 case_id=case_id,
+                batch=claim.case.batch,
                 signal=signal,
                 proposed=proposed,
                 text_key=claim.case.text_key,
@@ -797,8 +798,12 @@ def undo(
                     base, surface, review_log.undo_row(answer_id=answer_id, at=rows.utc_stamp(now), surface=surface), current
                 )
                 after = review_data.snapshot(base, surface, loaded=loaded)
+                stands = "; the batch stays rejected" if apart.get("answer") == "flip" else ""
                 return 200, ok_body(
-                    UNDONE[apart["op"]], answer=None, card=None, stats=review_data.stats(after, base, loaded=loaded, now=now)
+                    UNDONE[apart["op"]] + stands,
+                    answer=None,
+                    card=None,
+                    stats=review_data.stats(after, base, loaded=loaded, now=now),
                 )
             if row is None:
                 return error_response(409, "unknown_answer", "No answer has that id", **NO_RESULT)

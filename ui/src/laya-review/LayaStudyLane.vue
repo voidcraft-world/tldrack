@@ -99,6 +99,9 @@
                 </span>
             </template>
         </PanelDownState>
+        <PanelDownState v-else-if="shown?.total === 0" head="NO BATCH CAN BE SIGNED OFF">
+            <template #why>A sign-off samples 40 different texts of a batch, and no batch has that many</template>
+        </PanelDownState>
         <PanelDownState v-else-if="shown" :head="part === 'turns' ? 'EVERY DRAWN TURN IS GRADED' : 'EVERY SAMPLED LABEL IS SIGNED OFF'">
             <template #why>{{ shown.title }}</template>
         </PanelDownState>

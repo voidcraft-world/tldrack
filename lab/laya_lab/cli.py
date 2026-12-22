@@ -30,6 +30,7 @@
     laya-lab registry register agent_open_work <checkpoint folder> --as challenger   # never touches what is served
     laya-lab teacher-kappa             # gpt-oss:20b labels the Sonnet + operator keys; κ vs both (teacher_local.py)
     laya-lab study draw --n 200        # turns drawn at random for the operator to grade blind (study_draw.py)
+    laya-lab study abandon main        # give up a draw whose file is lost: it asks for the name, its turns stay held
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
@@ -318,6 +319,10 @@ def add_study(commands: Any) -> None:
     draw.add_argument("--id", default=DEFAULT_ID, help=f"the draw's name (default {DEFAULT_ID}); one that exists is refused")
     draw.add_argument("--seed", default=None, help="the hash seed (default: a random one, written into the file)")
     draw.add_argument("--dry-run", action="store_true", help="count the pool and what is left out of it; write nothing")
+    give_up = verbs.add_parser(
+        "abandon", help="give up a draw whose file cannot be put back: its turns stay held, and the lab runs again"
+    )
+    give_up.add_argument("id", help="the draw's name; it is asked for once more before anything is written")
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -750,11 +755,13 @@ LEGACY_COMMANDS = {"fleet": "rack"}
 
 
 def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
-    from laya_lab.study_draw import REFUSED, draw
+    from laya_lab.study_draw import REFUSED, abandon, draw
 
     if base is None:
         print("[laya-lab] study: no laya store on this machine yet")
         return REFUSED
+    if args.study_verb == "abandon":
+        return abandon(base, args.id)
     return draw(base, n=args.n, draw_id=args.id, seed=args.seed, dry_run=args.dry_run)
 
 

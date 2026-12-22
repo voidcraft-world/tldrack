@@ -4,6 +4,10 @@ Every text here is invented."""
 from __future__ import annotations
 
 import json
+import os
+import re
+import shlex
+import subprocess
 from datetime import datetime, timezone
 
 import pytest
@@ -337,6 +341,76 @@ def test_a_turn_trained_on_at_a_version_it_was_never_judged_at_is_known_by_its_e
     assert draw(lab, said, 1) == study_draw.REFUSED and "1 trained" in said[-2]
 
 
+@pytest.mark.parametrize("version", [3, 5, 6])
+def test_a_trained_turn_is_known_when_its_own_conversation_is(lab, said, version):
+    """Judged live in a known conversation, the export's key is the live one and adds no text of its own. What it was
+    trained on at another version is still this turn."""
+    texts = synthetic("trained in a talk", 3)
+    exports = lab.unlabelled(texts)
+    asks = [{"key": key, "request": f"ask number {i}"} for i, key in enumerate(exports)]
+    lab.write_jsonl("data/agent-open-work-requests.jsonl", asks)
+    for i, text in enumerate(texts):
+        record(lab, text, conversation=TALK.format(i), question_version=2)
+    lab.checkpoint(train_texts=[open_work.decide_state(t, f"ask number {i}", version=version) for i, t in enumerate(texts)])
+    assert draw(lab, said, 1) == study_draw.REFUSED and "3 trained" in said[-2]
+
+
+def test_a_trained_turn_is_known_though_another_turn_said_the_same_words(lab, said):
+    """The export of "Done." has the key of another conversation's verdict, and the request of this one."""
+    short = "Done, and the checks pass."
+    [export] = lab.unlabelled([short])
+    lab.write_jsonl("data/agent-open-work-requests.jsonl", [{"key": export, "request": "move the tables"}])
+    record(lab, short, conversation=TALK.format(1), question_version=2)
+    record(lab, asked("move the tables", short), conversation=TALK.format(2), question_version=5)
+    lab.checkpoint(train_texts=[open_work.decide_state(short, "move the tables", version=6)])
+    assert draw(lab, said, 1) == study_draw.REFUSED and "2 trained" in said[-2]
+
+
+def test_four_requests_answered_with_one_sentence_are_four_turns(lab, said):
+    short = "Done, and the checks pass."
+    for i in range(4):
+        record(lab, asked(f"ask number {i}", short), conversation=TALK.format(1), question_version=5)
+    assert draw(lab, said, 4) == 0
+    assert len(drawn(lab).turns) == 4 and left_out(lab)["doubled"] == 0
+
+
+@pytest.mark.parametrize("known", ["conversation", "request"])
+def test_a_text_that_could_be_either_of_two_turns_absorbs_neither(lab, said, known):
+    """The newest verdict knows less than the two before it. It is another key of one of them, and nobody can say of
+    which: both turns stay, and it is the one left out."""
+    short = "Done, and the checks pass."
+    for i in range(2):
+        talk = TALK.format(i if known == "conversation" else 1)
+        record(lab, asked(f"ask number {i}", short), conversation=talk, question_version=5)
+    newer = {"conversation": TALK.format(1)} if known == "request" else {}
+    record(lab, short, question_version=2, at=datetime(2026, 11, 25, tzinfo=timezone.utc), **newer)
+    assert draw(lab, said, 2) == 0
+    assert set(drawn(lab).turns) == {rows.state_key(asked(f"ask number {i}", short)) for i in range(2)}
+    assert left_out(lab)["doubled"] == 1 and rows.state_key(short) in drawn(lab).held
+
+
+def test_the_newest_verdict_of_a_turn_is_the_one_drawn(lab, said):
+    [reply] = synthetic("newest", 1)
+    record(lab, asked("move it", reply), conversation=TALK.format(1), question_version=5)
+    record(lab, reply, conversation=TALK.format(1), question_version=2, at=datetime(2026, 11, 25, tzinfo=timezone.utc))
+    assert draw(lab, said, 1) == 0
+    assert set(drawn(lab).turns) == {rows.state_key(reply)} and left_out(lab)["doubled"] == 1
+
+
+def test_a_verdict_with_no_time_is_left_out_and_counted(lab, said):
+    old, none, empty, odd, free = synthetic("undated", 5)
+    for text in (old, none, empty, odd, free):
+        record(lab, text)
+    path = lab.path(f"ledger/{SURFACE}.jsonl")
+    found = [json.loads(line) for line in path.read_text().splitlines()]
+    del found[0]["at"], found[1]["at"]
+    found[2]["at"], found[3]["at"] = "", "yesterday"
+    path.write_text("".join(json.dumps(row) + "\n" for row in found[1:]))
+    path.with_name(f"{SURFACE}-20261121T000000.jsonl").write_text(json.dumps(found[0]) + "\n")
+    assert draw(lab, said, 1) == 0
+    assert set(drawn(lab).turns) == {rows.state_key(free)} and left_out(lab)["undated"] == 4
+
+
 # -- the draw's own record ----------------------------------------------------------------
 
 
@@ -373,6 +447,160 @@ def test_every_command_refuses_a_draw_that_is_not_the_one_recorded(lab, said, ha
     for call in (lambda: open_work_data.require_sources(lab.base), lambda: draw(lab, said, 1, draw_id="next")):
         with pytest.raises(SystemExit, match=f"draw main .*{why}"):
             call()
+
+
+def many(lab, n=review_log.KEYS_PER_ROW * 2 + 5):
+    texts = synthetic("many", n)
+    for text in texts:
+        record(lab, text)
+    return n
+
+
+def test_a_log_that_fails_part_way_leaves_no_draw_at_all(lab, said, monkeypatch):
+    """The disk fills up inside the record: what was written of it is taken back with the file."""
+    n, real = many(lab), os.write
+
+    def full(fd, data):
+        if b'"op": "draw"' not in bytes(data[:4000]) and b'"digest"' not in bytes(data[:4000]):
+            return real(fd, data)
+        if len(data) > 2_500:
+            return real(fd, data[: len(data) - 2_500])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "write", full)
+    assert draw(lab, said, n) == study_draw.REFUSED and "cannot be written" in said[-1]
+    monkeypatch.setattr(os, "write", real)
+    assert list(study.study_dir(lab.base).iterdir()) == [] and drawn(lab) == study.NONE
+    assert draw(lab, said, n) == 0 and len(drawn(lab).turns) == n
+
+
+@pytest.mark.parametrize("keep", [0, 1, 2])
+def test_a_draw_killed_before_its_last_row_says_the_way_out(lab, said, keep):
+    """Killed inside the log write: its first rows, one of them torn, and the file."""
+    n = many(lab)
+    assert draw(lab, said, n) == 0
+    path, log = study.draw_path(lab.base, "main"), lab.path("data/agent-open-work-operator.jsonl")
+    lines = log.read_text().splitlines(keepends=True)
+    assert len(lines) == 3
+    log.write_text("".join(lines[:keep]) + lines[keep][:100])
+    assert drawn(lab).faults == (("main", study.UNRECORDED),) and len(drawn(lab).held) == n
+    assert draw(lab, said, n) == study_draw.REFUSED
+    assert f"delete {path}" in said[-1] and "draw again" in said[-1]
+    path.unlink()
+    assert drawn(lab) == study.NONE, "rows without the last are no draw"
+    assert draw(lab, said, n, seed="again") == 0 and not drawn(lab).faults, "and a torn row does not swallow the next one"
+    grade(lab, next(iter(drawn(lab).turns)))
+    assert drawn(lab).code == "ok" and len(drawn(lab).turns) == n, "and a grade does not bring the old rows back"
+
+
+def test_a_draw_whose_grades_moved_with_the_log_is_not_called_ungraded(lab, said):
+    for text in synthetic("moved", 3):
+        record(lab, text)
+    assert draw(lab, said, 2) == 0
+    key = next(iter(drawn(lab).turns))
+    grade(lab, key)
+    log = lab.path("data/agent-open-work-operator.jsonl")
+    moved = log.rename(log.with_name("full.jsonl"))
+    with pytest.raises(SystemExit, match="moved aside") as refused:
+        open_work_data.require_sources(lab.base)
+    assert "blind grades" in str(refused.value)
+    command = re.search(r"grep -E '[^']+'", str(refused.value)).group(0)
+    found = subprocess.run([*shlex.split(command), str(moved)], capture_output=True, text=True, check=True).stdout
+    log.write_text(found)
+    assert drawn(lab).code == "ok" and study_draw.graded_blind(lab.base, "main") == 1
+
+
+# -- giving a draw up ------------------------------------------------------------------
+
+
+def grade(lab, key, draw_id="main", said=True):
+    row = review_log.study_row(
+        answer_id=review_log.new_answer_id(),
+        at="2026-12-02T00:00:00Z",
+        surface=SURFACE,
+        key=key,
+        draw=draw_id,
+        decision_id="20261120T120000-0123456789ab",
+        said=said,
+        needs="you" if said else None,
+    )
+    with review_log.writing(lab.base, SURFACE):
+        review_log.append(lab.base, SURFACE, row, review_log.read_fold(lab.base, SURFACE)[1])
+
+
+def lose(path):
+    path.unlink()
+
+
+def spoil(path):
+    path.write_text("{")
+
+
+def reorder(path):
+    payload = json.loads(path.read_text())
+    path.write_text(json.dumps({**payload, "turns": payload["turns"][::-1]}))
+
+
+def leave(_path):
+    pass
+
+
+@pytest.mark.parametrize("harm", [lose, spoil, reorder, leave])
+def test_an_abandoned_draw_blocks_nothing_and_gives_no_turn_back(lab, said, harm):
+    train = in_half(label_budget.TRAIN, "abandon", 5)
+    keys = lab.unlabelled(train)
+    lab.labels({key: i % 2 == 0 for i, key in enumerate(keys)})
+    for text in train[:4]:
+        record(lab, text, conversation=TALK.format(1), question_version=2)
+    assert draw(lab, said, 2) == 0
+    drew = set(drawn(lab).turns)
+    grade(lab, sorted(drew)[0])
+    harm(study.draw_path(lab.base, "main"))
+    record(lab, asked("move it", train[0]), conversation=TALK.format(1), question_version=5)
+    held = drawn(lab).held
+    assert study_draw.abandon(lab.base, "main", ask=lambda _prompt: "main", say=said.append) == 0
+    assert any("1 blind grade" in line for line in said)
+    found = drawn(lab)
+    assert (found.code, found.faults, dict(found.turns), found.held) == ("ok", (), {}, held)
+    open_work_data.require_sources(lab.base)
+    assert not {row["key"] for row in build_set(lab.base).rows} & held
+    study.draw_path(lab.base, "main").unlink(missing_ok=True)
+    assert drawn(lab).held == held, "the log alone holds them"
+    assert draw(lab, said, 1) == study_draw.REFUSED and "--id" in said[-1], "its name is used"
+    assert draw(lab, said, 1, draw_id="next") == 0 and not set(drawn(lab).turns) & held
+    assert study_draw.abandon(lab.base, "main", ask=lambda _prompt: "main", say=said.append) == study_draw.REFUSED
+    assert "already" in said[-1]
+
+
+@pytest.mark.parametrize("typed", ["", "yes", "Main", EOFError()])
+def test_a_draw_is_given_up_only_by_typing_its_name(lab, said, typed):
+    record(lab, "one turn that is long enough to be drawn")
+    assert draw(lab, said, 1) == 0
+
+    def ask(_prompt):
+        if isinstance(typed, Exception):
+            raise typed
+        return typed
+
+    assert study_draw.abandon(lab.base, "main", ask=ask, say=said.append) == study_draw.REFUSED
+    assert "nothing was written" in said[-1] and len(drawn(lab).turns) == 1
+
+
+def test_a_draw_nobody_recorded_can_be_given_up_and_an_unknown_one_cannot(lab, said):
+    texts = synthetic("unrecorded", 2)
+    for text in texts:
+        record(lab, text)
+    assert draw(lab, said, 2) == 0
+    lab.path("data/agent-open-work-operator.jsonl").unlink()
+    assert study_draw.abandon(lab.base, "main", ask=lambda _prompt: "main", say=said.append) == 0
+    assert any("moved aside" in line for line in said), "0 grades here is not 0 grades"
+    study.draw_path(lab.base, "main").unlink()
+    assert drawn(lab).held == set(map(rows.state_key, texts)) and drawn(lab).code == "ok"
+    for name in ("nope", "../up"):
+        assert study_draw.abandon(lab.base, name, ask=lambda _prompt, name=name: name, say=said.append) == study_draw.REFUSED
+    lab.path("study/draw-junk.json").write_text("{}")
+    assert study_draw.abandon(lab.base, "junk", ask=lambda _prompt: "junk", say=said.append) == study_draw.REFUSED
+    assert "which turns" in said[-1]
 
 
 # -- what a drawn turn is kept from ----------------------------------------------------
@@ -428,6 +656,8 @@ def test_the_command_draws_and_refuses_with_its_exit_code(lab, monkeypatch, caps
     assert cli.main(["study", "draw", "--n", "4", "--dry-run"]) == 0 and not study.study_dir(lab.base).exists()
     assert cli.main(["study", "draw", "--n", "4", "--seed", "s"]) == 0
     assert cli.main(["study", "draw", "--n", "4", "--seed", "s"]) == study_draw.REFUSED
+    monkeypatch.setattr("builtins.input", lambda _prompt: "main")
+    assert cli.main(["study", "abandon", "main"]) == 0
     monkeypatch.setattr(cli, "base_dir", lambda create=True: None)
     monkeypatch.setattr(cli, "tighten", lambda base: None)
     assert cli.main(["study", "draw", "--dry-run"]) == study_draw.REFUSED, "no store on this machine"
