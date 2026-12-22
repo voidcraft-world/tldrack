@@ -24,6 +24,8 @@ PURE = (
     "envelope",
     "review_surfaces",
     "review_log",
+    "study",
+    "signals",
     "label_budget",
     "review_data",
     "review",

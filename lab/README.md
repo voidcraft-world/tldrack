@@ -25,6 +25,8 @@ uv run laya-lab compare agent-open-work --voter laya:served --voter other=http:/
 uv run laya-lab gate agent-open-work        # the promotion gate train runs: the newest unserved checkpoint vs
                                             # the served model, paired (gate.py); --prospective after a registration;
                                             # --fixture PATH also writes its evidence trimmed to numbers
+uv run laya-lab study draw --n 200 --dry-run   # the blind study: how many live turns it could draw from
+uv run laya-lab study draw --n 200          # draws them at random, once, for the operator to grade blind (study_draw.py)
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab bench --dry-run             # the plan: which voters can answer here, on which sets, how many rows
 uv run laya-lab bench                       # every available voter on the public golden set (and the private
@@ -54,6 +56,11 @@ starts all four from AGENT RACK › LAYA, one at a time, the rest queued (`plugi
 owns how), so their names and exit codes are a contract. `golden` and `compare` start the same way;
 `laya-lab verdict` prints the verdict of the report a scheduled run wrote. `train` is never a button: it
 registers what passes its gate (as @challenger by default).
+
+**The blind study** (`laya-lab study draw`) picks live turns by hash alone and writes them to
+`<data>/laya/study/draw-<id>.json`. The deck's BLIND STUDY choice deals them with their text and nothing any model said,
+and while the file is there no label, fit, sweep or promotion reads one. It stays so once every turn is graded: closing a
+study is a decision to make with its numbers in hand. What a draw is: owned by `plugins/laya/laya_bridge/study.py`; what the pool leaves out: `laya_lab/study_draw.py` — see the notes there.
 
 **The nightly pack** (`laya-lab nightly agent-open-work`, one command for a scheduler to run each night, under one
 gpu-slot take when the machine has a lease) runs them together: golden on the base, @champion and every registered version (an

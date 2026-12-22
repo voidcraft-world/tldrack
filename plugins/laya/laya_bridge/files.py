@@ -415,6 +415,7 @@ def tighten_params(base: Path) -> list[str]:
         paths.LANDING_DIRNAME,
         paths.STABILITY_DIRNAME,
         paths.RETRAIN_DIRNAME,
+        paths.STUDY_DIRNAME,
     )
     changed: list[str] = []
     if not is_real_dir(base):

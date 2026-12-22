@@ -38,11 +38,11 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import card_files, files, guard, lab_jobs, review, review_data
+from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
 from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag
@@ -70,12 +70,24 @@ POLICY_POSTS = (
     "/review/example",
     "/review/answer",
     "/review/retest",
+    "/review/study",
+    "/review/signoff",
     "/review/undo",
     "/install",
     "/start",
     "/stop",
 )
-JSON_POSTS = ("/review/example", "/card/publish", "/challenger", "/lab", "/review/answer", "/review/retest", "/review/undo")
+JSON_POSTS = (
+    "/review/example",
+    "/card/publish",
+    "/challenger",
+    "/lab",
+    "/review/answer",
+    "/review/retest",
+    "/review/study",
+    "/review/signoff",
+    "/review/undo",
+)
 #: The agent rack's grade (`review.rack`): in process only, through `rack_grade` (the module note owns why).
 RACK_GRADE = "/review/rack"
 LIFECYCLE_POSTS = ("/start", "/stop", "/install")
@@ -324,6 +336,8 @@ class LayaPlugin:
             "/review/example",
             "/review/answer",
             "/review/retest",
+            "/review/study",
+            "/review/signoff",
             "/review/undo",
         )
         return [f"{base}{subpath}" for subpath in subpaths]
@@ -384,6 +398,18 @@ class LayaPlugin:
         if refused is not None:
             return refused
         return review.rack(self._params_dir(), body, loaded=self._runtime.loaded(), on_labels=self._labels_changed)
+
+    def study_holds(self, state_hashes: Iterable[object]) -> frozenset[str]:
+        """In process only, never a route: which of these judged states (`rows.state_digest`) an open blind study
+        drew. The agent rack asks for the ⚠️ rows it is about to draw, so a menu never offers a grade the plugin
+        would refuse (`study_held`). Never raises: a rack that cannot ask offers the grade and is told no."""
+        try:
+            base = self._params_dir()
+            held = study.read(base, study.RACK_SURFACE).held if base is not None else frozenset()
+            return frozenset(digest for digest in state_hashes if isinstance(digest, str) and digest[:16] in held)
+        except Exception as error:  # noqa: BLE001 — a snapshot is never lost to a study file
+            self._log(f"[laya] the study draws could not be read ({type(error).__name__})")
+            return frozenset()
 
     def watch_labels(self, listener: Callable[[list[dict]], None]) -> None:
         """In process only, never a route: `listener(changes)` after every label write (the module note owns why)."""
@@ -519,6 +545,10 @@ class LayaPlugin:
             return review.answer(base, body, loaded=loaded, on_labels=self._labels_changed)
         if subpath == "/review/retest":
             return review.retest(base, body, loaded=loaded)
+        if subpath == "/review/study":
+            return review.study(base, body, loaded=loaded)
+        if subpath == "/review/signoff":
+            return review.signoff(base, body, loaded=loaded)
         return review.undo(base, body, loaded=loaded, on_labels=self._labels_changed)
 
     def _restart(self, body: Any) -> tuple:

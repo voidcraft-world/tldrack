@@ -375,3 +375,147 @@ test('the grade shortcuts ignore modified keys and distinguish waiting on the op
         { surface, key: two.key, reference_open: true, answer: 'agree', needs: 'running' },
     ]);
 });
+
+const drawn = (key: string, text: string) => ({
+    item_id: `${surface}:study:${key}`,
+    key,
+    surface,
+    draw: 'main',
+    text,
+    text_chars: text.length,
+    truncated: false,
+    at: generated_at,
+    needs: ['you', 'running', 'read'],
+    read: null,
+});
+const claim = {
+    item_id: `${surface}:signoff:case-1:asks_a_question`,
+    surface,
+    case_id: 'case-1',
+    batch: 'batch-1',
+    signal: 'asks_a_question',
+    question: 'Does the message ask a question?',
+    proposed: true,
+    text: 'Should the invented report go out today?',
+};
+const study_stats = (graded: number, answered = 0): ReviewStats => ({
+    ...stats,
+    study: { total: 200, graded, skipped: 0, remaining: 200 - graded, last_answer_id: null },
+    signoff: {
+        total: 40,
+        answered,
+        remaining: 40 - answered,
+        last_answer_id: null,
+        batches: [{ batch: 'batch-1', claims: 65, sample: 40, agreed: answered, flipped: 0, state: 'pending', bound: null }],
+    },
+});
+const [first, second] = [drawn('00000000000000aa', 'The invented import is half done.'), drawn('00000000000000ab', 'All tests pass.')];
+
+/** A bridge with an open study: the lane's cards on `stratum=study`, the deck's on every other ask. `counts` is what
+ *  it says of the study now, moved by the presses a test answers. */
+let counts = study_stats(37);
+function study_deck(routes: Record<string, () => Response | Promise<Response>> = {}, over: object = {}) {
+    counts = study_stats(37);
+    let at: URL | null = null;
+    const made = deck({
+        queue: () => {
+            const study = at?.searchParams.get('stratum') === 'study';
+            const cards = study ? { cards: [], studies: [first, second], signoffs: [claim], ...over } : { cards: [one] };
+            return Response.json({ ...queue, surfaces: [counts], ...cards });
+        },
+        ...routes,
+    });
+    const plain = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+        at = new URL(input);
+        return plain(input, init);
+    });
+    return made;
+}
+
+test('the blind study deals a drawn turn with its text and answers and nothing any model said', async () => {
+    const ref = { answer_id: 'a_00000000000000aa', key: first.key, draw: 'main', open: true, needs: 'running' };
+    const { view, button, writes, reads } = study_deck({
+        study: () => Response.json({ ...ok, study: ref, stats: (counts = study_stats(38)) }),
+        undo: () =>
+            Response.json({ ...ok, message: 'study grade undone', answer: null, card: null, stats: (counts = study_stats(37)) }),
+    });
+    await flushPromises();
+    await button('BLIND STUDY').trigger('click');
+    await flushPromises();
+    expect(button('BLIND STUDY').text()).toContain('37 of 200');
+    expect(reads.some((url) => url.searchParams.get('stratum') === 'study')).toBe(true);
+    expect(view.text()).toContain(first.text);
+    const lane = view.get('[aria-label="Blind study"]');
+    expect(lane.text()).not.toMatch(/κ|LAYA \d|SONNET|FLAGGED|AGREE|0\.\d/);
+    expect(view.find('[aria-label="Progress"]').exists()).toBe(false);
+    expect(view.find('[aria-label="Labels so far"]').exists()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'r' }));
+    await flushPromises();
+    expect(view.text()).toContain(second.text);
+    expect(view.text()).not.toContain(first.text);
+    expect(button('BLIND STUDY').text()).toContain('38 of 200');
+    await button('UNDO').trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain(first.text);
+    expect(writes).toEqual([
+        { route: 'study', body: { surface, key: first.key, open: true, needs: 'running' } },
+        { route: 'undo', body: { surface, answer_id: ref.answer_id } },
+    ]);
+});
+
+test('a drawn card that carries a verdict is never drawn', async () => {
+    const { view, button } = study_deck({}, { studies: [{ ...first, laya: { p: 0.93 } }] });
+    await flushPromises();
+    await button('BLIND STUDY').trigger('click');
+    await flushPromises();
+    expect(view.text()).not.toContain(first.text);
+    expect(view.text()).not.toContain('0.93');
+    expect(view.text()).toContain('invalid laya response');
+});
+
+test('the sign-off asks one question of one text, and a changed label is asked again', async () => {
+    let changed = true;
+    const ref = { answer_id: 'a_00000000000000ac', case_id: claim.case_id, signal: claim.signal, proposed: true, answer: 'agree' };
+    const { view, button, writes } = study_deck({
+        signoff: () => {
+            if (!changed) return Response.json({ ...ok, signoff: ref, stats: (counts = study_stats(37, 1)) });
+            changed = false;
+            const said = { ...ok, ok: false, code: 'claim_changed', message: 'The label changed', error: 'The label changed' };
+            return Response.json({ ...said, signoff: null, stats: study_stats(37) }, { status: 409 });
+        },
+    });
+    await flushPromises();
+    await button('BLIND STUDY').trigger('click');
+    await flushPromises();
+    await button('SIGN-OFF').trigger('click');
+    expect(view.text()).toContain(claim.question);
+    expect(view.text()).toContain(claim.text);
+    await button('AGREE').trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain('The label changed');
+    expect(view.text()).toContain(claim.question);
+    await button('AGREE').trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain('batch-1: 1 of 40 agreed');
+    const body = { surface, case_id: claim.case_id, signal: claim.signal, proposed: true, answer: 'agree' };
+    expect(writes).toEqual([
+        { route: 'signoff', body },
+        { route: 'signoff', body },
+    ]);
+});
+
+test('RECENT names the turns the study holds, without their marks, and leads to it', async () => {
+    const held = [{ key: first.key, at: generated_at, subject: 'vc-7', conversation: null, graded: false }];
+    const { view, button } = study_deck({
+        recent: () => Response.json({ ...ok, surface, generated_at, sources: {}, rows: [], summary: null, stats: counts, held }),
+    });
+    await flushPromises();
+    await button('RECENT').trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain('Held for the blind study: 1 turn not listed here, 1 to grade');
+    expect(view.text()).not.toContain(first.text);
+    await button('BLIND STUDY').trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain(first.text);
+});

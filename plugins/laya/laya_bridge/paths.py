@@ -7,7 +7,7 @@ Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 - The laya store, `<data>/laya` (`laya_dir`): the decision ledger, the operator's labels, checkpoints and
   `models.json`. Outside every checkout, because a checkpoint is ~1.6 GB and trained on the operator's own text.
 
-    <data>/laya/{data,checkpoints,ledger,landing,golden,evals,shadow,stability,retrain}/ and models.json
+    <data>/laya/{data,checkpoints,ledger,landing,golden,evals,shadow,stability,retrain,study}/ and models.json
 
 WHERE `<data>` IS. The bridge's resolver decides (`bridge/tldrack/paths.py` owns the rule and the `paths.json`
 format); `laya_dir` is its port for the one store this plugin needs, because laya-lab runs from its own venv with no
@@ -89,6 +89,9 @@ STABILITY_DIRNAME = "stability"
 #: The gated retrain's step journal (laya-lab `retrain.py`): `<suite>.json`, the cycle in flight or last closed, and
 #: `label-calls.jsonl`, the week's subscription label calls. Ids, states and numbers only.
 RETRAIN_DIRNAME = "retrain"
+#: The blind study's draws (laya-lab `study_draw.py` writes them, `study.py` reads them): `draw-<id>.json`, the turns
+#: drawn at random for the operator to grade, with their text.
+STUDY_DIRNAME = "study"
 #: laya-serve stops itself after this long with no request (`runtime.py`), so the first decision after a longer
 #: silence was answered by a fresh start: how laya-lab's latency read tells cold on a row that recorded none.
 IDLE_STOP_SECONDS = 15 * 60

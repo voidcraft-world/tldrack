@@ -44,8 +44,11 @@ Wire shapes: `schemas/src/decide.ts` (decide, ledger) and `schemas/src/laya-revi
 | `POST /review/example` | policy + JSON | set or remove a Great example star (`surface`, `key`, `great_example`); curation owned by `laya_bridge/review_log.py` |
 | `POST /review/answer` · `/review/undo` | policy + JSON | the operator's AGREE / FLIP / SKIP (one press may grade a wave), and UNDO |
 | `POST /review/retest` | policy + JSON | the operator's blind second look at a text they graded, `{surface, key, of, open, needs?}` → `{retest, stats}`; a `retest` row, never an answer; `409 retest_stale` · `already_retested` · `not_due`. Owner: `laya_bridge/review.py` `retest` |
+| `POST /review/study` | policy + JSON | the operator's blind grade of a turn the study drew, `{surface, key, open, needs?}` (`open` null is a SKIP) → `{study, stats}`; a `study` row, never a label; `409 not_drawn` · `already_answered`. The cards come from `GET /review/queue?stratum=study` (`studies`). Every other route answers `409 study_held` for a drawn turn. Owner: `laya_bridge/study.py` |
+| `POST /review/signoff` | policy + JSON | AGREE or FLIP of one proposed label of one invented case, `{surface, case_id, signal, proposed, answer}` → `{signoff, stats}`; `409 not_sampled` · `claim_changed` · `already_answered`. The same lane deals them (`signoffs`). Owner: `laya_bridge/signals.py` |
 | `/review/rack` | in process only (`rack_grade(body, headers)`), never mounted | the agent rack's grade of one live verdict, `{decision_id, open}`, from the ⚠️'s own menu: an operator answer in stratum `rack`; `409 already_answered` keeps a standing OPEN or DONE answer, and a skip is replaced. The headers are those of the press, and pass the policy and JSON checks before a row is written. Owner: `laya_bridge/review.py` `rack`; who may call: `laya_bridge/plugin.py` |
 | `watch_labels(listener)` | in process only, never mounted | the bridge subscribes once: every label write (`/review/answer`, `/review/undo`, a rack grade) hands it `[{surface, decision_id, open, needs}]`, what now stands per decision of each text it touched (`open` null: none stands), so the rack row drawing that decision's mark repaints. Owner: `laya_bridge/review.py` `label_changes`; the rack side: tldrack `open_work.py` § The operator's label |
+| `study_holds(state_hashes)` | in process only, never mounted | which of these judged states an open blind study drew, so the rack's ⚠️ menu offers no grade there. Owner: `laya_bridge/study.py`; the rack side: tldrack `open_work.py` `study_held` |
 | `judged_before(conversation, state_hash)` | in process only, never mounted | has the ledger already judged this agent-rack turn end (`true`/`false`, `null` when it cannot say): the rack asks before judging a turn end its bridge missed. Owner: `laya_bridge/ledger.py` `Ledger.judged`; why: tldrack `open_work.py` `ledger_judged` |
 
 Anything else is `404 {error: "not found"}`.
@@ -105,7 +108,7 @@ folder.
 ## Pure modules
 
 `rows`, `agreement`, `files`, `paths`, `wire`, `ledger`, `landing`, `envelope`, `review_surfaces`,
-`review_log`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_jobs`, `ops`, `challenger`, `card_files`,
+`review_log`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_jobs`, `ops`, `challenger`, `card_files`,
 `install`, `env_names`, `model_env` and `training` import ONLY the stdlib and each other:
 laya-lab imports them from its own venv, which has no bridge SDK. So the shared rules — the state
 key, κ, the operator-log fold, the label rules, the operator-label budget, every laya-lab file format — have one owner here,

@@ -6,6 +6,7 @@
 import { DECIDE_SURFACES } from '@tldrack/schemas/decide.ts';
 import {
     REVIEW_GRADES,
+    REVIEW_STUDY_STRATUM,
     layaReviewSurfaceSchema,
     type ReviewAgreement,
     type ReviewAnswer,
@@ -17,7 +18,11 @@ import {
     type ReviewRateAtCut,
     type ReviewRetestCard,
     type ReviewRetestRequest,
+    type ReviewSignoffCard,
+    type ReviewSignoffRequest,
     type ReviewStats,
+    type ReviewStudyCard,
+    type ReviewStudyRequest,
 } from '@tldrack/schemas/laya-review.ts';
 
 import type { LayaFail, LayaFailKind } from '../decide/laya-review-client.ts';
@@ -123,6 +128,8 @@ export function needs_refill(held: number, stats: ReviewStats | null, dry: boole
  * alone, then UNCERTAIN, the fastest way to the clean labels a RE-SWEEP waits on. The plugin's queue takes
  * `?stratum=` (`laya_bridge/review.py` `queue`); `recent` is the RECENT view's own answers and is never dealt, so it is
  * not here. A stratum with no cards left draws no button (`deal_options`), so the strip stays as short as the work.
+ * `study`, the blind lane, comes last here because it is no part of the mix: its own component deals it
+ * (`LayaStudyLane.vue`), and its button is drawn right after ALL.
  */
 export const DEAL_STRATA = [
     'sample',
@@ -135,6 +142,7 @@ export const DEAL_STRATA = [
     'flagged',
     'golden',
     'rest',
+    REVIEW_STUDY_STRATUM,
 ] as const;
 export type DealStratum = (typeof DEAL_STRATA)[number];
 
@@ -178,6 +186,7 @@ export function deal_query(deal: Deal | null): { stratum: DealStratum | null; ba
 export function deal_waiting(stats: ReviewStats, deal: Deal | null): number {
     if (deal === null) return stats.to_review + stats.backlog;
     if (is_deal_band(deal)) return stats.band_waiting?.[deal] ?? 0;
+    if (deal === REVIEW_STUDY_STRATUM) return (stats.study?.remaining ?? 0) + (stats.signoff?.remaining ?? 0);
     return stats.by_stratum[deal]?.remaining ?? 0;
 }
 
@@ -198,15 +207,18 @@ export interface DealOption {
     deal: Deal | null;
     label: string;
     waiting: number;
+    /** What the button counts in place of `waiting`: the study's `37 of 200`. */
+    progress?: string;
     title: string;
 }
 
 /** The order DEAL's buttons draw in: the strata, with the 💬 band right after UNCERTAIN, the other near-cut deal. */
-const DEAL_ORDER: readonly Deal[] = DEAL_STRATA.flatMap((s): Deal[] => (s === 'uncertain' ? [s, ...DEAL_BANDS] : [s]));
+const DEAL_ORDER: readonly Deal[] = DEAL_STRATA.filter((s) => s !== REVIEW_STUDY_STRATUM).flatMap((s): Deal[] => (s === 'uncertain' ? [s, ...DEAL_BANDS] : [s]));
 
 /**
  * DEAL's buttons: ALL, then each choice with cards left. SAMPLE always draws (it is the one κ waits on, and an
- * empty one should say so), and so does the choice on screen, so the way back out never disappears.
+ * empty one should say so), and so does the choice on screen, so the way back out never disappears. BLIND STUDY draws
+ * whenever the bridge has one, finished or not: it is one choice with its progress, not a pile to empty.
  */
 export function deal_options(stats: ReviewStats, current: Deal | null): DealOption[] {
     const all: DealOption = { deal: null, label: 'ALL', waiting: deal_waiting(stats, null), title: 'Every kind of card, in turn' };
@@ -216,12 +228,21 @@ export function deal_options(stats: ReviewStats, current: Deal | null): DealOpti
         waiting: deal_waiting(stats, d),
         title: deal_label(d).why,
     }));
-    return [all, ...narrowed];
+    const lane = study_progress(stats);
+    if (lane === null && current !== REVIEW_STUDY_STRATUM) return [all, ...narrowed];
+    const study: DealOption = {
+        deal: REVIEW_STUDY_STRATUM,
+        label: stratum_label(REVIEW_STUDY_STRATUM).label,
+        waiting: deal_waiting(stats, REVIEW_STUDY_STRATUM),
+        ...(lane === null ? {} : { progress: lane.text }),
+        title: [stratum_label(REVIEW_STUDY_STRATUM).why, lane?.title].filter(Boolean).join(' · '),
+    };
+    return [all, study, ...narrowed.filter((o) => o.deal !== REVIEW_STUDY_STRATUM)];
 }
 
 /** DEAL's own empty state: the narrowed choice has nothing left, though other cards may. Null while it still deals. */
 export function deal_empty(stats: ReviewStats | null, deal: Deal | null): { head: string; why: string } | null {
-    if (deal === null || stats === null || deal_waiting(stats, deal) > 0) return null;
+    if (deal === null || deal === REVIEW_STUDY_STRATUM || stats === null || deal_waiting(stats, deal) > 0) return null;
     const others = `${deal_waiting(stats, null)} other cards wait`;
     if (is_deal_band(deal)) return { head: `NO ${deal_label(deal).label} CARDS LEFT`, why: `every 💬 verdict is answered · ${others}` };
     return {
@@ -292,6 +313,7 @@ export function explain_deal(stats: ReviewStats, deal: Deal | null): string {
     const toward = ready ? `κ SONNET has its ${min}.` : `${n} of ${min} answered toward κ SONNET, ${left} to go.`;
     if (deal === null) return `ALL mixes every kind of card in turn. Pick SAMPLE to deal only the cards κ is measured on (${toward})`;
     const { label, why } = deal_label(deal);
+    if (deal === REVIEW_STUDY_STRATUM) return `Only the ${label}: ${why}.`;
     if (deal === 'sample') return `Only SAMPLE cards: ${why}. Every answer here counts toward κ; SKIP does not. ${toward}`;
     return `Only ${label} cards: ${why}. These do not count toward κ; ${DEAL_USE[deal] ?? 'they find where Laya and Sonnet go wrong.'}`;
 }
@@ -384,6 +406,13 @@ export function flip_label(card: ReviewCard): string {
 }
 
 export const REVIEW_STRATA: ReadonlyMap<string, { label: string; why: string }> = new Map([
+    [
+        REVIEW_STUDY_STRATUM,
+        {
+            label: 'BLIND STUDY',
+            why: 'Turns drawn at random, graded from the text alone: no score, no label and no mark is shown, and none of them trains or tunes Laya',
+        },
+    ],
     ['sample', { label: 'SAMPLE', why: 'A random sample of Sonnet’s labels — the cards κ is measured on' }],
     [
         'uncertain',
@@ -784,13 +813,17 @@ export function three_way_readout(stats: ReviewStats): { text: string; title: st
 
 // ── the blind retest ─────────────────────────────────────────────────────────
 
-export interface RetestChoice {
+/** One answer a row of them offers (`LayaChoiceBar.vue`). */
+export interface Choice {
     id: string;
     label: string;
     /** The key's letter, for the hint; its `KeyboardEvent.code` is `Key${key}`. */
     key: string;
     title: string;
     caption: string;
+}
+
+export interface RetestChoice extends Choice {
     /** What the press records: OPEN, DONE, or null for "cannot say". */
     open: boolean | null;
     needs?: ReviewNeeds;
@@ -836,9 +869,9 @@ export function retest_choices(card: Pick<ReviewRetestCard, 'needs'>): RetestCho
     return choices;
 }
 
-/** The choice a plain key names on this card, U for undo, or null. */
-export function retest_key(e: DeckKeyEvent, choices: readonly RetestChoice[]): RetestChoice | 'undo' | null {
-    const keys = new Map<string, RetestChoice | 'undo'>([['KeyU', 'undo']]);
+/** The choice a plain key names in this row, U for undo, or null. */
+export function choice_key<T extends Choice>(e: DeckKeyEvent, choices: readonly T[]): T | 'undo' | null {
+    const keys = new Map<string, T | 'undo'>([['KeyU', 'undo']]);
     for (const choice of choices) keys.set(`Key${choice.key}`, choice);
     return plain_key(e, keys);
 }
@@ -851,6 +884,109 @@ export function retest_request(card: ReviewRetestCard, choice: RetestChoice): Re
 /** What the operator is told a retest card is, where a deck card names its reference. */
 export const RETEST_NOTE =
     'You graded this one at least a week ago. Grade it again from the text alone: your first answer, Sonnet’s label and Laya’s score are hidden until the two are compared.';
+
+// ── the blind study ──────────────────────────────────────────────────────────
+// What it is and why: owned by plugins/laya/laya_bridge/study.py and signals.py — see the notes there.
+
+export type StudyPart = 'turns' | 'signoff';
+
+/** One part of the lane and how far it is: `done` counts a SKIP, which spends its turn like a grade. */
+export interface StudyProgress {
+    part: StudyPart;
+    done: number;
+    total: number;
+    text: string;
+    title: string;
+}
+
+function progress_of(part: StudyPart, done: number, total: number, title: string): StudyProgress {
+    return { part, done, total, text: `${done} of ${total}`, title };
+}
+
+/** The parts this bridge has, the drawn turns first. Empty without a study: no part, no lane. */
+export function study_parts(stats: ReviewStats): StudyProgress[] {
+    const { study, signoff } = stats;
+    const parts: StudyProgress[] = [];
+    if (study) {
+        const skipped = study.skipped ? `, ${study.skipped} of them skipped` : '';
+        parts.push(progress_of('turns', study.graded + study.skipped, study.total, `${study.graded + study.skipped} of ${study.total} drawn turns graded${skipped}`));
+    }
+    if (signoff && signoff.total > 0) {
+        parts.push(progress_of('signoff', signoff.answered, signoff.total, `${signoff.answered} of ${signoff.total} proposed labels signed off`));
+    }
+    return parts;
+}
+
+/** DEAL's `37 of 200`: the drawn turns' while a study is open, else the sign-off's. Null when the bridge has neither. */
+export function study_progress(stats: ReviewStats): { text: string; title: string } | null {
+    const parts = study_parts(stats);
+    return parts.length ? { text: parts[0].text, title: parts.map((p) => p.title).join(' · ') } : null;
+}
+
+/** The part the lane opens on: the first with anything left, so a finished study hands over to the sign-off. */
+export function study_opening(stats: ReviewStats): StudyPart {
+    const parts = study_parts(stats);
+    return (parts.find((p) => p.done < p.total) ?? parts[0])?.part ?? 'turns';
+}
+
+/** A drawn turn's answers: a retest's, whose SKIP here means the grade is not known and the turn counts as skipped. */
+export function study_choices(card: Pick<ReviewStudyCard, 'needs'>): RetestChoice[] {
+    const says = 'Cannot say from this text: the turn counts as skipped';
+    return retest_choices(card).map((c) => (c.id === 'skip' ? { ...c, title: says, caption: 'Cannot say: counted as skipped' } : c));
+}
+
+/** The `/review/study` body for a choice: `needs` rides only when the choice has one (requests are strict). */
+export function study_request(card: Pick<ReviewStudyCard, 'surface' | 'key'>, choice: RetestChoice): ReviewStudyRequest {
+    return { surface: card.surface, key: card.key, open: choice.open, ...(choice.needs ? { needs: choice.needs } : {}) };
+}
+
+export interface SignoffChoice extends Choice {
+    id: ReviewSignoffRequest['answer'];
+}
+
+/** AGREE or FLIP of the proposed label, on the deck's own keys. There is no SKIP: a batch waits for every answer. */
+export function signoff_choices(card: Pick<ReviewSignoffCard, 'proposed'>): SignoffChoice[] {
+    const [said, other] = card.proposed ? ['YES', 'NO'] : ['NO', 'YES'];
+    return [
+        { id: 'agree', label: 'AGREE', key: 'A', title: `The answer is ${said}, as proposed`, caption: `The answer is ${said}` },
+        { id: 'flip', label: 'FLIP', key: 'F', title: `The answer is ${other}: the whole batch is rejected`, caption: `It is ${other}: rejects the batch` },
+    ];
+}
+
+/** The `/review/signoff` body: it names the label the card showed, so a changed one is asked again, never recorded. */
+export function signoff_request(card: ReviewSignoffCard, choice: SignoffChoice): ReviewSignoffRequest {
+    return { surface: card.surface, case_id: card.case_id, signal: card.signal, proposed: card.proposed, answer: choice.id };
+}
+
+/** Where one batch's sign-off stands, in one line. */
+export function batch_line(batch: NonNullable<ReviewStats['signoff']>['batches'][number]): string {
+    const { state, agreed, flipped, sample, claims, bound } = batch;
+    if (state === 'rejected') return `${batch.batch}: rejected, ${flipped} of ${agreed + flipped} flipped`;
+    if (state === 'accepted') return `${batch.batch}: accepted${bound === null ? '' : `, at most ${bound} of ${claims} labels wrong`}`;
+    return `${batch.batch}: ${agreed} of ${sample} agreed`;
+}
+
+/** What the operator is told a drawn turn is. */
+export const STUDY_NOTE =
+    'Drawn at random from your live turns. Grade it from the text alone: what the rack marked, Laya’s score and every other label stay hidden, here and on RECENT.';
+/** What a sign-off asks. */
+export const SIGNOFF_NOTE =
+    'An invented text and one label proposed for it. A random 40 labels stand for their batch: agree with all of them and the batch is accepted, flip one and it is rejected.';
+
+/** What a grade the study holds is answered with, on the rack's menu and on RECENT. */
+export const STUDY_HELD = 'Held for the blind study';
+
+/** U in the lane: this page's newest press there, else the part's last recorded one. */
+export function study_undo_target(
+    stack: readonly UndoEntry[],
+    stats: ReviewStats,
+    part: StudyPart
+): { answer_id: string; surface: string } | null {
+    const top = stack.at(-1);
+    if (top) return { answer_id: top.answer_id, surface: top.surface };
+    const last = (part === 'turns' ? stats.study : stats.signoff)?.last_answer_id;
+    return last ? { answer_id: last, surface: stats.surface } : null;
+}
 
 /**
  * κ SELF: the operator's agreement with their own earlier label on OPEN against DONE, from the blind retests, and in

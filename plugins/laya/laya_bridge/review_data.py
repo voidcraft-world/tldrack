@@ -10,6 +10,8 @@ function that needs the served checkpoint takes `loaded`: what laya-serve LOADED
 is held in reserve: owned by `label_budget.py` — see the note there.
 
 The deck: every reviewable key sits in exactly one stratum, taken in this order.
+- `study`: the turns an open blind study drew (THE BLIND STUDY, below). Before every other, so no lane deals one with
+  a verdict showing. Its keys are never items: only `study_cards` has a card for them.
 - `sample`: Sonnet keys with `bucket(key, 'review-sample') < sample_percent`; the only basis for κ;
   held-out rows first.
 - `live_sample`: live verdicts (any key with a ledger decision) with `bucket(key, 'review-live') <
@@ -92,6 +94,13 @@ is a `retest` row (`review_log.py` owns why it is its own op), paired with the l
 `intra_rater` alone: the operator's agreement with themselves, per answer. That κ is the ceiling of every Laya
 metric measured against these labels (the Saturation Trap: annotators barely agree on when to interrupt).
 
+THE BLIND STUDY. `study.py` owns what a draw is and why it is blind. A drawn turn is taken out of the items before a
+stratum is chosen, so `card` has none for it, and with it goes every path that shows or records a verdict: the
+lanes, the bands, the waves, RECENT, an answer, an example, the rack's menu. Each says `study_held` instead of
+`unknown_item`, so the page can say where the turn went. It has its own list of cards (`study_cards`), its own row
+(`review_log.py`: STUDY) and its own numbers (`study_stats`); every other number here is over the turns it left.
+RECENT names the held turns in a list of its own (`held_rows`): when each ended and in which session, never its mark.
+
 The RECENT list is the other way in: the newest live decisions in time order, each with the mark the
 rack drew and the band it falls in at today's cuts, so the operator grades what they actually saw.
 Its EDGE order ranks every live verdict in the ledger by how close p sits to a cut instead (`edge_of`):
@@ -108,13 +117,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import agreement, files, label_budget, lab_files, landing, ledger, paths, review_log, rows
+from laya_bridge import agreement, files, label_budget, lab_files, landing, ledger, paths, review_log, rows, signals, study
 from laya_bridge.files import clip, is_p, utf16_len, utf16_tail
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES, ReviewSurface, surface_for_suite
 from laya_bridge.wire import BUILTIN_MODELS
 
+STUDY_STRATUM = "study"
 STRATA = (
+    STUDY_STRATUM,
     "sample",
     "live_sample",
     "challenger",
@@ -429,13 +440,14 @@ def clean_label_rows(
     loaded: Mapping[str, str] | None = None,
     fold: OperatorFold | None = None,
 ) -> CleanRows:
-    """The labels a sweep may use: never a golden case, never a text without text, never a row the
-    served fine-tune trained on. `reason` says why no sweep can run at all. `fold` is the caller's read of the
+    """The labels a sweep may use: never a golden case, never a turn an open study drew (`label_budget.py` owns why),
+    never a text without text, never a row the served fine-tune trained on. `reason` says why no sweep can run at all. `fold` is the caller's read of the
     operator log (the label budget reads which keys the operator labelled); without it, it is read here."""
     spec = REVIEW_SURFACES[surface]
     served = served_model(base, surface, loaded)
     found_texts = texts(base, surface)
     golden = golden_keys(base, spec.golden_suite)
+    drawn = study.read(base, surface).held
     reason = None
     trained: frozenset[str] = frozenset()
     if not served.fine_tune:
@@ -444,11 +456,13 @@ def clean_label_rows(
         trained, missing = training_record(base, spec, served)
         if missing:
             reason = clip(f"checkpoint {served.basename} has no training record — retrain it", 160)
-    excluded = {"trained": 0, "golden": 0, "no_text": 0}
+    excluded = {"trained": 0, "golden": 0, "no_text": 0, "study": 0}
     kept: list[tuple[str, bool, str]] = []
     for key in sorted(labels):
         if key.startswith("golden:") or key in golden:
             excluded["golden"] += 1
+        elif key in drawn:
+            excluded["study"] += 1
         elif key not in found_texts:
             excluded["no_text"] += 1
         elif key in trained:
@@ -457,7 +471,9 @@ def clean_label_rows(
             kept.append((key, bool(labels[key]), found_texts[key]))
     current = _fold_for(base, surface, fold)
     # The budget's training record is the same union `training_record` just read, whatever is served.
-    budget = label_budget.budget_of(current.labels, trained) if served.fine_tune else label_budget.read(base, surface, current)
+    budget = (
+        label_budget.budget_of(current.labels, trained, drawn) if served.fine_tune else label_budget.read(base, surface, current)
+    )
     return CleanRows(kept, excluded, reason, frozenset(key for key, _open, _text in kept if budget.is_reserve(key)))
 
 
@@ -676,6 +692,8 @@ class Items:
     golden_batched: frozenset[str] = frozenset()
     #: Texts left out because their newest verdict judged a turn written for another agent (module docstring).
     agent_turns: int = 0
+    #: The surface's open blind study (the module doc: THE BLIND STUDY): none of its keys is in `items` or `recent`.
+    study: study.Study = study.NONE
 
 
 @dataclass
@@ -684,6 +702,9 @@ class Snapshot:
     fold: OperatorFold
     operator_code: str
     remaining: dict[str, list[str]] = field(default_factory=dict)
+    #: The study lane: the drawn turns nobody graded, in the draw's order. Not in `remaining`, whose every key is an
+    #: item with a card and a verdict to order it by; a drawn key is neither (the module doc: THE BLIND STUDY).
+    drawn: list[str] = field(default_factory=list)
     #: `sweep_readiness` at this fold, and the class it is shortest of (`class_deficit`), which `uncertain` leans toward.
     readiness: dict = field(default_factory=dict)
     deficit: str | None = None
@@ -770,7 +791,10 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
         landed = landing.landings_by_decision(base, spec.name)
         sources["landing"] = files.OK if landed else files.MISSING
 
-    all_texts = _merge_texts(spec, newest, unlabelled)
+    drawn = study.read(base, spec.name)
+    if drawn.code != files.MISSING:  # no study open is the ordinary state, not a source that went missing
+        sources["study"] = drawn.code
+    all_texts = {key: text for key, text in _merge_texts(spec, newest, unlabelled).items() if key not in drawn.held}
     challenger = challenger_of(base, spec)
     rivals: dict[str, dict] = {}
     if challenger is not None:
@@ -1020,6 +1044,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
         golden_public=tuple(public),
         golden_batched=batched,
         agent_turns=len(agent_keys & all_texts.keys()),
+        study=drawn,
     )
 
 
@@ -1216,7 +1241,11 @@ def _source_stamps(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | 
         paths.PUBLIC_GOLDEN_DIR / f"{spec.golden_suite}.jsonl",
         paths.private_golden_path(base, spec.golden_suite),
     ]
-    return (tuple(files.stamp_of(path) for path in watched), None if loaded is None else tuple(sorted(loaded.items())))
+    return (
+        tuple(files.stamp_of(path) for path in watched),
+        study.stamps(base),
+        None if loaded is None else tuple(sorted(loaded.items())),
+    )
 
 
 def snapshot(base: Path, surface: str, *, loaded: Mapping[str, str] | None = None) -> Snapshot:
@@ -1261,12 +1290,13 @@ def snapshot(base: Path, surface: str, *, loaded: Mapping[str, str] | None = Non
         snap.remaining[stratum] = [
             item.key for item in sorted(lane, key=lambda it: _lane_order(it, snap.deficit, snap.needs_short))
         ]
+    snap.drawn = [key for key in built.study.turns if key not in current.studies]
     return snap
 
 
 def _lane_order(item: Item, deficit: str | None, needs_short: str | None = None) -> tuple:
     """An item's place in its lane. Two orders move with the fold. `NEEDS_LEAN_LANES` put the cards hinted for the
-    short three-way class first (the module doc: THE THREE-WAY GRADE). `uncertain` is then: held-out texts first (a
+    short OPEN half first (the module doc: THE FOUR-WAY GRADE). `uncertain` is then: held-out texts first (a
     label on a trained one is never clean), that lean, the cut the short class sits behind (`class_deficit`), then
     nearest the cut."""
     if item.stratum != "uncertain" or item.edge is None:
@@ -1538,19 +1568,24 @@ def retest_card(snap: Snapshot, key: str) -> dict | None:
     item, label = snap.items.items.get(key), snap.fold.labels.get(key)
     if item is None or label is None:
         return None
-    text_chars = utf16_len(item.text)
+    face = blind_face(snap.spec, key, item.text, item.decision["at"] if item.decision else None, item.read)
+    return {"item_id": f"{snap.spec.name}:retest:{key}", "of": label["answer_id"], **face}
+
+
+def blind_face(spec: ReviewSurface, key: str, text: str, at: str | None, read: Mapping[str, Any] | None) -> dict:
+    """What a BLIND card shows of a turn, a retest's and a study's alike: the text, when the turn ended, and which
+    halves the grade takes. It is handed those and no `Item`, so there is no verdict in reach to leak."""
+    text_chars = utf16_len(text)
     return {
-        "item_id": f"{snap.spec.name}:retest:{key}",
         "key": key,
-        "surface": snap.spec.name,
-        "of": label["answer_id"],
-        "text": utf16_tail(item.text, CARD_TEXT_MAX),
+        "surface": spec.name,
+        "text": utf16_tail(text, CARD_TEXT_MAX),
         "text_chars": text_chars,
         "truncated": text_chars > CARD_TEXT_MAX,
-        "at": item.decision["at"] if item.decision else None,
-        "needs": list(snap.spec.needs),
-        # What was read, never what was answered: the parts are the text's own, so the retest stays blind.
-        "read": dict(item.read) if item.read else None,
+        "at": at,
+        "needs": list(spec.needs),
+        # What was read, never what was answered: the parts are the text's own, so the card stays blind.
+        "read": dict(read) if read else None,
     }
 
 
@@ -1592,6 +1627,93 @@ def intra_rater(snap: Snapshot) -> dict:
         "open": block(binary),
         "needs": {name: block([(again == name, first == name) for again, first in split]) for name in snap.spec.needs},
     }
+
+
+# ── the blind study ───────────────────────────────────────────────────────────
+
+
+def study_card(snap: Snapshot, key: str) -> dict | None:
+    """The `reviewStudyCardSchema` card for a drawn `key`, from its draw file alone, or None for a key no open study
+    drew. Never a verdict, a label, a stratum or a reference: `study.py` holds none."""
+    turn = snap.items.study.turns.get(key)
+    if turn is None:
+        return None
+    face = blind_face(snap.spec, key, turn.text, turn.at, turn.read)
+    return {"item_id": f"{snap.spec.name}:study:{key}", "draw": turn.draw, **face}
+
+
+def study_cards(snap: Snapshot, limit: int) -> list[dict]:
+    """The next `limit` drawn turns nobody graded, in the draw's own order."""
+    found = (study_card(snap, key) for key in snap.drawn[:limit])
+    return [c for c in found if c is not None]
+
+
+def study_stats(snap: Snapshot) -> dict | None:
+    """`reviewStatsSchema.study`: how far the open study is, or None with none open. Counts only, and no split by
+    grade: a running "31 of 37 were OPEN" would tell the operator what the next card is likely to be."""
+    turns = snap.items.study.turns
+    if not turns:
+        return None
+    graded = [row for key, row in snap.fold.studies.items() if key in turns]
+    skipped = sum(1 for row in graded if "open" not in row)
+    return {
+        "total": len(turns),
+        "graded": len(graded) - skipped,
+        "skipped": skipped,
+        "remaining": len(turns) - len(graded),
+        "last_answer_id": graded[-1]["answer_id"] if graded else None,
+    }
+
+
+def signoff_standing(snap: Snapshot) -> list[signals.Standing]:
+    """The turn signals' batches as the operator left them (`signals.standing`); none on a surface that signs none."""
+    return signals.standing(signals.read_claims()[0], snap.fold.signoffs) if snap.spec.signs_signals else []
+
+
+def signoff_cards(snap: Snapshot, limit: int) -> list[dict]:
+    """The next `limit` claims waiting for a sign-off, the lowest batch first, each in its sample's hash order."""
+    waiting = [claim for batch in signoff_standing(snap) for claim in batch.waiting]
+    return [signals.claim_card(claim, snap.spec.name) for claim in waiting[:limit]]
+
+
+def signoff_stats(snap: Snapshot) -> dict | None:
+    """`reviewStatsSchema.signoff`: the sampled claims of every batch and how many are answered, or None without a
+    suite."""
+    batches = signoff_standing(snap)
+    if not batches:
+        return None
+    last = next(reversed(snap.fold.signoffs.values()), None)
+    total = sum(len(batch.sample) for batch in batches)
+    remaining = sum(len(batch.waiting) for batch in batches)
+    return {
+        "total": total,
+        "answered": total - remaining,
+        "remaining": remaining,
+        "batches": [batch.wire() for batch in batches],
+        "last_answer_id": last["answer_id"] if last else None,
+    }
+
+
+def held_rows(
+    snap: Snapshot, limit: int, todo: bool = False, *, subject: tuple[str, ...] | None = None, since: str | None = None
+) -> list[dict]:
+    """`reviewHeldRowSchema`: the drawn turns RECENT leaves out, newest first, under the same `subject`, `since` and
+    `todo` filters. When, which session, and whether it is graded yet; never a mark, a p or a text to guess one from."""
+    floor = _at_number(since) if since else None
+    turns = sorted(snap.items.study.turns.values(), key=lambda turn: (turn.at, turn.key), reverse=True)
+    return [
+        {
+            "key": turn.key,
+            "at": turn.at,
+            "subject": turn.subject,
+            "conversation": turn.conversation,
+            "graded": turn.key in snap.fold.studies,
+        }
+        for turn in turns
+        if not (todo and turn.key in snap.fold.studies)
+        and (subject is None or turn.subject in subject)
+        and (floor is None or _at_number(turn.at) >= floor)
+    ][:limit]
 
 
 def edge_distance(meta: Mapping[str, Any], done_at: float) -> float:
@@ -1867,6 +1989,10 @@ def stats(snap: Snapshot, base: Path, *, loaded: Mapping[str, str] | None = None
         tally = by_stratum.setdefault(name, {"reviewed": 0, "remaining": 0, "open": 0})
         tally["reviewed"] += 1
         tally["open"] += 1 if row.get("open") is True else 0
+    # Graded blind: no `live` row carries this stratum. Its OPEN count stays 0 here for `study_stats`' reason.
+    by_stratum[STUDY_STRATUM].update(
+        reviewed=sum(1 for key in current.studies if key in snap.items.study.turns), remaining=len(snap.drawn)
+    )
 
     labelled = [row for row in live if row["answer"] != "skip"]
     sample = [row for row in labelled if row.get("stratum") == "sample"]
@@ -1941,6 +2067,8 @@ def stats(snap: Snapshot, base: Path, *, loaded: Mapping[str, str] | None = None
             **intra_rater(snap),
         },
         "challenger": challenger_sides(snap),
+        "study": study_stats(snap),
+        "signoff": signoff_stats(snap),
         "door": {"waiting": door_waiting(snap), "min": DOOR_MIN},
         # What each band deal would deal (`band_waiting`): the deck's 💬 button draws while `reply` holds any.
         "band_waiting": {band: len(band_waiting(snap, band)) for band in BANDS},

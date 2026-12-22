@@ -1027,9 +1027,15 @@ def _stratum(case: Mapping[str, Any]) -> tuple[bool, str]:
 def batch_sample(batch: str, members: list[Mapping[str, Any]], size: int | None = None) -> tuple[str, ...]:
     """The sampled ids of one batch, sorted. Pure and deterministic: each stratum gets its proportional share (largest
     remainder, ties to the larger stratum, then its name), filled by the lowest `sha256(batch:id)`."""
-    groups: dict[tuple[bool, str], list[str]] = {}
+    groups: dict[tuple, list[str]] = {}
     for case in members:
         groups.setdefault(_stratum(case), []).append(case["id"])
+    return tuple(sorted(spread_sample(batch, groups, size)))
+
+
+def spread_sample(batch: str, groups: Mapping[tuple, list[str]], size: int | None = None) -> tuple[str, ...]:
+    """`batch_sample`'s rule over any strata (`signals.py` samples claims with it): the sampled ids in the order the
+    hash drew them, which is the order to deal them in."""
     total = sum(len(ids) for ids in groups.values())
     take = min(BATCH_SAMPLE if size is None else size, total)
     if take == 0:
@@ -1042,7 +1048,7 @@ def batch_sample(batch: str, members: list[Mapping[str, Any]], size: int | None 
     def order(case_id: str) -> str:
         return hashlib.sha256(f"{batch}:{case_id}".encode()).hexdigest()
 
-    return tuple(sorted(case_id for key, ids in groups.items() for case_id in sorted(ids, key=order)[: quota[key]]))
+    return tuple(sorted((case_id for key, ids in groups.items() for case_id in sorted(ids, key=order)[: quota[key]]), key=order))
 
 
 def batch_bound(size: int, sampled: int, confidence: float | None = None) -> int:

@@ -29,6 +29,7 @@
     laya-lab registry migrate          # a v1 models.json → v2, nothing served changes (every write runs it too)
     laya-lab registry register agent_open_work <checkpoint folder> --as challenger   # never touches what is served
     laya-lab teacher-kappa             # gpt-oss:20b labels the Sonnet + operator keys; κ vs both (teacher_local.py)
+    laya-lab study draw --n 200        # turns drawn at random for the operator to grade blind (study_draw.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
@@ -294,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     verdict.add_argument("suite", choices=sorted(TURN_SUITES))
     add_nightly_pack(commands)
     add_teacher_kappa(commands)
+    add_study(commands)
     intent = commands.add_parser(
         "intent-bench", help="the intent question against the ? rule: the public suite and the operator's READ / DONE grades"
     )
@@ -302,6 +304,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # ── blocks: each its own parsers and commands ─────────────────────────────────
+
+
+def add_study(commands: Any) -> None:
+    """The decision study's own commands, each a verb of `study`."""
+    from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
+
+    verbs = commands.add_parser("study", help="the blind study of live turns").add_subparsers(dest="study_verb", required=True)
+    draw = verbs.add_parser(
+        "draw", help="draw live turns at random for the operator to grade blind; they leave every other lane, fit and sweep"
+    )
+    draw.add_argument("--n", type=int, default=DEFAULT_N, help=f"how many turns (default {DEFAULT_N})")
+    draw.add_argument("--id", default=DEFAULT_ID, help=f"the draw's name (default {DEFAULT_ID}); one that exists is refused")
+    draw.add_argument("--seed", default=None, help="the hash seed (default: a random one, written into the file)")
+    draw.add_argument("--dry-run", action="store_true", help="count the pool and what is left out of it; write nothing")
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -488,6 +504,7 @@ def reads_only(args: argparse.Namespace) -> bool:
     return (
         (args.command == "retrain" and args.owed)
         or args.command in ("status", "verdict", "bench")
+        or (args.command == "study" and args.study_verb == "draw" and args.dry_run)
         or (args.command == "registry" and args.registry_verb == "show")
         or (args.command == "teacher-kappa" and (args.check or args.verdict_json))
     )
@@ -731,6 +748,16 @@ def cmd_challenger(args, base):
 #: Legacy (step 6.8): a command's name before 0.1.0 (its parser's alias), dispatched as the new one.
 LEGACY_COMMANDS = {"fleet": "rack"}
 
+
+def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
+    from laya_lab.study_draw import REFUSED, draw
+
+    if base is None:
+        print("[laya-lab] study: no laya store on this machine yet")
+        return REFUSED
+    return draw(base, n=args.n, draw_id=args.id, seed=args.seed, dry_run=args.dry_run)
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "status": cmd_status,
     "export-coordinator": cmd_export_coordinator,
@@ -762,6 +789,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "needs-you": cmd_needs_you,
     "teacher-kappa": cmd_teacher_kappa,
     "intent-bench": cmd_intent_bench,
+    "study": cmd_study,
 }
 
 

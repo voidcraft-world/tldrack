@@ -177,6 +177,24 @@ test('a press selects another session, then rename waits for the pane and valida
     expect(view.find('.row__rename').exists()).toBe(false);
 });
 
+test('a ⚠️ the blind study holds offers no grade and leads to the study', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { view } = list();
+    const warned = { session: 'beta', live: true, state: 'free', repo: 'project' } as const;
+    await update({ sessions: [{ ...warned, open_work: { p: 0.9 } }] });
+    await view.get('button.mark__open-work').trigger('click');
+    const answers = () => view.findAll('.mark__answers button').map((b) => b.attributes('aria-label'));
+    expect(answers()).toEqual(['Seen, not now', 'Not open, Laya was wrong', 'Still open, Laya was right']);
+    await update({ sessions: [{ ...warned, open_work: { p: 0.9, held: true } }] });
+    expect(answers()).toEqual(['Seen, not now', 'Not open, clear the mark', 'Held for the blind study']);
+    await view.get('.mark__answer--held').trigger('click');
+    expect(open).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(view.find('.mark__answers').exists()).toBe(false);
+    open.mockRestore();
+    view.unmount();
+});
+
 test('a vanished row or a cancelled rename invalidates a pending kill confirmation', async () => {
     const { view } = list();
     await update({ sessions: [rows.sessions[0]] });

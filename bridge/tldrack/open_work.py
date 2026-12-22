@@ -878,6 +878,21 @@ def ledger_judged(plugin: object, conversation: object, state: str) -> bool | No
     return answer if isinstance(answer, bool) else None
 
 
+def study_held(plugin: object, state_shas: Iterable[object]) -> frozenset[str]:
+    """Which of these judged states the operator is grading blind (the laya plugin's `study_holds`; what the study is:
+    owned by plugins/laya/laya_bridge/study.py — see the note there). The plugin refuses a grade given beside a mark
+    for one, so the ⚠️ menu must not offer it. A plugin without the method, or a failing one, holds none. Never raises:
+    a snapshot asks."""
+    method = getattr(plugin, "study_holds", None)
+    asked = {sha for sha in state_shas if isinstance(sha, str)}
+    if not callable(method) or not asked:
+        return frozenset()
+    try:
+        return frozenset(asked.intersection(method(asked)))
+    except Exception:  # noqa: BLE001 — a plugin bug must not take the snapshot down
+        return frozenset()
+
+
 def ask_laya(
     call: Caller,
     state: str | TurnReading,
@@ -1101,9 +1116,10 @@ def landing_body(verdict: dict, landing_class: str | None, held: str | None, run
 
 
 #: `grade_verdict`'s answers. `recorded` and `kept` both mean the text now has an operator label (`kept`: it already
-#: had one, which stands, whichever way it says); `none` is a verdict with no ledger id or not a ⚠️; `off` is
+#: had one, which stands, whichever way it says); `none` is a verdict with no ledger id or not a ⚠️; `held` is a turn
+#: the blind study drew, which takes no grade beside a mark (`study_held`); `off` is
 #: everything else (no plugin, no params, no kept text, a refused caller, a refused write).
-GRADE_RECORDED, GRADE_KEPT, GRADE_NONE, GRADE_OFF = "recorded", "kept", "none", "off"
+GRADE_RECORDED, GRADE_KEPT, GRADE_NONE, GRADE_HELD, GRADE_OFF = "recorded", "kept", "none", "held", "off"
 
 
 def grade_verdict(grade: Grader | None, verdict: dict | None, *, is_open_now: bool) -> str:
@@ -1127,6 +1143,8 @@ def grade_verdict(grade: Grader | None, verdict: dict | None, *, is_open_now: bo
     status, payload = grade({"decision_id": decision_id, "open": is_open_now})
     if status == 200:
         return GRADE_RECORDED
+    if status == 409 and payload.get("code") == "study_held":
+        return GRADE_HELD
     standing = payload.get("answer")
     labelled = isinstance(standing, dict) and isinstance(standing.get("open"), bool)
     return GRADE_KEPT if status == 409 and payload.get("code") == "already_answered" and labelled else GRADE_OFF

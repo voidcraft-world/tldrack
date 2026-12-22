@@ -27,6 +27,10 @@ import {
     reviewResultSchema,
     reviewRetestRequestSchema,
     reviewRetestResultSchema,
+    reviewSignoffRequestSchema,
+    reviewSignoffResultSchema,
+    reviewStudyRequestSchema,
+    reviewStudyResultSchema,
     reviewUndoRequestSchema,
     type LayaLabResult,
     type LayaLabVerb,
@@ -41,6 +45,10 @@ import {
     type ReviewResult,
     type ReviewRetestRequest,
     type ReviewRetestResult,
+    type ReviewSignoffRequest,
+    type ReviewSignoffResult,
+    type ReviewStudyRequest,
+    type ReviewStudyResult,
     type ReviewUndoRequest,
 } from '@tldrack/schemas/laya-review.ts';
 
@@ -107,11 +115,15 @@ interface Parser<T> {
 // A refusal is the route's envelope without the success-only fields: `.partial` keeps every field it DOES send checked.
 const reviewRefusalSchema = reviewResultSchema.partial({ answer: true, card: true, stats: true });
 const retestRefusalSchema = reviewRetestResultSchema.partial({ retest: true, stats: true });
+const studyRefusalSchema = reviewStudyResultSchema.partial({ study: true, stats: true });
+const signoffRefusalSchema = reviewSignoffResultSchema.partial({ signoff: true, stats: true });
 const labRefusalSchema = layaLabResultSchema.partial({ session: true });
 const envelopeSchema = layaLabResultSchema.pick({ v: true, ok: true, message: true, code: true, error: true, hint: true });
 
 export type ReviewRefusal = ReturnType<typeof reviewRefusalSchema.parse>;
 export type RetestRefusal = ReturnType<typeof retestRefusalSchema.parse>;
+export type StudyRefusal = ReturnType<typeof studyRefusalSchema.parse>;
+export type SignoffRefusal = ReturnType<typeof signoffRefusalSchema.parse>;
 export type LabRefusal = ReturnType<typeof labRefusalSchema.parse>;
 
 interface FailExtra<R> {
@@ -303,6 +315,20 @@ export function post_review_retest(request: ReviewRetestRequest): Promise<LayaCa
     const checked = reviewRetestRequestSchema.safeParse(request);
     if (!checked.success) return unsent('review/retest');
     return post_route('review/retest', checked.data, POST_TIMEOUT_MS, reviewRetestResultSchema, retestRefusalSchema);
+}
+
+/** A drawn turn's blind grade (`review.py` `study`): 409 `not_drawn` or `already_answered` records nothing. */
+export function post_review_study(request: ReviewStudyRequest): Promise<LayaCall<ReviewStudyResult, StudyRefusal>> {
+    const checked = reviewStudyRequestSchema.safeParse(request);
+    if (!checked.success) return unsent('review/study');
+    return post_route('review/study', checked.data, POST_TIMEOUT_MS, reviewStudyResultSchema, studyRefusalSchema);
+}
+
+/** AGREE or FLIP of one proposed label (`review.py` `signoff`): 409 `not_sampled`, `claim_changed` or `already_answered`. */
+export function post_review_signoff(request: ReviewSignoffRequest): Promise<LayaCall<ReviewSignoffResult, SignoffRefusal>> {
+    const checked = reviewSignoffRequestSchema.safeParse(request);
+    if (!checked.success) return unsent('review/signoff');
+    return post_route('review/signoff', checked.data, POST_TIMEOUT_MS, reviewSignoffResultSchema, signoffRefusalSchema);
 }
 
 export function post_laya_lab(verb: LayaLabVerb, surface: string): Promise<LayaCall<LayaLabResult, LabRefusal>> {

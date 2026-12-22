@@ -18,6 +18,16 @@ The fold holds it in `retests` only: never in `labels`, `skipped` or `live`. One
 its answer, the intra-rater κ (`review_data.intra_rater`). It has its own `answer_id`, so UNDO takes it
 back like an answer.
 
+STUDY. A grade of a turn drawn at random and shown without any verdict (`study.py` owns the draw) is its own op too,
+for a stronger reason: every reader of an `answer` takes it as said AGAINST something (`against`), and this one was
+said against nothing. A `study` row names its draw and says so (`blind: true`); `open` and `needs` are the four-way
+grade, and no `open` is a SKIP. The fold holds it in `studies` only, so no κ, sweep, retrain, PROMOTE or count can
+read one by accident: a reader that wants the blind grades asks for them by name.
+
+SIGN-OFF. A `signoff` row is the operator's AGREE or FLIP of one proposed label of one invented case (`signals.py`
+owns the rule). It keeps the text's key and the label it was asked about, because the public file can change under it.
+The fold holds it in `signoffs` only. Both have their own `answer_id`, so UNDO takes either back.
+
 GREAT EXAMPLES. An `example` row sets a text key's `great_example` flag for future synthetic
 training candidates. The last setting wins; it survives grading and label undo. It is curation,
 not a label or admission to a golden evaluation suite: no counts, splits or training eligibility
@@ -64,6 +74,11 @@ ANSWER_ID = re.compile(r"a_[0-9a-f]{16}")
 WAVE_ID = re.compile(r"w_[0-9a-f]{16}")
 REVIEW_KEY = re.compile(r"(?:[0-9a-f]{16}|golden:[a-z0-9][a-z0-9-]{0,63})")
 ANSWERS = ("agree", "flip", "skip")
+SIGNOFF_ANSWERS = ("agree", "flip")
+#: A text's own key, and the names a `study` and a `signoff` row carry (`study.py` and `signals.py` own what they mean).
+KEY = re.compile(r"[0-9a-f]{16}")
+DRAW_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+SIGNAL = re.compile(r"[a-z][a-z0-9_]{0,63}")
 #: The longest version name an answer row's `challenger` block carries (a checkpoint folder's basename).
 CHALLENGER_NAME_MAX = 120
 #: copy of schemas/src/laya-review.ts REVIEW_NEEDS and REVIEW_NEEDS_OPEN — pinned by tests/test_contract.py. Why each
@@ -93,7 +108,7 @@ def read_operator_log(path: Path) -> tuple[list[dict], int]:
 @dataclass
 class OperatorFold:
     """`labels`: key → its live non-skip answer row; `skipped`: keys whose live answer is a skip;
-    `live`: answer_id → row, in log order; `undone`: answer_ids an undo removed; `retests`: answer_id → its live
+    `live`: answer_id → `answer` row, in log order; `undone`: answer_ids an undo removed; `retests`: answer_id → its live
     `retest` row, in log order (the module doc: RETEST)."""
 
     labels: dict[str, dict] = field(default_factory=dict)
@@ -102,6 +117,10 @@ class OperatorFold:
     undone: set[str] = field(default_factory=set)
     retests: dict[str, dict] = field(default_factory=dict)
     examples: dict[str, dict] = field(default_factory=dict)
+    #: key → its live `study` row, and (case id, signal) → its live `signoff` row, each in log order (the module doc:
+    #: STUDY, SIGN-OFF).
+    studies: dict[str, dict] = field(default_factory=dict)
+    signoffs: dict[tuple[str, str], dict] = field(default_factory=dict)
     bad_lines: int = 0
     rows: int = 0
 
@@ -114,6 +133,12 @@ class OperatorFold:
             if row["key"] == key:
                 found = row
         return found
+
+    def apart(self, answer_id: str) -> dict | None:
+        """The live row of that id among the ops that are no label: a retest, a study grade or a sign-off."""
+        if answer_id in self.retests:
+            return self.retests[answer_id]
+        return next((row for row in (*self.studies.values(), *self.signoffs.values()) if row["answer_id"] == answer_id), None)
 
     def retest_of(self, answer_id: str) -> dict | None:
         """The live retest of that answer: the last one, should the log hold two."""
@@ -152,6 +177,24 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
             and ANSWER_ID.fullmatch(row["of"]) is not None
             and ("open" not in row or isinstance(row["open"], bool))
         )
+    if op == "study":
+        return (
+            KEY.fullmatch(row["key"]) is not None
+            and isinstance(row.get("draw"), str)
+            and DRAW_ID.fullmatch(row["draw"]) is not None
+            and row.get("blind") is True
+            and ("open" not in row or isinstance(row["open"], bool))
+        )
+    if op == "signoff":
+        return (
+            row["key"].startswith("golden:")
+            and isinstance(row.get("signal"), str)
+            and SIGNAL.fullmatch(row["signal"]) is not None
+            and isinstance(row.get("proposed"), bool)
+            and isinstance(row.get("text_key"), str)
+            and KEY.fullmatch(row["text_key"]) is not None
+            and row.get("answer") in SIGNOFF_ANSWERS
+        )
     against = row.get("against")
     return (
         op == "answer"
@@ -187,9 +230,10 @@ def _challenger_ok(block: Any) -> bool:
 
 def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
     """Pure. Per key, the LAST live answer decides; an undo of an unknown or already-undone id is ignored.
-    A `retest` row goes to `retests` and nowhere else (the module doc: RETEST)."""
+    A `retest`, `study` or `signoff` row goes to its own table and nowhere else (the module doc)."""
     out = OperatorFold(bad_lines=bad_lines)
     example_ids: set[str] = set()
+    tables: dict[str, dict[str, dict]] = {"answer": out.live, "retest": out.retests, "study": {}, "signoff": {}}
     for row in rows:
         out.rows += 1
         if not _row_ok(row):
@@ -197,20 +241,23 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
             continue
         answer_id = row["answer_id"]
         if row["op"] != "undo":
-            if answer_id in out.live or answer_id in out.retests or answer_id in out.undone or answer_id in example_ids:
+            if answer_id in out.undone or answer_id in example_ids or any(answer_id in table for table in tables.values()):
                 out.bad_lines += 1  # an id is written once; a repeat is not a second answer
                 continue
             if row["op"] == "example":
                 example_ids.add(answer_id)
                 out.examples[row["key"]] = dict(row)
             else:
-                (out.live if row["op"] == "answer" else out.retests)[answer_id] = dict(row)
-        elif answer_id in out.live:
-            del out.live[answer_id]
+                tables[row["op"]][answer_id] = dict(row)
+            continue
+        table = next((table for table in tables.values() if answer_id in table), None)
+        if table is not None:
+            del table[answer_id]
             out.undone.add(answer_id)
-        elif answer_id in out.retests:
-            del out.retests[answer_id]
-            out.undone.add(answer_id)
+    for row in tables["study"].values():
+        out.studies[row["key"]] = row
+    for row in tables["signoff"].values():
+        out.signoffs[(row["key"].removeprefix("golden:"), row["signal"])] = row
     last: dict[str, dict] = {}
     for row in out.live.values():
         last[row["key"]] = row
@@ -322,6 +369,78 @@ def retest_row(*, answer_id: str, at: str, surface: str, key: str, of: str, said
 def retest_ref(row: Mapping[str, Any]) -> dict:
     """`retestRefSchema`: the wire ref of one live retest row. `open` is null when the operator could not say."""
     return {"answer_id": row["answer_id"], "key": row["key"], "of": row["of"], "open": row.get("open"), "needs": row.get("needs")}
+
+
+def study_row(
+    *,
+    answer_id: str,
+    at: str,
+    surface: str,
+    key: str,
+    draw: str,
+    decision_id: str,
+    said: bool | None,
+    needs: str | None = None,
+) -> dict:
+    """One `op: study` row (the module doc: STUDY). `said` None is a SKIP, written as no `open`."""
+    row: dict[str, Any] = {
+        "v": 1,
+        "op": "study",
+        "answer_id": answer_id,
+        "at": at,
+        "by": "operator",
+        "surface": surface,
+        "key": key,
+        "draw": draw,
+        "decision_id": decision_id,
+        "blind": True,
+    }
+    if said is not None:
+        row["open"] = said
+    if needs is not None:
+        row["needs"] = needs
+    return row
+
+
+def study_ref(row: Mapping[str, Any]) -> dict:
+    """`reviewStudyRefSchema`: the wire ref of one live study row. `open` is null on a SKIP."""
+    return {
+        "answer_id": row["answer_id"],
+        "key": row["key"],
+        "draw": row["draw"],
+        "open": row.get("open"),
+        "needs": row.get("needs"),
+    }
+
+
+def signoff_row(
+    *, answer_id: str, at: str, surface: str, case_id: str, signal: str, proposed: bool, text_key: str, answer: str
+) -> dict:
+    """One `op: signoff` row (the module doc: SIGN-OFF)."""
+    return {
+        "v": 1,
+        "op": "signoff",
+        "answer_id": answer_id,
+        "at": at,
+        "by": "operator",
+        "surface": surface,
+        "key": f"golden:{case_id}",
+        "signal": signal,
+        "proposed": proposed,
+        "text_key": text_key,
+        "answer": answer,
+    }
+
+
+def signoff_ref(row: Mapping[str, Any]) -> dict:
+    """`reviewSignoffRefSchema`: the wire ref of one live sign-off."""
+    return {
+        "answer_id": row["answer_id"],
+        "case_id": row["key"].removeprefix("golden:"),
+        "signal": row["signal"],
+        "proposed": row["proposed"],
+        "answer": row["answer"],
+    }
 
 
 def undo_row(*, answer_id: str, at: str, surface: str) -> dict:

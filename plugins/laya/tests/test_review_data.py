@@ -721,7 +721,7 @@ def test_clean_rows_drop_trained_golden_and_textless_keys(tree, public_golden):
     labels = {keys[0]: True, keys[1]: True, golden_key: True, "golden:case-open": True, "f" * 16: False}
     clean = review_data.clean_label_rows(tree.base, SURFACE, labels)
     assert [key for key, _open, _text in clean.rows] == [keys[1]]
-    assert clean.excluded == {"trained": 1, "golden": 2, "no_text": 1} and clean.reason is None
+    assert clean.excluded == {"trained": 1, "golden": 2, "no_text": 1, "study": 0} and clean.reason is None
     # keys[1] carries an operator label (`labelled_tree`), so it is the reserve's exactly when its hash draws it there
     assert clean.reserve == ({keys[1]} if label_budget.drawn(keys[1]) == label_budget.RESERVE else set())
 

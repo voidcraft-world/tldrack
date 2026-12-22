@@ -53,7 +53,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab import clock
 from laya_lab.data import EVAL_PERCENT, jsonl_line, open_private, read_jsonl, state_bucket, write_jsonl
-from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows
+from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows, study
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from tldrack import open_work
@@ -117,9 +117,22 @@ def operator_fold(base: Path, surface: str = SURFACE) -> OperatorFold:
     return fold
 
 
+def require_study(base: Path, surface: str = SURFACE) -> study.Study:
+    """The open blind study's draws (`laya_bridge.study`), refusing one that does not read: taken as "nothing drawn",
+    it would label, train on and sweep the very turns it was drawn to keep apart."""
+    found = study.read(base, surface)
+    if found.code not in (files.OK, files.MISSING):
+        raise SystemExit(
+            f"[laya-lab] refusing: a draw in {study.study_dir(base)} is {found.code}, so nobody can say which turns the "
+            "blind study holds; every command that reads it would use them"
+        )
+    return found
+
+
 def require_sources(base: Path, surface: str = SURFACE) -> OperatorFold:
-    """`require_texts`, then `operator_fold`: what build, label, sweep and promote all read."""
+    """`require_texts` and `require_study`, then `operator_fold`: what build, label, sweep and promote all read."""
     require_texts(base, surface)
+    require_study(base, surface)
     return operator_fold(base, surface)
 
 
@@ -986,7 +999,8 @@ def label_todo(
 
     THE RESUME KEY is (text key, teacher model, question version). A key is done once the labels file's newest row
     for it came from this teacher under the question as it stands, or the operator answered it in REVIEW (the
-    operator's answer wins in `effective_labels`, so the teacher's would never be used). So a killed run pays for
+    operator's answer wins in `effective_labels`, so the teacher's would never be used), or the blind study drew its turn
+    (`drawn_exports`). So a killed run pays for
     nothing twice, and a new teacher or a bumped `open_work.QUESTION_VERSION` owes every key again. An edited operator
     notes file owes nothing: owned by § operator notes — see the note there.
 
@@ -1108,7 +1122,7 @@ def label(
     todo = label_todo(
         exported,
         label_stamps(base),
-        operator.labels.keys() | operator.skipped,
+        operator.labels.keys() | operator.skipped | drawn_exports(base, exported),
         teacher=model,
         question_version=open_work.QUESTION_VERSION,
     )
@@ -1295,7 +1309,7 @@ def label_local(base: Path, bar: TeacherBar, *, max_calls: int | None = None) ->
     exported = review_data.unlabelled_texts(base, REVIEW_SURFACES[SURFACE])[1]
     sonnet = {key for key, stamp in label_stamps(base).items() if stamp[1] == open_work.QUESTION_VERSION}
     answered = bench.read_answers(base, teacher, bar.rubric)
-    done = sonnet | operator.labels.keys() | operator.skipped | answered.keys()
+    done = sonnet | operator.labels.keys() | operator.skipped | answered.keys() | drawn_exports(base, exported)
     todo = [{"key": key, "hand_off": text} for key, text in reversed(list(exported.items())) if key not in done]
     print(f"[laya-lab] open-work: {teacher.model} · {len(exported) - len(todo)} labelled or answered, {len(todo)} to label")
     if todo:
@@ -1360,6 +1374,33 @@ def held_out(keys: Iterable[str], found: Mapping[str, str], sides: TurnSides | N
     keys = frozenset(keys)
     sides = sides or TurnSides()
     return keys | {judged_key(found[key], sides.raw(key, found[key])) for key in keys if key in found}
+
+
+#: How much of a message's end names it (`message_end`): a fitted state keeps its closing's end whole.
+MESSAGE_END_CHARS = 400
+
+
+def message_end(text: str) -> str:
+    """The end of a closing message, white space aside and fenced code collapsed as the fit collapses it: the same for
+    the whole message and for the part of it a fitted state kept. A shorter message is its own end. What finds a turn's other key when nothing says what its request
+    was, so its judged state cannot be rebuilt (`judged_key`)."""
+    return " ".join(open_work.CODE_FENCE.sub(open_work.CODE_PLACEHOLDER, text).split())[-MESSAGE_END_CHARS:]
+
+
+def drawn_exports(base: Path, exported: Mapping[str, str]) -> frozenset[str]:
+    """The exported texts whose turn the blind study drew: what no model labels. By the text's own key, the state Laya
+    judged for it (`judged_key`) or its end (`message_end`), since a message exported after the draw has a key the draw
+    never saw. A label
+    would never be used (`label_budget`), and it would put the turn back in the deck with that label on its card."""
+    drawn = require_study(base)
+    if not drawn.held:
+        return frozenset()
+    sides, ends = read_sides(base), {message_end(turn.reply) for turn in drawn.turns.values()}
+    return frozenset(
+        key
+        for key, text in exported.items()
+        if key in drawn.held or message_end(text) in ends or judged_key(text, sides.raw(key, text)) in drawn.held
+    )
 
 
 def reserve_held(base: Path, operator: OperatorFold, surface: str = SURFACE) -> tuple[label_budget.Budget, frozenset[str]]:

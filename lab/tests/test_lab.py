@@ -231,6 +231,7 @@ def test_every_command_tightens_the_store_first(tmp_path, monkeypatch, capsys):
         "stability": ["agent-open-work"],
         "teacher-kappa": [],
         "intent-bench": [],
+        "study": ["draw"],
         "rack": [],
         "question-challenger": ["agent_open_work", "--version", "3"],
     }

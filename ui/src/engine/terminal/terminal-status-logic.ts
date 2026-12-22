@@ -175,6 +175,9 @@ export interface SessionStatus {
      *  press's, or one the text already had): the menu offers no second ✓. Absent otherwise and on
      *  older bridges. */
     open_work_graded?: boolean;
+    /** The blind study drew this ⚠️'s turn (`bridge/tldrack/open_work.py` `study_held`): the menu offers no grade, which
+     *  the plugin would refuse. Absent otherwise and on older bridges. */
+    open_work_held?: boolean;
     /** The row's ⚠️ / ✅ / 📖 is the operator's own label from LAYA REVIEW, not Laya's band: owned by
      *  `bridge/tldrack/open_work.py` — see § The operator's label there. Absent otherwise and on older bridges. */
     open_work_labelled?: boolean;
@@ -478,6 +481,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
     if (raw.open_work_seen !== undefined) row.open_work_seen = raw.open_work_seen === true;
     if (raw.open_work_repeat !== undefined) row.open_work_repeat = raw.open_work_repeat === true;
     if (raw.open_work_graded !== undefined) row.open_work_graded = raw.open_work_graded === true;
+    if (raw.open_work_held !== undefined) row.open_work_held = raw.open_work_held === true;
     if (raw.open_work_labelled !== undefined) row.open_work_labelled = raw.open_work_labelled === true;
     if (raw.stuck !== undefined) row.stuck = parse_stuck(raw.stuck);
     // Progress crossed HTTP: a malformed source reads as none, so `parse_row_progress` falls through it.

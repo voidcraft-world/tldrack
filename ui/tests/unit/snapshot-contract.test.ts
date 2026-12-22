@@ -87,6 +87,7 @@ const SAMPLE: Record<string, unknown> = {
     open_work_seen: true,
     open_work_repeat: true,
     open_work_graded: true,
+    open_work_held: true,
     open_work_labelled: true,
     stuck: { kind: 'repeat_failure', count: 4, seconds: null },
     inferred_job: true,
