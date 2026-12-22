@@ -17,6 +17,7 @@ import pytest
 
 from tldrack import reviewer
 from tldrack.claude_cli import PlanLedger
+from tldrack.review_plan import PLAN_READING_MAX_AGE_SECONDS
 from tldrack.review_sandbox import Seatbelt, canary_holds
 from tldrack.reviewer import (
     ANSWER_SCHEMA,
@@ -83,6 +84,11 @@ def stream(answer, *, init=(), result=(), extra=()):
     return "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in ({**INIT, **dict(init)}, *extra, LIMITS, ended))
 
 
+def reported(five_hour, seven_day, age=60.0):
+    """What the rack's usage store says of an account."""
+    return {"five_hour": {"used_percentage": five_hour}, "seven_day": {"used_percentage": seven_day}, "age_seconds": age}
+
+
 class Bench:
     """One fake client and the setup that uses it. `body` is its Python, with the evidence in `packet`."""
 
@@ -91,6 +97,7 @@ class Bench:
         self.client = tmp_path / "claude"
         self.sent = 0
         self.plans = PlanLedger()
+        self.usage = reported(12.0, 5.0)
         self.prints(stream(ANSWERS["defects"]["answer"]))
 
     def does(self, body, version=VERSION):
@@ -113,6 +120,7 @@ class Bench:
             "on": lambda: True,
             "login": ReviewLogin("one", TOKEN),
             "plans": self.plans,
+            "usage": lambda _account: self.usage,
             "limits": ReviewLimits(seconds=20),
             "isolation": Unheld(),
             "canary": lambda _isolation: True,
@@ -432,6 +440,9 @@ class NoSandbox(Unheld):
         ("not_subscription", {"login": ReviewLogin("one", "sk-" + "ant-api03-" + "invented" * 4)}),
         ("not_subscription", {"login": ReviewLogin("one", "")}),
         ("plan_window", {"plans": _full_plan()}),
+        ("plan_window", {"usage": lambda _account: reported(12.0, 98.0)}),
+        ("plan_unknown", {"usage": lambda _account: None}),
+        ("plan_unknown", {"usage": lambda _account: reported(12.0, 5.0, age=PLAN_READING_MAX_AGE_SECONDS + 1)}),
         ("canary_failed", {"canary": lambda _isolation: False}),
     ],
 )
@@ -439,6 +450,12 @@ def test_what_is_not_proven_is_unavailable_and_sends_nothing(bench, reason, chan
     assert review_capability(bench.setup(**changed)) == {"state": "unavailable", "reason": reason}
     assert ended(bench.run(**changed)) == ("incomplete", reason, False)
     assert bench.sent == 0
+
+
+def test_a_setup_that_names_no_reading_of_the_plan_sends_nothing(bench):
+    setup = bench.setup()
+    unsaid = ReviewSetup(setup.client, on=setup.on, login=setup.login, isolation=setup.isolation, canary=setup.canary)
+    assert review_capability(unsaid) == {"state": "unavailable", "reason": "plan_unknown"}
 
 
 def test_a_setup_that_names_no_switch_is_off(bench):

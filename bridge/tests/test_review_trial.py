@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_reviewer import INIT, LIMITS, PLAN, TOKEN, Bench, stream
+from test_reviewer import INIT, LIMITS, PLAN, TOKEN, Bench, reported, stream
 
 from tldrack import paths, reviewer
 from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
 from tldrack.review_login import write_login
 from tldrack.reviewer import ReviewLimits, ReviewLogin, ReviewSetup
+from tldrack.usage import USAGE_WINDOWS, UsageLimitsStore, resolve_usage_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import review_trial  # noqa: E402 — a script beside the package
@@ -95,7 +97,7 @@ def test_both_right_is_a_pass_and_two_calls(trial: Trial, capsys) -> None:
     assert (given["--model"], given["--max-budget-usd"]) == ("opus", "0.4")
     planted, clean = trial.result["calls"]
     assert trial.result["passed"] and (planted["result"]["found_all"], clean["result"]["false_alarms"]) == (True, 0)
-    assert planted["result"]["billing"] == {
+    assert planted["result"]["paid"] == {
         "subscription": True, "decided_by": "the key source is the subscription's, with no overage and a plan reading",
     }  # fmt: skip
     assert planted["result"]["plan"] == {"five_hour": 0.31, "seven_day": 0.12} and planted["result"]["list_usd"] == 0.09
@@ -173,6 +175,40 @@ def test_a_crash_between_the_record_and_the_answer_is_never_sent_again(trial: Tr
     assert "not sent again" in capsys.readouterr().out and trial.result["calls"][0]["result"] is None
 
 
+@pytest.mark.parametrize(
+    ("usage", "said"),
+    [
+        (None, "no reading of both windows from the last 60 min (none)"),
+        (reported(12.0, 5.0, age=3_700), "62 min old"),
+        (reported(99.0, 5.0), "five_hour 99% from its sessions in the rack"),
+    ],
+    ids=["no reading", "stale", "full"],
+)
+def test_a_plan_that_is_full_or_not_known_sends_nothing_and_says_what_it_read(trial: Trial, capsys, usage, said: str) -> None:
+    assert trial.run("--send", usage=lambda _account: usage) == 2
+    assert trial.launches == [] and not trial.folder.exists() and said in capsys.readouterr().out
+    assert trial.run(usage=lambda _account: usage) == 0 and said in capsys.readouterr().out
+
+
+def test_a_plan_the_last_call_found_full_sends_nothing_though_the_sessions_say_less(trial: Trial, capsys) -> None:
+    trial.bench.plans.set("one", {"overage": False, "five_hour": {"utilization": 0.98}, "seven_day": {"utilization": 0.1}})
+    assert trial.run("--send") == 2
+    assert trial.launches == [] and "from the last call on it" in capsys.readouterr().out
+
+
+def test_the_result_says_which_reading_let_each_call_go(trial: Trial) -> None:
+    assert trial.run("--send") == 0
+    first, second = (call["plan_reading"] for call in trial.result["calls"])
+    assert "five_hour 12%, seven_day 5% from its sessions in the rack" in first
+    assert "five_hour 31%, seven_day 12% from the last call on it" in second, "the first call's own answer"
+
+
+def test_a_first_call_that_fills_the_plan_stops_the_second(trial: Trial, capsys) -> None:
+    trial.answers(stream(answer_of(PLANTED)).replace("0.31", "0.98"))
+    assert trial.run("--send") == 1
+    assert trial.launches == [3] and "plan_window" in capsys.readouterr().out
+
+
 def test_run_again_it_shows_the_result_and_sends_no_third(trial: Trial, capsys) -> None:
     assert [trial.run("--send") for _ in range(3)] == [0, 0, 0]
     assert trial.launches == [3, 1] and "0 sent now, 2 of 2 ever" in capsys.readouterr().out
@@ -209,5 +245,9 @@ def test_on_the_operators_machine_it_needs_their_switch_and_their_login(monkeypa
     assert (setup.on(), setup.login, setup.limits.list_usd) == (False, None, 0.40)
     write_login(ReviewLogin("one", TOKEN))
     assert review_trial.operators_setup().on() is False, "a login is not the switch"
+    assert setup.usage("one") is None and "none" in review_trial.plan_line(review_trial.operators_setup())
+    bridge, reset = UsageLimitsStore(resolve_usage_path()), time.time() + 9_000
+    bridge.set({name: {"used_percentage": 31.0, "resets_at": reset} for name in USAGE_WINDOWS}, "one")
+    assert "five_hour 31%" in review_trial.plan_line(review_trial.operators_setup()), "what the bridge kept on disk"
     FeatureSwitches().save({"set": {ADVERSARIAL_REVIEW: True}})
     assert setup.on() is True and review_trial.operators_setup().login == ReviewLogin("one", TOKEN)

@@ -48,10 +48,10 @@ from tldrack.claude_cli import (
     SUBSCRIPTION_KEY_SOURCE,
     PlanLedger,
     parse_stream,
-    plan_block,
     plan_of,
 )
 from tldrack.findings import compact_json, utf8_bytes
+from tldrack.review_plan import Usage, plan_room
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
@@ -139,14 +139,15 @@ class ReviewLimits:
 @dataclass(frozen=True)
 class ReviewSetup:
     """What this bridge reviews with. `client` is the CLI as it was found, a link or not. `on` is the operator's switch,
-    asked and never remembered. `login_refused`: there is a login file, and it is not one to use. The last three are what a
-    test replaces."""
+    asked and never remembered. `login_refused`: there is a login file, and it is not one to use. `plans` and `usage` are
+    the two readings of how full the login's plan is (`review_plan.py`). The last three are what a test replaces."""
 
     client: str | None
     on: Callable[[], bool] = lambda: False
     login: ReviewLogin | None = None
     login_refused: bool = False
     plans: PlanLedger = field(default_factory=PlanLedger)
+    usage: Usage = lambda _account: None
     limits: ReviewLimits = field(default_factory=ReviewLimits)
     isolation: Isolation = field(default_factory=Seatbelt)
     canary: Callable[[Isolation], bool] = canary_holds
@@ -198,8 +199,9 @@ def _proven_client(setup: ReviewSetup) -> tuple[str | None, str]:
         return None, "no_login"
     if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
         return None, "not_subscription"
-    if plan_block(setup.plans.get(setup.login.account), setup.clock()) is not None:
-        return None, "plan_window"
+    plan = plan_room(setup.login.account, setup.plans, setup.usage, setup.clock())
+    if plan.reason is not None:
+        return None, plan.reason
     if not setup.canary(setup.isolation):
         return None, "canary_failed"
     # Resolved once, and this path is what is launched: an update that moves the link does not change it.

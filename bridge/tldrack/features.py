@@ -287,7 +287,9 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Experimental. REVIEW on a session has a second model try to prove its finished turn wrong. It returns a report "
         "and changes nothing.",
         "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
-        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW.",
+        "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW. A review past the "
+        "plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and "
+        "switching extra usage off there is the sure way.",
         "No REVIEW button and no REVIEWS section, and nothing can start one. A review that is running is cancelled. "
         "Reports already stored stay on disk for when it is back on.",
         lite=True,

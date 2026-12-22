@@ -157,7 +157,8 @@ process count means the rack could not check.
 
 **Adversarial review**, also off by default, has a second model challenge a finished turn. It is the one part that can use
 your Claude plan: each review is one call on your own login, at most 2.00 USD at list price, and nothing is sent until you
-switch it on, add a login and press REVIEW. [How it is set up](bridge/README.md#adversarial-review-and-your-claude-plan).
+switch it on, add a login and press REVIEW. A review past the plan's limit would be billed if extra usage is on in your
+Claude account: the rack refuses near the limit, and switching extra usage off there is the sure way. [How it is set up](bridge/README.md#adversarial-review-and-your-claude-plan).
 
 Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `tldrack inspect SESSION`.
 Replay checks the recorded decision using its saved inputs. It never contacts the agent or reruns work.

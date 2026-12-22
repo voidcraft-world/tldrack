@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from tldrack.usage import UsageLimitsStore, parse_usage_limits
@@ -206,3 +208,60 @@ def test_a_corrupt_file_or_entry_is_ignored(tmp_path):
         '"claude-c": {"windows": {"seven_day": {"used_percentage": 5}}, "at": 1}}}'
     )
     assert set(UsageLimitsStore(path).by_profile()) == {"claude-c"}
+
+
+# ── The highest reading: what a review is let go on ───────────────────────
+
+
+def _windows(five_hour: float, seven_day: float, resets_at: float = 9_000.0) -> dict:
+    return {
+        "five_hour": {"used_percentage": five_hour, "resets_at": resets_at},
+        "seven_day": {"used_percentage": seven_day, "resets_at": 99_000.0},
+    }
+
+
+def _used(view: dict | None) -> tuple:
+    assert view is not None
+    return tuple(view[name]["used_percentage"] for name in ("five_hour", "seven_day") if name in view) + (view["age_seconds"],)
+
+
+def test_an_idle_pane_neither_lowers_the_highest_reading_nor_makes_it_young(tmp_path):
+    now = [1_000.0]
+    store = UsageLimitsStore(tmp_path / "usage.json", clock=lambda: now[0])
+    store.set(_windows(40.0, 12.0), "one")
+    now[0] = 5_000.0
+    store.set(_windows(98.0, 13.0), "one")
+    now[0] = 5_600.0
+    store.set(_windows(40.0, 12.0, resets_at=9_001.0), "one")  # its own last response, posted again
+    assert _used(store.get("one")) == (40.0, 12.0, 0.0), "the latest report, as before"
+    assert _used(store.highest("one")) == (98.0, 13.0, 600.0)
+    again = UsageLimitsStore(tmp_path / "usage.json", clock=lambda: now[0])
+    assert _used(again.highest("one")) == (98.0, 13.0, 600.0), "another process reads the same"
+    store.set(_windows(98.0, 14.0), "one")
+    assert _used(store.highest("one")) == (98.0, 14.0, 0.0), "one window that rose makes both a new reading"
+
+
+def test_the_highest_reading_starts_again_with_each_window(tmp_path):
+    now = [1_000.0]
+    store = UsageLimitsStore(clock=lambda: now[0])
+    store.set(_windows(98.0, 20.0), "one")
+    now[0] = 9_500.0
+    store.set(_windows(98.0, 20.0), "one")  # an idle pane, of a window that is over
+    assert _used(store.highest("one")) == (20.0, 8_500.0)
+    store.set(_windows(3.0, 21.0, resets_at=27_000.0), "one")
+    assert _used(store.highest("one")) == (3.0, 21.0, 0.0)
+    assert store.highest("two") is None
+
+
+def test_a_window_with_no_reset_is_not_in_the_highest_reading():
+    store = UsageLimitsStore()
+    store.set({"five_hour": {"used_percentage": 7.0}}, "one")
+    assert store.highest("one") is None and store.get("one") is not None
+
+
+@pytest.mark.parametrize("highest", [None, 3, {"at": "x"}, {"at": 1, "windows": {"five_hour": 1}}])
+def test_a_file_from_before_the_highest_reading_starts_from_its_latest(tmp_path, highest):
+    entry = {"at": 1_000.0, "windows": _windows(40.0, 12.0), **({"highest": highest} if highest is not None else {})}
+    (tmp_path / "usage.json").write_text(json.dumps({"version": 1, "profiles": {"one": entry}}))
+    store = UsageLimitsStore(tmp_path / "usage.json", clock=lambda: 1_600.0)
+    assert _used(store.highest("one")) == (40.0, 12.0, 600.0)

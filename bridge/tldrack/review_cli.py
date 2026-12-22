@@ -20,7 +20,9 @@ from tldrack.reviewer import ReviewLogin
 _STDIN_MAX = 4 * 1024
 COST = (
     "Each review is one call to Anthropic on this login. It counts against its plan, at most 2.00 USD at list price.\n"
-    "Nothing is sent until Adversarial review is on in Settings and you press REVIEW."
+    "Nothing is sent until Adversarial review is on in Settings and you press REVIEW.\n"
+    "A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near\n"
+    "the limit, and switching extra usage off there is the sure way."
 )
 
 

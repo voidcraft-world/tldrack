@@ -35,6 +35,7 @@ from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE
 from tldrack.profiles import SHED_ENV
 from tldrack.review_login import login_path, write_login
 from tldrack.reviewer import ReviewLogin, ReviewRun, ReviewSetup
+from tldrack.usage import UsageLimitsStore
 from tldrack.session_records import SessionRecordStore
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/reviews.json").read_text(encoding="utf-8"))
@@ -464,6 +465,7 @@ class NoSandbox:
         ("client_version", {"client": None}),
         ("no_login", {"login": None}),
         ("login_refused", {"login": None, "login_refused": True}),
+        ("plan_unknown", {"usage": lambda _account: None}),
         ("canary_failed", {"canary": lambda _isolation: False}),
     ],
 )
@@ -514,13 +516,55 @@ def real(reviews: Reviews, monkeypatch) -> Reviews:
     for name in SHED_ENV:
         monkeypatch.setenv(name, "sk-" + "ant-api03-" + "invented" * 4)
     reviews.turn()
+    usage = UsageLimitsStore()
+    usage.set(windows(12.0, 5.0), "a")
+    reviews.usage = usage
 
     def setup() -> ReviewSetup:
-        found = main_module.bridge_review_setup(None, reviews.bench.plans)
+        found = main_module.bridge_review_setup(None, reviews.bench.plans, usage.highest)
         return replace(found, client=str(reviews.bench.client), isolation=Unheld(), canary=lambda _isolation: True)
 
     reviews.setup = setup
     return reviews
+
+
+def windows(five_hour: float, seven_day: float) -> dict:
+    now = time.time()
+    return {
+        "five_hour": {"used_percentage": five_hour, "resets_at": now + 9_000},
+        "seven_day": {"used_percentage": seven_day, "resets_at": now + 90_000},
+    }
+
+
+@pytest.mark.parametrize(
+    ("reading", "reason"),
+    [
+        (None, "plan_unknown"),
+        ("stale", "plan_unknown"),
+        ((98.0, 5.0), "plan_window"),
+        ((12.0, 99.0), "plan_window"),
+        ((12.0, 5.0), None),
+    ],
+    ids=["no reading", "stale", "full now", "full this week", "fresh and low"],
+)
+def test_a_bridge_that_just_started_sends_only_with_a_fresh_reading_of_the_plan(real: Reviews, reading, reason) -> None:
+    """Its ledger is empty, so what the rack's sessions reported is all there is."""
+    write_login(ReviewLogin("a", TOKEN))
+    assert real.bench.plans.get("a") is None
+    ago = [time.time() - 3_700]
+    real.usage._highest.clear()
+    if reading == "stale":
+        real.usage._clock = lambda: ago[0]
+        real.usage.set(windows(12.5, 5.0), "a")
+        real.usage._clock = time.time
+    elif reading is not None:
+        real.usage.set(windows(*reading), "a")
+    status, reply = real.act(action="start", target=real.target(), model="opus")
+    if reason is None:
+        assert status == 200 and real.ended(reply["review"]["id"])["state"] == "complete" and len(real.launches) == 1
+        return
+    assert (status, reply["code"], reply["reason"]) == (503, "unavailable", reason) and real.launches == []
+    assert real.rows(*AUDITS) == []
 
 
 def switch(reviews: Reviews, on: bool) -> None:
@@ -1030,14 +1074,14 @@ def test_a_starting_bridge_ends_what_was_open_and_stops_its_reviews_with_it(revi
 def test_a_real_bridge_hands_over_only_the_login_the_operator_added(monkeypatch) -> None:
     for name in SHED_ENV:
         monkeypatch.setenv(name, TOKEN)
-    plans = PlanLedger()
-    setup = main_module.bridge_review_setup(None, plans)
+    plans, no_usage = PlanLedger(), UsageLimitsStore().highest
+    setup = main_module.bridge_review_setup(None, plans, no_usage)
     assert (setup.client, setup.login, setup.login_refused, setup.plans) == (None, None, False, plans)
     assert setup.on() is False, "the service puts the switch in"
     write_login(ReviewLogin("a", TOKEN))
-    assert main_module.bridge_review_setup(None, plans).login == ReviewLogin("a", TOKEN)
+    assert main_module.bridge_review_setup(None, plans, no_usage).login == ReviewLogin("a", TOKEN)
     login_path().chmod(0o644)
-    setup = main_module.bridge_review_setup(None, plans)
+    setup = main_module.bridge_review_setup(None, plans, no_usage)
     assert (setup.login, setup.login_refused) == (None, True)
 
 

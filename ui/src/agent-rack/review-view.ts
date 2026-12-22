@@ -36,6 +36,7 @@ const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>> = {
     login_refused: 'the login file is not private or not whole: `tldrack review status` says why',
     not_subscription: 'the login for reviews would be billed outside its subscription',
     canary_failed: 'the sandbox failed its safety check',
+    plan_unknown: 'how full the plan is, is not known. Use that Claude profile in the rack, then try again',
     plan_window: 'the plan is close to its usage limit, or past it',
 };
 

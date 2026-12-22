@@ -12,8 +12,12 @@ before its call is sent and refuses to be made twice, so two of this script cann
 between the send and the answer leaves a call that counts as made. It is never sent again. There is no retry, and no flag
 for one.
 
+THE PLAN IS READ FIRST. As in the bridge, no recent reading of how full it is means no call (`review_plan.py`): this process
+reads what the profile's sessions in the rack reported, and before the second call also what the first was told. The
+result says which reading let each one go.
+
 THE FIRST DECIDES THE SECOND. The second is sent only when the first's own answer shows that the subscription paid
-(`billing`) and its price stayed under the limit. What decided is in the result.
+(`who_paid`) and its price stayed under the limit. What decided is in the result.
 
 A MISS IS A RESULT. A review that ran and found too little is a failed quality check, and is reported as one: exit 1. The
 result, with both answers, is `<state>/review-trial/result.json`. Exit 2 is a trial that sent nothing.
@@ -52,7 +56,7 @@ class AlreadySent(Exception):
     """Another run of this script made this call."""
 
 
-def billing(run: ReviewRun) -> tuple[bool, str]:
+def who_paid(run: ReviewRun) -> tuple[bool, str]:
     """Whether the answer shows the subscription paid, and the reading that says so or does not."""
     if run.reason == "not_subscription":
         return False, "the key source is missing, or is not the subscription's"
@@ -68,7 +72,7 @@ def billing(run: ReviewRun) -> tuple[bool, str]:
 
 def scored(name: str, run: ReviewRun) -> Json:
     """One case, as the result file has it."""
-    subscription, decided_by = billing(run)
+    subscription, decided_by = who_paid(run)
     usage = run.usage or {}
     price = usage.get("list_usd")
     missed = sorted(missed_by(run.report)) if run.report is not None and name == PLANTED else []
@@ -86,7 +90,7 @@ def scored(name: str, run: ReviewRun) -> Json:
         "list_usd": price,
         "plan": usage.get("plan"),
         "model": usage.get("model"),
-        "billing": {"subscription": subscription, "decided_by": decided_by},
+        "paid": {"subscription": subscription, "decided_by": decided_by},
         "goes_on": subscription and not over,
         "stopped_by": None
         if subscription and not over
@@ -150,9 +154,15 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
         if before is None:
             can = review_capability(setup)
             if can["state"] != "available":
-                say(f"Not sent: this machine cannot review now ({can['reason']}).")
+                say(f"Not sent: this machine cannot review now ({can['reason']}). {plan_line(setup)}")
                 break
-            record = {"case": name, "sent_at": time.time(), "client_version": can["client_version"], "result": None}
+            record = {
+                "case": name,
+                "sent_at": time.time(),
+                "client_version": can["client_version"],
+                "plan_reading": plan_line(setup),
+                "result": None,
+            }
 
             def sending(number: int = number, record: Json = record) -> None:
                 _keep(call_file(folder, number), record, new=True)
@@ -180,6 +190,15 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
     return _finish(folder, sent, say)
 
 
+def plan_line(setup: ReviewSetup) -> str:
+    """The reading of the plan that lets a review go or stops it, as the launch reads it."""
+    from tldrack.review_plan import plan_room
+
+    if setup.login is None:
+        return "Plan: not read, for there is no login."
+    return f"Plan: {plan_room(setup.login.account, setup.plans, setup.usage, setup.clock()).said}."
+
+
 def _finish(folder: Path, sent: int, say: Callable[[str], None]) -> int:
     calls = [call for number in range(1, len(ORDER) + 1) if (call := kept(folder, number)) is not None]
     if not calls:
@@ -204,7 +223,8 @@ def line_of(call: Json) -> str:
     price = "price not reported" if result["list_usd"] is None else f"{result['list_usd']:.2f} USD at list price"
     return (
         f"- {call['case']}: {'passed' if result['passed'] else 'NOT passed'}; {said}; {price}; plan {json.dumps(result['plan'])}; "
-        f"{call['seconds']} s; {result['model']}, client {call['client_version']}; bill: {result['billing']['decided_by']}"
+        f"{call['seconds']} s; {result['model']}, client {call['client_version']}; bill: {result['paid']['decided_by']}; "
+        f"before it, {call['plan_reading']}"
     )
 
 
@@ -227,6 +247,8 @@ def describe(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = prin
         if can["state"] == "available"
         else f"Not ready: {can['reason']}. `tldrack review status` says more of the switch and the login."
     )
+    say(plan_line(setup))
+    say("A call past the plan's limit is billed if extra usage is on in the Claude account. Off there is the sure way.")
     say(f"Nothing was sent. --send sends. The record and the result: {folder}")
 
 
@@ -237,8 +259,12 @@ def operators_setup() -> ReviewSetup:
     from tldrack.main import bridge_review_setup
     from tldrack.profiles import load_profiles
     from tldrack.reviewer import ReviewLimits
+    from tldrack.usage import UsageLimitsStore, resolve_usage_path
 
-    setup = bridge_review_setup(load_profiles(log=lambda _message: None), PlanLedger())
+    def usage(account: str) -> Json | None:
+        return UsageLimitsStore(resolve_usage_path()).highest(account)  # the bridge writes it, so read it again each time
+
+    setup = bridge_review_setup(load_profiles(log=lambda _message: None), PlanLedger(), usage)
     return replace(setup, on=lambda: FeatureSwitches().on(ADVERSARIAL_REVIEW), limits=ReviewLimits(list_usd=LIST_USD))
 
 

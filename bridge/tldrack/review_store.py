@@ -74,6 +74,7 @@ REVIEW_INCOMPLETE_REASONS: Mapping[str, str] = MappingProxyType(
         "login_refused": "before",
         "not_subscription": "either",
         "canary_failed": "before",
+        "plan_unknown": "before",
         "plan_window": "either",
         "evidence_missing": "before",
         "evidence_changed": "before",

@@ -113,6 +113,7 @@ UNAVAILABLE = {
     "login_refused": "The login file is not private or not whole: `tldrack review status` says why",
     "not_subscription": "The login for reviews is not a subscription's",
     "canary_failed": "The sandbox did not hold its test program",
+    "plan_unknown": "How full the login's plan is, is not known: use that Claude profile in the rack, then try again",
     "plan_window": "The plan is at its limit, or in overage",
 }
 
