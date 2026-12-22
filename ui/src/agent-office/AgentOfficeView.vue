@@ -16,21 +16,23 @@ import { island_status } from '../engine/terminal/island-status.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
-import { free_look, surface_pan, type SurfacePan } from './office-surface.ts';
+import { free_look, surface_hit, surface_pan, type SurfacePan } from './office-surface.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
     OFFICE_CAMERA,
     OFFICE_FOCUS,
+    OFFICE_WHEEL,
     clip_planes,
-    dolly_through,
     fit_view,
     flight_delta,
     screen_distance,
     focus_point,
     focus_view,
     move_progress,
+    pivot_at,
     view_between,
+    wheel_view,
     type CameraView,
     type Point3,
 } from './office-camera.ts';
@@ -473,21 +475,44 @@ function stop_coasting(): void {
     place_camera({ position, target });
 }
 
-/** OrbitControls stops a zoom at `minDistance`. Lift that for the wheel's own step, then let
- *  `dolly_through` (office-camera.ts) say where a step past the pivot really lands. */
-const MIN_DISTANCE = 0.4;
-let wheel_from: CameraView | null = null;
-function before_wheel(): void {
-    if (!camera || !controls) return;
-    wheel_from = { position: camera.position.clone(), target: controls.target.clone() };
-    controls.minDistance = 0;
+/** The surfaces the cursor can be over: one focused screen, the repository or the office. */
+function solid_root() {
+    return closeup.value?.screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
 }
-function after_wheel(): void {
-    if (!camera || !controls || !wheel_from) return;
-    const through = dolly_through(wheel_from, camera.position.distanceTo(controls.target));
-    wheel_from = null;
-    controls.minDistance = MIN_DISTANCE;
-    if (through) place_camera(through);
+function half_span(): number {
+    const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
+    return plan ? Math.max(plan.width, plan.depth) / 2 : 0;
+}
+
+/** The wheel is ours, not OrbitControls': owned by office-camera.ts `wheel_view` — see the note there. */
+function on_wheel(event: WheelEvent): void {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close_menu();
+    if (!camera || !controls || gesture.pressed() || !ray_at(event)) return;
+    const root = solid_root();
+    const gap = (root && surface_hit(root, raycaster)?.distance) ?? null;
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
+    // A trackpad pinch arrives as a ctrl-wheel of a few pixels. A real wheel with Ctrl held sends whole notches.
+    const pinch = event.ctrlKey && Math.abs(pixels) < OFFICE_WHEEL.notch / 2 ? 10 : 1;
+    const notches = (pixels * pinch) / OFFICE_WHEEL.notch;
+    if (!notches) return;
+    take_camera();
+    place_camera(wheel_view({ position: camera.position, target: controls.target }, raycaster.ray.direction, gap, notches, half_span()));
+}
+
+/** A left drag turns round what it took hold of. Decided once it is a drag: a click leaves the pivot. */
+let pivot_held = false;
+function hold_pivot(event: PointerEvent): void {
+    if (pivot_held || !gesture.dragging() || !camera || !controls || !(event.buttons & 1)) return;
+    if (props.embedded && event.pointerType === 'touch') return;
+    pivot_held = true;
+    ray_at(event);
+    const root = solid_root();
+    const hit = root && surface_hit(root, raycaster);
+    if (!hit) return;
+    const depth = hit.distance * raycaster.ray.direction.dot(camera.getWorldDirection(forward));
+    controls.target.copy(pivot_at({ position: camera.position, target: controls.target }, depth).target);
 }
 
 function place_camera(view: CameraView): void {
@@ -552,8 +577,8 @@ function step_move(now: number): void {
 
 /**
  * A layout that re-seats the agent the camera was sent to (its state crossed a band) takes the
- * camera along, while the camera still pivots on the point it was left on. A pan, FIT or the
- * other view moved that pivot, and with it let go; an orbit or a zoom did not.
+ * camera along, while the camera still pivots on the point it was left on. The operator moving
+ * the camera moves that pivot, and with it lets go.
  */
 function follow_camera(): void {
     if (awaited !== null) {
@@ -606,7 +631,7 @@ function update_clip(): void {
     camera.updateProjectionMatrix();
 }
 
-function ray_at(event: PointerEvent) {
+function ray_at(event: MouseEvent) {
     if (!renderer || !camera) return;
     camera.updateMatrixWorld();
     const rect = renderer.domElement.getBoundingClientRect();
@@ -624,10 +649,8 @@ function pick_pan(alt: boolean, hover = false): SurfacePan | null {
         renderer.domElement.style.cursor = session ? 'pointer' : '';
     }
     if (alt || session) return null;
-    const root = screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
-    const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
-    const half = plan ? Math.max(plan.width, plan.depth) / 2 : 0;
-    return root ? surface_pan(root, raycaster, !!screen, half, preview) : null;
+    const root = solid_root();
+    return root ? surface_pan(root, raycaster, !!screen, half_span(), preview) : null;
 }
 
 function show_pan(pan: SurfacePan | null): void {
@@ -690,6 +713,7 @@ function on_pointer_move(event: PointerEvent): void {
         }
         return;
     }
+    hold_pivot(event);
     // touch-action:none leaves pinches with OrbitControls. Forward a single-finger swipe
     // through scrollable ancestors, including normal chaining at the strip's edges.
     for (let parent = host.value?.parentElement; parent && scroll !== 0; parent = parent.parentElement) {
@@ -733,6 +757,7 @@ function on_pointer_down(event: PointerEvent): void {
         return leave_focus();
     }
     gesture.down(event);
+    pivot_held = false;
     clear_hover();
     show_pan(drag?.pan ?? null);
 }
@@ -908,8 +933,8 @@ onMounted(() => {
     // handles embedded one-finger scrolling; the standalone view keeps one-finger orbit.
     if (props.embedded) controls.touches.ONE = null;
     controls.maxPolarAngle = Math.PI - 0.05;
-    controls.minDistance = MIN_DISTANCE;
-    controls.maxDistance = 400;
+    controls.minDistance = 0.4;
+    controls.maxDistance = OFFICE_WHEEL.pivot_max;
     controls.addEventListener('change', () => {
         preview_dirty = true;
         labels_dirty = true;
@@ -970,10 +995,8 @@ onMounted(() => {
     );
     window.addEventListener('blur', () => on_pointer_cancel(), { signal });
     canvas.addEventListener('contextmenu', on_context_menu, { signal });
-    canvas.addEventListener('wheel', close_menu, { signal, passive: true });
-    // OrbitControls listens on the canvas between these two: capture runs before it, and this one was added after.
-    canvas.addEventListener('wheel', before_wheel, { signal, passive: true, capture: true });
-    canvas.addEventListener('wheel', after_wheel, { signal, passive: true });
+    // Capture: ahead of OrbitControls, which keeps only the touch pinch.
+    canvas.addEventListener('wheel', on_wheel, { signal, passive: false, capture: true });
     canvas.addEventListener('blur', stop_flight, { signal });
     document.addEventListener('keydown', on_key_down, { signal });
     document.addEventListener('keyup', on_key_up, { signal });
@@ -1049,7 +1072,7 @@ function state_color(agent: OfficeAgent): string {
                 <div :id="help_id" role="tooltip" class="fui-panel office__keys">
                     <b>WASD</b> Move <b>Space / Shift</b> Up / down <b>F</b>
                     {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit
-                    <b>Right drag</b> Pan nearby surfaces or look around <b>Wheel</b> Zoom
+                    <b>Right drag</b> Pan nearby surfaces or look around <b>Wheel</b> Zoom to the cursor
                 </div>
             </div>
             <button

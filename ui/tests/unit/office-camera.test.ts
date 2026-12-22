@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    OFFICE_CAMERA, OFFICE_DOLLY, OFFICE_FOCUS, clip_planes, dolly_through, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, view_between,
+    OFFICE_CAMERA, OFFICE_FOCUS, OFFICE_WHEEL, clip_planes, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, pivot_at, view_between,
+    wheel_view,
     type CameraView, type Point3,
 } from '../../src/agent-office/office-camera.ts';
 import { OFFICE_GEOMETRY, build_office } from '../../src/engine/terminal/agent-office-logic.ts';
@@ -129,15 +130,39 @@ test('a camera left level or looking up still lands looking down, on the heading
     assert.ok(under.position.y > point.y && under.position.z > point.z);
 });
 
-test('a wheel step past the pivot flies on along the view at a steady pace; one short of it is left alone', () => {
-    const from = (z: number): CameraView => ({ position: { x: 0, y: 5, z }, target: { x: 0, y: 5, z: 0 } });
-    assert.equal(dolly_through(from(10), 9.5), null, 'the pivot is still ahead');
-    assert.equal(dolly_through(from(1), 1.05), null, 'a zoom out');
-    const through = dolly_through(from(2), 1.9)!;
-    assert.ok(Math.abs(2 - through.position.z - OFFICE_DOLLY.stride * 0.05) < 1e-9);
-    assert.ok(Math.abs(distance(through) - OFFICE_DOLLY.pivot_min) < 1e-9);
-    const leap = dolly_through(from(10), 0.1)!;
-    assert.ok(Math.abs(leap.position.z - 0.1) < 1e-9 && leap.target.z < 0, 'one big step carries the pivot too');
+test('the wheel brakes on what is under the cursor, then crosses it, and never turns the view', () => {
+    const { gap_fraction, min_step, standoff, pivot_min } = OFFICE_WHEEL;
+    const ray = unit({ x: 0.3, y: -0.2, z: -1 });
+    let view: CameraView = { position: { x: 0, y: 20, z: 30 }, target: { x: 0, y: 18, z: 10 } };
+    const start = view;
+    const facing = unit(sub(view.target, view.position));
+    const wall = 25;
+    const gone = (): number => dot(sub(view.position, start.position), ray);
+    view = wheel_view(view, ray, wall, -1, 20);
+    assert.ok(Math.abs(gone() - gap_fraction * (wall - standoff)) < 1e-9, 'a share of the way there');
+    let last = gone();
+    while (gone() < wall - standoff - min_step) {
+        view = wheel_view(view, ray, wall - gone(), -1, 20);
+        assert.ok(gone() - last >= min_step - 1e-9);
+        last = gone();
+    }
+    for (let i = 0; i < 5; i++) view = wheel_view(view, ray, wall - gone(), -1, 20);
+    assert.ok(gone() > wall, 'a few more notches carry it through');
+    assert.ok(Math.abs(distance(view) - pivot_min) < 1e-9, 'with the pivot still ahead of the eye');
+    assert.ok(Math.hypot(...Object.values(sub(view.position, start.position))) - gone() < 1e-9, 'along the ray alone');
+    assert.ok(dot(unit(sub(view.target, view.position)), facing) > 1 - 1e-9);
+
+    const out = wheel_view(view, ray, null, 1, 20);
+    assert.ok(dot(sub(out.position, view.position), ray) < 0 && distance(out) > distance(view));
+    const furthest: CameraView = { position: { x: 0, y: 0, z: OFFICE_WHEEL.pivot_max }, target: { x: 0, y: 0, z: 0 } };
+    assert.deepEqual(wheel_view(furthest, { x: 0, y: 0, z: -1 }, null, 3, 20), furthest, 'backing out has an end');
+});
+
+test('a held pivot sits at the depth of what was grabbed, on the line of sight, ahead of the eye', () => {
+    const view: CameraView = { position: { x: 0, y: 5, z: 10 }, target: { x: 0, y: 5, z: 9 } };
+    assert.deepEqual(pivot_at(view, 12), { position: view.position, target: { x: 0, y: 5, z: -2 } });
+    assert.equal(distance(pivot_at(view, 0.01)), OFFICE_WHEEL.pivot_min);
+    assert.equal(pivot_at(view, -3), view);
 });
 
 test('a move is held positions, the first at once and the last the landing; one step lands at once', () => {

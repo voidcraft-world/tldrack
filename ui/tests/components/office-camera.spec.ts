@@ -1,8 +1,9 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
-import { Vector3, type Object3D, type PerspectiveCamera } from 'three';
+import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import AgentOfficeView from '../../src/agent-office/AgentOfficeView.vue';
+import { surface_hit } from '../../src/agent-office/office-surface.ts';
 
 let view: PerspectiveCamera;
 let drawn: Object3D;
@@ -211,13 +212,13 @@ test('links follow the first rack and release their geometry on a live effects c
 test('right drag switches between a floor grab and looking in place as zoom changes under a still mouse', async () => {
     const { page, canvas, hint, right, tick } = mount_office();
     const zoom = (deltaY: number) => {
-        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, clientX: 105, clientY: 460, bubbles: true }));
         tick();
     };
     right('pointermove', 80, 450);
     tick();
     expect(hint(), 'the floor answers from FIT').toBe('ready');
-    zoom(-1850);
+    for (let i = 0; i < 8; i++) zoom(-100);
     expect(hint()).toBe('ready');
     expect(page.get<HTMLElement>('.office__stage').element.style.getPropertyValue('--pan-x')).toBe('10%');
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
@@ -236,7 +237,7 @@ test('right drag switches between a floor grab and looking in place as zoom chan
     expect(view.position.y).toBeCloseTo(near.y);
     expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeLessThan(1e-8);
     right('pointerup', 310, 370);
-    zoom(7000);
+    zoom(20_000);
     expect(hint()).toBeUndefined();
     const far = view.position.clone();
     right('pointerdown', 80, 450);
@@ -309,26 +310,53 @@ test('a focus the rack restores or re-adopts leaves the camera where it was; a p
     page.unmount();
 });
 
-test('the wheel carries on through the point the camera orbits, and backs out again', () => {
+test('the wheel travels toward the cursor through what is in its way, and a left drag turns round what it holds', () => {
     const { page, canvas, tick } = mount_office();
-    const wheel = (deltaY: number) => {
-        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+    const wheel = (deltaY: number, x: number, y: number) => {
+        const event = new WheelEvent('wheel', { deltaY, clientX: 25 + x, clientY: 10 + y, bubbles: true, cancelable: true });
+        canvas.dispatchEvent(event);
         tick();
+        return event;
     };
     const facing = view.getWorldDirection(new Vector3());
-    // Rise first, so the floor is not what stops the flight.
     const start = view.position.clone();
-    canvas.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
-    for (let i = 0; i < 40; i++) tick();
-    canvas.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
-    const raised = view.position.clone();
-    const pivot_at = start.y / -facing.y;
-    for (let i = 0; i < 60; i++) wheel(-100);
-    const travelled = view.position.clone().sub(raised);
-    expect(travelled.dot(facing)).toBeGreaterThan(pivot_at + 2);
-    expect(travelled.clone().normalize().distanceTo(facing)).toBeLessThan(1e-6);
+    const ray = new Vector3(0.5, 0.5, 0.5).unproject(view).sub(start).normalize();
+    expect(wheel(-100, 600, 150).defaultPrevented).toBe(true);
+    const step = view.position.clone().sub(start);
+    expect(step.clone().normalize().distanceTo(ray)).toBeLessThan(1e-6);
+    // Up and over: the sky is under the cursor, and the flight has no end.
+    for (let i = 0; i < 80; i++) wheel(-100, 600, 150);
+    expect(view.position.distanceTo(start)).toBeGreaterThan(25);
+    expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeLessThan(1e-6);
     const deep = view.position.clone();
-    wheel(100);
+    wheel(100, 400, 300);
     expect(view.position.clone().sub(deep).dot(facing)).toBeLessThan(0);
+    page.unmount();
+});
+
+test('a left drag turns round the surface it took hold of', async () => {
+    const { page, canvas, tick } = mount_office();
+    // Rising takes the pivot up into the air with the eye.
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+    for (let i = 0; i < 14; i++) tick();
+    canvas.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+    const left = (type: string, x: number, y: number) =>
+        canvas.dispatchEvent(
+            new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 25 + x, clientY: 10 + y, bubbles: true })
+        );
+    const facing = view.getWorldDirection(new Vector3());
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(new Vector2(), view);
+    const held = surface_hit(drawn, raycaster)!.point;
+    const reach = view.position.distanceTo(held);
+    left('pointerdown', 400, 300);
+    for (let i = 1; i <= 25; i++) {
+        left('pointermove', 400 + i * 12, 300);
+        tick();
+    }
+    left('pointerup', 700, 300);
+    expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeGreaterThan(0.1);
+    expect(Math.abs(view.position.distanceTo(held) - reach)).toBeLessThan(0.3);
+    await page.vm.$nextTick();
     page.unmount();
 });

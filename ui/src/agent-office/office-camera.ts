@@ -84,28 +84,59 @@ export function flight_delta(view: CameraView, keys: ReadonlySet<string>, elapse
     };
 }
 
-export const OFFICE_DOLLY = {
-    /** Closer than this the wheel carries the orbit's pivot ahead of the eye instead of closing on it. */
-    pivot_min: 2,
-    /** Each notch then moves the eye as if the pivot were this far off, so the flight keeps its pace. */
-    stride: 6,
+/** The wheel's travel, matched to voidcraft.world's orbit at the office's scale (1 unit here is 50 there). */
+export const OFFICE_WHEEL = {
+    /** `deltaY` of one notch. */
+    notch: 100,
+    /** One notch covers this share of the way to whatever is under the cursor: the brake. */
+    gap_fraction: 0.12,
+    /** And never less than this, so a few more notches cross a surface instead of stalling on it. */
+    min_step: 0.4,
+    /** The brake settles this far off the surface. */
+    standoff: 0.8,
+    /** With nothing under the cursor, the share of the stage's half-span that stands in for the distance. */
+    miss_share: 0.25,
+    /** The orbit's pivot is never closer than this. From there the wheel carries it along. */
+    pivot_min: 1,
+    pivot_max: 400,
 } as const;
 
 /**
- * Zoom shrinks the distance to the pivot by a share, so it can only approach the pivot. Given a
- * wheel step's view before and the distance it left, the view that travels on through instead.
- * Null while the pivot is still ahead, and for a zoom out.
+ * Where a turn of the wheel leaves the camera. ZOOM IS TRAVEL: the eye moves along `ray`, the unit
+ * vector through the cursor, by a share of `gap` (the distance to what is under it, null for
+ * nothing), and keeps its facing. Shrinking the distance to the pivot instead could only ever
+ * approach the pivot. The travel comes off that distance until `pivot_min`; past it the pivot
+ * moves ahead with the eye. `notches` is negative toward the cursor.
  */
-export function dolly_through(from: CameraView, after: number): CameraView | null {
+export function wheel_view(from: CameraView, ray: Point3, gap: number | null, notches: number, half: number): CameraView {
     const x = from.target.x - from.position.x;
     const y = from.target.y - from.position.y;
     const z = from.target.z - from.position.z;
-    const before = Math.hypot(x, y, z);
-    if (before < 1e-6 || after >= before || after >= OFFICE_DOLLY.pivot_min) return null;
-    const travel = (Math.max(before, OFFICE_DOLLY.stride) * (1 - after / before)) / before;
-    const position = { x: from.position.x + x * travel, y: from.position.y + y * travel, z: from.position.z + z * travel };
-    const ahead = Math.min(before, OFFICE_DOLLY.pivot_min) / before;
+    const radius = Math.hypot(x, y, z);
+    if (radius < 1e-6 || !Number.isFinite(notches)) return from;
+    const { gap_fraction, min_step, standoff, miss_share, pivot_min, pivot_max } = OFFICE_WHEEL;
+    const remaining = Math.max(0, (gap ?? half * miss_share) - standoff);
+    const wanted = Math.max(gap_fraction * remaining, min_step) * notches;
+    const next = Math.min(Math.max(radius, pivot_max), Math.max(Math.min(radius, pivot_min), radius + wanted));
+    // Backing out stops with the pivot at its furthest. Going in never runs out.
+    const travel = notches > 0 ? radius - next : -wanted;
+    const position = { x: from.position.x + ray.x * travel, y: from.position.y + ray.y * travel, z: from.position.z + ray.z * travel };
+    const ahead = next / radius;
     return { position, target: { x: position.x + x * ahead, y: position.y + y * ahead, z: position.z + z * ahead } };
+}
+
+/** Bring the orbit's pivot to `depth` along the view, so a drag turns round what it took hold of. The picture holds still. */
+export function pivot_at(view: CameraView, depth: number): CameraView {
+    const x = view.target.x - view.position.x;
+    const y = view.target.y - view.position.y;
+    const z = view.target.z - view.position.z;
+    const radius = Math.hypot(x, y, z);
+    if (radius < 1e-6 || !(depth > 0)) return view;
+    const scale = Math.min(OFFICE_WHEEL.pivot_max, Math.max(OFFICE_WHEEL.pivot_min, depth)) / radius;
+    return {
+        position: view.position,
+        target: { x: view.position.x + x * scale, y: view.position.y + y * scale, z: view.position.z + z * scale },
+    };
 }
 
 /** A screen facing the lens fills the limiting axis with a one percent margin on each edge. */
