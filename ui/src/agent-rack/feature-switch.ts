@@ -12,8 +12,8 @@
  * holds the two readings together (`tests/unit/shared-memory.test.ts`).
  *
  * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS with the launch's
- * RUNNER choice (`script-runs-client.ts`, key `script_runner`), and the PLANS page's LEAD+RUNNER, which reads that
- * same key on its own poll (`read_feature_switch`).
+ * RUNNER choice (`script-runs-client.ts`, key `script_runner`), and the PLANS page, which reads that same key for
+ * LEAD+RUNNER and `adversarial_review` for a run's reviews on its own poll (`read_feature_switches`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
@@ -42,11 +42,20 @@ export function feature_switch_on(body: unknown, key: string): boolean {
     return (row as { on?: unknown } | undefined)?.on === true;
 }
 
-/** One read of `GET /features` for `key`: on, off, or null for no answer, which the caller reads as its last one
- *  (file header). For a page with a poll of its own; a rack section takes `create_feature_switch`. */
-export async function read_feature_switch(base_url: BaseUrl, key: string, fetch_impl?: FetchImpl): Promise<boolean | null> {
+/** One read of `GET /features` for several keys: which are on, or null for no answer, which the caller reads as its last
+ *  one (file header). For a page with a poll of its own; a rack section takes `create_feature_switch`. */
+export async function read_feature_switches<Key extends string>(
+    base_url: BaseUrl,
+    keys: readonly Key[],
+    fetch_impl?: FetchImpl
+): Promise<Record<Key, boolean> | null> {
     const view = await fetch_plugin_state(base_url, FEATURES_ROUTE, features_body, fetch_impl);
-    return view === null ? null : feature_switch_on(view, key);
+    return view === null ? null : (Object.fromEntries(keys.map((key) => [key, feature_switch_on(view, key)])) as Record<Key, boolean>);
+}
+
+/** The same for one key. */
+export async function read_feature_switch(base_url: BaseUrl, key: string, fetch_impl?: FetchImpl): Promise<boolean | null> {
+    return (await read_feature_switches(base_url, [key], fetch_impl))?.[key] ?? null;
 }
 
 export interface FeatureSwitchDeps extends PollerIoDeps {

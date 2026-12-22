@@ -8,7 +8,9 @@
  *   starts an agent on an account, so it takes two presses: the first opens RUN AS, the second picks the model
  *   and starts it (`plans-model.ts` `run_as_options`). While the operator has the script runner
  *   on, COORDINATOR+RUNNER beside it starts that same coordinator in the runner's trial (when it is drawn: owned by
- *   `agent-rack/launch-fork.ts` — see the note there).
+ *   `agent-rack/launch-fork.ts` — see the note there). While they have adversarial review on, RUN AS also offers reviews
+ *   for that one run, none chosen (`LaunchReviews.vue`). With any chosen the second press starts nothing: it asks for a
+ *   third, under exactly what may run and the most it can use, and any change to that takes the question back.
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
  *   owns the words, why this page cannot choose them, and why the two doors differ) to an agent.
  *   By default to a NEW SESSION, started in one of the saved launch directories with the request as
@@ -20,18 +22,20 @@
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
  * Nothing is kept in the page: four reads are polled (`/plans`, `/lead/state`, `/snapshot`, and the
- * runner's switch in `/features`), so a reload shows the same; the saved directories are read when a
+ * two switches in `/features`), so a reload shows the same; the saved directories are read when a
  * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
+import type { LeadReviewChoice } from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
-import { read_feature_switch } from '../agent-rack/feature-switch.ts';
+import { read_feature_switches } from '../agent-rack/feature-switch.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
+import { REVIEWS_FEATURE } from '../agent-rack/review-basics.ts';
 import { fetch_plans_state, post_plan_ask, post_plan_forget, type PlansState } from '../agent-rack/plan-client.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -41,6 +45,7 @@ import { parse_profiles } from '../engine/terminal/terminal-status-logic.ts';
 import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
 import {
     NEW_SESSION,
+    NO_REVIEWS,
     about_room,
     ask_request,
     ask_targets,
@@ -51,12 +56,19 @@ import {
     matching_plans,
     offers_lead_runner,
     plan_tiles,
+    review_choice,
+    review_refusal,
+    review_scope,
     run_as_options,
     type PlanSessionRow,
     type PlanTile,
+    type ReviewPicks,
     type RunAs,
     type RunAsProfile,
 } from './plans-model.ts';
+
+/** Its own chunk: owned by `agent-rack/review-basics.ts` — see the note there. */
+const LaunchReviews = defineAsyncComponent(() => import('./LaunchReviews.vue'));
 
 const POLL_MS = 4000;
 /** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
@@ -89,6 +101,8 @@ const sessions = ref<PlanSessionRow[]>([]);
 const profiles = ref<RunAsProfile[]>([]);
 /** The operator has the script runner on for this rack. A read that did not answer keeps the last one. */
 const runner_on = ref(false);
+/** The same of adversarial review. While it is off nothing of a run's reviews can be chosen. */
+const reviews_on = ref(false);
 /** False once a poll came back empty-handed: an older bridge, or none. */
 const reachable = ref(true);
 const now = ref(Date.now() / 1000);
@@ -99,21 +113,24 @@ const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(n
 const copied = ref(false);
 
 async function poll(): Promise<void> {
-    const [next_plans, next_lead, next_snapshot, next_runner] = await Promise.all([
+    const [next_plans, next_lead, next_snapshot, next_switches] = await Promise.all([
         fetch_plans_state(base_url),
         fetch_lead_state(base_url),
         fetch_plugin_state(base_url, '/snapshot', (body) => ({
             sessions: snapshot_sessions(body),
             profiles: parse_profiles((body as { profiles?: unknown } | null)?.profiles),
         })),
-        read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
+        read_feature_switches(base_url, [SCRIPT_RUNNER_FEATURE, REVIEWS_FEATURE]),
     ]);
     reachable.value = next_plans !== null;
     if (next_plans) plans.value = next_plans;
     lead.value = next_lead;
     if (next_snapshot?.sessions) sessions.value = next_snapshot.sessions;
     if (next_snapshot?.profiles) profiles.value = next_snapshot.profiles;
-    if (next_runner !== null) runner_on.value = next_runner;
+    if (next_switches) {
+        runner_on.value = next_switches[SCRIPT_RUNNER_FEATURE];
+        reviews_on.value = next_switches[REVIEWS_FEATURE];
+    }
     now.value = Date.now() / 1000;
 }
 
@@ -147,9 +164,40 @@ function remember_done(event: Event): void {
     if (!searching.value && event.currentTarget instanceof HTMLDetailsElement) done_open.value = event.currentTarget.open;
 }
 
-/** The plan whose RUN AS row is open, and which of its two buttons opened it. */
-const run_as = ref<{ key: string; runner_trial: boolean } | null>(null);
+/** The plan whose RUN AS row is open, which of its two buttons opened it, and what is chosen in it. It opens with no
+ *  review ticked, and closing it forgets them. */
+const run_as = ref<{
+    key: string;
+    runner_trial: boolean;
+    picks: ReviewPicks;
+    /** The RUN AS choice that waits for the third press, and everything the page said when it was picked. Only ever set
+     *  beside chosen reviews. */
+    confirming: { id: string; said: string } | null;
+} | null>(null);
 const run_as_choices = computed(() => run_as_options(lead.value, sessions.value, profiles.value));
+/** The reviews the open row asks for, as its plan is now, in words and as they would be sent; null for manual only. */
+const asked_reviews = computed(() => {
+    const open = run_as.value;
+    const plan = open && reviews_on.value ? all_tiles.value.running.find((tile) => tile.plan.key === open.key)?.plan : undefined;
+    const choice = open && plan ? review_choice(open.picks, plan) : null;
+    return plan && choice ? { choice, scope: review_scope(choice, plan), refusal: review_refusal(choice, plan) } : null;
+});
+/** What a confirmation stands for: the reviews as they would be sent, and the account and models they start with. */
+const said_of = (choice: RunAs): string => JSON.stringify([asked_reviews.value?.choice, choice]);
+/** The choice being confirmed, while it still means what it meant when it was picked. A poll can move it under the button:
+ *  the plan was pushed again, a step was finished, or the account or model named is another one now. */
+const confirming = computed(() => {
+    const asked = run_as.value?.confirming;
+    return (asked && run_as_choices.value.find((choice) => choice.id === asked.id && said_of(choice) === asked.said)) || null;
+});
+const moved = computed(() => !!run_as.value?.confirming && !confirming.value);
+/** Switched off, what was ticked is forgotten: switching it on again starts from none. */
+watch(reviews_on, (on) => {
+    if (!on && run_as.value) run_as.value = { ...run_as.value, picks: NO_REVIEWS, confirming: null };
+});
+function pick_reviews(picks: ReviewPicks): void {
+    if (run_as.value) run_as.value = { ...run_as.value, picks, confirming: null };
+}
 const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
@@ -278,25 +326,46 @@ const choosing = (tile: PlanTile, runner_trial: boolean): boolean =>
 /** START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: open RUN AS for it, or close it again. */
 function choose_run_as(tile: PlanTile, runner_trial = false): void {
     arm.disarm();
-    run_as.value = choosing(tile, runner_trial) ? null : { key: tile.plan.key, runner_trial };
+    run_as.value = choosing(tile, runner_trial) ? null : { key: tile.plan.key, runner_trial, picks: NO_REVIEWS, confirming: null };
 }
 
-/** The second press: start what the first one named, on the model this one names. */
-async function lead_plan(tile: PlanTile, choice: RunAs): Promise<void> {
+/** The second press: start what the first one named, on the model this one names. With reviews chosen it only asks. */
+function press_run_as(tile: PlanTile, choice: RunAs): void {
     if (run_as.value?.key !== tile.plan.key) return;
-    const { runner_trial } = run_as.value;
+    if (!asked_reviews.value) void lead_plan(tile, choice, null);
+    else run_as.value.confirming = confirming.value?.id === choice.id ? null : { id: choice.id, said: said_of(choice) };
+}
+
+/** The third press, under what it allows. */
+function press_confirmed(tile: PlanTile): void {
+    if (confirming.value && asked_reviews.value) void lead_plan(tile, confirming.value, asked_reviews.value.choice);
+}
+
+async function lead_plan(tile: PlanTile, choice: RunAs, reviews: LeadReviewChoice | null): Promise<void> {
+    const runner_trial = !!run_as.value?.runner_trial;
     run_as.value = null;
-    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice));
+    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice, reviews));
     const as = choice.pair || choice.profile ? ` as ${choice.label}` : '';
     const trial = runner_trial ? ' in the script runner trial' : '';
+    const allowed = reviews ? ` ${review_scope(reviews, tile.plan).most}` : '';
     notice.value = result.ok
         ? {
-              text: `Coordinator started${as}${trial}: ${result.session}. It is on the rack now, and it already has this plan.`,
-              bad: false,
+              text: `Coordinator started${as}${trial}: ${result.session}. It is on the rack now, and it already has this plan.${
+                  result.unconfirmed ? ` ${result.unconfirmed}.` : allowed
+              }`,
+              bad: !!result.unconfirmed,
               copy: null,
           }
         : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
     void poll();
+}
+
+/** What a RUN AS button does when it is pressed. */
+function run_as_title(choice: RunAs): string {
+    const when = asked_reviews.value ? 'Asks you to confirm the reviews, then starts' : 'Starts now';
+    if (choice.pair) return `${when} on a Claude account: the coordinator on ${choice.label}, ${choice.workers}`;
+    if (choice.profile) return `${when} on ${choice.label}, a Codex account, on its own model: ${choice.workers}`;
+    return `${when} on the freest Claude or Codex account, on your default models`;
 }
 
 function forget_plan(tile: PlanTile): void {
@@ -480,7 +549,7 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
             <h2 class="plans__h fui-techtext">IN PROGRESS · {{ tiles.running.length }}</h2>
             <div class="plans__grid">
                 <article v-for="tile in tiles.running" :key="tile.plan.key" class="plans__tile">
-                    <PlanCard :card="tile.card" :origin="bridge_origin()" />
+                    <PlanCard :card="tile.card" :origin="bridge_origin()" :reviews_at="reviews_on ? page(RACK_PAGE) : undefined" />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
                         ><span>pushed {{ tile.pushed }}</span>
@@ -529,22 +598,41 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                             {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
                         </button>
                         <div v-if="!tile.run && run_as?.key === tile.plan.key" class="plans__run-as" role="group" aria-label="Run as">
+                            <LaunchReviews v-if="reviews_on" :steps="tile.reviewable" :picks="run_as.picks" @pick="pick_reviews" />
+                            <div v-if="asked_reviews" class="plans__scope" role="group" aria-label="The reviews this run may use">
+                                <b>{{ asked_reviews.scope.most }}</b>
+                                <ul>
+                                    <li v-for="line in asked_reviews.scope.targets" :key="line">{{ line }}</li>
+                                </ul>
+                                <p v-for="line in asked_reviews.scope.terms" :key="line">{{ line }}</p>
+                                <p v-if="asked_reviews.refusal" class="plans__refusal" role="status">{{ asked_reviews.refusal }}</p>
+                                <p v-else-if="moved" class="plans__refusal" role="status">
+                                    The plan or the account changed after you picked. Read this again, then pick RUN AS again.
+                                </p>
+                            </div>
                             <span class="plans__run-as-label">RUN AS</span>
                             <button
                                 v-for="choice in run_as_choices"
                                 :key="choice.id"
                                 type="button"
                                 class="plans__btn plans__btn--choice"
-                                :title="
-                                    choice.pair
-                                        ? `Starts now on a Claude account: the coordinator on ${choice.label}, ${choice.workers}`
-                                        : choice.profile
-                                          ? `Starts now on ${choice.label}, a Codex account, on its own model: ${choice.workers}`
-                                          : 'Starts now on the freest Claude or Codex account, on your default models'
-                                "
-                                @click="lead_plan(tile, choice)"
+                                :class="{ 'plans__btn--open': confirming?.id === choice.id }"
+                                :aria-pressed="asked_reviews ? confirming?.id === choice.id : undefined"
+                                :disabled="!!asked_reviews?.refusal"
+                                :title="run_as_title(choice)"
+                                @click="press_run_as(tile, choice)"
                             >
                                 <b>{{ choice.label }}</b><small>{{ choice.workers }}</small>
+                            </button>
+                            <button
+                                v-if="confirming && asked_reviews"
+                                type="button"
+                                class="plans__btn plans__btn--armed plans__confirm"
+                                title="Starts the coordinator now, and lets it use the reviews above"
+                                @click="press_confirmed(tile)"
+                            >
+                                START ON {{ confirming.label }} WITH AT MOST {{ asked_reviews.choice.calls_max }}
+                                {{ asked_reviews.choice.calls_max === 1 ? 'REVIEW' : 'REVIEWS' }}?
                             </button>
                         </div>
                     </div>
@@ -556,7 +644,7 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
             <summary class="plans__h fui-techtext">DONE · {{ tiles.finished.length }}</summary>
             <div class="plans__grid">
                 <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
-                    <PlanCard :card="tile.card" :origin="bridge_origin()" />
+                    <PlanCard :card="tile.card" :origin="bridge_origin()" :reviews_at="reviews_on ? page(RACK_PAGE) : undefined" />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
                         ><span>pushed {{ tile.pushed }}</span>
@@ -832,6 +920,31 @@ summary.plans__h {
 }
 .plans__btn--choice small {
     color: var(--rack-muted, #b5bdc6);
+}
+/* What a launch with reviews may do and use: read before the third press, so it is as large as the page's own text. */
+.plans__scope {
+    flex: 1 1 100%;
+    min-width: 0;
+    padding: 6px 10px;
+    font-size: 0.85rem;
+    border-left: 2px solid #f8c146;
+    overflow-wrap: anywhere;
+}
+.plans__scope ul,
+.plans__scope p {
+    margin: 4px 0 0;
+}
+.plans__scope ul {
+    padding-left: 1.2em;
+}
+.plans__scope p {
+    color: var(--rack-muted, #b5bdc6);
+}
+.plans__scope .plans__refusal {
+    color: #f8c146;
+}
+.plans__confirm {
+    flex: 1 1 100%;
 }
 /* The armed amber every armed control on the rack wears: look at this before the second press. */
 .plans__btn--armed {

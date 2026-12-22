@@ -24,8 +24,10 @@ import { dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { review_answer_schema, review_packet_schema, type ReviewPacket, type ReviewReport, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
+import { review_address } from '../../src/agent-rack/review-basics.ts';
+import { RACK_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_rack,
+    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
     read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
     stop_rack, watch, type AgentSession,
 } from './harness.ts';
@@ -351,6 +353,11 @@ describe('a finished change is challenged', () => {
         const newest = (await reviews()).find((one) => one.target.revision === commit && one.state === 'complete')!;
         const { report } = await read_reviews<{ report: ReviewReport }>({ id: newest.id });
         assert.deepEqual([report.target.revision, report.concerns.length], [commit, 2]);
+        // The address a plan's card links it by opens the same report, and leaves the address bar.
+        const linked = await open_page(review_address(RACK_PAGE, newest.id));
+        await shows(linked.locator('.reviews'), WEAK_TEST!.description);
+        assert.equal(new URL(linked.url()).hash, '');
+        await linked.close();
         assert.deepEqual(source_now(), source);
         assert.deepEqual(watch(desk).dialogs, []);
     });

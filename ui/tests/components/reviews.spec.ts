@@ -310,6 +310,30 @@ test('REVIEW on a finished row asks about that row, selects nothing and reaches 
     expect(view.find('.reviews').exists()).toBe(false);
 });
 
+test('a report’s address opens it once reviews can be read, once, and the same link opens it again', async () => {
+    const { id } = clean!.review;
+    const read = ['reviews', undefined, JSON.stringify({ do: 'read', id })];
+    window.history.replaceState(null, '', `#review=${id}`);
+    const view = mount(AgentRackComponent, { props: { transport } });
+    await deliver({ reviews: undefined });
+    expect(sent()).toEqual([]);
+    expect(window.location.hash).toBe(`#review=${id}`);
+    await deliver();
+    await deliver();
+    expect(sent()).toEqual([read]);
+    expect(view.emitted('show_reviews')).toHaveLength(1);
+    expect(window.location.hash).toBe('');
+
+    window.history.replaceState(null, '', `#review=${id}`);
+    window.dispatchEvent(new Event('hashchange'));
+    expect(sent()).toEqual([read, read]);
+    window.history.replaceState(null, '', '#elsewhere');
+    window.dispatchEvent(new Event('hashchange'));
+    expect(sent()).toHaveLength(2);
+    expect(window.location.hash).toBe('#elsewhere');
+    window.history.replaceState(null, '', window.location.pathname);
+});
+
 test('a row shows its review while it is about that work, by lineage and never by name', async () => {
     const view = mount(AgentRackComponent, { props: { transport } });
     await deliver({ reviews: { ...folded, recent: [running!.review] } });
