@@ -492,11 +492,11 @@ class WorktreePlugin:
         dirty = self._dirty.read(probe)
         fetched_at, prs = self._pr_index.snapshot()
         landing = self._state_landing(taken, refs, fetched_at)
-        ahead = {ref["branch"]: ref.get("ahead") for ref in refs}
+        by_branch = {ref["branch"]: ref for ref in refs}
         # Each branch's PR, live like `dirty`: ONE answer (`tree_pr`) for the row's PR button and the tree's
         # island, so neither can miss a PR the other shows.
-        drawn = self._watch_trees(worktree_trees, ahead, landing)
-        branch_prs = {branch: self._branch_pr(branch, prs.get(branch)) for branch in drawn}
+        drawn = self._watch_trees(worktree_trees, by_branch, landing)
+        branch_prs = {branch: self._branch_pr(branch, _indexed_pr(branch, by_branch, prs)) for branch in drawn}
         dirt = {display_path(path): state for path, state in dirty.items()}
         cleanups = self._cleanups.snapshot()
         # Rebuilt with a spread, never mutated: the cached rows are read again
@@ -522,7 +522,7 @@ class WorktreePlugin:
                 **tree,
                 "pr": branch_prs.get(tree["branch"]),
                 "landing": landing.get(tree["branch"] or "", UNJUDGED)["landing"],
-                "has_work": tree_has_work(ahead.get(tree["branch"]), dirt.get(tree["path"])),
+                "has_work": tree_has_work(owed_commits(tree["branch"], by_branch, landing), dirt.get(tree["path"])),
                 "dirty": dirt.get(tree["path"]),
             }
             for tree in worktree_trees
@@ -563,16 +563,21 @@ class WorktreePlugin:
             },
         }
 
-    def _watch_trees(self, trees: list[dict], ahead: dict[str, int | None], landing: dict[str, dict]) -> list[str]:
+    def _watch_trees(self, trees: list[dict], refs: dict[str, dict], landing: dict[str, dict]) -> list[str]:
         """Let the PR index refresh itself, and answer the trees' branches: the ones it watches, for a merge where
         the PR is open and for a new PR where commits of its own have none yet. Not due is a stat and a compare, so
         every reader of a tree's PR asks, as the harbor does. All the trees each time, never one caller's: the
-        watch replaces what it knows of open PRs whole."""
+        watch replaces what it knows of open PRs whole. A branch pushed under another name is watched by both
+        (`branches.published_as`): GitHub knows its PR by that one."""
         drawn = [tree["branch"] for tree in trees if tree["branch"]]
+        _fetched_at, prs = self._pr_index.snapshot()
+        waiting = [
+            branch
+            for branch in drawn
+            if (owed_commits(branch, refs, landing) or 0) > 0 and (_indexed_pr(branch, refs, prs) or {}).get("state") != "open"
+        ]
         self._maybe_refresh_prs(
-            branches_mod.fetch_head_mtime(self._repo_root),
-            drawn,
-            [branch for branch in drawn if (ahead.get(branch) or 0) > 0 and landing.get(branch, UNJUDGED)["landed"] is not True],
+            branches_mod.fetch_head_mtime(self._repo_root), _github_names(drawn, refs), _github_names(waiting, refs)
         )
         return drawn
 
@@ -600,17 +605,17 @@ class WorktreePlugin:
         branch = tree["branch"] if tree else None
         if not branch or branch == self._base:
             return None
-        ahead = {ref["branch"]: ref.get("ahead") for ref in refs}
+        by_branch = {ref["branch"]: ref for ref in refs}
         fetched_at, prs = self._pr_index.snapshot()
         landing = self._state_landing(taken, refs, fetched_at)
-        self._watch_trees(trees, ahead, landing)
+        self._watch_trees(trees, by_branch, landing)
         if fetched_at is None:
             return None
-        pr = tree_pr(prs.get(branch), self._store.get(branch))
+        pr = tree_pr(_indexed_pr(branch, by_branch, prs), self._store.get(branch))
         return {
             "branch": branch,
             "base": self._base,
-            "commits": 0 if landing.get(branch, UNJUDGED)["landed"] is True else ahead.get(branch) or 0,
+            "commits": owed_commits(branch, by_branch, landing) or 0,
             "dirty": pr_mod.dirty_count(wanted),
             "pr": pr["number"] if pr else None,
             # A press of the rack's own PR button is making one right now.
@@ -2950,6 +2955,26 @@ def _pr_fields(row: dict, pr: dict | None) -> dict:
     if pr and pr["state"] == "open" and pr["url"]:
         return {"pr_status": "open", "pr_url": pr["url"], "pr_error": None, "pr_merge": pr.get("merge")}
     return {"pr_status": None, "pr_url": None} if row["pr_status"] == "open" else {}
+
+
+def _indexed_pr(branch: str, refs: dict[str, dict], prs: dict[str, dict]) -> dict | None:
+    """`branches.row_pr` by name. A branch the sweep has not reached yet has no upstream to read: its own name alone."""
+    return branches_mod.row_pr(refs.get(branch) or {"branch": branch}, prs.get)
+
+
+def _github_names(branches: list[str], refs: dict[str, dict]) -> list[str]:
+    """Every name GitHub may know these branches by: their own, and the one each is published as."""
+    return branches + [name for branch in branches if (name := branches_mod.published_as(refs.get(branch) or {}))]
+
+
+def owed_commits(branch: str | None, refs: dict[str, dict], landing: dict[str, dict]) -> int | None:
+    """Commits on `branch` that no merge has delivered, or None while git has not counted.
+
+    `ahead` alone over-counts: it is measured against the LOCAL base, so after a merge on GitHub every commit the
+    operator has not pulled counts as the work of each worktree cut since. What landed owes nothing."""
+    if landing.get(branch or "", UNJUDGED)["landed"] is True:
+        return 0
+    return (refs.get(branch or "") or {}).get("ahead")
 
 
 def tree_has_work(ahead: int | None, dirty: bool | None) -> bool | None:

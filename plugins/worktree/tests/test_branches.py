@@ -1208,6 +1208,52 @@ def judged(pr_row=None, **over) -> dict:
     return b.join_landing([remote_row(**over)], lambda _b: pr_row)[0]
 
 
+class TestRowPr:
+    """A branch pushed under another name has the PR of that name (`branches.row_pr`)."""
+
+    TIP = full("ab12")
+    THEIRS = "dependabot/npm/group"
+
+    def _row(self, **upstream) -> dict:
+        kind = {"remote": "origin", "branch": self.THEIRS, "kind": "other", "ahead": 0, "behind": 0, "gone": False}
+        return {"branch": "fix/deps", "oid": self.TIP, "upstream": {**kind, **upstream}}
+
+    def _pr(self, **fields) -> dict:
+        return {"number": 356, "state": "open", "head_oid": self.TIP, **fields}
+
+    def test_the_upstreams_pr_is_this_branchs(self):
+        pr = self._pr()
+        assert b.row_pr(self._row(), {self.THEIRS: pr}.get) is pr
+
+    def test_the_branchs_own_pr_wins(self):
+        own, theirs = self._pr(number=9), self._pr()
+        assert b.row_pr(self._row(), {"fix/deps": own, self.THEIRS: theirs}.get) is own
+
+    def test_a_commit_the_upstream_lacks_is_in_no_pr(self):
+        # `git switch -c fix/deps origin/theirs`, then work: the upstream's PR does not hold it.
+        prs = {self.THEIRS: self._pr(head_oid=full("cd34"))}
+        assert b.row_pr(self._row(ahead=1), prs.get) is None
+
+    def test_a_deleted_upstream_is_judged_by_the_prs_head(self):
+        merged = self._pr(state="merged")
+        assert b.row_pr(self._row(gone=True), {self.THEIRS: merged}.get) is merged
+        moved = self._pr(state="merged", head_oid=full("cd34"))
+        assert b.row_pr(self._row(gone=True), {self.THEIRS: moved}.get) is None
+        assert b.row_pr({**self._row(gone=True), "oid": None}, {self.THEIRS: self._pr(head_oid=None)}.get) is None
+
+    def test_the_base_and_another_remote_name_no_pr(self):
+        prs = {self.THEIRS: self._pr(), "main": self._pr()}
+        for upstream in ({"kind": "base", "branch": "main"}, {"kind": "own", "branch": "fix/deps"}, {"remote": "mirror"}):
+            assert b.row_pr(self._row(**upstream), prs.get) is None, upstream
+        assert b.row_pr({"branch": "fix/deps", "upstream": None}, prs.get) is None
+        assert b.row_pr({"branch": "fix/deps"}, prs.get) is None, "a remote row carries no upstream"
+
+    def test_landed_reads_it(self):
+        pr = self._pr(state="merged", base_ref="main", merged_at="2026-12-22T20:00:00Z")
+        row = {**self._row(gone=True), "merged": False, "committed_at": 1_700_000_000}
+        assert b.join_landing([row], {self.THEIRS: pr}.get, None, "main")[0]["landed"] is True
+
+
 class TestScuttleVerdict:
     def test_landed_is_clear_with_no_reason(self):
         assert b.scuttle_verdict(judged(merged=True, ahead=0)) == ("clear", None)
