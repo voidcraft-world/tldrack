@@ -69,7 +69,7 @@ from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
 from tldrack.events import EventBroker, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
-from tldrack.ledger.addressee import AddresseeIndex
+from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
 from tldrack.ledger.cli import ledger_group
 from tldrack.ledger.ingest import discover_roots, ledger_status
 from tldrack.ledger.rack_search import LiveTails, RowBinding, rack_search
@@ -196,7 +196,7 @@ from tldrack.lead.keys import KEY_HEADER as LEAD_KEY_HEADER, LeadKeys, conversat
 from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews
-from tldrack.lead.runs import LeadRuns, worker_sessions
+from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.pane_typist import PaneTypist

@@ -92,8 +92,7 @@ class Pool:
 
 def session_ledger() -> Callable[[], Any]:
     """The bridge's own answer to who a turn was for, read from this machine's session ledger as the bridge reads it."""
-    from tldrack.lead.runs import worker_sessions
-    from tldrack.ledger.addressee import AddresseeIndex
+    from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
     from tldrack.ledger.store import ledger_dir
     from tldrack.rack_db import resolve_rack_db_path
 
