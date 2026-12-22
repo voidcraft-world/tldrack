@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { PLANS_PAGE } from '../../src/config/pages.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
-import { REVIEWS_FEATURE } from '../../src/agent-rack/review-basics.ts';
 import { open_page, push_plan, set_feature, start_rack, stop_rack, watch } from './harness.ts';
 
 const PLAN = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: unknown }).base;
@@ -73,8 +73,9 @@ describe('the PLANS page from a sealed rack', () => {
         await run_as.waitFor();
         assert.equal(await picker.count(), 0);
 
-        await set_feature(REVIEWS_FEATURE, true);
-        await picker.getByText('REVIEWS · none, manual only').click();
+        await set_feature('adversarial_review', true);
+        // Noticed at the REVIEW button's own pace.
+        await picker.getByText('REVIEWS · none, manual only').click({ timeout: 2 * REVIEWS_REST_POLL_MS });
         assert.equal(await picker.getByRole('checkbox', { checked: true }).count(), 0);
         await picker.getByRole('checkbox', { name: 'One final review of the whole run' }).check();
         await tile.getByText('At most 1 review and $2.00 at list price').waitFor();
@@ -95,6 +96,6 @@ describe('the PLANS page from a sealed rack', () => {
         assert.ok(launch.headers()[DECISION_SECRET_HEADER.toLowerCase()]);
         // The sealed rack has no account, so nothing started: owned by the COORDINATOR+RUNNER journey above.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started' }).waitFor();
-        await set_feature(REVIEWS_FEATURE, false);
+        await set_feature('adversarial_review', false);
     });
 });

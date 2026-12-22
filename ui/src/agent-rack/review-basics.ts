@@ -1,13 +1,10 @@
 /**
- * What a page needs of reviews before it draws any: the switch, a report's address, and two small sums. Reviews start off,
+ * What a page needs of reviews before it draws any: a report's address and a few small texts. Reviews start off,
  * so their words and components are chunks of their own (`PlanReviews.vue`, `plans/LaunchReviews.vue`): owned by
  * `shared-memory-client.ts` — see OFF THE FIRST PAINT there. Import nothing here that brings those along.
  */
 import type { LeadReviewChoice } from '@tldrack/schemas/lead.ts';
 import { REVIEW_ID_RE } from '@tldrack/schemas/review-summary.ts';
-
-/** The operator's switch for every review, off until they turn it on (`bridge/tldrack/features.py`). */
-export const REVIEWS_FEATURE = 'adversarial_review';
 
 export const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
 

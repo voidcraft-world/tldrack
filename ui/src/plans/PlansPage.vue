@@ -22,7 +22,7 @@
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
  * Nothing is kept in the page: four reads are polled (`/plans`, `/lead/state`, `/snapshot`, and the
- * two switches in `/features`), so a reload shows the same; the saved directories are read when a
+ * runner's switch in `/features`), and `review-client.ts` reads whether reviews are on, so a reload shows the same; the saved directories are read when a
  * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
@@ -32,10 +32,10 @@ import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
-import { read_feature_switches } from '../agent-rack/feature-switch.ts';
+import { read_feature_switch } from '../agent-rack/feature-switch.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
-import { REVIEWS_FEATURE } from '../agent-rack/review-basics.ts';
+import type { ReviewOwner } from '../agent-rack/review-client.ts';
 import { fetch_plans_state, post_plan_ask, post_plan_forget, type PlansState } from '../agent-rack/plan-client.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -101,7 +101,8 @@ const sessions = ref<PlanSessionRow[]>([]);
 const profiles = ref<RunAsProfile[]>([]);
 /** The operator has the script runner on for this rack. A read that did not answer keeps the last one. */
 const runner_on = ref(false);
-/** The same of adversarial review. While it is off nothing of a run's reviews can be chosen. */
+/** Reviews are on, as the rack's REVIEW button knows it: the same reader says so (`review-client.ts`), on its own pace.
+ *  While they are off nothing of a run's reviews can be chosen. */
 const reviews_on = ref(false);
 /** False once a poll came back empty-handed: an older bridge, or none. */
 const reachable = ref(true);
@@ -113,35 +114,41 @@ const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(n
 const copied = ref(false);
 
 async function poll(): Promise<void> {
-    const [next_plans, next_lead, next_snapshot, next_switches] = await Promise.all([
+    const [next_plans, next_lead, next_snapshot, next_runner] = await Promise.all([
         fetch_plans_state(base_url),
         fetch_lead_state(base_url),
         fetch_plugin_state(base_url, '/snapshot', (body) => ({
             sessions: snapshot_sessions(body),
             profiles: parse_profiles((body as { profiles?: unknown } | null)?.profiles),
         })),
-        read_feature_switches(base_url, [SCRIPT_RUNNER_FEATURE, REVIEWS_FEATURE]),
+        read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
     ]);
     reachable.value = next_plans !== null;
     if (next_plans) plans.value = next_plans;
     lead.value = next_lead;
     if (next_snapshot?.sessions) sessions.value = next_snapshot.sessions;
     if (next_snapshot?.profiles) profiles.value = next_snapshot.profiles;
-    if (next_switches) {
-        runner_on.value = next_switches[SCRIPT_RUNNER_FEATURE];
-        reviews_on.value = next_switches[REVIEWS_FEATURE];
-    }
+    if (next_runner !== null) runner_on.value = next_runner;
     now.value = Date.now() / 1000;
 }
 
 let timer: number | null = null;
+let reviews: ReviewOwner | null = null;
+let left = false;
 onMounted(() => {
+    // Off the first paint: owned by `agent-rack/review-basics.ts` — see the note there.
+    void import('../agent-rack/review-client.ts').then(({ create_review_owner }) => {
+        if (left) return;
+        reviews = create_review_owner({ base_url, on_change: () => (reviews_on.value = reviews?.view() !== undefined) });
+    });
     void poll();
     timer = window.setInterval(() => {
         if (!document.hidden) void poll();
     }, POLL_MS);
 });
 onBeforeUnmount(() => {
+    left = true;
+    reviews?.dispose();
     if (timer !== null) window.clearInterval(timer);
 });
 

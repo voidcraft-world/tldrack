@@ -5,6 +5,7 @@ import lead_reviews from '../../../schemas/tests/fixtures/lead-reviews.json';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
 import PlanCard from '../../src/agent-rack/PlanCard.vue';
 import { plan_card } from '../../src/agent-rack/plan-client.ts';
+import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import PlansPage from '../../src/plans/PlansPage.vue';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 
@@ -212,11 +213,11 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
         if (path === '/lead/state') return Response.json({ runs: bridge.runs, models: bridge.models });
         if (path === '/features')
             return Response.json({
-                features: [
-                    { key: 'adversarial_review', on: bridge.on },
-                    { key: 'script_runner', on: true },
-                ],
+                features: [{ key: 'script_runner', on: true }],
             });
+        // No login, so nothing can run: the choice is still the operator's to make, and each review would say why it did not.
+        if (path === '/reviews/capability') return Response.json({ state: 'unavailable', reason: bridge.on ? 'no_login' : 'off' });
+        if (path === '/reviews') return Response.json({ reviews: [], next_before: null });
         if (path === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
         if (path === '/lead/launch') {
             const body = JSON.parse(String(init?.body));
@@ -228,8 +229,8 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
     });
     const page = mount(PlansPage);
     await settle();
-    const poll = async () => {
-        await vi.advanceTimersByTimeAsync(4000);
+    const poll = async (ms = 4000) => {
+        await vi.advanceTimersByTimeAsync(ms);
         await settle();
     };
     const open = (runner = false) => page.findAll('.plans__acts button').find((one) => one.text() === (runner ? 'COORDINATOR+RUNNER' : 'START COORDINATOR'))!;
@@ -279,7 +280,7 @@ test('either launch says exactly what may run and the most it can use before it 
         await tick('final');
         await page.get('.launch-reviews select').setValue(1);
         const scope = page.get('.plans__scope').text();
-        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login'])
+        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'extra usage'])
             expect(scope).toContain(part);
         expect(confirm().exists()).toBe(false);
         await as('Opus').trigger('click');
@@ -371,11 +372,11 @@ test('switching reviews off forgets what was ticked, so switching them on again 
     await tick('final');
     await as('Opus').trigger('click');
     bridge.on = false;
-    await poll();
+    await poll(REVIEWS_REST_POLL_MS);
     expect(confirm().exists()).toBe(false);
     expect(page.find('.launch-reviews').exists()).toBe(false);
     bridge.on = true;
-    await poll();
+    await poll(REVIEWS_REST_POLL_MS);
     expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
 });
 

@@ -135,7 +135,7 @@ describe('what the confirmation says', () => {
             'The whole run: once, before it ends',
         ]);
         const said = terms.join(' ');
-        for (const part of ['model opus', '$2.00 at list price', 'waits at most 5 minutes', 'your own Claude login', 'never blocks']) assert.ok(said.includes(part), part);
+        for (const part of ['model opus', '$2.00 at list price', 'waits at most 5 minutes', 'your own Claude login', 'If extra usage is on in your Claude account, a review past the plan’s limit is billed', 'never blocks']) assert.ok(said.includes(part), part);
     });
 
     test('one review reads as one, with no line for commits it cannot review', () => {
