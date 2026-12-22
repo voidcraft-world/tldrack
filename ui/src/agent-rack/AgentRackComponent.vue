@@ -112,7 +112,7 @@ import {
     mdiClose,
     mdiCog,
     mdiTuneVariant,
-    mdiCrownOutline,
+    mdiCrown,
     mdiOfficeBuildingOutline,
     mdiPause,
     mdiPauseCircle,
@@ -2873,7 +2873,7 @@ onUnmounted(() => {
                                 aria-label="Coordinator session"
                                 title="Coordinator session"
                             >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrownOutline" /></svg>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCrown" /></svg>
                             </span>
                             <span
                                 v-if="step_warning_of(row)"
@@ -4618,6 +4618,7 @@ onUnmounted(() => {
 }
 /* The name cell uses all remaining width; controls overlay it only while interacting. */
 .row__main {
+    --rack-lead: #ffda78;
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -5075,10 +5076,20 @@ span.mark__open-work {
     display: inline-flex;
     flex: 0 0 auto;
 }
+.row__lead-mark {
+    color: var(--rack-lead);
+}
+.row__lead-mark ~ .row__name {
+    color: color-mix(in srgb, var(--rack-lead) 40%, var(--rack-text));
+}
 .row__star-mark {
     color: var(--rack-star);
 }
-.row__lead-mark svg,
+.row__lead-mark svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+}
 .row__star-mark svg,
 .row__pause-mark svg {
     width: 12px;

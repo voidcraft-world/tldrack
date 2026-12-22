@@ -4,7 +4,10 @@ import ForYouCard from '../../src/agent-rack/ForYouCard.vue';
 
 const rack = {
     focused: 'other', reachable: true, frozen: false,
-    sessions: [{ session: 'renamed', auto_name: 'Release checks', lineage: { id: 'a' }, state: 'free' as const, live: true }],
+    sessions: [
+        { session: 'renamed', auto_name: 'Release checks', lineage: { id: 'a' }, state: 'free' as const, live: true },
+        { session: 'b', auto_name: 'Review', lineage: { id: 'b' }, state: 'free' as const, live: true },
+    ],
 };
 const item = { id: 1, asked: 1234, session: 'original', lineage: 'a', text: 'Pull main', context: '<b>Two things</b>', done: null };
 const props = { rack, revision: 'first', origin: 'https://rack.example' };
@@ -14,10 +17,31 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+test('new requests update the counts without opening the list', async () => {
+    const next = { ...item, id: 2, text: 'Choose a release date' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 }))
+        .mockResolvedValueOnce(Response.json({ items: [item, next], requested: 2 })));
+    const view = mount(ForYouCard, { props });
+    await flushPromises();
+    const heading = view.get('.heading');
+    expect(heading.attributes('aria-expanded')).toBe('false');
+    expect(heading.text()).toContain('1 open');
+    expect(view.find('.list').exists()).toBe(false);
+    await view.setProps({ revision: 'next' });
+    await flushPromises();
+    expect(heading.text()).toContain('2 open');
+    expect(heading.text()).toContain('2 requested today');
+    expect(view.find('[role=separator]').exists()).toBe(false);
+    await heading.trigger('click');
+    expect(heading.attributes('aria-expanded')).toBe('true');
+    expect(view.text()).toContain(next.text);
+});
+
 test('the bottom grip resizes the checklist, survives folding and resets to content height', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 })));
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     const grip = view.get('[role=separator]');
     const section = view.get<HTMLElement>('.canvas-section').element;
     vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
@@ -39,6 +63,7 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     expect(view.text()).toContain('3 open');
     expect(view.text()).toContain('2 requested today');
     expect(view.findAll('.group')).toHaveLength(2);
@@ -52,10 +77,9 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     await context.trigger('click');
     expect(view.find('blockquote').exists()).toBe(false);
     expect(view.get('.session').text()).toContain('Release checks');
-    expect(view.findAll('.session')[1]!.text()).toBe('original');
+    expect(view.findAll('.session')[1]!.text()).toContain('Review');
     await view.get('.session').trigger('click');
     expect(view.emitted('select')).toEqual([['renamed']]);
-    expect(view.findAll('.session')[1]!.attributes('disabled')).toBeDefined();
     await view.get('.heading').trigger('click');
     expect(view.find('.list').exists()).toBe(false);
     await view.get('.heading').trigger('click');
@@ -67,21 +91,40 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     expect(view.find('section').exists()).toBe(false);
 });
 
-test('a press on a task asks for its place in the live session that asked it', async () => {
-    const items = [item, { ...item, id: 3, lineage: 'b', text: 'Check the login flow' }];
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 2 })));
-    const view = mount(ForYouCard, { props: { ...props, origin: 'https://find.example' } });
+test('closing hides questions and completions until the same session returns, even under another name', async () => {
+    const items = [
+        item,
+        { ...item, id: 2, text: 'Choose a date', done: 2345 },
+        { ...item, id: 3, lineage: 'b', text: 'Check the login flow', asked: 100 },
+    ];
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 2 }));
+    vi.stubGlobal('fetch', fetcher);
+    const view = mount(ForYouCard, { props });
     await flushPromises();
-    // The session was renamed since it asked: the find follows the conversation, as the header does.
+    await view.get('.heading').trigger('click');
     await view.get('.task').trigger('click');
     expect(view.emitted('find')).toEqual([['renamed', 'Pull main']]);
     expect(view.emitted('select')).toBeUndefined();
     expect(view.find('blockquote').exists()).toBe(false);
-    // A session that is gone has no terminal to open: its task is text, and its context still unfolds.
-    expect(view.findAll('.task')).toHaveLength(1);
-    expect(view.findAll('.group')[1]!.get('.item > span').text()).toBe('Check the login flow');
-    await view.findAll('.context')[1]!.trigger('click');
-    expect(view.get('blockquote').text()).toBe(item.context);
+    const [first, second] = rack.sessions;
+    await view.setProps({ rack: { ...rack, sessions: [{ ...first!, live: false }, second!] } });
+    expect(view.text()).toContain('1 open');
+    expect(view.text()).toContain('0 requested today');
+    expect(view.text()).toContain('Check the login flow');
+    expect(view.text()).not.toContain('Pull main');
+    expect(view.find('.done').exists()).toBe(false);
+    const replacement = { ...first!, session: item.session, lineage: { id: 'other' } };
+    await view.setProps({ rack: { ...rack, sessions: [replacement] } });
+    expect(view.find('section').exists()).toBe(false);
+    const resumed = { ...first!, session: 'vc-7', auto_name: 'Release approval' };
+    await view.setProps({ rack: { ...rack, sessions: [replacement, resumed] } });
+    expect(view.text()).toContain('1 open');
+    expect(view.text()).toContain('2 requested today');
+    expect(view.get('.session').text()).toContain('Release approval');
+    expect(view.get('.done p').text()).toContain('Release approval · Choose a date');
+    await view.get('.task').trigger('click');
+    expect(view.emitted('find')?.at(-1)).toEqual(['vc-7', item.text]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
     await view.setProps({ stale: true });
     expect(view.get('.task').attributes('disabled')).toBeDefined();
 });
@@ -95,6 +138,7 @@ test('a tick sends only its id behind the decision secret and moves it to comple
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(fetcher).toHaveBeenCalledWith(props.origin + '/inbox/tasks', expect.objectContaining({
@@ -114,6 +158,7 @@ test('a failed read offers retry and a failed write leaves the task visible', as
     await flushPromises();
     await view.get('[role=alert] button').trigger('click');
     await flushPromises();
+    await view.get('.heading').trigger('click');
     await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(view.get('[role=alert]').text()).toContain('Could not');
@@ -130,6 +175,7 @@ test("a session's box ticks every open task shown for it, and no other session's
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props: { ...props, origin: 'https://third.example' } });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     const box = view.get('[aria-label="Mark all 2 done: Release checks"]');
     await box.trigger('click');
     await flushPromises();
@@ -139,5 +185,5 @@ test("a session's box ticks every open task shown for it, and no other session's
     expect(view.text()).toContain('1 open');
     expect(view.text()).toContain('2 completed today');
     expect(view.findAll('.group')).toHaveLength(1);
-    expect(view.find('[aria-label="Mark all 1 done: b"]').exists()).toBe(true);
+    expect(view.find('[aria-label="Mark all 1 done: Review"]').exists()).toBe(true);
 });

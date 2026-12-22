@@ -16,6 +16,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
+    capture_pane,
     eventually,
     open_rack,
     register_artifact,
@@ -164,6 +165,47 @@ describe('an artifact previews', () => {
         await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
         assert.equal(await button.getAttribute('aria-description'), null);
         assert.equal(await unopened_count(page), '0 unopened');
+    });
+
+    test('point at a part, write a note, send it, and see what the next version changed', async () => {
+        const path = join(await session_dir(SESSION), FILE);
+        // The page tries to take the press and to write a note by itself; it gets neither.
+        const page_with = (text: string): string => `<!doctype html><h1>Plan</h1><p id="cost">${text}</p><p>Same line</p>
+            <script>addEventListener('click', () => document.body.append('PRESSED'), true);
+            parent.postMessage({ type: 'artifact-pick', place: { kind: 'page' } }, '*');
+            top.postMessage({ type: 'artifact-pick', place: { kind: 'page' } }, '*');</script>`;
+        writeFileSync(path, page_with('Costs 10 a month'));
+        await register_artifact(SESSION, path);
+        await page.getByRole('button', { name: `Preview ${FILE}` }).click({ timeout: UI_TIMEOUT_MS });
+        const dialog = page.getByRole('dialog', { name: 'Artifact preview' });
+        const viewer = page.frameLocator('iframe[title="Generated artifact"]');
+        const output = viewer.frameLocator('#preview iframe').first();
+        await output.getByText('Costs 10 a month').waitFor({ timeout: UI_TIMEOUT_MS });
+        await dialog.getByRole('button', { name: 'POINT', exact: true }).click({ timeout: UI_TIMEOUT_MS });
+        await output.getByText('Costs 10 a month').click({ timeout: UI_TIMEOUT_MS });
+        const note = dialog.getByRole('textbox', { name: 'Comment 1' });
+        await note.fill('Say it per year', { timeout: UI_TIMEOUT_MS });
+        assert.equal(await dialog.getByRole('listitem').count(), 1);
+        assert.match(await dialog.getByRole('listitem').innerText(), /Costs 10 a month/);
+        assert.equal(await output.getByText('PRESSED').count(), 0);
+        await dialog.getByRole('button', { name: 'SEND 1 TO AGENT' }).click({ timeout: UI_TIMEOUT_MS });
+        // A shell is no agent, so the review waits instead of being typed into it.
+        await dialog.getByText('1 comment waiting').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.doesNotMatch((await capture_pane(SESSION)).lines.join(' '), /per year/);
+
+        writeFileSync(path, page_with('Costs 120 a year'));
+        await register_artifact(SESSION, path);
+        await output.getByText('Costs 120 a year').waitFor({ timeout: UI_TIMEOUT_MS });
+        await viewer.getByRole('button', { name: 'CHANGES' }).click({ timeout: UI_TIMEOUT_MS });
+        await viewer.getByText('1 changed').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.match(await viewer.getByRole('listitem').innerText(), /CHANGED\s*Costs 10120 a monthyear/);
+        assert.match(await output.locator('#cost').evaluate((node) => (node as HTMLElement).style.outline), /solid/);
+        await viewer.getByRole('button', { name: 'BEFORE' }).click({ timeout: UI_TIMEOUT_MS });
+        await viewer.frameLocator('#preview iframe').nth(1).getByText('Costs 10 a month').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await dialog.getByRole('button', { name: 'POINT', exact: true }).isDisabled(), true);
+        await viewer.getByRole('button', { name: 'NOW' }).click({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await output.locator('#cost').evaluate((node) => (node as HTMLElement).style.outline), '');
+        await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

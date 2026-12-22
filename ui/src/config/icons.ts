@@ -11,7 +11,7 @@ export {
     mdiCheck,
     mdiClose,
     mdiCog,
-    mdiCrownOutline,
+    mdiCrown,
     mdiOfficeBuildingOutline,
     mdiPause,
     mdiPauseCircle,
