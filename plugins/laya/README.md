@@ -106,7 +106,7 @@ folder.
 
 `rows`, `agreement`, `files`, `paths`, `wire`, `ledger`, `landing`, `envelope`, `review_surfaces`,
 `review_log`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_jobs`, `ops`, `challenger`, `card_files`,
-`install`, `env_names` and `training` import ONLY the stdlib and each other:
+`install`, `env_names`, `model_env` and `training` import ONLY the stdlib and each other:
 laya-lab imports them from its own venv, which has no bridge SDK. So the shared rules — the state
 key, κ, the operator-log fold, the label rules, the operator-label budget, every laya-lab file format — have one owner here,
 and laya-lab never forks them. Only `guard`, `runtime` and `plugin` import `voidcraft_world_bridge`;
@@ -119,6 +119,8 @@ and laya-lab never forks them. Only `guard`, `runtime` and `plugin` import `void
   spawns `laya-serve` and speaks HTTP to it.
 - **Loopback + a per-spawn key**: `LAYA_HOST=127.0.0.1` (laya-serve defaults to 0.0.0.0), and the
   bearer key never leaves the plugin. Everything else reaches Laya through the bridge's guards.
+- **No Hub kernels**: every process that loads a model runs with `USE_HUB_KERNELS=NO`, whatever the shell exports
+  (`laya_bridge/model_env.py` owns the why).
 - **English checkpoint only** at start (`LAYA_MODELS=english`); stops itself after 15 idle minutes.
 - **Fine-tunes**: each surface's @champion in `<data>/laya/models.json` (written by laya-lab, `lab/`)
   is served by name — a caller pins one with `"model": "tldrack-paste"` (a legacy `voidcraft-` name, from before step 6.8, reads as the same model for one release: `served_name` in `paths.py`). A @challenger is never loaded:
