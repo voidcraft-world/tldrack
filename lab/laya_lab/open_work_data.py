@@ -757,7 +757,7 @@ LEDGER_TYPED = ("human", "command")
 _OPENER = "(SELECT o.text FROM messages o WHERE o.file_id = m.file_id AND o.turn_idx = m.turn_idx ORDER BY o.seq LIMIT 1)"
 #: Every linked verdict's closing: keyed by the state it judged, which is how the rack grades it.
 LEDGER_TURNS_SQL = (
-    f"SELECT l.state_key, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
+    f"SELECT l.state_key, m.file_id, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
     "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx "
     "WHERE l.method != 'none' AND l.state_key IS NOT NULL"
@@ -765,14 +765,20 @@ LEDGER_TURNS_SQL = (
 #: Every agent message, linked or not: the texts the export took before the rack judged anything (most of a training
 #: record) are found by their tail's own key. Measured 2026-12-05: a quarter of the long rows linked none, half this.
 LEDGER_MESSAGES_SQL = (
-    f"SELECT m.text, t.origin, {_OPENER} AS opener FROM messages m "
+    f"SELECT m.file_id, m.text, t.origin, {_OPENER} AS opener FROM messages m "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx WHERE m.role = 'agent'"
+)
+#: The conversation each transcript file belongs to: the one a verdict linked it to (`thread` stays the same when a
+#: session is resumed into a new file), else the session that spawned it, else its own.
+LEDGER_SESSIONS_SQL = (
+    "SELECT s.file_id, COALESCE((SELECT l.thread FROM laya_links l WHERE l.file_id = s.file_id AND l.thread IS NOT NULL "
+    "ORDER BY l.decision_id LIMIT 1), s.parent_session_id, s.session_id) AS conversation FROM sessions s"
 )
 
 
-def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
-    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL`, opened READ-ONLY (`store.connect(readonly=True)`: it
-    creates, migrates and writes nothing). None for no ledger, or one that will not read."""
+def _ledger_query(root: Path | None, *queries: str) -> list[list[sqlite3.Row]] | None:
+    """Each query's rows, opened READ-ONLY (`store.connect(readonly=True)`: it creates, migrates and writes nothing).
+    None for no ledger, or one that will not read."""
     from tldrack.ledger import store
 
     root = store.ledger_dir() if root is None else root
@@ -781,11 +787,17 @@ def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row
     try:
         conn = store.connect(root, readonly=True)
         try:
-            return conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall()
+            return [conn.execute(query).fetchall() for query in queries]
         finally:
             conn.close()
     except sqlite3.Error:
         return None
+
+
+def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
+    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL` (`_ledger_query`)."""
+    found = _ledger_query(root, LEDGER_TURNS_SQL, LEDGER_MESSAGES_SQL)
+    return None if found is None else (found[0], found[1])
 
 
 def _keyed_turns(
@@ -838,6 +850,25 @@ def ledger_wholes(wanted: Iterable[str], root: Path | None = None) -> dict[str, 
         for key in wanted.intersection(keys):
             if key not in out or (out[key][1] is None and request is not None):
                 out[key] = (row["text"], request)
+    return out
+
+
+def ledger_sessions(root: Path | None = None) -> dict[str, str]:
+    """`{key: conversation}` of every turn the ledger holds, keyed as `ledger_turns` keys a turn, and also by the state
+    key of a verdict whose closing the index cut. Turns of one conversation are not independent, so a study redraws and
+    folds whole conversations. The value is a session id: a caller hashes it before it leaves memory."""
+    rows, sessions = _ledger_rows(root), _ledger_query(root, LEDGER_SESSIONS_SQL)
+    if rows is None or sessions is None:
+        return {}
+    named = {row["file_id"]: row["conversation"] for row in sessions[0] if row["conversation"]}
+    out: dict[str, str] = {}
+    for keys, row, *_turn in _keyed_turns(*rows):
+        if row["file_id"] in named:
+            for key in keys:
+                out.setdefault(key, named[row["file_id"]])
+    for row in rows[0]:
+        if row["file_id"] in named:
+            out.setdefault(row["state_key"], named[row["file_id"]])
     return out
 
 

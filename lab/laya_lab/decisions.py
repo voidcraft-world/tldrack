@@ -1,20 +1,51 @@
-"""Offline scoring and opt-in collection of paired System One decisions. See lab/README.md."""
+"""A decision study: the same questions put to many voters, collected so that it resumes, and scored offline.
+
+    laya-lab study collect --run <run> --voter <name> [--study <name>] [--private]
+    laya-lab study status --run <run>
+    laya-lab study report --run <run> [--private]          # decision_report.py
+    python -m laya_lab.decisions <voter> | report          # the first study's own command, on the same code
+
+THE CONFIG is `lab/studies/<name>.json`, public: `voters` (`KINDS`, each entry's keys in `VOTER_KEYS`), `question_sets`
+(ids of `questions`, one request per set, asked in the order given), `datasets` (`DATASETS`) and `repeats` (each question asked
+again that many times). The intent set always asks its own one question, and a voter that answers one question only (the
+floor, the rules) is asked that one. A path in place of the name reads a config that names something of this machine,
+such as a local checkpoint. A run keeps its config and the config's digest in `study.json`, so another one is refused
+under the same run. A run without one is the first study's (`FIRST`).
+
+THE FILES are `<laya store>/evals/decisions/<run>/<voter>-<dataset>.<question set>.r<repeat>.jsonl`, private. The first
+line is the fingerprint: who answered (`decision_voters.IDENTITY`), what was asked (`asked`: the questions in order), of
+which rows in which order (`inputs`), and the code's commit. Then one line per answered row, written as it is answered:
+`{"i": row, "p": {question: p}, "ms": time}`. No text, key or label is in it.
+
+RESUMING. A second collect keeps every answered row and asks only the rest, so a killed run ends in the file one run
+writes. A line torn by the kill is dropped and its row asked again. A fingerprint that differs is refused, never mixed:
+collect under a new run name. The commit is the one part that may differ, because the questions and the rendered rows
+are already digested: a resume at another commit adds a `{"commit": …}` line where it took over.
+
+The first study wrote one `<voter>-<dataset>.json` per set, whole, with one digest. Those files are read as they are.
+"""
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
-import http.client
 import json
 import os
+import re
+import subprocess
 import time
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from laya_lab import bench, data, golden, infer, registry
-from laya_bridge import files, paths
+from laya_lab import bench, data, golden, infer, siblings
+from laya_lab import open_work_data as source
+from laya_lab import decision_voters as voters
+from laya_bridge import files, paths, review_data
 
-WORK = golden.SUITES["agent-open-work"]
+WORK = voters.WORK
 INTENT = golden.SUITES["agent-turn-intent"]
 PANEL = {
     "approval": "Is the agent waiting for the operator's approval or permission before proceeding?",
@@ -24,13 +55,45 @@ PANEL = {
     "read": "Is the response complete, with useful information to read and no more work required?",
     "blocked": "Is progress blocked until a person intervenes?",
 }
-HOSTED = {"reference", "hosted"}
-KEV = {"kev-0.8b", "kev-4b", "kev-9b"}
-LAYA = {"laya-base", "laya-served"}
-VOTERS = sorted(HOSTED | KEV | LAYA)
 # Pin the actual ordered, rendered public inputs. A modified fixture or state builder requires review before egress.
 PUBLIC = "97f9ee3b22e733a748de18be73a1aafd061c342406bb194a011455da2f3cbceb"
 Sets = dict[str, list[bench.Row]]
+
+STUDIES = siblings.REPO / "lab" / "studies"
+FIRST = "first"
+#: Each private set's label source (`heldout.labels_of`): the operator's own, or Sonnet's with the operator's on top.
+PRIVATE_SETS = {"heldout": "operator", "merged": "merged"}
+DATASETS = (*voters.PUBLIC_SETS, *PRIVATE_SETS)
+#: The question set a one-question voter's file and the intent set's file are named for. No config may use them.
+ONE, INTENT_SET = "q", "intent"
+KINDS: dict[str, type[voters.Voter]] = {
+    "laya": voters.Laya,
+    "kev": voters.Kev,
+    "hosted": voters.Hosted,
+    "endpoint": voters.Loopback,
+    "floor": voters.Floor,
+    "rules": voters.Rules,
+}
+#: What an entry of each kind must hold beside `name` and `kind`, as alternatives.
+VOTER_KEYS: dict[str, tuple[frozenset[str], ...]] = {
+    "laya": (frozenset({"model"}),),
+    "kev": (frozenset({"size"}), frozenset({"folder"})),
+    "hosted": (frozenset({"model"}), frozenset({"model_env"})),
+    "endpoint": (frozenset({"url", "revision"}),),
+    "floor": (frozenset(),),
+    "rules": (frozenset(),),
+}
+OPTIONAL_KEYS = {"endpoint": frozenset({"model", "runtime", "precision", "device"})}
+NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,39}")
+SET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+RUN = re.compile(r"[A-Za-z0-9]{1,64}")
+REPEATS_MAX = 20
+CONFIG_CAP = 256 * 1024
+SHEET_CAP = 32 * 1024 * 1024
+#: Where `kev.serve` answers unless told otherwise.
+KEV_PORT = 8009
+#: The parts of a fingerprint that must match for a row to be kept.
+SAME = ("voter", "dataset", "questions", "repeat", *voters.IDENTITY, "asked", "inputs", "rows")
 
 
 def questions(name: str) -> dict[str, Any]:
@@ -43,7 +106,46 @@ def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def datasets(private: bool, hosted: bool) -> Sets:
+# ── the rows ──────────────────────────────────────────────────────────────────
+
+
+class Turn(NamedTuple):
+    """What the store knows of a private row beside its text and label. None where it does not know."""
+
+    #: How the operator's card for it was drawn (`review_data`'s strata).
+    stratum: str | None
+    #: The operator's four-way grade: done · read · running · you.
+    needs: str | None
+    #: A hash of the conversation it came from (`open_work_data.ledger_sessions`).
+    session: str | None
+
+
+class PrivateRows(bench.Rows):
+    """A private set's rows, with each one's `Turn` in the same order."""
+
+    def __init__(self, rows: Sequence[bench.Row], raws: Sequence[Any], turns: Sequence[Turn]) -> None:
+        super().__init__(rows, raws)
+        self.turns = list(turns)
+
+
+def turns_of(base: Path, rows: Sequence[bench.Row]) -> list[Turn]:
+    labels = source.operator_fold(base).labels
+    sessions = source.ledger_sessions()
+    out = []
+    for key, _state, _is_open in rows:
+        label, session = labels.get(key), sessions.get(key)
+        out.append(
+            Turn(
+                label.get("stratum") if label else None,
+                review_data.grade_of(label) if label else None,
+                digest(["study-session", session])[:12] if session else None,
+            )
+        )
+    return out
+
+
+def datasets(private: bool, hosted: bool, names: Sequence[str] = (*voters.PUBLIC_SETS, "heldout")) -> Sets:
+    """The sets of `names` a voter may see, in `DATASETS` order: the public ones, and with `private` the private ones."""
     if hosted and private:
         raise ValueError("OpenRouter is public-only")
     long = bench.long_rows(WORK)
@@ -51,17 +153,214 @@ def datasets(private: bool, hosted: bool) -> Sets:
         raise ValueError("long cases missing")
     sets: Sets = {
         "golden": bench.golden_rows(WORK.name, WORK),
-        "long": [(i, WORK.build_state_at(raw, 5), y) for (i, _, y), raw in zip(long, long.raws)],
+        "long": bench.Rows([(i, WORK.build_state_at(raw, 5), y) for (i, _, y), raw in zip(long, long.raws)], long.raws),
         "intent": bench.golden_rows(INTENT.name, INTENT),
     }
     if hosted and digest([sets, questions("golden"), questions("intent")]) != PUBLIC:
         raise ValueError("review changed public cases before sending")
-    if private:
-        local, why = bench.load_sets(paths.laya_dir(), WORK.name, WORK, labels="operator")
+    for name, labels in PRIVATE_SETS.items():
+        if not private or name not in names:
+            continue
+        base = paths.laya_dir()
+        local, why = bench.load_sets(base, WORK.name, WORK, labels=labels)
         if "heldout" not in local:
             raise ValueError(why or "no operator holdout")
-        sets["heldout"] = local["heldout"]
-    return sets
+        rows = local["heldout"]
+        sets[name] = PrivateRows(rows, getattr(rows, "raws", []), turns_of(base, rows))
+    return {name: rows for name, rows in sets.items() if name in names}
+
+
+# ── the config ────────────────────────────────────────────────────────────────
+
+
+def check_voter(entry: Any) -> None:
+    if not isinstance(entry, dict) or not all(isinstance(value, str) and value for value in entry.values()):
+        raise ValueError("study config: a voter is an object of strings")
+    name, kind = entry.get("name", ""), entry.get("kind", "")
+    keys = entry.keys() - {"name", "kind"} - OPTIONAL_KEYS.get(kind, frozenset())
+    if not NAME.fullmatch(name) or keys not in VOTER_KEYS.get(kind, ()):
+        raise ValueError(f"study config: voter {name!r} is not a {' | '.join(KINDS)} entry with that kind's keys")
+    if kind == "endpoint" and not infer.is_loopback_url(entry["url"]):
+        raise ValueError(f"study config: voter {name!r} is not on this machine")
+    if "folder" in entry and (Path(entry["folder"]).is_absolute() or ".." in Path(entry["folder"]).parts):
+        raise ValueError(f"study config: voter {name!r} names its folder inside the laya store")
+
+
+def check_config(config: Any) -> dict[str, Any]:
+    """The config, or a ValueError that says what is wrong with it."""
+    if not isinstance(config, dict) or config.keys() - {"about"} != {"name", "voters", "question_sets", "datasets", "repeats"}:
+        raise ValueError("study config: name, voters, question_sets, datasets and repeats, and nothing else but about")
+    if not isinstance(config["name"], str) or not SET_NAME.fullmatch(config["name"]):
+        raise ValueError("study config: a name of a-z, 0-9 and -")
+    if not isinstance(config["voters"], list) or not config["voters"]:
+        raise ValueError("study config: no voters")
+    for entry in config["voters"]:
+        check_voter(entry)
+    names = [entry["name"] for entry in config["voters"]]
+    if len(set(names)) != len(names):
+        raise ValueError("study config: two voters share a name")
+    known, sets = questions("golden"), config["question_sets"]
+    if not isinstance(sets, dict) or not sets:
+        raise ValueError("study config: no question sets")
+    for name, ids in sets.items():
+        if not SET_NAME.fullmatch(name) or name in (ONE, INTENT_SET):
+            raise ValueError(f"study config: {name!r} cannot name a question set")
+        if not isinstance(ids, list) or not ids or any(i not in known for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError(f"study config: question set {name!r} is not a list of different known questions")
+    chosen = config["datasets"]
+    if not isinstance(chosen, list) or not chosen or any(name not in DATASETS for name in chosen):
+        raise ValueError(f"study config: datasets are {', '.join(DATASETS)}")
+    if not files.is_count(config["repeats"]) or not 1 <= config["repeats"] <= REPEATS_MAX:
+        raise ValueError(f"study config: repeats is 1 to {REPEATS_MAX}")
+    return config
+
+
+def read_config(study: str) -> dict[str, Any]:
+    """The checked config `lab/studies/<study>.json`, or the file at a path that ends in `.json`."""
+    path = Path(study) if study.endswith(".json") else STUDIES / f"{study}.json"
+    raw = files.read_capped(path, CONFIG_CAP) if study.endswith(".json") or SET_NAME.fullmatch(study) else None
+    if raw is None:
+        raise ValueError(f"no study config {study!r}")
+    config = check_config(files.loads(raw))
+    if path.stem != config["name"]:
+        raise ValueError(f"study config: {path.name} names itself {config['name']!r}")
+    return config
+
+
+def run_folder(run: str) -> Path:
+    if not RUN.fullmatch(run):
+        raise ValueError("use an alphanumeric run name")
+    return paths.laya_dir() / "evals" / "decisions" / run
+
+
+def run_config(folder: Path, study: str | None = None) -> dict[str, Any]:
+    """The run's config: the one it kept, else `study`, else the first study's. `study` must be the one it kept."""
+    raw = files.read_capped(folder / "study.json", CONFIG_CAP)
+    if raw is None:
+        return read_config(study or FIRST)
+    kept = files.loads(raw)
+    config = check_config(kept.get("config") if isinstance(kept, dict) else None)
+    if digest(config) != kept.get("digest"):
+        raise ValueError("the run's study.json was edited: its config is not the one its digest names")
+    if study is not None and digest(read_config(study)) != kept["digest"]:
+        raise ValueError("this run was started under another config, choose a new --run")
+    return config
+
+
+def keep_config(folder: Path, config: dict[str, Any]) -> None:
+    if not (folder / "study.json").exists():
+        data.atomic_write_text(folder / "study.json", data.jsonl_line({"config": config, "digest": digest(config)}))
+
+
+# ── a voter's file ────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Job:
+    """One file to collect: a voter's answers to one set of questions about one dataset, once."""
+
+    voter: str
+    dataset: str
+    #: The question set's name.
+    questions: str
+    repeat: int
+    #: The question ids, in the order asked.
+    ids: tuple[str, ...]
+
+    @property
+    def file(self) -> str:
+        return f"{self.voter}-{self.dataset}.{self.questions}.r{self.repeat}.jsonl"
+
+    @property
+    def first_file(self) -> str | None:
+        """The first study's file of the same answers, when there could be one."""
+        asked = questions(self.dataset)
+        return f"{self.voter}-{self.dataset}.json" if self.repeat == 1 and self.ids == tuple(asked) else None
+
+    def asked(self) -> dict[str, Any]:
+        known = questions(self.dataset)
+        return {name: known[name] for name in self.ids}
+
+
+def jobs_of(config: Mapping[str, Any], entry: Mapping[str, Any], names: Sequence[str] | None = None) -> Iterator[Job]:
+    """What `entry` answers in this study, over the datasets of `names` (all of the config's by default)."""
+    kind = KINDS[entry["kind"]]
+    for dataset in DATASETS:
+        if dataset not in (config["datasets"] if names is None else names) or (kind.work_only and dataset == "intent"):
+            continue
+        if entry["kind"] == "hosted" and dataset in PRIVATE_SETS:
+            continue
+        sets = {INTENT_SET: ["q"]} if dataset == "intent" else {ONE: ["q"]} if kind.one_question else config["question_sets"]
+        for name, ids in sets.items():
+            for repeat in range(1, config["repeats"] + 1):
+                yield Job(entry["name"], dataset, name, repeat, tuple(ids))
+
+
+class Sheet(NamedTuple):
+    """What a voter's file holds."""
+
+    header: dict[str, Any] | None
+    #: `(p by question, ms)` per answered row, in row order.
+    answers: list[tuple[Any, Any]]
+    #: Every commit that wrote to it, in order.
+    commits: list[str]
+    #: Where its last whole line ends.
+    end: int
+
+
+def read_sheet(path: Path) -> Sheet:
+    raw = files.read_capped(path, SHEET_CAP) or b""
+    end = raw.rfind(b"\n") + 1
+    lines = [files.loads(line) for line in raw[:end].splitlines()]
+    if not lines:
+        return Sheet(None, [], [], 0)
+    header = lines[0]
+    answers: list[tuple[Any, Any]] = []
+    if not all(isinstance(line, dict) for line in lines) or any(key not in header for key in (*SAME, "commit")):
+        raise ValueError(f"{path.name}: not a study file")
+    commits = [str(header["commit"])]
+    for line in lines[1:]:
+        if line.keys() == {"commit"}:
+            commits.append(str(line["commit"]))
+        elif line.get("i") == len(answers) and line.keys() == {"i", "p", "ms"}:
+            answers.append((line["p"], line["ms"]))
+        else:
+            raise ValueError(f"{path.name}: its rows are not in order")
+    if len(answers) > header["rows"]:
+        raise ValueError(f"{path.name}: more answers than rows")
+    return Sheet(header, answers, commits, end)
+
+
+def fingerprint(job: Job, rows: Sequence[bench.Row]) -> dict[str, Any]:
+    """The part of a file's fingerprint that the study decides; the voter's identity is the rest."""
+    return {
+        "voter": job.voter,
+        "dataset": job.dataset,
+        "questions": job.questions,
+        "repeat": job.repeat,
+        "asked": digest(list(job.asked().items())),
+        "inputs": digest(rows),
+        "rows": len(rows),
+    }
+
+
+def refuse_changed(name: str, header: Mapping[str, Any], found: Mapping[str, Any]) -> None:
+    changed = [key for key in SAME if key in found and header[key] != found[key]]
+    if changed:
+        raise ValueError(f"{name}: mismatched {', '.join(changed)}; collect under a new --run")
+
+
+def code_commit() -> str:
+    """The checkout's commit, marked when a tracked file differs from it."""
+    commit = bench.head_commit(siblings.REPO)
+    if commit is None:
+        return voters.UNSTATED
+    command = ["git", "-C", str(siblings.REPO), "status", "--porcelain", "--untracked-files=no"]
+    changed = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    return commit if changed.returncode == 0 and not changed.stdout.strip() else f"{commit}+changes"
+
+
+# ── collecting ────────────────────────────────────────────────────────────────
 
 
 def probability(p: Any) -> float:
@@ -70,146 +369,155 @@ def probability(p: Any) -> float:
     return float(p)
 
 
-def unpack(reply: Any, asked: dict[str, Any]) -> dict[str, float]:
+def unpack(reply: Any, asked: Mapping[str, Any]) -> dict[str, float]:
     answers = reply.get("answers") if isinstance(reply, dict) else None
     if not isinstance(answers, dict) or answers.keys() != asked.keys():
         raise ValueError("incomplete answer set")
-    return {k: probability(a.get("noul") if isinstance(a, dict) else None) for k, a in answers.items()}
+    return {k: probability(answers[k].get("noul") if isinstance(answers[k], dict) else None) for k in asked}
 
 
-class Endpoint:
-    """Direct connections only. Never follow redirects or pass the hosted credential to a local model."""
-
-    def __init__(self, voter: str, port: int):
-        self.voter = voter
-        self.cost = 0.0
-        self.headers = {"Content-Type": "application/json"}
-        self.conn: http.client.HTTPConnection
-        if voter in HOSTED:
-            self.conn = http.client.HTTPSConnection("openrouter.ai", timeout=60)
-            self.headers["Authorization"] = "Bearer " + os.environ["OPENROUTER_API_KEY"]
-            self.route = "/api/alpha/decisions"
-            self.model = os.environ["OPENROUTER_DECISION_MODEL"].strip()
-            if not self.model:
-                raise ValueError("empty hosted model")
-            self.revision = ""
-        elif voter in KEV:
-            self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
-            self.route = "/v1/systemone"
-            self.model = "kev-latest"
-            self.revision = f"jaredpalmer/{voter}@v1.0"
-            models = self.request("/v1/models").get("models")
-            if (
-                not isinstance(models, list)
-                or not models
-                or not isinstance(models[0], dict)
-                or models[0].get("run") != self.revision
-            ):
-                raise ValueError("wrong Kev checkpoint")
-        else:
-            raise ValueError("unknown endpoint")
-
-    def request(self, route: str, body: bytes | None = None) -> dict:
-        for attempt in range(4):
-            try:
-                self.conn.request("POST" if body else "GET", route, body, self.headers)
-                response = self.conn.getresponse()
-                raw = response.read(65537)
-                if len(raw) > 65536:
-                    raise ValueError("oversized response")
-                if response.status == 200:
-                    value = files.loads(raw)
-                    if not isinstance(value, dict):
-                        raise ValueError("invalid response")
-                    return value
-                if response.status not in (429, 500, 502, 503, 504):
-                    raise ValueError(f"decision endpoint HTTP {response.status}")
-            except (OSError, http.client.HTTPException):
-                if attempt == 3:
-                    raise
-            self.conn.close()
-            time.sleep(2**attempt)
-        raise ValueError("decision endpoint unavailable")
-
-    def predict(self, name: str, state: str, asked: dict) -> dict:
-        if self.voter in HOSTED and name not in ("golden", "long", "intent"):
-            raise ValueError("refused nonpublic set")
-        reply = self.request(self.route, json.dumps({"model": self.model, "state": state, "questions": asked}).encode())
-        if self.voter in HOSTED:
-            revision = reply.get("model")
-            if (
-                not isinstance(revision, str)
-                or not (revision == self.model or revision.startswith(self.model + "-"))
-                or (self.revision and self.revision != revision)
-            ):
-                raise ValueError("unexpected hosted model")
-            self.revision = revision
-            usage = reply.get("usage")
-            if not isinstance(usage, dict) or not files.is_number(usage.get("cost")) or usage["cost"] < 0:
-                raise ValueError("invalid cost")
-            self.cost += usage["cost"]
-        return reply
+def first_study_holds(folder: Path, job: Job, rows: Sequence[bench.Row], revision: str) -> bool:
+    """Whether the first study's file already answers this job. One that answers something else is refused."""
+    raw = files.read_capped(folder / job.first_file, SHEET_CAP) if job.first_file else None
+    if raw is None:
+        return False
+    record = files.loads(raw)
+    same = isinstance(record, dict) and record.get("digest") == digest([rows, job.asked()])
+    if not same or (revision and record.get("revision") != revision):
+        raise ValueError(f"{job.first_file}: mismatched inputs or revision; collect under a new --run")
+    return True
 
 
-class Laya:
-    cost = 0.0
-
-    def __init__(self, voter: str, device: str):
-        base = paths.laya_dir()
-        self.model, path = registry.resolve_model(base, WORK.surface, "served" if voter == "laya-served" else "english")
-        if voter == "laya-served" and path is None:
-            raise ValueError("no fine-tune served")
-        self.revision = infer.checkpoint_digest(self.model, path)
-        self.router = infer.open_router(base, device, {"english": None, self.model: path})
-
-    def predict(self, name: str, state: str, asked: dict) -> dict:
-        return self.router.predict(state, asked, model="english" if name == "intent" else self.model)
-
-
-def collect(voter: str, private: bool, port: int, device: str, folder: Path) -> None:
-    sets = datasets(private, voter in HOSTED)
-    if any((folder / f"{voter}-{name}.json").exists() for name in sets):
-        raise ValueError("existing results for this voter, choose a new --run")
-    client = Laya(voter, device) if voter in LAYA else Endpoint(voter, port)
-    for name, rows in sets.items():
-        asked = questions(name)
-        results = []
-        for i, (_, state, _) in enumerate(rows):
+def collect_job(client: voters.Voter, job: Job, rows: Sequence[bench.Row], folder: Path, commit: str) -> int:
+    """Asks every row of the job that has no answer yet, and returns how many it asked."""
+    asked = job.asked()
+    # A hosted voter's revision is empty until it has answered once.
+    known = {key: value for key, value in client.identity(job.dataset, asked).items() if value}
+    if first_study_holds(folder, job, rows, known.get("revision", "")):
+        return 0
+    found = fingerprint(job, rows)
+    raws = getattr(rows, "raws", None) or [None] * len(rows)
+    path = folder / job.file
+    with data.open_private(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"{path.name}: another collect is writing it") from None
+        sheet = read_sheet(path)
+        os.ftruncate(handle.fileno(), sheet.end)
+        header, done = sheet.header, len(sheet.answers)
+        if header is not None:
+            refuse_changed(path.name, header, {**found, **known})
+        if done == len(rows):
+            return 0
+        if done and not isinstance(client, voters.Hosted):
+            client.predict(job.dataset, rows[0][1], asked, raws[0])  # warm: a resumed row's time is not a cold start
+        for i in range(done, len(rows)):
             infer.yield_point()
             start = time.perf_counter()
-            scores = unpack(client.predict(name, state, asked), asked)
+            scores = unpack(client.predict(job.dataset, rows[i][1], asked, raws[i]), asked)
             elapsed = (time.perf_counter() - start) * 1000
-            results.append([scores, round(elapsed, 2)])
+            lines = []
+            if i == done:
+                identity = client.identity(job.dataset, asked)
+                if header is None:
+                    lines.append({**found, **identity, "commit": commit})
+                else:
+                    refuse_changed(path.name, header, identity)
+                    if sheet.commits[-1] != commit:
+                        lines.append({"commit": commit})
+            lines.append({"i": i, "p": scores, "ms": round(elapsed, 2)})
+            handle.write("".join(data.jsonl_line(line) for line in lines))
+            handle.flush()
             if (i + 1) % 50 == 0:
-                print(voter, name, i + 1, flush=True)
-        revision = infer.checkpoint_digest("english", None) if name == "intent" and voter in LAYA else client.revision
-        record = {"voter": voter, "revision": revision, "digest": digest([rows, asked]), "results": results}
-        data.atomic_write_text(folder / f"{voter}-{name}.json", data.jsonl_line(record))
-        print(voter, name, len(rows), "complete, cumulative USD", round(client.cost, 6), flush=True)
-    if isinstance(client, Endpoint):
-        client.conn.close()
+                print(job.voter, job.dataset, job.questions, i + 1, flush=True)
+    return len(rows) - done
+
+
+def voter_entry(config: Mapping[str, Any], voter: str) -> dict[str, Any]:
+    for entry in config["voters"]:
+        if entry["name"] == voter:
+            return entry
+    raise ValueError(f"this study has no voter {voter!r}: {', '.join(entry['name'] for entry in config['voters'])}")
+
+
+def collect(config: dict[str, Any], voter: str, private: bool, port: int, device: str, folder: Path) -> None:
+    """Every answer `voter` still owes this run."""
+    entry = voter_entry(config, voter)
+    sets = datasets(private, entry["kind"] == "hosted", config["datasets"])
+    keep_config(folder, config)
+    commit = code_commit()
+    client = voters.voter_of(entry, port=port, device=device)
+    try:
+        for job in jobs_of(config, entry, list(sets)):
+            asked = collect_job(client, job, sets[job.dataset], folder, commit)
+            of = f"{len(sets[job.dataset])} rows, {asked} asked now, cumulative USD {client.cost:.6f}"
+            print(voter, job.dataset, job.questions, f"r{job.repeat}", of, flush=True)
+    finally:
+        client.close()
+
+
+def status_lines(folder: Path, config: Mapping[str, Any]) -> list[str]:
+    """How far each file of the run is, and what every hosted request so far has cost. Reads no dataset."""
+    lines = [f"study {config['name']} · config {digest(config)[:12]}"]
+    for entry in config["voters"]:
+        for job in jobs_of(config, entry):
+            first = files.read_capped(folder / job.first_file, SHEET_CAP) if job.first_file else None
+            if first is not None:
+                answered, revision = f"{len(files.loads(first)['results'])} answered", "the first study's file"
+            else:
+                sheet = read_sheet(folder / job.file)
+                if sheet.header is None:
+                    continue
+                answered, revision = f"{len(sheet.answers)} of {sheet.header['rows']}", sheet.header["revision"]
+            lines.append(f"  {job.voter:<16} {job.dataset:<8} {job.questions:<8} r{job.repeat}  {answered}  {revision}")
+    if len(lines) == 1:
+        lines.append("  nothing collected yet")
+    spent = voters.Spend(voters.spend_path(paths.laya_dir())).total()
+    return [*lines, f"  hosted requests, every run: {spent:.4f} of {voters.BUDGET_USD:.2f} USD"]
+
+
+def command(args: argparse.Namespace) -> int:
+    """`laya-lab study collect | report | status`. 0 done · 1 stopped or refused, with the reason."""
+    from laya_lab import decision_report
+
+    try:
+        folder = run_folder(args.run)
+        config = run_config(folder, getattr(args, "study", None))
+        if args.study_verb == "collect":
+            collect(config, args.voter, args.private, args.port, args.device, folder)
+        elif args.study_verb == "status":
+            print("\n".join(status_lines(folder, config)))
+        else:
+            decision_report.study_report(folder, config, private=args.private, cut=args.cut, as_json=args.json)
+    except (ValueError, OSError, files.SourceError) as error:
+        print(f"[laya-lab] study {args.study_verb}: {infer.why_line(error)}")
+        return 1
+    return 0
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=[*VOTERS, "report"])
+    config = read_config(FIRST)
+    parser = argparse.ArgumentParser(description="The first study's own command. The full one: laya-lab study --help")
+    parser.add_argument("action", choices=[*sorted(entry["name"] for entry in config["voters"]), "report"])
     parser.add_argument("--private", action="store_true", help="Include operator holdout for local voters only")
-    parser.add_argument("--port", type=int, default=8009)
+    parser.add_argument("--port", type=int, default=KEV_PORT)
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "mps", "cuda"])
     parser.add_argument("--run", default="first")
     parser.add_argument("--cut", type=float, help="Open-work threshold for the offline report")
     args = parser.parse_args()
     if not args.run.isalnum():
         parser.error("use an alphanumeric run name")
-    folder = paths.laya_dir() / "evals" / "decisions" / args.run
+    folder = run_folder(args.run)
+    config = run_config(folder)
     if args.action == "report":
         from laya_lab.decision_report import report
 
-        report(folder, datasets(args.private, False), args.cut)
+        report(folder, config, datasets(args.private, False, config["datasets"]), args.cut)
     else:
         if args.cut is not None:
             parser.error("--cut only applies to report")
-        collect(args.action, args.private, args.port, args.device, folder)
+        collect(config, args.action, args.private, args.port, args.device, folder)
 
 
 if __name__ == "__main__":

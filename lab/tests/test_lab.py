@@ -232,6 +232,7 @@ def test_every_command_tightens_the_store_first(tmp_path, monkeypatch, capsys):
         "teacher-kappa": [],
         "intent-bench": [],
         "rack": [],
+        "study": ["status", "--run", "trial"],
         "question-challenger": ["agent_open_work", "--version", "3"],
     }
     assert set(argv) == set(cli.COMMANDS)

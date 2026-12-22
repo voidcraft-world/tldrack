@@ -29,6 +29,8 @@
     laya-lab registry migrate          # a v1 models.json → v2, nothing served changes (every write runs it too)
     laya-lab registry register agent_open_work <checkpoint folder> --as challenger   # never touches what is served
     laya-lab teacher-kappa             # gpt-oss:20b labels the Sonnet + operator keys; κ vs both (teacher_local.py)
+    laya-lab study collect --run trial2 --study roster --voter rules   # one voter's answers, resumable (decisions.py)
+    laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
@@ -294,6 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     verdict.add_argument("suite", choices=sorted(TURN_SUITES))
     add_nightly_pack(commands)
     add_teacher_kappa(commands)
+    add_study(commands)
     intent = commands.add_parser(
         "intent-bench", help="the intent question against the ? rule: the public suite and the operator's READ / DONE grades"
     )
@@ -302,6 +305,26 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # ── blocks: each its own parsers and commands ─────────────────────────────────
+
+
+def add_study(commands: Any) -> None:
+    """The decision study's own commands, each a verb of `study` (decisions.py owns them)."""
+    verbs = commands.add_parser("study", help="one set of questions put to many voters, resumable").add_subparsers(
+        dest="study_verb", required=True
+    )
+    collect = verbs.add_parser("collect", help="ask one voter every row it has not answered in this run")
+    report = verbs.add_parser("report", help="score a run's answers offline: misses, checked turns, then the rest")
+    status = verbs.add_parser("status", help="how far each voter is, and what hosted requests have cost")
+    for verb in (collect, report, status):
+        verb.add_argument("--run", required=True, help="the run's name, letters and digits; its folder keeps the study's config")
+    for verb in (collect, report):
+        verb.add_argument("--private", action="store_true", help="also the operator's sets; a hosted voter refuses them")
+    collect.add_argument("--voter", required=True, help="a voter of the study's config")
+    collect.add_argument("--study", help="lab/studies/<name>.json, or a path to a config (default: the run's own, else first)")
+    collect.add_argument("--port", type=int, default=8009, help="where kev.serve answers on loopback (default 8009)")
+    collect.add_argument("--device", default="auto", help=DEVICE_HELP)
+    report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
+    report.add_argument("--json", action="store_true", help="the aggregates as JSON")
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -488,6 +511,7 @@ def reads_only(args: argparse.Namespace) -> bool:
     return (
         (args.command == "retrain" and args.owed)
         or args.command in ("status", "verdict", "bench")
+        or (args.command == "study" and args.study_verb in ("report", "status"))
         or (args.command == "registry" and args.registry_verb == "show")
         or (args.command == "teacher-kappa" and (args.check or args.verdict_json))
     )
@@ -731,6 +755,13 @@ def cmd_challenger(args, base):
 #: Legacy (step 6.8): a command's name before 0.1.0 (its parser's alias), dispatched as the new one.
 LEGACY_COMMANDS = {"fleet": "rack"}
 
+
+def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
+    from laya_lab.decisions import command
+
+    return command(args)
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "status": cmd_status,
     "export-coordinator": cmd_export_coordinator,
@@ -762,6 +793,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "needs-you": cmd_needs_you,
     "teacher-kappa": cmd_teacher_kappa,
     "intent-bench": cmd_intent_bench,
+    "study": cmd_study,
 }
 
 

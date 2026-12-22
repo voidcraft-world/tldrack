@@ -268,36 +268,49 @@ by `laya_lab/stack.py` — see the note there.
 ## Hosted models, Kev and Laya on the same decisions
 
 Run from `lab/`. This opt-in study is separate from `bench`, the verifier card and promotion.
-Use a fresh alphanumeric run name per experiment. The models can run one at a time.
 
 ```bash
-uv run python -m laya_lab.decisions laya-base --run study1 --private
-uv run python -m laya_lab.decisions laya-served --run study1 --private
+uv run laya-lab study collect --run study1 --study roster --voter rules --private
+uv run laya-lab study collect --run study1 --voter laya-served --private
 
-# Start the corresponding Kev server before each collection.
-uv run python -m laya_lab.decisions kev-0.8b --run study1 --private
-uv run python -m laya_lab.decisions kev-4b --run study1 --private
+# Start the Kev server of that size before its collection.
+uv run laya-lab study collect --run study1 --voter kev-4b --private
 
-# Optional paid requests to OpenRouter with OPENROUTER_API_KEY in the environment.
-OPENROUTER_DECISION_MODEL="${REFERENCE_MODEL}" uv run python -m laya_lab.decisions reference --run study1
-OPENROUTER_DECISION_MODEL="${PRIMARY_MODEL}" uv run python -m laya_lab.decisions hosted --run study1
-uv run python -m laya_lab.decisions report --run study1 --private
+# Paid requests to OpenRouter, with OPENROUTER_API_KEY in the environment. Public sets only.
+uv run laya-lab study collect --run study1 --voter hosted-kev-4b
+OPENROUTER_MODEL_1_16="${MODEL_ID}" uv run laya-lab study collect --run study1 --voter hosted-1.16
+
+uv run laya-lab study status --run study1
+uv run laya-lab study report --run study1 --private      # --json for the aggregates, --cut for another ⚠️ cut
 ```
+
+- **A study is a config**, `studies/<name>.json`: its voters, question sets, datasets and repeats. The run's folder
+  keeps the config and its digest, so a run never mixes two. A config that names something of this machine (a Kev
+  fine-tune's folder in the laya store, say) stays out of the repository: give `--study` its path.
+- **Voters**: a Laya checkpoint by alias or folder name, Kev by size or local folder, a hosted model, any other
+  loopback `/v1/systemone` server, the TF-IDF floor and the rack's own rules. The last two answer the open-work
+  question alone.
+- **Datasets**: `golden`, `long` and `intent` are public. With `--private`, `heldout` has the operator's labels and
+  `merged` has Sonnet's with the operator's on top, both without any row the served checkpoint trained on. A private
+  row carries its stratum, the operator's grade and a hash of the conversation it came from, in memory only.
+- **A killed collection resumes.** Each answer is written as it comes, and a second `collect` asks only the rest. The
+  file's first line is its fingerprint: model revision, runtime, precision, device, questions, ordered rows and code
+  commit. If anything but the commit differs, the collection is refused: use a new run name. That includes a changed
+  holdout.
+- **Hosted requests stop at 5 USD**, over every run together. `<data>/laya/evals/decisions/spend.jsonl` has one line
+  per request, charged at its most before it is sent. The file and the reasons: `laya_lab/decision_voters.py`.
+- **Private rows never leave.** A hosted voter refuses `--private` before it opens a connection, and a digest in
+  `laya_lab/decisions.py` pins the public cases it may send. Review any change before updating that pin.
+- **The report** follows § The win rule: misses, then skippable turns checked, each with its interval, then AUC and the
+  ⚠️ counts. A Laya checkpoint's ✅ is drawn at its own cut and every other system's at the code's.
+
+The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
+`python -m laya_lab.decisions <voter> | report`, still works and its files are still read.
 
 Start [Kev](https://github.com/jaredpalmer/kev) from its own checkout with
 `uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b@v1.0 --port 8009`.
-Substitute `kev-0.8b` or `kev-9b` for the other sizes. The client checks the run name on loopback.
-Use a trusted local server for the operator holdout. Omit `--private` everywhere for a public study
-and skip `laya-served` without a registered fine-tune.
-
-Set `PRIMARY_MODEL` and `REFERENCE_MODEL` to the two OpenRouter decision model IDs to compare.
-Each hosted command sends the rendered states and questions of the reviewed public suites to the
-OpenRouter decisions endpoint. A digest in `laya_lab/decisions.py` pins them before the first call.
-Review any change before updating that pin. The client refuses `--private` for both hosted commands. Only local voters can add the
-current operator holdout. Each collection keeps a private file per set under
-`<data>/laya/evals/decisions/<run>/` with probabilities, timings, revision and an ordered input digest.
-The offline report refuses changed inputs and prints aggregate JSON. Recollect under a fresh run name
-if the holdout changes. No weights or live thresholds change.
+Substitute `kev-0.8b` for the other size. The client checks the run name on loopback.
+Skip `laya-served` and `tfidf-floor` without a registered fine-tune. No weights or live thresholds change.
 
 The open-work test uses 200 invented closings. A separate provisional test uses the 24 long cases at
 v5 so every model sees the opening. One request asks the original question and six more about

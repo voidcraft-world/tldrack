@@ -1,0 +1,16 @@
+{
+  "name": "first",
+  "about": "The first study: one request asks the served question and six more. A run with no config of its own is read as this one.",
+  "voters": [
+    {"name": "laya-base", "kind": "laya", "model": "english"},
+    {"name": "laya-served", "kind": "laya", "model": "served"},
+    {"name": "kev-0.8b", "kind": "kev", "size": "0.8b"},
+    {"name": "kev-4b", "kind": "kev", "size": "4b"},
+    {"name": "kev-9b", "kind": "kev", "size": "9b"},
+    {"name": "reference", "kind": "hosted", "model_env": "OPENROUTER_DECISION_MODEL"},
+    {"name": "hosted", "kind": "hosted", "model_env": "OPENROUTER_DECISION_MODEL"}
+  ],
+  "question_sets": {"panel": ["q", "approval", "failed", "promised", "asking", "read", "blocked"]},
+  "datasets": ["golden", "long", "intent", "heldout"],
+  "repeats": 1
+}
