@@ -7,10 +7,14 @@ from __future__ import annotations
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import TCPServer
 
 import pytest
 
@@ -21,7 +25,7 @@ from laya_lab import cli, infer, kev_server
 FAKE_SERVE = """
 import argparse, json, os, pathlib, signal, sys, time
 from http.server import BaseHTTPRequestHandler
-from socketserver import TCPServer
+import uvicorn
 mode = pathlib.Path("FAKE").read_text()
 ap = argparse.ArgumentParser()
 for flag in ("--run", "--host", "--port"): ap.add_argument(flag)
@@ -41,7 +45,21 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.reply({"model": "kev-latest", "answers": {name: {"type": "noul", "noul": 0.9} for name in body["questions"]}})
-TCPServer((a.host, int(a.port)), H).serve_forever()
+uvicorn.run(H, host=a.host, port=int(a.port))
+"""
+#: What `BOOTSTRAP` uses of uvicorn, over a plain handler class. Its own `run` would bind a port: that is a failure here.
+FAKE_UVICORN = """
+from socketserver import TCPServer
+def run(app, **_): raise SystemExit("it bound a port of its own")
+def Config(app): return app
+class Server:
+    def __init__(self, app): self.app = app
+    def run(self, sockets):
+        server = TCPServer(("127.0.0.1", 0), self.app, bind_and_activate=False)
+        server.socket.close()
+        server.socket = sockets[0]
+        server.server_activate()
+        server.serve_forever()
 """
 
 
@@ -70,6 +88,7 @@ def fake(tmp_path, monkeypatch, hub):
         (folder / "kev").mkdir(parents=True)
         (folder / "kev" / "__init__.py").touch()
         (folder / "kev" / "serve.py").write_text(FAKE_SERVE, encoding="utf-8")
+        (folder / "uvicorn.py").write_text(FAKE_UVICORN, encoding="utf-8")
         (folder / "FAKE").write_text(mode, encoding="utf-8")
         (folder / ".venv" / "bin").mkdir(parents=True)
         (folder / ".venv" / "bin" / "python").symlink_to(sys.executable)
@@ -124,6 +143,59 @@ def test_the_server_gets_no_token_and_no_kev_setting(lab, fake, monkeypatch):
     env = json.loads((folder / "env.json").read_text())
     assert not {"KEV_API_KEY", "INVENTED_TOKEN"} & env.keys()
     assert "HF_HUB_OFFLINE" not in env, "the weights are not on disk here, so the Hub must be reachable"
+
+
+def test_nobody_else_can_take_the_port_while_it_starts_or_after_a_crash(lab, fake):
+    server = kev_server.start(lab.base, fake("crash"), kev_server.resolve_target("0.8b"))
+    try:
+        port = server.bound.getsockname()[1]
+        for _moment in ("starting", "crashed"):
+            with socket.socket() as other, pytest.raises(OSError):
+                other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                other.bind(("127.0.0.1", port))
+            server.proc.wait(20)
+    finally:
+        server.stop()
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", port))
+
+
+def test_a_proxy_setting_never_sees_a_text(lab, fake, monkeypatch):
+    """The proxy named here refuses every connection, so an answer means the request went straight to the server."""
+    fake("ok")
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    assert kev_server.run(lab.base, "0.8b") == 0
+
+
+def test_a_redirect_is_refused_not_followed():
+    hits = []
+
+    class Redirects(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None: ...
+
+        def do_POST(self) -> None:
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_error(500)
+
+    with TCPServer(("127.0.0.1", 0), Redirects) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            router = infer.EndpointRouter(f"http://127.0.0.1:{server.server_address[1]}")
+            with pytest.raises(ValueError, match="HTTP 302"):
+                router.predict("invented", {"q": {"type": "noul"}})
+        finally:
+            server.shutdown()
+    assert hits == ["/v1/systemone"]
 
 
 def test_a_server_that_names_another_run_is_stopped(lab, fake, monkeypatch):

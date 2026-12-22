@@ -238,6 +238,18 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an HTTPError: a loopback server never gets to name another host."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+#: The one opener for a loopback server. urllib's own reads `http_proxy` and the system's proxy settings, which would
+#: hand the operator's text to the proxy.
+LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
 class EndpointRouter:
     """Any `/v1/systemone` server (another local model, a future fine-tune), shaped like `laya.Router`
     so `predict_noul` — and every command built on it — scores it unchanged. Loopback only.
@@ -260,7 +272,7 @@ class EndpointRouter:
             body["model"] = self.model
         request = urllib.request.Request(self.url, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as reply:
+            with LOOPBACK_OPENER.open(request, timeout=self.timeout) as reply:
                 payload = json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise ValueError(f"{self.url} answered HTTP {error.code}") from None

@@ -14,6 +14,8 @@
 - **Loopback, and nothing of the operator's goes along.** The states are the operator's own closing messages. The server
   binds 127.0.0.1, gets an environment of `ENV_KEPT` names only (no token, no `KEV_*` setting), and runs with the Hub
   offline once its weights are on disk.
+- **Its port is never anyone else's.** This process binds the port, the child serves on that very socket (`BOOTSTRAP`),
+  and this process keeps it until `stop`: no other program can answer there, before the server is up or after a crash.
 - **It takes its turn.** The checkout is made first, then the gpu slot is held for as long as the server lives
   (`infer.hold_device`), and a caller's rows pause for the live rack like any lab job's. A command that already
   holds the slot keeps it when Kev stops.
@@ -95,13 +97,17 @@ ENV_KEPT = (
     "https_proxy",
 )
 
-#: Runs `kev.serve` as its own `python -m` would, after starting a thread that ends the process when stdin closes.
+#: Runs `kev.serve` as its own `python -m` would, with two changes: a thread ends the process when stdin closes, and
+#: uvicorn serves on the inherited socket (the first argument) where kev.serve asks it to bind a host and port.
 BOOTSTRAP = """\
-import os, runpy, sys, threading
+import os, runpy, socket, sys, threading
 def watch():
     while os.read(0, 1): pass
     os._exit(0)
 threading.Thread(target=watch, daemon=True).start()
+bound = socket.socket(fileno=int(sys.argv.pop(1)))
+import uvicorn
+uvicorn.run = lambda app, **_: uvicorn.Server(uvicorn.Config(app)).run(sockets=[bound])
 runpy.run_module("kev.serve", run_name="__main__", alter_sys=True)
 """
 
@@ -357,6 +363,7 @@ class KevServer:
     run: str
     proc: subprocess.Popen[bytes]
     log: Path
+    bound: socket.socket
 
     def router(self) -> infer.EndpointRouter:
         return infer.EndpointRouter(self.url)
@@ -370,9 +377,8 @@ class KevServer:
 
     def named_runs(self) -> list[str] | None:
         """The runs `/v1/models` names; None while nothing answers there."""
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(f"{self.url}/v1/models", timeout=READY_REQUEST_S) as reply:
+            with infer.LOOPBACK_OPENER.open(f"{self.url}/v1/models", timeout=READY_REQUEST_S) as reply:
                 payload = json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise KevError(f"{self.name}: /v1/models answered HTTP {error.code}") from None
@@ -408,33 +414,38 @@ class KevServer:
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     self.proc.wait(STOP_TIMEOUT_S)
         finally:
+            self.bound.close()
             if self.proc.stdin is not None:
                 self.proc.stdin.close()
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind((LOOPBACK, 0))
-        return probe.getsockname()[1]
-
-
 def start(base: Path, checkout: Path, target: Target) -> KevServer:
-    """kev.serve for `target`, not yet ready. A port another process takes first ends the server, which `wait_ready` says."""
-    port = free_port()
+    """kev.serve for `target`, not yet ready, on a loopback port this process has bound for it."""
     log = base / VOTERS_DIRNAME / LOG_NAME
     env = {**kept_env(), **MODEL_ENV, "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
     if weights_cached(target):
         env["HF_HUB_OFFLINE"] = "1"
-    argv = [str(checkout / ".venv" / "bin" / "python"), "-c", BOOTSTRAP]
+    bound = socket.socket()
+    bound.bind((LOOPBACK, 0))  # not listening: until the server does, a connection is refused, not left hanging
+    port = bound.getsockname()[1]
+    argv = [str(checkout / ".venv" / "bin" / "python"), "-c", BOOTSTRAP, str(bound.fileno())]
     argv += ["--run", target.run, "--host", LOOPBACK, "--port", str(port)]
     with open_private(log, "w") as out:
         try:
             proc = subprocess.Popen(
-                argv, cwd=checkout, env=env, stdin=subprocess.PIPE, stdout=out, stderr=out, start_new_session=True
+                argv,
+                cwd=checkout,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=out,
+                start_new_session=True,
+                pass_fds=(bound.fileno(),),
             )
         except OSError as error:
+            bound.close()
             raise KevError(f"{target.name} did not start ({type(error).__name__})") from None
-    return KevServer(target.name, f"http://{LOOPBACK}:{port}", target.run, proc, log)
+    return KevServer(target.name, f"http://{LOOPBACK}:{port}", target.run, proc, log, bound)
 
 
 @contextlib.contextmanager
