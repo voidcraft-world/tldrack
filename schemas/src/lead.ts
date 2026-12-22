@@ -254,7 +254,9 @@ export function lead_review_choice_issue(choice: LeadReviewChoice, { synced_at, 
 
 /**
  * Why a chosen review was not started: nothing was sent and no call was used. The unavailable ones:
- * REVIEW_UNAVAILABLE_REASONS. `calls_used`: `calls_max` was reached. `plan_changed`: the plan no longer has the step.
+ * REVIEW_UNAVAILABLE_REASONS. `calls_used`: `calls_max` was reached, or this target already had a review and the calls
+ * left are kept for chosen targets still waiting for their first. `plan_changed`: the plan no longer has the step, or the
+ * bridge no longer has the plan.
  * `ambiguous_step`: the delivered work cannot be tied to one chosen step.
  */
 export const LEAD_REVIEW_SKIP_REASONS = [...REVIEW_UNAVAILABLE_REASONS, 'calls_used', 'plan_changed', 'ambiguous_step'] as const;

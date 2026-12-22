@@ -127,6 +127,8 @@ from tldrack.lead.merge import (
 )
 from tldrack.lead.models import LeadModels, pair_error, renamed
 from tldrack.lead.names import lead_name
+from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice
+from tldrack.lead.reviews import LeadReviews
 from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
@@ -170,6 +172,7 @@ from tldrack.lead.tells import (
 )
 from tldrack.launch_pick import AGENT_KINDS
 from tldrack.rack_script.trial import SPAWN_RUNNER_OFF
+from tldrack.review_service import UNAVAILABLE
 from tldrack.lead.watcher import (
     ANSWER_EVENTS,
     NEVER_STARTED_SECONDS,
@@ -408,7 +411,10 @@ class LeadService:
         keys: LeadKeys,
         stall_seconds: float = stall.DEFAULT_STALL_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
+        reviews: LeadReviews | None = None,
     ) -> None:
+        # A service built without them (a test) has no reviewer: no launch may name reviews, and none is ever sent.
+        self.reviews = reviews if reviews is not None else LeadReviews(runs, clock=clock)
         self.runs, self.inbox, self.typist, self.gate, self.bridge = runs, inbox, typist, gate, bridge
         self.keys = keys
         self._tells: Tells | None = None
@@ -885,11 +891,12 @@ class LeadService:
         return 200, {"ok": True, **pair}
 
     def verb_launch(self, payload: Mapping[str, Any], _caller: Caller) -> tuple[int, dict]:
-        """`POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?}` — a new LEAD (or a fresh one
+        """`POST /lead/launch {profile, resume?, model?, worker_model?, runner_trial?, reviews?}` — a new LEAD (or a fresh one
         for a run whose lead is gone). Both agent kinds require a subscription. The Claude model pair: a
         RESUME takes its run's, a new lead the request's keys over the standing pair (lead/models.py).
         `runner_trial` (a boolean, default false): launch the lead into the script runner trial, on `/spawn`'s
-        rules; a RESUME takes its run's (runs.py § THE SCRIPT RUNNER TRIAL)."""
+        rules; a RESUME takes its run's (runs.py § THE SCRIPT RUNNER TRIAL). `reviews`: what this lead's run may have
+        reviewed, chosen by the operator from the picked plan (lead/review_choice.py); a RESUME takes its run's."""
         payload = renamed(payload)  # a legacy `crew_model` key (lead/models.py, step 6.8)
         asked_trial = payload.get("runner_trial", False)
         if not isinstance(asked_trial, bool):
@@ -945,6 +952,7 @@ class LeadService:
                 plan_path = plan_ask.path_for_prompt(plan_path, plan_ask.PATH_MAX, "that plan's path", absolute=True)
             except PlanError as err:
                 raise LeadError(f"{err}. Start the coordinator without a plan and name it yourself") from err
+        approval = self._launch_reviews(payload, plan_path)
         # A resumed run's boundary rides in the new lead's first line; an unrecorded one is asked for below.
         scope = brief.scope_words(run.get("scope"), self._scope_question(run)) if run is not None else None
         # A RESUME changes who leads, never the hold (runs.py § A HELD RUN): the new lead hears it in its first line.
@@ -968,7 +976,8 @@ class LeadService:
         if status >= 400:
             self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
-        self.runs.note_lead(lineage["id"], name, profile, runner_trial=runner_trial)
+        self.runs.note_lead(lineage["id"], name, profile, runner_trial=runner_trial, reviews=approval)
+        bound = approval if run is None else run.get("reviews")
         failed: str | None = None
         if run is not None:
             self.runs.set_run(run["id"], lead_session=name, profile=profile)
@@ -985,8 +994,30 @@ class LeadService:
             "run": run["id"] if run else None,
             **pair,
             **trial,
+            **({"reviews": bound["choice"]} if bound is not None else {}),
             **({"scope_ask_failed": failed} if failed else {}),
         }
+
+    def _launch_reviews(self, payload: Mapping[str, Any], plan_path: str | None) -> dict | None:
+        """The approval a launch carries, refused BEFORE any key or session exists, or None: manual only. main.py has
+        checked the decision secret, and `plan_path` is the mirror's, never the request's."""
+        if "reviews" not in payload:
+            return None
+        if payload.get("resume") is not None:
+            raise LeadError("a RESUME keeps its run's reviews: it may not name any")
+        try:
+            choice = clean_choice(payload["reviews"])
+        except ChoiceRefused as err:
+            raise LeadError(f"reviews: {err}") from err
+        if not self.reviews.switched_on():
+            raise LeadError(UNAVAILABLE["off"], 503)
+        mirrored = self.bridge.plan_for_path(plan_path) if plan_path is not None else None
+        if mirrored is None:
+            raise LeadError("reviews are chosen from a plan: name it")
+        why = choice_issue(choice, mirrored)
+        if why is not None:
+            raise LeadError(f"{why}: choose the reviews again", 409)
+        return {"plan_key": mirrored["key"], "choice": choice}
 
     def _launch_trial(self, run: Mapping | None, payload: Mapping[str, Any], asked: bool) -> bool:
         """Whether this launch starts its lead in the script runner trial, refused BEFORE any key or session exists:
@@ -1614,6 +1645,7 @@ class LeadService:
         ):
             raise LeadError("--base must be a branch name on origin")
         repo = self._resolve_repo(payload.get("repo"), row)
+        mirrored = self.bridge.plan_for_path(plan_path)
         run = self.runs.start(
             lead_identity=identity,
             lead_session=caller_session,
@@ -1630,6 +1662,7 @@ class LeadService:
             repo=repo,
             through_wave=payload.get("through_wave"),
             whole_plan=payload.get("whole_plan") is True,
+            plan_key=mirrored["key"] if mirrored is not None else None,
         )
         self._refresh_roles(live)
         # The title is what the lead is about, so it names the rack row (lead/names.py owns why a label).
@@ -1641,11 +1674,22 @@ class LeadService:
             "base": run["base"],
             "repo": run.get("repo"),
             "scope": run["scope"],
-            "text": f"Started {run['id']}. {brief.scope_line(run['scope'])}",
+            "text": " ".join([f"Started {run['id']}. {brief.scope_line(run['scope'])}", *self._reviews_line(run)]),
             "parallel": run["parallel_max"],
             **({"clamped_from": run["clamped_from"]} if run.get("clamped_from") else {}),
             **({"label": label} if label else {}),
+            **({"reviews": run["reviews"]["choice"]} if run.get("reviews") else {}),
+            **({"reviews_unbound": run["reviews_unbound"]} if run.get("reviews_unbound") else {}),
         }
+
+    @staticmethod
+    def _reviews_line(run: Mapping) -> list[str]:
+        """What a starting run's lead hears of the reviews it was launched with; nothing when it was launched with none."""
+        if run.get("reviews"):
+            return [f"Reviews the operator allowed: {choice_words(run['reviews']['choice'])}. They only advise."]
+        if run.get("reviews_unbound"):
+            return [f"No review runs for it: {run['reviews_unbound']}."]
+        return []
 
     def _mirrored_steps(self, run: Mapping) -> int:
         found = self.bridge.plan_for_path(run.get("plan_path"))
@@ -2162,6 +2206,11 @@ class LeadService:
         code, why = decide_close(facts)
         if code is not None:
             return 409, {"ok": False, "code": code, "error": why}
+        report = step.get("report_sha256")
+        delivered_at = (
+            (f"sha256:{report}" if report else None) if step["kind"] == "report" else facts.claim_head or facts.merged_head
+        )
+        self.reviews.notify("close", run, step, delivered_at)
         killed = False
         if facts.live:
             again = self._live().get(step["worker_session"])
@@ -2383,6 +2432,7 @@ class LeadService:
         end = self._gh_end.at = retries.started + MERGE_BUDGET  # every gh call of this thread ends by it (`_gh`)
         sent: tuple[MergeFacts, str, str] | None = None  # (facts, method, head) of a `gh pr merge` that failed
         method: str | None = None
+        told = False  # the review callback hears of one merge once, however often it is tried
         code, why = None, ""  # the last try's refusal, which an exhausted answer keeps
 
         def refuse(status: int, refusal: str, error: str, *, again: str = "", **more: object) -> tuple[int, dict]:
@@ -2452,6 +2502,9 @@ class LeadService:
                         continue
                     return refuse(409, "no_method", why)
             claim = facts.claim_head or ""
+            if not told:
+                told = True
+                self.reviews.notify("merge", run, step, claim)
             if not merge_fits(self._clock(), end):
                 return out_of_time(f"to merge PR {number} and record it")
             hold = self.runs.run(run["id"]).get("hold")
@@ -2906,6 +2959,8 @@ class LeadService:
 
     def verb_end(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run = self._lead(caller, self._live())
+        if self.runs.may_end(run["id"]):
+            self.reviews.notify("end", run)
         ended = self.runs.end(run["id"], payload.get("report"))
         # Nothing still waiting for this run's workers will be wanted: each says so on its receipt (§ A TELL WHILE
         # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
@@ -3218,7 +3273,10 @@ class LeadService:
         if not isinstance(head, str) or not SHA_RE.fullmatch(head):
             raise LeadError("ready needs the full tested commit (the CLI reads HEAD for you)")
         body = {"stage": "ready", "validated": True, "head": head, "title": payload.get("title"), "body": payload.get("body")}
-        return self._report_stage(run, step, body)
+        status, answer = self._report_stage(run, step, body)
+        if status < 400:
+            self.reviews.notify("ready", run, step, head)
+        return status, answer
 
     def _report_stage(self, run: Mapping, step: Mapping, fields: dict) -> tuple[int, dict]:
         if not run.get("group_id"):
@@ -3237,6 +3295,7 @@ class LeadService:
         if not isinstance(text, str):
             raise LeadError("the report text is required (the CLI reads the file)")
         saved = self.runs.save_report(run["id"], step["step_id"], text, self.run_root / run["id"] / "reports")
+        self.reviews.notify("report", run, step, f"sha256:{saved['report_sha256']}")
         return 200, {"ok": True, "report": saved["report_path"]}
 
     # ── reads for the UI, the snapshot and the hooks ──────────────────────────
@@ -3306,6 +3365,8 @@ class LeadService:
                     # The oldest event its lead has not heard and why, and the open COORDINATOR STALLED episode (lead/stall.py).
                     "wake": self._wake_of(run, live),
                     "stalled": self._stalled_view(run["id"]),
+                    # What the operator allowed to be reviewed and what came of it (lead/reviews.py), or null: manual only.
+                    "reviews": self.reviews.view(run),
                 }
             )
         return {"runs": out, **({"models": self.models.view()} if self.models is not None else {})}

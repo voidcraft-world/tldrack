@@ -241,6 +241,16 @@ class ReviewDetail:
         return {"review": self.review.wire() if self.review is not None else None, "report": self.report}
 
 
+#: Ties a new or a found audit to who asked for it (its id, whether it is new), or raises, and then nothing was made.
+Bind = Callable[[sqlite3.Connection, str, bool], None]
+#: Whether an attempt may still be sent, asked with the write that says it was.
+Allowed = Callable[[sqlite3.Connection, str], bool]
+
+
+def _always(_conn: sqlite3.Connection, _audit_id: str) -> bool:
+    return True
+
+
 # ── The store ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 _COLUMNS = (
@@ -258,13 +268,14 @@ def _status(row: sqlite3.Row) -> ReviewStatus:
     return ReviewStatus(**{**fields, **parsed, "target": target, "saves": tuple(parsed["saves"])})
 
 
-def _find(conn: sqlite3.Connection, audit_id: str) -> ReviewStatus | None:
+def find_audit(conn: sqlite3.Connection, audit_id: str) -> ReviewStatus | None:
+    """One audit inside the caller's own transaction: a LEAD run's reviews read theirs with it (lead/reviews.py)."""
     row = conn.execute(f"SELECT {_COLUMNS} FROM review_audits WHERE id = ?", (audit_id,)).fetchone()
     return _status(row) if row is not None else None
 
 
 def _known(conn: sqlite3.Connection, audit_id: str) -> ReviewStatus:
-    found = _find(conn, audit_id)
+    found = find_audit(conn, audit_id)
     if found is None:
         raise ReviewRefused("unknown_review", "no such review")
     return found
@@ -296,6 +307,13 @@ def _checked_model(model: str) -> str:
     return model
 
 
+def _checked_request(target: Mapping[str, str], label: str, model: str) -> dict[str, str]:
+    """The target of a first attempt, once everything it is stored with is held to its bounds."""
+    _need(1 <= len(label) <= AUTHOR_NAME_MAX, f"a session's label is 1 to {AUTHOR_NAME_MAX} characters")
+    _checked_model(model)
+    return _checked_target(target)
+
+
 def _new_id() -> str:
     return f"audit-{secrets.token_hex(6)}"
 
@@ -315,9 +333,7 @@ class ReviewStore:
     def reserve(self, target: Mapping[str, str], *, label: str, model: str) -> ReviewWrite:
         """The first attempt at `target`. A target that has an audit, in any state, answers with its newest one: that is what
         a double click, a lost reply and a second page get. `label` is the session's name now."""
-        wanted = _checked_target(target)
-        _need(1 <= len(label) <= AUTHOR_NAME_MAX, f"a session's label is 1 to {AUTHOR_NAME_MAX} characters")
-        _checked_model(model)
+        wanted = _checked_request(target, label, model)
         with self.db.write() as conn:
             newest = _newest(conn, wanted)
             if newest is not None:
@@ -335,6 +351,20 @@ class ReviewStore:
                 return ReviewWrite(newest, changed=False)
             return self._create(conn, before.target, before.label, model, before=before)
 
+    def claim(self, target: Mapping[str, str], *, label: str, model: str, bind: Bind) -> ReviewWrite:
+        """The audit a LEAD run gets for `target`, tied to the run by `bind` in the same transaction, so no attempt is ever
+        there without the call that was reserved for it. An attempt that is alive, or one of this model that has a report,
+        is that audit and costs nothing. Any other one is history, and this makes the next."""
+        wanted = _checked_request(target, label, model)
+        with self.db.write() as conn:
+            newest = _newest(conn, wanted)
+            if newest is not None and (not newest.over or (newest.counts is not None and newest.model == model)):
+                bind(conn, newest.id, False)
+                return ReviewWrite(newest, changed=False)
+            write = self._create(conn, wanted, label, model, before=newest)
+            bind(conn, write.review.id, True)
+            return write
+
     def pin(self, audit_id: str, evidence_digest: str) -> ReviewWrite:
         """The evidence is captured: name it, once."""
         _need(REVIEW_DIGEST_RE.fullmatch(evidence_digest) is not None, "evidence is named by its sha256 digest")
@@ -345,14 +375,17 @@ class ReviewStore:
             _need(audit.evidence_digest is None, "this attempt's evidence is already pinned")
             return _update(conn, audit, evidence_digest=evidence_digest)
 
-    def send(self, audit_id: str) -> ReviewWrite:
+    def send(self, audit_id: str, *, allowed: Allowed = _always) -> ReviewWrite:
         """The reviewer is about to be started. Start it only on `changed: True`: anything else is an attempt that was
-        cancelled meanwhile, or one that somebody already sent."""
+        cancelled meanwhile, or one that somebody already sent. `allowed` is asked in the same transaction, and its no ends
+        the attempt unsent, as `interrupted`."""
         with self.db.write() as conn:
             audit = _known(conn, audit_id)
             if audit.state != "reserved":
                 return ReviewWrite(audit, changed=False)
             _need(audit.evidence_digest is not None, "evidence is pinned before it is sent")
+            if not allowed(conn, audit_id):
+                return ReviewWrite(self._end(conn, audit, NoReportEnd("interrupted")).review, changed=False)
             return _update(conn, audit, state="running", sent_at=float(self.clock()))
 
     def finish(self, audit_id: str, end: ReportEnd | NoReportEnd) -> ReviewWrite:
@@ -401,7 +434,7 @@ class ReviewStore:
 
     def status(self, audit_id: str) -> ReviewStatus | None:
         with self.db.read() as conn:
-            return _find(conn, audit_id)
+            return find_audit(conn, audit_id)
 
     def latest(self, target: Mapping[str, str]) -> ReviewStatus | None:
         """The newest attempt at this exact target: what an offer names."""
@@ -425,7 +458,7 @@ class ReviewStore:
     def detail(self, audit_id: str) -> ReviewDetail:
         with self.db.read() as conn:
             conn.execute("BEGIN")  # one view of the file: a status and its report
-            found = _find(conn, audit_id)
+            found = find_audit(conn, audit_id)
             if found is None:
                 return ReviewDetail(None, None)
             row = conn.execute("SELECT report FROM review_reports WHERE audit = ?", (found.seq,)).fetchone()
@@ -442,7 +475,7 @@ class ReviewStore:
         if held >= REVIEW_STORE_MAX or used + AUDIT_ROOM_BYTES > REVIEW_STORE_MAX_BYTES:
             raise ReviewRefused("full", "the review store has no room for another review")
         audit_id = self.new_id()
-        while _find(conn, audit_id) is not None:
+        while find_audit(conn, audit_id) is not None:
             audit_id = self.new_id()
         at = float(self.clock())
         attempt, rerun_of = (before.attempt + 1, before.id) if before is not None else (1, None)
