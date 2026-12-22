@@ -10,6 +10,10 @@ import './rack-preview-dialog.css';
  * A LEAD whose document is not a tldrack plan (`kind: 'run'`) still gets a card: its run's steps,
  * and the one command that draws the chart.
  *
+ * MARK COMPLETE and REOPEN, on the card and on the opened plan, are the operator's word on the whole
+ * plan: they tick no step. The plan's own page cannot carry the button, because it is confined; the
+ * host sends the press. What the mark is: owned by `bridge/tldrack/plans.py` — see the note there.
+ *
  * It owns no transport and no arithmetic: `plan-client.ts` builds `card` from what the bridge said.
  * The page is framed with no `allow-same-origin`, and the bridge serves it confined besides
  * (`bridge/tldrack/plans.py` `PAGE_POLICY`), so a plan's own markup can reach neither this page nor
@@ -18,7 +22,16 @@ import './rack-preview-dialog.css';
  */
 import './rack-card.css';
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
-import { plan_page_url, pr_label, step_tooltip, STATUS_MARKS, type CardRunStep, type CardStep, type PlanCard } from './plan-client.ts';
+import {
+    plan_page_url,
+    pr_label,
+    step_tooltip,
+    STATUS_MARKS,
+    type CardRunStep,
+    type CardStep,
+    type PlanCard,
+    type PlanCompleteRequest,
+} from './plan-client.ts';
 
 const props = defineProps<{
     card: PlanCard;
@@ -26,7 +39,10 @@ const props = defineProps<{
     /** The page whose REVIEWS section opens a report, empty for this one (`review-basics.ts` `review_address`). Absent
      *  while reviews are off: no report can be read then, so what a run already did is said with no link to it. */
     reviews_at?: string;
+    /** Nothing can service a press. */
+    frozen?: boolean;
 }>();
+const emit = defineEmits<{ complete: [request: PlanCompleteRequest] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
 /** The step the page is open at; `''` is the top of the page, null is closed. */
@@ -60,6 +76,24 @@ function close(): void {
     open_at.value = null;
 }
 watch(() => (props.card.kind === 'plan' ? props.card.plan.key : null), close);
+
+const mark = computed(() => {
+    const completed = plan.value?.offers_completed ?? null;
+    if (completed === null) return null;
+    return completed
+        ? { completed, label: 'MARK COMPLETE', title: 'Mark the whole plan complete. No step is ticked and the file is not touched' }
+        : { completed, label: 'REOPEN', title: 'Clear the complete mark. The steps stand as they are' };
+});
+function press_mark(): void {
+    if (plan.value && mark.value) emit('complete', { key: plan.value.plan.key, completed: mark.value.completed });
+}
+/** The mark in words: when, and how much of the plan it left undone. */
+const marked_words = computed(() => {
+    if (!plan.value || plan.value.completed_at === null) return '';
+    const left = plan.value.owed - plan.value.done;
+    const day = new Date(plan.value.completed_at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
+    return `marked complete ${day}${left > 0 ? ` · ${left} ${left === 1 ? 'step' : 'steps'} not done` : ''}`;
+});
 
 function hue(step: CardStep): Record<string, string> {
     return { '--plan-hue': `var(--plan-m${step.hue})` };
@@ -99,6 +133,9 @@ function now_words(step: CardStep): string {
                     title="Open in a new tab"
                     >↗</a
                 >
+                <button v-if="mark" type="button" class="plan__mark-btn" :disabled="frozen" :title="mark.title" @click.stop="press_mark">
+                    {{ mark.label }}
+                </button>
             </template>
             <template v-else>
                 <span class="plan__title plan__title--plain" :title="card.run.title || card.run.id">
@@ -184,6 +221,7 @@ function now_words(step: CardStep): string {
                 </li>
                 <li v-if="card.more > 0" class="plan__more">and {{ card.more }} more</li>
             </ul>
+            <p v-if="marked_words" class="plan__foot">✓ {{ marked_words }}</p>
             <p v-if="card.run" class="plan__foot" :title="card.run.title || card.run.id">
                 this run · {{ card.run.id }} · {{ card.run.closed }} / {{ card.run.total }} steps closed
             </p>
@@ -220,6 +258,9 @@ function now_words(step: CardStep): string {
         <dialog ref="dialog" class="plan__dialog rack-preview-dialog fui-panel" aria-label="The plan" @close="open_at = null">
             <header>
                 <strong>{{ card.kind === 'plan' ? card.title : '' }}</strong>
+                <button v-if="mark" type="button" class="fui-btn" :disabled="frozen" :title="mark.title" @click="press_mark">
+                    {{ mark.label }}
+                </button>
                 <button type="button" class="fui-btn" @click="close">Close ✕</button>
             </header>
             <iframe v-if="frame_url" :src="frame_url" title="The plan" sandbox="allow-scripts" referrerpolicy="no-referrer" />
@@ -288,6 +329,29 @@ function now_words(step: CardStep): string {
     color: var(--color-accent-green, #93ffd4);
     text-decoration: none;
     padding: 0 2px;
+}
+.plan__mark-btn {
+    flex: none;
+    min-height: 22px;
+    padding: 0 8px;
+    color: inherit;
+    background: none;
+    border: 1px solid rgba(244, 247, 255, 0.22);
+    border-radius: 3px;
+    cursor: pointer;
+    font:
+        0.68rem ui-monospace,
+        'SF Mono',
+        Menlo,
+        monospace;
+    letter-spacing: 0.06em;
+}
+.plan__mark-btn:hover:not(:disabled) {
+    border-color: rgba(244, 247, 255, 0.5);
+}
+.plan__mark-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
 }
 
 .plan__bar {
@@ -516,7 +580,8 @@ function now_words(step: CardStep): string {
         padding: 0 8px 0 5px;
     }
     .plan__title,
-    .plan__out {
+    .plan__out,
+    .plan__mark-btn {
         min-height: 44px;
     }
 }
