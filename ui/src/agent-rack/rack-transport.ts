@@ -87,6 +87,10 @@ export type RackAction =
      *  (`shared-memory-client.ts` `parse_memory_action`). It crosses the transport because the document that
      *  owns the reads is the one that must start and stop them. */
     | 'memory'
+    /** One press in the FINDINGS section, or PROMOTE on a MEMORY row. Session-less; `value` is a JSON `FindingsCommand`,
+     *  never a toggle, and the host's owner reads it itself (`findings-client.ts` `parse_findings_command`). It crosses
+     *  the transport because the document that owns the reads, and the decision secret, is the one that must send. */
+    | 'findings'
     /** One press in the SCRIPT RUNS section. Session-less; `value` is one of `SCRIPT_RUNS_ACTIONS` (open, close,
      *  MORE, a row's close, SOURCE open or close) or `row:<run id>`, never a toggle, and the host's owner reads it
      *  itself (`script-runs-client.ts` `parse_script_runs_action`). It crosses the transport because the document

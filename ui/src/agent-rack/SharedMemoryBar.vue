@@ -12,7 +12,8 @@ import { computed, nextTick, ref, watch } from 'vue';
 
 import { closed_ago } from './closed-client.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
-import type { MemoryAction, MemoryView } from './shared-memory-client.ts';
+import type { FindingsView } from './findings-client.ts';
+import type { MemoryAction, MemoryRow, MemoryView } from './shared-memory-client.ts';
 
 const props = defineProps<{
     memory: MemoryView;
@@ -20,8 +21,10 @@ const props = defineProps<{
     /** A key another section asked to see (SCRIPT RUNS: a key a script touched). The host opens the section on ALL;
      *  this opens the key's row once a read lists it, and scrolls to it. `at` makes a second ask for one key news. */
     reveal?: { key: string; at: number } | null;
+    /** Where a note can be kept as a finding, and what came of the last one. Absent: no FINDINGS, so no PROMOTE. */
+    findings?: FindingsView;
 }>();
-const emit = defineEmits<{ act: [action: MemoryAction] }>();
+const emit = defineEmits<{ act: [action: MemoryAction]; promote: [key: string, rev: number]; show_finding: [id: string] }>();
 
 /** The rows opened to their whole value. A row keeps its place by key, so a newer rev stays open. */
 const expanded = ref<ReadonlySet<string>>(new Set());
@@ -63,6 +66,39 @@ watch([pending, () => props.memory.rows], async ([key]) => {
     await nextTick();
     root.value?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
 });
+
+// ── PROMOTE: keep an observation as a finding ────────────────────────────────
+// Offered inside the opened row, at the rev on screen: what is kept is what the operator read. An observation stays a
+// note until then, and stays one after it.
+
+/** The only keys a finding is made from (`schemas/src/findings.ts` `FINDING_NOTE_PREFIX`; a value import would load it here). */
+const can_promote = (row: MemoryRow): boolean =>
+    props.findings !== undefined && props.findings.count.status !== 'missing' && row.key.startsWith('observations/');
+
+const promoting = computed(() => props.findings?.outcome?.status === 'sending');
+
+/** What came of the last PROMOTE, on its own row. */
+function promoted(row: MemoryRow): { text: string; id?: string } | null {
+    const outcome = props.findings?.outcome;
+    if (!outcome || outcome.action !== 'promote' || outcome.target !== row.key) return null;
+    switch (outcome.status) {
+        case 'sending':
+            return { text: 'Sending…' };
+        case 'done':
+            return { text: `r${outcome.rev} is kept as a finding.`, id: outcome.id };
+        case 'note_conflict':
+            return {
+                text: outcome.current
+                    ? `Not kept: this note is now r${outcome.current.rev}. Read it, then promote that.`
+                    : 'Not kept: this note was removed.',
+            };
+        case 'unknown':
+            // Promoting one rev twice makes one finding (`bridge/tldrack/findings.py`), so a second press is safe.
+            return { text: 'Not confirmed: no answer. Promoting this rev again is safe.' };
+        default:
+            return { text: `Not kept: ${outcome.error}` };
+    }
+}
 
 function toggle_row(key: string): void {
     const next = new Set(expanded.value);
@@ -132,6 +168,27 @@ function toggle_row(key: string): void {
                         <span v-if="!expanded.has(row.key)" class="memory__preview">{{ row.preview }}</span>
                     </button>
                     <pre v-if="expanded.has(row.key)" class="memory__text">{{ row.text }}</pre>
+                    <div v-if="expanded.has(row.key) && can_promote(row)" class="memory__promote">
+                        <button
+                            type="button"
+                            class="rack-panel-action"
+                            :disabled="disabled || promoting"
+                            title="Keep this note, exactly as it stands at this rev, as an open finding"
+                            @click="emit('promote', row.key, row.rev)"
+                        >
+                            PROMOTE r{{ row.rev }}
+                        </button>
+                        <span v-if="promoted(row)" role="status">{{ promoted(row)?.text }}</span>
+                        <button
+                            v-if="promoted(row)?.id"
+                            type="button"
+                            class="rack-panel-action"
+                            :disabled="disabled"
+                            @click="emit('show_finding', promoted(row)!.id!)"
+                        >
+                            SHOW FINDING
+                        </button>
+                    </div>
                 </li>
             </ul>
             <button
@@ -231,6 +288,22 @@ function toggle_row(key: string): void {
     text-overflow: ellipsis;
     white-space: nowrap;
     opacity: 0.8;
+}
+.memory__promote {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+    font-size: 11.5px;
+}
+.memory__promote button {
+    min-height: 24px;
+}
+@media (pointer: coarse) {
+    .memory__promote button {
+        min-height: 40px;
+    }
 }
 .memory__text {
     margin: 2px 0 4px;

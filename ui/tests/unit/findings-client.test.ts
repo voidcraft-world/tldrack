@@ -582,6 +582,30 @@ describe('older findings', () => {
 describe('reading one finding', () => {
     const id = DETAIL.finding!.id;
 
+    test('the checklist of its session is carried as said: a total that moves repaints, and unknown replaces it', async () => {
+        const r = await opened();
+        await r.act({ do: 'read', id });
+        async function reread(progress: object): Promise<number> {
+            const before = r.state.changes;
+            await r.answer('/findings/counts', COUNTS);
+            await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+            await r.answer('/findings', { ...DETAIL, ...progress }, 200, { id });
+            return r.state.changes - before;
+        }
+        const done = (n: number) => ({ progress: { done: n, total: 4, current: null, title: 'Rename' } });
+        await reread(done(3));
+        assert.equal(r.detail().progress?.done, 3);
+        await r.poll();
+        assert.equal(await reread(done(4)), 1);
+        assert.equal(r.detail().progress?.done, 4);
+        await r.poll();
+        await reread({ progress: null });
+        assert.equal(r.detail().progress, null);
+        await r.poll();
+        await reread({});
+        assert.equal('progress' in r.detail(), false);
+    });
+
     test('it is asked for only when read, with its history, and older history on demand', async () => {
         const r = await opened();
         assert.ok(r.log.every((one) => one.query.id === undefined));
