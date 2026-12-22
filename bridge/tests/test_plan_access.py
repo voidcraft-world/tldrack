@@ -311,6 +311,20 @@ def test_forget_drops_the_plan_and_says_when_there_was_none(bridge):
     assert post(port, "/plan/forget", {"key": plan_key("/a/plan.html")}, {"Origin": "https://evil.example"})[0] == 403
 
 
+def test_complete_marks_and_reopens_a_plan_for_the_racks_own_page_only(bridge):
+    port, store, _drafted, _holds = bridge
+    key = store.put("/a/plan.html", base(), None)["key"]
+    status, answer = post(port, "/plan/complete", {"key": key, "completed": True})
+    assert (status, answer) == (200, {"ok": True, "key": key, "completed_at": store.get(key)["completed_at"]})
+    assert answer["completed_at"] is not None
+    assert post(port, "/plan/complete", {"key": key, "completed": False}, {"Origin": "https://evil.example"})[0] == 403
+    assert post(port, "/plan/complete", {"key": key})[0] == 400
+    assert post(port, "/plan/complete", {"key": key, "completed": "false"})[0] == 400
+    assert store.get(key)["completed_at"] == answer["completed_at"]
+    assert post(port, "/plan/complete", {"key": key, "completed": False}) == (200, {"ok": True, "key": key, "completed_at": None})
+    assert post(port, "/plan/complete", {"key": "0" * 16, "completed": True})[0] == 404
+
+
 def test_ask_drafts_the_request_the_bridge_wrote_into_the_named_session(bridge):
     port, _store, drafted, _holds = bridge
     status, answer = post(

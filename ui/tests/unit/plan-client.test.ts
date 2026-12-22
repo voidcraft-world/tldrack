@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 
 import {
     followed_plan,
+    handle_plan_action,
+    parse_plan_complete,
     parse_plans_state,
     plan_card,
     plan_page_url,
@@ -201,6 +203,57 @@ describe('the PLAN card', () => {
     });
 });
 
+describe('MARK COMPLETE and REOPEN', () => {
+    const card_of = (more: Partial<SyncedPlan>) => plan_card({ run: null, own_step: null, plan: synced(more) }) as PlanCardModel;
+
+    test('the card offers the mark, then its undo, and nothing where neither means anything', () => {
+        assert.equal(card_of({}).offers_completed, null, 'a bridge that keeps no mark');
+        assert.equal(card_of({ completed_at: null }).offers_completed, true);
+        assert.equal(card_of({ completed_at: 5 }).offers_completed, false);
+        const { view } = synced();
+        const all_done = { ...view, progress: { ...view.progress, done: 4 } };
+        assert.equal(card_of({ completed_at: null, view: all_done }).offers_completed, null, 'its steps say it already');
+        assert.equal(card_of({ completed_at: 5, view: all_done }).offers_completed, false, 'a mark can always be cleared');
+    });
+
+    test('a marked plan offers no step to start, and still shows the one being worked', () => {
+        assert.deepEqual(card_of({ completed_at: null }).now.map((step) => step.id), ['1.2', '2.1']);
+        assert.deepEqual(card_of({ completed_at: 5 }).now.map((step) => step.id), ['1.2']);
+    });
+
+    test('the value that crossed a transport is read strictly', () => {
+        assert.deepEqual(parse_plan_complete(JSON.stringify({ key: KEY, completed: false, more: 1 })), { key: KEY, completed: false });
+        for (const bad of [undefined, 'null', '{', '[]', JSON.stringify({ key: KEY }), JSON.stringify({ key: '../x', completed: true }), JSON.stringify({ key: KEY, completed: 'true' })]) {
+            assert.equal(parse_plan_complete(bad), null);
+        }
+    });
+
+    test('a press posts the state asked for, says a refusal, and reads the plans again', async () => {
+        const events: string[] = [];
+        const answers = [Response.json({ ok: true }), Response.json({ ok: false, error: 'no such plan on this bridge' }, { status: 404 })];
+        const deps = {
+            base_url: (path: string) => `http://rack.test${path}`,
+            launch_notice: { show: (message: string) => events.push(message) },
+            tick_plans: () => events.push('tick'),
+            fetch_impl: (async (url: unknown, init?: RequestInit) => {
+                events.push(`${String(url)} ${String(init?.body)}`);
+                return answers.shift()!;
+            }) as typeof fetch,
+        };
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(handle_plan_action('plan_complete', JSON.stringify({ key: KEY, completed: true }), deps), true);
+        await settle();
+        assert.deepEqual(events.splice(0), [`http://rack.test/plan/complete {"key":"${KEY}","completed":true}`, 'tick']);
+        handle_plan_action('plan_complete', JSON.stringify({ key: KEY, completed: false }), deps);
+        await settle();
+        assert.deepEqual(events.splice(0).slice(1), ['Plan not reopened: no such plan on this bridge', 'tick']);
+        assert.equal(handle_plan_action('plan_complete', 'nonsense', deps), true);
+        assert.equal(handle_plan_action('select', KEY, deps), false);
+        await settle();
+        assert.deepEqual(events, []);
+    });
+});
+
 describe('the payload', () => {
     test('carries the plans, and a worker row its run and step', () => {
         const row = { ...parse_session_row({ session: 'w-1', state: 'busy', worker: { run: 'R7', step: 'S3' }, lineage: { id: LINEAGE } })!, display: 'busy' as const };
@@ -217,7 +270,7 @@ describe('the payload', () => {
     // The session list stays a list: with no canvas pane the card is not drawn, never moved under the row.
     test('the plan card is drawn in the canvas pane or not at all', () => {
         const source = readFileSync(new URL('../../src/agent-rack/AgentRackComponent.vue', import.meta.url), 'utf8');
-        const at = source.indexOf('<PlanCard :card');
+        const at = source.search(/<PlanCard\s+:card/);
         const teleport = source.slice(source.lastIndexOf('<Teleport', at), at + 120);
         assert.match(teleport, /v-if="row\.focused && plan_view && plan_target"/);
         assert.doesNotMatch(teleport, /row__card|:disabled/);

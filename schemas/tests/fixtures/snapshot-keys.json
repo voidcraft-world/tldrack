@@ -188,6 +188,7 @@
       "/plan/mine",
       "/plan/led",
       "/plan/forget",
+      "/plan/complete",
       "/plan/ask",
       "/checklist/sync",
       "/checklist/tick",

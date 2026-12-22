@@ -2,11 +2,12 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
-import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
+import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
 import { MESSAGE_TERMINAL_FIND } from '../../src/events/messages.ts';
+import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
 // Real Vue tree, synthetic bridge. No network, terminal or host actions leave the test.
@@ -342,6 +343,40 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     post.mockClear();
     await frame.trigger('load');
     expect(post).toHaveBeenCalledWith(find, '*');
+});
+
+test('MARK COMPLETE on the opened plan sends the state asked for, and nothing once the rack is frozen', async () => {
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    const plan = {
+        key: 'bbbbbbbbbbbbbbbb',
+        path: '/work/plan.html',
+        synced_at: 100,
+        followers: ['L-1'],
+        has_page: true,
+        completed_at: null as number | null,
+        plan: vectors.base,
+        view: { wave: {}, status: {}, progress: { done: 1, doing: 0, ready: 3, waiting: 0, dropped: 0, owed: 4 } },
+    };
+    const sessions = [{ ...rows.sessions[0]!, lineage: { id: 'L-1' } }, rows.sessions[1]!] as RackPayload['sessions'];
+    const show = (completed_at: number | null, attached = true) =>
+        update({ sessions, attached, plans: { plans: [{ ...plan, completed_at }] } as RackPayload['plans'] });
+    await show(null);
+    await flushPromises();
+    const slot = view.get('#' + PLAN_SLOT_ID);
+    // On the opened plan too: its own page is confined, so the button sits in the dialog's head.
+    await slot.get('.plan__title').trigger('click');
+    const in_dialog = () => slot.findAll('dialog header button')[0]!;
+    expect(in_dialog().text()).toBe('MARK COMPLETE');
+    send.mockClear();
+    await in_dialog().trigger('click');
+    expect(send).toHaveBeenCalledWith('plan_complete', undefined, JSON.stringify({ key: plan.key, completed: true }));
+    await show(1_764_300_000);
+    expect(in_dialog().text()).toBe('REOPEN');
+    expect(slot.text()).toContain('3 steps not done');
+    await slot.get('.plan__mark-btn').trigger('click');
+    expect(send).toHaveBeenLastCalledWith('plan_complete', undefined, JSON.stringify({ key: plan.key, completed: false }));
+    await show(null, false);
+    expect(slot.get('.plan__mark-btn').attributes('disabled')).toBeDefined();
 });
 
 test('changing Terminal FX never replaces the iframe and the master switch suppresses the layer', async () => {

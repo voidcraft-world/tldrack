@@ -88,6 +88,11 @@ describe('the plan contract', () => {
     assert.equal(parsed.plan.steps.length, 4);
     assert.equal(parsed.view.status['2.1'], 'ready');
     assert.equal(plans_state_schema.safeParse({ plans: [{ ...body.plans[0], key: 'not-a-key' }] }).success, false);
+    // The operator's mark: absent on an older bridge, null while unmarked, else when.
+    assert.equal('completed_at' in parsed, false);
+    for (const completed_at of [null, 1764300001.5]) {
+      assert.equal(plans_state_schema.parse({ plans: [{ ...body.plans[0], completed_at }] }).plans[0]!.completed_at, completed_at);
+    }
   });
 });
 

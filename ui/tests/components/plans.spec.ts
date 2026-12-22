@@ -23,6 +23,14 @@ async function plans(success = true, mirrored: unknown[] = []) {
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const path = new URL(String(input), window.location.href).pathname;
         if (path === '/plans') return Response.json({ plans: mirrored });
+        if (path === '/plan/complete') {
+            const request = JSON.parse(String(init?.body)) as { key: string; completed: boolean };
+            requests.push(request);
+            if (!success) return Response.json({ ok: false, error: 'no such plan on this bridge' }, { status: 404 });
+            const at = mirrored.findIndex((plan) => (plan as { key: string }).key === request.key);
+            mirrored[at] = { ...(mirrored[at] as object), completed_at: request.completed ? 1_764_300_000 : null };
+            return Response.json({ ok: true });
+        }
         if (path === '/launch-directories')
             return Response.json({
                 directories: [
@@ -444,4 +452,32 @@ test('a run whose document is no tldrack plan has its reviews on its card too', 
     await settle();
     expect(view.get('.plan-reviews__head').classes()).toContain('plan-reviews--warn');
     expect(view.get('[data-target="final"] a').attributes('href')).toBe('#review=audit-000000000008');
+});
+
+test('MARK COMPLETE moves an unfinished plan to DONE in one press, and REOPEN brings it back', async () => {
+    const { page, requests } = await plans(true, [{ ...NEW_PLAN, completed_at: null }]);
+    const mark = () => page.get('.plan__mark-btn');
+    expect(mark().text()).toBe('MARK COMPLETE');
+    await mark().trigger('click');
+    await flushPromises();
+    expect(requests).toEqual([{ key: NEW_PLAN.key, completed: true }]);
+    expect(page.get('[role=status]').text()).toContain('Marked new.html complete');
+    expect(page.find('section[aria-label="Plans still running"]').exists()).toBe(false);
+    expect(page.get('details').text()).toContain('DONE · 1');
+    expect(page.get('details article').text()).toMatch(/marked complete .+ · 4 steps not done/);
+    expect(mark().text()).toBe('REOPEN');
+    await mark().trigger('click');
+    await flushPromises();
+    expect(requests.at(-1)).toEqual({ key: NEW_PLAN.key, completed: false });
+    expect(page.get('section[aria-label="Plans still running"]').text()).toContain('IN PROGRESS · 1');
+    expect(page.text()).not.toContain('marked complete');
+});
+
+test('a refused mark says why, and a bridge that keeps no mark draws no button', async () => {
+    const { page } = await plans(false, [{ ...NEW_PLAN, completed_at: null }]);
+    await page.get('.plan__mark-btn').trigger('click');
+    await flushPromises();
+    expect(page.get('[role=alert]').text()).toContain('Plan not marked complete: no such plan on this bridge');
+    const older = await plans(true, [NEW_PLAN]);
+    expect(older.page.find('.plan__mark-btn').exists()).toBe(false);
 });
