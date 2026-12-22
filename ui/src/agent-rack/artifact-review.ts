@@ -22,12 +22,18 @@ const TIMEOUT_MS = 15_000;
 const MESSAGE_CHARS = 200;
 
 const percent = z.number().min(0).max(100);
+/** Page text as it can be seen: `comments.py` `_visible` drops the same characters, so the card shows what SEND sends. */
+const page_text = (max: number) =>
+    z
+        .string()
+        .max(max)
+        .transform((text) => text.replace(/\s+/g, ' ').replace(/\p{C}/gu, '').trim());
 const place_schema = z.object({
     kind: z.enum(['page', 'element', 'text', 'spot']),
-    quote: z.string().max(1000).optional(),
+    quote: page_text(1000).optional(),
     tag: z.string().max(40).optional(),
     path: z.string().max(1000).optional(),
-    heading: z.string().max(400).optional(),
+    heading: page_text(400).optional(),
     x: percent.optional(),
     y: percent.optional(),
     line: z.number().int().min(1).optional(),

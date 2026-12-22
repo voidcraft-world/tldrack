@@ -228,7 +228,8 @@ buttons and links do nothing. Unsent notes stay in the browser through a close o
 holds its version until they are sent or removed; a newer one waits behind its own button.
 
 One short comment is typed to the agent as one line, `artifact › my comment on '<file>', "<quote>" (…) → <note>`.
-More, or a note with line breaks, is kept whole in a Markdown file beside the copies, and the line names it.
+More, or a note with line breaks, is kept whole in a Markdown file in the bridge's
+state directory, and the line names it.
 `comments.py` owns the format, which words are the operator's and which the page's, and the queue.
 
 ### Changes

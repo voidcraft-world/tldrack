@@ -9,6 +9,8 @@ test('a viewer message is one of two known shapes, cut to known fields', () => {
     assert.deepEqual(parse_viewer_message({ ...state, note: 'do this' }), state);
     const pick = { type: 'artifact-pick', place: { kind: 'element', quote: 'Hi', path: '#a' } };
     assert.deepEqual(parse_viewer_message({ ...pick, note: 'x', place: { ...pick.place, note: 'x' } }), pick);
+    const hidden = { ...pick, place: { ...pick.place, quote: 'H\u200bi\u202e\u{e0072}\u{e0075}' } };
+    assert.deepEqual(parse_viewer_message(hidden), pick, 'what nobody can see is dropped');
     for (const bad of [
         null, 'artifact-pick', { type: 'artifact-send' }, { ...state, revision: 'x' }, { type: 'artifact-pick' },
         { type: 'artifact-pick', place: { kind: 'script' } },

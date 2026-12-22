@@ -14,7 +14,7 @@ end it early and pass for the operator's note.
 
 ── ONE LINE, OR A FILE THE LINE NAMES ─────────────────────────────────────
 Whatever is typed is one line (`send-keys -l` sends a newline as Enter). One short comment is that
-line. Anything longer goes whole into `<shelf>/comments-<hash>.md` and the line names the file, the
+line. Anything longer goes whole into a private file and the line names the file, the
 shape of the bridge's long plan request (bridge/tldrack/plan_ask.py § A LONG REQUEST IS A FILE owns
 why). A path goes into a prompt only through `prompt_path`: that module's § A PATH IN A PROMPT IS A
 PATH IN A SHELL, copied because a plugin cannot import the host.
@@ -24,9 +24,8 @@ A canvas answer waits in memory for ten minutes, because it answers a question t
 review does not: the operator reads for a while, usually while the agent works, so its comments wait
 for the agent's next free moment up to `MAX_AGE_SECONDS`, in order, and in a file, so a bridge
 restart loses none. That file is typed into an agent as the operator, so it is kept in the bridge's
-state directory (`paths.py` `private_dir`) and never on the shelf, which agents write to. It holds the
-review's text as well, and the shelf's copy is written as the line is typed, over whatever is there.
-This keeps out an agent confined to its folders; one with a shell of its own can drive tmux anyway. When it is safe to type: owned by delivery.py — see the note there. The key is the
+state directory (`paths.py` `private_dir`) and never on the shelf, which agents write to. The
+review files sit beside it, as the bridge's own long requests do. This keeps out an agent confined to its folders; one with a shell of its own can drive tmux anyway. When it is safe to type: owned by delivery.py — see the note there. The key is the
 tmux session's own id (`paths.py`), so a new agent wearing an old name never gets them.
 """
 
@@ -41,7 +40,6 @@ import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from agent_canvas import tmux as tmux_mod
 from agent_canvas.artifacts import ARTIFACT_ID, REVISION, ArtifactStore, atomic_write, read_bounded
@@ -58,7 +56,7 @@ GIST_MAX = 100
 MAX_AGE_SECONDS = 24 * 3600
 FILE_KEEP_SECONDS = 30 * 24 * 3600
 MAX_WAITING = 20
-MAX_QUEUE_BYTES = 8 * 1024 * 1024
+MAX_QUEUE_BYTES = 512 * 1024
 #: Every typed line starts with this, and a kept one that does not is not ours.
 LINE_HEAD = "artifact › "
 
@@ -102,12 +100,19 @@ def _number(value: object, low: float, high: float) -> float | None:
     return min(max(value, low), high)
 
 
+def _visible(text: object) -> str:
+    """Page text without what nobody sees: direction marks, zero-width and tag characters can hide a sentence from
+    the operator's card and still reach the agent. The card drops the same ones (`artifact-review.ts`)."""
+    spaced = " ".join(text.split()) if isinstance(text, str) else ""
+    return "".join(char for char in spaced if not unicodedata.category(char).startswith("C"))
+
+
 def _place(value: object) -> dict:
     if not isinstance(value, dict) or value.get("kind") not in KINDS:
         raise CommentError("a comment has no place")
     place: dict = {"kind": value["kind"]}
     for name, limit in PLACE_TEXT.items():
-        text = one_line(value.get(name), limit)
+        text = one_line(_visible(value.get(name)), limit)
         if text:
             place[name] = text
     x, y = _number(value.get("x"), 0, 100), _number(value.get("y"), 0, 100)
@@ -206,29 +211,42 @@ def review_text(row: dict, revision: str, notes: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def keep_review(text: str) -> str:
+    """Keep one review as a file only the bridge writes, and answer its path, fit for a prompt."""
+    root = private_dir()
+    data = text.encode()
+    path = root / "reviews" / f"{hashlib.sha256(data).hexdigest()[:16]}.md" if root else None
+    named = prompt_path(path) if path else None
+    if path is None or named is None:
+        raise CommentError("the rack cannot keep a longer review here: send one short comment at a time")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    atomic_write(path, data)
+    cutoff = time.time() - FILE_KEEP_SECONDS
+    for other in path.parent.glob("*.md"):
+        if other != path and other.stat().st_mtime < cutoff:
+            other.unlink(missing_ok=True)
+    return named
+
+
 @dataclass(frozen=True)
 class Waiting:
-    """One review not typed yet. `line` is all that is ever typed; `review` is the file it names, "" for none."""
+    """One review not typed yet. `line` is all that is ever typed."""
 
     artifact: str
     count: int
     line: str
     at: float
-    review: str
 
 
 def _waiting(value: object) -> Waiting | None:
-    if not isinstance(value, dict) or set(value) != {"artifact", "count", "line", "at", "review"}:
+    if not isinstance(value, dict) or set(value) != {"artifact", "count", "line", "at"}:
         return None
     artifact, count, line, at = value["artifact"], value["count"], value["line"], _number(value["at"], 0, 1e12)
-    review = value["review"]
     if not isinstance(artifact, str) or not ARTIFACT_ID.fullmatch(artifact) or at is None:
         return None
     if not isinstance(count, int) or not isinstance(line, str) or one_line(line, 2000) != line:
         return None
-    if not line.startswith(LINE_HEAD) or not isinstance(review, str):
-        return None
-    return Waiting(artifact, count, line, at, review)
+    return Waiting(artifact, count, line, at) if line.startswith(LINE_HEAD) else None
 
 
 class CommentDesk:
@@ -273,19 +291,6 @@ class CommentDesk:
             self._queue.pop(key, None)
             self._why.pop(key, None)
 
-    def _review_path(self, key: str, text: str) -> Path:
-        name = f"comments-{hashlib.sha256(text.encode()).hexdigest()[:16]}.md"
-        return self._store.directory(key, create=True) / name
-
-    def _write_review(self, key: str, text: str) -> None:
-        path = self._review_path(key, text)
-        directory = path.parent
-        atomic_write(path, text.encode())
-        cutoff = time.time() - FILE_KEEP_SECONDS
-        for other in directory.glob("comments-*.md"):
-            if other != path and other.stat().st_mtime < cutoff:
-                other.unlink(missing_ok=True)
-
     # -- sending ------------------------------------------------------------
     def submit(self, key: str, artifact_id: object, revision: object, raw_notes: object) -> tuple[int, dict]:
         """`POST /artifacts/comment`: 200 typed · 202 waiting. The commented version becomes what CHANGES
@@ -297,19 +302,16 @@ class CommentDesk:
         if session is None:
             return 410, {"error": "the session that made this file is gone"}
         row = self._store.mark(key, artifact_id, revision, revision)
-        line, review = inline_line(row, notes), ""
+        line = inline_line(row, notes)
         if line is None:
-            review = review_text(row, revision, notes)
-            path = prompt_path(self._review_path(key, review))
-            if path is None:
-                raise CommentError("the canvas folder's path cannot be written into a prompt: send one short comment at a time")
+            path = keep_review(review_text(row, revision, notes))
             first = one_line(notes[0]["note"], GIST_MAX)
             count = "1 comment" if len(notes) == 1 else f"{len(notes)} comments"
             line = (
                 f"{LINE_HEAD}{count} from me on {_named(row)} → read '{path}', act on each one, "
                 f"then reply by number (the first begins: {first})"
             )
-        entry = Waiting(row["id"], len(notes), one_line(line, 2000), self._clock(), review)
+        entry = Waiting(row["id"], len(notes), one_line(line, 2000), self._clock())
         with self._typing:
             with self._lock:
                 waiting = [*self._queue.get(key, []), entry]
@@ -331,11 +333,6 @@ class CommentDesk:
         pane = self._tmux.capture(session)
         row = self._host.session_rows().get(session, {})
         action, why = decide_delivery(row.get("state"), row.get("message"), pane, vouched=True)
-        if action == "send" and entries[0].review:
-            try:
-                self._write_review(key, entries[0].review)
-            except (OSError, ValueError):
-                action, why = "queue", "the review file could not be written"
         if action == "send" and not self._tmux.type_line(session, entries[0].line):
             action, why = "queue", "tmux refused the keys"
         with self._lock:

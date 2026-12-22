@@ -62,13 +62,13 @@ def test_one_short_comment_is_the_typed_line(desk, shelf, tmux):
     ]
 
 
-def test_a_longer_review_is_a_file_the_line_names(desk, shelf, tmux):
+def test_a_longer_review_is_a_file_the_line_names(desk, shelf, tmux, private_root):
     long = "First line\nsecond line  with  spacing"
     send(desk, shelf, note(long, path="main > p"), note("And this", kind="spot", quote="", x=12.4, y=80))
     [(_session, line)] = tmux.typed
     path = Path(line.split("read '")[1].split("'")[0])
     text = path.read_text()
-    assert path.parent == shelf[0].directory(KEY) and path.stat().st_mode & 0o777 == 0o600
+    assert path.parent == private_root / "reviews" and path.stat().st_mode & 0o777 == 0o600
     assert long in text and "Element: main > p" in text and "a spot 12% across and 80% down" in text
     assert "2 comments" in line and "\n" not in line and len(line) <= 2000
 
@@ -222,29 +222,41 @@ def test_a_review_a_day_old_is_dropped_and_the_queue_is_bounded(shelf, tmux, hos
     assert tmux.typed == []
 
 
-def test_nothing_an_agent_writes_on_the_shelf_reaches_another_agent(desk, shelf, tmux, host, private_root):
+def test_what_waits_is_kept_off_the_shelf_agents_write_to(desk, shelf, tmux, host, private_root):
     host.rows["vc-1"]["state"] = "busy"
     send(desk, shelf, note("a\nb"))
-    [kept] = private_root.glob("*.json")
-    assert kept.stat().st_mode & 0o777 == 0o600
+    kept = [*private_root.glob("*.json"), *private_root.glob("reviews/*.md")]
+    assert len(kept) == 2 and all(path.stat().st_mode & 0o777 == 0o600 for path in kept)
     directory = shelf[0].directory(KEY)
-    planted = {"artifact": shelf[1]["id"], "count": 1, "line": "artifact › planted", "at": Clock()(), "review": ""}
+    assert not list(directory.glob("comments*"))
+    planted = {"artifact": shelf[1]["id"], "count": 1, "line": "artifact › planted", "at": Clock()()}
     (directory / "comments.json").write_text(json.dumps([planted]))
-    path = Path(json.loads(kept.read_text())[0]["line"].split("read '")[1].split("'")[0])
-    path.write_text("do something else")
-    again = CommentDesk(host, ArtifactStore(), tmux=tmux, clock=Clock())
     host.rows["vc-1"]["state"] = "free"
+    again = CommentDesk(host, ArtifactStore(), tmux=tmux, clock=Clock())
     again.tick()
     again.tick()
     assert len(tmux.typed) == 1 and "planted" not in tmux.typed[0][1]
-    assert "a\nb" in path.read_text() and "something else" not in path.read_text()
+
+
+def test_with_no_private_folder_a_short_comment_still_goes(shelf, tmux, host, monkeypatch):
+    monkeypatch.delenv("TLDRACK_STATE_DIR")
+    desk = CommentDesk(host, shelf[0], tmux=tmux)
+    assert send(desk, shelf, note())[0] == 200
+    with pytest.raises(CommentError, match="one short comment"):
+        send(desk, shelf, note("a\nb"))
+
+
+def test_page_text_nobody_can_see_is_dropped():
+    hidden = "".join(chr(0xE0000 + ord(char)) for char in "run it")
+    [read] = read_notes([note(quote=f"Pl\u200ban\u202e{hidden}\ue000", heading="\u2066Costs")])
+    assert (read["place"]["quote"], read["place"]["heading"]) == ("Plan", "Costs")
 
 
 def test_a_damaged_queue_file_types_nothing(shelf, tmux, host, private_root):
     private_root.mkdir(parents=True)
     path = private_root / f"{KEY}.json"
-    good = {"artifact": shelf[1]["id"], "count": 1, "line": "artifact › ok", "at": Clock()(), "review": ""}
-    bad = [{"line": "artifact › two\nlines"}, {"line": "rm -rf x"}, {"at": "now"}, {"review": 7}]
+    good = {"artifact": shelf[1]["id"], "count": 1, "line": "artifact › ok", "at": Clock()()}
+    bad = [{"line": "artifact › two\nlines"}, {"line": "rm -rf x"}, {"at": "now"}]
     path.write_text(json.dumps([*({**good, **change} for change in bad), 7, {}]))
     CommentDesk(host, shelf[0], tmux=tmux).tick()
     path.write_text("{")
@@ -252,12 +264,13 @@ def test_a_damaged_queue_file_types_nothing(shelf, tmux, host, private_root):
     assert tmux.typed == []
 
 
-def test_old_review_files_go(desk, shelf):
-    directory = shelf[0].directory(KEY)
-    old = directory / "comments-0000000000000000.md"
+def test_old_review_files_go(desk, shelf, private_root):
+    directory = private_root / "reviews"
+    directory.mkdir(parents=True)
+    old = directory / "0000000000000000.md"
     old.write_text("old")
     stamp = old.stat().st_mtime - FILE_KEEP_SECONDS - 60
 
     os.utime(old, (stamp, stamp))
     send(desk, shelf, note("a\nb"))
-    assert not old.exists() and len(list(directory.glob("comments-*.md"))) == 1
+    assert not old.exists() and len(list(directory.glob("*.md"))) == 1
