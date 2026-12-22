@@ -87,11 +87,12 @@ jobs:
         # Never fails here: the judge below reads what this run wrote. `timeout` turns a hang into a
         # failure the judge can count, inside the job's own ceiling. The reporters ride in NODE_OPTIONS:
         # npm puts arguments after the script's file glob, where `node --test` reads them as more files.
-        # 420 s: the twelve journeys before `lead-review` took 240 to 285 s on `main` in December 2026.
+        # 360 s: before `lead-review` the journeys took 218 to 285 s in eight runs on `main` (December 2026). With the
+        # slowest setup of those runs (65 s), the 120 s below and the end (7 s) it is 552 of the job's 600; 420 is not.
         run: |
           mkdir -p "$RESULTS"
           set +e
-          NODE_OPTIONS="$REPORTERS=$RESULTS/journeys.xml" timeout 420 npm run test:e2e
+          NODE_OPTIONS="$REPORTERS=$RESULTS/journeys.xml" timeout 360 npm run test:e2e
           echo "$?" > "$RESULTS/journeys.exit"
       - name: markdown-sanitize.test.ts, its browser half
         working-directory: ui
