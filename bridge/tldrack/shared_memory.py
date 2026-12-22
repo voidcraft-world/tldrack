@@ -39,7 +39,7 @@ import re
 import sqlite3
 import time
 from urllib.parse import parse_qs
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -278,6 +278,12 @@ def _row(conn: sqlite3.Connection, scope: MemoryScope, key: str) -> sqlite3.Row 
     ).fetchone()
 
 
+def read_record(conn: sqlite3.Connection, scope: MemoryScope, key: str) -> MemoryRecord | None:
+    """The record as `conn` sees it, for a caller that must read it inside its own transaction (findings.py `promote`)."""
+    row = _row(conn, scope, _key(key))
+    return _record(row) if row is not None else None
+
+
 class MemoryStore:
     """Shared memory in rack.sqlite. Every method validates its own arguments: the route's checks are the first fence,
     not the only one."""
@@ -287,10 +293,8 @@ class MemoryStore:
         self.clock = clock
 
     def get(self, scope: MemoryScope, key: str) -> MemoryRecord | None:
-        key = _key(key)
         with self.db.read() as conn:
-            row = _row(conn, scope, key)
-        return _record(row) if row is not None else None
+            return read_record(conn, scope, key)
 
     def list(
         self, scope: MemoryScope, *, prefix: str = "", limit: int = MEMORY_LIST_DEFAULT, before: int | None = None
@@ -391,6 +395,8 @@ def _check_rev(key: str, if_rev: int, row: sqlite3.Row | None) -> None:
 
 #: A query's integer: plain decimal, no sign, no leading zero (the wire's `QUERY_INT_RE`).
 _QUERY_INT_RE = re.compile(r"0|[1-9][0-9]{0,15}")
+#: More parameters than any read takes; past it the query is refused unread.
+_QUERY_FIELDS_MAX = 8
 _GET_PARAMS = frozenset({"scope", "key"})
 _LIST_PARAMS = frozenset({"scope", "prefix", "limit", "before"})
 _WRITE_FIELDS = {"set": frozenset({"op", "scope", "key", "if_rev", "value"}), "rm": frozenset({"op", "scope", "key", "if_rev"})}
@@ -424,34 +430,35 @@ def _scope_kind(kind: object) -> str:
     return kind
 
 
+def query_fields(query: str, ints: Collection[str] = ()) -> dict[str, str | int]:
+    """A query string's parameters (no `?`), the twin of the wire's `query_fields`: one in `ints` that is a plain
+    decimal integer becomes a number, anything else stays text for the field's own check to refuse. ValueError on a
+    parameter named twice, or on more of them than any read takes."""
+    params = parse_qs(query, keep_blank_values=True, max_num_fields=_QUERY_FIELDS_MAX)
+    if any(len(values) != 1 for values in params.values()):
+        raise ValueError("a parameter named twice")
+    raw = {name: values[0] for name, values in params.items()}
+    return {name: int(text) if name in ints and _QUERY_INT_RE.fullmatch(text) else text for name, text in raw.items()}
+
+
 def read_request(query: str) -> MemoryRead:
     """A read from its query string (no `?`). Every parameter at most once; a key with a prefix, a limit or a cursor
     matches neither request and is refused, never guessed at."""
     try:
-        params = parse_qs(query, keep_blank_values=True, max_num_fields=len(_LIST_PARAMS) + 1)
+        raw = query_fields(query, ("limit", "before"))
     except ValueError:
-        raise _invalid("a read names scope and key, or scope and at most prefix, limit and before") from None
-    if any(len(values) != 1 for values in params.values()):
-        raise _invalid("a read names each parameter once")
-    raw = {name: values[0] for name, values in params.items()}
+        raise _invalid("a read names each parameter once: scope and key, or scope and at most prefix, limit and before") from None
     names = set(raw)
     if "scope" not in names or not (names <= _GET_PARAMS if "key" in names else names <= _LIST_PARAMS):
         raise _invalid("a read names scope and key, or scope and at most prefix, limit and before")
     scope = _scope_kind(raw["scope"])
     if "key" in raw:
         return MemoryRead(scope, key=_key(raw["key"]))
-    numbers: dict[str, int] = {}
-    for name, low, high in (("limit", 1, MEMORY_LIST_MAX), ("before", 1, MEMORY_REV_MAX)):
-        if name in raw:
-            text = raw[name]
-            if not _QUERY_INT_RE.fullmatch(text):
-                raise _invalid(f"{name} is an integer from {low} to {high}")
-            numbers[name] = _int(name, int(text), low, high)
     return MemoryRead(
         scope,
         prefix=_prefix(raw.get("prefix", "")),
-        limit=numbers.get("limit", MEMORY_LIST_DEFAULT),
-        before=numbers.get("before"),
+        limit=_int("limit", raw.get("limit", MEMORY_LIST_DEFAULT), 1, MEMORY_LIST_MAX),
+        before=_int("before", raw["before"], 1, MEMORY_REV_MAX) if "before" in raw else None,
     )
 
 
