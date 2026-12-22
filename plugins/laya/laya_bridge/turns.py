@@ -16,6 +16,12 @@ THE RULE. Two texts are one turn when all of these hold:
   everything that was kept of it: its length when both recorded one, its end, and its opening when both openings start
   at the same place. A text that was not cut is never matched by its end alone: "Done." is not the end of anything, and
   a closing paragraph every report shares does not make the reports one.
+A HOLD ASKS LESS (`hold`). The bridge pairs the last reply with the newest prompt, so a turn judged again after `/model`
+was typed, or any prompt not answered yet, carries that one: one reply, two requests. What is held must stay held then,
+so with the conversation known and the same reply the request has no say. It holds a few turns too many, which costs
+nothing. Counting turns needs the strict rule, and which message each verdict was on (laya-lab `study_draw.py`
+`one_each`).
+
 WHAT IT CANNOT TELL. Two cut replies whose openings start at different places (a version 2 to 4 state of a message past
 its tail, against a 5 or 6) in one conversation, with one of them from before 2026-12-06, when a row began to record its
 message's length: only their ends are left to compare, some 400 characters of them, and they are taken as one turn.
@@ -285,11 +291,12 @@ def _after_code(said: Said) -> set[str]:
     return {CODE_MARK.split(view.end)[-1].strip() for view in said.views if CODE_MARK.search(view.end)}
 
 
-def same(one: Said, other: Said) -> bool:
-    """Are the two texts one turn (the module note: THE RULE)? Symmetric, and pure."""
-    if one.conversation and other.conversation and one.conversation != other.conversation:
+def same(one: Said, other: Said, *, hold: bool = False) -> bool:
+    """Are the two texts one turn (the module note: THE RULE; `hold`: A HOLD ASKS LESS)? Symmetric, and pure."""
+    placed = bool(one.conversation and other.conversation)
+    if placed and one.conversation != other.conversation:
         return False
-    if one.request and other.request and not _same_request(one.request, other.request):
+    if not (hold and placed) and one.request and other.request and not _same_request(one.request, other.request):
         return False
     lengths = {said.chars for said in (one, other) if said.chars is not None}
     if len(lengths) > 1:
@@ -335,14 +342,14 @@ class Index:
         for place in dict.fromkeys(_filed(said)):
             self._places.setdefault(place, {}).setdefault(said.conversation or None, []).append(said)
 
-    def matches(self, said: Said) -> list[Said]:
-        """Every text here that is the same turn as `said`, itself included when it is here."""
+    def matches(self, said: Said, *, hold: bool = False) -> list[Said]:
+        """Every text here that is the same turn as `said` (`same`), itself included when it is here."""
         found: dict[int, Said] = {}
         for place in dict.fromkeys(_filed(said)):
             talks = self._places.get(place, {})
             near = [talks.get(said.conversation, ()), talks.get(None, ())] if said.conversation else talks.values()
             for other in chain.from_iterable(near):
-                if id(other) not in found and same(said, other):
+                if id(other) not in found and same(said, other, hold=hold):
                     found[id(other)] = other
         return list(found.values())
 

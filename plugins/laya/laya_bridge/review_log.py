@@ -33,15 +33,18 @@ last. Both have their own `answer_id`, so UNDO takes either back. What a FLIP di
 DRAW. The record that a blind study was drawn (`study.py` owns why it is here): `draw` rows, written by
 `laya-lab study draw` beside the draw file, name the draw, that file's digest and every key it drew. The keys of a
 large draw take several rows (`part` of `parts`, `KEYS_PER_ROW` each), all in one append, and the draw counts from its
-LAST row on: a writer killed before it left no draw (`_draws`), and drawing again under the name is a first draw. The fold holds them in `draws`. No UNDO takes one back:
-a draw that could be undone could be drawn again until it looked right.
+LAST row on: a writer killed before it left no draw (`_draws`), and drawing again under the name is a first draw. The
+fold holds them in `draws`. No UNDO takes one back: a draw that could be undone could be drawn again until it looked
+right.
 
 ABANDON. `abandon` rows, written by `laya-lab study abandon` in the same parts, give a draw up: nothing is dealt from it
 and nothing waits for its file any more. They name every key the draw held at that moment, and those stay held for good,
 so giving up never brings a turn back. No UNDO either.
 
 A FULL LOG is moved aside by hand, and two things live on only in rows of this file: a study, and what the sign-off said
-of a batch. `CARRY_COMMAND` picks out the rows that must come along.
+of a batch. `CARRY_COMMAND` picks out the rows that must come along. The answers stay behind, or the new log would be as
+full as the old one, but they were given beside a verdict: a draw reads them where they are, in any older log inside
+`data/` (`older_logs`).
 
 GREAT EXAMPLES. An `example` row sets a text key's `great_example` flag for future synthetic
 training candidates. The last setting wins; it survives grading and label undo. It is curation,
@@ -358,8 +361,8 @@ def _draws(
     graded: Collection[str],
 ) -> dict[str, DrawRecord]:
     """The `draw` and `abandon` rows as one record per draw. Rows without the last are no draw, unless a blind grade
-    names it and no other rows of it end: then it was whole once. Two digests under one id are a draw nobody can check: its keys are held from both
-    and it is not whole, so no file matches it."""
+    names it and no other rows of it end: then it was whole once. Two digests under one id are a draw nobody can check:
+    its keys are held from both and it is not whole, so no file matches it."""
     found: dict[str, DrawRecord] = {}
     ended = {draw_id for (draw_id, _digest), parts in drawn.items() if _ended(parts.values())}
     for (draw_id, digest), parts in drawn.items():
@@ -395,6 +398,34 @@ def read_draws(base: Path, surface: str) -> tuple[str, dict[str, DrawRecord]]:
 def read_fold(base: Path, surface: str) -> tuple[str, OperatorFold]:
     code, rows, bad = read_operator_source(operator_path(base, surface))
     return code, fold(rows, bad)
+
+
+#: How much of a file is read to tell whether it is an operator log: a few dozen rows.
+LOG_HEAD_BYTES = 64 * 1024
+
+
+def older_logs(base: Path, surface: str) -> list[tuple[Path, str, OperatorFold]]:
+    """Each operator log of `surface` that was moved aside inside `data/` (the module doc: A FULL LOG), its source code
+    and its fold. It is known by its rows, whatever its new name; one with the log's own name in front that shows no row
+    is here too, as `refused`, since it may be one that was packed."""
+    current, found = operator_path(base, surface), []
+    for path in sorted(current.parent.iterdir()) if files.is_real_dir(current.parent) else ():
+        if path.name.startswith(".") or path == current:
+            continue
+        if any(_row_ok(row) and row["surface"] == surface for row in _first_rows(path)):
+            code, rows, bad = read_operator_source(path)
+            found.append((path, code, fold(rows, bad)))
+        elif path.name.startswith(current.stem):
+            found.append((path, files.REFUSED, OperatorFold()))
+    return found
+
+
+def _first_rows(path: Path) -> list[dict]:
+    try:
+        with os.fdopen(files.open_regular(path, os.O_RDONLY), "rb") as handle:
+            return files.parse_jsonl(handle.read(LOG_HEAD_BYTES))[0]
+    except (OSError, files.SourceError):
+        return []
 
 
 def answer_ref(row: Mapping[str, Any]) -> dict:
@@ -674,7 +705,7 @@ def append_many(base: Path, surface: str, written: Sequence[Mapping[str, Any]], 
         carry = (
             f", then {CARRY_COMMAND} <moved> > data/{path.name}" if current.draws or current.signoffs or current.flipped else ""
         )
-        way_out = f"move data/{path.name} aside once laya-lab has read it{carry}"  # whole under envelope.HINT_MAX
+        way_out = f"once laya-lab has read data/{path.name}, rename it inside data/{carry}"  # whole under envelope.HINT_MAX
         raise Refusal(413, "review_full", "The review log is full", way_out)
     try:
         files.append_line(path, (b"\n" if _torn(path) else b"") + b"".join(lines), fsync=True)

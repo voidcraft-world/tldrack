@@ -66,8 +66,9 @@ goes by. It stays so once every turn is graded: closing a study is a decision to
 move or edit the file: the log says what was drawn, so its turns stay held, the deck deals none of them, and every command
 here that reads the labels refuses until the file is back. When it cannot be put back, `laya-lab study abandon <id>`
 gives the draw up: it says how many blind grades there are and asks for the name, then the lab runs again and the draw's
-turns stay held for good. When you move a full operator log aside, bring its study and sign-off rows along with the
-command the refusal prints, or the study reads as never recorded. Only turns that ended a day before the draw are in it. What a
+turns stay held for good. When the operator log is full, rename it inside `data/`, where the next draw still reads
+what was graded in it, and bring its study and sign-off rows along with the command the refusal prints, or the study
+reads as never recorded. Only turns that ended a day before the draw are in it. What a
 draw is: owned by `plugins/laya/laya_bridge/study.py`; which texts are one turn: `turns.py` beside it; what the pool
 leaves out: `laya_lab/study_draw.py` — see the notes there.
 

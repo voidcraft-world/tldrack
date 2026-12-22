@@ -802,6 +802,10 @@ LEDGER_TURNS_SQL = (
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx "
     "WHERE l.method != 'none' AND l.state_key IS NOT NULL"
 )
+LEDGER_PLACES_SQL = (
+    "SELECT l.decision_id, COALESCE(l.thread, l.conversation, l.file_id), COALESCE(m.ts, m.seq) FROM laya_links l "
+    "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' WHERE l.method != 'none'"
+)
 #: Every agent message, linked or not: the texts the export took before the rack judged anything (most of a training
 #: record) are found by their tail's own key. Measured 2026-12-05: a quarter of the long rows linked none, half this.
 LEDGER_MESSAGES_SQL = (
@@ -836,6 +840,25 @@ def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row
     return _ledger_read(
         root, lambda conn: (conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall())
     )
+
+
+def ledger_places(root: Path | None = None) -> dict[str, tuple[Any, float]]:
+    """Which message each linked verdict judged, `{decision_id: (thread, when it was sent)}`: two verdicts on one place
+    judged one reply, whatever prompt each carries. By time and not by position, since a resumed conversation is a new
+    file with the same history in it (tldrack `ledger/laya_links.py`: THE THREAD). Empty for no ledger."""
+    from tldrack.ledger import store
+
+    root = store.ledger_dir() if root is None else root
+    if not (root / store.DB_NAME).is_file():
+        return {}
+    try:
+        conn = store.connect(root, readonly=True)
+        try:
+            return {row[0]: (row[1], row[2]) for row in conn.execute(LEDGER_PLACES_SQL)}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
 
 
 def _keyed_turns(

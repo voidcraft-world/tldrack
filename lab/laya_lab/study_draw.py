@@ -21,6 +21,15 @@ turn), since a turn is graded under one and judged under another. Of a turn's li
 that can be drawn, and the others are counted as `doubled`: one is always kept, so two keys never drop each other. A
 text that could be either of two different turns is no turn of its own and stands for neither (`one_each`).
 
+ONE REPLY UNDER TWO PROMPTS. A turn judged again after another prompt was typed carries that prompt, so its texts look
+like two turns. The session ledger knows which message each verdict judged (`open_work_data.ledger_places`): on one
+message nothing was answered between them, and they are one turn. Without that, only a bare command (`/model`), which
+nothing answers, is taken for no request. And what the operator saw under either prompt counts for both, unless the
+ledger says they were two messages.
+
+AN OLDER LOG. What was graded in an operator log since moved aside was still seen beside its verdict, so every older log
+in `data/` is read too (`review_log.py` `older_logs`); one that does not read refuses the draw.
+
 TRAINED ON is asked of more keys than the ledger has: a training row is the export's text at one question version, and
 that may be a version nobody ever judged live. So each exported text is worked out at every version, and a turn that
 goes by one of those keys goes by them all (`judged_keys`).
@@ -48,6 +57,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -115,13 +125,46 @@ def judged_keys(base: Path) -> dict[str, set[str]]:
     return out
 
 
-def one_each(live: Mapping[str, turns.Said]) -> list[list[str]]:
+#: A command with nothing after it. Most of them (`/model`, `/clear`) are answered by nothing.
+BARE_COMMAND = re.compile(r"/[\w:.-]+")
+#: Which message a verdict judged (`open_work_data.ledger_places`), by its decision id.
+Places = Mapping[str, tuple[Any, float]]
+
+
+def _bare(said: turns.Said) -> bool:
+    return said.request is not None and BARE_COMMAND.fullmatch(said.request.strip()) is not None
+
+
+def _place(said: turns.Said, places: Places) -> tuple[Any, float] | None:
+    return places.get(said.decision_id) if said.decision_id is not None else None
+
+
+def _two_messages(one: turns.Said, other: turns.Said, places: Places) -> bool:
+    here, there = _place(one, places), _place(other, places)
+    return here is not None and there is not None and here != there
+
+
+def _one_turn(one: turns.Said, other: turns.Said, places: Places) -> bool:
+    """Of two texts with one reply (`turns.same` with `hold`): one turn (the module note: ONE REPLY UNDER TWO PROMPTS)?"""
+    here = _place(one, places)
+    if turns.same(one, other) or (here is not None and here == _place(other, places)):
+        return True
+    return (_bare(one) or _bare(other)) and not _two_messages(one, other, places)
+
+
+def one_each(live: Mapping[str, turns.Said], places: Places) -> list[list[str]]:
     """The live keys as turns, newest first within each; `live` is newest first. The texts that know most (whose
     conversation, which request) come first and stand for a turn each; one that knows less joins the turn it matches. One
     that matches several could be any of them, so it is in no list: standing for one, it would take the others along."""
     turn_of, known, found = turns.Index(), {key: at for at, key in enumerate(live)}, {}
-    for key in sorted(live, key=lambda key: (live[key].conversation is None) + (live[key].request is None)):
-        leaders = {said.key for said in turn_of.matches(live[key])}
+
+    def unknowns(said: turns.Said) -> int:
+        return (said.conversation is None) + (said.request is None or _bare(said))
+
+    for key in sorted(live, key=lambda key: unknowns(live[key])):
+        near = [said for said in turn_of.matches(live[key], hold=True) if _one_turn(live[key], said, places)]
+        here = _place(live[key], places)
+        leaders = {said.key for said in near if here is not None and here == _place(said, places)} or {said.key for said in near}
         if not leaders:
             turn_of.add(live[key])
             found[key] = [key]
@@ -145,6 +188,20 @@ def _timeless(data: bytes) -> list[dict[str, Any]]:
     return [row for row in files.parse_jsonl(data)[0] if _is_timeless(row)]
 
 
+def moved_aside(base: Path) -> list[review_log.OperatorFold]:
+    """The operator logs moved aside (the module note: AN OLDER LOG), or a refusal naming one that does not read."""
+    found = review_log.older_logs(base, SURFACE)
+    for path, code, _fold in found:
+        if code != files.OK:
+            raise Refusal(
+                409,
+                "older_log",
+                f"{path.parent.name}/{path.name} looks like an older operator log and does not read ({code}), so nobody can "
+                f"say what was graded in it: unpack it, or move it out of {path.parent.name}/ if it is no log",
+            )
+    return [fold for _path, _code, fold in found]
+
+
 def read_pool(base: Path, addressees: Callable[[], Any], ended: str) -> Pool:
     """The pool now (the module note), from what the deck itself would call a live turn. `ended`: `study.ended_before`."""
     fold = source.require_sources(base)
@@ -153,12 +210,15 @@ def read_pool(base: Path, addressees: Callable[[], Any], ended: str) -> Pool:
         raise Refusal(503, "no_ledger", "the session ledger cannot say who each turn was for: run `tldrack ledger ingest` first")
     items = review_data.snapshot(base, SURFACE).items
     trained, unrecorded = rows.trained_keys(base, source.SPEC.fine_tune)
+    logs = [fold, *moved_aside(base)]
     named = {
-        "graded": fold.labels.keys() | fold.skipped,
-        "seen": fold.seen,
+        "graded": {key for log in logs for key in (*log.labels, *log.skipped, *log.studies)},
+        "seen": {key for log in logs for key in log.seen},
         "golden": source.golden_held(base),
         "trained": trained,
+        "drawn": {key for log in logs for record in log.draws.values() for key in record.keys},
     }
+    places = source.ledger_places()
     stored, versions = stored_turns(base), judged_keys(base)
     metas: dict[str, Mapping[str, Any]] = dict(items.recent)
     live = {}
@@ -186,10 +246,13 @@ def read_pool(base: Path, addressees: Callable[[], Any], ended: str) -> Pool:
     left_out["drawn"] = len(review_data.ledger_keys(base, SURFACE) & items.study.held)
     left_out["undated"] = len(undated_rows(base) - metas.keys() - items.study.held)
     drawable: dict[str, set[str]] = {}
-    found = one_each(live)
+    found = one_each(live, places)
     left_out["doubled"] = len(live) - len(found)
     for keys in found:
-        texts = [said for key in keys for said in (live[key], *stored.matches(live[key]))]
+        texts = [live[key] for key in keys]
+        for one in texts[:]:
+            near = stored.matches(one, hold=True)
+            texts += [said for said in near if turns.same(one, said) or not _two_messages(one, said, places)]
         rule = rule_for(texts)
         if rule is not None:
             left_out[rule] += 1
@@ -339,10 +402,18 @@ def abandon(base: Path, draw_id: str, *, ask: Callable[[str], str] | None = None
         say(
             f"[laya-lab] study abandon: draw {draw_id} has {graded} blind grade{'' if graded == 1 else 's'}, kept in the operator log"
         )
+        found = study.read(base, SURFACE)
+        dealt = [key for key, turn in found.turns.items() if turn.draw == draw_id]
+        if dealt:
+            say(
+                f"[laya-lab] study abandon: nothing is wrong with draw {draw_id}: {len(dealt) - graded} of its {len(dealt)} turns "
+                "are not graded yet, and LAYA REVIEW › BLIND STUDY still deals them"
+            )
         if recorded() is None:
             say("[laya-lab] study abandon: that log has no record of the draw: if it was moved aside, the grades moved with it")
         say(
-            "[laya-lab] study abandon: no more of it is dealt, and its turns stay out of every lane, label, fit and sweep for good"
+            "[laya-lab] study abandon: no more of it is dealt, and its turns stay out of every lane, label, fit and sweep for good. "
+            "There is no undo"
         )
         try:
             typed = (ask or input)(f"Type {draw_id} to give it up: ").strip()

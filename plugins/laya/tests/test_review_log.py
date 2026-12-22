@@ -305,3 +305,21 @@ def test_a_fifo_at_the_lock_is_source_refused(data):
     finished, out = run_bounded(lambda: write(data, answer()))
     assert finished and isinstance(out.get("error"), Refusal)
     assert (out["error"].status, out["error"].code) == (503, "source_refused")
+
+
+def test_a_log_moved_aside_is_known_by_its_rows_and_a_packed_one_by_its_name(data):
+    """What a draw reads beside the current log: a label file, a hidden file and another surface's log are not one."""
+    assert review_log.older_logs(data / "nowhere", SURFACE) == []
+    write(data, answer())
+    path = review_log.operator_path(data, SURFACE)
+    folder, line = path.parent, path.read_text()
+    path.rename(folder / "full.jsonl")
+    write(data, answer(KEY_B))
+    (folder / ".full.jsonl").write_text(line)
+    (folder / "agent-open-work-labels.jsonl").write_text('{"key": "aaaaaaaaaaaaaaaa", "open": true}\n')
+    (folder / "other.jsonl").write_text(line.replace(SURFACE, "agent_turn_intent"))
+    (folder / "a-folder").mkdir()
+    (folder / f"{path.name}.gz").write_bytes(b"\x1f\x8b packed")
+    packed, moved = review_log.older_logs(data, SURFACE)
+    assert (packed[0].name, packed[1], packed[2].seen) == (f"{path.name}.gz", "refused", set())
+    assert (moved[0].name, moved[1]) == ("full.jsonl", "ok") and moved[2].seen == {answer()["key"]}

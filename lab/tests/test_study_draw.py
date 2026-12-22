@@ -18,6 +18,7 @@ from laya_bridge import label_budget, review_data, review_log, rows, study
 from laya_bridge.ledger import Ledger
 from laya_bridge.wire import clean_request
 from tldrack import open_work
+from tldrack.ledger import store as ledger_store
 from tldrack.ledger.addressee import Addressees
 
 from conftest import SURFACE, in_half, synthetic
@@ -374,6 +375,97 @@ def test_four_requests_answered_with_one_sentence_are_four_turns(lab, said):
     assert len(drawn(lab).turns) == 4 and left_out(lab)["doubled"] == 0
 
 
+def link(verdicts):
+    """A session ledger that linked each decision to a message: `{decision_id: (seq, turn)}`, None for no link."""
+    conn = ledger_store.connect(ledger_store.ledger_dir())
+    conn.execute("INSERT INTO files (id, path, source, role, first_seen) VALUES (1, 'a.jsonl', 'claude', 'transcript', 0)")
+    for seq in sorted({seq for seq in verdicts.values() if seq is not None}):
+        conn.execute(
+            "INSERT INTO messages (file_id, seq, role, turn_idx, ts, text) VALUES (1, ?, 'agent', 0, ?, 'x')", (seq, seq)
+        )
+    for decision_id, seq in verdicts.items():
+        conn.execute(
+            "INSERT INTO laya_links (decision_id, file_id, seq, method) VALUES (?, ?, ?, ?)",
+            (decision_id, 1 if seq is not None else None, seq, "id" if seq is not None else "none"),
+        )
+    conn.commit()
+    conn.close()
+
+
+def judged_under(lab, asks, reply="Done, and the checks pass."):
+    return [
+        record(
+            lab,
+            asked(ask, reply),
+            conversation=TALK.format(1),
+            question_version=5,
+            at=datetime(2026, 11, 20 + i, tzinfo=timezone.utc),
+        )
+        for i, ask in enumerate(asks)
+    ]
+
+
+@pytest.mark.parametrize("newer", ["/model", "/effort high", "now the indexes"])
+def test_one_reply_judged_under_a_newer_prompt_is_one_turn(lab, said, newer):
+    """The session ledger says both verdicts judged one message, so nothing was answered between them."""
+    first, again, other = judged_under(lab, ["move the tables", newer, "write the notes"])
+    link({first: 3, again: 3, other: 9})
+    assert draw(lab, said, 2) == 0 and left_out(lab)["doubled"] == 1
+    short = "Done, and the checks pass."
+    assert set(drawn(lab).turns) == {rows.state_key(asked(ask, short)) for ask in (newer, "write the notes")}
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_command_nobody_answers_makes_no_second_turn_without_a_link(lab, said, linked):
+    first, _again = judged_under(lab, ["move the tables", "/model"])
+    if linked:
+        link({first: 3})
+    assert draw(lab, said, 1) == 0 and left_out(lab)["doubled"] == 1
+
+
+@pytest.mark.parametrize(("place", "out"), [(3, True), (None, True), (9, False)])
+def test_a_grade_given_under_a_newer_prompt_is_a_grade_of_the_turn(lab, said, place, out):
+    """Unless the ledger says it was another message, a verdict the operator graded there was on this reply."""
+    first, again = judged_under(lab, ["move the tables", "now the indexes"])
+    link({first: 3, again: place})
+    answered(lab, rows.state_key(asked("now the indexes", "Done, and the checks pass.")))
+    assert draw(lab, said, 1) == (study_draw.REFUSED if out else 0)
+
+
+@pytest.mark.parametrize("name", ["agent-open-work-operator-1.jsonl", "full.jsonl"])
+def test_what_was_graded_in_a_log_moved_aside_is_still_graded(lab, said, name):
+    done, seen, free = synthetic("moved answers", 3)
+    for text in (done, seen, free):
+        record(lab, text)
+    answered(lab, rows.state_key(done))
+    undone = answered(lab, rows.state_key(seen))
+    append(lab, review_log.undo_row(answer_id=undone, at="2026-12-02T00:00:00Z", surface=SURFACE))
+    log = lab.path("data/agent-open-work-operator.jsonl")
+    log.rename(log.with_name(name))
+    assert draw(lab, said, 1) == 0
+    assert set(drawn(lab).turns) == {rows.state_key(free)}
+    assert (left_out(lab)["graded"], left_out(lab)["seen"]) == (1, 1)
+
+
+def test_a_draw_in_a_log_moved_aside_keeps_its_turns(lab, said):
+    for text in synthetic("moved draw", 4):
+        record(lab, text)
+    assert draw(lab, said, 2) == 0
+    before = set(drawn(lab).turns)
+    assert study_draw.abandon(lab.base, "main", ask=lambda _prompt: "main", say=said.append) == 0
+    study.draw_path(lab.base, "main").unlink()
+    log = lab.path("data/agent-open-work-operator.jsonl")
+    log.rename(log.with_name("full.jsonl"))
+    assert draw(lab, said, 2, draw_id="next") == 0 and not set(drawn(lab).turns) & before
+
+
+def test_an_older_log_that_does_not_read_refuses_the_draw(lab, said):
+    record(lab, "one turn that is long enough to be drawn")
+    lab.path("data/agent-open-work-operator.jsonl.gz").write_bytes(b"\x1f\x8b not json")
+    assert draw(lab, said, 1) == study_draw.REFUSED
+    assert "agent-open-work-operator.jsonl.gz" in said[-1] and "graded" in said[-1]
+
+
 @pytest.mark.parametrize("known", ["conversation", "request"])
 def test_a_text_that_could_be_either_of_two_turns_absorbs_neither(lab, said, known):
     """The newest verdict knows less than the two before it. It is another key of one of them, and nobody can say of
@@ -513,6 +605,21 @@ def test_a_draw_whose_grades_moved_with_the_log_is_not_called_ungraded(lab, said
 # -- giving a draw up ------------------------------------------------------------------
 
 
+def append(lab, row):
+    lab.path("data/x")
+    with review_log.writing(lab.base, SURFACE):
+        review_log.append(lab.base, SURFACE, row, review_log.read_fold(lab.base, SURFACE)[1])
+
+
+def answered(lab, key):
+    """An ordinary answer to that key's card, beside its verdict."""
+    answer_id = review_log.new_answer_id()
+    head = {"v": 1, "op": "answer", "answer_id": answer_id, "at": "2026-12-01T00:00:00Z", "by": "operator", "surface": SURFACE}
+    against = {"by": "english", "open": True}
+    append(lab, {**head, "key": key, "answer": "agree", "open": True, "against": against, "laya": None, "stratum": "disagree"})
+    return answer_id
+
+
 def grade(lab, key, draw_id="main", said=True):
     row = review_log.study_row(
         answer_id=review_log.new_answer_id(),
@@ -584,6 +691,21 @@ def test_a_draw_is_given_up_only_by_typing_its_name(lab, said, typed):
 
     assert study_draw.abandon(lab.base, "main", ask=ask, say=said.append) == study_draw.REFUSED
     assert "nothing was written" in said[-1] and len(drawn(lab).turns) == 1
+
+
+def test_giving_up_a_healthy_draw_says_what_is_lost_before_it_asks(lab, said):
+    for text in synthetic("healthy", 3):
+        record(lab, text)
+    assert draw(lab, said, 3) == 0
+    grade(lab, sorted(drawn(lab).turns)[0])
+    asked_after = []
+    assert study_draw.abandon(lab.base, "main", ask=lambda _prompt: asked_after.extend(said) or "", say=said.append)
+    told = " ".join(asked_after)
+    assert "nothing is wrong with draw main" in told and "2 of its 3 turns are not graded yet" in told and "no undo" in told
+    lose(study.draw_path(lab.base, "main"))
+    said.clear()
+    study_draw.abandon(lab.base, "main", ask=lambda _prompt: "", say=said.append)
+    assert "nothing is wrong" not in " ".join(said) and "no undo" in " ".join(said)
 
 
 def test_a_draw_nobody_recorded_can_be_given_up_and_an_unknown_one_cannot(lab, said):

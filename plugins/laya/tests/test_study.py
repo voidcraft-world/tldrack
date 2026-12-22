@@ -402,6 +402,24 @@ def test_another_turn_that_ends_on_the_same_words_is_not_held(tree):
     assert {key for key, _meta in snap(tree).items.recent} == {rows.state_key(elsewhere), rows.state_key(longer)}
 
 
+@pytest.mark.parametrize("harm", [False, True])
+def test_a_drawn_turn_judged_again_under_a_newer_prompt_is_still_held(tree, plugin, harm):
+    """`/model` is typed after the turn ended and the bridge judges it again: the last reply, beside the newest prompt."""
+    [reply] = pick_where("newer prompt", 1)
+    first, again = asked("move the tables", reply), asked("/model", reply)
+    record(tree, first, 0.9, conversation=TALK, version=5)
+    drawn(tree, [first])
+    if harm:
+        study.draw_path(tree.base, "first").unlink()
+    record(tree, again, 0.9, conversation=TALK, version=5)
+    record(tree, asked("/model", "Another reply."), 0.9, conversation=TALK, version=5)
+    twin, other = rows.state_key(again), rows.state_key(asked("/model", "Another reply."))
+    assert snap(tree).items.study.held == {rows.state_key(first), twin}
+    assert [key for key, _meta in snap(tree).items.recent] == [other]
+    assert plugin.study_holds([rows.state_digest(again)]) == {rows.state_digest(again)}
+    assert study.keys_of_draw(tree.base, SURFACE, "first") == {rows.state_key(first), twin}
+
+
 def test_an_export_made_after_the_draw_is_held_with_the_label_it_brings(tree):
     [reply] = pick_where("late export", 1, sample=True)
     state = asked("move the tables", reply)
@@ -805,6 +823,7 @@ def test_a_full_log_says_how_its_study_and_its_sign_offs_come_along(tree, plugin
     assert (status, body["code"]) == (413, "review_full")
     command = body["hint"].partition("then ")[2]
     assert command.endswith(f"> data/{path.name}"), "whole, not clipped"
+    assert "inside data/" in body["hint"], "where the next draw reads its answers"
     moved = path.rename(path.with_name("moved.jsonl"))
     pick = shlex.split(command.partition(" <moved>")[0])
     path.write_bytes(subprocess.run([*pick, str(moved)], capture_output=True, check=True).stdout)

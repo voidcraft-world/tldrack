@@ -32,7 +32,7 @@ its mark, and the operator would grade it with that mark in mind. What else is l
 ONE TURN, SEVERAL KEYS. What makes two texts one turn: owned by turns.py — see the note there. `also` holds the turn's
 other keys as the draw found them. A turn gets new ones later: a newer question version judges it again, an export
 copies it out. So `held` is worked out at every read, over every text the store has now (`_held_now`), and is never
-only what the file names.
+only what the file names. It asks less than the draw did (`turns.py`: A HOLD ASKS LESS).
 
 WHILE A STUDY IS OPEN, which is from its draw on: a drawn key is dealt by no other lane, answered by no other
 door, labelled by no model (laya-lab `open_work_data.py` `label`), and held out of every retrain, sweep and PROMOTE
@@ -140,7 +140,7 @@ class Study:
 
     def holds(self, said: identity.Said) -> bool:
         """Is this text a drawn turn's?"""
-        return said.key in self.held or bool(self.seeds.matches(said))
+        return said.key in self.held or bool(self.seeds.matches(said, hold=True))
 
 
 NONE = Study()
@@ -371,7 +371,7 @@ def keys_of_draw(base: Path, surface: str, draw_id: str) -> frozenset[str]:
     if not named:
         return frozenset()
     seeds = _seeds(base, surface, drawn.values(), named)
-    return frozenset(named | {said.key for said in identity.Store(base, surface).fresh() if seeds.matches(said)})
+    return frozenset(named | {said.key for said in identity.Store(base, surface).fresh() if seeds.matches(said, hold=True)})
 
 
 def _held_now(base: Path, surface: str, drawn: tuple, found: Iterable[Turn], named: Iterable[str]) -> _Holds:
@@ -382,7 +382,7 @@ def _held_now(base: Path, surface: str, drawn: tuple, found: Iterable[Turn], nam
         holds = _Holds(drawn, identity.Store(base, surface), _seeds(base, surface, found, named), set(named))
         _HOLDS[(str(base), surface)] = holds
     if holds.texts != texts:
-        holds.keys |= {said.key for said in holds.store.fresh() if holds.seeds.matches(said)}
+        holds.keys |= {said.key for said in holds.store.fresh() if holds.seeds.matches(said, hold=True)}
         holds.texts = texts
     return holds
 

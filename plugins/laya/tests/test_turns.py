@@ -4,6 +4,7 @@ them; lab/tests/test_turns.py asks the same of the builder itself. Every text is
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from itertools import combinations
 
 import pytest
@@ -118,6 +119,16 @@ def test_two_requests_in_one_conversation_are_two_turns():
     assert not turns.same(first, second) and one_turn(first, said("Done.")) and one_turn(second, said("Done."))
     longer = said("Request: Move the tables\n\nFacts: tests ran\n\nReply: Done.", 4)
     assert one_turn(first, longer)
+
+
+def test_a_hold_does_not_ask_which_prompt_the_verdict_was_paired_with():
+    """A turn judged again after another prompt was typed carries that prompt beside the old reply."""
+    first, again = (said(f"Request: {ask}\n\nReply: Done.", 5) for ask in ("Move the tables", "/model"))
+    assert not turns.same(first, again) and turns.same(first, again, hold=True)
+    assert turns.Index([first]).matches(again) == [] and turns.Index([first]).matches(again, hold=True) == [first]
+    other = replace(again, conversation="0f9d1c1e-0000-4000-8000-000000000002")
+    assert not turns.same(first, other, hold=True) and not turns.same(first, replace(again, conversation=None), hold=True)
+    assert not turns.same(first, said("Request: /model\n\nReply: Not done.", 5), hold=True)
 
 
 def test_a_row_is_read_again_field_by_field():
