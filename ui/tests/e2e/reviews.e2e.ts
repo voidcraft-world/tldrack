@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { review_answer_schema, review_packet_schema, type ReviewPacket, type ReviewReport, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
 import {
@@ -99,16 +99,27 @@ describe('a finished change is challenged', () => {
     let commit = '';
     let checkout = '';
     let source: Record<string, string> = {};
-    let panes: Record<string, string[]> = {};
+    let typed: Record<string, string> = {};
     const source_now = (): Record<string, string> => digests_of(checkout, agent.transcript);
-    const panes_now = async (): Promise<Record<string, string[]>> =>
-        Object.fromEntries(await Promise.all([SESSION, BESIDE, WRITER].map(async (name) => [name, (await capture_pane(name)).lines] as const)));
+    /** What each terminal holds, however it is wrapped: a page that opens one makes it as narrow as its own, and a long prompt
+     *  then takes two rows. The blanks go too, because a row that ends in one is read without it. */
+    const typed_now = async (): Promise<Record<string, string>> =>
+        Object.fromEntries(
+            await Promise.all([SESSION, BESIDE, WRITER].map(async (name) => [name, (await capture_pane(name)).lines.join('').replace(/\s/g, '')] as const)),
+        );
 
     before(async () => {
         await start_rack({ reviewer: 'double' });
         for (const name of [SESSION, BESIDE, WRITER]) await spawn_shell(name);
     });
     after(stop_rack);
+
+    // Each step goes on from the one before. Once one failed, the rest fail here by its name, not after a page timeout each.
+    let broken = '';
+    beforeEach(() => assert.ok(!broken, `not run: "${broken}" failed before it`));
+    afterEach((step) => {
+        if (!step.passed) broken ||= step.name;
+    });
 
     test('a bridge with no approved reviewer says why, and has nothing to start', async () => {
         review_double.unavailable(true);
@@ -147,8 +158,9 @@ describe('a finished change is challenged', () => {
         const line = (CASE.before[CASE.beside.path] as string).trimEnd();
         beside.edit(CASE.beside.path, line, line.replace(CASE.beside.old, CASE.beside.new));
         agent.write(CASE.write.path, CASE.write.content);
-        // The wrong test is run for real: it is green.
-        const { NODE_TEST_CONTEXT: _ours, ...env } = process.env;
+        // The wrong test is run for real: it is green. It takes nothing of the runner this file is under: CI's reporters ride
+        // in NODE_OPTIONS (`.github/workflows/journeys.yml`), and with the command's own they stop it before it starts.
+        const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...env } = process.env;
         const [node, ...args] = (CASE.test.command as string).split(' ');
         assert.equal(node, 'node');
         const tested = spawnSync(process.execPath, args, { cwd: checkout, encoding: 'utf8', timeout: 60_000, env });
@@ -165,7 +177,7 @@ describe('a finished change is challenged', () => {
         writer.write(cases.report_only.write.path, cases.report_only.write.content);
         await writer.say(cases.report_only.reply);
 
-        await eventually('every prompt is drawn', async () => Object.values((panes = await panes_now())).every((lines) => lines.some((row) => row.trim())));
+        await eventually('every prompt is drawn', async () => Object.values((typed = await typed_now())).every(Boolean));
         source = source_now();
     });
 
@@ -294,7 +306,7 @@ describe('a finished change is challenged', () => {
         await row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS });
         await section.getByRole('button', { name: 'RUN AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
         await sent(4);
-        assert.deepEqual(await panes_now(), panes, 'nothing was typed into a terminal');
+        assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
         assert.deepEqual(source_now(), source, 'no byte of the reviewed work moved');
         await restart_bridge();
         await shows(row_line(desk, WRITER), 'Incomplete: the bridge stopped while it ran');
