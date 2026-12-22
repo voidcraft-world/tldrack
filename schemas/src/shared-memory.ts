@@ -176,6 +176,13 @@ export function query_fields(params: URLSearchParams, ints: readonly string[]): 
   return raw;
 }
 
+/** The query string (no `?`) of a strict request: `query_fields` read backwards. What is undefined is left out. */
+export function query_string(fields: Readonly<Record<string, string | number | undefined>>): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) params.set(name, String(value));
+  return params.toString();
+}
+
 /**
  * A read request from its query string. Every parameter at most once; `limit` and `before` are plain decimal
  * integers. What does not match either request is an error, never a guess.
