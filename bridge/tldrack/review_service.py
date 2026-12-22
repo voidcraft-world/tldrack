@@ -8,8 +8,10 @@ OFF BY DEFAULT. `on` is the operator's switch (`features.py` `adversarial_review
 setup, before each launch (`reviewer.py`). Off, the capability says `off` and every other route refuses with it, before a
 transcript, git or the login file is touched. Switching it off ends what runs (`switched_off`). What is stored stays.
 
-ONLY A PRESS STARTS ONE. `start` and `rerun` are the only ways to a launch, and only the operator's route calls them. No
-timer, hook, restart or read does. Both answer a second press with the attempt that is there, before anything is read.
+ONLY THE OPERATOR STARTS ONE. By a press: `start` and `rerun`, which only the operator's route calls. Both answer a second
+press with the attempt that is there, before anything is read. Or by the choice they made at a LEAD's launch:
+`start_for_run`, which only `lead/reviews.py` calls, with a call it reserved against that choice. No timer, hook, restart or
+read starts one. The two ways share everything after the evidence is pinned: one capability, one launch, one store.
 
 THE ORDER OF A START. On the request's thread: the target's own audit, the capability, the evidence (read twice and held
 to the target), the reservation, the digest. A refusal there stored nothing. Then a thread of its own: the capability
@@ -54,7 +56,7 @@ import uuid
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from tldrack.checklists import LINEAGE
@@ -77,7 +79,7 @@ from tldrack.review_evidence import (
     collect_evidence,
     resolve_target,
 )
-from tldrack.review_store import NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
+from tldrack.review_store import Allowed, Bind, NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
 from tldrack.review_wire import (
     REVIEW_ID_RE,
     REVIEWS_CAPABILITY_ROUTE,
@@ -116,6 +118,32 @@ UNAVAILABLE = {
     "plan_unknown": "How full the login's plan is, is not known: use that Claude profile in the rack, then try again",
     "plan_window": "The plan is at its limit, or in overage",
 }
+
+
+@dataclass(frozen=True)
+class RunAudit:
+    """A review a LEAD run asks for. The run brings its own evidence, because its target can be more than one turn; who
+    reserved the call for it, and how `bind` and `allowed` hold it to the approval: owned by `lead/reviews.py`."""
+
+    pinned: PinnedEvidence
+    label: str
+    model: str
+    #: The most this one call may use, at list price. Never above the bridge's own limit.
+    list_usd: float
+    #: Asked just before it is sent: whether the work is no longer what was pinned.
+    moved: Callable[[], bool]
+    bind: Bind
+    allowed: Allowed
+
+
+@dataclass(frozen=True)
+class _Job:
+    """What an attempt's thread needs, whoever asked for it."""
+
+    pinned: PinnedEvidence
+    moved: Callable[[], bool]
+    allowed: Allowed | None = None
+    list_usd: float | None = None
 
 
 class _NotSent(Exception):
@@ -202,6 +230,17 @@ class ReviewService:
         for thread in threads:
             thread.join(max(0.0, deadline - time.monotonic()))
         return not any(thread.is_alive() for thread in threads)
+
+    def join(self, audit_id: str, seconds: float) -> None:
+        """Wait until this attempt's thread is done, its defects saved too, or `seconds` are over."""
+        with self._lock:
+            running = self._running.get(audit_id)
+        if running is not None:
+            running[0].join(max(0.0, seconds))
+
+    def is_on(self) -> bool:
+        """The operator's switch, now."""
+        return self._on()
 
     def is_reviewer(self, conversation: object) -> bool:
         """Whether a hook's `session_id` is one this service gave a reviewer."""
@@ -310,7 +349,9 @@ class ReviewService:
         if there is not None:
             return ReviewWrite(there, changed=False)
         pinned = self._eligible(target)
-        return self._launch(self.store.reserve(target, label=self._name_of(target["lineage"]), model=model), pinned)
+        return self._launch(
+            self.store.reserve(target, label=self._name_of(target["lineage"]), model=model), self._pressed(target, pinned)
+        )
 
     def rerun(self, audit_id: str, model: str) -> ReviewWrite:
         """One more attempt at work that is still the same. Work that moved is refused with what is there now."""
@@ -319,7 +360,23 @@ class ReviewService:
         if newest.id != before.id or not before.over:
             return ReviewWrite(newest, changed=False)
         pinned = self._eligible(before.target)
-        return self._launch(self.store.rerun(audit_id, model=model), pinned)
+        return self._launch(self.store.rerun(audit_id, model=model), self._pressed(before.target, pinned))
+
+    def unavailable(self) -> str | None:
+        """Why nothing can be sent, read now, or None. A LEAD run asks before it reserves a call."""
+        if not self._on():
+            return "off"
+        with self._capability_lock:
+            capability = self._read_capability()
+        return capability["reason"] if capability["state"] != "available" else None
+
+    def start_for_run(self, asked: RunAudit) -> ReviewWrite:
+        """The attempt of a call a LEAD run reserved. Before it is sent, `run_review` reads the capability once more, as for
+        a press, so nothing here goes round the switch, the login or the plan."""
+        self._need_on()
+        target = asked.pinned.packet["target"]
+        write = self.store.claim(target, label=asked.label, model=asked.model, bind=asked.bind)
+        return self._launch(write, _Job(asked.pinned, asked.moved, asked.allowed, asked.list_usd))
 
     def cancel(self, audit_id: str) -> ReviewStatus:
         review = self.store.cancel(audit_id).review
@@ -375,17 +432,21 @@ class ReviewService:
         except EvidenceRefused as refused:
             raise _refusal(refused) from None
 
-    def _launch(self, write: ReviewWrite, pinned: PinnedEvidence) -> ReviewWrite:
+    def _pressed(self, target: Mapping[str, str], pinned: PinnedEvidence) -> _Job:
+        """The work is asked for once more before it is sent. A session that closed since moved nothing."""
+        return _Job(pinned, lambda: check_freshness(self._sources, target, pinned.digest)["state"] == "stale")
+
+    def _launch(self, write: ReviewWrite, job: _Job) -> ReviewWrite:
         """Hand a new attempt to its thread. One that somebody else made meanwhile is theirs."""
         audit = write.review
         if not write.changed:
             return write
         try:
-            named = self.store.pin(audit.id, pinned.digest)
+            named = self.store.pin(audit.id, job.pinned.digest)
             if not named.changed:
                 return ReviewWrite(named.review, changed=True)  # made by this press, and cancelled since
             cancel = threading.Event()
-            thread = threading.Thread(target=self._run, args=(audit, pinned, cancel), name=f"review-{audit.id}", daemon=True)
+            thread = threading.Thread(target=self._run, args=(audit, job, cancel), name=f"review-{audit.id}", daemon=True)
             with self._lock:
                 if self._stopping.is_set():
                     return ReviewWrite(self.store.finish(audit.id, NoReportEnd("interrupted")).review, changed=True)
@@ -400,9 +461,9 @@ class ReviewService:
 
     # ── On the attempt's own thread ──
 
-    def _run(self, audit: ReviewStatus, pinned: PinnedEvidence, cancel: threading.Event) -> None:
+    def _run(self, audit: ReviewStatus, job: _Job, cancel: threading.Event) -> None:
         try:
-            if self._attempt(audit, pinned, cancel):
+            if self._attempt(audit, job, cancel):
                 self._save_defects(audit.id)
                 if self._look_due(audit.id):
                     self._look(audit.id)
@@ -412,24 +473,26 @@ class ReviewService:
             with self._lock:
                 self._running.pop(audit.id, None)
 
-    def _attempt(self, audit: ReviewStatus, pinned: PinnedEvidence, cancel: threading.Event) -> bool:
+    def _attempt(self, audit: ReviewStatus, job: _Job, cancel: threading.Event) -> bool:
         """Run the reviewer and close the attempt, whatever happens. Whether this left a report."""
 
         def sending() -> None:
-            # The canary takes a moment, so the work is asked once more. A session that closed since moved nothing.
-            if check_freshness(self._sources, audit.target, pinned.digest)["state"] == "stale":
+            if job.moved():  # the canary takes a moment
                 raise _NotSent("evidence_changed")
             if not self._on():
                 raise _NotSent("off")
-            if not self.store.send(audit.id).changed:
+            sent = self.store.send(audit.id, allowed=job.allowed) if job.allowed is not None else self.store.send(audit.id)
+            if not sent.changed:
                 raise _NotSent(None)
 
         conversation = str(uuid.uuid4())
         self._reviewers.add(conversation)
         try:
-            run = run_review(
-                pinned.packet, audit.model, self._setup(), session_id=conversation, on_sending=sending, cancel=cancel
-            )
+            setup = self._setup()
+            if job.list_usd is not None:
+                limits = replace(setup.limits, list_usd=min(setup.limits.list_usd, job.list_usd))
+                setup = replace(setup, limits=limits)
+            run = run_review(job.pinned.packet, audit.model, setup, session_id=conversation, on_sending=sending, cancel=cancel)
         except _NotSent as stopped:
             if stopped.reason is not None:
                 self._end(audit.id, NoReportEnd(stopped.reason))

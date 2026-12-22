@@ -15,6 +15,8 @@ Who owns what here:
 - `merge.py` — `lead merge`: the checks the bridge runs before it merges a step's PR under AUTO-MERGE, the
   repository's merge method, and why merge comes before close.
 - `brief.py` — every text an agent reads: the worker prompt, the launch prompt, `lead status`, the wake.
+- `review_choice.py` — the reviews the operator allowed at a launch: the choice, and whether a run may take it.
+- `reviews.py` — the reviews a run reserves against that choice: one per target and revision, inside its calls.
 - `routing.py` (core, `tldrack/routing.py`) — which profile a worker step runs on (rung 7).
 - `subscription.py` — subscription logins only.
 - `models.py` — the model a lead runs on and the one, never stronger, its workers and subagents run on.
