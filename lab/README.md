@@ -87,7 +87,8 @@ the notes there.
 - `sweep` without `--apply` is a dry run; `--labels auto` (the default) uses operator labels once
   there are enough, else Sonnet's with the operator's on top. `--no-heldout` includes trained rows
   (IN-SAMPLE: never applied, and never shown as the rack's sweep). Every report names its model and label source.
-- **The cut rule:** owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
+- **The cut rule:** owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there. A study compares
+  systems by another one: § The win rule.
 - **Rows a sweep may use, and when it is ready:** owned by `laya_bridge/review_data.py`
   (`clean_label_rows`, `sweep_readiness`) — the same rule the rack shows and the bridge gates on.
 - **How sure, and how calibrated:** every sweep and golden report carries `trust` (κ ± and precision/recall at
@@ -112,6 +113,30 @@ the notes there.
 **Operator labels win** in `build()` and every sweep: owned by `laya_lab/open_work_data.py`
 `effective_labels` — see the note there. `label-open-work` never pays to label a text the operator
 already answered.
+
+## The win rule
+
+Which system decides best whether a finished turn still needs the operator? This section owns the rule;
+`laya_lab/decision_stats.py` computes it and the figures around it.
+
+A **miss** is a turn that still has work and is drawn ✅. A turn with no ✅ is not a miss: the operator still looks at it.
+A **skippable turn** has no work left.
+
+1. **The limit.** At most 5 misses per 100 open turns, and no more NEEDS YOU misses than served Laya on the same turns.
+2. **The winner** is the system inside that limit that puts ✅ on the most skippable turns.
+
+- **Inside the limit** is the measured rate. **Proven** also needs the exact one-sided 95% upper bound at or under 5 per
+  100, which takes at least 59 open turns with no miss, or 93 with one. Say "not proven" when it is not.
+- **Print misses first, then skippable turns checked**, each with its count and its exact 95% interval. AUC, PR AUC, the
+  ⚠️ figures, cost and calibration come after.
+- **Nothing is scored on the rows that shaped it.** Columns, weights, temperature and ✅ cut come from other sessions
+  (`nested_cv`) or from development rows (`pick_check_cut`). A `coverage_curve` picks its cuts on the rows it draws, so
+  it compares systems and is never quoted as a result.
+- **Two systems are compared on the same turns**: `paired_bootstrap` redraws whole sessions, `mcnemar` counts the turns
+  only one of them missed, and `holm` corrects when several are tried.
+
+It decides no live cut. The rack's ⚠️ and ✅ cuts and the promotion gate still follow the cost rule, which charges a false
+⚠️ more than a missed one: owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
 
 ## Golden suites (`golden/`, `laya_lab/golden.py`)
 
