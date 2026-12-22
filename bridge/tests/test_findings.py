@@ -586,6 +586,44 @@ def test_the_store_counts_the_bytes_of_findings_and_their_history(path, store, m
     assert store.transition(decision).rev == 2
 
 
+def test_a_store_full_of_reports_still_takes_the_operators_decisions(path, store, monkeypatch):
+    """The reserve is at its real size; the whole is lowered to what the store holds plus the reserve."""
+    note(path)
+    made, other = (store.capture(report(f"sub-label-0{n}"), A).id for n in (1, 2))
+    with RackDb(path).read() as conn:
+        held = conn.execute("SELECT SUM(bytes) FROM finding_entries").fetchone()[0]
+    monkeypatch.setattr(findings, "FINDING_STORE_MAX_BYTES", held + findings.FINDING_STORE_DECISION_BYTES)
+    before = everything(path)
+
+    def reports_are_refused():
+        for write, *args in (
+            (store.capture, report("sub-label-03"), A),
+            (store.capture, report("sub-label-04", repeats=made), B),
+            (store.promote, FindingPromotion(NOTE, 1)),
+        ):
+            assert refusal(write, *args).code == "full"
+
+    reports_are_refused()
+    assert everything(path) == before
+    assert store.capture(report("sub-label-01"), A).replayed, "a retry still answers"
+    assert store.transition(FindingDecision("resolve", made, 1, "Fixed")).state == "resolved"
+    assert store.transition(FindingDecision("reopen", made, 2, "Still there")).state == "open"
+    assert store.link(FindingLink(made, 3, "repeat", other)).rev == 4
+    reports_are_refused()
+    assert store_at(path).detail(FindingDetailRead(made)).finding.rev == 4
+
+
+def test_a_report_may_fill_the_store_up_to_the_reserve(path, store, monkeypatch):
+    store.capture(report("sub-label-01"), A)
+    with RackDb(path).read() as conn:
+        size = conn.execute("SELECT SUM(bytes) FROM finding_entries").fetchone()[0]
+    whole = 2 * size + findings.FINDING_STORE_DECISION_BYTES
+    monkeypatch.setattr(findings, "FINDING_STORE_MAX_BYTES", whole - 1)
+    assert refusal(store.capture, report("sub-label-02"), A).code == "full"
+    monkeypatch.setattr(findings, "FINDING_STORE_MAX_BYTES", whole)
+    assert store.capture(report("sub-label-02"), A).rev == 1
+
+
 # ── What the bridge stamps, and what a request carries ────────────────────────────────────────────────────────
 
 

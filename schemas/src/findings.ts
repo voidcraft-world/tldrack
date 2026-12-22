@@ -70,6 +70,11 @@ export const FINDING_PRODUCER_MAX = 200;
 export const FINDING_STORE_MAX = 10_000;
 /** What the store holds in all: the compact JSON bytes of its findings and their history. */
 export const FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * The end of FINDING_STORE_MAX_BYTES that only links and decisions may use. A submission, a repeat or a promotion that
+ * would pass the rest is refused, so what agents store can never use up the room the operator needs to decide.
+ */
+export const FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024;
 export const FINDINGS_PAGE_DEFAULT = 25;
 export const FINDINGS_PAGE_MAX = 100;
 /** History entries in one detail reply; `before` reads further back. */
@@ -432,7 +437,8 @@ export type FindingActionReply = z.infer<typeof finding_action_reply_schema>;
  * secret. `stale_rev`: the finding has moved past `if_rev`. `stale_note`: the note is not at the rev to promote.
  * `submission_conflict`: this producer already used the submission id for another body. `unknown_finding`: `id`,
  * `repeats` or a linked finding is not in the store. `bad_transition`: the decision does not apply to its state.
- * `not_a_note`: the value to promote is not text. `off`: the Shared memory switch. `full`: a cap would be passed.
+ * `not_a_note`: the value to promote is not text. `off`: the Shared memory switch. `full`: a cap would be passed
+ * (a submission and a promotion meet the store's earlier: FINDING_STORE_DECISION_BYTES).
  */
 export const FINDING_REFUSALS = {
   invalid: 400,

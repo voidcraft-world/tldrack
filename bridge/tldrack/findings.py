@@ -23,7 +23,8 @@ of the submission as parsed, so the same submission answers with the first recei
 conflict. A note is promoted once per key and rev (a rev never comes back: `shared_memory.py` § A revision). A replay is
 answered before any cap is read: a full store still says that the first one landed.
 
-FULL IS A REFUSAL, NEVER AN EVICTION, on every cap. Nothing here removes a row.
+FULL IS A REFUSAL, NEVER AN EVICTION, on every cap. Nothing here removes a row, so the last FINDING_STORE_DECISION_BYTES
+of the store are kept for links and decisions: a store that agents filled still takes what the operator decides.
 
 WHO IS THE CALLER'S TO PROVE. `FindingProducer` is what the bridge resolved (the pane's lineage, the audit), never a
 field of a request: a submission that names an author, a source or a state is refused. `promote`, `link` and `transition`
@@ -76,6 +77,7 @@ FINDING_REPEATS_MAX = 100
 FINDING_PRODUCER_MAX = 200
 FINDING_STORE_MAX = 10_000
 FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024
+FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024
 FINDINGS_PAGE_DEFAULT = 25
 FINDINGS_PAGE_MAX = 100
 FINDING_HISTORY_PAGE = 50
@@ -491,6 +493,8 @@ class FindingDetail:
 
 _COLUMNS = "id, seq, rev, state, repeats, created_at, updated_at, made"
 _OPERATOR = MappingProxyType({"kind": "operator"})
+#: The entries that may use the whole store. Any other kind stops short of the room kept for these.
+_DECIDING = ("linked", "decided")
 
 
 def _record(row: sqlite3.Row) -> FindingRecord:
@@ -739,8 +743,9 @@ class FindingStore:
         """Write one history entry, if the store has room for it and, for a first entry, for the finding made with it."""
         text = _json(entry)
         size = _bytes(text) + made_bytes
-        if conn.execute("SELECT COALESCE(SUM(bytes), 0) FROM finding_entries").fetchone()[0] + size > FINDING_STORE_MAX_BYTES:
-            raise _full(f"the store would pass {FINDING_STORE_MAX_BYTES} bytes")
+        most = FINDING_STORE_MAX_BYTES - (0 if entry["kind"] in _DECIDING else FINDING_STORE_DECISION_BYTES)
+        if conn.execute("SELECT COALESCE(SUM(bytes), 0) FROM finding_entries").fetchone()[0] + size > most:
+            raise _full(f"the store would pass {most} bytes, the most this write may fill")
         kept = (retry.kind, retry.producer, retry.submission_id, retry.digest) if retry is not None else (None,) * 4
         conn.execute(
             "INSERT INTO finding_entries (finding, rev, at, bytes, producer_kind, producer, submission_id, digest, entry)"
