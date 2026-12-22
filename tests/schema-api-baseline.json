@@ -5,6 +5,7 @@
   "schemas/src/bench-results.ts": "f819bed1d09c9244f537ff51a6342e0d31765b24aeb5d8709a9232a75193381b",
   "schemas/src/closed-sessions.ts": "d5c33f2ae1364888367a4f67a14796f3df5350105cceebc395e35515a65b75cd",
   "schemas/src/decide.ts": "4bf463cc6203fc22cd51179065970ba9db6656d7fdaeccec36c5dd25346495d0",
+  "schemas/src/findings.ts": "ca2fb458b69a528f95b3b0a6f5a1edbc445563cbe990b01160a29dd678eed63c",
   "schemas/src/launch-directories.ts": "56ba83ba07a51b434cf5a6d8bbe04fcf106064c37f80a00c1eadd024dd03b288",
   "schemas/src/laya-review.ts": "4ffc6026b11d7c7e38a491e0e2641a89bf688c3f67a10fde9601144d0bb6656a",
   "schemas/src/lead.ts": "1cb173b4ed2ff47cfcb536855ee6fb704ef86e62d99d457e0e8311050af0ca20",
@@ -15,7 +16,7 @@
   "schemas/src/resource-lease.ts": "1e94782847f88f3472e9213ee81a6a1ce9916194350e3cf3eaa338bc9d4b0518",
   "schemas/src/script-runs.ts": "5e18f18d434233c1f659344fe2b28a3d1de5cdf600bb5f736b43b5a46a7d5a4e",
   "schemas/src/session-lineage.ts": "e7d1abd7dc26c30bc2f0f8ac110c1c0590defa2cbbb3170bec9ed5fa593d43a1",
-  "schemas/src/shared-memory.ts": "464fa50fc95f215f32990a5c1f2bd4914357c4c91e9610825c741af4b4ce19b8",
+  "schemas/src/shared-memory.ts": "53cc28c03dfad340a5fcdcb5da99711d98678e899f2dfe75f7638ab84c4c994c",
   "schemas/src/task-groups.ts": "a12dd89a8ca279da7f5ec9e22c979de9440066c2d5c457cff1ed3db10de2870f",
   "schemas/src/topic-labels.ts": "cdc0326144705fa6e3bd1a7fd5dfdea0ee8599183f64ef59b3f08e66fc488b5d"
 }
