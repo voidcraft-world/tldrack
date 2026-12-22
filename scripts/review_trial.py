@@ -17,7 +17,10 @@ reads what the profile's sessions in the rack reported, and before the second ca
 result says which reading let each one go.
 
 THE FIRST DECIDES THE SECOND. The second is sent only when the first's own answer shows that the subscription paid
-(`who_paid`) and its price stayed under the limit. What decided is in the result.
+(`billing`) and its price stayed under the limit. What decided is in the result.
+
+WHAT IT PRINTS is words of its own and numbers it formatted (`closed`, `line_of`). What the client wrote, its model's name
+too, is in the result file alone.
 
 A MISS IS A RESULT. A review that ran and found too little is a failed quality check, and is reported as one: exit 1. The
 result, with both answers, is `<state>/review-trial/result.json`. Exit 2 is a trial that sent nothing.
@@ -31,7 +34,7 @@ import os
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,23 +59,40 @@ class AlreadySent(Exception):
     """Another run of this script made this call."""
 
 
-def who_paid(run: ReviewRun) -> tuple[bool, str]:
-    """Whether the answer shows the subscription paid, and the reading that says so or does not."""
+#: Why the second call is not sent, by the word the result keeps. The first is no reason to stop.
+STOP_WORDS = {
+    "subscription": "the key source is the subscription's, with no overage and a plan reading",
+    "key_source": "the key source is missing, or is not the subscription's",
+    "overage": "the plan was in overage, or refused the call",
+    "ended_early": "the call ended before its key source was read",
+    "no_plan_reading": "the plan reading is missing",
+    "over_price": f"it cost over {LIST_USD:.2f} USD",
+    "unknown": "the record does not say why",
+}
+MISSES = ("missed task", "weak test")
+
+
+def closed(word: object, words: Iterable[str]) -> str:
+    """The one of `words` that `word` is, or `unknown`: never the text that was given."""
+    return next((known for known in words if known == word), "unknown")
+
+
+def billing(run: ReviewRun) -> str:
+    """Whose bill the answer shows, as a key of STOP_WORDS: `subscription`, or the reading that does not show it."""
     if run.reason == "not_subscription":
-        return False, "the key source is missing, or is not the subscription's"
+        return "key_source"
     if run.reason == "plan_window":
-        return False, "the plan was in overage, or refused the call"
+        return "overage"
     if run.reason not in BILL_WAS_READ:
-        return False, f"the call ended as {run.reason}, so its key source was not read"
+        return "ended_early"
     windows = (run.usage or {}).get("plan") or {}
-    if all(used is None for used in windows.values()):
-        return False, "the plan reading is missing"
-    return True, "the key source is the subscription's, with no overage and a plan reading"
+    return "no_plan_reading" if all(used is None for used in windows.values()) else "subscription"
 
 
 def scored(name: str, run: ReviewRun) -> Json:
     """One case, as the result file has it."""
-    subscription, decided_by = who_paid(run)
+    decided_by = billing(run)
+    subscription = decided_by == "subscription"
     usage = run.usage or {}
     price = usage.get("list_usd")
     missed = sorted(missed_by(run.report)) if run.report is not None and name == PLANTED else []
@@ -90,13 +110,9 @@ def scored(name: str, run: ReviewRun) -> Json:
         "list_usd": price,
         "plan": usage.get("plan"),
         "model": usage.get("model"),
-        "paid": {"subscription": subscription, "decided_by": decided_by},
+        "billing": {"subscription": subscription, "decided_by": decided_by},
         "goes_on": subscription and not over,
-        "stopped_by": None
-        if subscription and not over
-        else decided_by
-        if not subscription
-        else f"it cost over {LIST_USD:.2f} USD",
+        "stopped_by": None if subscription and not over else decided_by if not subscription else "over_price",
         "report": run.report,
     }
 
@@ -146,6 +162,7 @@ def kept(folder: Path, number: int) -> Json | None:
 
 def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -> int:
     """Send what was never sent, as far as the readings allow, and write the result. The exit code."""
+    from tldrack.review_store import REVIEW_INCOMPLETE_REASONS
     from tldrack.reviewer import review_capability, run_review
 
     sent = 0
@@ -154,7 +171,9 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
         if before is None:
             can = review_capability(setup)
             if can["state"] != "available":
-                say(f"Not sent: this machine cannot review now ({can['reason']}). {plan_line(setup)}")
+                say(
+                    f"Not sent: this machine cannot review now ({closed(can['reason'], REVIEW_INCOMPLETE_REASONS)}). {plan_line(setup)}"
+                )
                 break
             record = {
                 "case": name,
@@ -167,6 +186,7 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
             def sending(number: int = number, record: Json = record) -> None:
                 _keep(call_file(folder, number), record, new=True)
 
+            say(f"{name}: asking {MODEL}. {plan_line(setup)}")
             started = time.monotonic()
             try:
                 run = run_review(CASES[name]["packet"], MODEL, setup, session_id=str(uuid.uuid4()), on_sending=sending)
@@ -174,7 +194,7 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
                 say(f"{name}: another run of this script is sending it. Nothing more is sent here.")
                 break
             if not run.sent:
-                say(f"Not sent: {run.reason}.")
+                say(f"Not sent: {closed(run.reason, REVIEW_INCOMPLETE_REASONS)}.")
                 break
             sent += 1
             before = {**record, "seconds": round(time.monotonic() - started, 1), "result": scored(name, run)}
@@ -185,7 +205,7 @@ def send(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -
             break
         if not result["goes_on"]:
             if number < len(ORDER):
-                say(f"Stopped after the first call: {result['stopped_by']}.")
+                say(f"Stopped after the first call: {STOP_WORDS[closed(result['stopped_by'], STOP_WORDS)]}.")
             break
     return _finish(folder, sent, say)
 
@@ -213,24 +233,35 @@ def _finish(folder: Path, sent: int, say: Callable[[str], None]) -> int:
 
 
 def line_of(call: Json) -> str:
-    result = call["result"]
+    """One call, for the terminal: closed words and formatted numbers, as the header says."""
+    from tldrack.review_store import REVIEW_INCOMPLETE_REASONS
+    from tldrack.reviewer import PROVEN_CLIENTS
+
+    name, result = closed(call["case"], ORDER), call["result"]
     if result is None:
-        return f"- {call['case']}: sent, no answer kept"
+        return f"- {name}: sent, no answer kept"
     if result["report"] is None:
-        said = f"no report ({result['reason']})"
+        said = f"no report ({closed(result['reason'], REVIEW_INCOMPLETE_REASONS)})"
     else:
-        said = f"missed: {', '.join(result['missed']) or 'nothing'}; false alarms: {result['false_alarms']}; unproven: {result['unproven']}"
+        missed = ", ".join(word for word in MISSES if word in result["missed"]) or "nothing"
+        said = f"missed: {missed}; false alarms: {result['false_alarms']:d}; unproven: {result['unproven']:d}"
     price = "price not reported" if result["list_usd"] is None else f"{result['list_usd']:.2f} USD at list price"
+    plan = ", ".join(f"{window} {_percent((result['plan'] or {}).get(window))}" for window in ("five_hour", "seven_day"))
     return (
-        f"- {call['case']}: {'passed' if result['passed'] else 'NOT passed'}; {said}; {price}; plan {json.dumps(result['plan'])}; "
-        f"{call['seconds']} s; {result['model']}, client {call['client_version']}; bill: {result['paid']['decided_by']}; "
-        f"before it, {call['plan_reading']}"
+        f"- {name}: {'passed' if result['passed'] else 'NOT passed'}; {said}; {price}; plan after it: {plan}; "
+        f"{call['seconds']:.1f} s; client {closed(call['client_version'], PROVEN_CLIENTS)}; "
+        f"bill: {STOP_WORDS[closed(result['billing']['decided_by'], STOP_WORDS)]}"
     )
+
+
+def _percent(used: float | None) -> str:
+    return "not reported" if used is None else f"{used:.0%}"
 
 
 def describe(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -> None:
     """What `--send` would do now. The capability runs the sandbox's own test and `claude --version`, and sends nothing."""
-    from tldrack.reviewer import review_capability
+    from tldrack.review_store import REVIEW_INCOMPLETE_REASONS
+    from tldrack.reviewer import PROVEN_CLIENTS, review_capability
 
     say(f"Two reviews of invented code by {MODEL}, at most {LIST_USD:.2f} USD each at list price ({2 * LIST_USD:.2f} in all).")
     say("They run on the operator's own Claude login and count against its plan. The second needs the first to show that.")
@@ -243,9 +274,9 @@ def describe(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = prin
         )
     can = review_capability(setup)
     say(
-        f"Ready: client {can['client_version']}."
+        f"Ready: client {closed(can['client_version'], PROVEN_CLIENTS)}."
         if can["state"] == "available"
-        else f"Not ready: {can['reason']}. `tldrack review status` says more of the switch and the login."
+        else f"Not ready: {closed(can['reason'], REVIEW_INCOMPLETE_REASONS)}. `tldrack review status` says more of the switch and the login."
     )
     say(plan_line(setup))
     say("A call past the plan's limit is billed if extra usage is on in the Claude account. Off there is the sure way.")

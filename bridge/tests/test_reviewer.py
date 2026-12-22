@@ -452,6 +452,15 @@ def test_what_is_not_proven_is_unavailable_and_sends_nothing(bench, reason, chan
     assert bench.sent == 0
 
 
+@pytest.mark.parametrize("ends", [{}, {"is_error": True}], ids=["a good answer", "an error"])
+def test_nothing_is_kept_of_an_answer_that_holds_the_token(bench, ends):
+    """The model's name is the client's own text, and it is in the usage of a run that failed too."""
+    text = stream(ANSWERS["defects"]["answer"], result=ends).replace(INIT["model"], f"claude-{TOKEN}")
+    bench.prints(text)
+    run = bench.run()
+    assert (run.state, run.sent, run.usage, run.report) == ("incomplete", True, None, None) and TOKEN not in repr(run)
+
+
 def test_a_setup_that_names_no_reading_of_the_plan_sends_nothing(bench):
     setup = bench.setup()
     unsaid = ReviewSetup(setup.client, on=setup.on, login=setup.login, isolation=setup.isolation, canary=setup.canary)

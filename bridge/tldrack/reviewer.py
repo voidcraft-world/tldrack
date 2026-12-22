@@ -373,10 +373,11 @@ def run_review(
         return _incomplete(_stop_reason(ended.stopped) or "client_error", sent=True)
     setup.plans.set(login.account, events.plan)
     reason = _stop_reason(ended.stopped) or events.refusal(ended.code)
+    if login.token.encode() in ended.stdout:
+        # Any text of its answer may hold the token, the model's name in `usage` too. So nothing it said is passed on.
+        return _incomplete(reason or "invalid_answer", sent=True)
     if reason is not None or events.usage is None:
         return _incomplete(reason or "client_error", sent=True, usage=events.usage)
-    if login.token.encode() in ended.stdout:
-        return _incomplete("invalid_answer", sent=True, usage=events.usage)
     try:
         report = validate_report(packet, events.answer)
     except AnswerRefused:

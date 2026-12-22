@@ -97,9 +97,7 @@ def test_both_right_is_a_pass_and_two_calls(trial: Trial, capsys) -> None:
     assert (given["--model"], given["--max-budget-usd"]) == ("opus", "0.4")
     planted, clean = trial.result["calls"]
     assert trial.result["passed"] and (planted["result"]["found_all"], clean["result"]["false_alarms"]) == (True, 0)
-    assert planted["result"]["paid"] == {
-        "subscription": True, "decided_by": "the key source is the subscription's, with no overage and a plan reading",
-    }  # fmt: skip
+    assert planted["result"]["billing"] == {"subscription": True, "decided_by": "subscription"}
     assert planted["result"]["plan"] == {"five_hour": 0.31, "seven_day": 0.12} and planted["result"]["list_usd"] == 0.09
     assert planted["result"]["model"] == "claude-opus-5-6" and planted["client_version"] == reviewer.PROVEN_CLIENTS[0]
     assert planted["seconds"] >= 0 and len(planted["result"]["report"]["concerns"]) == 2
@@ -138,7 +136,7 @@ def printed(*, init: dict = INIT, limits: dict | None = LIMITS, **result: object
         (printed(limits={**LIMITS, "rate_limit_info": {**PLAN, "isUsingOverage": True}}), "overage"),
         (printed(limits=None), "plan reading is missing"),
         (printed(limits={**LIMITS, "rate_limit_info": {**PLAN, "unifiedWindows": {}}}), "plan reading is missing"),
-        ("not what a client prints", "client_error"),
+        ("not what a client prints", "ended before its key source"),
         (printed(total_cost_usd=0.41), "over 0.40 USD"),
     ],
     ids=["another key", "no key source", "overage", "no plan", "a plan with no window", "no events", "too dear"],
@@ -151,7 +149,29 @@ def test_a_first_call_that_does_not_show_the_subscription_paid_stops_the_second(
         assert trial.run("--send") == 1
         assert trial.launches == [3] and decided_by in capsys.readouterr().out
     (call,) = trial.result["calls"]
-    assert decided_by in call["result"]["stopped_by"] and trial.result["passed"] is False
+    assert decided_by in review_trial.STOP_WORDS[call["result"]["stopped_by"]] and trial.result["passed"] is False
+
+
+def test_what_the_client_wrote_is_never_printed(trial: Trial, capsys) -> None:
+    """Its texts, its model's name and a record somebody changed: kept in the file, and not said."""
+    odd = "claude-opus-5-6-odd"
+    trial.answers(stream(answer_of(PLANTED)).replace("claude-opus-5-6", odd))
+    assert trial.run("--send") == 0
+    said = capsys.readouterr().out
+    assert trial.result["calls"][0]["result"]["model"] == odd and odd not in said
+    assert not [one for one in trial.result["calls"][0]["result"]["report"]["concerns"] if one["description"] in said]
+    record = json.loads((trial.folder / "call-1.json").read_text())
+    record |= {"case": odd, "client_version": odd}
+    record["result"] |= {"billing": {"decided_by": odd}, "missed": [odd], "report": None, "reason": odd}
+    (trial.folder / "call-1.json").write_text(json.dumps(record))
+    trial.run("--send")
+    assert odd not in capsys.readouterr().out and trial.launches == [3, 1]
+
+
+def test_a_client_that_prints_the_token_stops_the_trial_and_it_is_kept_nowhere(trial: Trial, capsys) -> None:
+    trial.answers(stream(answer_of(PLANTED)).replace("claude-opus-5-6", f"claude-{TOKEN}"))
+    assert trial.run("--send") == 1 and trial.launches == [3]
+    assert TOKEN not in capsys.readouterr().out + "".join(path.read_text() for path in trial.folder.iterdir())
 
 
 def test_an_answer_that_is_no_report_was_still_paid_by_the_plan_and_the_second_is_sent(trial: Trial) -> None:
@@ -196,8 +216,10 @@ def test_a_plan_the_last_call_found_full_sends_nothing_though_the_sessions_say_l
     assert trial.launches == [] and "from the last call on it" in capsys.readouterr().out
 
 
-def test_the_result_says_which_reading_let_each_call_go(trial: Trial) -> None:
+def test_the_result_says_which_reading_let_each_call_go(trial: Trial, capsys) -> None:
     assert trial.run("--send") == 0
+    said = capsys.readouterr().out
+    assert "from its sessions in the rack" in said and "from the last call on it" in said
     first, second = (call["plan_reading"] for call in trial.result["calls"])
     assert "five_hour 12%, seven_day 5% from its sessions in the rack" in first
     assert "five_hour 31%, seven_day 12% from the last call on it" in second, "the first call's own answer"
