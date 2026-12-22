@@ -36,6 +36,7 @@
  */
 import { parse_status_emoji, session_status_emoji } from './session-status-emoji.ts';
 import { parse_office_resources, type OfficeResources } from './office-resources.ts';
+import { parse_pr_merge } from './pr-stage.ts';
 import { office_accounts, office_machines, parse_office_board, type OfficeBoardData } from './office-board.ts';
 import type { DevicesHistory } from './device-history.ts';
 import type { DeviceRow } from './device-readout.ts';
@@ -163,6 +164,7 @@ const office_worktree_schema = z.object({
     pr_status: z.enum(['opening', 'open', 'error']).nullable(),
     pr_url: z.string().max(2048).nullable().transform(web_url),
     pr_error: z.string().max(8192).nullable(),
+    pr_merge: z.unknown().transform(parse_pr_merge).optional(),
     landed: z.boolean().nullable().optional(),
     landing: z
         .object({ how: z.enum(LANDING_HOWS), pr: z.number().int().nullable() })
@@ -181,6 +183,7 @@ function office_worktree(row: WorktreeRow): WorktreeButtonRow {
         pr_status: row.pr_status,
         pr_url: row.pr_url,
         pr_error: row.pr_error,
+        ...(row.pr_merge ? { pr_merge: row.pr_merge } : {}),
         ...(row.landed !== undefined ? { landed: row.landed } : {}),
         ...(row.landing !== undefined ? { landing: row.landing } : {}),
         ...(row.cleanup_status !== undefined ? { cleanup_status: row.cleanup_status } : {}),

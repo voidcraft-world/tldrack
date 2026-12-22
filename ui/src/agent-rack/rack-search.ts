@@ -32,12 +32,17 @@ function with_context(rows: readonly RackRow[], matches: readonly RackRow[]): Ra
     return rows.filter((row) => keep.has(row));
 }
 
-/** Only the sessions the operator starred (`star-client.ts`), each with its context rows. */
-export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
+/** Only the session rows `keep` picks, each with its context rows. */
+export function only_rack_rows(rows: readonly RackRow[], keep: (row: RackRow) => boolean): RackRow[] {
     return with_context(
         rows,
-        rows.filter((row) => row.kind === 'session' && row.starred === true)
+        rows.filter((row) => row.kind === 'session' && keep(row))
     );
+}
+
+/** Only the sessions the operator starred (`star-client.ts`), each with its context rows. */
+export function starred_rack_rows(rows: readonly RackRow[]): RackRow[] {
+    return only_rack_rows(rows, (row) => row.starred === true);
 }
 
 /**

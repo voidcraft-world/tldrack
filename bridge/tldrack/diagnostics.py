@@ -72,6 +72,8 @@ def hook_reason(event: str, reported: str, state: str) -> str:
         return "The turn ended with work processes or delegated tasks still open."
     if event == "PermissionRequest" and state == "busy":
         return "A permission request is under automatic review."
+    if event == "Stop" and state == "busy":
+        return "The turn ended with no pull request for its work, and the agent was asked to open one."
     if state == "attention":
         return "The agent requested input or permission to continue."
     return {
