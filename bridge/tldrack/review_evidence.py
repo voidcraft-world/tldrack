@@ -220,7 +220,7 @@ _KEY = r"(?:token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|a
 _NAMED = r"[\w.-]{0,64}(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20}"
 _QUOTED = r"\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'"
 # Three passes over the whole text, so that what one steps over (words in quotes, the rest of a query string) is still read
-# by the next, and the second reads what it keeps again (`_quoted_keys`). A name is found by the word itself, never by what
+# by the next, and then what the second kept is read again (`_kept_quotes`). A name is found by the word itself, never by what
 # stands before it: `AUTH_PASSWORD` is a password.
 _PASSWORD = re.compile(rf"((?:passw(?:or)?d|passphrase){_NAMED})({_QUOTED}|[^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
 _KEY_QUOTED = re.compile(rf"({_KEY}{_NAMED})({_QUOTED})", re.IGNORECASE)
@@ -259,13 +259,18 @@ def _password(match: re.Match[str]) -> str:
     return match.group() if code else f"{name}{REDACTED}"
 
 
-def _quoted_keys(text: str) -> str:
-    """Every quoted value of a key-like name, without its text. One that stays (a sentence, a template) hides nothing: the
-    search goes on from inside its marks, so `auth: "send secret='…'"` loses what it quotes. Still linear: a value ends at
-    the next mark of its own kind, so a character is in at most one value of each kind."""
+def _quoted_key(match: re.Match[str]) -> str:
+    return _in_quotes(match.group(1), match.group(2), words=True)
+
+
+def _kept_quotes(text: str) -> str:
+    """The quoted values `_KEY_QUOTED` kept (a sentence, a template), read again from inside their marks:
+    `auth: "send secret='…'"` loses what it quotes. A pass of its own, after the plain one: from inside a value the marks
+    can pair up otherwise, and step over a secret that stands beside it. Still linear: a value ends at the next mark of its
+    own kind, so a character is in at most one value of each kind."""
     out, done, at = [], 0, 0
     while match := _KEY_QUOTED.search(text, at):
-        value = _in_quotes(match.group(1), match.group(2), words=True)
+        value = _quoted_key(match)
         if value == match.group():
             at = match.start(2) + 1
         else:
@@ -309,7 +314,8 @@ def scrub(text: str) -> str:
     text = _KNOWN_TOKEN.sub(REDACTED, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
     text = _PASSWORD.sub(_password, text)
-    return _LONG.sub(_long, _KEY_BARE.sub(_bare_key, _quoted_keys(text)))
+    text = _kept_quotes(_KEY_QUOTED.sub(_quoted_key, text))
+    return _LONG.sub(_long, _KEY_BARE.sub(_bare_key, text))
 
 
 _SECRET_PATH = re.compile(
@@ -617,16 +623,30 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
     return record
 
 
+def _own_notice(entry: Mapping[str, Any]) -> str:
+    """The text of a task notification Claude Code itself recorded, else nothing. Its origin says so: `turnOrigin` where it
+    opened a turn, the attachment's own where it came during one. A prompt or an output that quotes a notification has
+    another origin or none, and a queue entry says nothing of who wrote it."""
+    if entry.get("isSidechain"):
+        return ""
+    if entry.get("type") == "user" and entry.get("turnOrigin") == "task_notification":
+        return _entry_text(dict(entry)).lstrip()
+    queued = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if not isinstance(queued, dict) or queued.get("type") != "queued_command":
+        return ""
+    origin, text = queued.get("origin"), queued.get("prompt")
+    own = isinstance(origin, dict) and origin.get("kind") == "task-notification" and isinstance(text, str)
+    return str(text).lstrip() if own else ""
+
+
 def _fold_ends(record: _Record, entry: Mapping[str, Any]) -> None:
-    """The background commands this entry says are over. Claude Code's notification is the only end it records of one."""
-    if not record.background or "<task-notification>" not in (text := _entry_text(dict(entry))):
-        return
-    for block in TASK_NOTIFICATION_RE.findall(text):
-        task, when = TASK_ID_RE.search(block), entry_epoch(entry.get("timestamp"))
-        if task and when is not None and TASK_DONE_RE.search(block):
-            place = record.background.pop(task.group(1), None)
-            if place is not None:
-                record.commands[place] = replace(record.commands[place], lingers=when)
+    """The background command this entry says is over, at the notification's own time."""
+    said = TASK_NOTIFICATION_RE.match(_own_notice(entry)) if record.background else None
+    when = entry_epoch(entry.get("timestamp"))
+    task = TASK_ID_RE.search(said.group(1)) if said and TASK_DONE_RE.search(said.group(1)) else None
+    place = record.background.pop(task.group(1), None) if task and when is not None else None
+    if place is not None:
+        record.commands[place] = replace(record.commands[place], lingers=when)
 
 
 _HERE = re.compile(r"<<-?[ \t]{0,8}([\"']?)(\w{1,64})\1")
