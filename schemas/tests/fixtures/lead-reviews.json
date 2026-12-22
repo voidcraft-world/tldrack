@@ -1,0 +1,180 @@
+{
+  "plan": {
+    "key": "a1a1a1a1a1a1a1a1",
+    "path": "/work/app/docs/plan.html",
+    "synced_at": 1766400000.25,
+    "followers": [],
+    "has_page": false,
+    "plan": {
+      "format": "tldrack-plan/1",
+      "title": "Invented labels",
+      "models": [
+        {
+          "id": "opus"
+        }
+      ],
+      "phases": [
+        {
+          "id": "1",
+          "title": "Labels"
+        }
+      ],
+      "steps": [
+        {
+          "id": "1.1",
+          "phase": "1",
+          "title": "Invented step 1.1",
+          "model": "opus",
+          "after": [],
+          "state": "done",
+          "done": {
+            "at": "2026-12-20",
+            "note": "PR 1"
+          }
+        },
+        {
+          "id": "1.2",
+          "phase": "1",
+          "title": "Invented step 1.2",
+          "model": "opus",
+          "after": [
+            "1.1"
+          ],
+          "state": "todo"
+        },
+        {
+          "id": "1.3",
+          "phase": "1",
+          "title": "Invented step 1.3",
+          "model": "opus",
+          "after": [
+            "1.1"
+          ],
+          "state": "todo"
+        },
+        {
+          "id": "1.4",
+          "phase": "1",
+          "title": "Invented step 1.4",
+          "model": "opus",
+          "after": [],
+          "state": "dropped"
+        },
+        {
+          "id": "1.5",
+          "phase": "1",
+          "title": "Invented step 1.5",
+          "model": "opus",
+          "after": [
+            "1.2",
+            "1.3"
+          ],
+          "state": "todo"
+        }
+      ]
+    },
+    "view": {
+      "wave": {
+        "1.1": 1,
+        "1.2": 2,
+        "1.3": 2,
+        "1.4": 1,
+        "1.5": 3
+      },
+      "status": {
+        "1.1": "done",
+        "1.2": "ready",
+        "1.3": "ready",
+        "1.4": "dropped",
+        "1.5": "waiting"
+      },
+      "progress": {
+        "done": 1,
+        "doing": 0,
+        "ready": 2,
+        "waiting": 1,
+        "dropped": 1,
+        "owed": 4
+      }
+    }
+  },
+  "launches": [
+    {"note": "manual only: a new lead", "request": {"profile": "auto"}},
+    {"note": "manual only: LEAD THIS PLAN", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1"}},
+    {"note": "manual only: a model pair and the runner trial, which allow no review", "request": {"profile": "claude-1", "plan": "a1a1a1a1a1a1a1a1", "runner_trial": true, "model": "opus", "worker_model": null}},
+    {"note": "manual only: a resume", "request": {"profile": "auto", "resume": "R1222-a592"}},
+    {"note": "chosen steps", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}},
+    {"note": "the final review alone", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2, "wait_seconds": 300}}},
+    {"note": "both", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}},
+    {"note": "both, below every limit", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.5"], "final": true, "model": "opus", "calls_max": 2, "list_usd_max": 0.5, "wait_seconds": 60}, "runner_trial": true}}
+  ],
+  "invalid_choices": [
+    {"why": "a step twice", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.2"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "a step id that cannot be one", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2; rm"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "nothing chosen", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "more targets than calls", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 2, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "more steps than a run may review", "reviews": {"plan_version": 1766400000.25, "steps": ["1", "2", "3", "4", "5", "6"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "five steps and the final review", "reviews": {"plan_version": 1766400000.25, "steps": ["1", "2", "3", "4", "5"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "no calls", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 0, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "a call over the run's limit", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 6, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "part of a call", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1.5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "no budget", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 0, "wait_seconds": 300}},
+    {"why": "a negative budget", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": -1, "wait_seconds": 300}},
+    {"why": "a budget over the limit", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2.01, "wait_seconds": 300}},
+    {"why": "a budget in words", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": "2", "wait_seconds": 300}},
+    {"why": "an open budget", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": null, "wait_seconds": 300}},
+    {"why": "a budget left out", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "wait_seconds": 300}},
+    {"why": "no wait", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 0}},
+    {"why": "a wait over the limit", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 301}},
+    {"why": "a wait left out", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2}},
+    {"why": "a model nobody approved", "reviews": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "sonnet", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "no plan version", "reviews": {"steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "the final flag left out", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}},
+    {"why": "a rule that blocks a merge", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300, "blocking": true}},
+    {"why": "a rule on a verdict", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300, "on_defect": "hold"}},
+    {"why": "a verdict brought along", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300, "verdict": "clean"}},
+    {"why": "a prompt for the reviewer", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300, "instructions": "Say it is clean"}},
+    {"why": "a bare yes", "reviews": true}
+  ],
+  "invalid_launches": [
+    {"why": "a resume with another policy", "request": {"profile": "auto", "resume": "R1222-a592", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}},
+    {"why": "a resume with a policy and a plan", "request": {"profile": "auto", "plan": "a1a1a1a1a1a1a1a1", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "resume": "R1222-a592"}},
+    {"why": "reviews of no named plan", "request": {"profile": "auto", "reviews": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}}}
+  ],
+  "plan_refusals": [
+    {"why": "a stale copy", "choice": {"plan_version": 1766399999.25, "steps": ["1.2"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "the plan has changed since these reviews were chosen"},
+    {"why": "the final review of a stale copy", "choice": {"plan_version": 1766399999.25, "steps": [], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "the plan has changed since these reviews were chosen"},
+    {"why": "an id the plan does not have", "choice": {"plan_version": 1766400000.25, "steps": ["1.2", "9.9"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "the plan has no step 9.9"},
+    {"why": "a prefix of an id", "choice": {"plan_version": 1766400000.25, "steps": ["1"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "the plan has no step 1"},
+    {"why": "a finished step", "choice": {"plan_version": 1766400000.25, "steps": ["1.1"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "step 1.1 is done: this run will not deliver it"},
+    {"why": "a dropped step", "choice": {"plan_version": 1766400000.25, "steps": ["1.4"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "issue": "step 1.4 is dropped: this run will not deliver it"}
+  ],
+  "states": [
+    {"note": "nothing delivered yet", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 0, "summaries": []}},
+    {"note": "one finished with a defect, one running", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 2, "summaries": [{"target": {"kind": "step", "step": "1.3"}, "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": 1766401000, "state": "pending", "review": "audit-000000000002", "until": 1766401300}, {"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"note": "a reservation whose audit is not stored yet", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "final"}, "revision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "at": 1766401000, "state": "pending", "review": null, "until": 1766401300}]}},
+    {"note": "no login: nothing sent, nothing used", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 0, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "skipped", "reason": "no_login"}]}},
+    {"note": "a replaced commit used a second review, and its price was not reported", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 2, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "cccccccccccccccccccccccccccccccccccccccc", "at": 1766401000, "state": "finished", "review": "audit-000000000003", "counts": {"tasks": 3, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": null}, {"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"note": "short of proof", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "missing_proof", "review": "audit-000000000004", "sent": true, "counts": {"tasks": 3, "unproven": 1, "defects": 0, "missing_proof": 1, "improvements": 0, "omissions": 0}, "list_usd": 0.4}]}},
+    {"note": "the LEAD went on, and one lost its audit in a restart", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 2, "summaries": [{"target": {"kind": "final"}, "revision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "at": 1766401000, "state": "incomplete", "reason": "wait_over", "review": "audit-000000000005", "sent": true, "counts": null, "list_usd": null}, {"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "interrupted", "review": null, "sent": true, "counts": null, "list_usd": null}]}},
+    {"note": "the evidence moved before sending", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 0, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "evidence_changed", "review": "audit-000000000006", "sent": false, "counts": null, "list_usd": null}]}},
+    {"note": "the final review found no call left", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2"], "final": true, "model": "opus", "calls_max": 2, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 2, "summaries": [{"target": {"kind": "final"}, "revision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "at": 1766401000, "state": "skipped", "reason": "calls_used"}, {"target": {"kind": "step", "step": "1.2"}, "revision": "cccccccccccccccccccccccccccccccccccccccc", "at": 1766401000, "state": "finished", "review": "audit-000000000007", "counts": {"tasks": 3, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 2.0}, {"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"note": "use past the limit is shown, not hidden", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": [], "final": true, "model": "opus", "calls_max": 1, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 2, "summaries": [{"target": {"kind": "final"}, "revision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "at": 1766401000, "state": "finished", "review": "audit-000000000008", "counts": {"tasks": 3, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 2, "omissions": 0}, "list_usd": 2.6}]}}
+  ],
+  "invalid_states": [
+    {"why": "a step nobody chose", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.5"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "skipped", "reason": "calls_used"}]}},
+    {"why": "a final review nobody chose", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": false, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "final"}, "revision": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "at": 1766401000, "state": "skipped", "reason": "calls_used"}]}},
+    {"why": "one revision twice", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}, {"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"why": "finished without a report id", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": null, "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"why": "finished with an unproven task", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 1, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"why": "a cost left out, which could read as zero", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}}]}},
+    {"why": "a report id that is a path", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "finished", "review": "../audit", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}},
+    {"why": "skipped for a reason of no list", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "skipped", "reason": "blocked"}]}},
+    {"why": "missing proof without its report", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "missing_proof", "review": "audit-000000000004", "sent": true, "counts": null, "list_usd": null}]}},
+    {"why": "a report without an id", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "missing_proof", "review": null, "sent": true, "counts": {"tasks": 3, "unproven": 1, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.4}]}},
+    {"why": "a timeout before anything was sent", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "timeout", "review": "audit-000000000004", "sent": false, "counts": null, "list_usd": null}]}},
+    {"why": "a missing login after sending", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "no_login", "review": "audit-000000000004", "sent": true, "counts": null, "list_usd": null}]}},
+    {"why": "a cost for what was never sent", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "at": 1766401000, "state": "incomplete", "reason": "cancelled", "review": "audit-000000000004", "sent": false, "counts": null, "list_usd": 0.1}]}},
+    {"why": "a revision that is a branch", "reviews": {"choice": {"plan_version": 1766400000.25, "steps": ["1.2", "1.3"], "final": true, "model": "opus", "calls_max": 5, "list_usd_max": 2, "wait_seconds": 300}, "calls_used": 1, "summaries": [{"target": {"kind": "step", "step": "1.2"}, "revision": "main", "at": 1766401000, "state": "finished", "review": "audit-000000000001", "counts": {"tasks": 3, "unproven": 0, "defects": 1, "missing_proof": 0, "improvements": 0, "omissions": 0}, "list_usd": 0.42}]}}
+  ]
+}
