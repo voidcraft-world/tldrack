@@ -32,6 +32,9 @@ message — which open_work.py judges at each turn end, as a `Closing`: the mess
 own opening and its end. In memory only: it is never stored, logged or put on the
 wire.
 
+And the PULL REQUESTS it linked (`fold_pr_links`): a session is not one PR. It may
+finish one branch and start another, so the rack can list them all.
+
 And the STOP FAILURE — whether that newest assistant message is Claude Code's
 own synthetic API-error entry rather than a reply (`fold_stop_failure` owns
 the shape). It is what tells a turn the agent FINISHED from one the session
@@ -607,6 +610,33 @@ def _stop_failure_of(entry: dict) -> dict | None:
     }
 
 
+#: How many of a session's pull requests are kept, the newest first.
+PR_LINKS_MAX = 20
+PR_LINK_FIELD_MAX_CHARS = 2_048
+
+
+def fold_pr_links(prior: tuple[dict, ...], entries: Iterable[dict]) -> tuple[dict, ...]:
+    """Every pull request the conversation linked, `{url, number, repo}`, the last mentioned first. Pure.
+
+    Claude Code writes a `pr-link` entry (`prUrl`, `prNumber`, `prRepository`) each time it meets one, so the
+    same PR comes many times over. Only an https address is kept: the rack opens it. Codex writes no such entry.
+    """
+    links = prior
+    for entry in entries:
+        if entry.get("type") != "pr-link":
+            continue
+        url, number, repo = entry.get("prUrl"), entry.get("prNumber"), entry.get("prRepository")
+        if not isinstance(url, str) or not url.startswith("https://") or len(url) > PR_LINK_FIELD_MAX_CHARS:
+            continue
+        if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
+            continue
+        if not isinstance(repo, str) or not repo or len(repo) > PR_LINK_FIELD_MAX_CHARS:
+            continue
+        link = {"url": url, "number": number, "repo": repo}
+        links = (link, *(held for held in links if held["url"] != url))[:PR_LINKS_MAX]
+    return links
+
+
 def entry_epoch(value: object) -> float | None:
     """A transcript entry's ISO-8601 `timestamp` as epoch seconds, or None."""
     if not isinstance(value, str):
@@ -726,7 +756,7 @@ class TranscriptTracker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         # session -> {path, real_path, offset (bytes), model, usage, agents, workflows, closing,
-        #             stop_failure, tools, trace, opening}
+        #             stop_failure, tools, trace, opening, pr_links}
         self._state: dict[str, dict] = {}
 
     def update(self, session: str, path: str | None) -> tuple[str | None, dict[str, int] | None]:
@@ -828,6 +858,13 @@ class TranscriptTracker:
             reading = entry.get("stop_failure") if entry else None
             return dict(reading) if reading else None
 
+    def pr_links(self, session: str) -> list[dict]:
+        """The pull requests the session's conversation linked (`fold_pr_links`), as of its last read;
+        empty for an unbound session. Copies."""
+        with self._lock:
+            entry = self._state.get(session)
+            return [dict(link) for link in entry.get("pr_links", ())] if entry else []
+
     def refresh(self, session: str) -> bool:
         """Re-tail a bound session's transcript with no hook to prompt it; True when
         its stop failure changed.
@@ -909,7 +946,8 @@ class TranscriptTracker:
     def _read_since(path: str, state: dict) -> None:
         """Read complete lines from `state["offset"]` to EOF and fold them into
         `state` (usage, model, background agents and workflows, closing text,
-        stop failure, tool calls, the turn's trace and opening prompt).
+        stop failure, tool calls, the turn's trace and opening prompt, linked
+        pull requests).
 
         Only consumes up to the last newline so a half-written trailing line
         (the file is being appended to live) is left for the next call. An
@@ -939,6 +977,7 @@ class TranscriptTracker:
         state["closing"] = fold_closing(state["closing"], entries)
         state["stop_failure"] = fold_stop_failure(state["stop_failure"], entries)
         state["tools"] = fold_tool_events(state.get("tools", {}), entries)
+        state["pr_links"] = fold_pr_links(state.get("pr_links", ()), entries)
         state["offset"] += newline + 1
 
 
@@ -957,6 +996,7 @@ def _fresh_state(path: str, real_path: str) -> dict:
         "tools": {},
         "trace": _fresh_trace(),
         "opening": None,
+        "pr_links": (),
     }
 
 
