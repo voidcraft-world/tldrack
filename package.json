@@ -10,17 +10,17 @@
     "format:write": "prettier --write 'ui/src/**/*.{ts,vue,js}'"
   },
   "devDependencies": {
-    "@babel/core": "8.1.7",
-    "@babel/eslint-parser": "8.1.7",
+    "@babel/core": "8.1.9",
+    "@babel/eslint-parser": "8.1.8",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
     "eslint-plugin-unused-imports": "4.4.1",
     "eslint-plugin-vue": "10.13.0",
-    "jscpd": "5.4.3",
-    "knip": "6.56.0",
-    "markdownlint-cli2": "0.24.2",
+    "jscpd": "5.4.4",
+    "knip": "6.57.0",
+    "markdownlint-cli2": "0.25.0",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "7.0.2009",
+    "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3"
   },
   "overrides": {
