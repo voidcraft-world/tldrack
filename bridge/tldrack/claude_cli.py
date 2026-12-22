@@ -229,9 +229,11 @@ def read_answer(parsed: dict) -> dict:
 class PlanLedger:
     """The last plan readout per profile — what gate 2 reads before a call."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self._lock = threading.Lock()
         self._plans: dict[str, dict] = {}
+        self._clock = clock
+        self._read_at: dict[str, float] = {}
 
     def get(self, profile: str) -> dict | None:
         with self._lock:
@@ -243,6 +245,12 @@ class PlanLedger:
             return
         with self._lock:
             self._plans[profile] = plan
+            self._read_at[profile] = self._clock()
+
+    def read_at(self, profile: str) -> float | None:
+        """When the readout was made: gate 2 does not ask, a review does (`review_plan.py`)."""
+        with self._lock:
+            return self._read_at.get(profile)
 
 
 # ── I/O ──────────────────────────────────────────────────────────────────────

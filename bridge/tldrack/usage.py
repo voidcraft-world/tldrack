@@ -30,10 +30,20 @@ Two rules keep a persisted reading honest:
   is written only on a change (the status line refreshes every few seconds),
   so a reloaded age can only overstate how old the reading is, never understate.
 The unattributed `None` slot stays in memory: it names no account to keep.
+
+── THE LATEST REPORT IS NOT THE NEWEST READING ─────────────────────────────
+Each pane posts the windows of its own last response, so an idle one brings back
+an old, lower percentage, and it lands as the latest with a fresh age. That is
+harmless on a chip and not where money hangs on it. `highest` is for that: per
+account, the most a window was seen used, since inside one window usage only
+rises. Its age restarts only when a report raises something, which no old one
+can. A window that says no `resets_at` is left out: nothing tells it from the
+next. Kept in the same file, so another process (`scripts/review_trial.py`) reads it.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -50,6 +60,8 @@ USAGE_WINDOWS = ("five_hour", "seven_day")
 USAGE_FILE_VERSION = 1
 
 USAGE_FILE = "usage-limits.json"
+
+_SAME_WINDOW_SECONDS = 60.0
 
 
 def resolve_usage_path() -> Path:
@@ -123,8 +135,38 @@ def parse_usage_file(text: str) -> dict[str, dict]:
         except ValueError:
             continue
         if windows:
-            parsed[profile] = {"windows": windows, "at": float(at)}
+            parsed[profile] = {"windows": windows, "at": float(at), "highest": _parse_highest(entry, windows, float(at))}
     return parsed
+
+
+def _parse_highest(entry: dict, windows: dict[str, dict], at: float) -> dict:
+    """An account's kept `highest`. Of a file from before there was one, or a malformed one: its latest report."""
+    kept = entry.get("highest")
+    try:
+        if isinstance(kept, dict) and type(kept.get("at")) in (int, float):
+            return _raised(None, parse_usage_limits({"rate_limits": kept.get("windows")}), float(kept["at"]))
+    except ValueError:
+        pass
+    return _raised(None, windows, at)
+
+
+def _raised(highest: dict | None, windows: dict[str, dict], now: float) -> dict:
+    """`highest` with what `windows` adds to it. The same object when that is nothing."""
+    kept: dict[str, dict] = dict(highest["windows"]) if highest is not None else {}
+    rose = highest is None
+    for name, entry in windows.items():
+        resets_at, before = entry.get("resets_at"), kept.get(name)
+        if resets_at is None or not math.isfinite(entry["used_percentage"]) or resets_at <= now:
+            continue
+        if before is not None:
+            # The same window can be given a second or so apart. A reset is hours away.
+            moved = resets_at - before["resets_at"]
+            older = moved < -_SAME_WINDOW_SECONDS
+            if older or (moved <= _SAME_WINDOW_SECONDS and entry["used_percentage"] <= before["used_percentage"]):
+                continue
+        kept[name] = entry.copy()
+        rose = True
+    return {"windows": kept, "at": now} if rose or highest is None else highest
 
 
 def serialize_usage_file(profiles: dict[str, dict]) -> str:
@@ -167,9 +209,11 @@ class UsageLimitsStore:
         self._file = _UsageFile(path) if path is not None else None
         self._lock = threading.Lock()
         self._slots: dict[str | None, tuple[dict[str, dict], float]] = {}
+        self._highest: dict[str, dict] = {}
         if self._file is not None:
             for profile, entry in self._file.entries().items():
                 self._slots[profile] = (entry["windows"], entry["at"])
+                self._highest[profile] = entry["highest"]
 
     def set(self, windows: dict, profile: str | None = None) -> None:
         copy = {name: entry.copy() for name, entry in windows.items()}
@@ -179,8 +223,12 @@ class UsageLimitsStore:
             changed = previous is None or previous[0] != copy
             # An unchanged reading keeps its timestamp: age = since it last MOVED.
             self._slots[profile] = (copy, now if changed else previous[1])
+            highest = None
+            if profile is not None:
+                highest = self._highest[profile] = _raised(self._highest.get(profile), copy, now)
+        # What raises `highest` differs from the latest report, or is the first: a change either way.
         if changed and profile is not None and self._file is not None:
-            self._file.put(profile, {"windows": copy, "at": now})
+            self._file.put(profile, {"windows": copy, "at": now, "highest": highest})
 
     def _view(self, slot: tuple[dict[str, dict], float]) -> dict | None:
         windows, at = slot
@@ -202,6 +250,12 @@ class UsageLimitsStore:
         with self._lock:
             slot = self._slots.get(profile)
         return self._view(slot) if slot is not None else None
+
+    def highest(self, profile: str) -> dict | None:
+        """As `get`, of the most each window was seen used: the header owns why, and what its age means."""
+        with self._lock:
+            highest = self._highest.get(profile)
+        return self._view((highest["windows"], highest["at"])) if highest is not None else None
 
     def get_preferred(self, profile: str | None) -> dict | None:
         """The legacy single-slot answer (`usage_limits` on /snapshot): this

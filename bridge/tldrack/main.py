@@ -204,6 +204,9 @@ from tldrack.review_service import ReviewService
 from tldrack.review_store import ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
 from tldrack.reviewer import ReviewSetup
+from tldrack.review_cli import review as review_group
+from tldrack.review_plan import Usage
+from tldrack.review_login import LoginRefused, login_state as review_login_state, read_login
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
 from tldrack.agents_cli import PublicStatus
@@ -223,6 +226,7 @@ from tldrack.features import (
     SCRIPT_RUNNER,
     SHARED_MEMORY,
     SESSION_INSPECTOR,
+    ADVERSARIAL_REVIEW,
     INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
@@ -2586,7 +2590,8 @@ def build_status_handler(
     def hooked_conversation(session: str) -> object:
         return ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
 
-    # A finished turn's reviews (review_service.py), in the same file. Shared memory's switch holds back only their findings.
+    # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
+    # only their findings.
     review_service = (
         ReviewService(
             ReviewStore(rack_db),
@@ -2598,6 +2603,7 @@ def build_status_handler(
             ),
             review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
             FindingStore(rack_db),
+            on=lambda: switches.on(ADVERSARIAL_REVIEW),
             findings_on=lambda: switches.on(SHARED_MEMORY),
         )
         if rack_db is not None
@@ -3262,6 +3268,8 @@ def build_status_handler(
             try:
                 view = switches.save(body)
                 diagnostics.clear_if_off()
+                if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
+                    review_service.switched_off()
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
@@ -5789,6 +5797,7 @@ def start_status_server(
     rack_path = resolve_rack_db_path()
     # The session ledger's timer (ledger/scheduler.py) — production only, like the arbiter.
     agent_plans = agent_plans if agent_plans is not None else PlanLedger()
+    usage_limits = UsageLimitsStore(resolve_usage_path())
     ledger = LedgerScheduler(
         ledger_dir(),
         log=lambda message: click.echo(message, err=True),
@@ -5816,7 +5825,7 @@ def start_status_server(
         decisions=DecisionLedger(decisions_dir()),
         judge_worker=True,
         freshness=freshness,
-        usage_limits=UsageLimitsStore(resolve_usage_path()),
+        usage_limits=usage_limits,
         standing=AccountStandingStore(resolve_standing_path()),
         permissions=PermissionLedger(resolve_permissions_path(), log=lambda message: click.echo(message, err=True)),
         ledger=ledger,
@@ -5833,7 +5842,7 @@ def start_status_server(
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,
         updater=updater,
-        review_setup=lambda: bridge_review_setup(profiles, agent_plans),
+        review_setup=lambda: bridge_review_setup(profiles, agent_plans, usage_limits.highest),
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -5864,11 +5873,17 @@ def claude_client(profiles: ProfileRegistry | None) -> str | None:
     return profiles.cli_path(profile_id) if profiles is not None and profile_id else None
 
 
-def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger) -> ReviewSetup:
-    """What a bridge reviews with (reviewer.py). It hands over no login, because the operator approved none, so the
-    capability is `no_login` at best. No flag, setting or variable changes that. A sealed dev rack can review with a double:
-    owned by `scripts/review_double.py` — see the note there."""
-    return ReviewSetup(client=claude_client(profiles), plans=plans)
+def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usage: Usage) -> ReviewSetup:
+    """What a bridge reviews with (reviewer.py), read again at each asking. The login is the one the operator added with
+    `tldrack review login`, and no flag, setting or variable is another: owned by `review_login.py` — see the note there. The
+    switch is not here: the service puts it in. A sealed dev rack can review with a double: owned by
+    `scripts/review_double.py` — see the note there."""
+    login, refused = None, False
+    try:
+        login = read_login()
+    except LoginRefused:
+        refused = True  # `tldrack review status` and `doctor` say why
+    return ReviewSetup(client=claude_client(profiles), login=login, login_refused=refused, plans=plans, usage=usage)
 
 
 def open_reviews(reviews: ReviewService) -> None:
@@ -6930,6 +6945,8 @@ def doctor_facts(
         worktree_repos=worktree_repos,
         node_version=node_version(tools.get("node")),
         script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
+        reviews_on=switches is not None and switches.on(ADVERSARIAL_REVIEW),
+        review_login=review_login_state() if "error" not in described else None,
     )
 
 
@@ -7117,6 +7134,7 @@ main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(turn_group)
+main.add_command(review_group)
 main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)

@@ -29,11 +29,14 @@ import type { ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-cl
 export type ReviewSources = Readonly<Record<string, { session: string; label: string }>>;
 
 const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>> = {
+    off: 'Adversarial review is off in Settings',
     platform: 'this machine has no sandbox the bridge trusts to hold the reviewer in',
     client_version: 'the Claude client is missing, or its version has not been proven safe for this',
-    no_login: 'no login has been approved for reviews yet',
-    not_subscription: 'the approved login would be billed outside its subscription',
+    no_login: 'no login has been added. Run `claude setup-token`, then `tldrack review login`',
+    login_refused: 'the login file is not private or not whole: `tldrack review status` says why',
+    not_subscription: 'the login for reviews would be billed outside its subscription',
     canary_failed: 'the sandbox failed its safety check',
+    plan_unknown: 'how full the plan is, is not known. Use that Claude profile in the rack, then try again',
     plan_window: 'the plan is close to its usage limit, or past it',
 };
 

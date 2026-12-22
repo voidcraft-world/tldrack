@@ -100,14 +100,35 @@ quota floors still take precedence over AUTO.
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
+| Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
-apply across devices. Update check, Auto-update, Shared memory, Incident capture and Script runner
-start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner and
+Adversarial review start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
+
+### Adversarial review and your Claude plan
+
+Off by default, and the one part that can use your Claude plan. Each review is one call to Anthropic on your own
+Claude login: it counts against your plan, at most 2.00 USD at list price. Nothing is sent until you have done all three:
+
+1. Switch on **Adversarial review** in Settings → Features.
+2. Run `claude setup-token`, then `tldrack review login`, and paste the token when asked. `tldrack review status`
+   shows what is stored, never the token. `tldrack review logout` removes it.
+3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use.
+
+A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
+limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it
+does not know: it needs a reading of both windows from the last hour. A reading comes from the profile's sessions in the
+rack, and its hour starts when a percentage last rose. If a review says the plan's use is not known, use that Claude
+profile in the rack and try again.
+
+An API key is refused, and no key or token in your environment is ever used: `ANTHROPIC_API_KEY` in your shell cannot be
+charged by a review. The token is kept in `review-login.json` in the config directory, in a file only your user can read.
+Any program you run as that user can read it too.
 
 ## What runs where
 
@@ -147,7 +168,7 @@ additive-only: keys are added, never changed. `GET /events` streams the same bod
 
 | Role | Default | Holds |
 |---|---|---|
-| config | `~/.config/tldrack` | what you write: `profiles.json`, `plugins.json`, `settings.json`, `notify.json` |
+| config | `~/.config/tldrack` | what you write: `profiles.json`, `plugins.json`, `settings.json`, `notify.json`; and `review-login.json`, which only `tldrack review login` writes |
 | state | `~/.local/state/tldrack` | what the bridge writes and could lose: session stores, logs |
 | data | `~/.local/share/tldrack` | what is kept: the session ledger, decisions, the rack database and Laya data |
 

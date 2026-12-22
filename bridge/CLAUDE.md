@@ -23,6 +23,7 @@ tldrack decisions status                   # see tldrack decisions import --help
 tldrack inspect SESSION [--json]           # explain live state and list retained incidents
 tldrack replay INCIDENT [--json]           # recheck an incident without running the work
 tldrack memory --help                      # shared notes, off by default
+tldrack review --help                      # the login reviews run on: the operator's to add, never an agent's
 tldrack repo --help                        # worktree plugin commands
 tldrack mission --help                     # session groups and shared context
 tldrack lead --help                        # steps, workers and decisions
@@ -341,7 +342,7 @@ Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `te
 
 ## The reviewer
 
-A model challenges a finished turn's claims from pinned evidence, and returns only a report (wire: `schemas/src/reviews.ts`). `POST /reviews/action` is the operator's, behind the decision secret; only `GET /reviews?id=` serves a report. The order of a start and of its saves: owned by `tldrack/review_service.py` — see the note there. It is `unavailable` until the operator approves a login. The process: owned by `tldrack/review_sandbox.py` — see the note there. **Never loosen its profile or start the client without it.** A client release outside `PROVEN_CLIENTS` waits until somebody proves it. After a change to it or `reviewer.py` run both test files on a Mac: CI has no Seatbelt.
+A model challenges a finished turn's claims from pinned evidence, and returns only a report (wire: `schemas/src/reviews.ts`). `POST /reviews/action` is the operator's, behind the decision secret; only `GET /reviews?id=` serves a report. The order of a start and of its saves: owned by `tldrack/review_service.py` — see the note there. Off by default (`features.py` `adversarial_review`): off, the capability says `off` and every other `/reviews` route is a 503 with that reason. On, it is `unavailable` until the operator adds a login: `tldrack/review_login.py` owns it. No code path switches it on or reads a login from a variable. The process: owned by `tldrack/review_sandbox.py` — see the note there. **Never loosen its profile or start the client without it.** A client release outside `PROVEN_CLIENTS` waits until somebody proves it. After a change to it or `reviewer.py` run both test files on a Mac: CI has no Seatbelt.
 
 ## Agent ops and the session ledger
 

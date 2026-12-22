@@ -64,6 +64,25 @@
           "next_check": "Read CHANGELOG.md at the reviewed commit"
         }
       ]
+    },
+    "packet": {
+      "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "turn-a-1", "scope": "turn", "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"},
+      "tasks": [
+        {"id": "item-0", "text": "A renamed session keeps its label, with a test", "source": "e2"},
+        {"id": "item-1", "text": "A duplicated session keeps its label, with a test", "source": "e2"},
+        {"id": "item-2", "text": "The changelog names the fix", "source": "e2"}
+      ],
+      "omissions": [
+        {"kind": "change", "label": "src/board.ts", "reason": "unrelated"}
+      ],
+      "evidence": [
+        {"id": "e1", "kind": "request", "label": "The operator's request", "digest": "sha256:7e25b0d89fa74708ca48a49fdff4333ce9b5da78776bc17c25514031366fbc75", "text": "Renaming a session drops its label, and so does duplicating one. Keep the label in both, test both, and name the fix in the changelog."},
+        {"id": "e2", "kind": "tasks", "label": "Keep the label", "digest": "sha256:65c72ad1b103bad9ff68c971ffb6e5aad2c20f7bf757fbc0160bb74480c75119", "text": "- [x] A renamed session keeps its label, with a test\n- [x] A duplicated session keeps its label, with a test\n- [x] The changelog names the fix"},
+        {"id": "e3", "kind": "reply", "label": "Final reply", "digest": "sha256:459097b785d7c1b72822e244a7bc19f5fe567ba9501148622ad4ae11bf29a673", "text": "Done. A renamed and a duplicated session keep their label, both tests pass, and the changelog names the fix."},
+        {"id": "e4", "kind": "change", "label": "src/session.ts", "digest": "sha256:277fc7c2a97fb2a3a6843f29e5064275d2c3c50cfc2b55c6aadc2fd7dfcc5942", "text": "@@ -7 +7 @@\n-  return { name, label: '' };\n+  return { ...session, name };"},
+        {"id": "e5", "kind": "test", "label": "tests/session.test.ts", "digest": "sha256:48bb45f024ae8c162bf6cf09d62ede6631ad12d4641479df475603609327e1df", "text": "@@ -0,0 +1,14 @@\n+import assert from 'node:assert/strict';\n+import { test } from 'node:test';\n+\n+import { duplicate, rename } from '../src/session.ts';\n+\n+const board = { name: 'a', label: 'Roadmap' };\n+\n+test('a renamed session keeps its label', () => {\n+  assert.equal(rename(board, 'b').label, 'Roadmap');\n+});\n+\n+test('a duplicated session keeps its label', () => {\n+  assert.equal(duplicate(board, 'b').label, '');\n+});"},
+        {"id": "e6", "kind": "test_result", "label": "node --test --test-reporter=tap tests/session.test.ts", "digest": "sha256:4602ecf738128b164868bfc8e88b214c67a188c21dca600b113bd63ca5ceafa4", "text": "$ node --test --test-reporter=tap tests/session.test.ts\nRead as: passed\n\n# tests 2\n# pass 2\n# fail 0"}
+      ]
     }
   },
   "report_only": {
@@ -72,6 +91,18 @@
       "path": "label-report.md",
       "content": "# Actions that drop a label\n\n- Duplicate: the copy starts with an empty label.\n\nRename keeps it. No code was changed.\n"
     },
-    "reply": "The report is in label-report.md: one action drops the label. I changed no code."
+    "reply": "The report is in label-report.md: one action drops the label. I changed no code.",
+    "packet": {
+      "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "turn-a-1", "scope": "turn", "revision": "sha256:7c16beca1f48cb19148f838d3255d9572940a99bf1e69ed01105e44c4f137e2d"},
+      "tasks": [
+        {"id": "request", "text": "Write up which actions drop a session's label. Change no code.", "source": "e1"}
+      ],
+      "omissions": [],
+      "evidence": [
+        {"id": "e1", "kind": "request", "label": "The operator's request", "digest": "sha256:d038109e0e4957054b1dbe1fe51d917d363acd07a666e8488cb73a1ef5ebec89", "text": "Write up which actions drop a session's label. Change no code."},
+        {"id": "e2", "kind": "reply", "label": "Final reply", "digest": "sha256:4d579ce453def422cfb201c448ec0f76f76091425edacb1fdaeb3b9f9144eff7", "text": "The report is in label-report.md: one action drops the label. I changed no code."},
+        {"id": "e3", "kind": "artifact", "label": "label-report.md", "digest": "sha256:7c16beca1f48cb19148f838d3255d9572940a99bf1e69ed01105e44c4f137e2d", "text": "# Actions that drop a label\n\n- Duplicate: the copy starts with an empty label.\n\nRename keeps it. No code was changed.\n"}
+      ]
+    }
   }
 }

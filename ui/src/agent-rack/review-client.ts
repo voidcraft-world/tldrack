@@ -3,8 +3,10 @@
  * bounds, the routes and the refusals: owned by `schemas/src/reviews.ts` — see the note there. This file decides when to
  * ask, what a late answer is worth, and how a press is sent.
  *
- * WHAT IS ASKED, AND WHEN. The page's visibility gates every request, and no switch does: a review needs no Shared
- * memory. Only its confirmed defects do, and the report says which are not saved.
+ * WHAT IS ASKED, AND WHEN. The page's visibility gates every request, and so does the operator's switch, which starts off:
+ * the capability says `off`, and any other route refuses with it. Then nothing is drawn and nothing held, and only the
+ * capability is asked, every REVIEWS_REST_POLL_MS, until it says something else. A review needs no Shared memory. Only its
+ * confirmed defects do, and the report says which are not saved. While reviews are on:
  *
  *   folded   whether the bridge can review, and the newest page of statuses, every REVIEWS_REST_POLL_MS. A status holds
  *            ids, counts and times, so no review text reaches a folded page.
@@ -187,7 +189,7 @@ export function parse_reviews_command(value: unknown): ReviewsCommand | null {
 
 // ── one read, one action ─────────────────────────────────────────────────────
 
-type Read<T> = { kind: 'ok'; reply: T } | { kind: 'missing' } | { kind: 'failed'; error: string };
+type Read<T> = { kind: 'ok'; reply: T } | { kind: 'missing' } | { kind: 'off' } | { kind: 'failed'; error: string };
 
 /** A refusal in the bridge's words, or its status when it gave none. */
 function refusal(status: number, body: unknown): Pick<ReviewErrorReply, 'code' | 'reason' | 'error'> {
@@ -251,7 +253,7 @@ export interface ReviewOwnerDeps extends PollerIoDeps {
 }
 
 export interface ReviewOwner {
-    /** Undefined until the bridge is known to have the routes, so an older one grows no control. */
+    /** Undefined until the bridge is known to have the routes, and while reviews are off: no control and no section. */
     view: () => ReviewsView | undefined;
     /** A press, as `parse_reviews_command` reads it; anything else does nothing. */
     act: (value: unknown) => void;
@@ -309,7 +311,9 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
 
     async function read<T>(route: string, query: string, schema: z.ZodType<T>, timeout_ms?: number): Promise<Read<T>> {
         const answer = await read_checked(deps.base_url(query === '' ? route : `${route}?${query}`), schema, do_fetch, timeout_ms);
-        return answer.kind === 'refused' ? { kind: 'failed', error: refusal(answer.status, answer.body).error } : answer;
+        if (answer.kind !== 'refused') return answer;
+        const { reason, error } = refusal(answer.status, answer.body);
+        return reason === 'off' ? { kind: 'off' } : { kind: 'failed', error };
     }
 
     /** An answer to another question than the one asked is no answer. */
@@ -366,11 +370,28 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
 
     // ── folding answers in ───────────────────────────────────────────────────
 
-    /** True when the bridge has no such route: nothing else is worth asking. */
-    function settle_missing(results: readonly (Read<unknown> | null)[]): boolean {
-        if (!results.some((result) => result?.kind === 'missing')) return false;
-        capability = { status: 'missing' };
-        has_routes = false;
+    const is_off = (): boolean =>
+        capability.status === 'ready' && capability.capability.state === 'unavailable' && capability.capability.reason === 'off';
+
+    /** Reviews are off: forget every one held. The bridge keeps them. */
+    function settle_off(): void {
+        capability = { status: 'ready', capability: { state: 'unavailable', reason: 'off' } };
+        panel = null;
+        outcome = null;
+        recent = [];
+        held.clear();
+        gone.clear();
+    }
+
+    /** True when the bridge has no such route, or has reviews switched off: nothing else is worth asking. */
+    function settle_closed(results: readonly (Read<unknown> | null)[]): boolean {
+        if (results.some((result) => result?.kind === 'missing')) {
+            capability = { status: 'missing' };
+            has_routes = false;
+            return true;
+        }
+        if (!results.some((result) => result?.kind === 'off')) return false;
+        settle_off();
         return true;
     }
 
@@ -378,7 +399,8 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         if (result.kind === 'ok') {
             capability = { status: 'ready', capability: result.reply };
             capability_due = false;
-        } else if (result.kind === 'failed') {
+        } else if (result.kind === 'failed' && !is_off()) {
+            // Off stays off through a bridge that hiccups: a section must not appear because of one.
             capability = { status: 'failed', error: result.error };
         }
         // `failed` may be no answer at all, which says nothing about the routes.
@@ -472,8 +494,9 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         const can = capability.status === 'ready' ? capability.capability.state : null;
         if (capability_due || can !== 'available') {
             const result = await read(REVIEWS_CAPABILITY_ROUTE, '', review_capability_schema);
-            if (!is_current(mine) || settle_missing([result])) return;
+            if (!is_current(mine) || settle_closed([result])) return;
             settle_capability(result);
+            if (is_off()) return settle_off();
         }
         const now = panel;
         const { source = null, report = null } = now ?? {};
@@ -485,7 +508,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
             source && read_page(source.lineage, limit),
             report && next_report_read(report),
         ]);
-        if (!is_current(mine) || settle_missing([everyone, own, one])) return;
+        if (!is_current(mine) || settle_closed([everyone, own, one])) return;
         if (everyone.kind === 'ok') {
             has_routes = true;
             note(everyone.reply.reviews);
@@ -500,7 +523,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
     async function read_named(mine: number): Promise<void> {
         const unread = unread_reviews();
         const statuses = await Promise.all(unread.map(read_status));
-        if (!is_current(mine) || settle_missing(statuses)) return;
+        if (!is_current(mine) || settle_closed(statuses)) return;
         unread.forEach((id, i) => {
             const result = statuses[i];
             if (result?.kind !== 'ok') return;
@@ -516,7 +539,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         if (offer_out === source) offer_out = null;
         if (!may_ask() || panel?.source !== source) return;
         const before = signature();
-        if (!settle_missing([result])) settle_offer(source, result);
+        if (!settle_closed([result])) settle_offer(source, result);
         sync_timer();
         if (signature() === before) return;
         deps.on_change();
@@ -535,7 +558,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         deps.on_change(); // MORE shows it is out
         const result = await read_page(now.source?.lineage, REVIEWS_PAGE_DEFAULT, now.pages.next_before ?? undefined);
         if (more_out === mine) more_out = null;
-        if (is_current(mine) && !settle_missing([result])) settle_page(now, result, fold_tail);
+        if (is_current(mine) && !settle_closed([result])) settle_page(now, result, fold_tail);
         sync_timer();
         if (!disposed) deps.on_change();
     }
@@ -592,6 +615,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
     function settle_action(action: ReviewAction, about: ReviewTarget | null, settled: Settled): void {
         const { review, offer } = settled;
         outcome = settled.outcome;
+        if (outcome.status === 'refused' && outcome.reason === 'off') return settle_off();
         if (outcome.status === 'refused' && outcome.reason !== undefined) {
             capability = { status: 'ready', capability: { state: 'unavailable', reason: outcome.reason } };
         }
@@ -677,7 +701,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
 
     return {
         view: () =>
-            has_routes || panel !== null
+            !is_off() && (has_routes || panel !== null)
                 ? { capability, recent: recent.map(as_held), panel: panel && panel_view(panel), outcome: sending ?? outcome }
                 : undefined,
         act: (value) => {
