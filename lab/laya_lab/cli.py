@@ -30,6 +30,7 @@
     laya-lab registry register agent_open_work <checkpoint folder> --as challenger   # never touches what is served
     laya-lab teacher-kappa             # gpt-oss:20b labels the Sonnet + operator keys; κ vs both (teacher_local.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
+    laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
 (`plugins/laya/laya_bridge/lab_jobs.py` owns how, and why `train` is never one); their names and exit
@@ -285,6 +286,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="also write the verdict's evidence, trimmed to numbers, as a test fixture at this path",
     )
     gate.add_argument("--device", default="mps", help=DEVICE_HELP)
+    kev = commands.add_parser("kev", help="start Kev from its pinned checkout, ask it one invented case, stop it")
+    kev.add_argument("target", nargs="?", default="0.8b", help="0.8b (default), 4b, or a local checkpoint folder")
     drop = commands.add_parser("unregister", help="stop serving a surface's fine-tune (and its swept cut)")
     drop.add_argument("surface", choices=SURFACES)
     verdict = commands.add_parser(
@@ -469,6 +472,12 @@ def add_teacher_kappa(commands: Any) -> None:
     reads.add_argument(
         "--verdict-json", action="store_true", help="the last report's verdict as one JSON line (a scheduler's probe)"
     )
+
+
+def cmd_kev(args: argparse.Namespace, base: Path) -> int:
+    from laya_lab import kev_server
+
+    return kev_server.run(base, args.target)
 
 
 def cmd_intent_bench(args: argparse.Namespace, base: Path) -> int:
@@ -762,6 +771,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "needs-you": cmd_needs_you,
     "teacher-kappa": cmd_teacher_kappa,
     "intent-bench": cmd_intent_bench,
+    "kev": cmd_kev,
 }
 
 

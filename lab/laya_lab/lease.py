@@ -1,4 +1,4 @@
-"""The resource lease a lab command takes before it loads a model: optional, and absent by default.
+"""The resource lease a lab command takes before it loads a model: the operator's own, optional, absent by default.
 
 A lab command loads a 1.6 GB checkpoint per router target, a fine-tune takes several times that, and a local teacher
 is a 20B Ollama model. On a machine that runs other heavy jobs (another eval, a second agent's model), a LEASE is how
@@ -6,11 +6,12 @@ they take turns: a slot with a capacity, one ticket per holder, a refusal when t
 
 tldrack ships no lease, so this module is both the seam and the answer when there is none:
 
-- **No lease configured (the default): the lab just runs.** Every take succeeds at once, nothing is asked to yield,
-  the night window is always open, and a run has no deadline. The names below are that answer.
+- **No lease configured (the default): only the GPU is guarded.** The gpu slot is `infer.GpuGuard`: one lab GPU job at
+  a time, pausing for the live rack (owned by `laya_lab/infer.py` — see the note there). Every other take succeeds at
+  once, the night window is always open, and a run has no deadline. The names below are that answer.
 - **`TLDRACK_LEASE_MODULE=/abs/path/to/lease.py`**: the operator's own lease. The file is loaded once, by path, and
-  every lab command takes its slots from it. A path that does not load stops the command: a lease the operator
-  configured is never silently skipped.
+  every lab command takes its slots from it, the gpu's too: the guard stands down. A path that does not load stops the
+  command: a lease the operator configured is never silently skipped.
 
 THE PROTOCOL is the public names of this module, and a configured module provides every one of them:
 
@@ -59,11 +60,12 @@ ROUTER_TARGET_GB = 1.6
 
 
 class LeaseRefused(Exception):
-    """A slot had no room. Never raised without a configured lease."""
+    """A slot had no room. Without a configured lease only a scheduled command waiting on the GPU guard meets it."""
 
 
 class NoLease:
-    """What `take` hands back when no lease is configured: nothing is held, so nothing is released or yielded."""
+    """What `take` hands back when no lease is configured, for every slot but the gpu (`infer.hold_slot`): nothing is
+    held, so nothing is released or yielded."""
 
     reentered = False
 
