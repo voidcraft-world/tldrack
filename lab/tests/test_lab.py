@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 
 import pytest
 
@@ -239,6 +241,22 @@ def test_every_command_tightens_the_store_first(tmp_path, monkeypatch, capsys):
         assert order == ["tighten", name], name
     assert mode(loose) == 0o600
     assert "tightened data/agent-open-work-labels.jsonl → 0600" in capsys.readouterr().out
+
+
+def test_every_command_and_its_children_run_with_hub_kernels_off(monkeypatch):
+    """Whatever the shell exports: a command loads a model in this process or in a child that inherits from it."""
+    script = "import os; print(os.environ['USE_HUB_KERNELS'])"
+    seen = []
+
+    def command(_args, _base):
+        child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, check=True)
+        seen.extend([os.environ["USE_HUB_KERNELS"], child.stdout.strip()])
+        return 0
+
+    monkeypatch.setenv("USE_HUB_KERNELS", "YES")
+    monkeypatch.setitem(cli.COMMANDS, "status", command)
+    assert cli.main(["status"]) == 0
+    assert seen == ["NO", "NO"]
 
 
 def test_status_prints_the_ops_state_without_torch(tmp_path, monkeypatch, capsys):
