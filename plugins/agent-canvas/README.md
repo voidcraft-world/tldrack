@@ -290,7 +290,7 @@ queue of their own (`comments.py`): they wait up to a day, in order, and none re
   the same way: its message is printed to an agent by the check hook.
 - **An artifact cannot comment.** It can say where the operator pressed, no more: the note and SEND are
   the rack page's, outside the sandbox. The place is quoted, bounded and introduced to the agent as the
-  page's text. `/artifacts/comment` and `/artifacts/seen` take the bridge's own pages and the operator's
+  page's text, and page text a shell would act on is never typed (`comments.py`). `/artifacts/comment` and `/artifacts/seen` take the bridge's own pages and the operator's
   `allowed_origins`, and a sandboxed page's origin is neither.
 - **The hook routes take native callers only.** A symlinked canvas is refused, keys are digits and
   one dash, and reads stop at 256 KiB.

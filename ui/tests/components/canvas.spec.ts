@@ -27,6 +27,34 @@ test('the canvas split persists keyboard adjustments, resets and disappears with
     expect(view.find('[role=separator]').exists()).toBe(false);
 });
 
+test('a new-tab open is told to the shelf, and comments still waiting show on the row', async () => {
+    const posted: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+        posted.push(JSON.parse(String(init.body)));
+        return Response.json({});
+    }));
+    const [revision, seen] = ['b'.repeat(64), 'c'.repeat(64)];
+    const file = {
+        id: 'a'.repeat(24), revision, seen, name: 'demo.html', path: 'demo.html', bytes: 8,
+        comments: { state: 'queued' as const, count: 2, at: 1 },
+    };
+    const view = mount(AgentArtifactShelf, { props: { shelf: { key: '1-2', artifacts: [file], error: null }, bridge_origin: location.origin } });
+    expect(view.text()).toContain('2 comments waiting for the agent');
+    const link = view.get('a');
+    expect(link.attributes('href')).toContain(`base=${seen}`);
+    link.element.addEventListener('click', (event) => event.preventDefault());
+    await link.trigger('click');
+    await flushPromises();
+    expect(posted).toEqual([{ key: '1-2', id: file.id, revision, base: seen }]);
+    expect(view.get('.artifact-shelf__preview').attributes('aria-description')).toBeUndefined();
+    await view.get('.artifact-shelf__preview').trigger('click');
+    await flushPromises();
+    await view.get('dialog').trigger('cancel');
+    await view.findAll('button').find((button) => button.text().startsWith('Close'))?.trigger('click');
+    expect(view.find('iframe').exists()).toBe(false);
+    vi.unstubAllGlobals();
+});
+
 test('a preview follows revisions in a sandbox and closes when the shelf changes session', async () => {
     const file = { id: 'a'.repeat(24), revision: 'b'.repeat(64), name: 'demo.html', path: 'demo.html', bytes: 8 };
     const shelf = { key: '1-2', artifacts: [file], error: null };

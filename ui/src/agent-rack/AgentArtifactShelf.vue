@@ -47,7 +47,8 @@ const rows = computed(() =>
 );
 function open_tab(file: CanvasArtifact, url: string): void {
     mark_opened(url);
-    if (props.shelf.key) void tell_seen({ origin: props.bridge_origin, key: props.shelf.key, id: file.id }, file.revision, base_on_open(file));
+    if (props.shelf.key)
+        void tell_seen({ origin: props.bridge_origin, key: props.shelf.key, id: file.id }, file.revision, base_on_open(file));
 }
 const unopened_count = computed(() => rows.value.filter((row) => row.unopened).length);
 const dialog = ref<HTMLDialogElement | null>(null);

@@ -108,6 +108,13 @@ def atomic_write(path: Path, data: bytes) -> None:
         Path(temp).unlink(missing_ok=True)
 
 
+def checked_revision(value: object) -> str:
+    """A revision goes into a file name, so it is a sha256 in hex or it is refused."""
+    if not isinstance(value, str) or not REVISION.fullmatch(value):
+        raise ValueError("invalid artifact revision")
+    return value
+
+
 class ArtifactStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -217,9 +224,7 @@ class ArtifactStore:
             directory = self.directory(key)
             wanted = {"seen": seen} if base is None else {"seen": seen, "base": base}
             for name, revision in list(wanted.items()):
-                if not isinstance(revision, str) or not REVISION.fullmatch(revision):
-                    raise ValueError("invalid artifact revision")
-                if not (directory / f"{row['id']}-{revision}.bin").is_file():
+                if not (directory / f"{row['id']}-{checked_revision(revision)}.bin").is_file():
                     del wanted[name]
             if "seen" in wanted and {name: row[name] for name in POINTERS if name in row} != wanted:
                 for name in POINTERS:
@@ -233,9 +238,7 @@ class ArtifactStore:
         kept is a FileNotFoundError; None asks for the current one."""
         with self._lock:
             _rows, row = self._find(key, artifact_id)
-            wanted = row["revision"] if revision is None else revision
-            if not REVISION.fullmatch(wanted):
-                raise ValueError("invalid artifact revision")
+            wanted = checked_revision(row["revision"] if revision is None else revision)
             data = read_bounded(self.directory(key) / f"{artifact_id}-{wanted}.bin", MAX_FILE_BYTES)
             if hashlib.sha256(data).hexdigest() != wanted:
                 raise ValueError("saved artifact failed its content check; register it again")

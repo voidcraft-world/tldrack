@@ -182,13 +182,7 @@ defineExpose({ on_escape });
         <button type="button" class="fui-btn" @click="emit('close')">Close ✕</button>
     </header>
     <div class="preview__body">
-        <iframe
-            ref="frame"
-            :src="src"
-            title="Generated artifact"
-            sandbox="allow-scripts allow-downloads"
-            referrerpolicy="no-referrer"
-        />
+        <iframe ref="frame" :src="src" title="Generated artifact" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer" />
         <aside v-if="notes.length || pointing || status || failure" ref="tray" class="preview__tray" aria-label="Comments">
             <p v-if="pointing && !notes.length" class="preview__hint">Press a part of the page, or select text. Escape stops.</p>
             <ol v-if="notes.length">
@@ -225,7 +219,13 @@ defineExpose({ on_escape });
             </ol>
             <p v-if="failure" class="preview__failure" role="alert">Not sent: {{ failure }}</p>
             <p v-else-if="status_text" role="status">{{ status_text }}</p>
-            <button v-if="notes.length" type="button" class="fui-control preview__send" :disabled="!written.length || sending" @click="send">
+            <button
+                v-if="notes.length"
+                type="button"
+                class="fui-control preview__send"
+                :disabled="!written.length || sending"
+                @click="send"
+            >
                 {{ sending ? 'SENDING…' : `SEND ${written.length} TO AGENT` }}
             </button>
         </aside>
