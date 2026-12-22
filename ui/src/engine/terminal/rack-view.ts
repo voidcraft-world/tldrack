@@ -588,6 +588,12 @@ export interface RackPayload {
      */
     findings?: import('../../agent-rack/findings-client.ts').FindingsView;
     /**
+     * REVIEWS: finished turns challenged by a reviewer. Present once the bridge has the routes, whatever its switches
+     * say; absent (an older bridge) grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
+     * and no report's text. The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
+     */
+    reviews?: import('../../agent-rack/review-client.ts').ReviewsView;
+    /**
      * SCRIPT RUNS: what each `tldrack run` script is doing, live: the head's readout, the rows of the ring and the
      * one open row's trace and source. Present only while the operator has the runner on and the bridge serves its
      * ring; absent grows no section. `open: false` is the folded head, which holds no rows. The host owns it
@@ -653,6 +659,35 @@ export function can_label(row: RackRow, profiles: readonly ProfileInfo[]): boole
     const profile = profiles.find((p) => p.id === row.profile);
     if (profile) return profile.kind !== 'shell';
     return row.profile !== 'shell' && ((row.state ?? 'unknown') !== 'unknown' || (!!row.model && row.model !== UNKNOWN_MODEL_LABEL));
+}
+
+/**
+ * The lineage a review of `session` is asked for by, or null where none can be: an older bridge, a shell, a service, an
+ * ended pane, or a session the bridge gave no lineage. Whether its turn is over is the bridge's to say (`GET /reviews/offer`).
+ */
+export function reviewable_lineage(
+    payload: Pick<RackPayload, 'sessions' | 'profiles' | 'reviews'> | null,
+    session: string | null | undefined
+): string | null {
+    const row = payload?.reviews && session ? payload.sessions.find((entry) => entry.session === session) : undefined;
+    if (!row?.live || row.exited || is_service_row(row)) return null;
+    if (payload?.profiles?.find((profile) => profile.id === row.profile)?.kind === 'shell') return null;
+    return row.lineage?.id ?? null;
+}
+
+/**
+ * REVIEW, from every place that offers it: the row's strip, the focused session's band and Inspect. It asks what can be
+ * reviewed and starts nothing; START is in the REVIEWS section, under the scope, the model and what it may use. The name
+ * becomes a lineage at the press, so nothing that takes the name or the focus afterwards moves what was asked.
+ */
+export function request_review(
+    payload: Pick<RackPayload, 'sessions' | 'profiles' | 'reviews'> | null,
+    session: string | null | undefined,
+    send: (action: 'reviews', session: undefined, value: string) => void
+): boolean {
+    const lineage = reviewable_lineage(payload, session);
+    if (lineage !== null) send('reviews', undefined, JSON.stringify({ do: 'open', lineage }));
+    return lineage !== null;
 }
 
 /** Empty rack → the bare noun, so the header never reads as missing data. */
@@ -857,6 +892,7 @@ export interface RackViewInput extends Pick<
     | 'repo'
     | 'memory'
     | 'findings'
+    | 'reviews'
     | 'script_runs'
     | 'for_you_rev'
     | 'diagnostics'
@@ -1149,6 +1185,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.memory !== undefined) payload.memory = input.memory;
     if (input.findings !== undefined) payload.findings = input.findings;
+    if (input.reviews !== undefined) payload.reviews = input.reviews;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;

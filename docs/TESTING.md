@@ -218,6 +218,11 @@ Any test that starts a rack uses `scripts/dev_rack.py`, which owns the seal: its
 7682), its own directories, its own tmux server, one shell profile. No test starts a bridge by hand or makes
 a session on the default tmux server, where it would be a row on the operator's live rack.
 
+A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`.
+What a test controls, and why no other bridge can do it: owned by `scripts/review_double.py`. A journey takes one
+with `start_rack({ reviewer: 'double' })`. A double proves the transport and never what a model finds: the invented
+cases and the score to hold a real answer to are `bridge/tests/test_review_acceptance.py`'s.
+
 ## Local verification
 
 Install the pinned Node tools once from the checkout root with `npm ci --ignore-scripts`,

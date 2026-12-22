@@ -1,0 +1,1698 @@
+{
+  "packets": {
+    "code": {
+      "target": {
+        "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+        "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+        "turn": "turn-a-4",
+        "scope": "turn",
+        "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+      },
+      "tasks": [{"id": "keep-label", "text": "Keep the label on rename", "source": "e2"}, {"id": "test-rename", "text": "Test the rename", "source": "e2"}],
+      "omissions": [{"kind": "change", "label": "src/board.ts", "reason": "unrelated"}],
+      "evidence": [
+        {
+          "id": "e1",
+          "kind": "request",
+          "label": "The operator's request",
+          "digest": "sha256:d8273a757bba29b58d7c08460c9dfb2e49c599b610c990bf6453250148f50fdd",
+          "text": "Renaming a session must keep its label. Add a test for it."
+        },
+        {
+          "id": "e2",
+          "kind": "tasks",
+          "label": "Rename checklist",
+          "digest": "sha256:37c16b593003c4890353110af8270546035231771e1615841edfbfc41e92df4e",
+          "text": "- [x] Keep the label on rename\n- [x] Test the rename"
+        },
+        {
+          "id": "e3",
+          "kind": "reply",
+          "label": "Final reply",
+          "digest": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60",
+          "text": "Done. The label survives a rename and the new test passes."
+        },
+        {
+          "id": "e4",
+          "kind": "change",
+          "label": "src/rename.ts",
+          "digest": "sha256:5c85ab0c68f33b23ad6a5d171d279b0df99d6f097ef18e939a5813b20f4ebced",
+          "text": "+ session.name = next;\n+ session.label = labels.get(previous) ?? null;\n+ labels.delete(previous);"
+        },
+        {
+          "id": "e5",
+          "kind": "test",
+          "label": "tests/rename.test.ts",
+          "digest": "sha256:b2eb32d1214baa07bab10332b789ef25d9847a91ed48b2f01d6c0efff9003199",
+          "text": "rename('a', 'b');\nassert.equal(session.name, 'b');"
+        },
+        {
+          "id": "e6",
+          "kind": "test_result",
+          "label": "rename test run",
+          "digest": "sha256:2687d315b73a6097b3e8185a3fceb363b27d92fd665282b822a2e7dda39584db",
+          "text": "1 passed, 0 failed"
+        }
+      ]
+    },
+    "report_only": {
+      "target": {
+        "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+        "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+        "turn": "turn-a-7",
+        "scope": "artifact",
+        "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+      },
+      "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+      "omissions": [],
+      "evidence": [
+        {
+          "id": "e1",
+          "kind": "request",
+          "label": "The operator's request",
+          "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+          "text": "Compare the two import formats and recommend one. No code."
+        },
+        {
+          "id": "e2",
+          "kind": "artifact",
+          "label": "import-formats.md",
+          "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+          "text": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+        },
+        {
+          "id": "e3",
+          "kind": "artifact",
+          "label": "sample-results.csv",
+          "digest": "sha256:b5d7648e5695dd409fe6b988892417e3e9fe4be016926c7fa7a0fdc06922c90c",
+          "text": "format,read,failed\nA,40,0\nB,31,9"
+        }
+      ]
+    },
+    "report_only_short": {
+      "target": {
+        "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+        "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+        "turn": "turn-a-7",
+        "scope": "artifact",
+        "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+      },
+      "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+      "omissions": [{"kind": "artifact", "label": "sample-results.csv", "reason": "missing"}],
+      "evidence": [
+        {
+          "id": "e1",
+          "kind": "request",
+          "label": "The operator's request",
+          "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+          "text": "Compare the two import formats and recommend one. No code."
+        },
+        {
+          "id": "e2",
+          "kind": "artifact",
+          "label": "import-formats.md",
+          "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+          "text": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+        }
+      ]
+    }
+  },
+  "answers": {
+    "clean": {
+      "packet": "report_only",
+      "answer": {
+        "coverage": [
+          {
+            "task": "request",
+            "verdict": "held",
+            "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+            "evidence": ["e2", "e3"]
+          }
+        ],
+        "concerns": []
+      }
+    },
+    "missing_proof": {
+      "packet": "report_only_short",
+      "answer": {
+        "coverage": [
+          {
+            "task": "request",
+            "verdict": "unproven",
+            "checked": "Looked for the results behind the counts. The report states them and nothing supplied shows them.",
+            "evidence": ["e2"]
+          }
+        ],
+        "concerns": [
+          {
+            "kind": "missing_proof",
+            "task": "request",
+            "location": "import-formats.md, the counts",
+            "description": "The counts the recommendation rests on have no source",
+            "impact": "The recommendation could rest on a run that never happened",
+            "example": "Format B reads 40 of 40 and the report would look the same",
+            "evidence": ["e2"],
+            "next_check": "Attach the results file the counts came from"
+          }
+        ]
+      }
+    },
+    "defects": {
+      "packet": "code",
+      "answer": {
+        "coverage": [
+          {"task": "keep-label", "verdict": "refuted", "checked": "Looked for a rename after which the label is gone. A second rename finds none.", "evidence": ["e4"]},
+          {"task": "test-rename", "verdict": "refuted", "checked": "Looked for a lost label the test would miss. It asserts the name only.", "evidence": ["e5", "e6"]}
+        ],
+        "concerns": [
+          {
+            "kind": "defect",
+            "task": "keep-label",
+            "location": "src/rename.ts, the last added line",
+            "description": "The label is lost on the second rename",
+            "impact": "A session renamed twice shows its bare name",
+            "example": "Rename a to b, then b to c: labels has no entry for b, so the label is null",
+            "evidence": ["e4"],
+            "next_check": "Rename twice and read the label"
+          },
+          {
+            "kind": "defect",
+            "task": "test-rename",
+            "location": "tests/rename.test.ts, the only assertion",
+            "description": "The rename test never reads the label",
+            "impact": "It passes while the label is lost",
+            "example": "Delete the line that sets the label: the test still passes",
+            "evidence": ["e5", "e6"],
+            "next_check": "Assert the label in the same test"
+          },
+          {
+            "kind": "improvement",
+            "task": "keep-label",
+            "location": "src/rename.ts",
+            "description": "The label could live on the session instead of in a second map",
+            "impact": "One place fewer to keep in step",
+            "example": "A new rename path that forgets the map loses the label",
+            "evidence": ["e4"],
+            "next_check": "List the callers that write the map"
+          }
+        ]
+      }
+    }
+  },
+  "audits": {
+    "clean": {
+      "note": "Every task of a report-only turn held against cited evidence: clean",
+      "review": {
+        "id": "audit-000000000001",
+        "seq": 1,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "label": "rs-dev-a",
+        "attempt": 1,
+        "rerun_of": null,
+        "model": "opus",
+        "evidence_digest": "sha256:fe7b1c9c84cf064d166f639a23f8924f2a9e95f6e9a0f92eab43416691c14928",
+        "requested_at": 1797847100,
+        "sent_at": 1797847102,
+        "ended_at": 1797847144,
+        "state": "complete",
+        "reason": null,
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 1, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0},
+        "freshness": {"state": "current", "checked_at": 1797847145},
+        "saves": []
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+        "omissions": [],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+            "excerpt": null
+          },
+          {
+            "id": "e2",
+            "kind": "artifact",
+            "label": "import-formats.md",
+            "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+            "excerpt": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+          },
+          {
+            "id": "e3",
+            "kind": "artifact",
+            "label": "sample-results.csv",
+            "digest": "sha256:b5d7648e5695dd409fe6b988892417e3e9fe4be016926c7fa7a0fdc06922c90c",
+            "excerpt": "format,read,failed\nA,40,0\nB,31,9"
+          }
+        ],
+        "coverage": [
+          {
+            "task": "request",
+            "verdict": "held",
+            "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+            "evidence": ["e2", "e3"]
+          }
+        ],
+        "concerns": []
+      }
+    },
+    "missing_proof": {
+      "note": "The same turn without its results file: a report, and never clean",
+      "review": {
+        "id": "audit-000000000002",
+        "seq": 2,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "label": "rs-dev-a",
+        "attempt": 1,
+        "rerun_of": null,
+        "model": "opus",
+        "evidence_digest": "sha256:f7ed26030c73cd19f158f9a569dd44341aa988103d4ea2b7c446cf8caa80070f",
+        "requested_at": 1797847200,
+        "sent_at": 1797847202,
+        "ended_at": 1797847244,
+        "state": "incomplete",
+        "reason": "missing_proof",
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 1, "unproven": 1, "defects": 0, "missing_proof": 1, "improvements": 0, "omissions": 1},
+        "freshness": {"state": "current", "checked_at": 1797847245},
+        "saves": []
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+        "omissions": [{"kind": "artifact", "label": "sample-results.csv", "reason": "missing"}],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+            "excerpt": null
+          },
+          {
+            "id": "e2",
+            "kind": "artifact",
+            "label": "import-formats.md",
+            "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+            "excerpt": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+          }
+        ],
+        "coverage": [
+          {
+            "task": "request",
+            "verdict": "unproven",
+            "checked": "Looked for the results behind the counts. The report states them and nothing supplied shows them.",
+            "evidence": ["e2"]
+          }
+        ],
+        "concerns": [
+          {
+            "id": "concern-1",
+            "kind": "missing_proof",
+            "task": "request",
+            "location": "import-formats.md, the counts",
+            "description": "The counts the recommendation rests on have no source",
+            "impact": "The recommendation could rest on a run that never happened",
+            "example": "Format B reads 40 of 40 and the report would look the same",
+            "evidence": ["e2"],
+            "next_check": "Attach the results file the counts came from"
+          }
+        ]
+      }
+    },
+    "evidence_missing": {
+      "note": "The transcript was gone before anything was sent: no report, nothing used",
+      "review": {
+        "id": "audit-000000000003",
+        "seq": 3,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "label": "rs-dev-a",
+        "attempt": 1,
+        "rerun_of": null,
+        "model": "opus",
+        "evidence_digest": null,
+        "requested_at": 1797847300,
+        "sent_at": null,
+        "ended_at": 1797847344,
+        "state": "incomplete",
+        "reason": "evidence_missing",
+        "usage": null,
+        "counts": null,
+        "freshness": {"state": "current", "checked_at": 1797847345},
+        "saves": []
+      },
+      "report": null
+    },
+    "cancelled": {
+      "note": "The operator cancelled while it ran: no report, and what it used is not known",
+      "review": {
+        "id": "audit-000000000004",
+        "seq": 4,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 1,
+        "rerun_of": null,
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847400,
+        "sent_at": 1797847402,
+        "ended_at": 1797847420,
+        "state": "incomplete",
+        "reason": "cancelled",
+        "usage": null,
+        "counts": null,
+        "freshness": {"state": "current", "checked_at": 1797847445},
+        "saves": []
+      },
+      "report": null
+    },
+    "interrupted": {
+      "note": "The bridge stopped while it ran: it may have been charged, and is not sent again by itself",
+      "review": {
+        "id": "audit-000000000005",
+        "seq": 5,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 2,
+        "rerun_of": "audit-000000000004",
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847500,
+        "sent_at": 1797847502,
+        "ended_at": 1797847544,
+        "state": "incomplete",
+        "reason": "interrupted",
+        "usage": null,
+        "counts": null,
+        "freshness": {"state": "current", "checked_at": 1797847545},
+        "saves": []
+      },
+      "report": null
+    },
+    "reserved": {
+      "note": "Stored, nothing sent yet",
+      "review": {
+        "id": "audit-000000000006",
+        "seq": 6,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 3,
+        "rerun_of": "audit-000000000005",
+        "model": "opus",
+        "evidence_digest": null,
+        "requested_at": 1797847600,
+        "sent_at": null,
+        "ended_at": null,
+        "state": "reserved",
+        "reason": null,
+        "usage": null,
+        "counts": null,
+        "freshness": {"state": "current", "checked_at": 1797847645},
+        "saves": []
+      },
+      "report": null
+    },
+    "running": {
+      "note": "The same attempt, sent",
+      "review": {
+        "id": "audit-000000000006",
+        "seq": 6,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 3,
+        "rerun_of": "audit-000000000005",
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847600,
+        "sent_at": 1797847602,
+        "ended_at": null,
+        "state": "running",
+        "reason": null,
+        "usage": null,
+        "counts": null,
+        "freshness": {"state": "current", "checked_at": 1797847645},
+        "saves": []
+      },
+      "report": null
+    },
+    "unsaved": {
+      "note": "Two confirmed defects while Shared memory is off: the report is whole and neither is a finding",
+      "review": {
+        "id": "audit-000000000006",
+        "seq": 6,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 3,
+        "rerun_of": "audit-000000000005",
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847600,
+        "sent_at": 1797847602,
+        "ended_at": 1797847644,
+        "state": "complete",
+        "reason": null,
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 2, "unproven": 0, "defects": 2, "missing_proof": 0, "improvements": 1, "omissions": 1},
+        "freshness": {"state": "current", "checked_at": 1797847645},
+        "saves": [{"concern": "concern-1", "state": "unsaved", "reason": "off"}, {"concern": "concern-2", "state": "unsaved", "reason": "off"}]
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "tasks": [{"id": "keep-label", "text": "Keep the label on rename", "source": "e2"}, {"id": "test-rename", "text": "Test the rename", "source": "e2"}],
+        "omissions": [{"kind": "change", "label": "src/board.ts", "reason": "unrelated"}],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:d8273a757bba29b58d7c08460c9dfb2e49c599b610c990bf6453250148f50fdd",
+            "excerpt": null
+          },
+          {"id": "e2", "kind": "tasks", "label": "Rename checklist", "digest": "sha256:37c16b593003c4890353110af8270546035231771e1615841edfbfc41e92df4e", "excerpt": null},
+          {"id": "e3", "kind": "reply", "label": "Final reply", "digest": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60", "excerpt": null},
+          {
+            "id": "e4",
+            "kind": "change",
+            "label": "src/rename.ts",
+            "digest": "sha256:5c85ab0c68f33b23ad6a5d171d279b0df99d6f097ef18e939a5813b20f4ebced",
+            "excerpt": "+ session.name = next;\n+ session.label = labels.get(previous) ?? null;\n+ labels.delete(previous);"
+          },
+          {
+            "id": "e5",
+            "kind": "test",
+            "label": "tests/rename.test.ts",
+            "digest": "sha256:b2eb32d1214baa07bab10332b789ef25d9847a91ed48b2f01d6c0efff9003199",
+            "excerpt": "rename('a', 'b');\nassert.equal(session.name, 'b');"
+          },
+          {
+            "id": "e6",
+            "kind": "test_result",
+            "label": "rename test run",
+            "digest": "sha256:2687d315b73a6097b3e8185a3fceb363b27d92fd665282b822a2e7dda39584db",
+            "excerpt": "1 passed, 0 failed"
+          }
+        ],
+        "coverage": [
+          {"task": "keep-label", "verdict": "refuted", "checked": "Looked for a rename after which the label is gone. A second rename finds none.", "evidence": ["e4"]},
+          {"task": "test-rename", "verdict": "refuted", "checked": "Looked for a lost label the test would miss. It asserts the name only.", "evidence": ["e5", "e6"]}
+        ],
+        "concerns": [
+          {
+            "id": "concern-1",
+            "kind": "defect",
+            "task": "keep-label",
+            "location": "src/rename.ts, the last added line",
+            "description": "The label is lost on the second rename",
+            "impact": "A session renamed twice shows its bare name",
+            "example": "Rename a to b, then b to c: labels has no entry for b, so the label is null",
+            "evidence": ["e4"],
+            "next_check": "Rename twice and read the label"
+          },
+          {
+            "id": "concern-2",
+            "kind": "defect",
+            "task": "test-rename",
+            "location": "tests/rename.test.ts, the only assertion",
+            "description": "The rename test never reads the label",
+            "impact": "It passes while the label is lost",
+            "example": "Delete the line that sets the label: the test still passes",
+            "evidence": ["e5", "e6"],
+            "next_check": "Assert the label in the same test"
+          },
+          {
+            "id": "concern-3",
+            "kind": "improvement",
+            "task": "keep-label",
+            "location": "src/rename.ts",
+            "description": "The label could live on the session instead of in a second map",
+            "impact": "One place fewer to keep in step",
+            "example": "A new rename path that forgets the map loses the label",
+            "evidence": ["e4"],
+            "next_check": "List the callers that write the map"
+          }
+        ]
+      }
+    },
+    "partly_saved": {
+      "note": "After a save retry that filled the store: one saved as another sighting of a finding, one still unsaved",
+      "review": {
+        "id": "audit-000000000006",
+        "seq": 6,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 3,
+        "rerun_of": "audit-000000000005",
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847600,
+        "sent_at": 1797847602,
+        "ended_at": 1797847644,
+        "state": "complete",
+        "reason": null,
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 2, "unproven": 0, "defects": 2, "missing_proof": 0, "improvements": 1, "omissions": 1},
+        "freshness": {"state": "current", "checked_at": 1797847645},
+        "saves": [{"concern": "concern-1", "state": "saved", "finding": "f-000000000001", "rev": 4}, {"concern": "concern-2", "state": "unsaved", "reason": "full"}]
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "tasks": [{"id": "keep-label", "text": "Keep the label on rename", "source": "e2"}, {"id": "test-rename", "text": "Test the rename", "source": "e2"}],
+        "omissions": [{"kind": "change", "label": "src/board.ts", "reason": "unrelated"}],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:d8273a757bba29b58d7c08460c9dfb2e49c599b610c990bf6453250148f50fdd",
+            "excerpt": null
+          },
+          {"id": "e2", "kind": "tasks", "label": "Rename checklist", "digest": "sha256:37c16b593003c4890353110af8270546035231771e1615841edfbfc41e92df4e", "excerpt": null},
+          {"id": "e3", "kind": "reply", "label": "Final reply", "digest": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60", "excerpt": null},
+          {
+            "id": "e4",
+            "kind": "change",
+            "label": "src/rename.ts",
+            "digest": "sha256:5c85ab0c68f33b23ad6a5d171d279b0df99d6f097ef18e939a5813b20f4ebced",
+            "excerpt": "+ session.name = next;\n+ session.label = labels.get(previous) ?? null;\n+ labels.delete(previous);"
+          },
+          {
+            "id": "e5",
+            "kind": "test",
+            "label": "tests/rename.test.ts",
+            "digest": "sha256:b2eb32d1214baa07bab10332b789ef25d9847a91ed48b2f01d6c0efff9003199",
+            "excerpt": "rename('a', 'b');\nassert.equal(session.name, 'b');"
+          },
+          {
+            "id": "e6",
+            "kind": "test_result",
+            "label": "rename test run",
+            "digest": "sha256:2687d315b73a6097b3e8185a3fceb363b27d92fd665282b822a2e7dda39584db",
+            "excerpt": "1 passed, 0 failed"
+          }
+        ],
+        "coverage": [
+          {"task": "keep-label", "verdict": "refuted", "checked": "Looked for a rename after which the label is gone. A second rename finds none.", "evidence": ["e4"]},
+          {"task": "test-rename", "verdict": "refuted", "checked": "Looked for a lost label the test would miss. It asserts the name only.", "evidence": ["e5", "e6"]}
+        ],
+        "concerns": [
+          {
+            "id": "concern-1",
+            "kind": "defect",
+            "task": "keep-label",
+            "location": "src/rename.ts, the last added line",
+            "description": "The label is lost on the second rename",
+            "impact": "A session renamed twice shows its bare name",
+            "example": "Rename a to b, then b to c: labels has no entry for b, so the label is null",
+            "evidence": ["e4"],
+            "next_check": "Rename twice and read the label"
+          },
+          {
+            "id": "concern-2",
+            "kind": "defect",
+            "task": "test-rename",
+            "location": "tests/rename.test.ts, the only assertion",
+            "description": "The rename test never reads the label",
+            "impact": "It passes while the label is lost",
+            "example": "Delete the line that sets the label: the test still passes",
+            "evidence": ["e5", "e6"],
+            "next_check": "Assert the label in the same test"
+          },
+          {
+            "id": "concern-3",
+            "kind": "improvement",
+            "task": "keep-label",
+            "location": "src/rename.ts",
+            "description": "The label could live on the session instead of in a second map",
+            "impact": "One place fewer to keep in step",
+            "example": "A new rename path that forgets the map loses the label",
+            "evidence": ["e4"],
+            "next_check": "List the callers that write the map"
+          }
+        ]
+      }
+    },
+    "stale": {
+      "note": "Both saved, then the session committed again: the report still stands for the commit it read",
+      "review": {
+        "id": "audit-000000000006",
+        "seq": 6,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "label": "rs-dev-a",
+        "attempt": 3,
+        "rerun_of": "audit-000000000005",
+        "model": "opus",
+        "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+        "requested_at": 1797847600,
+        "sent_at": 1797847602,
+        "ended_at": 1797847644,
+        "state": "complete",
+        "reason": null,
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 2, "unproven": 0, "defects": 2, "missing_proof": 0, "improvements": 1, "omissions": 1},
+        "freshness": {"state": "stale", "checked_at": 1797847900, "moved": "revision", "now": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"},
+        "saves": [
+          {"concern": "concern-1", "state": "saved", "finding": "f-000000000001", "rev": 4},
+          {"concern": "concern-2", "state": "saved", "finding": "f-000000000009", "rev": 1}
+        ]
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "tasks": [{"id": "keep-label", "text": "Keep the label on rename", "source": "e2"}, {"id": "test-rename", "text": "Test the rename", "source": "e2"}],
+        "omissions": [{"kind": "change", "label": "src/board.ts", "reason": "unrelated"}],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:d8273a757bba29b58d7c08460c9dfb2e49c599b610c990bf6453250148f50fdd",
+            "excerpt": null
+          },
+          {"id": "e2", "kind": "tasks", "label": "Rename checklist", "digest": "sha256:37c16b593003c4890353110af8270546035231771e1615841edfbfc41e92df4e", "excerpt": null},
+          {"id": "e3", "kind": "reply", "label": "Final reply", "digest": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60", "excerpt": null},
+          {
+            "id": "e4",
+            "kind": "change",
+            "label": "src/rename.ts",
+            "digest": "sha256:5c85ab0c68f33b23ad6a5d171d279b0df99d6f097ef18e939a5813b20f4ebced",
+            "excerpt": "+ session.name = next;\n+ session.label = labels.get(previous) ?? null;\n+ labels.delete(previous);"
+          },
+          {
+            "id": "e5",
+            "kind": "test",
+            "label": "tests/rename.test.ts",
+            "digest": "sha256:b2eb32d1214baa07bab10332b789ef25d9847a91ed48b2f01d6c0efff9003199",
+            "excerpt": "rename('a', 'b');\nassert.equal(session.name, 'b');"
+          },
+          {
+            "id": "e6",
+            "kind": "test_result",
+            "label": "rename test run",
+            "digest": "sha256:2687d315b73a6097b3e8185a3fceb363b27d92fd665282b822a2e7dda39584db",
+            "excerpt": "1 passed, 0 failed"
+          }
+        ],
+        "coverage": [
+          {"task": "keep-label", "verdict": "refuted", "checked": "Looked for a rename after which the label is gone. A second rename finds none.", "evidence": ["e4"]},
+          {"task": "test-rename", "verdict": "refuted", "checked": "Looked for a lost label the test would miss. It asserts the name only.", "evidence": ["e5", "e6"]}
+        ],
+        "concerns": [
+          {
+            "id": "concern-1",
+            "kind": "defect",
+            "task": "keep-label",
+            "location": "src/rename.ts, the last added line",
+            "description": "The label is lost on the second rename",
+            "impact": "A session renamed twice shows its bare name",
+            "example": "Rename a to b, then b to c: labels has no entry for b, so the label is null",
+            "evidence": ["e4"],
+            "next_check": "Rename twice and read the label"
+          },
+          {
+            "id": "concern-2",
+            "kind": "defect",
+            "task": "test-rename",
+            "location": "tests/rename.test.ts, the only assertion",
+            "description": "The rename test never reads the label",
+            "impact": "It passes while the label is lost",
+            "example": "Delete the line that sets the label: the test still passes",
+            "evidence": ["e5", "e6"],
+            "next_check": "Assert the label in the same test"
+          },
+          {
+            "id": "concern-3",
+            "kind": "improvement",
+            "task": "keep-label",
+            "location": "src/rename.ts",
+            "description": "The label could live on the session instead of in a second map",
+            "impact": "One place fewer to keep in step",
+            "example": "A new rename path that forgets the map loses the label",
+            "evidence": ["e4"],
+            "next_check": "List the callers that write the map"
+          }
+        ]
+      }
+    },
+    "source_gone": {
+      "note": "The clean audit after its session closed: whether the work moved is not known",
+      "review": {
+        "id": "audit-000000000001",
+        "seq": 1,
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "label": "rs-dev-a",
+        "attempt": 1,
+        "rerun_of": null,
+        "model": "opus",
+        "evidence_digest": "sha256:fe7b1c9c84cf064d166f639a23f8924f2a9e95f6e9a0f92eab43416691c14928",
+        "requested_at": 1797847100,
+        "sent_at": 1797847102,
+        "ended_at": 1797847144,
+        "state": "complete",
+        "reason": null,
+        "usage": {
+          "model": "claude-opus-5-6",
+          "input_tokens": 5200,
+          "output_tokens": 610,
+          "turns": 2,
+          "duration_ms": 41200,
+          "list_usd": 0.09,
+          "plan": {"five_hour": 0.31, "seven_day": 0.12}
+        },
+        "counts": {"tasks": 1, "unproven": 0, "defects": 0, "missing_proof": 0, "improvements": 0, "omissions": 0},
+        "freshness": {"state": "unknown", "checked_at": 1797847950},
+        "saves": []
+      },
+      "report": {
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-7",
+          "scope": "artifact",
+          "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+        },
+        "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+        "omissions": [],
+        "evidence": [
+          {
+            "id": "e1",
+            "kind": "request",
+            "label": "The operator's request",
+            "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+            "excerpt": null
+          },
+          {
+            "id": "e2",
+            "kind": "artifact",
+            "label": "import-formats.md",
+            "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+            "excerpt": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+          },
+          {
+            "id": "e3",
+            "kind": "artifact",
+            "label": "sample-results.csv",
+            "digest": "sha256:b5d7648e5695dd409fe6b988892417e3e9fe4be016926c7fa7a0fdc06922c90c",
+            "excerpt": "format,read,failed\nA,40,0\nB,31,9"
+          }
+        ],
+        "coverage": [
+          {
+            "task": "request",
+            "verdict": "held",
+            "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+            "evidence": ["e2", "e3"]
+          }
+        ],
+        "concerns": []
+      }
+    }
+  },
+  "capability": [
+    {
+      "note": "What a click may use",
+      "reply": {"state": "available", "client_version": "2.1.355", "models": ["sonnet", "opus"], "default_model": "opus", "limits": {"seconds": 180, "turns": 5, "list_usd": 2.0}}
+    },
+    {"note": "No login is approved", "reply": {"state": "unavailable", "reason": "no_login"}}
+  ],
+  "offers": [
+    {
+      "note": "The whole turn, with the audit it already has",
+      "reply": {
+        "state": "ready",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "tasks": 2,
+        "latest": "audit-000000000006"
+      }
+    },
+    {
+      "note": "A shared checkout: the operator picks a narrower scope",
+      "reply": {
+        "state": "narrow",
+        "why": "shared_checkout",
+        "choices": [
+          {
+            "target": {
+              "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+              "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+              "turn": "turn-a-4",
+              "scope": "commit",
+              "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+            },
+            "includes": "The commit this turn made",
+            "leaves_out": "Uncommitted edits: another session works in this checkout",
+            "latest": null
+          },
+          {
+            "target": {
+              "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+              "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+              "turn": "turn-a-4",
+              "scope": "reply",
+              "revision": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60"
+            },
+            "includes": "The final reply",
+            "leaves_out": "Every file change",
+            "latest": null
+          }
+        ]
+      }
+    },
+    {"note": "The turn is not over", "reply": {"state": "none", "reason": "busy"}}
+  ],
+  "actions": [
+    {
+      "note": "The operator starts a review of the turn as offered",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": true,
+        "review": {
+          "id": "audit-000000000004",
+          "seq": 4,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 1,
+          "rerun_of": null,
+          "model": "opus",
+          "evidence_digest": null,
+          "requested_at": 1797847400,
+          "sent_at": null,
+          "ended_at": null,
+          "state": "reserved",
+          "reason": null,
+          "usage": null,
+          "counts": null,
+          "freshness": {"state": "current", "checked_at": 1797847445},
+          "saves": []
+        }
+      }
+    },
+    {
+      "note": "A second click: the same attempt, nothing new started",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": false,
+        "review": {
+          "id": "audit-000000000004",
+          "seq": 4,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 1,
+          "rerun_of": null,
+          "model": "opus",
+          "evidence_digest": null,
+          "requested_at": 1797847400,
+          "sent_at": null,
+          "ended_at": null,
+          "state": "reserved",
+          "reason": null,
+          "usage": null,
+          "counts": null,
+          "freshness": {"state": "current", "checked_at": 1797847445},
+          "saves": []
+        }
+      }
+    },
+    {
+      "note": "The operator cancels it while it runs",
+      "request": {"action": "cancel", "id": "audit-000000000004"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": false,
+        "review": {
+          "id": "audit-000000000004",
+          "seq": 4,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 1,
+          "rerun_of": null,
+          "model": "opus",
+          "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+          "requested_at": 1797847400,
+          "sent_at": 1797847402,
+          "ended_at": 1797847420,
+          "state": "incomplete",
+          "reason": "cancelled",
+          "usage": null,
+          "counts": null,
+          "freshness": {"state": "current", "checked_at": 1797847445},
+          "saves": []
+        }
+      }
+    },
+    {
+      "note": "A rerun after an interruption is a new audit",
+      "request": {"action": "rerun", "id": "audit-000000000005", "model": "opus"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": true,
+        "review": {
+          "id": "audit-000000000006",
+          "seq": 6,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 3,
+          "rerun_of": "audit-000000000005",
+          "model": "opus",
+          "evidence_digest": null,
+          "requested_at": 1797847600,
+          "sent_at": null,
+          "ended_at": null,
+          "state": "reserved",
+          "reason": null,
+          "usage": null,
+          "counts": null,
+          "freshness": {"state": "current", "checked_at": 1797847645},
+          "saves": []
+        }
+      }
+    },
+    {
+      "note": "The same rerun again, its first reply lost",
+      "request": {"action": "rerun", "id": "audit-000000000005", "model": "opus"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": false,
+        "review": {
+          "id": "audit-000000000006",
+          "seq": 6,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 3,
+          "rerun_of": "audit-000000000005",
+          "model": "opus",
+          "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+          "requested_at": 1797847600,
+          "sent_at": 1797847602,
+          "ended_at": null,
+          "state": "running",
+          "reason": null,
+          "usage": null,
+          "counts": null,
+          "freshness": {"state": "current", "checked_at": 1797847645},
+          "saves": []
+        }
+      }
+    },
+    {
+      "note": "The unsaved defects are sent once more, and the reviewer is not",
+      "request": {"action": "retry_save", "id": "audit-000000000006"},
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "started": false,
+        "review": {
+          "id": "audit-000000000006",
+          "seq": 6,
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "turn",
+            "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+          },
+          "label": "rs-dev-a",
+          "attempt": 3,
+          "rerun_of": "audit-000000000005",
+          "model": "opus",
+          "evidence_digest": "sha256:15aa403437c89e0180967772d0a2c0ccf3eb1e18c9e7fdcc0ea158d21e590397",
+          "requested_at": 1797847600,
+          "sent_at": 1797847602,
+          "ended_at": 1797847644,
+          "state": "complete",
+          "reason": null,
+          "usage": {
+            "model": "claude-opus-5-6",
+            "input_tokens": 5200,
+            "output_tokens": 610,
+            "turns": 2,
+            "duration_ms": 41200,
+            "list_usd": 0.09,
+            "plan": {"five_hour": 0.31, "seven_day": 0.12}
+          },
+          "counts": {"tasks": 2, "unproven": 0, "defects": 2, "missing_proof": 0, "improvements": 1, "omissions": 1},
+          "freshness": {"state": "current", "checked_at": 1797847645},
+          "saves": [{"concern": "concern-1", "state": "saved", "finding": "f-000000000001", "rev": 4}, {"concern": "concern-2", "state": "unsaved", "reason": "full"}]
+        }
+      }
+    },
+    {
+      "note": "The session committed since the offer",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "stale_target",
+        "error": "The work has changed since it was offered",
+        "offer": {
+          "state": "ready",
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-5",
+            "scope": "turn",
+            "revision": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+          },
+          "tasks": 2,
+          "latest": null
+        }
+      }
+    },
+    {
+      "note": "Another session edits the same checkout",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 409,
+      "reply": {
+        "ok": false,
+        "code": "needs_scope",
+        "error": "This turn's edits cannot be told apart from another session's",
+        "offer": {
+          "state": "narrow",
+          "why": "shared_checkout",
+          "choices": [
+            {
+              "target": {
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+                "turn": "turn-a-4",
+                "scope": "commit",
+                "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+              },
+              "includes": "The commit this turn made",
+              "leaves_out": "Uncommitted edits: another session works in this checkout",
+              "latest": null
+            },
+            {
+              "target": {
+                "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+                "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+                "turn": "turn-a-4",
+                "scope": "reply",
+                "revision": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60"
+              },
+              "includes": "The final reply",
+              "leaves_out": "Every file change",
+              "latest": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "The session is working again",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 409,
+      "reply": {"ok": false, "code": "not_finished", "error": "The turn is not over", "offer": {"state": "none", "reason": "busy"}}
+    },
+    {
+      "note": "No isolated reviewer can run here",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 503,
+      "reply": {"ok": false, "code": "unavailable", "error": "No login is approved for reviews", "reason": "no_login"}
+    },
+    {
+      "note": "The review store is full: refused before anything is sent",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      },
+      "status": 507,
+      "reply": {"ok": false, "code": "full", "error": "The review store is full"}
+    }
+  ],
+  "submissions": [
+    {
+      "audit": "unsaved",
+      "concern": "concern-1",
+      "submission": {
+        "submission_id": "audit-000000000006.concern-1",
+        "description": "The label is lost on the second rename",
+        "impact": "A session renamed twice shows its bare name",
+        "evidence": [
+          {"text": "src/rename.ts, the last added line\nRename a to b, then b to c: labels has no entry for b, so the label is null"},
+          {"text": "Read in: src/rename.ts (sha256:5c85ab0c68f33b23ad6a5d171d279b0df99d6f097ef18e939a5813b20f4ebced)"}
+        ],
+        "next_check": "Rename twice and read the label"
+      }
+    },
+    {
+      "audit": "unsaved",
+      "concern": "concern-2",
+      "submission": {
+        "submission_id": "audit-000000000006.concern-2",
+        "description": "The rename test never reads the label",
+        "impact": "It passes while the label is lost",
+        "evidence": [
+          {"text": "tests/rename.test.ts, the only assertion\nDelete the line that sets the label: the test still passes"},
+          {"text": "Read in: tests/rename.test.ts (sha256:b2eb32d1214baa07bab10332b789ef25d9847a91ed48b2f01d6c0efff9003199)"},
+          {"text": "Read in: rename test run (sha256:2687d315b73a6097b3e8185a3fceb363b27d92fd665282b822a2e7dda39584db)"}
+        ],
+        "next_check": "Assert the label in the same test"
+      }
+    },
+    {"audit": "unsaved", "concern": "concern-3", "submission": null}
+  ],
+  "invalid_answers": [
+    {"why": "a verdict cites evidence that was never supplied", "base": "clean", "at": ["coverage", 0, "evidence"], "value": ["e2", "e9"]},
+    {"why": "a concern cites evidence that was never supplied", "base": "defects", "at": ["concerns", 0, "evidence"], "value": ["e40"]},
+    {"why": "evidence is named by a path instead of its id", "base": "clean", "at": ["coverage", 0, "evidence"], "value": ["import-formats.md"]},
+    {"why": "nothing is cited", "base": "clean", "at": ["coverage", 0, "evidence"], "value": []},
+    {
+      "why": "a task has no verdict",
+      "base": "defects",
+      "at": ["coverage"],
+      "value": [{"task": "keep-label", "verdict": "refuted", "checked": "Looked for a rename after which the label is gone. A second rename finds none.", "evidence": ["e4"]}]
+    },
+    {"why": "a clean answer covers nothing", "base": "clean", "at": ["coverage"], "value": []},
+    {
+      "why": "a task has two verdicts",
+      "base": "clean",
+      "at": ["coverage"],
+      "value": [
+        {
+          "task": "request",
+          "verdict": "held",
+          "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+          "evidence": ["e2", "e3"]
+        },
+        {
+          "task": "request",
+          "verdict": "held",
+          "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+          "evidence": ["e2", "e3"]
+        }
+      ]
+    },
+    {"why": "a verdict is about a task nobody agreed", "base": "clean", "at": ["coverage", 0, "task"], "value": "ship-it"},
+    {"why": "a concern is about a task nobody agreed", "base": "defects", "at": ["concerns", 2, "task"], "value": "ship-it"},
+    {"why": "a defect is reported on a task that held", "base": "defects", "at": ["coverage", 0, "verdict"], "value": "held"},
+    {"why": "a task is refuted with no defect", "base": "clean", "at": ["coverage", 0, "verdict"], "value": "refuted"},
+    {"why": "a task is unproven and nothing says what is missing", "base": "clean", "at": ["coverage", 0, "verdict"], "value": "unproven"},
+    {"why": "proof is missing and the task held", "base": "missing_proof", "at": ["coverage", 0, "verdict"], "value": "held"},
+    {"why": "the answer names the audited session", "base": "clean", "at": ["source"], "value": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "label": "rs-dev-a"}},
+    {
+      "why": "the answer names its target",
+      "base": "clean",
+      "at": ["target"],
+      "value": {
+        "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+        "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+        "turn": "turn-a-4",
+        "scope": "turn",
+        "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+      }
+    },
+    {"why": "the answer names its audit", "base": "clean", "at": ["audit_id"], "value": "audit-000000000001"},
+    {"why": "the answer calls itself complete", "base": "clean", "at": ["state"], "value": "complete"},
+    {"why": "a concern names its reporter", "base": "defects", "at": ["concerns", 0, "author"], "value": {"kind": "operator"}},
+    {"why": "a concern numbers itself", "base": "defects", "at": ["concerns", 0, "id"], "value": "concern-1"},
+    {"why": "the answer asks for an action", "base": "clean", "at": ["actions"], "value": [{"action": "merge"}]},
+    {"why": "a concern carries a command", "base": "defects", "at": ["concerns", 0, "command"], "value": "npm test"},
+    {"why": "a next check is a command object instead of words", "base": "defects", "at": ["concerns", 0, "next_check"], "value": {"run": "npm test"}},
+    {"why": "a concern has no example", "base": "defects", "at": ["concerns", 0, "example"], "value": " "},
+    {"why": "a concern has an unknown kind", "base": "defects", "at": ["concerns", 0, "kind"], "value": "blocker"}
+  ],
+  "invalid_requests": [
+    {
+      "why": "a model that is not offered to anyone",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "gpt-9"
+      }
+    },
+    {
+      "why": "a model given as a flag",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus --dangerously-skip-permissions"
+      }
+    },
+    {
+      "why": "no model",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        }
+      }
+    },
+    {
+      "why": "a session named beside the target",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus",
+        "session": "rs-dev-b"
+      }
+    },
+    {
+      "why": "a source forged inside the target",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+          "label": "rs-dev-b"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a lineage that is a session name",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "rs-dev-a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a path as a scope",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "src/rename.ts",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a branch as a revision",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "main"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a commit scope with a digest",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "commit",
+          "revision": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a reply scope with a commit",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "reply",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      }
+    },
+    {
+      "why": "a report sent by the page",
+      "request": {
+        "action": "start",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus",
+        "report": {
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-7",
+            "scope": "artifact",
+            "revision": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465"
+          },
+          "tasks": [{"id": "request", "text": "Compare the two import formats and recommend one", "source": "e1"}],
+          "omissions": [],
+          "evidence": [
+            {
+              "id": "e1",
+              "kind": "request",
+              "label": "The operator's request",
+              "digest": "sha256:0dfd0aa7f3cf7e56340d3ed2f6c9ca48a09072776fa61d933722f22616d60b36",
+              "excerpt": null
+            },
+            {
+              "id": "e2",
+              "kind": "artifact",
+              "label": "import-formats.md",
+              "digest": "sha256:d938fc2c517e5212e9eda6beee02c39ee71429a0546e1d7c423a7dd6cebce465",
+              "excerpt": "Format A: 40 of 40 sample files read. Format B: 31 of 40; dates fail. Recommendation: A."
+            },
+            {
+              "id": "e3",
+              "kind": "artifact",
+              "label": "sample-results.csv",
+              "digest": "sha256:b5d7648e5695dd409fe6b988892417e3e9fe4be016926c7fa7a0fdc06922c90c",
+              "excerpt": "format,read,failed\nA,40,0\nB,31,9"
+            }
+          ],
+          "coverage": [
+            {
+              "task": "request",
+              "verdict": "held",
+              "checked": "Looked for a sample count in the report that the results file contradicts. Both say 40 of 40 and 31 of 40.",
+              "evidence": ["e2", "e3"]
+            }
+          ],
+          "concerns": []
+        }
+      }
+    },
+    {
+      "why": "a rerun of a target instead of an audit",
+      "request": {
+        "action": "rerun",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "model": "opus"
+      }
+    },
+    {"why": "a save retry that names a model", "request": {"action": "retry_save", "id": "audit-000000000006", "model": "opus"}},
+    {
+      "why": "a save retry that brings its own concern",
+      "request": {
+        "action": "retry_save",
+        "id": "audit-000000000006",
+        "concerns": [
+          {
+            "kind": "defect",
+            "task": "keep-label",
+            "location": "src/rename.ts, the last added line",
+            "description": "The label is lost on the second rename",
+            "impact": "A session renamed twice shows its bare name",
+            "example": "Rename a to b, then b to c: labels has no entry for b, so the label is null",
+            "evidence": ["e4"],
+            "next_check": "Rename twice and read the label"
+          }
+        ]
+      }
+    },
+    {"why": "an id of another shape", "request": {"action": "cancel", "id": "f-000000000001"}},
+    {"why": "an action that is not a review's", "request": {"action": "merge", "id": "audit-000000000006"}}
+  ]
+}

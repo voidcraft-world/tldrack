@@ -32,6 +32,7 @@ and on-disk rows are strict.
 | `session-lineage` | Spawn identity |
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `findings` | Bugs kept until the operator decides (`/findings`): submissions, promoted notes, decisions, history and counts |
+| `reviews` | Reviews of a finished turn (`/reviews`): the pinned target and packet, the reviewer's strict answer, the report, its status, freshness and saves |
 | `task-groups` | Worktree task groups |
 | `topic-labels` | The NAME card's verdicts on a session's auto name |
 
