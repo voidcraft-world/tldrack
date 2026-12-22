@@ -78,10 +78,25 @@ export interface LeadPollerDeps extends PollerIoDeps {
 
 export type LeadPoller = PluginPoller<LeadState>;
 
+/**
+ * A MISSED POLL IS NOT "NO RUNS". The DECISIONS card is on the page only while this state names its run, and
+ * the operator may be typing in it: a bridge that restarts or answers late must not take the card away. So the
+ * last answer stands until the bridge gives another. Only a 404, a bridge without the route, clears it.
+ */
 export function create_lead_poller(deps: LeadPollerDeps): LeadPoller {
+    let last: LeadState | null = null;
     return create_plugin_poller({
         ...deps,
-        fetch: (do_fetch) => fetch_lead_state(deps.base_url, do_fetch),
+        fetch: async (do_fetch) => {
+            let absent = false;
+            const next = await fetch_lead_state(deps.base_url, async (...args) => {
+                const response = await do_fetch(...args);
+                absent = response.status === 404;
+                return response;
+            });
+            if (next || absent) last = next;
+            return last;
+        },
         signature: lead_signature,
         poll_interval_ms: deps.poll_interval_ms ?? LEAD_POLL_MS,
     });
