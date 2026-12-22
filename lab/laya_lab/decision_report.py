@@ -23,7 +23,8 @@ there is no verdict.
 
 WHAT ELSE SHAPED A VOTER is said beside its verdict and changes no figure: the rows its temperature or its training step
 was chosen on, and the rows that share a conversation with one it trained on. That last count is a floor, because the
-session ledger does not know the conversation of every training row.
+session ledger does not know the conversation of every training row. The JSON of a private set also says which rows they
+are (`positions`), as places in the set and never as keys.
 
 NO VERDICT is given on a set where nobody told NEEDS YOU from RUNNING: half of the limit was not measured. A voter that
 has not answered every row is listed with how far it is, never scored. One that answered other rows than today's set
@@ -183,6 +184,14 @@ class Seen(NamedTuple):
     calibrated: frozenset[int] | None = frozenset()
     #: Those of a conversation it trained on a turn of, as far as the session ledger knows.
     near: frozenset[int] = frozenset()
+
+
+def positions(seen: Seen | None) -> dict[str, list[int] | None] | None:
+    """Which rows those are, by their place in the set, so that a reader of the JSON can score without them."""
+    if seen is None:
+        return None
+    calibrated = None if seen.calibrated is None else sorted(seen.calibrated)
+    return {"trained": sorted(seen.trained), "calibrated": calibrated, "near_training": sorted(seen.near)}
 
 
 def seen_in(rows: Sequence[bench.Row], record: decisions.voters.Record) -> Seen:
@@ -417,6 +426,8 @@ def scored(folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: f
                 "unfinished": unfinished,
                 "other_inputs": other_inputs,
             }
+            if name in decisions.PRIVATE_SETS:
+                output[key]["positions"] = {voter: positions(shaped) for voter, shaped in seen.items()}
             if shifts:
                 output[key]["repeat_shift"] = shifts
     return output

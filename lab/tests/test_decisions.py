@@ -1146,6 +1146,11 @@ def test_a_tuned_voter_is_scored_only_on_rows_it_never_trained_on(study, one_dea
     scores = found["scores"]
     assert scores["lost"] == {"skipped": "training record missing"}
     assert scores["kev-4b"]["left_out"] == 0 and scores["kev-4b"]["win_rule"]["misses"]["n"] == 20
+    # Where they are, so that a study can leave them out: the graded sessions hold two rows each.
+    clean = {"trained": [], "calibrated": [], "near_training": []}
+    met_rows = {"trained": list(range(9)), "calibrated": None, "near_training": [9]}
+    assert found["positions"] == {"kev-4b": clean, "tuned": met_rows, "lost": None}
+    assert "positions" not in report.scored(study.folder, setup, {"golden": sample(4)})["golden"]
     verdict = scores["tuned"]["win_rule"]
     assert scores["tuned"]["left_out"] == 9 and verdict["misses"]["count"] == verdict["misses"]["n"] == 17
     assert verdict["checked"]["n"] == 34 and scores["tuned"]["auc"] == 0.5
