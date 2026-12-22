@@ -45,6 +45,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import TypeVar
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 
@@ -197,6 +198,11 @@ from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge a
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.pane_typist import PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
+from tldrack.review_evidence import ReviewSources
+from tldrack.review_service import ReviewService
+from tldrack.review_store import ReviewStore
+from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
+from tldrack.reviewer import ReviewSetup
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
 from tldrack.agents_cli import PublicStatus
@@ -1186,7 +1192,10 @@ def build_status_handler(
     plans: PlanStore | None = None,
     script_runs: ScriptRuns | None = None,
     trial_arms: TrialArmLog | None = None,
+    review_setup: Callable[[], ReviewSetup] | None = None,
 ) -> type[BridgeHandler]:
+    # `review_setup` (reviewer.py) is what this bridge reviews with; absent, it has no client, so a test-built handler
+    # answers `unavailable` and never starts one.
     # `trial_arms` (rack_script/trial_arms.py) logs which arm of the runner trial each conversation was in;
     # absent, nothing is logged, so a test-built handler writes no arm unless it hands one over.
     # `plans` (plans.py) is the mirror of every plan the CLI pushed; absent, the plan routes answer 503,
@@ -1840,8 +1849,7 @@ def build_status_handler(
         return (profiles.claude_roots() if profiles is not None else []) or default_index_roots()
 
     def claude_cli() -> str | None:
-        profile_id = profiles.default_of_kind("claude") if profiles is not None else None
-        return profiles.cli_path(profile_id) if profile_id else None
+        return claude_client(profiles)
 
     # `claude agents --json`, the SUPPORTED surface, checks that index every
     # 15 s and stands in for a root whose index format drifted (agents_cli.py
@@ -2538,7 +2546,7 @@ def build_status_handler(
         if store.get(session).get("state") not in ("busy", "attention"):
             return None
         opening = transcripts.turn_opening(session) or {}
-        conversation = ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
+        conversation = hooked_conversation(session)
         return opening.get("uuid") if conversation is not None and opening.get("sessionId") == conversation else None
 
     # Findings (findings.py) are in it too, behind the same switch.
@@ -2548,6 +2556,27 @@ def build_status_handler(
             role_of=lambda session: lead_service.role_of(session) if lead_service is not None else None,
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
+        )
+        if rack_db is not None
+        else None
+    )
+
+    def hooked_conversation(session: str) -> object:
+        return ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
+
+    # A finished turn's reviews (review_service.py), in the same file. Shared memory's switch holds back only their findings.
+    review_service = (
+        ReviewService(
+            ReviewStore(rack_db),
+            ReviewSources(
+                rows=lambda: snapshot_payload().get("sessions") or [],
+                conversation_of=hooked_conversation,
+                transcripts=transcripts,
+                checklists=checklists,
+            ),
+            review_setup if review_setup is not None else lambda: ReviewSetup(client=None),
+            FindingStore(rack_db),
+            findings_on=lambda: switches.on(SHARED_MEMORY),
         )
         if rack_db is not None
         else None
@@ -2685,6 +2714,11 @@ def build_status_handler(
             # Findings (findings.py): a page or one with its history, and the four counts a folded section shows.
             "/findings": "_handle_get_findings",
             "/findings/counts": "_handle_finding_counts",
+            # Reviews of a finished turn (review_service.py). Only `/reviews?id=` serves a report.
+            "/reviews": "_handle_get_reviews",
+            "/reviews/capability": "_handle_get_reviews",
+            "/reviews/offer": "_handle_get_reviews",
+            "/reviews/status": "_handle_get_reviews",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -2748,6 +2782,8 @@ def build_status_handler(
             # A session's finding, from its pane; the operator's promote, link and decisions, behind the secret.
             "/findings": "_handle_post_finding",
             "/findings/action": "_handle_finding_action",
+            # The operator's start, cancel, rerun and save retry of a review, behind the secret.
+            "/reviews/action": "_handle_review_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
@@ -2842,6 +2878,11 @@ def build_status_handler(
                 "/findings",
                 "/findings/counts",
                 "/findings/action",
+                "/reviews",
+                "/reviews/capability",
+                "/reviews/offer",
+                "/reviews/status",
+                "/reviews/action",
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -2854,7 +2895,11 @@ def build_status_handler(
             # The core's preflight allows Content-Type only; an operator verb also carries the decision
             # secret (decision_secret.py), a non-safelisted header the browser preflights.
             path = urlsplit(self.path).path
-            operators = path.startswith("/inbox/") or path in OPERATOR_LEAD_VERBS or path == FINDINGS_ACTION_ROUTE
+            operators = path.startswith("/inbox/") or path in (
+                *OPERATOR_LEAD_VERBS,
+                FINDINGS_ACTION_ROUTE,
+                REVIEWS_ACTION_ROUTE,
+            )
             if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
             super().send_header(keyword, value)
@@ -4966,6 +5011,41 @@ def build_status_handler(
             if body is not None:
                 self._answer_finding(lambda: routes.act(body))
 
+        # ── Reviews ─────────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers, and the order of a start: review_service.py. Here are the guards that read the request. A read
+        # may run git or a sandbox and may hold a report, so a page that names no origin gets none; an action carries the
+        # decision secret, asked before its body is read. Nothing here tells the snapshot, an event or a log line.
+
+        def _answer_review(self, answer: Callable[[], dict]) -> None:
+            try:
+                self._send_json(200, answer())
+            except ReviewRefused as refused:
+                self._send_json(refused.status, refused.reply())
+            except sqlite3.Error:
+                # No `code`: the wire's word for "nobody knows whether it landed", so the page rereads.
+                self._send_json(500, {"ok": False, "error": "the review store cannot be used right now"})
+
+        def _handle_get_reviews(self) -> None:
+            """GET /reviews?[lineage=][&limit=][&before=] (a page, newest first) or ?id= (one, with its report) ·
+            /reviews/status?id= · /reviews/offer?lineage= · /reviews/capability. An id that is not there is null."""
+            if not self._expensive_route_guard() or self._unavailable(review_service, "review store") or review_service is None:
+                return
+            asked = urlsplit(self.path)
+            self._answer_review(partial(review_service.read, asked.path, asked.query))
+
+        def _handle_review_action(self) -> None:
+            """POST /reviews/action {action: start|cancel|rerun|retry_save, …}: the operator's, and no session's."""
+            if not self._origin_allowed() or self._unavailable(review_service, "review store") or review_service is None:
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                refused = ReviewRefused("not_operator", why)
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(REVIEW_BODY_MAX_BYTES)
+            if body is not None:
+                self._answer_review(partial(review_service.act, body))
+
         def _handle_turn_quiet(self) -> None:
             """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
             turns may be, and what it changes). The session is the pane's (X-VC-Pane), never a name the body
@@ -5153,6 +5233,10 @@ def build_status_handler(
                 return
             # A body that is no JSON object is a state-only update (`json_object` owns what that covers).
             payload: dict = (json_object(body) if body else None) or {}
+            if review_service is not None and review_service.is_reviewer(payload.get("session_id")):
+                # The bridge's own reviewer, whatever pane or name it claims: no session's state, and no answer.
+                self._send_json(200, {"ok": True, "ignored": "a review's own client"})
+                return
             if antigravity:
                 # camelCase → the fields below; the event names stay agy's own.
                 payload = antigravity_hooks.normalize_payload(payload)
@@ -5623,6 +5707,7 @@ def build_status_handler(
     StatusHandler.plans = plans
     StatusHandler.inbox = decision_inbox
     StatusHandler.findings = finding_routes
+    StatusHandler.reviews = review_service
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -5642,6 +5727,7 @@ def start_status_server(
     settings: Settings | None = None,
     features: FeatureSwitches | None = None,
     updater: update_mod.Updater | None = None,
+    agent_plans: PlanLedger | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -5653,6 +5739,7 @@ def start_status_server(
     live_marks.configure(settings.lease_module)
     rack_path = resolve_rack_db_path()
     # The session ledger's timer (ledger/scheduler.py) — production only, like the arbiter.
+    agent_plans = agent_plans if agent_plans is not None else PlanLedger()
     ledger = LedgerScheduler(
         ledger_dir(),
         log=lambda message: click.echo(message, err=True),
@@ -5697,9 +5784,13 @@ def start_status_server(
         find_ui=lambda: ui_static.find_ui_dist(settings.ui_dist),
         features=switches,
         updater=updater,
+        review_setup=lambda: bridge_review_setup(profiles, agent_plans),
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
+    if handler.reviews is not None:
+        # After the bind: a second bridge that could not have this port must not end the first one's reviews.
+        open_reviews(handler.reviews)
     handler.arbiter.start()
     handler.public_status.start()
     if handler.lead is not None:
@@ -5714,6 +5805,31 @@ def start_status_server(
     if ledger.start():
         click.echo(f"  session ledger:    {ledger_dir()}  (ingest every {LEDGER_INTERVAL_SECONDS // 60} min)")
     threading.Thread(target=server.serve_forever, daemon=True, name="status-server").start()
+
+
+def claude_client(profiles: ProfileRegistry | None) -> str | None:
+    """The Claude CLI the bridge's own calls start, as it is found now; None when there is none."""
+    profile_id = profiles.default_of_kind("claude") if profiles is not None else None
+    return profiles.cli_path(profile_id) if profiles is not None and profile_id else None
+
+
+def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger) -> ReviewSetup:
+    """What a bridge reviews with (reviewer.py). It hands over no login, because the operator approved none, so the
+    capability is `no_login` at best. No flag, setting or variable changes that. A sealed dev rack can review with a double:
+    owned by `scripts/review_double.py` — see the note there."""
+    return ReviewSetup(client=claude_client(profiles), plans=plans)
+
+
+def open_reviews(reviews: ReviewService) -> None:
+    """A starting bridge's one look at its reviews: end what the last bridge left open, and stop with this one."""
+    try:
+        interrupted = reviews.recover()
+    except sqlite3.Error as err:
+        click.echo(f"  reviews:           could not be recovered ({type(err).__name__})", err=True)
+    else:
+        if interrupted:
+            click.echo(f"  reviews:           {interrupted} interrupted by the last stop; none is sent again by itself")
+    atexit.register(reviews.stop)
 
 
 def load_bridge_profiles() -> ProfileRegistry:
@@ -5737,6 +5853,7 @@ def load_rack_plugins(
     profiles: ProfileRegistry | None = None,
     settings: Settings | None = None,
     features: FeatureSwitches | None = None,
+    agent_plans: PlanLedger | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -5756,7 +5873,7 @@ def load_rack_plugins(
         operator_settings=settings,
         turn_addressees=AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path())),
     )
-    agent_runtimes = [ClaudeCliRuntime(profiles)] if profiles is not None else []
+    agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
     dirs = source.dirs
     click.echo(f"  plugins from:      {source.describe()}")
@@ -5792,7 +5909,9 @@ def serve_status(
     features = FeatureSwitches()
     if features.error:
         click.echo(f"  features:          {features.error}", err=True)
-    plugins, plugin_dirs = load_rack_plugins(port, status_port, session, start_dir, profiles, settings, features)
+    # What each account's plan last said (claude_cli.py): one for the agent runtime and the reviews.
+    agent_plans = PlanLedger()
+    plugins, plugin_dirs = load_rack_plugins(port, status_port, session, start_dir, profiles, settings, features, agent_plans)
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
     ui_dist = settings.ui_dist if settings is not None else None
@@ -5834,6 +5953,7 @@ def serve_status(
             settings=settings,
             features=features,
             updater=updater,
+            agent_plans=agent_plans,
         )
     except BaseException:
         if freshness is not None:

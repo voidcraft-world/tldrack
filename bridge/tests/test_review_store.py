@@ -18,19 +18,16 @@ from tldrack.closed_sessions import ClosedSessionStore
 from tldrack.rack_db import RackDb
 from tldrack.review_store import (
     AUDIT_ROOM_BYTES,
-    REVIEW_CONCERNS_MAX,
-    REVIEW_ID_RE,
-    REVIEW_REPORT_MAX_BYTES,
     REVIEW_STATES,
     SAVE_ROOM_BYTES,
     STATUS_ROOM_BYTES,
     NoReportEnd,
     ReportEnd,
     ReviewDetail,
-    ReviewRefused,
     ReviewStatus,
     ReviewStore,
 )
+from tldrack.review_wire import REVIEW_CONCERNS_MAX, REVIEW_ID_RE, REVIEW_REPORT_MAX_BYTES, ReviewRefused
 from tldrack.session_records import RECORD_MAX_AGE_DAYS
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/reviews.json").read_text(encoding="utf-8"))
@@ -658,9 +655,9 @@ def test_a_write_out_of_order_or_out_of_shape_stores_nothing(path, store):
         assert everything(path) == before
 
 
-def test_a_refusal_has_a_code_of_the_store_and_quotes_nothing():
+def test_a_refusal_has_a_code_of_the_wire_and_quotes_nothing():
     with pytest.raises(ValueError):
-        ReviewRefused("stale_target", "x")
+        ReviewRefused("off", "x")
     assert ReviewRefused("full", "f").reply() == {"ok": False, "code": "full", "error": "f"}
 
 

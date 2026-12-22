@@ -15,6 +15,7 @@ import {
     REVIEWS_OPEN_POLL_MS,
     REVIEWS_REST_POLL_MS,
     REVIEWS_RUNNING_POLL_MS,
+    REVIEWS_WORK_TIMEOUT_MS,
     create_review_owner,
     parse_reviews_command,
     type ReviewsCommand,
@@ -280,6 +281,52 @@ describe('the offer', () => {
         // And the first one's START, had it been pressed late, is not sent.
         await r.act({ do: 'send', action: START });
         assert.deepEqual(r.posts(), []);
+    });
+
+    test('it is waited for alone: the polls go on beside it, and none asks for it again', async () => {
+        const r = await folded([running.review]);
+        await r.act({ do: 'open', lineage: A });
+        await r.answer('/reviews/capability', CAN);
+        await r.answer('/reviews', page([running.review]), 200, { lineage: undefined });
+        await r.answer('/reviews', page([]), 200, { lineage: A });
+        assert.equal(r.panel().source?.status, 'loading');
+        assert.equal(r.panel().list.status, 'ready');
+        await r.poll();
+        await r.answer('/reviews', page([unsaved.review]), 200, { lineage: undefined });
+        await r.answer('/reviews', page([]), 200, { lineage: A });
+        assert.deepEqual(r.view().recent, [unsaved.review], 'a running review is followed meanwhile');
+        await r.come_back();
+        await r.answer('/reviews/capability', CAN);
+        assert.equal(r.log.filter((one) => one.path === '/reviews/offer').length, 1);
+        await r.answer('/reviews/offer', FRESH);
+        assert.equal(r.panel().source?.status, 'ready');
+        assert.equal(r.panel().source?.targets.length, 1);
+    });
+
+    test('an offer that fails is asked for again, and one that lands on a hidden page is not used', async () => {
+        const r = await folded();
+        await r.act({ do: 'open', lineage: A });
+        await answer_open(r, A, null);
+        await r.fail('/reviews/offer');
+        assert.equal(r.panel().source?.status, 'failed');
+        await r.poll();
+        r.page.hidden = true;
+        await r.answer('/reviews/offer', FRESH);
+        assert.equal(r.panel().source?.offer, null);
+        await r.come_back();
+        await answer_open(r, A, FRESH);
+        assert.equal(r.panel().source?.status, 'ready');
+    });
+
+    test('the bridge has longer for an offer and an action than for a read', async (t) => {
+        const real = AbortSignal.timeout.bind(AbortSignal);
+        t.mock.method(AbortSignal, 'timeout', (ms: number) => Object.assign(real(ms), { ms }));
+        const r = await offered();
+        await acted(r, START, done(reserved.review));
+        const given = (path: string) => [...new Set(r.log.filter((one) => one.path === path).map((one) => (one.init!.signal as unknown as { ms: number }).ms))];
+        assert.deepEqual(given('/reviews/offer'), [REVIEWS_WORK_TIMEOUT_MS]);
+        assert.deepEqual(given('/reviews/action'), [REVIEWS_WORK_TIMEOUT_MS]);
+        assert.deepEqual([given('/reviews'), given('/reviews/capability'), given('/decision-secret')], [[2500], [2500], [2500]]);
     });
 
     test('an offer about another session is not an offer', async () => {

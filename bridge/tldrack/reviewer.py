@@ -27,7 +27,6 @@ message, not the answer that was refused. Nothing here logs.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -49,25 +48,29 @@ from tldrack.claude_cli import (
     plan_block,
     plan_of,
 )
+from tldrack.findings import compact_json, utf8_bytes
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
+from tldrack.review_wire import (
+    REVIEW_CONCERNS_MAX,
+    REVIEW_EXCERPT_MAX_BYTES,
+    REVIEW_PACKET_MAX_BYTES,
+    REVIEW_REPORT_MAX_BYTES,
+    REVIEW_TASKS_MAX,
+    digest_of,
+)
 from tldrack.shared_memory import MEMORY_REV_MAX
 
 # ── The twin of schemas/src/reviews.ts, as far as this module holds it ────────────────────────────────────────────
 # Bounds, patterns and names: owned by schemas/src/reviews.ts — see the notes there.
 
 REVIEW_TURNS_MAX = 5
-REVIEW_PACKET_MAX_BYTES = 256 * 1024
 REVIEW_STDOUT_MAX_BYTES = 1024 * 1024
 REVIEW_STDERR_MAX_BYTES = 64 * 1024
 REVIEW_ANSWER_MAX_BYTES = 128 * 1024
-REVIEW_REPORT_MAX_BYTES = 512 * 1024
-REVIEW_TASKS_MAX = 200
-REVIEW_CONCERNS_MAX = 40
 REVIEW_CITED_MAX = 8
 REVIEW_TEXT_MAX_BYTES = 2048
 REVIEW_LOCATION_MAX_BYTES = 512
 REVIEW_CONCERN_MAX_BYTES = 10 * 1024
-REVIEW_EXCERPT_MAX_BYTES = 4096
 
 REVIEW_VERDICTS = ("held", "refuted", "unproven")
 REVIEW_CONCERN_KINDS = ("defect", "missing_proof", "improvement")
@@ -284,7 +287,7 @@ class ReviewPrompt:
 
 
 def build_review_prompt(packet: Mapping[str, Any]) -> ReviewPrompt:
-    return ReviewPrompt(REVIEW_INSTRUCTION, _json(packet).encode("utf-8"))
+    return ReviewPrompt(REVIEW_INSTRUCTION, compact_json(packet).encode("utf-8"))
 
 
 # ── The launch ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -380,13 +383,13 @@ def _stop_reason(stopped: str | None) -> str | None:
 def _packet_fault(packet: Mapping[str, Any]) -> str | None:
     """Why this packet is not sent, or None. Its shape is the evidence module's; this is what a launch depends on."""
     try:
-        size = len(_json(packet).encode("utf-8"))
+        size = utf8_bytes(compact_json(packet))
         pinned = _pinned(packet)
         ids = [item["id"] for item in pinned["evidence"]]
         tasks = [task["id"] for task in pinned["tasks"]]
         whole = bool(ids) and 1 <= len(tasks) <= REVIEW_TASKS_MAX and len(set(ids)) == len(ids) and len(set(tasks)) == len(tasks)
         whole = whole and all(task["source"] in ids for task in pinned["tasks"])
-        moved = any(_digest(item["text"]) != item["digest"] for item in packet["evidence"])
+        moved = any(digest_of(item["text"]) != item["digest"] for item in packet["evidence"])
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return "evidence_missing"
     if size > REVIEW_PACKET_MAX_BYTES:
@@ -526,7 +529,7 @@ def validate_report(packet: Mapping[str, Any], answer: object) -> dict[str, Any]
     The rules: owned by schemas/src/reviews.ts, `review_answer_schema` and `review_answer_issue` — see the notes there."""
     said = _fields("the answer", answer, ("coverage", "concerns"))
     try:
-        fits = len(_json(said).encode("utf-8")) <= REVIEW_ANSWER_MAX_BYTES
+        fits = utf8_bytes(compact_json(said)) <= REVIEW_ANSWER_MAX_BYTES
     except (RecursionError, ValueError) as err:
         raise AnswerRefused("the answer is plain JSON in valid Unicode") from err
     if not fits:
@@ -609,7 +612,7 @@ def _concern(value: object, tasks: list[str], supplied: set[str]) -> dict[str, A
     _said("location", entry["location"], REVIEW_LOCATION_MAX_BYTES)
     for name in ("description", "impact", "example", "next_check"):
         _said(name, entry[name], REVIEW_TEXT_MAX_BYTES)
-    if len(_json(entry).encode("utf-8")) > REVIEW_CONCERN_MAX_BYTES:
+    if utf8_bytes(compact_json(entry)) > REVIEW_CONCERN_MAX_BYTES:
         raise AnswerRefused(f"a concern is at most {REVIEW_CONCERN_MAX_BYTES} bytes of compact JSON")
     return entry
 
@@ -638,11 +641,11 @@ def _fitted(report: dict[str, Any]) -> dict[str, Any]:
     cited = {name for entry in (*report["coverage"], *report["concerns"]) for name in entry["evidence"]}
     evidence = report["evidence"]
     droppable = sorted(range(len(evidence)), key=lambda place: (evidence[place]["id"] in cited, -place))
-    size = len(_json(report).encode("utf-8"))
+    size = utf8_bytes(compact_json(report))
     for place in droppable:
         if size <= REVIEW_REPORT_MAX_BYTES:
             break
-        size += len("null") - len(_json(evidence[place]["excerpt"]).encode("utf-8"))
+        size += len("null") - utf8_bytes(compact_json(evidence[place]["excerpt"]))
         evidence[place]["excerpt"] = None
     return report
 
@@ -663,12 +666,3 @@ def review_counts(report: Mapping[str, Any]) -> dict[str, int]:
 def review_report_end(counts: Mapping[str, int]) -> tuple[str, str | None]:
     """The state and the reason of an attempt that has a report: a task nobody could prove is never complete."""
     return ("complete", None) if counts["unproven"] == 0 else ("incomplete", "missing_proof")
-
-
-def _json(value: object) -> str:
-    """Compact JSON: what every byte cap here counts."""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-
-
-def _digest(text: str) -> str:
-    return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
