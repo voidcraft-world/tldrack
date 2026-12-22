@@ -326,7 +326,9 @@ def add_study(commands: Any) -> None:
     collect.add_argument("--study", help="lab/studies/<name>.json, or a path to a config (default: the run's own, else first)")
     collect.add_argument("--device", default="auto", help=DEVICE_HELP)
     report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
-    report.add_argument("--json", action="store_true", help="the aggregates as JSON")
+    report.add_argument(
+        "--json", action="store_true", help="the figures as JSON; with --private it holds row positions, so it stays private"
+    )
 
 
 def add_nightly_pack(commands: Any) -> None:

@@ -593,7 +593,10 @@ def command(args: argparse.Namespace) -> int:
         else:
             decision_report.study_report(folder, config, private=args.private, cut=args.cut, as_json=args.json)
     except (kev_server.KevError, ValueError, OSError, files.SourceError) as error:
-        print(f"[laya-lab] study {args.study_verb}: {infer.why_line(error)}")
+        why = infer.why_line(error)
+        if isinstance(error, voters.LedgerRefused):  # its other lines are the way out
+            why = str(error).replace(str(Path.home()), "~")
+        print(f"[laya-lab] study {args.study_verb}: {why}")
         return error.code if isinstance(error, kev_server.KevError) else 1
     return 0
 

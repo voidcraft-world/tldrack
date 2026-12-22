@@ -282,7 +282,7 @@ uv run laya-lab study collect --run study1 --voter hosted-kev-4b
 OPENROUTER_MODEL_1_16="${MODEL_ID}" uv run laya-lab study collect --run study1 --voter hosted-1.16
 
 uv run laya-lab study status --run study1
-uv run laya-lab study report --run study1 --private      # --json for the aggregates, --cut for another ⚠️ cut
+uv run laya-lab study report --run study1 --private      # --cut for another ⚠️ cut, --json for the figures as JSON
 ```
 
 - **A study is a config**, `studies/<name>.json`: its voters, question sets, datasets and repeats. The run's folder
@@ -312,7 +312,8 @@ uv run laya-lab study report --run study1 --private      # --json for the aggreg
   folder (`<folder>.data/train.jsonl`). Only the NEEDS YOU comparison with served Laya uses fewer, the rows neither
   trained on, and its line says how many; with no NEEDS YOU turn among them there is no verdict. The line also counts the
   rows used to calibrate it or choose its step (`validation.jsonl`, else `eval.jsonl`) and the rows that share a
-  conversation with its training rows. A tuned voter with no record gets no private figure. An `endpoint` voter says so itself: `"record": "released"`, or the
+  conversation with its training rows. `--json` says which rows those are, by position, so with `--private` its output
+  stays on this machine. A tuned voter with no record gets no private figure. An `endpoint` voter says so itself: `"record": "released"`, or the
   folder in the laya store that has the record.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,

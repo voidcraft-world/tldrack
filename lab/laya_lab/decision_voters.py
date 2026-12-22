@@ -76,6 +76,10 @@ RETRIED = (429, 500, 502, 503, 504)
 FITTED_WITH = f"numpy-{np.__version__} python-{platform.python_version()}"
 
 
+class LedgerRefused(ValueError):
+    """The spend ledger may read low. Its message is several lines: what to check and how to recover."""
+
+
 class BudgetReached(ValueError):
     """The next hosted request could take the total past `BUDGET_USD`."""
 
@@ -136,8 +140,8 @@ class Spend:
     def _bytes(fd: int) -> bytes:
         return os.pread(fd, os.fstat(fd).st_size, 0)
 
-    def _damaged(self, how: str) -> ValueError:
-        return ValueError(
+    def _damaged(self, how: str) -> LedgerRefused:
+        return LedgerRefused(
             f"the spend ledger {how}, so no hosted request is sent.\n"
             f"Check {self.path}: every line is {WIDTH} bytes, a request's JSON padded with spaces, and their `usd` add up to at"
             " least what openrouter.ai says the key has spent.\n"

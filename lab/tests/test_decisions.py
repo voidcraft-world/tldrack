@@ -1281,7 +1281,9 @@ def test_no_verdict_without_a_shared_needs_you_turn(one_deal):
     for system in ("kev-4b", "kev-4b/six"):
         line = line_of(found, system)
         assert "no verdict: " in line and "0 of them NEEDS YOU" in line and "inside" not in line and "proven" not in line
+    assert found["scores"]["kev-4b/six"]["by_session"]["inside_limit"] is None
     whole = report.evaluate(rows, "heldout", votes)
+    assert whole["scores"]["kev-4b/six"]["by_session"]["inside_limit"] == 1
     assert "inside, proven" in line_of(whole, "kev-4b") and "misses outside" not in line_of(whole, "kev-4b")
 
 
@@ -1381,6 +1383,21 @@ def test_a_refused_ledger_says_what_to_check_and_how_to_recover(ledger, broken):
     assert v.COUNT_AGAIN in text and ledger.total() == pytest.approx(4.8)
     ledger.hold("m", 0.01)
     assert json.loads(ledger.count_path.read_text())["lines"] == 4
+
+
+def test_the_way_to_recover_a_ledger_reaches_the_terminal(wire, monkeypatch, capsys):
+    monkeypatch.setattr(d, "datasets", lambda *a, **kw: {"golden": sample(2)})
+    monkeypatch.setenv("OPENROUTER_API_KEY", "key")
+    monkeypatch.setenv("OPENROUTER_MODEL_1_16", "maker/model")
+    spend = v.Spend(v.spend_path(paths.laya_dir()))
+    spend.hold("m", 0.1)
+    spend.count_path.unlink()
+    for verb in (["status"], ["collect", "--study", "roster", "--voter", "hosted-1.16"]):
+        assert cli.main(["study", verb[0], "--run", "new", *verb[1:]]) == 1
+        text = capsys.readouterr().out
+        assert "has lost its count" in text and "Check " in text and "To recover" in text and v.COUNT_AGAIN in text
+        assert str(v.Path.home()) not in text
+    assert not wire.calls
 
 
 @pytest.mark.parametrize(("use", "total"), [(lambda spend: spend.hold("m", 0.1), 0.2), (lambda spend: spend.total(), 0.1)])

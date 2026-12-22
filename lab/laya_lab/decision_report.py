@@ -1,6 +1,6 @@
 """Scores a study's answers offline, by position, only after their fingerprint matches the rows and questions of today.
 
-`report` prints the aggregates as JSON. `study_report` prints them as a table that follows the win rule (lab/README.md
+`report` prints the figures as JSON, which stays on this machine when it holds a private set. `study_report` prints them as a table that follows the win rule (lab/README.md
 § The win rule): misses, then skippable turns checked, then the rest. A set of invented turns and a set of the operator's
 never share a table.
 
@@ -154,12 +154,14 @@ def by_session(columns: Sequence[Sequence[float]], rows: decision_stats.Rows, se
     aucs = [metrics.auc(repeat.rows.probabilities, rows.expected) or 0.0 for repeat in found]
     compared = [decision_stats.skip_verdict(repeat.rows, served=served)["compared"] for repeat in found]
     outside = served and statistics.median(on["needs_misses_outside"] for on in compared)
+    found_inside = {} if served is None or compared[0]["needs"] else {"inside_limit": None}  # no verdict
     return {
         **{
             key: value
             for key, value in decision_stats.nested_summary(found, served=served).items()
             if key not in ("picked", "fits")
         },
+        **found_inside,
         "unsplit_misses": statistics.median(unsplit),
         "auc": round(statistics.median(aucs), 4),
         "compared": served and {**compared[0], "needs_misses_outside": outside},
