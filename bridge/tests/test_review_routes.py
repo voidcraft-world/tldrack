@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import shutil
 import sqlite3
 import threading
@@ -109,8 +110,9 @@ class Reviews:
         assert response.status == 200, text
         return json.loads(text)
 
-    def turn(self, words: str = "line twenty", *, agent: Agent | None = None) -> Agent:
-        """One finished turn that committed an edit."""
+    def turn(self, words: str = "line twenty", *, agent: Agent | None = None, at: float | None = None) -> Agent:
+        """One finished turn that committed an edit. Its commit says its id, as git does unless it is told to be quiet: the
+        reflog counts whole seconds, and two turns made here can commit within one, which no two turns of a model do."""
         agent = agent or Agent(self, NAME, A, self.repo)  # type: ignore[arg-type]
         self.rack.call("GET", "/snapshot")  # a session's record starts with its first snapshot pass
         agent.ask(f"Write {words}")
@@ -118,7 +120,10 @@ class Reviews:
         old = (self.repo / "src/rename.ts").read_text(encoding="utf-8").splitlines()[19]
         agent.edit("src/rename.ts", f"{old}\n", f"{words}\n")
         git(self.repo, "add", "-A")
-        agent.commit()
+        at = time.time() if at is None else at
+        git(self.repo, "commit", "-q", "-m", "A change", at=at)
+        said = f"[main {git(self.repo, 'rev-parse', '--short', 'HEAD')}] A change"
+        agent.call("Bash", {"command": "git commit -m 'A change'"}, said, {"stdout": said}, at=at)
         agent.say(f"Done: {words}.")
         self.hook("Stop", agent)
         return agent
@@ -535,17 +540,19 @@ def test_work_that_moves_between_the_press_and_the_launch_is_not_sent(reviews: R
     assert reviews.launches == [] and review["target"] == target
 
 
-def test_a_report_on_work_that_moved_stays_about_its_own_revision(reviews: Reviews) -> None:
-    agent = reviews.turn()
+@pytest.mark.parametrize("apart", [None, 0, 1], ids=["as they come", "in one second", "in the next second"])
+def test_a_report_on_work_that_moved_stays_about_its_own_revision(reviews: Reviews, apart: int | None) -> None:
+    at = None if apart is None else math.ceil(time.time()) + 0.4
+    agent = reviews.turn(at=at)
     reviews.hold()
     first = reviews.start()
     reviews.until(first["id"], "running")
-    reviews.turn("line XX", agent=agent)
+    reviews.turn("line XX", agent=agent, at=None if at is None or apart is None else at + apart)
     reviews.hold(False)
     review = reviews.ended(first["id"])
     now = git(reviews.repo, "rev-parse", "HEAD")
     assert (review["state"], review["target"]) == ("complete", first["target"])
-    assert (review["freshness"]["state"], review["freshness"]["moved"]) == ("stale", "revision")
+    assert review["freshness"] == {**review["freshness"], "state": "stale", "moved": "revision", "now": now}
     assert reviews.findings()[0]["revision"] == first["target"]["revision"] != now
     status, reply = reviews.act(action="rerun", id=first["id"], model="opus")
     assert (status, reply["code"], reply["offer"]["target"]["revision"]) == (409, "stale_target", now)
