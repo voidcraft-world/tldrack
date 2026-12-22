@@ -31,7 +31,7 @@ type Source = { session: string; label: string };
 // CLOSED restores the lineage even when a new session has claimed the old name.
 // Only unstamped sessions use their name as identity.
 const data = computed(() => {
-    if (!inbox.value) return;
+    if (!inbox.value) return undefined;
     const live = new Map<string, Source>();
     for (const row of props.rack?.sessions ?? []) {
         if (row.live) live.set(row.lineage?.id ?? `name:${row.session}`, { session: row.session, label: row.auto_name || row.session });
