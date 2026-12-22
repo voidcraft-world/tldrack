@@ -77,7 +77,7 @@ function mount_office(embedded = false) {
     const rect = new DOMRect(25, 10, 800, 600);
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(rect);
     const capture = vi.fn();
-    Object.assign(canvas, { setPointerCapture: capture, hasPointerCapture: () => false });
+    Object.assign(canvas, { setPointerCapture: capture, releasePointerCapture() {}, hasPointerCapture: () => false });
     const hint = () => page.get('.office__stage').attributes('data-orbit-pan');
     const right = (type: string, x: number, y: number) =>
         canvas.dispatchEvent(
@@ -358,5 +358,89 @@ test('a left drag turns round the surface it took hold of', async () => {
     expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeGreaterThan(0.1);
     expect(Math.abs(view.position.distanceTo(held) - reach)).toBeLessThan(0.3);
     await page.vm.$nextTick();
+    page.unmount();
+});
+
+test('W flies toward the cursor and coasts; a right-click focuses a screen; back and forward revisit the jumps', async () => {
+    const { page, canvas, right, tick } = mount_office();
+    const key = (type: string, code: string) => canvas.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+    const way = (label: string) => page.find(`button[aria-label="${label} view"]`);
+    const settle = () => {
+        for (let i = 0; i < 8; i++) tick();
+    };
+    settle();
+    const start = view.position.clone();
+    const facing = view.getWorldDirection(new Vector3());
+    const ray = new Vector3(0.75, 0, 0.5).unproject(view).sub(start).normalize();
+    right('pointermove', 700, 300);
+    key('keydown', 'KeyW');
+    tick();
+    expect(view.position.clone().sub(start).normalize().distanceTo(ray)).toBeLessThan(1e-6);
+    expect(view.getWorldDirection(new Vector3()).x).toBeGreaterThan(facing.x);
+    key('keyup', 'KeyW');
+    const released = view.position.clone();
+    tick();
+    expect(view.position.distanceTo(released)).toBeGreaterThan(0.01);
+    for (let i = 0; i < 40; i++) tick();
+    const rest = view.position.clone();
+    tick();
+    expect(view.position.distanceTo(rest)).toBeLessThan(1e-8);
+    expect(way('Previous').exists()).toBe(false);
+
+    await page.get('button.office__fit[title^="Frame"]').trigger('click');
+    settle();
+    expect(view.position.distanceTo(start)).toBeLessThan(1e-6);
+    const board = drawn.getObjectByName('board-screen')!.getWorldPosition(new Vector3()).project(view);
+    const tap = (x: number, y: number) => {
+        right('pointerdown', x, y);
+        right('pointerup', x, y);
+        tick();
+    };
+    tap((board.x + 1) * 400, (1 - board.y) * 300);
+    expect(drawn.name).toBe('board-screen');
+    expect(page.find('[role=menu]').exists()).toBe(false);
+    tap(400, 300);
+    expect(drawn.type).toBe('Scene');
+    expect(view.position.distanceTo(start)).toBeLessThan(1e-6);
+
+    // The stops: where the flight ended, then FIT, then the board, which is the way forward.
+    await page.vm.$nextTick();
+    expect(way('Next').attributes('disabled')).toBeUndefined();
+    await way('Previous').trigger('click');
+    settle();
+    expect(view.position.distanceTo(rest)).toBeLessThan(1e-6);
+    const side = (button: number) => {
+        const down = new MouseEvent('mousedown', { button, bubbles: true, cancelable: true });
+        canvas.dispatchEvent(down);
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button, bubbles: true, cancelable: true }));
+        settle();
+        return down.defaultPrevented;
+    };
+    expect(side(3), 'nothing further back: the browser keeps its button').toBe(false);
+    expect(side(4)).toBe(true);
+    expect(view.position.distanceTo(start)).toBeLessThan(1e-6);
+    page.unmount();
+});
+
+test('a pinch travels past the point the camera orbits, toward what is between the fingers', () => {
+    const { page, canvas, tick } = mount_office(true);
+    const touch = (type: string, pointerId: number, x: number) =>
+        canvas.dispatchEvent(new PointerEvent(type, { pointerId, pointerType: 'touch', clientX: 25 + x, clientY: 160, bubbles: true }));
+    const start = view.position.clone();
+    const ray = new Vector3(0.5, 0.5, 0.5).unproject(view).sub(start).normalize();
+    for (let grip = 0; grip < 6; grip++) {
+        touch('pointerdown', 1, 580);
+        touch('pointerdown', 2, 620);
+        for (let i = 1; i <= 20; i++) {
+            touch('pointermove', 1, 580 - i * 8);
+            touch('pointermove', 2, 620 + i * 8);
+            tick();
+        }
+        touch('pointerup', 1, 420);
+        touch('pointerup', 2, 780);
+        tick();
+        if (grip === 0) expect(view.position.clone().sub(start).normalize().distanceTo(ray)).toBeLessThan(0.05);
+    }
+    expect(view.position.distanceTo(start)).toBeGreaterThan(20);
     page.unmount();
 });

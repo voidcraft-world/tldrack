@@ -63,27 +63,6 @@ export const OFFICE_CAMERA = {
     far_max: 2000,
 } as const;
 
-/** Translate the eye and orbit pivot together. Forward follows the heading on the floor,
- * so a steep overlook can still travel across the room. */
-export function flight_delta(view: CameraView, keys: ReadonlySet<string>, elapsed_ms: number): Point3 {
-    const x = view.target.x - view.position.x;
-    const z = view.target.z - view.position.z;
-    const heading = Math.hypot(x, z);
-    const fx = heading ? x / heading : 0;
-    const fz = heading ? z / heading : -1;
-    const ahead = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-    const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-    const up = Number(keys.has('Space')) - Number(keys.has('ShiftLeft') || keys.has('ShiftRight'));
-    // Cover a similar share of the view per second at the overlook and up close.
-    const speed = Math.max(2, Math.hypot(heading, view.target.y - view.position.y) * 0.65);
-    const step = (speed * Math.min(50, Math.max(0, elapsed_ms))) / (1000 * Math.max(1, Math.hypot(ahead, right, up)));
-    return {
-        x: (fx * ahead - fz * right) * step,
-        y: up * step,
-        z: (fz * ahead + fx * right) * step,
-    };
-}
-
 /** The wheel's travel, matched to voidcraft.world's orbit at the office's scale (1 unit here is 50 there). */
 export const OFFICE_WHEEL = {
     /** `deltaY` of one notch. */

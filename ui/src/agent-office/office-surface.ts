@@ -75,13 +75,17 @@ export function surface_pan(root: Object3D, raycaster: Raycaster, focused = fals
     return { normal, extended, slide };
 }
 
-/** Turn the orbit pivot around a stationary eye. Sample gain at the midpoint so retracing a
- * drag cancels it, including the faster turn near the canvas edge. */
+/** Swing the orbit pivot around a stationary eye: positive yaw looks left, positive pitch up. */
+export function turn_view(eye: Vector3, target: Vector3, yaw: number, pitch: number): void {
+    const offset = new Spherical().setFromVector3(eye.clone().sub(target));
+    offset.theta += yaw;
+    offset.phi = Math.max(0.05, Math.min(Math.PI - 0.05, offset.phi + pitch));
+    target.setFromSpherical(offset).negate().add(eye);
+}
+
+/** Sample gain at the midpoint so retracing a drag cancels it, including the faster turn near the canvas edge. */
 export function free_look(eye: Vector3, target: Vector3, dx: number, dy: number, mid_x: number, mid_y: number): void {
     const edge = Math.min(1, Math.max(Math.abs(mid_x), Math.abs(mid_y)));
     const speed = 0.002 * (1.5 + 0.9 * edge * edge);
-    const offset = new Spherical().setFromVector3(eye.clone().sub(target));
-    offset.theta -= dx * speed;
-    offset.phi = Math.max(0.05, Math.min(Math.PI - 0.05, offset.phi - dy * speed));
-    target.setFromSpherical(offset).negate().add(eye);
+    turn_view(eye, target, -dx * speed, -dy * speed);
 }
