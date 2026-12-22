@@ -30,6 +30,25 @@ describe('the PLANS page from a sealed rack', () => {
         assert.deepEqual(await page.locator('.plans__dir b').allTextContents(), ['alpha/docs', 'beta/docs']);
     });
 
+    test('MARK COMPLETE holds through a later push from the plan file, and REOPEN clears it', async () => {
+        const path = '/work/app/docs/plans/half.html';
+        await push_plan(path, PLAN);
+        const page = await open_page(PLANS_PAGE);
+        const tile = page.locator('.plans__tile', { hasText: 'half.html' });
+        const running = page.getByRole('group', { name: 'Plans still running' }).locator('.plans__tile', { hasText: 'half.html' });
+        await running.getByRole('button', { name: 'MARK COMPLETE' }).click();
+        await page.getByRole('status').filter({ hasText: 'Marked half.html complete' }).waitFor();
+        await running.waitFor({ state: 'detached' });
+        await push_plan(path, PLAN);
+        await page.reload();
+        await page.getByText(/^DONE · /).click();
+        await tile.getByText(/marked complete/).waitFor();
+        assert.equal(await running.count(), 0);
+        await tile.getByRole('button', { name: 'REOPEN' }).click();
+        await running.waitFor();
+        assert.deepEqual(watch(page).console_errors, []);
+    });
+
     test('COORDINATOR+RUNNER is on a plan only while the script runner is on, and RUN AS launches into the trial on the picked model', async () => {
         const key = await push_plan('/work/app/docs/plans/load.html', PLAN);
         const page = await open_page(PLANS_PAGE);

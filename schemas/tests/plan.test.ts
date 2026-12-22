@@ -91,6 +91,11 @@ describe('the plan contract', () => {
     // The directory it belongs to: absent on an older bridge.
     assert.equal('directory' in parsed, false);
     assert.equal(plans_state_schema.parse({ plans: [{ ...body.plans[0], directory: '/work/app' }] }).plans[0]!.directory, '/work/app');
+    // The operator's mark: absent on an older bridge, null while unmarked, else when.
+    assert.equal('completed_at' in parsed, false);
+    for (const completed_at of [null, 1764300001.5]) {
+      assert.equal(plans_state_schema.parse({ plans: [{ ...body.plans[0], completed_at }] }).plans[0]!.completed_at, completed_at);
+    }
   });
 });
 

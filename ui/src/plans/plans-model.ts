@@ -28,6 +28,7 @@ import { format_model_name, type ProfileInfo } from '../engine/terminal/terminal
 import {
     ended_reviews,
     plan_card,
+    steps_done,
     type PlanAskRequest,
     type PlanCardModel,
     type PlansState,
@@ -49,7 +50,7 @@ export interface PlanSessionRow {
 export interface PlanTile {
     plan: SyncedPlan;
     card: PlanCardModel;
-    /** Every step the plan owes is done. */
+    /** Every step the plan owes is done, or the operator marked it complete. */
     finished: boolean;
     /** The file's name, and the two folders above it: enough to tell two plans apart at a glance. */
     file: string;
@@ -112,12 +113,11 @@ export function plan_tiles(
             return follower ? [follower.session] : [];
         });
         const on_it = [...new Set([...led, ...following].filter((name): name is string => !!name && live.has(name)))];
-        const { progress } = plan.view;
         return [
             {
                 plan,
                 card,
-                finished: progress.owed > 0 && progress.done >= progress.owed,
+                finished: card.completed_at !== null || steps_done(plan),
                 ...place_of(plan.path),
                 directory: directory_of(plan),
                 pushed: ago(now - plan.synced_at),

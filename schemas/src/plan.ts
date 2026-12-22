@@ -114,6 +114,9 @@ export const synced_plan_schema = z.object({
     followers: z.array(z.string().min(1).max(80)).max(64),
     /** Whether `GET /plan/page?plan=<key>` has the page to show. */
     has_page: z.boolean(),
+    /** Epoch seconds of the operator's MARK COMPLETE, whatever the steps say; null while unmarked. Absent on a bridge
+     *  that keeps no mark: no button is drawn. Owned by `bridge/tldrack/plans.py` — see the note there. */
+    completed_at: z.number().nullable().optional(),
     plan: plan_schema,
     /** Each step's wave and status by step id, and the counts: `done` out of `owed` (a dropped step is not owed). */
     view: z.object({

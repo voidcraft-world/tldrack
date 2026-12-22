@@ -148,6 +148,37 @@ def test_the_mirror_is_capped_and_forgets_its_oldest(tmp_path):
     assert len(list((tmp_path / "plans").glob("*.html"))) == MAX_PLANS
 
 
+def test_the_operators_mark_outlives_a_push_and_a_restart_and_ticks_no_step(tmp_path):
+    clock = Clock()
+    store = PlanStore(tmp_path / "plans", clock=clock)
+    key = store.put("/a/plan.html", base(), "<p>page</p>")["key"]
+    before = store.get(key)
+    assert before["completed_at"] is None
+    marked = store.set_completed(key, True)
+    assert marked["completed_at"] is not None
+    assert {**marked, "completed_at": None} == before
+    assert store.set_completed(key, True)["completed_at"] == marked["completed_at"]  # the state asked for, never a toggle
+    assert store.put("/a/plan.html", base(), None)["completed_at"] == marked["completed_at"]
+    again = PlanStore(tmp_path / "plans")
+    assert again.get(key)["completed_at"] == marked["completed_at"]
+    assert again.set_completed(key, False)["completed_at"] is None
+    assert PlanStore(tmp_path / "plans").get(key)["completed_at"] is None
+    for unknown in ("0" * 16, "../index", None):
+        assert store.set_completed(unknown, True) is None
+
+
+@pytest.mark.parametrize("stored", ["absent", "yesterday", True])
+def test_an_index_with_no_mark_or_a_bad_one_reads_unmarked(tmp_path, stored):
+    key = PlanStore(tmp_path / "plans").put("/a/plan.html", base())["key"]
+    index = tmp_path / "plans" / "index.json"
+    raw = json.loads(index.read_text(encoding="utf-8"))
+    raw["plans"][key]["completed_at"] = stored
+    if stored == "absent":
+        del raw["plans"][key]["completed_at"]
+    index.write_text(json.dumps(raw), encoding="utf-8")
+    assert PlanStore(tmp_path / "plans").get(key)["completed_at"] is None
+
+
 def test_a_page_key_is_a_key_or_nothing(tmp_path):
     store = PlanStore(tmp_path / "plans", clock=Clock())
     store.put("/a/plan.html", base(), "<p>page</p>")

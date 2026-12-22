@@ -131,6 +131,9 @@ export type RackAction =
     /** One operator verb on a lead's decision. `value` is a JSON `DecisionRequest`
      *  (`lead-client.ts::parse_decision_request`); the payload owner adds the decision secret. */
     | 'lead_decision'
+    /** MARK COMPLETE or REOPEN on the PLAN card. Session-less; `value` is a JSON `PlanCompleteRequest`, never a
+     *  toggle (`plan-client.ts::parse_plan_complete`); the payload owner posts it (`POST /plan/complete`). */
+    | 'plan_complete'
     /** Star `session`, or clear its star. `value` is the state asked for, `'on'` or `'off'`, never a
      *  toggle (`star-client.ts::star_value`); the payload owner posts it (`POST /session-star`). */
     | 'star'
