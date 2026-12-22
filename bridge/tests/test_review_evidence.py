@@ -316,6 +316,19 @@ def test_a_committed_turn_is_pinned_whole(rack: Rack) -> None:
     assert check_freshness(rack.sources, target, pinned.digest) == {"state": "current", "checked_at": 1797847345.0}
 
 
+def test_a_plain_node_run_is_read_for_the_reviewer(rack: Rack) -> None:
+    """Node's default summary, not only its TAP: a green run is never handed over as unclear."""
+    a = rack.agent()
+    a.ask("Run both suites")
+    for name, passed, failed in (("green", 2, 0), ("red", 1, 1)):
+        said = f"ℹ tests 2\nℹ suites 0\nℹ pass {passed}\nℹ fail {failed}\n"
+        a.call("Bash", {"command": f"node --test tests/{name}.test.mjs | cat"}, said, {"stdout": said})
+    a.say("Ran them.")
+    results = texts(rack.pin(), "test_result")
+    assert "Read as: passed" in results["node --test tests/green.test.mjs | cat"]
+    assert "Read as: failed" in results["node --test tests/red.test.mjs | cat"]
+
+
 def test_uncommitted_edits_are_the_turns_and_older_dirt_is_not(rack: Rack) -> None:
     a = rack.agent()
     (rack.repo / "src/board.ts").write_text(BASE + FOREIGN, encoding="utf-8")
