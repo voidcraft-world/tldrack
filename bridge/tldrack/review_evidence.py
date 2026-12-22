@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -209,20 +210,20 @@ def one_line(text: str, longest: int = LINE_MAX) -> str:
 # Every pattern is linear in the text: a file may be FILE_MAX_BYTES of anything, and it is scrubbed before it is cut. A
 # repeat that can fail is bounded, or can start in one place only.
 _PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,40}-----.*?(?:-----END [A-Z ]+-----|\Z)", re.DOTALL)
-_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@]*:[^@\s/]+@", re.IGNORECASE)
+_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://)([^/\s:@]*:[^@\s/]+)@", re.IGNORECASE)
 _KNOWN_TOKEN = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[\w-]{16,}|sk-[A-Za-z0-9_-]{16,}"
     r"|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{20,}"
     r"|tskey-[\w-]{16,}|(?<!-)eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?|\d{8,10}:AA[\w-]{33})"
 )
-_BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE)
+_BEARER = re.compile(r"\b((?:bearer|basic)\s+)(?=[A-Za-z._~+/=-]*\d)([A-Za-z0-9._~+/=-]{12,})", re.IGNORECASE)
 _KEY = r"(?:token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth(?!or))"
 _NAMED = r"[\w.-]{0,64}(?:\\{0,3}[\"'])?\s{0,20}(?:=>|[:=])\s{0,20}"
 _QUOTED = r"\\{1,3}[\"'][^\"'\n]{5,}[\"']|\"(?:\\.|[^\"\\\n]){5,}\"|'(?:\\.|[^'\\\n]){5,}'"
-# Three passes over the whole text, so that what one steps over (words in quotes, the rest of a query string) is still read
-# by the next, and then what the second kept is read again (`_kept_quotes`). A name is found by the word itself, never by what
-# stands before it: `AUTH_PASSWORD` is a password.
-_PASSWORD = re.compile(rf"((?:passw(?:or)?d|passphrase){_NAMED})({_QUOTED}|[^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
+# A name is found by the word itself, never by what stands before it: `AUTH_PASSWORD` is a password.
+_WORD = r"(?:passw(?:or)?d|passphrase)"
+_PASSWORD_QUOTED = re.compile(rf"({_WORD}{_NAMED})({_QUOTED})", re.IGNORECASE)
+_PASSWORD_BARE = re.compile(rf"({_WORD}{_NAMED})([^\s\"'`,;(){{}}\[\]<>\\]{{6,}})", re.IGNORECASE)
 _KEY_QUOTED = re.compile(rf"({_KEY}{_NAMED})({_QUOTED})", re.IGNORECASE)
 _KEY_BARE = re.compile(rf"({_KEY}{_NAMED})([A-Za-z0-9_+/=-]{{16,}})", re.IGNORECASE)
 #: A value that is only a place for one: `${NAME}`, `<your password>`, `{{ name }}`, `%(name)s`.
@@ -240,63 +241,28 @@ def _bits(text: str) -> float:
     return -sum(n / len(text) * math.log2(n / len(text)) for n in Counter(text).values())
 
 
-def _in_quotes(name: str, value: str, *, words: bool) -> str:
-    """A quoted value without its text. `words`: more than one word is prose, and stays."""
-    mark = value[: len(value) - len(value.lstrip("\\")) + 1]
-    inner = value[len(mark) : -1].rstrip("\\")
-    rest = inner.replace(REDACTED, "").strip()
-    prose = words and any(char.isspace() for char in rest)
-    kept = prose or _TEMPLATE.fullmatch(inner) or rest.lower() in ("", "bearer", "basic", "token")
-    return f"{name}{mark}{inner if kept else REDACTED}{value[len(mark) + len(inner) :]}"
-
-
-def _password(match: re.Match[str]) -> str:
-    name, value = match.group(1), match.group(2)
-    if value[0] in "\\\"'":
-        return _in_quotes(name, value, words=False)
+def _is_password(match: re.Match[str]) -> bool:
+    value = match.group(2)
     called = match.string[match.end() : match.end() + 1] in ("(", "[")
-    code = called or _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or re.fullmatch(r"[A-Za-z_.]+", value)
-    return match.group() if code else f"{name}{REDACTED}"
+    return not (called or _TEMPLATE.fullmatch(value) or _LOOKUP.fullmatch(value) or re.fullmatch(r"[A-Za-z_.]+", value))
 
 
-def _quoted_key(match: re.Match[str]) -> str:
-    return _in_quotes(match.group(1), match.group(2), words=True)
-
-
-def _kept_quotes(text: str) -> str:
-    """The quoted values `_KEY_QUOTED` kept (a sentence, a template), read again from inside their marks:
-    `auth: "send secret='…'"` loses what it quotes. A pass of its own, after the plain one: from inside a value the marks
-    can pair up otherwise, and step over a secret that stands beside it. Still linear: a value ends at the next mark of its
-    own kind, so a character is in at most one value of each kind."""
-    out, done, at = [], 0, 0
-    while match := _KEY_QUOTED.search(text, at):
-        value = _quoted_key(match)
-        if value == match.group():
-            at = match.start(2) + 1
-        else:
-            out += [text[done : match.start()], value]
-            done = at = match.end()
-    return "".join([*out, text[done:]])
-
-
-def _bare_key(match: re.Match[str]) -> str:
+def _is_bare_key(match: re.Match[str]) -> bool:
     value, after = match.group(2), match.string[match.end() : match.end() + 2]
     code = after[:1] in ("(", "[") or re.match(r"\.\w", after)
-    if code or not re.search(r"\d", value) or not re.search(r"[A-Za-z]", value):
-        return match.group()
-    return f"{match.group(1)}{REDACTED}"
+    return not code and re.search(r"\d", value) is not None and re.search(r"[A-Za-z]", value) is not None
 
 
-def _long(match: re.Match[str]) -> str:
+def _is_long_key(match: re.Match[str]) -> bool:
     value = match.group()
     if _UUID.fullmatch(value):
-        return value
+        return False
     if _HEX.fullmatch(value):
         # A commit id, and a digest that says it is one, are evidence. Any other long hex may be a key.
         labelled = match.string[max(0, match.start() - 7) : match.start()].endswith(("sha256:", "sha512:"))
-        return value if len(value) == 40 or labelled else REDACTED
+        return len(value) != 40 and not labelled
     mixed = re.search(r"[a-z]", value) and re.search(r"[A-Z]", value) and len(re.findall(r"\d", value)) >= 2
-    return REDACTED if mixed and _bits(value) >= _RANDOM_BITS and not _reads_as_words(value) else value
+    return bool(mixed) and _bits(value) >= _RANDOM_BITS and not _reads_as_words(value)
 
 
 def _reads_as_words(text: str) -> bool:
@@ -305,17 +271,65 @@ def _reads_as_words(text: str) -> bool:
     return sum(map(len, re.findall(r"[A-Z]?[a-z]{2,}|[A-Z]{2,}|\d{1,4}", parts))) >= 0.9 * len(parts)
 
 
+class _Redaction:
+    """What of one text goes. Every pattern reads the text as it was given and marks its own part, and the parts are
+    replaced together, once: no pattern reads what another left, so none can hide a neighbour from the next."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        #: One byte a character: 1 stays, 0 goes.
+        self.stays = bytearray(b"\1") * len(text)
+
+    def take(self, start: int, end: int) -> None:
+        self.stays[start:end] = bytes(end - start)
+
+    def values(self, pattern: re.Pattern[str], group: int, is_secret: Callable[[re.Match[str]], bool] | None = None) -> None:
+        """What `group` holds in every match that `is_secret`."""
+        for match in pattern.finditer(self.text):
+            if is_secret is None or is_secret(match):
+                self.take(*match.span(group))
+
+    def quoted(self, pattern: re.Pattern[str], *, words: bool) -> None:
+        """What a name's quotes hold. `words`: more than one word is prose, and stays.
+
+        Which mark opens and which closes cannot be told: in `label="Auth:" token="…"` the first closing mark reads as the
+        opening of a value. So the search goes on from inside every value, taken or not, and no pairing steps over the next
+        one. Still linear: a value ends at the next mark of its own kind, so a character is in at most one of each kind."""
+        found, at = [], 0
+        while match := pattern.search(self.text, at):
+            value, at = match.group(2), match.start(2) + 1
+            mark = len(value) - len(value.lstrip("\\")) + 1
+            found.append((match.start(2) + mark, match.end() - 1 - (len(value[:-1]) - len(value[:-1].rstrip("\\")))))
+        for start, end in reversed(found):  # the inner ones first: what they take is no word of a sentence around them
+            inner = self.text[start:end]
+            rest = "".join(itertools.compress(inner, self.stays[start:end])).replace(REDACTED, "").strip()
+            prose = words and any(char.isspace() for char in rest)
+            if not (prose or _TEMPLATE.fullmatch(inner) or rest.lower() in ("", "bearer", "basic", "token")):
+                self.take(start, end)
+
+    def result(self) -> str:
+        out, at = [], 0
+        for gone in re.finditer(rb"\0+", self.stays):
+            out += [self.text[at : gone.start()], REDACTED]
+            at = gone.end()
+        return "".join([*out, self.text[at:]])
+
+
 def scrub(text: str) -> str:
     """`text` without what looks like a credential. Pure, and idempotent on its own output. `permission_ledger.redact`
     is for a one-line summary and takes every long word; this one is for code a reviewer must still be able to read, so
     `token = next_token()` stays and a literal value goes."""
-    text = _PRIVATE_KEY.sub(REDACTED, text)
-    text = _USERINFO.sub(lambda m: f"{m.group(1)}{REDACTED}@", text)
-    text = _KNOWN_TOKEN.sub(REDACTED, text)
-    text = _BEARER.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
-    text = _PASSWORD.sub(_password, text)
-    text = _kept_quotes(_KEY_QUOTED.sub(_quoted_key, text))
-    return _LONG.sub(_long, _KEY_BARE.sub(_bare_key, text))
+    gone = _Redaction(text)
+    gone.values(_PRIVATE_KEY, 0)
+    gone.values(_USERINFO, 2)
+    gone.values(_KNOWN_TOKEN, 0)
+    gone.values(_BEARER, 2)
+    gone.values(_PASSWORD_BARE, 2, _is_password)
+    gone.values(_KEY_BARE, 2, _is_bare_key)
+    gone.values(_LONG, 0, _is_long_key)
+    gone.quoted(_PASSWORD_QUOTED, words=False)
+    gone.quoted(_KEY_QUOTED, words=True)
+    return gone.result()
 
 
 _SECRET_PATH = re.compile(
@@ -981,7 +995,7 @@ class _Part:
         text and is never cut away. Blank text is no evidence."""
         whole = head + _plain(text)
         head, clean = scrub(head), scrub(_plain(text))
-        if (head + clean).count(REDACTED) > whole.count(REDACTED):
+        if head + clean != whole:
             self.leave_out(kind, label, "secret")
         room = TEXT_MAX_BYTES[kind] - len(head.encode("utf-8"))
         clean, cut = _cut(clean, room, tail_only=kind == "test_result")
@@ -1378,8 +1392,9 @@ class _Work:
                 part.leave_out("test_result", label, "missing")
                 continue
             passed = read_test_result(last.text, errored=last.errored)
-            typed = scrub(_plain(last.command))  # whole, before it is cut
-            if typed.count(REDACTED) > last.command.count(REDACTED):
+            whole = _plain(last.command)
+            typed = scrub(whole)  # before it is cut
+            if typed != whole:
                 part.leave_out("test_result", label, "secret")
             head = [f"$ {_cut(typed, 1000, tail_only=False)[0]}"]
             head.append(f"Read as: {'passed' if passed else 'unclear' if passed is None else 'failed'}")

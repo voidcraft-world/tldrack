@@ -1201,6 +1201,8 @@ def test_a_secret_in_a_long_command_does_not_survive_its_cut(rack: Rack) -> None
         "password=",
         "password='",
         'token="a ',
+        'label="Auth:" ',
+        'password="Password:" ',
         "token=\"a token='b ",
         'token="a token=\'b token=\\"c ',
         "auth: \"a client_secret='bcdefg' b\" ",
@@ -1262,6 +1264,10 @@ def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
         # And what stands beside a kept sentence is no part of it, however its marks can be paired.
         f'f(auth="enter the token:",secret="{KEY[:12]}")',
         f"f(auth='enter the token:',secret='{KEY[:12]}')",
+        f'label="Auth:" token="{KEY[:12]}"',
+        f'f(label="enter the token:",secret="{KEY[:12]}")',
+        'label="Password:" password="hunter2"',
+        "password=password='hunter2'",
         "AUTH_PASSWORD=hunter2",
         'private_key_passphrase = "several words 4 here"',
         "password=hunter2",
@@ -1281,6 +1287,53 @@ def test_what_looks_like_a_secret_goes(line: str) -> None:
     clean = scrub(line)
     assert evidence.REDACTED in clean and KEY[:12] not in clean and KEY_2 not in clean and "hunter2" not in clean
     assert scrub(clean) == clean
+
+
+#: What stays: a sentence, a label, a place for a value, a call. Some end in a key's name, so that their last mark reads as
+#: the first one of a value.
+KEPT = (
+    'auth="enter the token:"',
+    "auth='enter the token:'",
+    'label="Auth:"',
+    "label='Password:'",
+    'label="client_secret="',
+    '\\"hint\\": \\"the api_key:\\"',
+    'token="${NAME}"',
+    'password: "<your password>"',
+    "token = next_token(stream)",
+    "password: string",
+)
+SECRETS = (
+    (KEY[:12], 'secret="{}"'),
+    (KEY[:12], "token: '{}'"),
+    (KEY[:12], '\\"api_key\\": \\"{}\\"'),
+    ("hunter2x", 'password="{}"'),
+    ("hunter2x", "DB_PASSWORD={}"),
+    ("two words 4x", "passphrase='{}'"),
+    (KEY, "SESSION_TOKEN={}"),
+    (TOKEN, "{}"),
+    (KEY, "Authorization: Bearer {}"),
+    ("p" * 9, "https://u:{}@example.com"),
+    ("ab12" * 16, "{}"),
+    ("q8f7", "-----BEGIN " + "PRIVATE KEY-----\n{}\n-----END " + "PRIVATE KEY-----"),
+)
+
+
+@pytest.mark.parametrize("kept", KEPT)
+def test_a_secret_right_after_what_stays_goes(kept: str) -> None:
+    for secret, form in SECRETS:
+        for between in (",", " ", ";\n"):
+            clean = scrub(kept + between + form.format(secret))
+            assert clean.startswith(kept) and evidence.REDACTED in clean, (between, form)
+            assert secret not in clean and scrub(clean) == clean, (between, form, clean)
+
+
+def test_a_redaction_that_takes_in_an_older_one_is_still_named(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask(f"password={evidence.REDACTED}hunter2x")
+    a.say("Done.")
+    pinned = rack.pin()
+    assert "hunter2x" not in json.dumps(pinned.packet) and ("The operator's request", "secret") in omitted(pinned)
 
 
 def test_no_link_leads_out_of_the_workspace(rack: Rack, tmp_path: Path) -> None:
