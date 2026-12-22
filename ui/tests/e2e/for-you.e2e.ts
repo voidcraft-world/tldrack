@@ -18,6 +18,17 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
     await card.getByText('3 open').waitFor({ timeout: UI_TIMEOUT_MS });
     await card.getByRole('button', { name: /What the agent said before: Pull main/ }).click();
     await card.getByRole('blockquote').waitFor();
+    const grip = card.getByRole('separator', { name: 'Resize Task list' });
+    await grip.hover();
+    const before = await grip.boundingBox();
+    assert.ok(before);
+    const height = await card.evaluate((node) => node.clientHeight);
+    await page.mouse.down();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2 - 60);
+    await page.mouse.up();
+    await eventually('the bottom grip shrinks the task list', async () => await card.evaluate((node) => node.clientHeight) < height);
+    await grip.dblclick();
+    await eventually('reset fits the tasks again', async () => await card.evaluate((node) => node.clientHeight) === height);
     // A sealed shell draws no reply, so the journey prints the request the way an agent's renderer would.
     await card.getByRole('button', { name: /build/ }).click();
     const printed = await terminal_ready(page, 'build');

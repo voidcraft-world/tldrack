@@ -33,6 +33,7 @@
  */
 import './rack-card.css';
 import { computed, nextTick, ref, watch } from 'vue';
+import DecisionText from './DecisionText.vue';
 import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { read_drafts, save_draft, settle_drafts } from './answer-drafts.ts';
@@ -205,17 +206,21 @@ function stance_title(line: CardLine): string {
         </header>
         <div v-for="line in lines" :key="line.decision.key" class="lead__item">
             <div class="lead__line">
-                <span class="lead__title" :title="line.decision.detail || line.decision.title">{{ line.decision.title }}</span>
-                <span :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]" :title="stance_title(line)">{{
-                    line.stance.text
-                }}</span>
+                <DecisionText class="lead__title" :title="line.decision.detail || line.decision.title" :text="line.decision.title" />
+                <DecisionText
+                    :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]"
+                    :title="stance_title(line)"
+                    :text="line.stance.text"
+                />
             </div>
             <ExpandableText
                 v-if="line.decision.detail.trim()"
                 class="lead__detail"
                 :text="line.decision.detail"
                 :lines="reader ? 0 : DETAIL_LINES"
-            />
+            >
+                <DecisionText :text="line.decision.detail" />
+            </ExpandableText>
             <div class="lead__acts">
                 <button
                     v-if="line.choices.keep"
@@ -351,7 +356,7 @@ function stance_title(line: CardLine): string {
 .lead__stance,
 .lead__detail {
     min-width: 0;
-    white-space: normal;
+    white-space: pre-line;
     overflow-wrap: anywhere;
 }
 /* The question itself: the strongest ink on the card. */
