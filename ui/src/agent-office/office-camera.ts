@@ -12,7 +12,9 @@
  * THE CAMERA GOES WHERE THE RACK'S PANE GOES. A row pressed in the rack sends the camera to that
  * agent's desk, so where an agent sits is learned by using the rack, with no map to study. The
  * camera keeps the side it was looking from (the operator's bearings are worth more than a
- * canonical angle) and comes in to `OFFICE_FOCUS.distance` unless it is already closer. It gets
+ * canonical angle) and comes in to `OFFICE_FOCUS.distance`, or keeps a closer distance down to
+ * `OFFICE_FOCUS.nearest`. A camera left against one robot, or looking level or up, would
+ * otherwise carry that to every agent after it, so `lowest_pitch_deg` holds it above the desks. It gets
  * there in held positions, never eased: the office's rule (`agent-office-scene.ts`
  * `OFFICE_MOTION` owns why), and the two stops on the way are what say which way it went.
  * Reduced motion lands in one.
@@ -61,24 +63,58 @@ export const OFFICE_CAMERA = {
     far_max: 2000,
 } as const;
 
-/** Translate the eye and orbit pivot together. Forward follows the heading on the floor,
- * so a steep overlook can still travel across the room. */
-export function flight_delta(view: CameraView, keys: ReadonlySet<string>, elapsed_ms: number): Point3 {
+/** The wheel's travel, matched to voidcraft.world's orbit at the office's scale (1 unit here is 50 there). */
+export const OFFICE_WHEEL = {
+    /** `deltaY` of one notch. */
+    notch: 100,
+    /** One notch covers this share of the way to whatever is under the cursor: the brake. */
+    gap_fraction: 0.12,
+    /** And never less than this, so a few more notches cross a surface instead of stalling on it. */
+    min_step: 0.4,
+    /** The brake settles this far off the surface. */
+    standoff: 0.8,
+    /** With nothing under the cursor, the share of the stage's half-span that stands in for the distance. */
+    miss_share: 0.25,
+    /** The orbit's pivot is never closer than this. From there the wheel carries it along. */
+    pivot_min: 1,
+    pivot_max: 400,
+} as const;
+
+/**
+ * Where a turn of the wheel leaves the camera. ZOOM IS TRAVEL: the eye moves along `ray`, the unit
+ * vector through the cursor, by a share of `gap` (the distance to what is under it, null for
+ * nothing), and keeps its facing. Shrinking the distance to the pivot instead could only ever
+ * approach the pivot. The travel comes off that distance until `pivot_min`; past it the pivot
+ * moves ahead with the eye. `notches` is negative toward the cursor.
+ */
+export function wheel_view(from: CameraView, ray: Point3, gap: number | null, notches: number, half: number): CameraView {
+    const x = from.target.x - from.position.x;
+    const y = from.target.y - from.position.y;
+    const z = from.target.z - from.position.z;
+    const radius = Math.hypot(x, y, z);
+    if (radius < 1e-6 || !Number.isFinite(notches)) return from;
+    const { gap_fraction, min_step, standoff, miss_share, pivot_min, pivot_max } = OFFICE_WHEEL;
+    const remaining = Math.max(0, (gap ?? half * miss_share) - standoff);
+    const wanted = Math.max(gap_fraction * remaining, min_step) * notches;
+    const next = Math.min(Math.max(radius, pivot_max), Math.max(Math.min(radius, pivot_min), radius + wanted));
+    // Backing out stops with the pivot at its furthest. Going in never runs out.
+    const travel = notches > 0 ? radius - next : -wanted;
+    const position = { x: from.position.x + ray.x * travel, y: from.position.y + ray.y * travel, z: from.position.z + ray.z * travel };
+    const ahead = next / radius;
+    return { position, target: { x: position.x + x * ahead, y: position.y + y * ahead, z: position.z + z * ahead } };
+}
+
+/** Bring the orbit's pivot to `depth` along the view, so a drag turns round what it took hold of. The picture holds still. */
+export function pivot_at(view: CameraView, depth: number): CameraView {
     const x = view.target.x - view.position.x;
+    const y = view.target.y - view.position.y;
     const z = view.target.z - view.position.z;
-    const heading = Math.hypot(x, z);
-    const fx = heading ? x / heading : 0;
-    const fz = heading ? z / heading : -1;
-    const ahead = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-    const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-    const up = Number(keys.has('Space')) - Number(keys.has('ShiftLeft') || keys.has('ShiftRight'));
-    // Cover a similar share of the view per second at the overlook and up close.
-    const speed = Math.max(2, Math.hypot(heading, view.target.y - view.position.y) * 0.65);
-    const step = (speed * Math.min(50, Math.max(0, elapsed_ms))) / (1000 * Math.max(1, Math.hypot(ahead, right, up)));
+    const radius = Math.hypot(x, y, z);
+    if (radius < 1e-6 || !(depth > 0)) return view;
+    const scale = Math.min(OFFICE_WHEEL.pivot_max, Math.max(OFFICE_WHEEL.pivot_min, depth)) / radius;
     return {
-        x: (fx * ahead - fz * right) * step,
-        y: up * step,
-        z: (fz * ahead + fx * right) * step,
+        position: view.position,
+        target: { x: view.position.x + x * scale, y: view.position.y + y * scale, z: view.position.z + z * scale },
     };
 }
 
@@ -91,6 +127,10 @@ export const OFFICE_FOCUS = {
     /** How far the camera stands from the agent it was sent to: the agent, the desks beside it
      *  and its room's name in one view. A camera already closer keeps its distance. */
     distance: 13,
+    /** The closest a pressed row leaves the camera, however far in it was zoomed. */
+    nearest: 8,
+    /** The shallowest it looks down from. */
+    lowest_pitch_deg: 20,
     /** The orbit's pivot above the floor: a robot's chest, so the agent is the centre and not its feet. */
     height: 0.9,
     /** The move's held positions, the last one the landing, and how long each of the others holds. */
@@ -146,8 +186,8 @@ export function focus_point(desk: OfficeDesk): Point3 {
     return { x: desk.x, y: OFFICE_FOCUS.height, z: desk.z - desk.facing * seat };
 }
 
-/** The camera's place once sent to `point`, from where it stands now: the same side, no
- *  further than `OFFICE_FOCUS.distance` (the header's THE CAMERA GOES WHERE THE RACK'S PANE
+/** The camera's place once sent to `point`, from where it stands now: the same side, between
+ *  `OFFICE_FOCUS.nearest` and `distance` away (the header's THE CAMERA GOES WHERE THE RACK'S PANE
  *  GOES owns why). A view taller than it is wide stands back in proportion, so a narrow pane
  *  still shows the desks either side. A camera standing on its own target has no side: the
  *  overlook's. */
@@ -163,8 +203,18 @@ export function focus_view(from: CameraView, point: Point3, aspect: number, dist
         dz = Math.cos(pitch);
         length = 1;
     }
-    const reach = distance * Math.max(1, aspect > 0 ? 1 / aspect : 1);
-    const scale = Math.min(length, reach) / length;
+    const lowest = rad(OFFICE_FOCUS.lowest_pitch_deg);
+    if (dy < length * Math.sin(lowest)) {
+        const across = Math.hypot(dx, dz);
+        // Straight up from below has no heading: the overlook's side.
+        const flat = length * Math.cos(lowest);
+        dx = across > 1e-6 ? (dx / across) * flat : 0;
+        dz = across > 1e-6 ? (dz / across) * flat : flat;
+        dy = length * Math.sin(lowest);
+    }
+    const narrow = Math.max(1, aspect > 0 ? 1 / aspect : 1);
+    const nearest = Math.min(distance, OFFICE_FOCUS.nearest);
+    const scale = (Math.max(nearest, Math.min(length, distance * narrow)) || 1) / length;
     return {
         position: { x: point.x + dx * scale, y: point.y + dy * scale, z: point.z + dz * scale },
         target: { x: point.x, y: point.y, z: point.z },

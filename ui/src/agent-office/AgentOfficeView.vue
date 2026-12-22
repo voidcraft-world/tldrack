@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Shared office renderer. The window supplies the rack it hears on the channel; the Canvas supplies its own. */
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
-import { Box3, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Mesh, type PlaneGeometry } from 'three';
+import { Box3, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Mesh, type PlaneGeometry } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ACTIVITY_HISTORIES } from '../agent-rack/use-activity-history.ts';
 import { HOT_ACTIVITY, dependency_vision, thermal_vision, type Vision } from '../engine/terminal/office-vision.ts';
@@ -16,20 +16,25 @@ import { island_status } from '../engine/terminal/island-status.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
-import { free_look, surface_pan, type SurfacePan } from './office-surface.ts';
+import { free_look, surface_hit, surface_pan, turn_view, type SurfacePan } from './office-surface.ts';
+import { OfficeFlight } from './office-flight.ts';
+import { camera_history, type ViewDirection } from './office-history.ts';
+import { office_pinch } from './office-pinch.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
     OFFICE_CAMERA,
     OFFICE_FOCUS,
+    OFFICE_WHEEL,
     clip_planes,
     fit_view,
-    flight_delta,
     screen_distance,
     focus_point,
     focus_view,
     move_progress,
+    pivot_at,
     view_between,
+    wheel_view,
     type CameraView,
     type Point3,
 } from './office-camera.ts';
@@ -113,6 +118,7 @@ function select_session(session: string | null): void {
     dismissed_map.value = null;
 }
 const gesture = office_pointer_gesture(props.embedded === true);
+const pinch = office_pinch();
 let drag: { id: number; pan: SurfacePan | null; active: boolean; x: number; y: number } | null = null;
 let preview: SurfacePan | null = null;
 let preview_dirty = false;
@@ -172,6 +178,8 @@ function set_mode(next: OfficeMode): void {
     awaited = null;
     user_moved = false;
     fit();
+    history.clear();
+    refresh_views();
 }
 function on_switch(): void {
     const button = switch_button.value;
@@ -346,12 +354,17 @@ const screen_scale = new Vector3();
 
 const listeners = new AbortController();
 const keys = new Set<string>();
+const flight = new OfficeFlight();
+const flight_right = new Vector3();
+const CENTRE = new Vector2();
 let last_flight_ms = 0;
 let inside = false;
-const closeup = shallowRef<{ view: CameraView; screen: Mesh<PlaneGeometry> | null; moved: boolean } | null>(null);
+/** F's view: where it came from, the screen it shows alone, and whether it left a stop in the history. */
+const closeup = shallowRef<{ view: CameraView; screen: Mesh<PlaneGeometry> | null; moved: boolean; stop: boolean } | null>(null);
 
 function stop_flight(): void {
     keys.clear();
+    flight.stop();
 }
 function take_camera(): void {
     user_moved = true;
@@ -360,12 +373,80 @@ function take_camera(): void {
     closeup.value = null;
 }
 
+/** Fly by the keys held, or coast on what is left. Flight's arithmetic: owned by office-flight.ts — see the note there. */
 function step_flight(now: number): void {
-    if (!keys.size || !camera || !controls) return;
-    const delta = flight_delta({ position: camera.position, target: controls.target }, keys, now - last_flight_ms);
+    if (!camera || !controls) return;
+    const elapsed = now - last_flight_ms;
     last_flight_ms = now;
-    camera.position.add(delta);
-    controls.target.add(delta);
+    if (!keys.size && !flight.moving) return;
+    // A look by hand steers instead of the cursor. Any other press holds flight still until it is let go.
+    const looking = drag !== null && !drag.pan;
+    const paused = gesture.pressed() && !(looking && keys.size);
+    if (paused || (!keys.size && !should_animate())) return flight.stop();
+    camera.updateMatrixWorld();
+    const cursor = inside && !looking && !menu.value ? pointer : null;
+    raycaster.setFromCamera(cursor ?? CENTRE, camera);
+    const root = solid_root();
+    flight.step(elapsed, keys, {
+        forward: camera.getWorldDirection(forward),
+        right: flight_right.setFromMatrixColumn(camera.matrixWorld, 0),
+        ray: raycaster.ray.direction,
+        cursor,
+        gap: (root && surface_hit(root, raycaster)?.distance) ?? half_span(),
+    });
+    if (flight.yaw || flight.pitch) turn_view(camera.position, controls.target, flight.yaw, flight.pitch);
+    camera.position.add(flight.travel);
+    controls.target.add(flight.travel);
+}
+
+/** Where the camera stands now. */
+function here(): CameraView {
+    if (!camera || !controls) throw new Error('no camera');
+    return { position: camera.position.clone(), target: controls.target.clone() };
+}
+/** BACK and FORWARD: what counts as a stop is owned by office-history.ts — see the note there. */
+const history = camera_history();
+const views = ref({ back: false, forward: false });
+function refresh_views(): void {
+    views.value = { back: history.available('back'), forward: history.available('forward') };
+}
+function depart(from: CameraView, to: CameraView): boolean {
+    const stop = history.depart(from, to);
+    refresh_views();
+    return stop;
+}
+function visit(direction: ViewDirection): void {
+    if (!camera || !controls || gesture.pressed()) return;
+    if (closeup.value && direction === 'back') return leave_focus();
+    // A second press during a glide goes on from where the first one was heading.
+    if (move) place_camera(move.to);
+    stop_flight();
+    stop_coasting();
+    const from = here();
+    const to = history.step(direction, from);
+    refresh_views();
+    if (!to) return;
+    take_camera();
+    sent_to = null;
+    clear_hover();
+    move = { from, to, at: performance.now(), held: 0 };
+}
+/** The mouse's side buttons are BACK and FORWARD over the view, while there is a stop to go to. */
+let side_button: number | null = null;
+function on_mouse_down(event: MouseEvent): void {
+    // A middle press pans. Without this the browser starts its own scrolling.
+    if (event.button === 1) event.preventDefault();
+    side_button = null;
+    if (event.button !== 3 && event.button !== 4) return;
+    if (!views.value[event.button === 3 ? 'back' : 'forward']) return;
+    event.preventDefault();
+    side_button = event.button;
+}
+function on_mouse_up(event: MouseEvent): void {
+    if (side_button === null || event.button !== side_button) return;
+    side_button = null;
+    event.preventDefault();
+    if (event.target === renderer?.domElement) visit(event.button === 3 ? 'back' : 'forward');
 }
 
 function leave_focus(): void {
@@ -373,6 +454,9 @@ function leave_focus(): void {
     if (!saved) return;
     closeup.value = null;
     user_moved = saved.moved;
+    // Going back by F or Escape is BACK too, so FORWARD opens the same view again.
+    if (saved.stop) history.step('back', here());
+    refresh_views();
     place_camera(saved.view);
     labels_dirty = true;
 }
@@ -392,16 +476,18 @@ function frame_screen(screen: Mesh<PlaneGeometry>): void {
     camera.translateZ(distance);
 }
 
-function focus_under_pointer(): void {
+/** F, or a right-click (`pressed`), which only answers on what it hit: a screen or an island. */
+function focus_under_pointer(pressed = false): void {
     if (!camera || !controls || !office) return;
-    if (closeup.value) return leave_focus();
+    if (closeup.value && !(pressed && !closeup.value.screen)) return leave_focus();
     camera.updateMatrixWorld();
-    if (!inside) pointer.set(0, 0);
+    if (!inside && !pressed) pointer.set(0, 0);
     raycaster.setFromCamera(pointer, camera);
     const screen = mode.value === 'office' ? office.pick_screen(raycaster) : null;
-    const view = { position: camera.position.clone(), target: controls.target.clone() };
+    const view = here();
     let to: CameraView | null = null;
     if (!screen && mode.value === 'office') {
+        if (pressed) return;
         const desk = desk_for(office.pick(raycaster) ?? rack.value?.focused ?? null);
         if (!desk) return;
         to = focus_view(view, focus_point(desk), camera.aspect, 4.5);
@@ -417,15 +503,16 @@ function focus_under_pointer(): void {
     sent_to = null;
     clear_hover();
     stop_coasting();
-    closeup.value = { view, screen, moved };
+    closeup.value = { view, screen, moved, stop: false };
     if (to) place_camera(to);
     if (screen) frame_screen(screen);
+    if (closeup.value) closeup.value = { ...closeup.value, stop: depart(view, here()) };
     preview_dirty = true;
 }
 
 function on_key_down(event: KeyboardEvent): void {
     const canvas = renderer?.domElement;
-    if (!canvas || !visible || drag || menu.value) return;
+    if (!canvas || !visible || drag?.pan || menu.value) return;
     if (event.key === 'Alt') {
         alt_held = true;
         show_pan(null);
@@ -444,7 +531,7 @@ function on_key_down(event: KeyboardEvent): void {
         if (!event.repeat) {
             if (!code.startsWith('Shift')) canvas.focus({ preventScroll: true });
             if (!keys.size) {
-                last_flight_ms = performance.now();
+                if (!flight.moving) last_flight_ms = performance.now();
                 take_camera();
                 sent_to = null;
                 clear_hover();
@@ -470,6 +557,50 @@ function stop_coasting(): void {
     controls.update();
     controls.enableDamping = true;
     place_camera({ position, target });
+}
+
+/** The surfaces the cursor can be over: one focused screen, the repository or the office. */
+function solid_root() {
+    return closeup.value?.screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
+}
+function half_span(): number {
+    const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
+    return plan ? Math.max(plan.width, plan.depth) / 2 : 0;
+}
+
+/** The wheel and the pinch are ours, not OrbitControls': owned by office-camera.ts `wheel_view` — see the note there. */
+function travel_by(notches: number, at: { clientX: number; clientY: number }): void {
+    if (!notches || !camera || !controls || !ray_at(at)) return;
+    const root = solid_root();
+    const gap = (root && surface_hit(root, raycaster)?.distance) ?? null;
+    take_camera();
+    place_camera(wheel_view({ position: camera.position, target: controls.target }, raycaster.ray.direction, gap, notches, half_span()));
+}
+function on_wheel(event: WheelEvent): void {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close_menu();
+    if (gesture.pressed()) return;
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
+    // A trackpad pinch arrives as a ctrl-wheel of a few pixels. A real wheel with Ctrl held sends whole notches.
+    const boost = event.ctrlKey && Math.abs(pixels) < OFFICE_WHEEL.notch / 2 ? 10 : 1;
+    travel_by((pixels * boost) / OFFICE_WHEEL.notch, event);
+}
+
+/** A left drag turns round what it took hold of, and a middle one pans at its depth. Decided for a left
+ *  one once it is a drag: a click leaves the pivot. */
+let pivot_held = false;
+function hold_pivot(event: PointerEvent): void {
+    const middle = (event.buttons & 4) !== 0;
+    if (pivot_held || !camera || !controls || !(middle || (gesture.dragging() && event.buttons & 1))) return;
+    if (props.embedded && event.pointerType === 'touch') return;
+    pivot_held = true;
+    ray_at(event);
+    const root = solid_root();
+    const hit = root && surface_hit(root, raycaster);
+    if (!hit) return;
+    const depth = hit.distance * raycaster.ray.direction.dot(camera.getWorldDirection(forward));
+    controls.target.copy(pivot_at({ position: camera.position, target: controls.target }, depth).target);
 }
 
 function place_camera(view: CameraView): void {
@@ -498,23 +629,29 @@ function fit(): void {
 }
 
 function on_fit(): void {
+    if (!camera) return;
     cancel_drag();
     stop_flight();
+    const from = here();
     closeup.value = null;
     renderer?.domElement.focus({ preventScroll: true });
     user_moved = false;
     fit();
+    depart(from, here());
 }
 
-/** Send the camera to `session`'s desk. False with no desk to go to, or no office on stage. */
-function send_camera(session: string): boolean {
+/** Send the camera to `session`'s desk. False with no desk to go to, or no office on stage.
+ *  `follow` is the desk moving under a camera already sent there: no stop to come back to. */
+function send_camera(session: string, follow = false): boolean {
     const desk = desk_for(session);
     if (!camera || !controls || mode.value !== 'office' || !desk) return false;
     cancel_drag();
     leave_focus();
     stop_flight();
-    const from: CameraView = { position: camera.position.clone(), target: controls.target.clone() };
+    const from = here();
     const to = focus_view(from, focus_point(desk), camera.aspect);
+    // A glide cut short is no stop: the one it left still is.
+    if (!follow && !move) depart(from, to);
     move = { from, to, at: performance.now(), held: 0 };
     sent_to = { session, point: to.target };
     user_moved = true;
@@ -534,8 +671,8 @@ function step_move(now: number): void {
 
 /**
  * A layout that re-seats the agent the camera was sent to (its state crossed a band) takes the
- * camera along, while the camera still pivots on the point it was left on. A pan, FIT or the
- * other view moved that pivot, and with it let go; an orbit or a zoom did not.
+ * camera along, while the camera still pivots on the point it was left on. The operator moving
+ * the camera moves that pivot, and with it lets go.
  */
 function follow_camera(): void {
     if (awaited !== null) {
@@ -550,7 +687,7 @@ function follow_camera(): void {
         return;
     }
     const point = focus_point(desk);
-    if (point.x !== sent_to.point.x || point.z !== sent_to.point.z) send_camera(sent_to.session);
+    if (point.x !== sent_to.point.x || point.z !== sent_to.point.z) send_camera(sent_to.session, true);
 }
 
 watch(
@@ -559,8 +696,10 @@ watch(
         const echo = pressed_here;
         pressed_here = null;
         awaited = null;
-        // The first rack to arrive says where the pane already was: nobody pressed a row.
-        if (was === undefined || !now) return;
+        // The first rack to arrive says where the pane already was: nobody pressed a row. Nor did
+        // anyone when the rack restores its focus after a page load or a missed poll (from null),
+        // or picks another session because the one on screen ended.
+        if (!was || !now || !rack.value?.sessions.some((row) => row.session === was && row.live)) return;
         // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
         if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
         if (mode.value === 'office' && !send_camera(now)) awaited = now;
@@ -586,7 +725,7 @@ function update_clip(): void {
     camera.updateProjectionMatrix();
 }
 
-function ray_at(event: PointerEvent) {
+function ray_at(event: { clientX: number; clientY: number }) {
     if (!renderer || !camera) return;
     camera.updateMatrixWorld();
     const rect = renderer.domElement.getBoundingClientRect();
@@ -604,10 +743,8 @@ function pick_pan(alt: boolean, hover = false): SurfacePan | null {
         renderer.domElement.style.cursor = session ? 'pointer' : '';
     }
     if (alt || session) return null;
-    const root = screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
-    const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
-    const half = plan ? Math.max(plan.width, plan.depth) / 2 : 0;
-    return root ? surface_pan(root, raycaster, !!screen, half, preview) : null;
+    const root = solid_root();
+    return root ? surface_pan(root, raycaster, !!screen, half_span(), preview) : null;
 }
 
 function show_pan(pan: SurfacePan | null): void {
@@ -627,7 +764,7 @@ function show_pan(pan: SurfacePan | null): void {
 function update_preview(): void {
     if (!preview_dirty || !camera || gesture.pressed()) return;
     preview_dirty = false;
-    if (!inside || menu.value || keys.size) return show_pan(null);
+    if (!inside || menu.value || keys.size || flight.moving) return show_pan(null);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(pointer, camera);
     show_pan(pick_pan(alt_held, true));
@@ -638,6 +775,8 @@ function on_pointer_move(event: PointerEvent): void {
     const rect = inside && ray_at(event);
     alt_held = event.altKey;
     preview_dirty = true;
+    const spread = pinch.move(event, window.innerWidth, window.innerHeight);
+    if (spread) travel_by(spread.notches, { clientX: spread.x, clientY: spread.y });
     let scroll = gesture.move(event);
     if (drag?.id === event.pointerId && camera && controls && rect) {
         if (!gesture.dragging()) return;
@@ -648,7 +787,7 @@ function on_pointer_move(event: PointerEvent): void {
             take_camera();
             if (saved) closeup.value = { ...saved, screen: null };
             sent_to = null;
-            stop_flight();
+            if (drag.pan) stop_flight();
             stop_coasting();
             ray_at(event);
         }
@@ -670,6 +809,7 @@ function on_pointer_move(event: PointerEvent): void {
         }
         return;
     }
+    hold_pivot(event);
     // touch-action:none leaves pinches with OrbitControls. Forward a single-finger swipe
     // through scrollable ancestors, including normal chaining at the strip's edges.
     for (let parent = host.value?.parentElement; parent && scroll !== 0; parent = parent.parentElement) {
@@ -694,6 +834,8 @@ function hover_island(event: PointerEvent): void {
 }
 
 function on_pointer_down(event: PointerEvent): void {
+    // The side buttons are BACK and FORWARD (`on_mouse_up`), no press on the view.
+    if (event.button > 2) return event.stopImmediatePropagation();
     renderer?.domElement.focus({ preventScroll: true });
     if (event.button === 2 && event.pointerType !== 'touch' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !gesture.pressed()) {
         // Both gestures own the press before OrbitControls can start its screen-space pan.
@@ -713,6 +855,9 @@ function on_pointer_down(event: PointerEvent): void {
         return leave_focus();
     }
     gesture.down(event);
+    pinch.down(event);
+    pivot_held = false;
+    if (event.button === 1) hold_pivot(event);
     clear_hover();
     show_pan(drag?.pan ?? null);
 }
@@ -721,15 +866,18 @@ function on_pointer_up(event: PointerEvent): void {
     if (drag?.id === event.pointerId) drag = null;
     inside = event.pointerType !== 'touch';
     const tap = gesture.up(event);
+    pinch.up(event.pointerId);
     if (inside || tap) ray_at(event);
     if (inside) tip.value = { x: event.clientX, y: event.clientY };
     preview_dirty = true;
     show_pan(null);
-    if (!tap || !office || closeup.value?.screen) return;
+    if (!tap || !office) return;
+    if (closeup.value?.screen) return tap === 'menu' ? leave_focus() : undefined;
     // No menu and no selection in the repository: a tap only shows the tip, which a touch has no hover for.
-    if (mode.value === 'repo') return hover_island(event);
+    if (mode.value === 'repo') return tap === 'menu' ? focus_under_pointer(true) : hover_island(event);
     const session = office.pick(raycaster);
-    if (tap === 'menu') open_menu(session, event);
+    if (tap === 'menu' && !session) focus_under_pointer(true);
+    else if (tap === 'menu') open_menu(session, event);
     else select_session(session);
 }
 
@@ -745,6 +893,7 @@ function on_pointer_cancel(event?: PointerEvent): void {
         drag = null;
     }
     gesture.cancel(event?.pointerId);
+    pinch.up(event?.pointerId);
     on_pointer_leave();
 }
 
@@ -883,13 +1032,15 @@ onMounted(() => {
     scene.add(office.group);
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.enableZoom = true;
-    // OrbitControls keeps touch-action:none for reliable pinch zoom. The pointer classifier
+    // The wheel and the pinch are ours (`travel_by`), and a middle drag pans.
+    controls.enableZoom = false;
+    controls.mouseButtons.MIDDLE = MOUSE.PAN;
+    // OrbitControls keeps touch-action:none, so a pinch reaches us. The pointer classifier
     // handles embedded one-finger scrolling; the standalone view keeps one-finger orbit.
     if (props.embedded) controls.touches.ONE = null;
     controls.maxPolarAngle = Math.PI - 0.05;
     controls.minDistance = 0.4;
-    controls.maxDistance = 400;
+    controls.maxDistance = OFFICE_WHEEL.pivot_max;
     controls.addEventListener('change', () => {
         preview_dirty = true;
         labels_dirty = true;
@@ -934,7 +1085,7 @@ onMounted(() => {
     canvas.tabIndex = 0;
     canvas.setAttribute(
         'aria-label',
-        '3D camera. Right drag to pan nearby surfaces or look around. WASD to move, Space to rise, Shift to descend, F to focus, Escape to return.'
+        '3D camera. Right drag to pan nearby surfaces or look around. W to fly toward the cursor, S to back away, A and D to move sideways, Space to rise, Shift to descend, F or right-click to focus, Escape to return.'
     );
     canvas.addEventListener('pointerdown', on_pointer_down, { signal, capture: true });
     canvas.addEventListener('pointermove', on_pointer_move, { signal });
@@ -949,8 +1100,11 @@ onMounted(() => {
         { signal }
     );
     window.addEventListener('blur', () => on_pointer_cancel(), { signal });
+    canvas.addEventListener('mousedown', on_mouse_down, { signal });
+    document.addEventListener('mouseup', on_mouse_up, { signal });
     canvas.addEventListener('contextmenu', on_context_menu, { signal });
-    canvas.addEventListener('wheel', close_menu, { signal, passive: true });
+    // Capture: ahead of OrbitControls.
+    canvas.addEventListener('wheel', on_wheel, { signal, passive: false, capture: true });
     canvas.addEventListener('blur', stop_flight, { signal });
     document.addEventListener('keydown', on_key_down, { signal });
     document.addEventListener('keyup', on_key_up, { signal });
@@ -1024,9 +1178,11 @@ function state_color(agent: OfficeAgent): string {
                     ?
                 </button>
                 <div :id="help_id" role="tooltip" class="fui-panel office__keys">
-                    <b>WASD</b> Move <b>Space / Shift</b> Up / down <b>F</b>
-                    {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit
-                    <b>Right drag</b> Pan nearby surfaces or look around <b>Wheel</b> Zoom
+                    <b>W</b> Fly to the cursor <b>S A D</b> Back / sideways <b>Space / Shift</b> Up / down <b>F</b>
+                    {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>Right-click</b>
+                    {{ mode === 'office' ? 'Focus screen' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit <b>Right drag</b> Pan
+                    nearby surfaces or look around <b>Middle drag</b> Pan <b>Wheel / Pinch</b> Zoom to the cursor
+                    <b>Mouse back / forward</b> Previous / next view
                 </div>
             </div>
             <button
@@ -1050,6 +1206,20 @@ function state_color(agent: OfficeAgent): string {
                     >
                 </template>
             </button>
+            <div v-if="views.back || views.forward" class="office__views" role="group" aria-label="Camera history">
+                <button
+                    v-for="way in ['back', 'forward'] as const"
+                    :key="way"
+                    type="button"
+                    class="fui-control office__fit"
+                    :disabled="!views[way]"
+                    :aria-label="way === 'back' ? 'Previous view' : 'Next view'"
+                    :title="way === 'back' ? 'Previous view · mouse back button' : 'Next view · mouse forward button'"
+                    @click="visit(way)"
+                >
+                    {{ way === 'back' ? '←' : '→' }}
+                </button>
+            </div>
             <button
                 v-if="mode === 'repo' ? repo_layout : layout?.rooms.length"
                 class="fui-control office__fit"
@@ -1296,6 +1466,14 @@ function state_color(agent: OfficeAgent): string {
 .office__back {
     color: #ffbf57;
 }
+/* The two arrows come and go. A narrow pane has no room for them beside the lens, so they hang below. */
+@container (max-width: 520px) {
+    .office__views {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+    }
+}
 @container (max-width: 390px) {
     .office__lens {
         width: 99px;
@@ -1328,6 +1506,10 @@ function state_color(agent: OfficeAgent): string {
     right: 8px;
     display: flex;
     gap: 6px;
+}
+.office__views {
+    display: flex;
+    gap: 2px;
 }
 .office__fit,
 .office__switch {

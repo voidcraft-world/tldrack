@@ -88,31 +88,34 @@ test('vertical panning stops at floor clearance', () => {
 test('wall reach uses normal depth, extends square on, and only retains the same facing near a threshold', () => {
     const wall = new Mesh(new PlaneGeometry(80, 80));
     const at = (depth: number, aim = 1) => view_at(new Vector3(0, 2, depth), new Vector3(Math.sqrt(1 - aim ** 2), 2, depth - aim));
-    const prior = surface_pan(wall, at(17).aim(0.9), false, 20);
-    assert.ok(prior?.extended, 'the off-centre ray is longer than the 18-unit perpendicular limit');
-    const edge = at(18.5, 0.975).aim();
+    const prior = surface_pan(wall, at(35).aim(0.9), false, 20);
+    assert.ok(prior?.extended, 'the off-centre ray is longer than the 36-unit perpendicular limit');
+    const edge = at(37, 0.945).aim();
     assert.equal(surface_pan(wall, edge, false, 20), null);
     assert.ok(surface_pan(wall, edge, false, 20, prior));
-    assert.equal(surface_pan(wall, at(19.1).aim(), false, 20, prior), null);
-    assert.equal(surface_pan(wall, at(10, 0.9).aim(), false, 20), null);
-    assert.equal(surface_pan(wall, at(4, 0.7).aim()), null);
-    assert.ok(surface_pan(wall, at(4, 0.7).aim(), false, 20, prior));
+    assert.equal(surface_pan(wall, at(38.5).aim(), false, 20, prior), null);
+    assert.equal(surface_pan(wall, at(20, 0.9).aim(), false, 20), null);
+    assert.equal(surface_pan(wall, at(4, 0.58).aim()), null);
+    assert.ok(surface_pan(wall, at(4, 0.58).aim(), false, 20, prior));
     wall.rotation.y = Math.PI / 2;
-    const other = view_at(new Vector3(8.2, 0, 0), new Vector3()).aim();
+    const other = view_at(new Vector3(16.5, 0, 0), new Vector3()).aim();
     assert.equal(surface_pan(wall, other, false, 0, prior), null, 'a corner must earn its own reach');
 });
 
 test('floor reach follows the pointer ray, extends overhead and rejects grazing rays even in a drag', () => {
     const floor = new Mesh(new PlaneGeometry(80, 80));
     floor.rotation.x = -Math.PI / 2;
-    const { aim } = view_at(new Vector3(0, 4.2, 5.6), new Vector3());
+    const { aim } = view_at(new Vector3(0, 3, 6), new Vector3());
     const pan = surface_pan(floor, aim());
     assert.ok(pan && !pan.extended);
-    assert.equal(surface_pan(floor, aim(0, 0.4)), null);
     assert.equal(surface_pan(floor, aim(0, 0.8), false, 100), null);
+    assert.equal(surface_pan(floor, view_at(new Vector3(0, 1.5, 6), new Vector3()).aim()), null, 'a view near level');
+    const far = view_at(new Vector3(0, 12, 16), new Vector3());
+    assert.equal(surface_pan(floor, far.aim()), null);
+    assert.ok(surface_pan(floor, far.aim(), false, 5));
     assert.equal(pan.slide(aim(0, 0.8).ray), null);
-    const overhead = view_at(new Vector3(0, 16, 2), new Vector3()).aim();
-    assert.ok(surface_pan(floor, overhead, false, 20)?.extended);
+    const overhead = view_at(new Vector3(0, 30, 2), new Vector3()).aim();
+    assert.ok(surface_pan(floor, overhead, false, 4.5)?.extended);
 });
 
 test('free look swings the pivot with edge gain, keeps its distance and reverses through the start', () => {
