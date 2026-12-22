@@ -119,12 +119,12 @@ def test_profiles_routing_command_uses_snapshot_only(monkeypatch):
     from click.testing import CliRunner
     from tldrack import main
 
-    rows = [{**_profile("a", week=70), "subscription": "max 20x", "five_hour_limit": False}]
+    rows = [{**_profile("a", week=70), "subscription": "ultra 10x weekly", "five_hour_limit": False}]
     snapshot = {"profiles": rows, "launch_pick": pick_launch_profile(rows, [], NOW).as_wire()}
     monkeypatch.setattr(main, "fetch_snapshot", lambda port: snapshot if port == 1234 else None)
     runner = CliRunner()
     result = runner.invoke(main.profiles_command, ["--routing", "--status-port", "1234"])
-    assert result.exit_code == 0 and "max 20x · no 5h cap · week 30% left" in result.output
+    assert result.exit_code == 0 and "ultra 10x weekly · no 5h cap · week 30% left" in result.output
     assert "No live rack" in runner.invoke(main.profiles_command, ["--routing", "--status-port", "1235"]).output
     assert runner.invoke(main.profiles_command, ["--routing", "--install-hooks", "a"]).exit_code == 2
 

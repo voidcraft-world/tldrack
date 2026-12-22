@@ -32,7 +32,7 @@ has: an unmeasured checkpoint never reaches a caller.
 
 AFTER REGISTRATION (`--prospective`). Once PROSPECTIVE_MIN_LABELS operator labels have arrived in the
 clean window, on rows neither the candidate nor the champion it replaced trained on, the same paired test
-runs at BOTH cuts, held to a family-wise PAIRED_ALPHA by Holm's step-down (`holm`): the smaller p against
+runs at BOTH cuts, held to a family-wise PAIRED_ALPHA by Holm's step-down (`decision_stats.holm`): the smaller p against
 α/2, the larger against α only if the first is rejected. Either cut shown worse fails it, so a ✅-cut
 regression can no longer hide behind a ⚠️ cut that held. Each side is scored at the cuts it SERVED at:
 - the champion at the cuts its promotion verdict recorded while it was live (`verdict_cuts`), never a
@@ -65,6 +65,7 @@ from laya_lab import floor as floor_voter
 from laya_lab import infer
 from laya_lab.compare import Timed, Voter, score_set, untrained_raw, voter_states, was_trained
 from laya_lab.data import atomic_write_text
+from laya_lab.decision_stats import holm
 from laya_lab.golden import SUITES, Suite, counted_public, dataset_version, laya_version, load_suites
 from laya_lab.metrics import at_cut, at_done_cut, done_costs, log_loss, paired_test, pick_cut, pick_done_cut, warning_costs
 from laya_lab.open_work_data import read_sides, require_sources
@@ -270,18 +271,6 @@ def promotion_verdict(evidence: dict[str, Any]) -> dict[str, Any]:
         "unmeasured": unmeasured,
         "alpha": PAIRED_ALPHA,
     }
-
-
-def holm(ps: Sequence[float], alpha: float) -> list[tuple[bool, float]]:
-    """Holm's step-down: `(rejected, the level that p was held to)` per p, in input order. The k-th smallest p
-    is held to α/(m − k), and the first that holds ends the rejections, so the family-wise error stays ≤ α."""
-    held: list[tuple[bool, float]] = [(False, alpha)] * len(ps)
-    rejecting = True
-    for rank, index in enumerate(sorted(range(len(ps)), key=lambda i: ps[i])):
-        level = round(alpha / (len(ps) - rank), 6)
-        rejecting = rejecting and ps[index] < level
-        held[index] = (rejecting, level)
-    return held
 
 
 CUT_MARK = {"warning": "⚠️", "done": "✅"}

@@ -678,7 +678,7 @@ export function parse_profiles(value: unknown): ProfileInfo[] | null {
             // Absent counts as found: never disable a launch on missing data.
             cli_found: raw.cli_found !== false,
             model_label: typeof raw.model_label === 'string' && raw.model_label.trim() !== '' ? raw.model_label.trim().slice(0, 40) : null,
-            ...(typeof raw.subscription === 'string' && /^(?:[a-z]{1,24}|max (?:5|20)x)$/.test(raw.subscription)
+            ...(typeof raw.subscription === 'string' && /^(?:[a-z]{1,24}|max (?:5|20)x|ultra 10x weekly)$/.test(raw.subscription)
                 ? { subscription: raw.subscription }
                 : {}),
             ...(typeof raw.capacity === 'number' && raw.capacity > 0 && raw.capacity <= 10 ? { capacity: raw.capacity } : {}),

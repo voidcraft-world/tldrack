@@ -109,7 +109,8 @@ class TestBilling:
 
     def test_only_recognized_tiers_on_max_are_kept(self):
         auth = json.loads(self.MAX)
-        assert headless.parse_auth_status(json.dumps({**auth, "planTier": "max_20x"}))["plan_tier"] == "max_20x"
+        for tier in ("max_5x", "max_10x", "max_20x"):
+            assert headless.parse_auth_status(json.dumps({**auth, "planTier": tier}))["plan_tier"] == tier
         assert "plan_tier" not in headless.parse_auth_status(json.dumps({**auth, "planTier": "unknown"}))
 
     def test_the_email_never_leaves_the_parse(self):

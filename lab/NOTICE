@@ -221,3 +221,8 @@ llama.cpp
 loaded. Such a model keeps its own licence, and it is the operator's to
 check. A results file under bench/results/ records the licence the operator
 stated for each voter (`licence=` in the voter spec), or none.
+
+The optional decisions study calls a separately installed Kev server
+(https://github.com/jaredpalmer/kev) on loopback. The hosted commands use the
+paid OpenRouter service (https://openrouter.ai/) with an operator key.
+Neither runtime nor weights are bundled. See lab/README.md for inputs.

@@ -76,7 +76,8 @@ import {
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { NO_PAGES, fold_head, fold_tail, parse_command, read_checked, type Pages } from './paged-reads.ts';
-import { poller_io, type BaseUrl, type PollerIoDeps } from './worktree-client.ts';
+import { poller_io, type PollerIoDeps } from './plugin-poller.ts';
+import type { BaseUrl } from './worktree-client.ts';
 
 export const REVIEWS_REST_POLL_MS = 15_000;
 export const REVIEWS_OPEN_POLL_MS = 5_000;

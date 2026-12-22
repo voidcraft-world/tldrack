@@ -4,8 +4,8 @@
  * application may import `LayaReviewDeck` statically, and a static edge here would put marked and DOMPurify in that
  * host's entry chunk.
  *
- * Not `markdown-doc-render.ts`'s `render_prose_fragment`: that one carries markmap (about 270 KB gz) and
- * highlight.js, and joins single newlines. An agent's message is read the way the terminal showed it, so:
+ * Not `markdown-doc-render.ts`'s `render_prose_fragment`: that one carries highlight.js, and joins
+ * single newlines. An agent's message is read the way the terminal showed it, so:
  * - **`breaks: true`.** A single newline is a line break, as it was in the terminal.
  * - **Raw HTML is TEXT.** The terminal prints `<details>` or "edit the <AgentMessage> card" literally; as markup the
  *   word would vanish into a stripped tag. So marked's `html` tokens are escaped before the sanitizer sees anything.

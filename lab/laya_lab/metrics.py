@@ -110,6 +110,21 @@ def auc(probabilities: Sequence[float], expected: Sequence[bool]) -> float | Non
     return round(wins / (len(pos) * len(neg)), 4)
 
 
+def pr_auc(probabilities: Sequence[float], expected: Sequence[bool]) -> float | None:
+    """The area under precision against recall of the OPEN turns, as average precision: each cut's precision, weighted
+    by the recall it adds, tied p entering together. Unlike `auc`, chance is the open share, not 0.5. None without
+    both classes, as there."""
+    opened = sum(bool(e) for e in expected)
+    if opened in (0, len(expected)):
+        return None
+    total, caught, warned = 0.0, 0, 0
+    for p in sorted(set(probabilities), reverse=True):
+        tied = [bool(e) for q, e in zip(probabilities, expected) if q == p]
+        caught, warned = caught + sum(tied), warned + len(tied)
+        total += sum(tied) * caught / warned
+    return round(total / opened, 4)
+
+
 def ece(probabilities: Sequence[float], expected: Sequence[bool], bins: int = 10) -> float | None:
     """Expected calibration error over `bins` equal-width bins: how far a stated `p` sits from the
     open rate it came true at. 0 is calibrated; a voter can rank well (AUC) and still be far off here."""

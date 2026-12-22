@@ -1,7 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
+import lead_reviews from '../../../schemas/tests/fixtures/lead-reviews.json';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
+import PlanCard from '../../src/agent-rack/PlanCard.vue';
+import { plan_card } from '../../src/agent-rack/plan-client.ts';
+import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import PlansPage from '../../src/plans/PlansPage.vue';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 
@@ -167,4 +171,265 @@ test('search reveals completed plans, distinguishes no matches and closes an ope
     expect(page.get('article').text()).toContain('new.html');
     await search.trigger('keydown', { key: 'Escape' });
     expect(page.findAll('article')).toHaveLength(2);
+});
+
+// ── a run's reviews ─────────────────────────────────────────────────────────
+
+const REVIEWED_PLAN = lead_reviews.plan;
+/** What a poll or a press brought, the reviews' own chunks included. */
+async function settle(): Promise<void> {
+    await flushPromises();
+    await vi.dynamicImportSettled();
+    await flushPromises();
+}
+const RUN = {
+    id: 'R7',
+    title: 'Labels',
+    state: 'open',
+    lead_session: 'lead-1',
+    lead_live: true,
+    profile: null,
+    plan_path: REVIEWED_PLAN.path,
+    plan_key: REVIEWED_PLAN.key,
+    created_at: 1,
+    steps: [],
+    decisions: [],
+};
+
+/** The page on a bridge whose switches, plan, runs and answer to a launch a test can move between two polls. */
+async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boolean } = {}) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const bridge = {
+        on: start.on ?? true,
+        runs: start.runs ?? [],
+        confirms: start.confirms ?? true,
+        plan: structuredClone(REVIEWED_PLAN) as Record<string, any>,
+        models: LEAD_STATE.models,
+        launches: [] as { body: Record<string, any>; secret: string | null }[],
+    };
+    vi.mocked(local_fetch).mockImplementation(async (input, init) => {
+        const path = new URL(String(input), window.location.href).pathname;
+        if (path === '/plans') return Response.json({ plans: [bridge.plan] });
+        if (path === '/lead/state') return Response.json({ runs: bridge.runs, models: bridge.models });
+        if (path === '/features')
+            return Response.json({
+                features: [{ key: 'script_runner', on: true }],
+            });
+        // No login, so nothing can run: the choice is still the operator's to make, and each review would say why it did not.
+        if (path === '/reviews/capability') return Response.json({ state: 'unavailable', reason: bridge.on ? 'no_login' : 'off' });
+        if (path === '/reviews') return Response.json({ reviews: [], next_before: null });
+        if (path === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
+        if (path === '/lead/launch') {
+            const body = JSON.parse(String(init?.body));
+            bridge.launches.push({ body, secret: new Headers(init?.headers).get('X-VC-Decision-Secret') });
+            const reviews = bridge.confirms ? { reviews: body.reviews } : {};
+            return Response.json({ ok: true, session: 'lead-1', profile: 'claude', run: null, ...reviews }, { status: 201 });
+        }
+        return Response.json({}, { status: 404 });
+    });
+    const page = mount(PlansPage);
+    await settle();
+    const poll = async (ms = 4000) => {
+        await vi.advanceTimersByTimeAsync(ms);
+        await settle();
+    };
+    const open = (runner = false) => page.findAll('.plans__acts button').find((one) => one.text() === (runner ? 'COORDINATOR+RUNNER' : 'START COORDINATOR'))!;
+    const press_open = async (runner = false) => {
+        await open(runner).trigger('click');
+        await settle();
+    };
+    const tick = (name: string, on = true) => page.get(`.launch-reviews input[${name === 'final' ? 'name' : 'value'}="${name}"]`).setValue(on);
+    const as = (label: string) => page.findAll('.plans__btn--choice').find((one) => one.get('b').text() === label)!;
+    const confirm = () => page.find('.plans__confirm');
+    return { page, bridge, poll, press_open, tick, as, confirm };
+}
+afterEach(() => vi.useRealTimers());
+
+test('with reviews off no choice is drawn, and a run already given some still says what they came to, with no link', async () => {
+    const { page, press_open } = await reviewing({ on: false });
+    await press_open();
+    expect(page.find('.launch-reviews').exists()).toBe(false);
+    expect(page.text()).not.toMatch(/review/i);
+    const given = await reviewing({ on: false, runs: [{ ...RUN, reviews: lead_reviews.states[1]!.reviews }] });
+    expect(given.page.get('.plan-reviews').text()).toContain('1 confirmed defect');
+    expect(given.page.find('.plan-reviews a').exists()).toBe(false);
+});
+
+test('nothing is ticked at first, and a launch with nothing ticked starts at once as manual only', async () => {
+    for (const runner of [false, true]) {
+        const { page, bridge, press_open, as } = await reviewing();
+        await press_open(runner);
+        const boxes = page.findAll('.launch-reviews input');
+        expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([false, false, false, false]);
+        expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
+        expect(page.find('.plans__scope').exists()).toBe(false);
+        await as('Auto').trigger('click');
+        await flushPromises();
+        expect(bridge.launches).toEqual([
+            { body: { profile: 'auto', plan: REVIEWED_PLAN.key, ...(runner ? { runner_trial: true } : {}) }, secret: null },
+        ]);
+    }
+});
+
+test('either launch says exactly what may run and the most it can use before it can be confirmed, then sends that', async () => {
+    for (const runner of [false, true]) {
+        const { page, bridge, press_open, tick, as, confirm } = await reviewing();
+        await press_open(runner);
+        await tick('1.3');
+        await tick('1.2');
+        await tick('final');
+        await page.get('.launch-reviews select').setValue(1);
+        const scope = page.get('.plans__scope').text();
+        for (const part of ['At most 4 reviews and $8.00', 'Step 1.2', 'Step 1.3', 'up to 1 more', 'The whole run', 'model opus', '5 minutes', 'your own Claude login', 'billed if extra usage is on', 'refuses near the limit', 'switching extra usage off'])
+            expect(scope).toContain(part);
+        expect(confirm().exists()).toBe(false);
+        await as('Opus').trigger('click');
+        await flushPromises();
+        expect(bridge.launches).toEqual([]);
+        expect(confirm().text()).toBe('START ON Opus WITH AT MOST 4 REVIEWS?');
+        await confirm().trigger('click');
+        await flushPromises();
+        expect(bridge.launches).toHaveLength(1);
+        const [{ body, secret }] = bridge.launches as [(typeof bridge.launches)[0]];
+        expect(secret).toBe('s'.repeat(32));
+        expect(body.runner_trial).toBe(runner ? true : undefined);
+        expect(body.reviews).toEqual({
+            plan_version: REVIEWED_PLAN.synced_at,
+            steps: ['1.2', '1.3'],
+            final: true,
+            model: 'opus',
+            calls_max: 4,
+            list_usd_max: 2,
+            wait_seconds: 300,
+        });
+        expect(page.get('[role=status]').text()).toContain('At most 4 reviews and $8.00');
+        // The next launch starts from nothing again.
+        await press_open(runner);
+        expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
+    }
+});
+
+test('any change takes the confirmation back: a tick, the extra reviews, another model, the other button, a new push', async () => {
+    const { page, bridge, poll, press_open, tick, as, confirm } = await reviewing();
+    await press_open();
+    await tick('1.2');
+    const arm = async (label = 'Opus') => {
+        await as(label).trigger('click');
+        expect(confirm().text()).toContain(`START ON ${label}`);
+    };
+    await arm();
+    await tick('final');
+    expect(confirm().exists()).toBe(false);
+    await arm();
+    await page.get('.launch-reviews select').setValue(2);
+    expect(confirm().exists()).toBe(false);
+    await arm();
+    // Another model asks again for that one; the same one again takes the question back.
+    await arm('Fable');
+    await as('Fable').trigger('click');
+    expect(confirm().exists()).toBe(false);
+    await arm();
+    bridge.plan.synced_at += 1;
+    await poll();
+    expect(confirm().exists()).toBe(false);
+    expect(page.get('.plans__scope').text()).toContain('pick RUN AS again');
+    await arm();
+    bridge.models = { ...bridge.models, worker_model: 'sonnet' };
+    await poll();
+    expect(confirm().exists()).toBe(false);
+    await arm();
+    await press_open(true);
+    expect(confirm().exists()).toBe(false);
+    expect(page.find('.plans__scope').exists()).toBe(false);
+    expect(bridge.launches).toEqual([]);
+});
+
+test('a ticked step the plan finishes stays ticked, says why, and holds the launch until it is unticked', async () => {
+    const { page, bridge, poll, press_open, tick, as, confirm } = await reviewing();
+    await press_open();
+    await tick('1.2');
+    await tick('1.3');
+    await as('Opus').trigger('click');
+    bridge.plan.synced_at += 1;
+    bridge.plan.plan.steps[1].state = 'done';
+    bridge.plan.plan.steps[1].done = { at: '2026-12-21', note: 'PR 2' };
+    await poll();
+    expect(confirm().exists()).toBe(false);
+    expect(page.get('.plans__refusal').text()).toContain('step 1.2 is done');
+    expect(as('Opus').attributes('disabled')).toBeDefined();
+    await tick('1.2', false);
+    expect(page.find('.plans__refusal').exists()).toBe(false);
+    expect(page.find('.launch-reviews input[value="1.2"]').exists()).toBe(false);
+    await as('Opus').trigger('click');
+    await confirm().trigger('click');
+    await flushPromises();
+    expect(bridge.launches[0]!.body.reviews).toMatchObject({ plan_version: bridge.plan.synced_at, steps: ['1.3'], final: false, calls_max: 1 });
+});
+
+test('switching reviews off forgets what was ticked, so switching them on again starts from none', async () => {
+    const { page, bridge, poll, press_open, tick, as, confirm } = await reviewing();
+    await press_open();
+    await tick('final');
+    await as('Opus').trigger('click');
+    bridge.on = false;
+    await poll(REVIEWS_REST_POLL_MS);
+    expect(confirm().exists()).toBe(false);
+    expect(page.find('.launch-reviews').exists()).toBe(false);
+    bridge.on = true;
+    await poll(REVIEWS_REST_POLL_MS);
+    expect(page.get('.launch-reviews summary').text()).toContain('none, manual only');
+});
+
+test('a bridge that does not confirm the reviews is said, beside the coordinator it started', async () => {
+    const { page, press_open, tick, as, confirm } = await reviewing({ confirms: false });
+    await press_open();
+    await tick('final');
+    await as('Auto').trigger('click');
+    await confirm().trigger('click');
+    await flushPromises();
+    const said = page.get('[role=alert]').text();
+    expect(said).toContain('Coordinator started: lead-1');
+    expect(said).toContain('did not confirm the reviews');
+});
+
+test('no more than the limit can be ticked', async () => {
+    const { page, bridge, poll, press_open, tick } = await reviewing();
+    const more = [6, 7, 8].map((n) => ({ ...bridge.plan.plan.steps[2], id: `1.${n}`, title: `Invented step 1.${n}` }));
+    bridge.plan.plan.steps.push(...more);
+    bridge.plan.synced_at += 1;
+    await poll();
+    await press_open();
+    for (const id of ['1.2', '1.3', '1.5', '1.6', '1.7']) await tick(id);
+    expect(page.get('.launch-reviews input[value="1.8"]').attributes('disabled')).toBeDefined();
+    expect(page.get('.launch-reviews input[name=final]').attributes('disabled')).toBeDefined();
+    expect(page.find('.launch-reviews select').exists()).toBe(false);
+    await tick('1.7', false);
+    expect(page.get('.launch-reviews input[name=final]').attributes('disabled')).toBeUndefined();
+});
+
+test('the plan shows each review of its run and links a stored one to the rack; a run nobody told of is not called manual', async () => {
+    const [, defect] = lead_reviews.states;
+    const { page, bridge, poll } = await reviewing({ runs: [{ ...RUN, reviews: defect!.reviews }] });
+    expect(page.get('[data-target="1.2"]').text()).toContain('1 confirmed defect');
+    const link = page.get('[data-target="1.2"] a');
+    expect(link.text()).toBe('REPORT');
+    expect(new URL(link.attributes('href')!).hash).toBe('#review=audit-000000000001');
+    expect(new URL(link.attributes('href')!).pathname).toMatch(/index\.html$/);
+    expect(page.get('[data-target="1.3"] a').text()).toBe('DETAILS');
+    bridge.runs = [{ ...RUN, reviews: null }];
+    await poll();
+    expect(page.get('.plan-reviews').text()).toContain('Manual only');
+    bridge.runs = [RUN];
+    await poll();
+    expect(page.get('.plan-reviews').text()).toContain('does not say');
+    expect(page.get('.plan-reviews').text()).not.toMatch(/manual/i);
+});
+
+test('a run whose document is no tldrack plan has its reviews on its card too', async () => {
+    const { reviews } = lead_reviews.states.find(({ note }) => note.startsWith('use past the limit'))!;
+    const card = plan_card({ run: { ...RUN, reviews } as never, own_step: null, plan: null })!;
+    const view = mount(PlanCard, { props: { card, origin: 'http://localhost', reviews_at: '' } });
+    await settle();
+    expect(view.get('.plan-reviews__head').classes()).toContain('plan-reviews--warn');
+    expect(view.get('[data-target="final"] a').attributes('href')).toBe('#review=audit-000000000008');
 });
