@@ -128,7 +128,7 @@ class Rack(Steps):
         ok(self.service.handle("merge-mode", {"lead": lead, "merge": merge}, None))
         return lead, run_id
 
-    def crew(self, lead: str, run_id: str) -> tuple[str, str]:
+    def delivering(self, lead: str, run_id: str) -> tuple[str, str]:
         """The worker of S1, which delivers 1.2, and the commit it made."""
         worker = self.spawned(lead, run_id)
         self.checkout = str(self.tree(run_id))
@@ -174,7 +174,7 @@ def walk(rack: Rack, mode: str | None, merge: str) -> tuple[str, str, list, dict
     def ask(verb: str, step: str | None = None) -> None:
         said.append((verb, *rack.service.handle(verb, {"step": step} if step else {}, lead)))
 
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     for verb in ("merge", "close"):  # nothing is delivered yet
         ask(verb, "S1")
     ask("end")
@@ -367,7 +367,7 @@ def reading(one: dict) -> tuple:
 def test_a_death_during_a_steps_review_costs_no_second_call(rack, moment):
     wanted, used, launches = MOMENTS[moment]
     lead, run_id = rack.begun("steps", steps=["1.2"])
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     dies_when(rack, rack.mode, moment)
     if moment == "before it is reserved":
         rack.mode.review_step = rack.die
@@ -406,7 +406,7 @@ def test_a_death_during_a_steps_review_costs_no_second_call(rack, moment):
 def test_a_death_during_the_final_review_costs_no_second_call(rack, moment):
     wanted, used, launches = MOMENTS[moment]
     lead, run_id = rack.begun("final")
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     rack.ready(run_id, worker, head)
     ok(rack.service.handle("merge", {"step": "S1"}, lead))
     ok(rack.service.handle("close", {"step": "S1"}, lead))
@@ -449,7 +449,7 @@ def test_a_lead_that_died_with_the_bridge_is_resumed_into_the_same_reviews(rack,
     """Both at once, as after a reboot: the operator's RESUME names no reviews, and the run keeps its own."""
     _wanted, used, launches = MOMENTS[moment]
     lead, run_id = rack.begun("both", steps=["1.2"], calls_max=2)
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     choice = rack.view(run_id)["choice"]
     dies_when(rack, rack.mode, moment)
     if moment == "before it is reserved":
@@ -484,7 +484,7 @@ def test_a_lead_that_died_with_the_bridge_is_resumed_into_the_same_reviews(rack,
 def test_the_final_review_after_a_restart_reads_the_steps_report_and_asks_for_none_again(rack):
     lead, run_id = rack.begun("both", steps=["1.2"])
     rack.finds()
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     rack.ready(run_id, worker, head)
     ok(rack.service.handle("merge", {"step": "S1"}, lead))
     (step,) = rack.summaries(run_id)
@@ -506,7 +506,7 @@ def test_the_final_review_after_a_restart_reads_the_steps_report_and_asks_for_no
 def test_each_replaced_commit_has_one_review_until_the_cap_and_the_final_keeps_its_own(rack):
     """Four commits of one step, a restart after each, and three calls: two for the step, and the final review's."""
     lead, run_id = rack.begun("both", steps=["1.2"], calls_max=3)
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     heads = [head]
     for n in range(4):
         if n:
@@ -528,7 +528,7 @@ def test_each_replaced_commit_has_one_review_until_the_cap_and_the_final_keeps_i
 
 def test_a_commit_after_an_interrupted_review_is_reviewed_and_the_lost_call_stays_used(rack):
     lead, run_id = rack.begun("steps", steps=["1.2"], calls_max=2)
-    worker, head = rack.crew(lead, run_id)
+    worker, head = rack.delivering(lead, run_id)
     rack.hold()
     rack.ready(run_id, worker, head)
     rack.sent()
