@@ -12,8 +12,8 @@ bridge, with `FindingStore.capture`.
 WHAT THE BRIDGE CANNOT TELL IS NULL. A session in no LEAD run has no run, and a turn the bridge has not read has no turn.
 No commit is stamped on a pane's submission: the bridge cannot know what the agent looked at. Neither blocks the save.
 
-PROGRESS IS READ, NEVER STORED. One finding is served beside the checklist of the session it was seen in, joined by
-lineage: a rename or a close keeps it, and a new session under the old name has its own. Null is unknown (no checklist,
+PROGRESS IS READ, NEVER STORED. One finding is served beside the checklist of the session it was seen in, and a page of
+one session's findings beside that session's, joined by lineage: a rename or a close keeps it, and a new session under the old name has its own. Null is unknown (no checklist,
 or one that could not be read), never zero. Nothing here writes a checklist, and a finding moves no count.
 """
 
@@ -25,7 +25,6 @@ from typing import Any
 
 from tldrack.findings import (
     FINDING_STAMP_RE,
-    FindingDetail,
     FindingDetailRead,
     FindingLink,
     FindingObserver,
@@ -74,12 +73,15 @@ class FindingRoutes:
         return {"ok": True, "finding": finding.wire()}
 
     def read(self, query: str) -> dict[str, Any]:
-        """`GET /findings`: a page, or one finding with its history and its session's progress."""
+        """`GET /findings`: a page, or one finding with its history. Either says the progress of the one session it is
+        about; a page of every session's findings is about none, and has no such field."""
         read = read_request(query)
         if not isinstance(read, FindingDetailRead):
-            return self.store.page(read).wire()
+            page = self.store.page(read).wire()
+            return page if read.lineage is None else {**page, "progress": self._progress(read.lineage)}
         detail = self.store.detail(read)
-        return {**detail.wire(), "progress": self._progress(detail)}
+        source = detail.finding.made["source"]["lineage"] if detail.finding is not None else None
+        return {**detail.wire(), "progress": self._progress(source) if source is not None else None}
 
     def counts(self, query: str) -> dict[str, int]:
         """`GET /findings/counts`: four numbers, and no finding is opened to say them."""
@@ -98,11 +100,9 @@ class FindingRoutes:
             turn=turn if isinstance(turn, str) and FINDING_STAMP_RE.fullmatch(turn) else None,
         )
 
-    def _progress(self, detail: FindingDetail) -> dict[str, Any] | None:
-        if detail.finding is None:
-            return None
+    def _progress(self, lineage: str) -> dict[str, Any] | None:
         try:
-            found = self._summaries().get(detail.finding.made["source"]["lineage"])
+            found = self._summaries().get(lineage)
         except sqlite3.Error:
-            return None  # the finding is still worth reading without it
+            return None  # the findings are still worth reading without it
         return dict(found) if found is not None else None

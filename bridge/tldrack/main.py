@@ -4916,8 +4916,8 @@ def build_status_handler(
             self._answer_finding(answer)
 
         def _handle_get_findings(self) -> None:
-            """GET /findings?[state=][&lineage=][&limit=][&before=] (a page, newest first) or ?id=[&before=] (one
-            finding, its history, and its session's checklist progress). An id that is not there is `finding: null`."""
+            """GET /findings?[state=][&lineage=][&limit=][&before=] (a page, newest first; with a lineage,
+            that session's checklist progress) or ?id=[&before=] (one finding, its history, and its session's progress). An id that is not there is `finding: null`."""
             routes = self._findings_ready()
             if routes is not None:
                 self._read_findings(routes.read)

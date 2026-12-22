@@ -161,7 +161,7 @@ def test_the_exchange_replays_over_http(build, tmp_path):
             got = findings.counts(step["count"])
         else:
             got = findings.read(step["read"])
-            if "history" in want:
+            if "history" in want or "lineage=" in step["read"]:
                 want = {**want, "progress": None}  # the route's own: no session here keeps a checklist
         assert got[0] == step["status"], (step["note"], got)
         assert without_note_times(got[1]) == without_note_times(want), step["note"]
@@ -381,7 +381,24 @@ def test_a_finding_is_read_beside_the_progress_of_the_session_it_was_seen_in(rac
     assert rack.read(f"id={rack.made()}")[1]["progress"] is None
     del rack.live["rs-dev-a"]
     assert rack.read(f"id={mine}")[1]["progress"] == done
-    assert all("progress" not in finding for finding in rack.read()[1]["findings"]), "only the open one is joined"
+
+
+def test_a_page_of_one_session_says_that_sessions_progress_even_after_it_closed(rack):
+    assert rack.call("POST", "/checklist/sync", {"title": "Ship the import", "items": FOUR}, pane="%1")[0].status == 200
+    rack.made(), rack.made(submission_id="sub-label-02"), rack.made("rs-dev-b")
+    done = {"done": 4, "total": 4, "current": None, "title": "Ship the import"}
+    for closed in (False, True):
+        if closed:
+            del rack.live["rs-dev-a"]
+        for more, held in (("", 2), ("&state=open&limit=1", 1), ("&state=resolved", 0)):
+            page = rack.read(f"lineage={LINEAGE_A}{more}")[1]
+            assert (len(page["findings"]), page["progress"]) == (held, done), (closed, more)
+        assert rack.counts(f"lineage={LINEAGE_A}")[1] == {"open": 2, "deferred": 0, "resolved": 0, "dismissed": 0}
+    page = rack.read(f"lineage={LINEAGE_B}")[1]
+    assert len(page["findings"]) == 1 and page["progress"] is None, "a session with no checklist: unknown, not zero"
+    for query in ("", "state=open"):
+        page = rack.read(query)[1]
+        assert len(page["findings"]) == 3 and page.keys() == {"findings", "next_before"}, "about no one session"
 
 
 def test_a_checklist_that_cannot_be_read_leaves_the_finding_readable(rack, monkeypatch):
@@ -393,6 +410,8 @@ def test_a_checklist_that_cannot_be_read_leaves_the_finding_readable(rack, monke
     monkeypatch.setattr(rack.rack.handler.findings, "_summaries", broken)
     status, reply = rack.read(f"id={finding}")
     assert status == 200 and reply["finding"]["id"] == finding and reply["progress"] is None
+    status, reply = rack.read(f"lineage={LINEAGE_A}")
+    assert status == 200 and [each["id"] for each in reply["findings"]] == [finding] and reply["progress"] is None
 
 
 # ── the guards ──────────────────────────────────────────────────────────────────────────────────────────────────

@@ -280,20 +280,31 @@ describe('reads', () => {
   });
 });
 
-describe("the source session's progress, beside one finding", () => {
-  const detail = step('The lost label with its whole history').reply;
+describe("one session's progress, beside one finding or a page of that session's", () => {
+  const replies = [
+    [findings.finding_detail_reply_schema, step('The lost label with its whole history').reply],
+    [findings.finding_page_reply_schema, step('A page of one session').reply],
+  ] as const;
   const progress = { done: 4, total: 4, current: null, title: 'Ship the import' };
 
   it('is kept as sent, and unknown when null or left out', () => {
-    for (const reply of [{ ...detail, progress }, { ...detail, progress: null }, detail]) {
-      assert.deepEqual(findings.finding_detail_reply_schema.parse(reply), reply);
+    for (const [schema, said] of replies) {
+      for (const reply of [{ ...said, progress }, { ...said, progress: null }, said]) assert.deepEqual(schema.parse(reply), reply);
     }
   });
 
   it('is a count of something, never a zero that stands for unknown', () => {
-    for (const bad of [{ ...progress, total: 0 }, { ...progress, done: -1 }, { done: 4 }, '4/4', 0]) {
-      assert.equal(accepts(findings.finding_detail_reply_schema, { ...detail, progress: bad }), false);
+    for (const [schema, said] of replies) {
+      for (const bad of [{ ...progress, total: 0 }, { ...progress, done: -1 }, { done: 4 }, '4/4', 0]) {
+        assert.equal(accepts(schema, { ...said, progress: bad }), false);
+      }
     }
+  });
+
+  it('is never in the counts', () => {
+    const counts = { open: 2, deferred: 0, resolved: 0, dismissed: 0 };
+    assert.ok(accepts(findings.finding_counts_reply_schema, counts));
+    for (const said of [progress, null]) assert.equal(accepts(findings.finding_counts_reply_schema, { ...counts, progress: said }), false);
   });
 });
 
