@@ -1,4 +1,4 @@
-"""rack.sqlite — the decision inbox, the LEAD runs, shared memory and findings, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings and reviews, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -413,6 +413,68 @@ CREATE TRIGGER finding_entries_never_edited BEFORE UPDATE ON finding_entries
 BEGIN SELECT RAISE(ABORT, 'a history entry is never edited'); END;
 """
 
+#: Reviews: one row per audit, which is one attempt at one target, and the report it ended with in a table of its own, so
+#: a list or a poll never reads one. Owned by review_store.py — see the note there. The two unique indexes are the key
+#: (a target's attempts are numbered) and the promise that one target never has two attempts alive. The triggers hold
+#: the rest: nothing removes an audit, what was asked for never changes, the evidence is pinned once, and an attempt
+#: that is over stays as it ended. Only `freshness` and `saves` move after that.
+_SCHEMA_V21 = """
+CREATE TABLE review_audits (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    lineage TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    turn TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    label TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK (attempt > 0),
+    rerun_of TEXT,
+    model TEXT NOT NULL,
+    evidence_digest TEXT,
+    requested_at REAL NOT NULL,
+    sent_at REAL,
+    ended_at REAL,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'running', 'complete', 'incomplete')),
+    reason TEXT,
+    usage TEXT,
+    counts TEXT,
+    freshness TEXT NOT NULL,
+    saves TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((attempt = 1) = (rerun_of IS NULL)),
+    CHECK ((ended_at IS NOT NULL) = (state IN ('complete', 'incomplete'))),
+    CHECK ((reason IS NOT NULL) = (state = 'incomplete')),
+    CHECK (state = 'incomplete' OR (sent_at IS NOT NULL) = (state != 'reserved')),
+    CHECK (sent_at IS NULL OR evidence_digest IS NOT NULL)
+);
+CREATE UNIQUE INDEX review_audits_attempt ON review_audits(lineage, conversation, turn, scope, revision, attempt);
+CREATE UNIQUE INDEX review_audits_active ON review_audits(lineage, conversation, turn, scope, revision)
+    WHERE state IN ('reserved', 'running');
+CREATE INDEX review_audits_lineage ON review_audits(lineage, seq);
+CREATE INDEX review_audits_bytes ON review_audits(bytes);
+CREATE TABLE review_reports (
+    audit INTEGER PRIMARY KEY REFERENCES review_audits(seq),
+    report TEXT NOT NULL
+);
+CREATE TRIGGER review_audits_never_removed BEFORE DELETE ON review_audits
+BEGIN SELECT RAISE(ABORT, 'an audit is never removed'); END;
+CREATE TRIGGER review_audits_asked_once
+BEFORE UPDATE OF seq, id, lineage, conversation, turn, scope, revision, label, attempt, rerun_of, model, requested_at ON review_audits
+BEGIN SELECT RAISE(ABORT, 'what an audit was asked never changes'); END;
+CREATE TRIGGER review_audits_pinned_once BEFORE UPDATE OF evidence_digest ON review_audits
+WHEN OLD.evidence_digest IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'pinned evidence never changes'); END;
+CREATE TRIGGER review_audits_end_once
+BEFORE UPDATE OF evidence_digest, sent_at, ended_at, state, reason, usage, counts, bytes ON review_audits
+WHEN OLD.state IN ('complete', 'incomplete')
+BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
+CREATE TRIGGER review_reports_never_removed BEFORE DELETE ON review_reports
+BEGIN SELECT RAISE(ABORT, 'a report is never removed'); END;
+CREATE TRIGGER review_reports_never_edited BEFORE UPDATE ON review_reports
+BEGIN SELECT RAISE(ABORT, 'a report is never edited'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -434,6 +496,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V18,
     _SCHEMA_V19,
     _SCHEMA_V20,
+    _SCHEMA_V21,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
