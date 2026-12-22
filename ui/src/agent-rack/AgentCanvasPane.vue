@@ -334,6 +334,8 @@ function nudge(delta: number): void {
                     />
                 </CanvasResizableSection>
             </div>
+            <!-- A waiting decision belongs above the pooled checklist. Empty Teleport slots take no space. -->
+            <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <ForYouCard
                 v-if="for_you_rev"
                 :revision="for_you_rev"
@@ -341,6 +343,7 @@ function nudge(delta: number): void {
                 :rack="rack"
                 :stale="stale"
                 @select="emit('select', $event)"
+                @dragging="section_dragging"
                 @find="(session, text) => emit('find', session, text)"
             />
             <LeadMerges v-if="lead_run" :key="lead_run.id" :run="lead_run" @dragging="section_dragging" />
@@ -362,10 +365,6 @@ function nudge(delta: number): void {
                     </template>
                 </CanvasDetailsRow>
             </CanvasResizableSection>
-            <!-- The opened row's cards land here (the rack teleports them in): a lead's open decisions,
-                 the plan it follows, then the suggested next step. Empty, a slot takes no height. The cards are the rack's,
-                 not the plugin page's, and the agent's own canvas doc below is untouched. -->
-            <div :id="LEAD_DECISIONS_SLOT_ID" class="canvas__next" />
             <div :id="PLAN_SLOT_ID" class="canvas__next" />
             <div :id="NEXT_STEP_SLOT_ID" class="canvas__next" />
             <CanvasResizableSection

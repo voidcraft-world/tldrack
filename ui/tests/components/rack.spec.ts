@@ -2,7 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
-import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY } from '../../src/agent-rack/agent-canvas.ts';
+import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
@@ -249,6 +249,8 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     await update({ sessions, focused: 'alpha', for_you_rev: '123456789abcdef020261218' });
     await flushPromises();
     const card = view.get('.canvas [aria-label="For you"]');
+    const decisions = view.get('#' + LEAD_DECISIONS_SLOT_ID).element;
+    expect(decisions.compareDocumentPosition(card.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.text()).toContain(item.text);
     expect(card.get('.session').text()).toContain('Login flow');
     expect(card.text()).not.toContain(item.session);

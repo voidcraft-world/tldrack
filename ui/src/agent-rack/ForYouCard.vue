@@ -3,10 +3,11 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { OfficeRack } from '../engine/terminal/agent-office-link.ts';
+import CanvasResizableSection from './CanvasResizableSection.vue';
 import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './lead-client.ts';
 
 const props = defineProps<{ origin: string; revision: string; rack: OfficeRack | null; stale?: boolean }>();
-const emit = defineEmits<{ select: [session: string]; find: [session: string, text: string] }>();
+const emit = defineEmits<{ select: [session: string]; find: [session: string, text: string]; dragging: [active: boolean] }>();
 const task = z.object({
     id: z.int().positive(),
     session: z.string().min(1),
@@ -117,77 +118,86 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
             <span>{{ data.requested }} requested today</span>
         </button>
         <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">Refresh</button></p>
-        <div v-if="!folded" class="list">
-            <div v-for="[key, group] in groups" :key="key" class="group">
-                <div class="item">
-                    <button
-                        type="button"
-                        role="checkbox"
-                        aria-checked="false"
-                        :aria-label="`Mark all ${group.items.length} done: ${group.label}`"
-                        :title="`Mark all ${group.items.length} done`"
-                        :disabled="disabled || saving"
-                        @click="finish_session(group.items)"
-                    >
-                        <span aria-hidden="true">□</span>
-                    </button>
-                    <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
-                        {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
-                    </button>
-                </div>
-                <div v-for="item in group.items" :key="item.id" class="item">
-                    <button
-                        type="button"
-                        role="checkbox"
-                        aria-checked="false"
-                        :aria-label="'Mark done: ' + item.text"
-                        :disabled="disabled || saving"
-                        @click="toggle_task(item)"
-                    >
-                        <span aria-hidden="true">□</span>
-                    </button>
-                    <!-- A press goes to where the task was asked: the page opens the session and its
+        <CanvasResizableSection
+            v-if="!folded && data?.items.length"
+            v-slot="{ resized }"
+            section="for_you"
+            label="Task list"
+            default_height="auto"
+            @dragging="emit('dragging', $event)"
+        >
+            <div class="list" :class="{ 'list--auto': !resized }">
+                <div v-for="[key, group] in groups" :key="key" class="group">
+                    <div class="item">
+                        <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked="false"
+                            :aria-label="`Mark all ${group.items.length} done: ${group.label}`"
+                            :title="`Mark all ${group.items.length} done`"
+                            :disabled="disabled || saving"
+                            @click="finish_session(group.items)"
+                        >
+                            <span aria-hidden="true">□</span>
+                        </button>
+                        <button type="button" class="session" :disabled="disabled || !group.live" @click="emit('select', group.session)">
+                            {{ group.label }} <span v-if="group.live" aria-hidden="true">↗</span>
+                        </button>
+                    </div>
+                    <div v-for="item in group.items" :key="item.id" class="item">
+                        <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked="false"
+                            :aria-label="'Mark done: ' + item.text"
+                            :disabled="disabled || saving"
+                            @click="toggle_task(item)"
+                        >
+                            <span aria-hidden="true">□</span>
+                        </button>
+                        <!-- A press goes to where the task was asked: the page opens the session and its
                          terminal marks the text (bridge/tldrack/index_patch.py owns how). -->
-                    <button
-                        v-if="group.live"
-                        type="button"
-                        class="task"
-                        :disabled="disabled"
-                        :title="'Show where this was asked in ' + group.label"
-                        @click="emit('find', group.session, item.text)"
-                    >
-                        {{ item.text }}
-                    </button>
-                    <span v-else>{{ item.text }}</span>
-                    <button
-                        v-if="item.context"
-                        type="button"
-                        class="context"
-                        :aria-expanded="unfolded.has(item.id)"
-                        :aria-label="'What the agent said before: ' + item.text"
-                        title="What the agent said before this"
-                        @click="toggle_context(item.id)"
-                    >
-                        <span aria-hidden="true">{{ unfolded.has(item.id) ? '▾' : '▸' }}</span>
-                    </button>
-                    <blockquote v-if="item.context && unfolded.has(item.id)">{{ item.context }}</blockquote>
+                        <button
+                            v-if="group.live"
+                            type="button"
+                            class="task"
+                            :disabled="disabled"
+                            :title="'Show where this was asked in ' + group.label"
+                            @click="emit('find', group.session, item.text)"
+                        >
+                            {{ item.text }}
+                        </button>
+                        <span v-else>{{ item.text }}</span>
+                        <button
+                            v-if="item.context"
+                            type="button"
+                            class="context"
+                            :aria-expanded="unfolded.has(item.id)"
+                            :aria-label="'What the agent said before: ' + item.text"
+                            title="What the agent said before this"
+                            @click="toggle_context(item.id)"
+                        >
+                            <span aria-hidden="true">{{ unfolded.has(item.id) ? '▾' : '▸' }}</span>
+                        </button>
+                        <blockquote v-if="item.context && unfolded.has(item.id)">{{ item.context }}</blockquote>
+                    </div>
                 </div>
+                <details v-if="completed.length" class="done">
+                    <summary>{{ completed.length }} completed today</summary>
+                    <p v-for="item in completed" :key="item.id">
+                        ✓ {{ task_source(item).label }} · {{ item.text }}
+                        <button
+                            type="button"
+                            :disabled="disabled || saving"
+                            :aria-label="'Undo completion: ' + item.text"
+                            @click="toggle_task(item)"
+                        >
+                            Undo
+                        </button>
+                    </p>
+                </details>
             </div>
-            <details v-if="completed.length" class="done">
-                <summary>{{ completed.length }} completed today</summary>
-                <p v-for="item in completed" :key="item.id">
-                    ✓ {{ task_source(item).label }} · {{ item.text }}
-                    <button
-                        type="button"
-                        :disabled="disabled || saving"
-                        :aria-label="'Undo completion: ' + item.text"
-                        @click="toggle_task(item)"
-                    >
-                        Undo
-                    </button>
-                </p>
-            </details>
-        </div>
+        </CanvasResizableSection>
     </section>
 </template>
 
@@ -232,8 +242,11 @@ b,
     color: #ffd183;
 }
 .list {
-    max-height: 40vh;
+    height: 100%;
     overflow: auto;
+}
+.list--auto {
+    max-height: 40vh;
 }
 .group,
 .done {

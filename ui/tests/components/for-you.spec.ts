@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import ForYouCard from '../../src/agent-rack/ForYouCard.vue';
 
 const rack = {
@@ -8,7 +8,29 @@ const rack = {
 };
 const item = { id: 1, asked: 1234, session: 'original', lineage: 'a', text: 'Pull main', context: '<b>Two things</b>', done: null };
 const props = { rack, revision: 'first', origin: 'https://rack.example' };
+beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+});
 afterEach(() => vi.unstubAllGlobals());
+
+test('the bottom grip resizes the checklist, survives folding and resets to content height', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 })));
+    const view = mount(ForYouCard, { props });
+    await flushPromises();
+    const grip = view.get('[role=separator]');
+    const section = view.get<HTMLElement>('.canvas-section').element;
+    vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
+    expect(section.style.height).toBe('auto');
+    await grip.trigger('keydown.up');
+    expect(section.style.height).toBe('176px');
+    await view.get('.heading').trigger('click');
+    expect(view.find('[role=separator]').exists()).toBe(false);
+    await view.get('.heading').trigger('click');
+    expect(view.get<HTMLElement>('.canvas-section').element.style.height).toBe('176px');
+    await view.get('[role=separator]').trigger('keydown.home');
+    expect(view.find('.list--auto').exists()).toBe(true);
+});
 
 test('the pooled list follows identity, keeps order and refreshes only on a change', async () => {
     const items = [item, { ...item, id: 2, text: 'Restart server', context: '' }, { ...item, id: 3, lineage: 'b' }];
