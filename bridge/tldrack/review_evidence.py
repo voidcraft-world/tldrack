@@ -878,21 +878,38 @@ def line_diff(before: str, after: str, context: int) -> str:
     return "\n".join(out)
 
 
-def _hunks_between(git: GitRunner, root: str, trees: Sequence[str], path: str, context: int) -> tuple[list[str], str]:
-    """The hunks of one file in one commit, or between two, and why there are none (an omission's reason).
+#: How a patch is asked for, before git's verb and after it, so that `own_hunks` can read it: the operator's git configuration
+#: can change both names in a header.
+PATCH_GIT = ("-c", "core.quotePath=false")
+PATCH_SHAPE = (
+    "-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+)  # fmt: skip
 
-    Git takes `config` for a file and for all that is in a folder of that name, `config/.env` too: only the part whose own
-    header names `path` is kept. The operator's git configuration can change the names in a header, so they are set here."""
-    out = git(
-        root, "-c", "core.quotePath=false", "diff-tree", "-p", "--root", "--no-commit-id", "--no-ext-diff", "--no-textconv",
-        "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", f"-U{context}", *trees, "--", path,
-    )  # fmt: skip
+
+def own_hunks(patch: str, paths: Iterable[str]) -> dict[str, list[str]]:
+    """The hunks of those of `paths` that a patch has any for.
+
+    A PATH ASKED FOR IS NOT THE ONLY ONE ANSWERED. Git takes `config` for a file and for all that is in a folder of that name,
+    `config/.env` too, with literal pathspecs as well. So each part is kept by the path its own header names, and any other is
+    dropped. Every reader of a patch asks with `PATCH_GIT` and `PATCH_SHAPE` and reads the answer here."""
+    asked = {f"diff --git a/{path} b/{path}": path for path in paths}
+    found: dict[str, list[str]] = {}
+    for part in re.split(r"^(?=diff --git )", patch, flags=re.MULTILINE):
+        path = asked.get(part.split("\n", 1)[0])
+        hunks = re.split(r"^(?=@@ )", part, flags=re.MULTILINE)[1:]
+        if path is not None and hunks:  # a file that became a link has two parts
+            found.setdefault(path, []).extend(hunks)
+    return found
+
+
+def _hunks_between(git: GitRunner, root: str, trees: Sequence[str], path: str, context: int) -> tuple[list[str], str]:
+    """The hunks of one file in one commit, or between two, and why there are none (an omission's reason)."""
+    shape = (*PATCH_SHAPE, f"-U{context}")
+    out = git(root, *PATCH_GIT, "diff-tree", "--root", "--no-commit-id", *shape, *trees, "--", path)
     text = _text_of(out)
     if text is None:
         return [], "too_large" if out is None else "unreadable"
-    parts = re.split(r"^(?=diff --git )", text, flags=re.MULTILINE)
-    own = [part for part in parts if part.split("\n", 1)[0] == f"diff --git a/{path} b/{path}"]
-    hunks = [hunk for part in own for hunk in re.split(r"^(?=@@ )", part, flags=re.MULTILINE)[1:]]
+    hunks = own_hunks(text, [path]).get(path, [])
     return hunks, "" if hunks else "unreadable"  # none: binary, or only a mode
 
 
