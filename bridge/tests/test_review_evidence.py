@@ -19,6 +19,7 @@ import pytest
 
 from tldrack import review_evidence as evidence
 from tldrack.checklists import ChecklistStore, parse_markdown
+from tldrack.lead.brief import launch_prompt, tell_line, wake_line, worker_prompt
 from tldrack.rack_db import RackDb
 from tldrack.review_evidence import (
     EvidenceRefused,
@@ -96,8 +97,8 @@ class Agent:
         self.rack.tracker.update(self.name, str(self.transcript))
         return uuid
 
-    def ask(self, text: str) -> str:
-        uuid = self._entry("user", text)
+    def ask(self, text: str, **more) -> str:
+        uuid = self._entry("user", text, **more)
         time.sleep(0.02)  # a file's own clock is coarse: a write that follows must not read as older than the prompt
         return uuid
 
@@ -109,6 +110,21 @@ class Agent:
         call = f"t{next(self.ids)}"
         self._entry("assistant", [{"type": "tool_use", "id": call, "name": name, "input": given}], at, message={"id": f"m{call}"})
         self._entry("user", [{"type": "tool_result", "tool_use_id": call, "content": text, **block}], at, toolUseResult=result)
+
+    def start(self, command: str, task: str | None = None) -> str:
+        """A Bash command with no end: still running, or, with `task`, sent to the background and answered at once."""
+        call = f"t{next(self.ids)}"
+        given = {"command": command, **({"run_in_background": True} if task else {})}
+        self._entry("assistant", [{"type": "tool_use", "id": call, "name": "Bash", "input": given}], message={"id": f"m{call}"})
+        if task:
+            text = f"Command running in background with ID: {task}"
+            said = {"stdout": "", "backgroundTaskId": task}
+            self._entry("user", [{"type": "tool_result", "tool_use_id": call, "content": text}], toolUseResult=said)
+        return call
+
+    def notified(self, task: str, status: str = "completed") -> None:
+        """What Claude Code writes when a background task is over."""
+        self.ask(f"<task-notification>\n<task-id>{task}</task-id>\n<status>{status}</status>\n</task-notification>")
 
     def edit(self, path: str, old: str, new: str) -> None:
         file = self.cwd / path
@@ -501,6 +517,31 @@ def test_an_edit_that_moved_is_found_by_its_lines(rack: Rack) -> None:
 # ── A report, with or without git ─────────────────────────────────────────────────────────────────────────────────
 
 
+RUN, STEP = {"id": "R7", "lead_session": "lead-one"}, {"step_id": "S2", "kind": "change", "title": "Keep the label"}
+#: A command it quotes does not make it one.
+TOLD = tell_line(RUN, "S2", "Say <command-name>/ship</command-name> when done", None) or ""
+
+
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        (worker_prompt(RUN, STEP), "The lead's message"),
+        (TOLD, "The lead's message"),
+        (f'\n<pasted_content id="4">\n{TOLD}\n</pasted_content>', "The lead's message"),
+        (launch_prompt(None), "The rack's message"),
+        (wake_line("R7", [{"kind": "ready", "step_id": "S2"}]), "The rack's message"),
+        (f"My worker got this line, why? {worker_prompt(RUN, STEP)}", "The operator's request"),
+        ("Rename it", "The operator's request"),
+    ],
+)
+def test_a_line_the_rack_typed_is_not_the_operators_request(rack: Rack, text: str, label: str) -> None:
+    a = rack.agent()
+    a.ask(text, turnOrigin="human")  # what Claude Code records of anything typed in the pane
+    a.say("Done.")
+    pinned = rack.pin()
+    assert {name: said.strip() for name, said in texts(pinned, "request").items()} == {label: text.strip()}
+
+
 @pytest.mark.parametrize("in_git", [True, False])
 def test_a_report_needs_no_commit(rack: Rack, tmp_path: Path, in_git: bool) -> None:
     desk = rack.repo if in_git else tmp_path.resolve() / "desk"
@@ -724,6 +765,91 @@ def test_another_sessions_subagent_is_unseen_too(rack: Rack) -> None:
     a.shell_edit("src/rename.ts", "line 3\n", f"{FOREIGN}\n")
     a.say("Changed.")
     assert rack.offer()["state"] == "narrow"
+
+
+@pytest.mark.parametrize("here", [True, False])
+def test_an_ended_session_that_only_used_subagents_is_unseen_too(rack: Rack, tmp_path: Path, here: bool) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B, cwd=rack.repo if here else tmp_path)
+    a.ask("Change it")
+    b.ask("Do the other thing")
+    b.call("Agent", {"prompt": "Do it"})
+    a.shell_edit("src/rename.ts", "line 20\n", f"{FOREIGN}\n")
+    b.say("It did it.")
+    b.row["live"] = False
+    a.say("Changed.")
+    offer = rack.offer()
+    assert offer["state"] == ("narrow" if here else "ready"), "a session of another repository is nobody here"
+    if here:
+        rack.pin(choice(offer, "reply"))
+
+
+@pytest.mark.parametrize("live", [True, False])
+@pytest.mark.parametrize("task", [None, "bash_1"])
+def test_a_command_of_another_session_with_no_end_is_unseen(rack: Rack, task: str | None, live: bool) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    a.ask("Change it")
+    a.shell_edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Changed.")
+    b.start("npm run generate", task)
+    b.row["live"] = live
+    assert rack.offer()["state"] == "ready", "what ran before it started is not its work"
+    # The last thing an ended session wrote down is the start of the command, long before this turn.
+    os.utime(b.transcript, (time.time() - 900, time.time() - 900))
+    a.ask("Change more")
+    a.shell_edit("src/rename.ts", "line 3\n", f"{FOREIGN}\n")
+    a.say("Changed.")
+    offer = rack.offer()
+    assert (offer["state"], offer["why"]) == ("narrow", "shared_checkout")
+    rack.pin(choice(offer, "reply"))
+
+
+@pytest.mark.parametrize("task", [None, "bash_1"])
+def test_what_an_ended_sessions_command_left_is_not_ours_once_committed(rack: Rack, task: str | None) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    b.start("npm run generate", task)
+    b.row["live"] = False
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    (rack.repo / "src/board.ts").write_text(BASE.replace("line 9\n", f"{FOREIGN}\n"), encoding="utf-8")
+    a.commit("-a")
+    a.say("Changed.")
+    pinned = rack.pin()
+    assert set(texts(pinned, "change")) == {"src/rename.ts"} and omitted(pinned) == {("src/board.ts", "unrelated")}
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_command_of_another_session_that_ended_is_not_unseen(rack: Rack, live: bool) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    b.call("Bash", {"command": "npm test"}, "1 passed", {"stdout": "1 passed"})
+    b.call("Bash", {"command": "npm publish"}, f"{evidence.REJECT_MARKER}.", is_error=True)  # it never ran
+    b.start("npm run build", "bash_1")
+    b.start("npm run docs", "bash_2")
+    b.notified("bash_1")
+    b.notified("bash_2", "killed")
+    b.say("Done.")
+    b.row["live"] = live
+    a.ask("Change it")
+    a.shell_edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Changed.")
+    assert "+line twenty" in texts(rack.pin(), "change")["src/rename.ts"]
+
+
+def test_an_old_session_with_a_command_left_open_claims_no_file_of_this_turn(rack: Rack) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    b.ask("Do the other thing")
+    b.edit("src/rename.ts", "line 24\n", "line 24b\n")
+    git(rack.repo, "commit", "-q", "-a", "-m", "Theirs")
+    b.start("npm run watch", "bash_1")
+    b.row["live"] = False
+    os.utime(b.transcript, (time.time() - 900, time.time() - 900))
+    a.ask("Change line 20")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Changed.")
+    pinned = rack.pin()
+    assert " line 19" in texts(pinned, "change")["src/rename.ts"] and omitted(pinned) == set()
 
 
 def test_a_session_that_started_after_the_command_did_not_write_during_it(rack: Rack) -> None:
@@ -1037,6 +1163,9 @@ def test_a_secret_in_a_long_command_does_not_survive_its_cut(rack: Rack) -> None
         "password=",
         "password='",
         'token="a ',
+        "token=\"a token='b ",
+        'token="a token=\'b token=\\"c ',
+        "auth: \"a client_secret='bcdefg' b\" ",
         "PRIVATE KEY ",
         "a://",
         "basic ",
@@ -1068,6 +1197,7 @@ def test_a_file_of_anything_is_scrubbed_in_time(unit: str) -> None:
         'password: "${DB_PASSWORD}"',
         'password: "<your password>"',
         "token: abcdef1234567890.decode()",
+        "auth: \"say token='the word' and secret='${NAME}' here\"",
     ],
 )
 def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
@@ -1084,6 +1214,13 @@ def test_code_is_not_mistaken_for_a_secret(code: str) -> None:
         f"https://example.com/cb?token={KEY}&access_token={KEY_2}",
         f"https://example.com/cb?token_type=bearer&access_token={KEY_2}",
         f'auth: "send access_token={KEY_2} with it"',
+        # A quoted sentence is kept, and what it quotes is read again, whatever marks it is in.
+        f"auth: \"send client_secret='{KEY[:12]}' with it\"",
+        f"auth: 'send client_secret=\"{KEY[:12]}\" with it'",
+        f'auth: "send client_secret="{KEY[:12]}" with it"',
+        f'"auth": "send client_secret=\\"{KEY[:12]}\\" with it"',
+        f'auth: "the token: \'has api_key=\\"{KEY[:12]}\\" in it\' too"',
+        f"auth: \"<client_secret='{KEY[:12]}'>\"",
         "AUTH_PASSWORD=hunter2",
         'private_key_passphrase = "several words 4 here"',
         "password=hunter2",
