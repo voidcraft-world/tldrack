@@ -82,9 +82,13 @@ Remove the field to return to the default. A live five-hour meter always takes
 precedence. Weekly limits, actual cutoffs and work already running still count.
 A manual reset counts once the provider reports the new usage.
 
-AUTO uses a relative weight of 0.25 for Max 5x alongside an enabled Max 20x,
-based on the ratio of their tier labels. Other profiles default to 1. Set
-`"capacity": 0.5`, for example, to give a profile half the standard weight.
+Claude can report the legacy `max_20x` identifier for
+[Ultra](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan).
+Ultra provides 10× Pro weekly usage. Only verified Ultra accounts lose the
+five-hour cap. [Max](https://support.claude.com/en/articles/11049741-what-is-the-max-plan)
+provides 5× Pro weekly usage, so AUTO weights Max 5x at 0.5 alongside an enabled
+Ultra account. Other profiles default to 1. Set `"capacity": 1`, for example,
+to give a profile the standard weight.
 An explicit weight wins. A coordinator's configured `routing.json` order and
 quota floors still take precedence over AUTO.
 
