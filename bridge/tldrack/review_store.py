@@ -1,9 +1,9 @@
 """Reviews' store: every audit of a finished turn, with the report it ended in, kept after the session, its terminal and
 the bridge that ran it are gone.
 
-THE WIRE is `schemas/src/reviews.ts`: the shapes, the bounds and the rules between them. The constants below are the
-Python twin of this store's part, pinned by `schemas/tests/twins.test.ts`; the behavior is pinned by replaying the audits
-of `schemas/tests/fixtures/reviews.json`. Targets, digests, freshness, reports, counts and usage arrive as plain JSON:
+THE WIRE is `schemas/src/reviews.ts`: the shapes, the bounds and the rules between them. The constants below, and the shared
+ones of `review_wire.py`, are its Python twin, pinned by `schemas/tests/twins.test.ts`; the behavior is pinned by replaying
+the audits of `schemas/tests/fixtures/reviews.json`. Targets, digests, freshness, reports, counts and usage arrive as plain JSON:
 `review_evidence.py` and `reviewer.py` make and check them. This store checks what it relies on, and no more.
 
 ONE AUDIT IS ONE ATTEMPT, and its id is the fence. `reserve` makes it, `pin` names the evidence, `send` says the reviewer
@@ -34,7 +34,6 @@ leaves only through `detail`. Nothing here logs, and no message quotes what it r
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import sqlite3
 import time
@@ -46,21 +45,23 @@ from typing import Any
 from tldrack.claude_cli import MODEL_ALIASES
 from tldrack.findings import FINDING_HISTORY_MAX, FINDING_ID_RE, compact_json, utf8_bytes
 from tldrack.rack_db import RackDb
+from tldrack.review_wire import (
+    REVIEW_CONCERNS_MAX,
+    REVIEW_DIGEST_RE,
+    REVIEW_EXCERPT_MAX_BYTES,
+    REVIEW_REPORT_MAX_BYTES,
+    REVIEWS_PAGE_DEFAULT,
+    REVIEWS_PAGE_MAX,
+    TARGET_FIELDS,
+    ReviewRefused,
+)
 from tldrack.shared_memory import AUTHOR_NAME_MAX
 
 # ── The twin of schemas/src/reviews.ts ────────────────────────────────────────────────────────────────────────────
 # Bounds, patterns, states and reasons: owned by schemas/src/reviews.ts — see the notes there.
 
-REVIEW_REPORT_MAX_BYTES = 512 * 1024
-REVIEW_CONCERNS_MAX = 40
-REVIEW_EXCERPT_MAX_BYTES = 4096
 REVIEW_STORE_MAX = 2000
 REVIEW_STORE_MAX_BYTES = 64 * 1024 * 1024
-REVIEWS_PAGE_DEFAULT = 25
-REVIEWS_PAGE_MAX = 100
-
-REVIEW_ID_RE = re.compile(r"audit-[0-9a-f]{12}")
-REVIEW_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 REVIEW_STATES = ("reserved", "running", "complete", "incomplete")
 #: Whether anything had been sent by then.
@@ -88,10 +89,6 @@ REVIEW_INCOMPLETE_REASONS: Mapping[str, str] = MappingProxyType(
 )
 #: Why a confirmed defect is not a finding.
 REVIEW_UNSAVED_REASONS = ("not_tried", "off", "full", "unreachable", "refused")
-#: The refusals that are this store's to make, of REVIEW_REFUSALS.
-REVIEW_STORE_REFUSALS: Mapping[str, int] = MappingProxyType({"unknown_review": 422, "full": 507})
-
-_TARGET_FIELDS = ("lineage", "conversation", "turn", "scope", "revision")
 #: The wire's cap on the longest of them.
 _TARGET_PART_MAX = 128
 _REPORT_FIELDS = {"target", "tasks", "omissions", "evidence", "coverage", "concerns"}
@@ -105,26 +102,6 @@ _USAGE_MAX_BYTES = 1024
 _FRESHNESS_MAX_BYTES = 256
 #: What an attempt that is not over counts for.
 AUDIT_ROOM_BYTES = STATUS_ROOM_BYTES + REVIEW_CONCERNS_MAX * SAVE_ROOM_BYTES + REVIEW_REPORT_MAX_BYTES
-
-
-class ReviewRefused(Exception):
-    """A refusal of the store, which stored nothing: `code` is a key of REVIEW_STORE_REFUSALS, `reply()` the body.
-
-    A `ValueError` from this module is not one: it is a caller that broke the contract, and it stored nothing either."""
-
-    def __init__(self, code: str, message: str) -> None:
-        if code not in REVIEW_STORE_REFUSALS:
-            raise ValueError(f"unknown refusal {code!r}")
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-    @property
-    def status(self) -> int:
-        return REVIEW_STORE_REFUSALS[self.code]
-
-    def reply(self) -> dict[str, Any]:
-        return {"ok": False, "code": self.code, "error": self.message}
 
 
 def _need(holds: bool, message: str) -> None:
@@ -264,16 +241,16 @@ class ReviewDetail:
 # ── The store ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 _COLUMNS = (
-    f"id, seq, {', '.join(_TARGET_FIELDS)}, label, attempt, rerun_of, model, evidence_digest,"
+    f"id, seq, {', '.join(TARGET_FIELDS)}, label, attempt, rerun_of, model, evidence_digest,"
     " requested_at, sent_at, ended_at, state, reason, usage, counts, freshness, saves"
 )
-_OF_TARGET = " AND ".join(f"{name} = ?" for name in _TARGET_FIELDS)
+_OF_TARGET = " AND ".join(f"{name} = ?" for name in TARGET_FIELDS)
 _JSON_COLUMNS = ("usage", "counts", "freshness", "saves")
 
 
 def _status(row: sqlite3.Row) -> ReviewStatus:
     fields = dict(row)
-    target = {name: fields.pop(name) for name in _TARGET_FIELDS}
+    target = {name: fields.pop(name) for name in TARGET_FIELDS}
     parsed: dict[str, Any] = {name: json.loads(fields[name]) if fields[name] is not None else None for name in _JSON_COLUMNS}
     return ReviewStatus(**{**fields, **parsed, "target": target, "saves": tuple(parsed["saves"])})
 
@@ -293,7 +270,7 @@ def _known(conn: sqlite3.Connection, audit_id: str) -> ReviewStatus:
 def _newest(conn: sqlite3.Connection, target: Mapping[str, str]) -> ReviewStatus | None:
     row = conn.execute(
         f"SELECT {_COLUMNS} FROM review_audits WHERE {_OF_TARGET} ORDER BY attempt DESC LIMIT 1",
-        tuple(target[name] for name in _TARGET_FIELDS),
+        tuple(target[name] for name in TARGET_FIELDS),
     ).fetchone()
     return _status(row) if row is not None else None
 
@@ -305,7 +282,7 @@ def _update(conn: sqlite3.Connection, audit: ReviewStatus, **columns: object) ->
 
 
 def _checked_target(target: Mapping[str, str]) -> dict[str, str]:
-    _need(set(target) == set(_TARGET_FIELDS), f"a target is {', '.join(_TARGET_FIELDS)}, and nothing else")
+    _need(set(target) == set(TARGET_FIELDS), f"a target is {', '.join(TARGET_FIELDS)}, and nothing else")
     parts = target.values()
     _need(all(isinstance(part, str) and 1 <= len(part) <= _TARGET_PART_MAX for part in parts), "a target's parts are short ids")
     return dict(target)

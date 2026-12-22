@@ -1,0 +1,1023 @@
+"""`/reviews` over real HTTP: one press is one attempt, and it ends in one report or a reason. The turn is real (a
+transcript, hooks and a git checkout of its own), the rack is `test_memory_routes.py`'s, and the reviewer is a script made
+here: no model, no login and no other host. Every session, text and credential is invented.
+
+The parts have their own tests: the evidence, the launch and the sandbox, the store, the findings.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from test_memory_routes import EVIL, PANE_OF, Rack, bare, build_rack, live_rows  # noqa: F401 — `bare` is a fixture
+from test_review_evidence import A, B, Agent, git, template  # noqa: F401 — `template` is a fixture
+from test_reviewer import SESSION, Bench, stream
+
+from tldrack import main as main_module
+from tldrack import review_service, transcript
+from tldrack.claude_cli import PlanLedger
+from tldrack.decision_secret import SECRET_HEADER
+from tldrack.features import SHARED_MEMORY
+from tldrack.findings import FindingStore
+from tldrack.review_service import UNAVAILABLE, ReviewService, finding_submission
+from tldrack.review_store import NoReportEnd, ReviewStore
+from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE
+from tldrack.reviewer import ReviewRun, ReviewSetup
+from tldrack.session_records import SessionRecordStore
+
+FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "schemas/tests/fixtures/reviews.json").read_text(encoding="utf-8"))
+PAGE = "http://127.0.0.1:7791"
+OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
+NAME, PANE = "rs-dev-a", PANE_OF["rs-dev-a"]
+MISSING = "audit-ffffffffffff"
+READS = (
+    "/reviews",
+    f"/reviews?id={MISSING}",
+    "/reviews/capability",
+    f"/reviews/offer?lineage={A}",
+    f"/reviews/status?id={MISSING}",
+)
+WAIT = 20.0
+
+#: The reviewer: it notes that it ran and with which session id, may wait to be let go, and answers about the packet it
+#: got. Each line of `defects` is a defect of the first task.
+REVIEWER = """
+here = {here!r}
+open(here + "/launches", "a").write(sys.argv[sys.argv.index("--session-id") + 1] + "\\n")
+while os.path.exists(here + "/hold"):
+    time.sleep(0.01)
+defects = open(here + "/defects").read().splitlines()
+read = [packet["evidence"][-1]["id"]]
+first = packet["tasks"][0]["id"]
+coverage = [
+    dict(task=task["id"], verdict="refuted" if defects and task["id"] == first else "held", checked="Looked for it", evidence=read)
+    for task in packet["tasks"]
+]
+concerns = [
+    dict(kind="defect", task=first, location="src/rename.ts", description=words, impact="A bare name", example="Rename twice",
+         evidence=read, next_check="Read the label")
+    for words in defects
+]
+out({printed!r}.replace('"ANSWER"', json.dumps(dict(coverage=coverage, concerns=concerns))))
+"""
+
+
+class Reviews:
+    """The rack, one session on it, the reviewer, and the operator's page."""
+
+    def __init__(self, root: Path, build, bench: Bench) -> None:
+        self.root, self.build, self.bench = root, build, bench
+        self.setup = bench.setup
+        self.claude, self.repo = root / ".claude-a", root / "repo"
+        self.agents: dict[str, Agent] = {}
+        self.tracker = self  # an Agent tells its tracker of each entry; here the hooks do, when the turn moves
+        self.rack: Rack
+        self.live: dict[str, dict]
+        self.open()
+        (bench.tmp_path / "launches").write_text("")
+        self.finds("The label is lost on the second rename")
+        bench.does(REVIEWER.format(here=str(bench.tmp_path), printed=stream("ANSWER")))
+
+    def open(self) -> None:
+        """A bridge on this rack's files: the first one, or the next after a restart."""
+        self.rack, self.live = self.build(lambda: self.setup())
+
+    def update(self, _name: str, _path: str) -> None:
+        pass
+
+    @property
+    def service(self) -> ReviewService:
+        return self.rack.handler.reviews
+
+    @property
+    def store(self) -> ReviewStore:
+        return self.service.store
+
+    # ── The session ──
+
+    def hook(self, event: str, agent: Agent, **more) -> dict:
+        payload = {"session_id": agent.conversation, "transcript_path": str(agent.transcript), "cwd": str(agent.cwd), **more}
+        response, text = self.rack.call("POST", f"/hook?event={event}", payload, pane=PANE_OF[agent.name])
+        assert response.status == 200, text
+        return json.loads(text)
+
+    def turn(self, words: str = "line twenty", *, agent: Agent | None = None) -> Agent:
+        """One finished turn that committed an edit."""
+        agent = agent or Agent(self, NAME, A, self.repo)  # type: ignore[arg-type]
+        self.rack.call("GET", "/snapshot")  # a session's record starts with its first snapshot pass
+        agent.ask(f"Write {words}")
+        self.hook("UserPromptSubmit", agent, prompt=f"Write {words}")
+        old = (self.repo / "src/rename.ts").read_text(encoding="utf-8").splitlines()[19]
+        agent.edit("src/rename.ts", f"{old}\n", f"{words}\n")
+        git(self.repo, "add", "-A")
+        agent.commit()
+        agent.say(f"Done: {words}.")
+        self.hook("Stop", agent)
+        return agent
+
+    # ── The reviewer ──
+
+    def finds(self, *defects: str) -> None:
+        (self.bench.tmp_path / "defects").write_text("\n".join(defects))
+
+    @property
+    def launches(self) -> list[str]:
+        return (self.bench.tmp_path / "launches").read_text().split()
+
+    def hold(self, held: bool = True) -> None:
+        (self.bench.tmp_path / "hold").touch() if held else (self.bench.tmp_path / "hold").unlink()
+
+    # ── The page ──
+
+    def ask(self, method: str, path: str, body: object = None, **kwargs) -> tuple[int, dict]:
+        response, text = self.rack.call(method, path, body, **kwargs)
+        assert response.getheader("Cache-Control") == "no-store", path
+        return response.status, json.loads(text)
+
+    def act(self, headers: dict | None = None, **body) -> tuple[int, dict]:
+        return self.ask("POST", REVIEWS_ACTION_ROUTE, body, headers=OPERATOR if headers is None else headers)
+
+    def offer(self) -> dict:
+        status, offer = self.ask("GET", f"/reviews/offer?lineage={A}")
+        assert status == 200, offer
+        return offer
+
+    def target(self) -> dict:
+        offer = self.offer()
+        assert offer["state"] == "ready", offer
+        return offer["target"]
+
+    def start(self, target: dict | None = None) -> dict:
+        status, reply = self.act(action="start", target=target or self.target(), model="opus")
+        assert status == 200 and reply["started"], reply
+        return reply["review"]
+
+    def running(self) -> str:
+        """A held reviewer: sent, and its client is up."""
+        self.hold()
+        audit = self.start()["id"]
+        self.until(audit, "running")
+        deadline = time.monotonic() + WAIT
+        while not self.launches:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        return audit
+
+    def status(self, audit: str) -> dict:
+        return self.ask("GET", f"/reviews/status?id={audit}")[1]["review"]
+
+    def until(self, audit: str, *states: str) -> dict:
+        deadline = time.monotonic() + WAIT
+        while (found := self.status(audit))["state"] not in states:
+            assert time.monotonic() < deadline, found
+            time.sleep(0.01)
+        return found
+
+    def ended(self, audit: str) -> dict:
+        """The audit once its thread is done: its saves were tried and its freshness was looked at."""
+        self.until(audit, "complete", "incomplete")
+        assert self.service.wait(WAIT)
+        return self.status(audit)
+
+    def reviewed(self) -> dict:
+        return self.ended(self.start()["id"])
+
+    def findings(self) -> list[dict]:
+        return self.rack.call("GET", "/findings")[1] and json.loads(self.rack.call("GET", "/findings")[1])["findings"]
+
+    def shared_memory(self, on: bool) -> None:
+        self.rack.switches.save({"set": {SHARED_MEMORY: on}})
+
+    def rows(self, *tables: str) -> list[tuple]:
+        with self.store.db.read() as conn:
+            return [tuple(row) for name in tables for row in conn.execute(f"SELECT * FROM {name}").fetchall()]
+
+
+AUDITS = ("review_audits", "review_reports")
+FINDINGS = ("findings", "finding_entries")
+
+
+@pytest.fixture
+def reviews(tmp_path: Path, template: Path, monkeypatch) -> Iterator[Reviews]:  # noqa: F811 — the fixture imported above
+    root = tmp_path.resolve()
+    # git tidies the template in the background after its commit, and a lock of that can go while it is copied.
+    shutil.copytree(template, root / "repo", ignore=shutil.ignore_patterns("*.lock"))
+    (root / "bench").mkdir()
+    opened: list[tuple[Rack, object]] = []
+
+    def build(setup) -> tuple[Rack, dict[str, dict]]:
+        records = SessionRecordStore(root / "records.json")
+        rack, httpd = build_rack(root, monkeypatch, records=records, review_setup=setup)
+        opened.append((rack, httpd))
+        live = live_rows(root)
+        # The others work elsewhere: a checkout two sessions share is the evidence's own test.
+        for name, row in live.items():
+            row["cwd"] = str(root / "repo") if name == NAME else str(root)
+        monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(live))
+        return rack, live
+
+    transcript.configure_transcript_roots([str(root / ".claude-a")])
+    yield Reviews(root, build, Bench(root / "bench"))
+    transcript.configure_transcript_roots(())
+    (root / "bench" / "hold").unlink(missing_ok=True)
+    for rack, httpd in opened:
+        rack.handler.reviews.stop()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+# ── One press ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_one_press_is_one_report_and_its_defects_are_findings(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    target = reviews.target()
+    assert target["conversation"] == agent.conversation and target["revision"] == git(reviews.repo, "rev-parse", "HEAD")
+    first = reviews.start(target)
+    assert (first["state"], first["label"], first["attempt"], first["sent_at"]) == ("reserved", NAME, 1, None)
+    review = reviews.ended(first["id"])
+    assert (review["state"], review["reason"], review["counts"]["defects"]) == ("complete", None, 1)
+    assert review["usage"]["model"] == "claude-opus-5-6" and review["freshness"]["state"] == "current"
+    assert len(reviews.launches) == 1
+
+    status, detail = reviews.ask("GET", f"/reviews?id={first['id']}")
+    assert status == 200 and detail["review"] == review and detail["report"]["target"] == target
+    (finding,) = reviews.findings()
+    assert finding["author"] == {"kind": "reviewer", "audit_id": first["id"], "name": "Reviewer (opus)"}
+    assert finding["source"] == {"lineage": A, "label": NAME}, "the audited session is beside its reviewer, never merged"
+    assert (finding["turn"], finding["revision"], finding["state"]) == (target["turn"], target["revision"], "open")
+    assert finding["submission_id"] == f"{first['id']}.concern-1"
+    assert review["saves"] == [{"concern": "concern-1", "state": "saved", "finding": finding["id"], "rev": 1}]
+    assert reviews.offer()["latest"] == first["id"]
+    assert reviews.ask("GET", f"/reviews?lineage={A}")[1] == {"reviews": [review], "next_before": None}
+    assert reviews.ask("GET", f"/reviews?lineage={B}")[1] == {"reviews": [], "next_before": None}
+
+
+def test_many_presses_at_once_start_one_reviewer(reviews: Reviews) -> None:
+    reviews.turn()
+    target, replies = reviews.target(), []
+    gate = threading.Barrier(6)
+
+    def press() -> None:
+        gate.wait()
+        replies.append(reviews.act(action="start", target=target, model="opus"))
+
+    threads = [threading.Thread(target=press) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [status for status, _ in replies] == [200] * 6
+    assert sum(reply["started"] for _, reply in replies) == 1
+    (audit,) = {reply["review"]["id"] for _, reply in replies}
+    assert reviews.ended(audit)["state"] == "complete"
+    assert len(reviews.launches) == 1 and len(reviews.findings()) == 1
+
+
+def test_a_start_whose_answer_was_lost_finds_its_audit_even_after_the_work_moved(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    target = reviews.target()
+    review = reviews.ended(reviews.start(target)["id"])
+    reviews.turn("line 20, again", agent=agent)
+    reviews.setup = lambda: ReviewSetup(client=None)
+    status, reply = reviews.act(action="start", target=target, model="haiku")
+    assert (status, reply["started"], reply["review"]["id"]) == (200, False, review["id"])
+    assert len(reviews.launches) == 1
+
+
+def test_a_clean_report_leaves_every_decision_as_it_was(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    reviews.reviewed()
+    finding = reviews.findings()[0]["id"]
+    decided = {"action": "dismiss", "id": finding, "if_rev": 1, "reason": "Not ours"}
+    assert reviews.ask("POST", "/findings/action", decided, headers=OPERATOR)[0] == 200
+    before = reviews.rows(*FINDINGS)
+    reviews.finds()
+    reviews.turn("line XX", agent=agent)
+    review = reviews.reviewed()
+    assert (review["state"], review["counts"]["defects"], review["saves"]) == ("complete", 0, [])
+    assert reviews.rows(*FINDINGS) == before
+
+
+# ── Who may ask, and what for ─────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("wrong", [EVIL, {"Host": "rebound.example"}, {"Origin": "http://127.0.0.1:9999"}])
+def test_another_site_reaches_no_route(reviews: Reviews, wrong: dict) -> None:
+    reviews.turn()
+    target = reviews.target()
+    for path in READS:
+        assert reviews.ask("GET", path, headers=wrong)[0] == 403, path
+    assert reviews.act({**OPERATOR, **wrong}, action="start", target=target, model="opus")[0] == 403
+    assert reviews.rows(*AUDITS) == [] and reviews.launches == []
+
+
+def test_a_browser_that_names_no_origin_reads_nothing(reviews: Reviews) -> None:
+    """An `<img>` of another site: it could not read the answer, but it could make the bridge work."""
+    for path in READS:
+        assert reviews.ask("GET", path, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403, path
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Origin": PAGE},
+        {SECRET_HEADER: "s" * 43},
+        {"Origin": PAGE, SECRET_HEADER: "t" * 43},
+        {"Origin": PAGE, SECRET_HEADER: ""},
+    ],
+    ids=["nothing", "no secret", "no browser origin", "another launch's secret", "an empty secret"],
+)
+def test_an_action_without_the_operators_proof_changes_nothing(reviews: Reviews, headers: dict) -> None:
+    reviews.turn()
+    target = reviews.target()
+    reviews.shared_memory(False)
+    audit = reviews.reviewed()["id"]
+    before = reviews.rows(*AUDITS)
+    for body in (
+        {"action": "start", "target": target, "model": "opus"},
+        {"action": "rerun", "id": audit, "model": "opus"},
+        {"action": "cancel", "id": audit},
+        {"action": "retry_save", "id": audit},
+    ):
+        for pane in (None, PANE):  # being the audited session is no proof either
+            status, reply = reviews.ask("POST", REVIEWS_ACTION_ROUTE, body, headers=headers, pane=pane)
+            assert (status, reply["code"]) == (403, "not_operator"), body["action"]
+    assert reviews.rows(*AUDITS) == before and len(reviews.launches) == 1
+
+
+def test_only_the_action_routes_preflight_allows_the_secret(reviews: Reviews) -> None:
+    def allowed(path: str, origin: str) -> tuple[int, str | None]:
+        response, _ = reviews.rack.call("OPTIONS", path, headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
+        return response.status, response.getheader("Access-Control-Allow-Headers")
+
+    assert allowed(REVIEWS_ACTION_ROUTE, PAGE) == (204, f"Content-Type, {SECRET_HEADER}")
+    for path in (*(path.split("?")[0] for path in READS), f"{REVIEWS_ACTION_ROUTE}/x"):
+        assert allowed(path, PAGE) == (204, "Content-Type"), path
+    assert allowed(REVIEWS_ACTION_ROUTE, EVIL["Origin"]) == (403, None)
+
+
+@pytest.mark.parametrize("case", FIXTURE["invalid_requests"], ids=lambda case: case["why"])
+def test_what_the_wire_refuses_is_a_400_that_stores_nothing(reviews: Reviews, case: dict) -> None:
+    status, reply = reviews.act(**case["request"])
+    assert (status, reply["code"]) == (400, "invalid")
+    assert reviews.rows(*AUDITS) == []
+
+
+def test_a_body_that_is_no_small_object_is_refused(reviews: Reviews) -> None:
+    for raw in ('{"action": "cancel"}' + " " * REVIEW_BODY_MAX_BYTES, "{nope", "[]", '"start"'):
+        assert reviews.ask("POST", REVIEWS_ACTION_ROUTE, raw=raw, headers=OPERATOR)[0] == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["/reviews?id=f-1", "/reviews?limit=0", "/reviews?limit=101", "/reviews?before=x", f"/reviews?id={MISSING}&limit=1",
+     "/reviews?lineage=rs-dev-a", "/reviews?limit=1&limit=2", "/reviews?state=complete", "/reviews/status", "/reviews/offer",
+     "/reviews/offer?lineage=rs-dev-a", f"/reviews/offer?lineage={A}&session=rs-dev-b"],
+)  # fmt: skip
+def test_a_read_that_does_not_parse_is_a_400(reviews: Reviews, query: str) -> None:
+    status, reply = reviews.ask("GET", query)
+    assert (status, reply["code"]) == (400, "invalid")
+
+
+def test_what_is_not_there_is_null_on_a_read_and_refused_on_an_action(reviews: Reviews) -> None:
+    assert reviews.ask("GET", f"/reviews/status?id={MISSING}") == (200, {"review": None})
+    assert reviews.ask("GET", f"/reviews?id={MISSING}") == (200, {"review": None, "report": None})
+    for body in ({"action": "cancel"}, {"action": "retry_save"}, {"action": "rerun", "model": "opus"}):
+        status, reply = reviews.act(id=MISSING, **body)
+        assert (status, reply["code"]) == (422, "unknown_review")
+    status, reply = reviews.ask("GET", f"/reviews/offer?lineage={B[:-1]}c")
+    assert (status, reply["code"]) == (422, "unknown_session")
+
+
+def test_a_forged_target_is_refused_with_what_is_there(reviews: Reviews) -> None:
+    reviews.turn()
+    target = reviews.target()
+    for change, code in (
+        ({"turn": "turn-of-another"}, "stale_target"),
+        ({"revision": "d" * 40}, "stale_target"),
+        ({"conversation": SESSION}, "stale_target"),
+        ({"lineage": "f0f0f0f0-0000-4000-8000-00000000000f"}, "unknown_session"),
+    ):
+        status, reply = reviews.act(action="start", target={**target, **change}, model="opus")
+        assert reply["code"] == code and status == (409 if code == "stale_target" else 422), change
+        assert reply.get("offer", {}).get("target") == (target if status == 409 else None)
+    assert reviews.rows(*AUDITS) == [] and reviews.launches == []
+
+
+def test_a_turn_that_runs_is_not_reviewed(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    target = reviews.target()
+    agent.ask("One more thing")
+    reviews.hook("UserPromptSubmit", agent, prompt="One more thing")
+    busy = {"state": "none", "reason": "busy"}
+    assert reviews.offer() == busy
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply["code"], reply["offer"]) == (409, "not_finished", busy)
+    assert reviews.rows(*AUDITS) == []
+
+
+def test_a_bridge_with_no_rack_database_answers_503(bare: Rack) -> None:  # noqa: F811 — the fixture imported above
+    assert bare.handler.reviews is None
+    for path in READS:
+        assert bare.call("GET", path)[0].status == 503
+    assert bare.call("POST", REVIEWS_ACTION_ROUTE, {})[0].status == 503
+
+
+# ── No safe reviewer ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+class NoSandbox:
+    def available(self) -> bool:
+        return False
+
+
+@pytest.mark.parametrize(
+    ("reason", "changed"),
+    [
+        ("platform", {"isolation": NoSandbox()}),
+        ("client_version", {"client": None}),
+        ("no_login", {"login": None}),
+        ("canary_failed", {"canary": lambda _isolation: False}),
+    ],
+)
+def test_with_no_safe_reviewer_nothing_starts(reviews: Reviews, reason: str, changed: dict) -> None:
+    reviews.turn()
+    target = reviews.target()
+    reviews.setup = lambda: reviews.bench.setup(**changed)
+    assert reviews.ask("GET", "/reviews/capability") == (200, {"state": "unavailable", "reason": reason})
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply) == (503, {"ok": False, "code": "unavailable", "error": UNAVAILABLE[reason], "reason": reason})
+    assert reviews.rows(*AUDITS) == [] and reviews.launches == []
+
+
+def test_a_bridge_given_no_setup_can_review_nothing(tmp_path: Path, monkeypatch) -> None:
+    rack, httpd = build_rack(tmp_path, monkeypatch)
+    try:
+        assert json.loads(rack.call("GET", "/reviews/capability")[1])["state"] == "unavailable"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_page_that_polls_runs_one_canary_and_a_press_runs_its_own(reviews: Reviews) -> None:
+    ran: list[int] = []
+
+    def canary(_isolation: object) -> bool:
+        ran.append(1)
+        return len(ran) < 3
+
+    reviews.turn()
+    target = reviews.target()
+    reviews.setup = lambda: reviews.bench.setup(canary=canary)
+    assert {reviews.ask("GET", "/reviews/capability")[1]["state"] for _ in range(5)} == {"available"}
+    assert len(ran) == 1
+    review = reviews.ended(reviews.start(target)["id"])  # the press asks, and so does the launch: that one fails
+    assert (review["state"], review["reason"], review["sent_at"], len(ran)) == ("incomplete", "canary_failed", None, 3)
+    assert reviews.launches == [] and review["usage"] is None
+
+
+# ── The session closes, or its work moves ─────────────────────────────────────────────────────────────────────
+
+
+def test_a_session_that_closes_meanwhile_still_gets_its_report(reviews: Reviews) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    del reviews.live[NAME]
+    reviews.hold(False)
+    review = reviews.ended(audit)
+    assert (review["state"], review["freshness"]["state"], review["saves"][0]["state"]) == ("complete", "unknown", "saved")
+    assert reviews.ask("GET", f"/reviews?id={audit}")[1]["report"]["concerns"]
+    assert reviews.findings()[0]["source"] == {"lineage": A, "label": NAME}
+    status, reply = reviews.act(action="rerun", id=audit, model="opus")
+    assert (status, reply["code"]) == (422, "unknown_session")
+
+
+def test_work_that_moved_since_the_offer_is_offered_again_and_not_reviewed(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    target = reviews.target()
+    reviews.turn("line XX", agent=agent)
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply["code"]) == (409, "stale_target")
+    assert reply["offer"] == reviews.offer() and reply["offer"]["target"]["revision"] != target["revision"]
+    assert reviews.rows(*AUDITS) == []
+
+
+def test_work_that_moves_between_the_press_and_the_launch_is_not_sent(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    target, ran = reviews.target(), []
+
+    def canary(_isolation: object) -> bool:
+        ran.append(1)
+        if len(ran) == 2:  # the launch's own
+            reviews.turn("line XX", agent=agent)
+        return True
+
+    reviews.setup = lambda: reviews.bench.setup(canary=canary)
+    review = reviews.ended(reviews.start(target)["id"])
+    assert (review["state"], review["reason"], review["sent_at"]) == ("incomplete", "evidence_changed", None)
+    assert reviews.launches == [] and review["target"] == target
+
+
+def test_a_report_on_work_that_moved_stays_about_its_own_revision(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    reviews.hold()
+    first = reviews.start()
+    reviews.until(first["id"], "running")
+    reviews.turn("line XX", agent=agent)
+    reviews.hold(False)
+    review = reviews.ended(first["id"])
+    now = git(reviews.repo, "rev-parse", "HEAD")
+    assert (review["state"], review["target"]) == ("complete", first["target"])
+    assert (review["freshness"]["state"], review["freshness"]["moved"]) == ("stale", "revision")
+    assert reviews.findings()[0]["revision"] == first["target"]["revision"] != now
+    status, reply = reviews.act(action="rerun", id=first["id"], model="opus")
+    assert (status, reply["code"], reply["offer"]["target"]["revision"]) == (409, "stale_target", now)
+    second = reviews.reviewed()
+    assert (second["attempt"], second["target"]["revision"]) == (1, now)
+    assert reviews.status(first["id"]) == review
+
+
+def test_a_poll_never_reads_the_work_and_a_report_read_does_so_once_a_minute(reviews: Reviews, monkeypatch) -> None:
+    agent = reviews.turn()
+    audit = reviews.reviewed()["id"]
+    reviews.turn("line XX", agent=agent)
+    asked: list[float] = []
+    real, now = review_service.check_freshness, time.monotonic()
+    monkeypatch.setattr(review_service, "check_freshness", lambda *args: (asked.append(1.0), real(*args))[1])
+    monkeypatch.setattr(reviews.service, "_clock", lambda: now)
+    for _ in range(3):
+        assert reviews.status(audit)["freshness"]["state"] == "current"
+        reviews.ask("GET", "/reviews")
+    assert asked == []
+    now += review_service.FRESHNESS_SECONDS + 1
+    for _ in range(3):
+        assert reviews.ask("GET", f"/reviews?id={audit}")[1]["review"]["freshness"]["state"] == "stale"
+    assert len(asked) == 1
+
+
+def test_a_report_is_read_when_its_freshness_cannot_be(reviews: Reviews, monkeypatch) -> None:
+    reviews.turn()
+    audit = reviews.reviewed()["id"]
+
+    def broken(*_args: object) -> dict:
+        raise RuntimeError("no transcript")
+
+    monkeypatch.setattr(review_service, "check_freshness", broken)
+    reviews.service._checked.clear()
+    detail = reviews.ask("GET", f"/reviews?id={audit}")[1]
+    assert detail["report"] is not None and detail["review"]["freshness"]["state"] == "current"
+
+
+# ── Cancel, stop, and what comes late ─────────────────────────────────────────────────────────────────────────
+
+
+def test_a_cancel_ends_the_client_and_the_attempt(reviews: Reviews) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    status, reply = reviews.act(action="cancel", id=audit)
+    assert (status, reply["started"], reply["review"]["reason"]) == (200, False, "cancelled")
+    assert reviews.service.wait(WAIT), "the client is gone, though nobody let it go"
+    assert reviews.status(audit) == reply["review"] and reviews.findings() == []
+    assert reviews.act(action="cancel", id=audit)[1]["review"] == reply["review"]
+    reviews.hold(False)
+    status, again = reviews.act(action="rerun", id=audit, model="sonnet")
+    assert (again["started"], again["review"]["attempt"], again["review"]["rerun_of"]) == (True, 2, audit)
+    assert reviews.act(action="rerun", id=audit, model="sonnet")[1]["review"]["id"] == again["review"]["id"]
+    assert reviews.ended(again["review"]["id"])["state"] == "complete"
+    assert reviews.status(audit) == reply["review"] and len(reviews.launches) == 2
+
+
+def test_an_answer_that_comes_after_a_cancel_is_dropped_whole(reviews: Reviews, monkeypatch) -> None:
+    """A reviewer that does not hear the cancel, and answers with a good report."""
+    sent, go = threading.Event(), threading.Event()
+    real = review_service.run_review
+
+    def deaf(packet, model, setup, *, session_id, on_sending, cancel) -> ReviewRun:
+        run = real(packet, model, setup, session_id=session_id, on_sending=on_sending)
+        sent.set()
+        assert go.wait(WAIT)
+        assert cancel.is_set() and run.report is not None
+        return run
+
+    monkeypatch.setattr(review_service, "run_review", deaf)
+    reviews.turn()
+    audit = reviews.start()["id"]
+    assert sent.wait(WAIT)
+    cancelled = reviews.act(action="cancel", id=audit)[1]["review"]
+    go.set()
+    assert reviews.service.wait(WAIT)
+    assert reviews.status(audit) == cancelled and cancelled["counts"] is None
+    assert reviews.ask("GET", f"/reviews?id={audit}")[1]["report"] is None
+    assert reviews.findings() == []
+
+
+def test_a_cancel_before_the_send_sends_nothing(reviews: Reviews) -> None:
+    reviews.turn()
+    target, ran, there = reviews.target(), [], threading.Event()
+    go = threading.Event()
+
+    def canary(_isolation: object) -> bool:
+        ran.append(1)
+        if len(ran) == 2:
+            there.set()
+            assert go.wait(WAIT)
+        return True
+
+    reviews.setup = lambda: reviews.bench.setup(canary=canary)
+    audit = reviews.start(target)["id"]
+    assert there.wait(WAIT)
+    review = reviews.act(action="cancel", id=audit)[1]["review"]
+    go.set()
+    assert reviews.ended(audit) == review
+    assert (review["reason"], review["sent_at"], reviews.launches) == ("cancelled", None, [])
+
+
+@pytest.mark.parametrize(("sent", "reason"), [(False, "interrupted"), (True, "client_error")])
+def test_a_fault_of_ours_still_ends_the_attempt_with_a_reason(reviews: Reviews, monkeypatch, sent: bool, reason: str) -> None:
+    def broken(*_args: object, on_sending, **_more: object) -> ReviewRun:
+        if sent:
+            on_sending()
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(review_service, "run_review", broken)
+    reviews.turn()
+    review = reviews.reviewed()
+    assert (review["state"], review["reason"], review["sent_at"] is not None) == ("incomplete", reason, sent)
+
+
+def test_a_report_without_its_usage_is_not_a_report(reviews: Reviews, monkeypatch) -> None:
+    real = review_service.run_review
+
+    def silent(*args: object, **more: object) -> ReviewRun:
+        run = real(*args, **more)  # type: ignore[arg-type]
+        return ReviewRun(run.state, run.reason, run.sent, None, run.report, run.counts)
+
+    monkeypatch.setattr(review_service, "run_review", silent)
+    reviews.turn()
+    review = reviews.reviewed()
+    assert (review["reason"], review["counts"], review["usage"]) == ("client_error", None, None)
+    assert reviews.findings() == []
+
+
+def test_a_bridge_that_stops_ends_its_reviewers_and_starts_no_other(reviews: Reviews) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    reviews.service.stop()
+    assert reviews.service.wait(0), "the client is gone"
+    assert reviews.status(audit)["reason"] == "interrupted"
+    review = reviews.act(action="rerun", id=audit, model="opus")[1]["review"]
+    assert (review["attempt"], review["reason"], review["sent_at"]) == (2, "interrupted", None)
+    assert len(reviews.launches) == 1
+
+
+def locked(*_args: object, **_more: object) -> None:
+    raise sqlite3.OperationalError("database is locked")
+
+
+def test_a_report_outlasts_a_store_that_cannot_be_written_for_a_moment(reviews: Reviews, monkeypatch) -> None:
+    real, tries = ReviewStore.finish, []
+
+    def finish(self, audit_id, end):
+        tries.append(end)
+        return locked() if len(tries) < 3 else real(self, audit_id, end)
+
+    monkeypatch.setattr(ReviewStore, "finish", finish)
+    monkeypatch.setattr(review_service, "END_AGAIN_SECONDS", (0.0, 0.0))
+    reviews.turn()
+    review = reviews.reviewed()
+    assert (review["state"], review["saves"][0]["state"], len(tries)) == ("complete", "saved", 3)
+    assert len(reviews.launches) == 1
+
+
+def test_a_store_that_stays_unwritable_leaves_the_attempt_for_the_next_start(reviews: Reviews, monkeypatch) -> None:
+    reviews.turn()
+    audit = reviews.running()
+    with monkeypatch.context() as broken:
+        broken.setattr(ReviewStore, "finish", locked)
+        reviews.service.stop()  # says nothing of a store it cannot write, and still ends the client
+        assert reviews.service.wait(WAIT)
+    assert reviews.status(audit)["state"] == "running"
+    reviews.open()
+    assert reviews.service.recover() == 1
+    assert reviews.status(audit)["reason"] == "interrupted" and len(reviews.launches) == 1
+
+
+def test_an_attempt_that_cannot_be_handed_over_is_ended(reviews: Reviews, monkeypatch) -> None:
+    reviews.turn()
+    target = reviews.target()
+    with monkeypatch.context() as broken:
+        broken.setattr(ReviewStore, "pin", locked)
+        status, reply = reviews.act(action="start", target=target, model="opus")
+    assert status == 500 and "code" not in reply
+    (review,) = reviews.ask("GET", "/reviews")[1]["reviews"]
+    assert (review["state"], review["reason"], reviews.launches) == ("incomplete", "interrupted", [])
+
+
+def test_a_cancel_that_lands_before_the_evidence_is_named_starts_nothing(reviews: Reviews, monkeypatch) -> None:
+    real = ReviewStore.pin
+
+    def pin(self, audit_id, digest):
+        self.cancel(audit_id)
+        return real(self, audit_id, digest)
+
+    monkeypatch.setattr(ReviewStore, "pin", pin)
+    reviews.turn()
+    review = reviews.start()
+    assert (review["reason"], review["evidence_digest"], reviews.launches) == ("cancelled", None, [])
+
+
+def test_two_presses_that_both_saw_no_audit_still_make_one(reviews: Reviews, monkeypatch) -> None:
+    reviews.turn()
+    target = reviews.target()
+    monkeypatch.setattr(ReviewStore, "latest", lambda *_args: None)
+    first = reviews.start(target)
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply["started"], reply["review"]["id"]) == (200, False, first["id"])
+    reviews.ended(first["id"])
+    assert len(reviews.launches) == 1
+
+
+def test_a_cancel_that_lands_during_the_last_look_starts_no_client(reviews: Reviews, monkeypatch) -> None:
+    real = review_service.check_freshness
+
+    def look(sources, target, digest):
+        (open_now,) = reviews.store.history(target["lineage"]).reviews
+        reviews.store.cancel(open_now.id)
+        return real(sources, target, digest)
+
+    monkeypatch.setattr(review_service, "check_freshness", look)
+    reviews.turn()
+    review = reviews.reviewed()
+    assert (review["reason"], review["sent_at"], reviews.launches) == ("cancelled", None, [])
+
+
+def test_a_session_that_closes_during_the_press_stores_nothing(reviews: Reviews, monkeypatch) -> None:
+    real = review_service.collect_evidence
+
+    def collect(*args):
+        pinned = real(*args)
+        del reviews.live[NAME]
+        return pinned
+
+    reviews.turn()
+    target = reviews.target()
+    monkeypatch.setattr(review_service, "collect_evidence", collect)
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply["code"], reviews.rows(*AUDITS)) == (422, "unknown_session", [])
+
+
+def test_a_starting_bridge_ends_what_was_open_and_stops_its_reviews_with_it(reviews: Reviews, monkeypatch, capsys) -> None:
+    at_exit: list = []
+    monkeypatch.setattr(main_module.atexit, "register", at_exit.append)
+    reviews.turn()
+    audit = reviews.store.reserve(reviews.target(), label=NAME, model="opus").review.id
+    main_module.open_reviews(reviews.service)
+    assert "1 interrupted by the last stop" in capsys.readouterr().out
+    assert (reviews.status(audit)["reason"], at_exit) == ("interrupted", [reviews.service.stop])
+    main_module.open_reviews(reviews.service)
+    assert capsys.readouterr().out == ""
+    monkeypatch.setattr(ReviewStore, "recover", locked)
+    main_module.open_reviews(reviews.service)  # a bridge starts without them
+    assert "could not be recovered (OperationalError)" in capsys.readouterr().err
+
+
+def test_a_real_bridge_hands_over_no_login() -> None:
+    plans = PlanLedger()
+    setup = main_module.bridge_review_setup(None, plans)
+    assert (setup.client, setup.login, setup.plans) == (None, None, plans)
+
+
+def test_a_restart_says_what_was_interrupted_and_sends_nothing(reviews: Reviews) -> None:
+    """The last bridge died without a word: its attempt is still open in the file."""
+    reviews.turn()
+    target = reviews.target()
+    audit = reviews.store.reserve(target, label=NAME, model="opus").review.id
+    reviews.store.pin(audit, "sha256:" + "0" * 64)
+    reviews.store.send(audit)
+    reviews.open()
+    assert (reviews.service.recover(), reviews.service.recover()) == (1, 0)
+    review = reviews.status(audit)
+    assert (review["reason"], review["usage"], reviews.launches) == ("interrupted", None, [])
+
+
+# ── The findings ──────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_defect_is_submitted_as_the_wire_says() -> None:
+    for case in FIXTURE["submissions"]:
+        audit = FIXTURE["audits"][case["audit"]]
+        concern = next(each for each in audit["report"]["concerns"] if each["id"] == case["concern"])
+        if case["submission"] is not None:
+            said = finding_submission(audit["review"]["id"], concern, audit["report"]["evidence"])
+            assert json.loads(said.canonical()) == case["submission"]
+
+
+def test_with_the_findings_off_the_report_is_whole_and_a_later_retry_saves_it(reviews: Reviews) -> None:
+    reviews.finds("The label is lost", "The board is lost")
+    reviews.turn()
+    reviews.shared_memory(False)
+    review = reviews.reviewed()
+    assert review["state"] == "complete"
+    off = [{"concern": f"concern-{n}", "state": "unsaved", "reason": "off"} for n in (1, 2)]
+    assert review["saves"] == off
+    assert len(reviews.ask("GET", f"/reviews?id={review['id']}")[1]["report"]["concerns"]) == 2
+    assert reviews.act(action="retry_save", id=review["id"])[1]["review"]["saves"] == off
+    reviews.shared_memory(True)
+    assert reviews.status(review["id"])["saves"] == off, "nothing retries by itself"
+    # The next bridge saves them, with no reviewer it could start.
+    reviews.setup = lambda: ReviewSetup(client=None)
+    reviews.open()
+    assert reviews.service.recover() == 0
+    status, reply = reviews.act(action="retry_save", id=review["id"])
+    assert (status, reply["started"]) == (200, False)
+    assert [save["state"] for save in reply["review"]["saves"]] == ["saved", "saved"]
+    assert {each["submission_id"] for each in reviews.findings()} == {f"{review['id']}.concern-{n}" for n in (1, 2)}
+    assert reviews.act(action="retry_save", id=review["id"])[1] == reply
+    assert len(reviews.launches) == 1 and len(reviews.findings()) == 2
+
+
+def test_each_defect_has_its_own_fate(reviews: Reviews, monkeypatch) -> None:
+    """One lands, one finds the store unreachable, one is refused, and one finds it full."""
+    words = ("saved", "unreachable", "refused", "full")
+    reviews.finds(*words)
+    real = FindingStore.capture
+
+    def capture(self, submission, producer):
+        if submission.description == "unreachable":
+            raise sqlite3.OperationalError("database is locked")
+        if submission.description == "refused":
+            raise review_service.FindingRefused("no_writer", "no")
+        if submission.description == "full":
+            raise review_service.FindingRefused("full", "no room")
+        return real(self, submission, producer)
+
+    monkeypatch.setattr(FindingStore, "capture", capture)
+    reviews.turn()
+    review = reviews.reviewed()
+    assert [save.get("reason", save["state"]) for save in review["saves"]] == list(words)
+    kept = review["saves"][0]
+    monkeypatch.setattr(FindingStore, "capture", real)
+    saves = reviews.act(action="retry_save", id=review["id"])[1]["review"]["saves"]
+    assert saves[0] == kept and {save["state"] for save in saves} == {"saved"}
+    assert len(reviews.findings()) == 4 and len(reviews.launches) == 1
+
+
+def test_a_save_whose_answer_was_lost_is_found_again_and_not_made_twice(reviews: Reviews, monkeypatch) -> None:
+    def lost(*_args: object, **_more: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    real = ReviewStore.mark_saved
+    monkeypatch.setattr(ReviewStore, "mark_saved", lost)
+    reviews.turn()
+    review = reviews.reviewed()
+    assert review["saves"][0]["reason"] == "not_tried"
+    (finding,) = reviews.findings()
+    status, reply = reviews.act(action="retry_save", id=review["id"])
+    assert status == 500 and "code" not in reply, "not known: the page reads again"
+    monkeypatch.setattr(ReviewStore, "mark_saved", real)
+    saves = reviews.act(action="retry_save", id=review["id"])[1]["review"]["saves"]
+    assert saves == [{"concern": "concern-1", "state": "saved", "finding": finding["id"], "rev": 1}]
+    assert len(reviews.findings()) == 1
+
+
+def test_the_same_defect_again_joins_its_finding_and_reopens_nothing(reviews: Reviews) -> None:
+    agent = reviews.turn()
+    first = reviews.reviewed()
+    finding = first["saves"][0]["finding"]
+    decided = {"action": "resolve", "id": finding, "if_rev": 1, "reason": "Fixed"}
+    assert reviews.ask("POST", "/findings/action", decided, headers=OPERATOR)[0] == 200
+    reviews.finds("the label  is LOST on the second rename", "Another defect")
+    reviews.turn("line XX", agent=agent)
+    second = reviews.reviewed()
+    assert second["saves"][0] == {"concern": "concern-1", "state": "saved", "finding": finding, "rev": 3}
+    assert second["saves"][1]["finding"] != finding
+    held = {each["id"]: each for each in reviews.findings()}
+    assert len(held) == 2 and (held[finding]["state"], held[finding]["repeats"]) == ("resolved", 1)
+    assert held[finding]["author"]["audit_id"] == first["id"], "the first report keeps its own observer"
+
+
+@pytest.mark.parametrize("landed_as_repeat", [False, True])
+def test_a_lost_receipt_is_found_whatever_was_known_when_it_was_made(reviews: Reviews, landed_as_repeat: bool) -> None:
+    """The save landed when an earlier review had, or had not, saved the same defect. Now it is the other way round."""
+    agent = reviews.turn()
+    reviews.shared_memory(False)
+    first = reviews.reviewed()["id"]
+    reviews.turn("line XX", agent=agent)
+    second = reviews.reviewed()["id"]
+    reviews.shared_memory(True)
+    earlier = reviews.act(action="retry_save", id=first)[1]["review"]["saves"][0]["finding"] if landed_as_repeat else None
+    detail = reviews.store.detail(second)
+    assert detail.review is not None and detail.report is not None
+    concern, evidence = detail.report["concerns"][0], detail.report["evidence"]
+    receipt = reviews.service._capture(detail.review, concern, evidence, earlier)
+    if not landed_as_repeat:
+        reviews.act(action="retry_save", id=first)
+    for now_known in (None, reviews.status(first)["saves"][0]["finding"]):
+        again = reviews.service._capture(detail.review, concern, evidence, now_known)
+        assert (again.id, again.rev, again.replayed) == (receipt.id, receipt.rev, True)
+    save = reviews.act(action="retry_save", id=second)[1]["review"]["saves"][0]
+    assert (save["finding"], save["rev"]) == (receipt.id, receipt.rev)
+
+
+# ── The reviewer is no session, and its words stay on their route ─────────────────────────────────────────────
+
+
+def test_a_hook_of_the_reviewer_is_no_sessions(reviews: Reviews) -> None:
+    """The client holds no pane. If one of its hooks still named one, it would be told where findings go."""
+    agent = reviews.turn()
+    reviews.reviewed()
+    (conversation,) = reviews.launches
+    before = reviews.rack.call("GET", f"/status?session={NAME}")[1]
+    for path in ("/hook?event=UserPromptSubmit", f"/hook?event=UserPromptSubmit&session={NAME}"):
+        response, text = reviews.rack.call("POST", path, {"session_id": conversation, "prompt": "Review"}, pane=PANE)
+        assert response.status == 200 and json.loads(text).keys() == {"ok", "ignored"}
+    after = json.loads(reviews.rack.call("GET", f"/status?session={NAME}")[1])
+    assert after["state"] == json.loads(before)["state"] == "free"
+    assert "ignored" not in reviews.hook("UserPromptSubmit", agent, prompt="Go on")
+
+
+def test_what_a_review_says_is_served_by_its_own_read_and_by_nothing_else(reviews: Reviews, capfd) -> None:
+    canary = "canary-7c40d2"
+    reviews.finds(f"{canary} is lost")
+    agent = reviews.turn()
+    reviews.shared_memory(False)
+    review = reviews.reviewed()
+    assert canary in json.dumps(reviews.ask("GET", f"/reviews?id={review['id']}")[1])
+    refused = [
+        reviews.act(action=canary),
+        reviews.act(action="cancel", id=canary),
+        reviews.act(action="start", target={canary: 1}, model=canary),
+        reviews.ask("GET", f"/reviews?id={canary}"),
+        reviews.ask("GET", f"/reviews?{canary}=1"),
+    ]
+    assert all(status == 400 and canary not in json.dumps(reply) for status, reply in refused)
+    elsewhere = [
+        reviews.act(action="retry_save", id=review["id"]),
+        reviews.ask("GET", "/reviews"),
+        reviews.ask("GET", f"/reviews/status?id={review['id']}"),
+        reviews.ask("GET", f"/reviews/offer?lineage={A}"),
+        reviews.hook("UserPromptSubmit", agent, prompt="Go on"),
+        *(reviews.rack.call("GET", path)[1].decode() for path in ("/snapshot", "/activity", "/inbox", "/lead/state")),
+    ]
+    assert all(canary not in str(answer) for answer in elsewhere)
+    printed = capfd.readouterr()
+    assert canary not in printed.out + printed.err
+
+
+def test_the_sealed_double_reviews_behind_the_real_routes(reviews: Reviews, monkeypatch) -> None:
+    """`scripts/review_double.py`: what a journey on a sealed dev rack controls the reviewer with."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    import review_double
+
+    root = reviews.root / "sealed"
+    here = root / review_double.FOLDER
+    reviews.setup = lambda: review_double.double_setup(root, reviews.bench.plans)
+    agent = reviews.turn()
+    clean = reviews.reviewed()
+    assert (clean["state"], clean["counts"]["defects"], clean["saves"]) == ("complete", 0, [])
+
+    reviews.turn("line XX", agent=agent)
+    (first,) = (here / "packets").iterdir()
+    (here / "hold").touch()
+    audit = reviews.start()["id"]
+    deadline = time.monotonic() + WAIT
+    while len(packets := list((here / "packets").glob("*.json"))) < 2:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    packet = json.loads(next(path for path in packets if path != first).read_text(encoding="utf-8"))
+    read = [packet["evidence"][0]["id"]]
+    tasks = [task["id"] for task in packet["tasks"]]
+    said = {"kind": "defect", "task": tasks[0], "location": "a", "description": "b", "impact": "c", "example": "d"}
+    answer = {
+        "coverage": [
+            {"task": t, "verdict": "refuted" if t == tasks[0] else "held", "checked": "x", "evidence": read} for t in tasks
+        ],
+        "concerns": [{**said, "evidence": read, "next_check": "e"}],
+    }
+    (here / "answer.json").write_text(json.dumps(answer), encoding="utf-8")
+    (here / "hold").unlink()
+    review = reviews.ended(audit)
+    assert (review["counts"]["defects"], review["saves"][0]["state"]) == (1, "saved")
+
+    (here / "unavailable").touch()
+    reviews.service._capability = None
+    assert reviews.ask("GET", "/reviews/capability")[1] == {"state": "unavailable", "reason": "no_login"}
+
+
+def test_an_attempt_that_failed_has_no_report_and_no_finding(reviews: Reviews) -> None:
+    reviews.bench.prints("not what a client prints")
+    reviews.turn()
+    review = reviews.reviewed()
+    assert (review["state"], review["reason"]) == ("incomplete", "client_error")
+    assert reviews.store.finish(review["id"], NoReportEnd("timeout")).changed is False
+    assert reviews.findings() == []

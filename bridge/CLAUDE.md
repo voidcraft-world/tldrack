@@ -340,7 +340,7 @@ Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `te
 
 ## The reviewer
 
-`tldrack/reviewer.py` has a model challenge a finished turn's claims from pinned evidence, and return only a report (wire: `schemas/src/reviews.ts`). No route calls it yet, and it is `unavailable` until the operator approves a login. The process: owned by `tldrack/review_sandbox.py` — see the note there. **Never loosen its profile or start the client without it.** A client release outside `PROVEN_CLIENTS` waits until somebody proves it. After a change to either module run both test files on a Mac: CI has no Seatbelt.
+A model challenges a finished turn's claims from pinned evidence, and returns only a report (wire: `schemas/src/reviews.ts`). `POST /reviews/action` is the operator's, behind the decision secret; only `GET /reviews?id=` serves a report. The order of a start and of its saves: owned by `tldrack/review_service.py` — see the note there. It is `unavailable` until the operator approves a login. The process: owned by `tldrack/review_sandbox.py` — see the note there. **Never loosen its profile or start the client without it.** A client release outside `PROVEN_CLIENTS` waits until somebody proves it. After a change to it or `reviewer.py` run both test files on a Mac: CI has no Seatbelt.
 
 ## Agent ops and the session ledger
 

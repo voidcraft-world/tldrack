@@ -250,6 +250,31 @@ flowchart TD
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
+## Reviews
+
+The operator has one finished turn challenged by a model that can only return a report. Nothing else starts one. The
+report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
+ones can be saved later without running the reviewer again. Until the operator approves a login, every start is refused.
+
+```mermaid
+flowchart TD
+    page["The operator's page<br/>offer · start · cancel · rerun · retry save"]
+    route["/reviews (bridge)<br/>loopback, no-store, no session's door"]
+    service["ReviewService<br/>reserve → pin → send → report → findings"]
+    evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>read twice, digests checked again"]
+    reviewer["The reviewer<br/>a sandboxed Claude client: no tools, no tmux<br/>its hooks are ignored"]
+    store["ReviewStore (rack.sqlite)<br/>one attempt, one report or a reason"]
+    findings["FindingStore (rack.sqlite)<br/>stable audit and concern ids"]
+    page -->|"POST /reviews/action, with the decision secret"| route
+    page -->|"GET /reviews · capability · offer · status"| route
+    route --> service
+    service --> evidence -->|"the packet, on stdin"| reviewer
+    reviewer -->|"a strict answer, on stdout"| service
+    service -->|"first: the whole report"| store
+    service -->|"then: each confirmed defect"| findings
+    findings -->|"a receipt, or why it is unsaved"| store
+```
+
 ## Script runner
 
 An experimental way for an agent to make several rack calls in one Node script and keep only what they add up

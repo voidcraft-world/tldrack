@@ -1,10 +1,11 @@
 /**
- * Journey: a finished turn is challenged. The bridge that has no reviews grows no control. With them, REVIEW reached by
+ * Journey: a finished turn is challenged. The sealed rack's own bridge has no approved reviewer: the page says why, and
+ * has nothing to start. With one, REVIEW reached by
  * the keyboard on a desk and by a finger on a phone asks about the same session; the scope, the model and the extra usage
  * are read before START; two quick presses start one review; its report, whose text is hostile, is drawn as text; and it
  * is still there once the session is closed. Through all of it nothing was typed into the session's terminal.
  *
- * `/reviews` IS ANSWERED HERE, from the schemas' own fixture: no model is called. Everything else is the sealed rack's.
+ * AFTER THAT `/reviews` IS ANSWERED HERE, from the schemas' own fixture: no model is called. Everything else is the sealed rack's.
  * `/snapshot` is its own too, less the row's profile, since a shell stands in for the agent and a shell has no REVIEW.
  *
  * The planted breaks: `sending` taken out of `locked` in `ReviewPanel.vue` and out of `send` in `review-client.ts` fails
@@ -89,11 +90,16 @@ describe('a finished turn is challenged', () => {
     });
     after(stop_rack);
 
-    test('a bridge from before the routes grows no control', async () => {
+    test('a bridge with no approved reviewer says why, and has nothing to start', async () => {
         desk = await open_rack();
         await session_row(desk, SESSION).waitFor({ timeout: UI_TIMEOUT_MS });
-        await eventually('the bridge is asked and has no such route', async () => (await desk.evaluate(() => performance.getEntriesByType('resource').some(({ name }) => name.endsWith('/reviews/capability')))));
-        assert.equal(await desk.locator('.reviews, .row__btn--review').count(), 0);
+        const section = desk.locator('.reviews');
+        const head = section.locator('.reviews__head', { hasText: 'cannot run' });
+        await head.click({ timeout: UI_TIMEOUT_MS });
+        await section.getByRole('status').filter({ hasText: /sandbox|client|login/ }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await section.getByText('None yet.').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await section.getByRole('button', { name: 'START REVIEW' }).count(), 0);
+        await head.click();
         await eventually('the prompt is drawn', async () => (await pane_now()).some((line) => line.trim() !== ''));
         pane = await pane_now();
     });

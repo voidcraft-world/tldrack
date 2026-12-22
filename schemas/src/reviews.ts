@@ -1,8 +1,8 @@
 /**
  * Reviews: the wire of `/reviews`, where the operator has one finished turn challenged by a reviewer that can only
  * return a report. This file owns the shapes, the bounds and the rules between them; the bridge owns the evidence, the
- * isolated launch and the store, and must hold the same bounds (a Python twin: pin it in tests/twins.test.ts when it is
- * written). One set of invented audits defines the behavior for every reader and writer: tests/fixtures/reviews.json.
+ * isolated launch and the store, and holds the same bounds (its Python twins are pinned in tests/twins.test.ts, and
+ * `bridge/tests/test_review_routes.py` replays the requests). One set of invented audits defines the behavior for every reader and writer: tests/fixtures/reviews.json.
  *
  * - **What is reviewed** is a `target`: one lineage, one conversation, one finished turn, one scope, one commit or
  *   digest. The bridge offers it, the page sends it back unchanged, and the bridge refuses one that no longer matches
