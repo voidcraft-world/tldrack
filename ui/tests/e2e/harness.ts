@@ -647,7 +647,16 @@ interface KnownFinding {
     path: string;
 }
 
-const KNOWN_FINDINGS: readonly KnownFinding[] = [];
+const KNOWN_FINDINGS: readonly KnownFinding[] = [
+    {
+        id: 'reviews-route-missing',
+        why: 'the page asks whether the bridge can review, and this bridge has no such route yet',
+        removed_by: 'findings-and-review plan, step 3.6 (the bridge serves /reviews)',
+        method: 'GET',
+        status: 404,
+        path: '/reviews/capability',
+    },
+];
 
 /** The console error a browser raises for an answer of 400 or more; its location is the resource. */
 const LOAD_ERROR_RE = /^Failed to load resource: the server responded with a status of (\d{3}) /;

@@ -1,0 +1,79 @@
+/**
+ * What the sections that read a bounded page at a time share (`findings-client.ts`, `review-client.ts`): one press
+ * parsed, one checked read, and how a page folds into those already held. When to ask, and which answers are too late to use, stay each
+ * section's own.
+ *
+ * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
+ */
+import type { z } from 'zod';
+
+import type { FetchImpl } from './worktree-client.ts';
+
+const READ_TIMEOUT_MS = 2500;
+
+export type Answer<T> =
+    | { kind: 'ok'; reply: T }
+    /** 404: a bridge from before the route. */
+    | { kind: 'missing' }
+    /** Any other refusal, its body unread. */
+    | { kind: 'refused'; status: number; body: unknown }
+    | { kind: 'failed'; error: string };
+
+/** A rack action's JSON value as one of a section's commands; null for anything else. */
+export function parse_command<T>(value: unknown, schema: z.ZodType<T>): T | null {
+    if (typeof value !== 'string') return null;
+    try {
+        const parsed = schema.safeParse(JSON.parse(value));
+        return parsed.success ? parsed.data : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Never throws. */
+export async function read_checked<T>(url: string, schema: z.ZodType<T>, fetch_impl: FetchImpl): Promise<Answer<T>> {
+    let response: Response;
+    try {
+        response = await fetch_impl(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    } catch {
+        return { kind: 'failed', error: 'the bridge did not answer' };
+    }
+    if (response.status === 404) return { kind: 'missing' };
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return { kind: 'refused', status: response.status, body };
+    const parsed = schema.safeParse(body);
+    return parsed.success
+        ? { kind: 'ok', reply: parsed.data }
+        : { kind: 'failed', error: 'the bridge sent an answer this page cannot read' };
+}
+
+/** Items newest first and the cursor for older ones (null: none). `place` is the number the cursor is in. */
+export interface Pages<T> {
+    readonly items: readonly T[];
+    readonly next_before: number | null;
+}
+
+export const NO_PAGES: Pages<never> = { items: [], next_before: null };
+
+/**
+ * A reread from the newest. It replaces what it covers and keeps the older items already loaded, unless it stops
+ * above everything held: then items between the two were never read, and MORE starts again from its cursor.
+ */
+export function fold_head<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
+    const cut = reply.next_before;
+    const [newest] = held.items;
+    if (cut === null || newest === undefined || place(newest) < cut) return reply;
+    const older = held.items.filter((item) => place(item) < cut);
+    return older.length === 0 ? reply : { items: [...reply.items, ...older], next_before: held.next_before };
+}
+
+/** The page MORE asked for. A reread may have landed first, so only what lies past the cursor held now is new. */
+export function fold_tail<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
+    const cursor = held.next_before;
+    if (cursor === null) return held;
+    const next = reply.next_before;
+    return {
+        items: [...held.items, ...reply.items.filter((item) => place(item) < cursor)],
+        next_before: next === null ? null : Math.min(next, cursor),
+    };
+}

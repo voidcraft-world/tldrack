@@ -62,6 +62,7 @@ import type { MemoryRecord } from '@tldrack/schemas/shared-memory.ts';
 
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
 import { watch_page_return } from './page-return.ts';
+import { NO_PAGES, fold_head, fold_tail, parse_command, read_checked, type Pages } from './paged-reads.ts';
 import { create_memory_switch } from './shared-memory-client.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
@@ -69,8 +70,6 @@ import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './wo
 export const FINDINGS_FOLDED_POLL_MS = 15_000;
 /** How often an open, visible one rereads what it shows. */
 export const FINDINGS_OPEN_POLL_MS = 5_000;
-
-const READ_TIMEOUT_MS = 2500;
 
 /** An error sentence, as drawn. */
 const ERROR_CHARS = 200;
@@ -166,13 +165,7 @@ export type FindingsCommand = z.infer<typeof findings_command_schema>;
 
 /** The rack action's JSON value, re-validated on every hop; null for anything else. */
 export function parse_findings_command(value: unknown): FindingsCommand | null {
-    if (typeof value !== 'string') return null;
-    try {
-        const parsed = findings_command_schema.safeParse(JSON.parse(value));
-        return parsed.success ? parsed.data : null;
-    } catch {
-        return null;
-    }
+    return parse_command(value, findings_command_schema);
 }
 
 // ── one read ─────────────────────────────────────────────────────────────────
@@ -194,22 +187,10 @@ function refusal(status: number, body: unknown): { code?: FindingRefusal; error:
 
 /** Never throws. */
 async function read<T>(url: string, schema: z.ZodType<T>, fetch_impl: FetchImpl): Promise<Read<T>> {
-    let response: Response;
-    try {
-        response = await fetch_impl(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
-    } catch {
-        return { kind: 'failed', error: 'the bridge did not answer' };
-    }
-    if (response.status === 404) return { kind: 'missing' };
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-        const { code, error } = refusal(response.status, body);
-        return { kind: code === 'off' ? 'off' : 'failed', error };
-    }
-    const parsed = schema.safeParse(body);
-    return parsed.success
-        ? { kind: 'ok', reply: parsed.data }
-        : { kind: 'failed', error: 'the bridge sent an answer this page cannot read' };
+    const answer = await read_checked(url, schema, fetch_impl);
+    if (answer.kind !== 'refused') return answer;
+    const { code, error } = refusal(answer.status, answer.body);
+    return { kind: code === 'off' ? 'off' : 'failed', error };
 }
 
 function count_of(result: Read<FindingCounts>): FindingsCount {
@@ -217,41 +198,10 @@ function count_of(result: Read<FindingCounts>): FindingsCount {
     return result.kind === 'missing' ? { status: 'missing' } : { status: 'failed', error: result.error };
 }
 
-// ── paging ───────────────────────────────────────────────────────────────────
-
-/** Items newest first and the cursor for older ones (null: none), of findings by `seq` or of history by `rev`. */
-interface Pages<T> {
-    readonly items: readonly T[];
-    readonly next_before: number | null;
-}
-
-const NO_PAGES: Pages<never> = { items: [], next_before: null };
+// ── paging: owned by `paged-reads.ts` ────────────────────────────────────────
 
 const by_seq = (finding: FindingRecord): number => finding.seq;
 const by_rev = (entry: FindingEntry): number => entry.rev;
-
-/**
- * A reread from the newest. It replaces what it covers and keeps the older items already loaded, unless it stops
- * above everything held: then items between the two were never read, and MORE starts again from its cursor.
- */
-function fold_head<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
-    const cut = reply.next_before;
-    const [newest] = held.items;
-    if (cut === null || newest === undefined || place(newest) < cut) return reply;
-    const older = held.items.filter((item) => place(item) < cut);
-    return older.length === 0 ? reply : { items: [...reply.items, ...older], next_before: held.next_before };
-}
-
-/** The page MORE asked for. A reread may have landed first, so only what lies past the cursor held now is new. */
-function fold_tail<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
-    const cursor = held.next_before;
-    if (cursor === null) return held;
-    const next = reply.next_before;
-    return {
-        items: [...held.items, ...reply.items.filter((item) => place(item) < cursor)],
-        next_before: next === null ? null : Math.min(next, cursor),
-    };
-}
 
 // ── one action ───────────────────────────────────────────────────────────────
 
