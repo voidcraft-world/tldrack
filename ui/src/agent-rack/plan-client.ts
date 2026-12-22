@@ -17,6 +17,7 @@
  */
 import type { LeadRun, LeadState, LeadStep, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import {
+    PLAN_KEY,
     plan_ask_response_schema,
     synced_plan_schema,
     type PlanAskRequest,
@@ -137,17 +138,20 @@ export async function post_plan_ask(
     }
 }
 
-/** FORGET: drop a plan from the rack's list. Its file is not touched, and the next `tldrack plan` verb brings it back. */
-export async function post_plan_forget(
+export type PlanVerbResult = { ok: boolean; error?: string };
+
+/** One press on a mirrored plan, named by its key. */
+async function post_plan_verb(
     base_url: BaseUrl,
-    key: string,
+    path: string,
+    request: { key: string; completed?: boolean },
     fetch_impl: FetchImpl = (...args) => local_fetch(...args)
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<PlanVerbResult> {
     try {
-        const response = await fetch_impl(base_url('/plan/forget'), {
+        const response = await fetch_impl(base_url(path), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key }),
+            body: JSON.stringify(request),
             signal: AbortSignal.timeout(VERB_TIMEOUT_MS),
         });
         if (response.ok) return { ok: true };
@@ -156,6 +160,64 @@ export async function post_plan_forget(
     } catch {
         return { ok: false, error: 'the bridge did not answer' };
     }
+}
+
+/** FORGET: drop a plan from the rack's list. Its file is not touched, and the next `tldrack plan` verb brings it back. */
+export function post_plan_forget(base_url: BaseUrl, key: string, fetch_impl?: FetchImpl): Promise<PlanVerbResult> {
+    return post_plan_verb(base_url, '/plan/forget', { key }, fetch_impl);
+}
+
+/** One MARK COMPLETE or REOPEN: the state asked for, never a toggle, so a press delivered twice lands on one answer. */
+export interface PlanCompleteRequest {
+    key: string;
+    completed: boolean;
+}
+
+/** The `'plan_complete'` action's `value`, or null for anything else: it crossed a transport. */
+export function parse_plan_complete(value: unknown): PlanCompleteRequest | null {
+    if (typeof value !== 'string') return null;
+    try {
+        const { key, completed } = (JSON.parse(value) ?? {}) as { key?: unknown; completed?: unknown };
+        return typeof key === 'string' && PLAN_KEY.test(key) && typeof completed === 'boolean' ? { key, completed } : null;
+    } catch {
+        return null;
+    }
+}
+
+/** MARK COMPLETE and REOPEN: the operator's mark, kept by the bridge. Owned by `bridge/tldrack/plans.py` — see the note there. */
+export function post_plan_complete(
+    base_url: BaseUrl,
+    { key, completed }: PlanCompleteRequest,
+    fetch_impl?: FetchImpl
+): Promise<PlanVerbResult> {
+    return post_plan_verb(base_url, '/plan/complete', { key, completed }, fetch_impl);
+}
+
+/** Why a press did not land, for the page that sent it. */
+export function plan_complete_refusal({ completed }: PlanCompleteRequest, error: string | undefined): string {
+    return `Plan not ${completed ? 'marked complete' : 'reopened'}: ${error ?? 'the bridge refused'}`;
+}
+
+/** What a rack payload owner hands `handle_plan_action`. */
+export interface PlanActionDeps {
+    base_url: BaseUrl;
+    launch_notice: { show: (message: string) => void };
+    /** Re-read `/plans`, so a press shows at once rather than a poll later. */
+    tick_plans: () => void;
+    fetch_impl?: FetchImpl;
+}
+
+/** `'plan_complete'`, for any rack payload owner. False for any other action, like `lead-client.ts::handle_lead_action`. */
+export function handle_plan_action(action: string, value: unknown, deps: PlanActionDeps): boolean {
+    if (action !== 'plan_complete') return false;
+    const request = parse_plan_complete(value);
+    if (request) {
+        void post_plan_complete(deps.base_url, request, deps.fetch_impl).then((result) => {
+            if (!result.ok) deps.launch_notice.show(plan_complete_refusal(request, result.error));
+            deps.tick_plans();
+        });
+    }
+    return true;
 }
 
 // ── which plan a row follows ────────────────────────────────────────────────
@@ -258,6 +320,16 @@ export interface PlanCardModel {
     run: { id: string; title: string; closed: number; total: number } | null;
     /** The run whose reviews the card shows (`PlanReviews.vue`); null when there is none. */
     reviewed: ReviewedRun | null;
+    /** Epoch seconds of the operator's MARK COMPLETE, or null. */
+    completed_at: number | null;
+    /** What the card's button asks for: true MARK COMPLETE, false REOPEN. Null draws none: a bridge that keeps no
+     *  mark, or a plan whose every step is done already. */
+    offers_completed: boolean | null;
+}
+
+/** Every step the plan owes is done. */
+export function steps_done({ view: { progress } }: Pick<SyncedPlan, 'view'>): boolean {
+    return progress.owed > 0 && progress.done >= progress.owed;
 }
 
 /** A LEAD whose document is not a tldrack plan: the run's own steps, and how to get the chart. */
@@ -348,7 +420,9 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
         (step) =>
             step.status === 'doing' || (step.run && step.run.state !== 'closed' && step.run.state !== 'abandoned' && step.status !== 'done')
     );
-    const ready = steps.filter((step) => step.status === 'ready' && !moving.includes(step));
+    const completed_at = plan.completed_at ?? null;
+    // Nothing is left to start on a plan the operator called complete; work still moving on it is shown.
+    const ready = completed_at !== null ? [] : steps.filter((step) => step.status === 'ready' && !moving.includes(step));
     const ordered = [...moving.filter((step) => step.run?.own), ...moving.filter((step) => !step.run?.own), ...ready];
     return {
         kind: 'plan',
@@ -363,6 +437,8 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
         more: Math.max(0, ordered.length - NOW_SHOWN),
         run: run && progress ? { id: run.id, title: run.title, closed: progress.closed, total: progress.total } : null,
         reviewed,
+        completed_at,
+        offers_completed: completed_at !== null ? false : plan.completed_at === undefined || steps_done(plan) ? null : true,
     };
 }
 

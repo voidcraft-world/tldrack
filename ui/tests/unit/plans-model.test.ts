@@ -88,6 +88,15 @@ describe('the PLANS page', () => {
         assert.equal(tiles.finished[0]!.pushed, '9 d ago');
     });
 
+    test('a plan the operator marked complete is finished whatever its steps say, until it is reopened', () => {
+        const groups = (completed_at: number | null) => {
+            const tiles = plan_tiles({ plans: [synced(A, '/work/a.html', { completed_at }), { ...finished(B, '/work/b.html'), completed_at: null }] }, null, [], NOW);
+            return [tiles.running.map((tile) => tile.file), tiles.finished.map((tile) => tile.file)];
+        };
+        assert.deepEqual(groups(NOW), [[], ['a.html', 'b.html']]);
+        assert.deepEqual(groups(null), [['a.html'], ['b.html']]);
+    });
+
     test('matches part of a title or any path segment without changing the original order', () => {
         const first = synced(A, '/work/first/docs/plans/load.html');
         const second = synced(B, '/work/second/docs/plans/load.html');

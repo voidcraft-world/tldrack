@@ -170,7 +170,7 @@ import LeadDecisionsCard from './LeadDecisionsCard.vue';
 import PlanCard from './PlanCard.vue';
 import PlanPick from './PlanPick.vue';
 import { addressed_review } from './review-basics.ts';
-import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
+import { followed_plan, plan_card, type PlanCard as PlanCardView, type PlanCompleteRequest } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
     held_label,
@@ -1442,6 +1442,9 @@ const plan_pick = computed<boolean>(() => {
     const row = data?.focused ? data.sessions.find((session) => session.session === data.focused) : undefined;
     return !!data?.plans && !!row?.lead && !row.lead.run && !plan_view.value;
 });
+function complete_plan(request: PlanCompleteRequest): void {
+    send('plan_complete', undefined, JSON.stringify(request));
+}
 function send_decision(request: DecisionRequest): void {
     send('lead_decision', undefined, JSON.stringify(request));
 }
@@ -3324,7 +3327,13 @@ onUnmounted(() => {
                          step is a thing to act on and has to be reachable everywhere; a plan is a
                          readout, and the session list is not where the operator wants it. -->
                         <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
-                            <PlanCard :card="plan_view" :origin="bridge_origin()" :reviews_at="payload?.reviews ? '' : undefined" />
+                            <PlanCard
+                                :card="plan_view"
+                                :origin="bridge_origin()"
+                                :reviews_at="payload?.reviews ? '' : undefined"
+                                :frozen="frozen"
+                                @complete="complete_plan"
+                            />
                         </Teleport>
                         <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
                             <PlanPick />

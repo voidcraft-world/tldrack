@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * PLANS: every plan the rack knows, in one place, with the three things an operator does to one.
+ * PLANS: every plan the rack knows, in one place, with the four things an operator does to one.
  *
  * - **Look**: each plan is drawn by the same card the rack's canvas pane uses (`PlanCard.vue`), so its
  *   count, chart and who-holds-what read the same here. The title opens the plan's own page.
@@ -11,6 +11,8 @@
  *   `agent-rack/launch-fork.ts` — see the note there). While they have adversarial review on, RUN AS also offers reviews
  *   for that one run, none chosen (`LaunchReviews.vue`). With any chosen the second press starts nothing: it asks for a
  *   third, under exactly what may run and the most it can use, and any change to that takes the question back.
+ * - **Finish**: the card's MARK COMPLETE moves a plan to DONE whatever its steps say, and REOPEN brings it
+ *   back. One press each: it is undone the same way, and nothing starts or stops.
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
  *   owns the words, why this page cannot choose them, and why the two doors differ) to an agent.
  *   By default to a NEW SESSION, started in one of the saved launch directories with the request as
@@ -36,7 +38,16 @@ import { read_feature_switch } from '../agent-rack/feature-switch.ts';
 import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
 import type { ReviewOwner } from '../agent-rack/review-client.ts';
-import { fetch_plans_state, post_plan_ask, post_plan_forget, type PlansState } from '../agent-rack/plan-client.ts';
+import {
+    fetch_plans_state,
+    plan_complete_refusal,
+    post_plan_ask,
+    post_plan_complete,
+    post_plan_forget,
+    steps_done,
+    type PlanCompleteRequest,
+    type PlansState,
+} from '../agent-rack/plan-client.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -375,6 +386,19 @@ function run_as_title(choice: RunAs): string {
     return `${when} on the freest Claude or Codex account, on your default models`;
 }
 
+async function complete_plan(tile: PlanTile, request: PlanCompleteRequest): Promise<void> {
+    arm.disarm();
+    run_as.value = null;
+    const result = await post_plan_complete(base_url, request);
+    const done = request.completed
+        ? `Marked ${tile.file} complete. It is under DONE, where REOPEN brings it back.`
+        : `Reopened ${tile.file}.${steps_done(tile.plan) ? ' Every step is done, so it stays under DONE.' : ''}`;
+    notice.value = result.ok
+        ? { text: done, bad: false, copy: null }
+        : { text: plan_complete_refusal(request, result.error), bad: true, copy: null };
+    void poll();
+}
+
 function forget_plan(tile: PlanTile): void {
     run_as.value = null;
     arm.press(`forget\u0000${tile.plan.key}`, () => {
@@ -556,7 +580,12 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
             <h2 class="plans__h fui-techtext">IN PROGRESS · {{ tiles.running.length }}</h2>
             <div class="plans__grid">
                 <article v-for="tile in tiles.running" :key="tile.plan.key" class="plans__tile">
-                    <PlanCard :card="tile.card" :origin="bridge_origin()" :reviews_at="reviews_on ? page(RACK_PAGE) : undefined" />
+                    <PlanCard
+                        :card="tile.card"
+                        :origin="bridge_origin()"
+                        :reviews_at="reviews_on ? page(RACK_PAGE) : undefined"
+                        @complete="complete_plan(tile, $event)"
+                    />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
                         ><span>pushed {{ tile.pushed }}</span>
@@ -651,7 +680,12 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
             <summary class="plans__h fui-techtext">DONE · {{ tiles.finished.length }}</summary>
             <div class="plans__grid">
                 <article v-for="tile in tiles.finished" :key="tile.plan.key" class="plans__tile">
-                    <PlanCard :card="tile.card" :origin="bridge_origin()" :reviews_at="reviews_on ? page(RACK_PAGE) : undefined" />
+                    <PlanCard
+                        :card="tile.card"
+                        :origin="bridge_origin()"
+                        :reviews_at="reviews_on ? page(RACK_PAGE) : undefined"
+                        @complete="complete_plan(tile, $event)"
+                    />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
                         ><span>pushed {{ tile.pushed }}</span>

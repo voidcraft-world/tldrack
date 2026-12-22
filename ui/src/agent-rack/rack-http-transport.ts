@@ -72,7 +72,7 @@ import { watch_page_return } from './page-return.ts';
 import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
-import { create_plans_poller } from './plan-client.ts';
+import { create_plans_poller, handle_plan_action } from './plan-client.ts';
 import { mounted_plugin_fetch } from './plugin-poller.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { RemoteConfig } from './rack-remote.ts';
@@ -701,6 +701,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             }
             // LAUNCH › LEAD and the DECISIONS card's verbs, session-less — `lead-client.ts`.
             if (handle_lead_action(action, value, lead_deps)) return;
+            // The PLAN card's MARK COMPLETE and REOPEN, session-less: `plan-client.ts`.
+            if (handle_plan_action(action, value, { base_url: url, launch_notice, tick_plans: () => void plans.tick() })) return;
             if (action === 'worktree') {
                 void make_worktree(value);
                 return;
