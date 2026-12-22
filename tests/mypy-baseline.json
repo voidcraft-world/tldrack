@@ -57,7 +57,6 @@
   "plugins/agent-canvas/agent_canvas/desk.py": 13,
   "plugins/agent-canvas/agent_canvas/doc.py": 2,
   "plugins/claude-skills/claude_skills/link.py": 2,
-  "plugins/claude-skills/claude_skills/run.py": 12,
   "plugins/coordinator/coordinator/plugin.py": 16,
   "plugins/coordinator/coordinator/rank.py": 1,
   "plugins/coordinator/coordinator/store.py": 1,
