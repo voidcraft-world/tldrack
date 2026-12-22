@@ -181,6 +181,13 @@ class Reviews:
             time.sleep(0.01)
         return found
 
+    def until_fresh(self, audit: str, state: str) -> None:
+        """A look runs beside the answer that asked for it: a later status says what it found."""
+        deadline = time.monotonic() + WAIT
+        while self.status(audit)["freshness"]["state"] != state:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
     def ended(self, audit: str) -> dict:
         """The audit once its thread is done: its saves were tried and its freshness was looked at."""
         self.until(audit, "complete", "incomplete")
@@ -561,21 +568,84 @@ def test_a_poll_never_reads_the_work_and_a_report_read_does_so_once_a_minute(rev
     assert asked == []
     now += review_service.FRESHNESS_SECONDS + 1
     for _ in range(3):
-        assert reviews.ask("GET", f"/reviews?id={audit}")[1]["review"]["freshness"]["state"] == "stale"
+        assert reviews.ask("GET", f"/reviews?id={audit}")[1]["report"] is not None
+    reviews.until_fresh(audit, "stale")
+    assert reviews.ask("GET", f"/reviews?id={audit}")[1]["review"]["freshness"]["state"] == "stale"
     assert len(asked) == 1
+
+
+def test_a_report_does_not_wait_for_a_slow_look_at_the_work(reviews: Reviews, monkeypatch) -> None:
+    agent = reviews.turn()
+    audit = reviews.reviewed()["id"]
+    reviews.turn("line XX", agent=agent)
+    looking, go = threading.Event(), threading.Event()
+    real = review_service.check_freshness
+
+    def slow(*args):
+        looking.set()
+        assert go.wait(WAIT)
+        return real(*args)
+
+    monkeypatch.setattr(review_service, "check_freshness", slow)
+    reviews.service._checked.clear()
+    detail = reviews.ask("GET", f"/reviews?id={audit}")[1]
+    assert looking.wait(WAIT)
+    assert detail["report"] is not None and detail["review"]["freshness"]["state"] == "current"
+    assert reviews.status(audit)["freshness"]["state"] == "current", "nor does a poll"
+    go.set()
+    reviews.until_fresh(audit, "stale")
+
+
+@pytest.mark.parametrize("lineage", [A, "f0f0f0f0-0000-4000-8000-00000000000f"], ids=["an offer", "a refusal"])
+def test_offers_asked_for_at_once_share_one_reading(reviews: Reviews, monkeypatch, lineage: str) -> None:
+    reviews.turn()
+    alone = reviews.ask("GET", f"/reviews/offer?lineage={lineage}")
+    reading, go, answers, read = threading.Event(), threading.Event(), [], []
+    real_read, real_wait, waiting = review_service.resolve_target, review_service.Future.result, threading.Semaphore(0)
+
+    def slow(sources, asked, latest):
+        read.append(asked)
+        reading.set()
+        assert go.wait(WAIT)
+        return real_read(sources, asked, latest)
+
+    def result(self, timeout=None):
+        waiting.release()
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(review_service, "resolve_target", slow)
+    monkeypatch.setattr(review_service.Future, "result", result)
+    threads = [
+        threading.Thread(target=lambda: answers.append(reviews.ask("GET", f"/reviews/offer?lineage={lineage}"))) for _ in range(3)
+    ]
+    threads[0].start()
+    assert reading.wait(WAIT)
+    for thread in threads[1:]:
+        thread.start()
+    for _ in threads[1:]:
+        assert waiting.acquire(timeout=WAIT), "it waits for the reading that is out"
+    go.set()
+    for thread in threads:
+        thread.join(WAIT)
+    assert (answers, read) == ([alone] * 3, [lineage])
+    assert reviews.ask("GET", f"/reviews/offer?lineage={lineage}") == alone and len(read) == 2, "the next one reads again"
 
 
 def test_a_report_is_read_when_its_freshness_cannot_be(reviews: Reviews, monkeypatch) -> None:
     reviews.turn()
     audit = reviews.reviewed()["id"]
 
+    looked = threading.Event()
+
     def broken(*_args: object) -> dict:
+        looked.set()
         raise RuntimeError("no transcript")
 
     monkeypatch.setattr(review_service, "check_freshness", broken)
     reviews.service._checked.clear()
     detail = reviews.ask("GET", f"/reviews?id={audit}")[1]
-    assert detail["report"] is not None and detail["review"]["freshness"]["state"] == "current"
+    assert detail["report"] is not None and looked.wait(WAIT)
+    assert reviews.status(audit)["freshness"]["state"] == "current"
 
 
 # ── Cancel, stop, and what comes late ─────────────────────────────────────────────────────────────────────────

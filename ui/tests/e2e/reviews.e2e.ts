@@ -62,8 +62,10 @@ async function with_reviews(page: Page): Promise<void> {
         (url) => url.pathname === '/reviews' || url.pathname.startsWith('/reviews/'),
         async (route: Route) => {
             const { pathname, searchParams } = new URL(route.request().url());
-            // Slow enough that a second press lands while the first is out.
-            if (route.request().method() === 'POST') await new Promise((go) => setTimeout(go, 400));
+            // A POST slow enough that a second press lands while the first is out, and an offer slower than a page's other reads
+            // may be (paged-reads.ts), as a long transcript on a busy machine is.
+            const slow_ms = route.request().method() === 'POST' ? 400 : pathname === '/reviews/offer' ? 3_500 : 0;
+            if (slow_ms) await new Promise((go) => setTimeout(go, slow_ms));
             await route.fulfill({ json: answer(pathname, searchParams, route.request().postDataJSON()) });
         },
     );
@@ -111,6 +113,7 @@ describe('a finished turn is challenged', () => {
         await review.focus();
         await desk.keyboard.press('Enter');
         const section = desk.locator('.reviews');
+        await section.getByText('reading what can be reviewed…').waitFor({ timeout: UI_TIMEOUT_MS });
         await section.getByText('at most 5 turns, 3:00 minutes and $2.00').waitFor({ timeout: UI_TIMEOUT_MS });
         assert.match(await section.locator('.reviews__scope').innerText(), /The whole finished turn · commit c0c0c0c0c0 · 2 claims/);
         assert.equal(await desk.evaluate(() => document.activeElement?.className), 'reviews__title', 'the press took the keyboard to what it opened');

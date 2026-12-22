@@ -30,11 +30,16 @@ export function parse_command<T>(value: unknown, schema: z.ZodType<T>): T | null
     }
 }
 
-/** Never throws. */
-export async function read_checked<T>(url: string, schema: z.ZodType<T>, fetch_impl: FetchImpl): Promise<Answer<T>> {
+/** Never throws. `timeout_ms` is for a read the bridge does real work for. */
+export async function read_checked<T>(
+    url: string,
+    schema: z.ZodType<T>,
+    fetch_impl: FetchImpl,
+    timeout_ms = READ_TIMEOUT_MS
+): Promise<Answer<T>> {
     let response: Response;
     try {
-        response = await fetch_impl(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+        response = await fetch_impl(url, { signal: AbortSignal.timeout(timeout_ms) });
     } catch {
         return { kind: 'failed', error: 'the bridge did not answer' };
     }

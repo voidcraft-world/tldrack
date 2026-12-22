@@ -16,6 +16,8 @@
  * that takes the focus, a rename or a new turn moves nothing under the button. START sends back the very target that was
  * drawn, and only while it is still the one held. Work that moved is the bridge's 409, which brings the offer as it is
  * now; the operator presses again. Only "the turn is not over" is asked again by itself, since it offers nothing to press.
+ * It can take the bridge REVIEWS_WORK_TIMEOUT_MS, so it is out on its own: the polls go on beside it, and one is out for a
+ * session at a time.
  *
  * ONE PRESS, ONE REVIEW. One action is out at a time, and a target that already has a review is never started again:
  * the review it has is shown instead. A 403, which stored nothing, is sent again once with a fresh secret
@@ -77,6 +79,8 @@ import { poller_io, type BaseUrl, type PollerIoDeps } from './worktree-client.ts
 export const REVIEWS_REST_POLL_MS = 15_000;
 export const REVIEWS_OPEN_POLL_MS = 5_000;
 export const REVIEWS_RUNNING_POLL_MS = 2_000;
+/** How long the bridge has for an offer and for an action. Both read whole transcripts and run git, seconds on a busy machine. */
+export const REVIEWS_WORK_TIMEOUT_MS = 30_000;
 
 /** An error sentence, as drawn. */
 const ERROR_CHARS = 200;
@@ -288,6 +292,8 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
     /** The generation whose read is out, so a poll or a second press does not stack another. */
     let poll_out: number | null = null;
     let more_out: number | null = null;
+    /** The session whose offer is out. Its answer is for this very pick, however many polls went by. */
+    let offer_out: HeldSource | null = null;
     let timer: { handle: ReturnType<typeof setInterval>; ms: number } | null = null;
     let disposed = false;
 
@@ -301,8 +307,8 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
 
     // ── reads ────────────────────────────────────────────────────────────────
 
-    async function read<T>(route: string, query: string, schema: z.ZodType<T>): Promise<Read<T>> {
-        const answer = await read_checked(deps.base_url(query === '' ? route : `${route}?${query}`), schema, do_fetch);
+    async function read<T>(route: string, query: string, schema: z.ZodType<T>, timeout_ms?: number): Promise<Read<T>> {
+        const answer = await read_checked(deps.base_url(query === '' ? route : `${route}?${query}`), schema, do_fetch, timeout_ms);
         return answer.kind === 'refused' ? { kind: 'failed', error: refusal(answer.status, answer.body).error } : answer;
     }
 
@@ -317,7 +323,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
     }
 
     async function read_offer(lineage: string): Promise<Read<ReviewOffer>> {
-        const result = await read(REVIEWS_OFFER_ROUTE, reviews_query({ lineage }), review_offer_schema);
+        const result = await read(REVIEWS_OFFER_ROUTE, reviews_query({ lineage }), review_offer_schema, REVIEWS_WORK_TIMEOUT_MS);
         return only(result, (offer) => (offer_lineage(offer) ?? lineage) === lineage);
     }
 
@@ -473,21 +479,25 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         const { source = null, report = null } = now ?? {};
         // As many as are held, so a change shows in every row one page can carry.
         const limit = Math.min(Math.max(now?.pages.items.length ?? 0, REVIEWS_PAGE_DEFAULT), REVIEWS_PAGE_MAX);
-        const [everyone, own, offer, one] = await Promise.all([
+        if (source && wants_offer(source)) void ask_offer(source);
+        const [everyone, own, one] = await Promise.all([
             read_page(undefined, source === null ? limit : REVIEWS_PAGE_DEFAULT),
             source && read_page(source.lineage, limit),
-            source && wants_offer(source) ? read_offer(source.lineage) : null,
             report && next_report_read(report),
         ]);
-        if (!is_current(mine) || settle_missing([everyone, own, offer, one])) return;
+        if (!is_current(mine) || settle_missing([everyone, own, one])) return;
         if (everyone.kind === 'ok') {
             has_routes = true;
             note(everyone.reply.reviews);
             recent = everyone.reply.reviews.slice(0, REVIEWS_PAGE_DEFAULT);
         }
         if (now) settle_page(now, own ?? everyone, fold_head);
-        if (source && offer) settle_offer(source, offer);
         if (report && one) settle_report(report, one);
+        await read_named(mine);
+    }
+
+    /** The reviews an offer names that no page brought. */
+    async function read_named(mine: number): Promise<void> {
         const unread = unread_reviews();
         const statuses = await Promise.all(unread.map(read_status));
         if (!is_current(mine) || settle_missing(statuses)) return;
@@ -497,6 +507,22 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
             if (result.reply.review === null) gone.add(id);
             else note([result.reply.review]);
         });
+    }
+
+    async function ask_offer(source: HeldSource): Promise<void> {
+        if (offer_out === source) return;
+        offer_out = source;
+        const result = await read_offer(source.lineage);
+        if (offer_out === source) offer_out = null;
+        if (!may_ask() || panel?.source !== source) return;
+        const before = signature();
+        if (!settle_missing([result])) settle_offer(source, result);
+        sync_timer();
+        if (signature() === before) return;
+        deps.on_change();
+        const drawn = signature();
+        await read_named(generation);
+        if (!disposed && signature() !== drawn) deps.on_change();
     }
 
     const can_page = ({ status, pages }: HeldPanel): boolean => status === 'ready' && pages.next_before !== null;
@@ -550,7 +576,8 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         const sent = await with_decision_secret(
             decision_secret_cache(deps.base_url, do_fetch),
             // The secret was fetched first, and the rack may have gone away meanwhile.
-            async (secret) => (disposed ? null : post_with_secret(deps.base_url(REVIEWS_ACTION_ROUTE), action, secret, do_fetch)),
+            async (secret) =>
+                disposed ? null : post_with_secret(deps.base_url(REVIEWS_ACTION_ROUTE), action, secret, do_fetch, REVIEWS_WORK_TIMEOUT_MS),
             (result) => result?.status === 403
         );
         sending = null;

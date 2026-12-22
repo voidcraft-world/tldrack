@@ -27,8 +27,12 @@ bridge does not guess, and the operator can link the two. No report closes, reop
 A LATE ANSWER matches nothing. A cancel ends the attempt in the store first and stops the client after, so what the
 client still says finds an attempt that is over.
 
-FRESHNESS reads a transcript and runs git, so no list and no status asks for it: only the end of an attempt, and the
-read of one report, at most once every FRESHNESS_SECONDS. Whatever it says, the report stays one about its own revision.
+FRESHNESS reads a transcript and runs git, which can take seconds, so no list and no status asks for it, and no answer
+waits for it. The end of an attempt asks, and so does the read of one report, at most once every FRESHNESS_SECONDS: the
+report is served as it is stored, and a later status says what the look found. Whatever it says, the report stays one about its own revision.
+
+AN OFFER IS ONE READING of whole transcripts and git. Those who ask for a session's while it is being read share it: a page
+that gave up and asks again adds no work. A start reads for itself.
 
 A REVIEWER IS KNOWN BY ITS LAUNCH. Its client gets a session id minted here, and `/hook` drops a payload that carries one
 (`is_reviewer`): it is no session of the rack, and hears nothing a session hears.
@@ -44,6 +48,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 
@@ -139,6 +144,10 @@ class ReviewService:
         #: Every session id a reviewer was given. Kept: a hook can arrive after its process is gone.
         self._reviewers: set[str] = set()
         self._checked: dict[str, float] = {}
+        #: Held during a look at the work: many reports opened at once are looked at one by one.
+        self._looking = threading.Lock()
+        #: The offers being read now, by lineage.
+        self._offers: dict[str, Future[Json]] = {}
         self._capability_lock = threading.Lock()
         self._capability: tuple[float, Json] | None = None
 
@@ -206,10 +215,32 @@ class ReviewService:
 
     def offer(self, lineage: str) -> Json:
         """What of one session can be reviewed now."""
+        with self._lock:
+            reading = self._offers.get(lineage)
+            mine = reading is None
+            if reading is None:
+                reading = self._offers[lineage] = Future()
+        if mine:
+            self._read_offer(lineage, reading)
         try:
-            return resolve_target(self._sources, lineage, self._latest)
+            return reading.result()
         except EvidenceRefused as refused:
             raise _refusal(refused) from None
+
+    def _read_offer(self, lineage: str, reading: Future[Json]) -> None:
+        """Read it for everyone who waits, whatever comes of it. Who asks once this is over gets a reading of their own."""
+        said: Json | None = None
+        fault: BaseException | None = None
+        try:
+            said = resolve_target(self._sources, lineage, self._latest)
+        except BaseException as err:  # noqa: BLE001 — raised again by `result`, to each of them
+            fault = err
+        with self._lock:
+            del self._offers[lineage]
+        if fault is not None:
+            reading.set_exception(fault)
+        elif said is not None:
+            reading.set_result(said)
 
     def status(self, audit_id: str) -> Json:
         """One audit without a word of its report: what a page polls, so it reads one row and nothing else."""
@@ -220,11 +251,11 @@ class ReviewService:
         return self.store.history(lineage, limit=limit, before=before).wire()
 
     def detail(self, audit_id: str) -> Json:
-        """One audit and its report, with its freshness looked at again when that is due."""
-        found = self.store.status(audit_id)
-        if found is not None and found.over:
-            self._look_again(found)
-        return self.store.detail(audit_id).wire()
+        """One audit and its report, as they are stored. A look at its freshness that is due runs beside the answer."""
+        found = self.store.detail(audit_id)
+        if found.review is not None and found.review.over and self._look_due(audit_id):
+            threading.Thread(target=self._look, args=(audit_id,), name=f"review-look-{audit_id}", daemon=True).start()
+        return found.wire()
 
     # ── The operator's actions ──
 
@@ -345,7 +376,8 @@ class ReviewService:
         try:
             if self._attempt(audit, pinned, cancel):
                 self._save_defects(audit.id)
-                self._look_again(audit)
+                if self._look_due(audit.id):
+                    self._look(audit.id)
         except sqlite3.Error:
             pass  # what was stored stands: a defect not marked is unsaved, and an attempt left open is closed by `recover`
         finally:
@@ -395,18 +427,22 @@ class ReviewService:
                 self._stopping.wait(pause)
         return self.store.finish(audit_id, end).changed
 
-    def _look_again(self, audit: ReviewStatus) -> None:
-        """Ask whether the work moved, unless that was just asked. A report is worth reading without the answer."""
+    def _look_due(self, audit_id: str) -> bool:
+        """Whether nobody asked for FRESHNESS_SECONDS. Yes is said once: who hears it looks."""
         now = self._clock()
         with self._lock:
-            last = self._checked.get(audit.id)
+            last = self._checked.get(audit_id)
             if last is not None and now - last < FRESHNESS_SECONDS:
-                return
-            self._checked[audit.id] = now
+                return False
+            self._checked[audit_id] = now
+        return True
+
+    def _look(self, audit_id: str) -> None:
+        """Ask whether the work moved, and store the answer. A report is worth reading without it."""
         try:
-            # `target` is the attempt's for good. Its digest was pinned after `audit` was read, on the way to a launch.
-            stored = self._known(audit.id)
-            self.store.mark_freshness(audit.id, check_freshness(self._sources, stored.target, stored.evidence_digest))
+            with self._looking:
+                stored = self._known(audit_id)
+                self.store.mark_freshness(audit_id, check_freshness(self._sources, stored.target, stored.evidence_digest))
         except Exception:  # noqa: BLE001 — not known, so what was known stands
             return
 
