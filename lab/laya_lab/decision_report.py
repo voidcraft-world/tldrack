@@ -99,6 +99,7 @@ def evaluate(
         at = metrics.at_cut(ps, expected, threshold)
         results[label] = {
             "auc": metrics.auc(ps, expected),
+            "pr_auc": metrics.pr_auc(ps, expected),
             "brier": metrics.brier(ps, expected),
             "ece": metrics.ece(ps, expected),
             "fp": at["false_warnings"],
@@ -224,16 +225,16 @@ def table_lines(name: str, found: Mapping[str, Any]) -> list[str]:
     lines = ["", f"{name} · {whose} turns · {found['n']}, {found['positive']} {what} · ⚠️ cut {found['threshold']}"]
     win = dataset != "intent"
     head = f"{'misses':<29}{'NEEDS YOU misses':<29}{'skippable turns checked':<29}{'✅ under':<10}" if win else ""
-    lines.append(f"  {'system':<42}{head}{'AUC':<8}{'false':<7}{'missed':<8}" + ("the win rule" if win else ""))
+    lines.append(f"  {'system':<42}{head}{'AUC':<8}{'PR AUC':<8}{'false':<7}{'missed':<8}" + ("the win rule" if win else ""))
     for system, scores in found["scores"].items():
         if "skipped" in scores:
             lines.append(f"  {system:<42}skipped: {scores['skipped']}")
             continue
         verdict = scores.get("win_rule")
         shares = [share_text(verdict[key]) for key in ("misses", "needs_misses", "checked")] if verdict else []
-        ranked = "-" if scores["auc"] is None else f"{scores['auc']:.3f}"
+        ranked = "".join(f"{'-' if scores[key] is None else format(scores[key], '.3f'):<8}" for key in ("auc", "pr_auc"))
         drawn = f"{scores['check_at']:<10}" if verdict else ""
-        cells = "".join(f"{text:<29}" for text in shares) + f"{drawn}{ranked:<8}{scores['fp']:<7}{scores['fn']:<8}"
+        cells = "".join(f"{text:<29}" for text in shares) + f"{drawn}{ranked}{scores['fp']:<7}{scores['fn']:<8}"
         lines.append(f"  {system:<42}{cells}{standing(verdict) if verdict else ''}".rstrip())
     lines += [f"  {voter}: asked again, p moved by up to {moved}" for voter, moved in found.get("repeat_shift", {}).items()]
     return lines

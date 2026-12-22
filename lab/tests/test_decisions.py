@@ -1,5 +1,7 @@
 """All predictions, files and credentials here are synthetic. No network or model is required."""
 
+import contextlib
+import io
 import itertools
 import json
 import runpy
@@ -77,9 +79,6 @@ def wire(monkeypatch):
     monkeypatch.setattr(
         v.http.client, "HTTPSConnection", lambda host, timeout: fake if host == "openrouter.ai" else pytest.fail(host)
     )
-    monkeypatch.setattr(
-        v.http.client, "HTTPConnection", lambda host, port, timeout: fake if host == "127.0.0.1" else pytest.fail(host)
-    )
     monkeypatch.setattr(v.time, "sleep", lambda seconds: None)
     return fake
 
@@ -103,7 +102,49 @@ def config(voter, **over):
 
 KEV = {"name": "kev-4b", "kind": "kev", "size": "4b"}
 HOSTED = {"name": "hosted", "kind": "hosted", "model": "example/decision-v2"}
-KEV_CARD = (200, {"models": [{"run": "jaredpalmer/kev-4b@v1.0", "backend": "mlx", "dtype": "bf16", "device": "mps"}]})
+KEV_RUN = "jaredpalmer/kev-4b@abc"
+KEV_CARD = {"run": KEV_RUN, "backend": "mlx", "dtype": "bf16", "device": "mps"}
+
+
+class FakeKev:
+    """`kev_server.serve` and what it yields: a server that names `card` and gives `replies` in turn."""
+
+    url = "http://127.0.0.1:1"
+
+    def __init__(self):
+        self.run, self.card, self.replies, self.states, self.which, self.running = KEV_RUN, KEV_CARD, [], [], [], False
+
+    @contextlib.contextmanager
+    def serve(self, base, which):
+        self.which.append(which)
+        self.running = True
+        try:
+            yield self
+        finally:
+            self.running = False
+
+    def open(self, url, timeout):
+        assert self.running and url == f"{self.url}/v1/models"
+        return io.BytesIO(json.dumps({"models": [self.card]}).encode())
+
+    def router(self):
+        return self
+
+    def predict(self, state, asked):
+        assert self.running
+        self.states.append(state)
+        reply = self.replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+
+@pytest.fixture
+def kev(monkeypatch):
+    fake = FakeKev()
+    monkeypatch.setattr(v.kev_server, "serve", fake.serve)
+    monkeypatch.setattr(v.infer, "LOOPBACK_OPENER", fake)
+    return fake
 
 
 def sample(n):
@@ -118,7 +159,7 @@ def hosted_reply(cost=0.0001, p=0.6, model="example/decision-v2-release", asked=
 
 
 def hosted_voter(tmp_path):
-    return v.voter_of(HOSTED, port=0, device="cpu", base=tmp_path)
+    return v.voter_of(HOSTED, device="cpu", base=tmp_path)
 
 
 def test_hosted_decisions(wire, monkeypatch, tmp_path):
@@ -126,8 +167,8 @@ def test_hosted_decisions(wire, monkeypatch, tmp_path):
     for name in ("OPENROUTER_DECISION_MODEL", "OPENROUTER_API_KEY"):
         with monkeypatch.context() as blank, pytest.raises(ValueError, match=name):
             blank.setenv(name, " ")
-            v.voter_of(entry, port=0, device="cpu", base=tmp_path)
-    api = v.voter_of(entry, port=0, device="cpu", base=tmp_path)
+            v.voter_of(entry, device="cpu", base=tmp_path)
+    api = v.voter_of(entry, device="cpu", base=tmp_path)
     with pytest.raises(ValueError, match="nonpublic"):
         api.predict("heldout", "", {})
     assert not wire.calls and api.spend.total() == 0
@@ -151,12 +192,12 @@ def test_failure_never_redirects_and_stays_charged(wire, tmp_path, status, body,
     api = hosted_voter(tmp_path)
     wire.responses = [(status, body)] * 4
     with pytest.raises(ValueError, match=error):
-        api.request("/test")
+        api.request(b"{}")
     assert len(wire.calls) == (4 if status == 503 else 1)
-    assert api.spend.total() == pytest.approx(len(wire.calls) * v.most_it_costs(b""))
+    assert api.spend.total() == pytest.approx(len(wire.calls) * v.most_it_costs(b"{}"))
     wire.responses = [(0, None)] * 4
     with pytest.raises(TimeoutError):
-        api.request("/test")
+        api.request(b"{}")
 
 
 def test_the_spend_ledger_has_one_line_per_request_and_never_guesses_low(wire, tmp_path):
@@ -192,36 +233,50 @@ def test_a_reply_dearer_than_its_most_is_charged_and_stops_the_run(wire, tmp_pat
     assert api.spend.total() == 1.25
 
 
-def test_kev_says_what_it_runs(wire, tmp_path):
-    wire.responses = [(200, []), (200, {}), KEV_CARD]
-    with pytest.raises(ValueError, match="invalid response"):
-        v.voter_of(KEV, port=8009, device="cpu", base=tmp_path)
-    with pytest.raises(ValueError, match="checkpoint"):
-        v.voter_of(KEV, port=8009, device="cpu", base=tmp_path)
-    kev = v.voter_of(KEV, port=8009, device="cpu", base=tmp_path)
-    assert kev.identity("golden", {}) == dict(zip(v.IDENTITY, ("jaredpalmer/kev-4b@v1.0", "kev-mlx", "bf16", "mps"), strict=True))
+def test_kev_is_started_for_its_voter_says_what_it_runs_and_is_stopped(kev, tmp_path):
+    voter = v.voter_of(KEV, device="cpu", base=tmp_path)
+    assert kev.running and kev.which == ["4b"]
+    assert voter.identity("golden", {}) == {
+        "revision": KEV_RUN,
+        "runtime": f"kev-mlx@{v.kev_server.KEV_COMMIT[:12]}",
+        "precision": "bf16",
+        "device": "mps",
+    }
+    voter.close()
+    assert not kev.running
+    kev.card = {"run": "another"}
+    assert v.voter_of(KEV, device="cpu", base=tmp_path).identity("golden", {})["precision"] == v.UNSTATED
+
+
+def test_a_kev_folder_is_known_by_its_bytes_and_a_failed_start_stops_the_server(kev, monkeypatch, tmp_path):
     folder = tmp_path / "voters" / "tuned"
     folder.mkdir(parents=True)
-    (folder / "head.bin").write_text("weights")
+    (folder / "head.pt").write_text("weights")
     entry = {"name": "kev-tuned", "kind": "kev", "folder": "voters/tuned"}
+    revision = lambda: v.voter_of(entry, device="cpu", base=tmp_path).identity("golden", {})["revision"]
+    first = revision()
+    (folder / "head.pt").write_text("other weights")
+    assert first.startswith("sha256:") and revision() != first and kev.which == [str(folder)] * 2
     with pytest.raises(ValueError, match="missing or empty"):
         v.folder_digest(tmp_path / "none")
-    wire.responses = [(200, {"models": [{"run": str(folder)}]}), (200, {"models": [{"run": str(folder)}]}), KEV_CARD]
-    first = v.voter_of(entry, port=8009, device="cpu", base=tmp_path).revision
-    (folder / "head.bin").write_text("other weights")
-    assert first.startswith("sha256:") and v.voter_of(entry, port=8009, device="cpu", base=tmp_path).revision != first
-    with pytest.raises(ValueError, match="checkpoint"):
-        v.voter_of(entry, port=8009, device="cpu", base=tmp_path)
+
+    def unreachable(url, timeout):
+        raise TimeoutError
+
+    monkeypatch.setattr(kev, "open", unreachable)
+    with pytest.raises(TimeoutError):
+        revision()
+    assert not kev.running
 
 
 def test_a_loopback_server_and_the_rules(monkeypatch):
     seen = []
     monkeypatch.setattr(v.infer.EndpointRouter, "predict", lambda self, state, asked: seen.append(state) or answer(asked))
     entry = {"name": "other", "kind": "endpoint", "url": "http://127.0.0.1:8010", "revision": "r1"}
-    other = v.voter_of(entry, port=0, device="cpu")
+    other = v.voter_of(entry, device="cpu")
     assert other.identity("golden", {}) == {**dict.fromkeys(v.IDENTITY, v.UNSTATED), "revision": "r1"}
     assert other.predict("golden", "text", {"q": {}}) == answer(["q"]) and seen == ["text"]
-    rules = v.voter_of({"name": "rules", "kind": "rules"}, port=0, device="cpu")
+    rules = v.voter_of({"name": "rules", "kind": "rules"}, device="cpu")
     says = lambda dataset, raw: rules.predict(dataset, "", {"q": {}}, raw)["answers"]["q"]["noul"]
     assert says("golden", {"hand_off": "Done.\nShip it?"}) == 1 and says("golden", {"hand_off": "Why? Done."}) == 0
     assert says("intent", {"request": "What broke?"}) == 1 and says("intent", {"request": None}) == 0
@@ -246,11 +301,14 @@ def test_every_public_config_is_valid_and_names_nothing_of_this_machine():
     [
         ({"extra": 1}, "nothing else"),
         ({"name": "No Name"}, "a name of"),
+        ({"hosted_path": "//elsewhere.example/api/v1/decisions"}, "hosted_path"),
+        ({"hosted_path": None}, "hosted_path"),
         ({"question_sets": {}}, "no question sets"),
         ({"voters": []}, "no voters"),
         ({"voters": [KEV, KEV]}, "share a name"),
         ({"voters": [{**KEV, "size": 4}]}, "strings"),
         ({"voters": [{**KEV, "folder": "x"}]}, "keys"),
+        ({"voters": [{**KEV, "size": "9b"}]}, "not a Kev size"),
         ({"voters": [{"name": "k", "kind": "kev", "folder": "../x"}]}, "inside the laya store"),
         ({"voters": [{"name": "e", "kind": "endpoint", "url": "http://example.com", "revision": "1"}]}, "this machine"),
         ({"question_sets": {"q": ["q"]}}, "cannot name"),
@@ -268,21 +326,24 @@ def test_a_config_says_what_is_wrong_with_it(change, error):
 
 
 @pytest.fixture
-def study(wire, monkeypatch, tmp_path):
-    """A Kev server on the fake wire and one fake dataset, `rows`. `go` collects, on a clock that ticks 5 ms a look."""
+def study(kev, monkeypatch, tmp_path):
+    """A fake Kev and one fake dataset, `rows`. `go` collects, on a clock that ticks 5 ms a look."""
     ticks = itertools.count()
     monkeypatch.setattr(d.time, "perf_counter", lambda: next(ticks) * 0.005)
     monkeypatch.setattr(d, "code_commit", lambda: "c" * 40)
-    here = SimpleNamespace(wire=wire, rows=sample(6), folder=tmp_path / "run", setup=config(KEV))
+    here = SimpleNamespace(kev=kev, rows=sample(6), folder=tmp_path / "run", setup=config(KEV))
     monkeypatch.setattr(d, "datasets", lambda *a: {"heldout": here.rows})
 
     def go(folder=None, answers=None, card=KEV_CARD, setup=None):
         asked = d.questions("heldout")
-        wire.calls.clear()
-        replies = [(200, answer(asked, round(0.1 + i / 10, 2))) for i in range(6)] if answers is None else answers
-        wire.responses = [card, *replies]
-        d.collect(setup or here.setup, "kev-4b", True, 8009, "cpu", folder or here.folder)
-        return [json.loads(call[2])["state"] for call in wire.calls if call[0] == "POST"]
+        kev.states, kev.card = [], card
+        kev.run = card["run"]
+        kev.replies = [answer(asked, round(0.1 + i / 10, 2)) for i in range(6)] if answers is None else list(answers)
+        try:
+            d.collect(setup or here.setup, "kev-4b", True, "cpu", folder or here.folder)
+        finally:
+            assert not kev.running, "the server is stopped however the collection ends"
+        return kev.states
 
     here.go = go
     here.file = here.folder / "kev-4b-heldout.panel.r1.jsonl"
@@ -292,33 +353,25 @@ def study(wire, monkeypatch, tmp_path):
 def test_a_killed_run_resumes_into_the_file_one_run_writes(study, tmp_path):
     whole = tmp_path / "whole"
     assert len(study.go(whole)) == 6
-    replies = [(200, answer(d.questions("heldout"), round(0.1 + i / 10, 2))) for i in range(6)]
-
-    def killed():
-        raise KeyboardInterrupt
-
-    getresponse = study.wire.getresponse
-    study.wire.getresponse = lambda: killed() if len(study.wire.calls) == 5 else getresponse()
+    replies = [answer(d.questions("heldout"), round(0.1 + i / 10, 2)) for i in range(6)]
     with pytest.raises(KeyboardInterrupt):
-        study.go()
-    study.wire.getresponse = getresponse
+        study.go(answers=[*replies[:3], KeyboardInterrupt()])
     assert len(d.read_sheet(study.file).answers) == 3
     with study.file.open("a") as handle:
         handle.write('{"i": 3, "p": {"q"')  # torn by the kill
-    # The first POST warms the model with a row already answered, and is not written.
+    # The first request warms the model with a row already answered, and is not written.
     assert study.go(answers=[replies[0], *replies[3:]]) == ["never saved 0", "never saved 3", "never saved 4", "never saved 5"]
     assert study.file.read_bytes() == (whole / study.file.name).read_bytes()
     assert study.go(answers=[]) == [], "nothing is owed"
     assert study.file.stat().st_mode & 0o077 == 0 and "never saved" not in study.file.read_text()
-    assert all("Authorization" not in call[3] for call in study.wire.calls)
 
 
 def test_the_fingerprint_names_what_answered_and_what_was_asked(study):
     study.go()
     header = d.read_sheet(study.file).header
     assert {key: header[key] for key in (*v.IDENTITY, "rows", "commit")} == {
-        "revision": "jaredpalmer/kev-4b@v1.0",
-        "runtime": "kev-mlx",
+        "revision": KEV_RUN,
+        "runtime": f"kev-mlx@{v.kev_server.KEV_COMMIT[:12]}",
         "precision": "bf16",
         "device": "mps",
         "rows": 6,
@@ -340,17 +393,16 @@ def test_a_changed_study_is_refused_and_the_file_is_left_alone(study, monkeypatc
     elif change == "question":
         monkeypatch.setitem(d.PANEL, "blocked", "changed")
     elif change == "revision":
-        monkeypatch.setattr(v, "KEV_RUN", "jaredpalmer/kev-{size}@v1.1")
-        card = (200, {"models": [{**KEV_CARD[1]["models"][0], "run": "jaredpalmer/kev-4b@v1.1"}]})
+        card = {**KEV_CARD, "run": "jaredpalmer/kev-4b@def"}
     else:
-        card = (200, {"models": [{**KEV_CARD[1]["models"][0], "dtype": "fp32"}]})
+        card = {**KEV_CARD, "dtype": "fp32"}
     with pytest.raises(ValueError, match=f"mismatched {match}"):
         study.go(card=card)
     assert study.file.read_bytes() == before
 
 
 def test_a_resume_at_another_commit_says_so(study, monkeypatch):
-    replies = [(200, answer(d.questions("heldout")))]
+    replies = [answer(d.questions("heldout"))]
     with pytest.raises(IndexError):
         study.go(answers=replies * 2)
     monkeypatch.setattr(d, "code_commit", lambda: "d" * 40)
@@ -400,9 +452,23 @@ def test_a_hosted_voter_refuses_private_rows_before_it_opens_a_socket(monkeypatc
     monkeypatch.setattr(v.http.client, "HTTPSConnection", lambda *a, **kw: pytest.fail("a socket was opened"))
     monkeypatch.setattr(d.bench, "load_sets", lambda *a, **kw: pytest.fail("the private store was read"))
     with pytest.raises(ValueError, match="public-only"):
-        d.collect(config(HOSTED), "hosted", True, 0, "cpu", tmp_path / "run")
+        d.collect(config(HOSTED), "hosted", True, "cpu", tmp_path / "run")
     assert not (tmp_path / "run").exists()
     assert [job.dataset for job in d.jobs_of(config(HOSTED), HOSTED)] == ["golden"]
+
+
+def test_the_hosted_path_is_the_studys_and_a_changed_one_is_refused(wire, monkeypatch, tmp_path):
+    monkeypatch.setattr(d, "datasets", lambda *a: {"golden": sample(2)})
+    setup = config(HOSTED, question_sets={"alone": ["q"]}, datasets=["golden"], hosted_path="/api/v1/decisions")
+    wire.responses = [hosted_reply(0.001, asked=["q"])] * 3
+    d.collect(setup, "hosted", False, "cpu", tmp_path)
+    assert {call[1] for call in wire.calls} == {"/api/v1/decisions"}
+    [file] = tmp_path.glob("hosted-golden.*.jsonl")
+    assert json.loads(file.read_text().splitlines()[0])["runtime"] == "openrouter/api/v1/decisions"
+    file.write_text("".join(file.read_text().splitlines(True)[:2]))
+    (tmp_path / "study.json").unlink()
+    with pytest.raises(ValueError, match="mismatched runtime"):
+        d.collect({**setup, "hosted_path": v.HOSTED_PATH}, "hosted", False, "cpu", tmp_path)
 
 
 def test_the_budget_stops_before_the_call_that_would_pass_it(wire, monkeypatch, tmp_path):
@@ -415,7 +481,7 @@ def test_the_budget_stops_before_the_call_that_would_pass_it(wire, monkeypatch, 
     spend.hold("earlier", v.BUDGET_USD - v.most_it_costs(body) - 0.0015)
     wire.responses = [hosted_reply(0.001)] * 6
     with pytest.raises(v.BudgetReached):
-        d.collect(config(HOSTED), "hosted", False, 0, "cpu", folder)
+        d.collect(config(HOSTED), "hosted", False, "cpu", folder)
     assert len(wire.calls) == 2 and spend.total() <= v.BUDGET_USD
     path = folder / "hosted-golden.panel.r1.jsonl"
     sheet = d.read_sheet(path)
@@ -424,10 +490,10 @@ def test_the_budget_stops_before_the_call_that_would_pass_it(wire, monkeypatch, 
     monkeypatch.setattr(v, "BUDGET_USD", 6.0)
     wire.responses = [hosted_reply(0.001, model="example/decision-v2-later")]
     with pytest.raises(ValueError, match="mismatched revision"):
-        d.collect(config(HOSTED), "hosted", False, 0, "cpu", folder)
+        d.collect(config(HOSTED), "hosted", False, "cpu", folder)
     assert len(d.read_sheet(path).answers) == 2
     wire.responses = [hosted_reply(0.001)] * 4
-    d.collect(config(HOSTED), "hosted", False, 0, "cpu", folder)
+    d.collect(config(HOSTED), "hosted", False, "cpu", folder)
     assert len(d.read_sheet(path).answers) == 6
 
 
@@ -485,7 +551,7 @@ def first_study(folder, voter, dataset, rows, revision="r", p=lambda y: 0.9 if y
 def test_the_first_studys_files_still_report_and_are_not_asked_again(study, capsys):
     folder = paths.laya_dir() / "evals" / "decisions" / "trial1"
     study.rows = sample(40)
-    first_study(folder, "kev-4b", "heldout", study.rows, "jaredpalmer/kev-4b@v1.0")
+    first_study(folder, "kev-4b", "heldout", study.rows, KEV_RUN)
     first = d.read_config("first")
     assert study.go(folder, answers=[], setup=first) == [] and not (folder / study.file.name).exists()
     capsys.readouterr()
@@ -508,7 +574,7 @@ def test_a_file_is_read_only_whole_and_only_with_probabilities(study):
     (job,) = d.jobs_of(study.setup, KEV, ["heldout"])
     read = lambda rows: report.read_answers(study.folder, job, rows)
     columns, times, revision = read(study.rows)
-    assert columns["q"] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] and times["n"] == 5 and revision == "jaredpalmer/kev-4b@v1.0"
+    assert columns["q"] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] and times["n"] == 5 and revision == KEV_RUN
     with pytest.raises(ValueError, match="mismatched inputs"):
         read(study.rows[::-1])
     lines = study.file.read_text().splitlines(keepends=True)
@@ -539,7 +605,7 @@ def test_question_sets_repeats_and_one_question_voters_in_one_study(monkeypatch,
         v.infer.EndpointRouter, "predict", lambda self, state, asked: answer(asked, 0.2 + (next(calls) >= 40) * 0.1)
     )
     for voter in ("rules", "other"):
-        d.collect(setup, voter, False, 0, "cpu", tmp_path)
+        d.collect(setup, voter, False, "cpu", tmp_path)
     assert sorted(path.name for path in tmp_path.glob("rules-*")) == [
         "rules-golden.q.r1.jsonl",
         "rules-golden.q.r2.jsonl",
@@ -578,7 +644,7 @@ def test_the_floor_trains_on_the_served_rows_and_skips_the_intent_set(lab, monke
     monkeypatch.setattr(v.registry, "resolve_model", lambda base, surface, model: ("fine", base / CHECKPOINT))
     texts = [f"{'still open' if i % 2 else 'all finished'} number {i}" for i in range(40)]
     monkeypatch.setattr(v.floor, "checkpoint_rows", lambda *a: (texts, [bool(i % 2) for i in range(40)]))
-    floor = v.voter_of({"name": "tfidf-floor", "kind": "floor"}, port=0, device="cpu", base=lab.base)
+    floor = v.voter_of({"name": "tfidf-floor", "kind": "floor"}, device="cpu", base=lab.base)
     assert floor.identity("golden", {})["runtime"] == "numpy"
     ask = lambda text: floor.predict("golden", text, {"q": {}})["answers"]["q"]["noul"]
     assert ask("still open") > ask("all finished") and floor.revision.startswith("tfidf-logistic:")
@@ -633,7 +699,13 @@ def test_local_cli(monkeypatch, capsys, tmp_path):
     assert list(result["intent"]["scores"]) == ["laya-served"]
 
 
-def test_the_study_command_says_why_it_stopped(capsys):
+def test_the_study_command_says_why_it_stopped(monkeypatch, capsys):
+    def refused(base, which):
+        raise v.kev_server.KevRefused("2.0 GB short")
+
+    monkeypatch.setattr(v.kev_server, "serve", refused)
+    assert cli.main(["study", "collect", "--run", "short", "--voter", "kev-4b"]) == v.kev_server.REFUSED
+    assert "2.0 GB short" in capsys.readouterr().out
     assert cli.main(["study", "collect", "--run", "a.b", "--voter", "rules"]) == 1
     assert cli.main(["study", "collect", "--run", "new", "--voter", "rules", "--study", "missing"]) == 1
     assert cli.main(["study", "collect", "--run", "new", "--voter", "nobody"]) == 1
@@ -686,5 +758,5 @@ def test_the_commit_is_marked_when_the_tree_differs_and_a_long_run_says_how_far_
         assert d.code_commit() == commit
     rows = d.bench.Rows(sample(50), [{"hand_off": "Go?"}] * 50)
     monkeypatch.setattr(d, "datasets", lambda *a: {"golden": rows})
-    d.collect(config({"name": "rules", "kind": "rules"}), "rules", False, 0, "cpu", tmp_path)
+    d.collect(config({"name": "rules", "kind": "rules"}), "rules", False, "cpu", tmp_path)
     assert "rules golden q 50\n" in capsys.readouterr().out

@@ -274,7 +274,7 @@ Run from `lab/`. This opt-in study is separate from `bench`, the verifier card a
 uv run laya-lab study collect --run study1 --study roster --voter rules --private
 uv run laya-lab study collect --run study1 --voter laya-served --private
 
-# Start the Kev server of that size before its collection.
+# Starts Kev from its pinned checkout, takes the gpu slot, and stops it at the end.
 uv run laya-lab study collect --run study1 --voter kev-4b --private
 
 # Paid requests to OpenRouter, with OPENROUTER_API_KEY in the environment. Public sets only.
@@ -288,6 +288,7 @@ uv run laya-lab study report --run study1 --private      # --json for the aggreg
 - **A study is a config**, `studies/<name>.json`: its voters, question sets, datasets and repeats. The run's folder
   keeps the config and its digest, so a run never mixes two. A config that names something of this machine (a Kev
   fine-tune's folder in the laya store, say) stays out of the repository: give `--study` its path.
+  `hosted_path` names the OpenRouter path its hosted voters use. Left out, it is the path the first study used.
 - **Voters**: a Laya checkpoint by alias or folder name, Kev by size or local folder, a hosted model, any other
   loopback `/v1/systemone` server, the TF-IDF floor and the rack's own rules. The last two answer the open-work
   question alone.
@@ -308,10 +309,8 @@ uv run laya-lab study report --run study1 --private      # --json for the aggreg
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.
 
-Start [Kev](https://github.com/jaredpalmer/kev) from its own checkout with
-`uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b@v1.0 --port 8009`.
-Substitute `kev-0.8b` for the other size. The client checks the run name on loopback.
-Skip `laya-served` and `tfidf-floor` without a registered fine-tune. No weights or live thresholds change.
+A Kev voter needs no server of yours: § Kev, a second local decision model. A server you started yourself is an
+`endpoint` voter, and takes no gpu slot. Skip `laya-served` and `tfidf-floor` without a registered fine-tune. No weights or live thresholds change.
 
 The open-work test uses 200 invented closings. A separate provisional test uses the 24 long cases at
 v5 so every model sees the opening. One request asks the original question and six more about

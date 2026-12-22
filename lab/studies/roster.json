@@ -1,6 +1,7 @@
 {
   "name": "roster",
   "about": "Every voter this study can ask, on every set it may see, each with the panel in one request and the served question alone. A hosted model is named by its role: its id is in the variable the entry names.",
+  "hosted_path": "/api/alpha/decisions",
   "voters": [
     {"name": "rules", "kind": "rules"},
     {"name": "tfidf-floor", "kind": "floor"},

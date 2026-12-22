@@ -6,7 +6,6 @@
     {"name": "laya-served", "kind": "laya", "model": "served"},
     {"name": "kev-0.8b", "kind": "kev", "size": "0.8b"},
     {"name": "kev-4b", "kind": "kev", "size": "4b"},
-    {"name": "kev-9b", "kind": "kev", "size": "9b"},
     {"name": "reference", "kind": "hosted", "model_env": "OPENROUTER_DECISION_MODEL"},
     {"name": "hosted", "kind": "hosted", "model_env": "OPENROUTER_DECISION_MODEL"}
   ],

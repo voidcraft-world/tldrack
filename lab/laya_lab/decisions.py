@@ -7,7 +7,8 @@
 
 THE CONFIG is `lab/studies/<name>.json`, public: `voters` (`KINDS`, each entry's keys in `VOTER_KEYS`), `question_sets`
 (ids of `questions`, one request per set, asked in the order given), `datasets` (`DATASETS`) and `repeats` (each question asked
-again that many times). The intent set always asks its own one question, and a voter that answers one question only (the
+again that many times). `hosted_path` may name another OpenRouter path than `decision_voters.HOSTED_PATH`; it is part of
+a hosted file's fingerprint, in `runtime`. The intent set always asks its own one question, and a voter that answers one question only (the
 floor, the rules) is asked that one. A path in place of the name reads a config that names something of this machine,
 such as a local checkpoint. A run keeps its config and the config's digest in `study.json`, so another one is refused
 under the same run. A run without one is the first study's (`FIRST`).
@@ -40,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from laya_lab import bench, data, golden, infer, siblings
+from laya_lab import bench, data, golden, infer, kev_server, siblings
 from laya_lab import open_work_data as source
 from laya_lab import decision_voters as voters
 from laya_bridge import files, paths, review_data
@@ -87,11 +88,10 @@ OPTIONAL_KEYS = {"endpoint": frozenset({"model", "runtime", "precision", "device
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,39}")
 SET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RUN = re.compile(r"[A-Za-z0-9]{1,64}")
+HOSTED_PATH = re.compile(r"/api/[a-z0-9]{1,16}/decisions")
 REPEATS_MAX = 20
 CONFIG_CAP = 256 * 1024
 SHEET_CAP = 32 * 1024 * 1024
-#: Where `kev.serve` answers unless told otherwise.
-KEV_PORT = 8009
 #: The parts of a fingerprint that must match for a row to be kept.
 SAME = ("voter", "dataset", "questions", "repeat", *voters.IDENTITY, "asked", "inputs", "rows")
 
@@ -182,16 +182,28 @@ def check_voter(entry: Any) -> None:
         raise ValueError(f"study config: voter {name!r} is not a {' | '.join(KINDS)} entry with that kind's keys")
     if kind == "endpoint" and not infer.is_loopback_url(entry["url"]):
         raise ValueError(f"study config: voter {name!r} is not on this machine")
+    if "size" in entry and entry["size"] not in kev_server.SIZES:
+        raise ValueError(f"study config: voter {name!r} is not a Kev size: {', '.join(kev_server.SIZES)}")
     if "folder" in entry and (Path(entry["folder"]).is_absolute() or ".." in Path(entry["folder"]).parts):
         raise ValueError(f"study config: voter {name!r} names its folder inside the laya store")
 
 
 def check_config(config: Any) -> dict[str, Any]:
     """The config, or a ValueError that says what is wrong with it."""
-    if not isinstance(config, dict) or config.keys() - {"about"} != {"name", "voters", "question_sets", "datasets", "repeats"}:
-        raise ValueError("study config: name, voters, question_sets, datasets and repeats, and nothing else but about")
+    if not isinstance(config, dict) or config.keys() - {"about", "hosted_path"} != {
+        "name",
+        "voters",
+        "question_sets",
+        "datasets",
+        "repeats",
+    }:
+        raise ValueError(
+            "study config: name, voters, question_sets, datasets and repeats, and nothing else but about and hosted_path"
+        )
     if not isinstance(config["name"], str) or not SET_NAME.fullmatch(config["name"]):
         raise ValueError("study config: a name of a-z, 0-9 and -")
+    if not isinstance(path := config.get("hosted_path", voters.HOSTED_PATH), str) or not HOSTED_PATH.fullmatch(path):
+        raise ValueError("study config: hosted_path is /api/<version>/decisions")
     if not isinstance(config["voters"], list) or not config["voters"]:
         raise ValueError("study config: no voters")
     for entry in config["voters"]:
@@ -441,13 +453,13 @@ def voter_entry(config: Mapping[str, Any], voter: str) -> dict[str, Any]:
     raise ValueError(f"this study has no voter {voter!r}: {', '.join(entry['name'] for entry in config['voters'])}")
 
 
-def collect(config: dict[str, Any], voter: str, private: bool, port: int, device: str, folder: Path) -> None:
+def collect(config: dict[str, Any], voter: str, private: bool, device: str, folder: Path) -> None:
     """Every answer `voter` still owes this run."""
     entry = voter_entry(config, voter)
     sets = datasets(private, entry["kind"] == "hosted", config["datasets"])
     keep_config(folder, config)
     commit = code_commit()
-    client = voters.voter_of(entry, port=port, device=device)
+    client = voters.voter_of(entry, device=device, hosted_path=config.get("hosted_path", voters.HOSTED_PATH))
     try:
         for job in jobs_of(config, entry, list(sets)):
             asked = collect_job(client, job, sets[job.dataset], folder, commit)
@@ -478,21 +490,22 @@ def status_lines(folder: Path, config: Mapping[str, Any]) -> list[str]:
 
 
 def command(args: argparse.Namespace) -> int:
-    """`laya-lab study collect | report | status`. 0 done · 1 stopped or refused, with the reason."""
+    """`laya-lab study collect | report | status`. 0 done · 1 stopped or refused, with the reason · 3 Kev
+    was refused · 75 the gpu slot is held (`kev_server.py`)."""
     from laya_lab import decision_report
 
     try:
         folder = run_folder(args.run)
         config = run_config(folder, getattr(args, "study", None))
         if args.study_verb == "collect":
-            collect(config, args.voter, args.private, args.port, args.device, folder)
+            collect(config, args.voter, args.private, args.device, folder)
         elif args.study_verb == "status":
             print("\n".join(status_lines(folder, config)))
         else:
             decision_report.study_report(folder, config, private=args.private, cut=args.cut, as_json=args.json)
-    except (ValueError, OSError, files.SourceError) as error:
+    except (kev_server.KevError, ValueError, OSError, files.SourceError) as error:
         print(f"[laya-lab] study {args.study_verb}: {infer.why_line(error)}")
-        return 1
+        return error.code if isinstance(error, kev_server.KevError) else 1
     return 0
 
 
@@ -501,14 +514,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="The first study's own command. The full one: laya-lab study --help")
     parser.add_argument("action", choices=[*sorted(entry["name"] for entry in config["voters"]), "report"])
     parser.add_argument("--private", action="store_true", help="Include operator holdout for local voters only")
-    parser.add_argument("--port", type=int, default=KEV_PORT)
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "mps", "cuda"])
     parser.add_argument("--run", default="first")
     parser.add_argument("--cut", type=float, help="Open-work threshold for the offline report")
     args = parser.parse_args()
-    if not args.run.isalnum():
-        parser.error("use an alphanumeric run name")
-    folder = run_folder(args.run)
+    try:
+        folder = run_folder(args.run)
+    except ValueError as error:
+        parser.error(str(error))
     config = run_config(folder)
     if args.action == "report":
         from laya_lab.decision_report import report
@@ -517,7 +530,7 @@ def main() -> None:
     else:
         if args.cut is not None:
             parser.error("--cut only applies to report")
-        collect(config, args.action, args.private, args.port, args.device, folder)
+        collect(config, args.action, args.private, args.device, folder)
 
 
 if __name__ == "__main__":

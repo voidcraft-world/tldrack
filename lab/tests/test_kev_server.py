@@ -18,7 +18,7 @@ from socketserver import TCPServer
 
 import pytest
 
-from laya_lab import cli, infer, kev_server
+from laya_lab import cli, decision_voters, infer, kev_server
 
 #: `FAKE` in the checkout says how it behaves: `ok`, `wrong` (names another run), `crash`, `deaf` (ignores SIGTERM) or
 #: `slow` (never answers).
@@ -287,6 +287,18 @@ def test_a_command_that_holds_the_gpu_keeps_it_when_kev_stops(lab, fake):
         pass
     assert {"gpu": mine} == infer.HELD and mine.lock.path in infer.GpuGuard.TAKEN
     assert mine.release()
+
+
+def test_a_study_voter_holds_the_gpu_for_as_long_as_it_is_open(lab, fake, monkeypatch):
+    fake("ok")
+    servers = started(monkeypatch)
+    voter = decision_voters.voter_of({"name": "kev", "kind": "kev", "size": "0.8b"}, device="cpu", base=lab.base)
+    size = kev_server.SIZES["0.8b"]
+    assert voter.identity("golden", {})["revision"] == f"{size.repo}@{size.revision}" and "gpu" in infer.HELD
+    reply = voter.predict("golden", "text", {"q": {}, "read": {}})
+    assert {name: answer["noul"] for name, answer in reply["answers"].items()} == {"q": 0.9, "read": 0.9}
+    voter.close()
+    assert gone(servers[0].proc.pid) and infer.HELD == {}
 
 
 # ── refusals ──────────────────────────────────────────────────────────────────

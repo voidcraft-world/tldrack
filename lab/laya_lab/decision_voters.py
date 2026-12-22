@@ -5,7 +5,7 @@ the voter cannot say. It has `predict(dataset, state, asked, raw)`, which return
 `voter_of` builds one from its entry in a study's config (`decisions.py` § THE CONFIG).
 
 PRIVATE ROWS NEVER LEAVE. A hosted voter answers the public sets by name and refuses every other one before it opens a
-connection. Everything else is in process or on loopback.
+connection. Everything else is in process or on loopback, through `infer.EndpointRouter`.
 
 MONEY (`Spend`). `<laya store>/evals/decisions/spend.jsonl` has one line per hosted request, for every run and study
 together. The line is written BEFORE the request goes out, at the most that request could cost (`most_it_costs`), and
@@ -16,6 +16,7 @@ charged at the most, and two collectors see each other's requests. A request who
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -25,12 +26,11 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_lab import data, floor, golden, infer, registry
+from laya_lab import data, floor, golden, infer, kev_server, registry
 from laya_bridge import files, paths
 from tldrack import open_work, transcript
 
@@ -38,8 +38,6 @@ WORK = golden.SUITES["agent-open-work"]
 PUBLIC_SETS = ("golden", "long", "intent")
 IDENTITY = ("revision", "runtime", "precision", "device")
 UNSTATED = "unstated"
-#: A kev-<size> of this release, as its server names the run.
-KEV_RUN = "jaredpalmer/kev-{size}@v1.0"
 
 BUDGET_USD = 5.0
 WIDTH = 256
@@ -47,6 +45,10 @@ WIDTH = 256
 #: model OpenRouter listed on 2026-12-22 asked 0.24 USD per million tokens or 0.001 USD per request.
 MOST_FLAT_USD = 0.002
 MOST_USD_PER_BYTE = 0.25e-6
+#: Where a hosted request goes on openrouter.ai unless the study's config says otherwise: the path the first study used.
+HOSTED_PATH = "/api/alpha/decisions"
+REPLY_CAP = 65536
+ATTEMPTS = 4
 RETRIED = (429, 500, 502, 503, 504)
 
 
@@ -68,7 +70,7 @@ class Spend:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    @contextmanager
+    @contextlib.contextmanager
     def _locked(self) -> Iterator[int]:
         data.make_private_dirs(self.path.parent)
         fd = files.open_regular(self.path, os.O_RDWR | os.O_CREAT)
@@ -167,83 +169,62 @@ class Voter(ABC):
         """Let go of the connection, when there is one."""
 
 
-class Endpoint(Voter):
-    """Direct connections only. Never follow redirects or pass the hosted credential to a local model."""
+class Hosted(Voter):
+    """An OpenRouter decision model. Its revision is known from its first reply, and every later reply must repeat it.
+    One direct connection: a redirect is an error, so the credential goes nowhere else."""
 
-    conn: http.client.HTTPConnection
-    model: str
-    route: str
+    def __init__(self, model: str, spend: Spend, path: str = HOSTED_PATH) -> None:
+        self.model, self.spend, self.path, self.revision = model, spend, path, ""
+        self.headers = {"Content-Type": "application/json", "Authorization": "Bearer " + setting("OPENROUTER_API_KEY")}
+        self.conn = http.client.HTTPSConnection("openrouter.ai", timeout=60)
 
-    def __init__(self) -> None:
-        self.headers = {"Content-Type": "application/json"}
+    def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
+        return {"revision": self.revision, "runtime": f"openrouter{self.path}", "precision": UNSTATED, "device": "hosted"}
 
-    def attempt(self, method: str, route: str, body: bytes | None) -> tuple[int, bytes]:
-        self.conn.request(method, route, body, self.headers)
+    def attempt(self, body: bytes) -> dict | None:
+        """One request, charged before it goes out; None when it may be tried again. A reply that names no cost stays
+        charged at the most."""
+        most = most_it_costs(body)
+        place = self.spend.hold(self.model, most)
+        self.conn.request("POST", self.path, body, self.headers)
         response = self.conn.getresponse()
-        return response.status, response.read(65537)
+        raw = response.read(REPLY_CAP + 1)
+        if len(raw) > REPLY_CAP:
+            raise ValueError("oversized response")
+        if response.status in RETRIED:
+            return None
+        if response.status != 200:
+            raise ValueError(f"decision endpoint HTTP {response.status}")
+        reply = files.loads(raw)
+        if not isinstance(reply, dict):
+            raise ValueError("invalid response")
+        usage = reply.get("usage")
+        cost = usage.get("cost") if isinstance(usage, dict) else None
+        if cost is None or not files.is_number(cost) or cost < 0:
+            raise ValueError("invalid cost")
+        self.spend.settle(place, self.model, cost)
+        self.cost += cost
+        if cost > most:
+            raise ValueError("a hosted request cost more than its most: raise MOST_USD_PER_BYTE before the next one")
+        return reply
 
-    def request(self, route: str, body: bytes | None = None) -> dict:
-        for attempt in range(4):
+    def request(self, body: bytes) -> dict:
+        for attempt in range(ATTEMPTS):
             try:
-                status, raw = self.attempt("POST" if body else "GET", route, body)
-                if len(raw) > 65536:
-                    raise ValueError("oversized response")
-                if status == 200:
-                    value = files.loads(raw)
-                    if not isinstance(value, dict):
-                        raise ValueError("invalid response")
-                    return value
-                if status not in RETRIED:
-                    raise ValueError(f"decision endpoint HTTP {status}")
+                reply = self.attempt(body)
+                if reply is not None:
+                    return reply
             except (OSError, http.client.HTTPException):
-                if attempt == 3:
+                if attempt == ATTEMPTS - 1:
                     raise
             self.conn.close()
             time.sleep(2**attempt)
         raise ValueError("decision endpoint unavailable")
 
     def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
-        body = {"model": self.model, "state": state, "questions": dict(asked)}
-        return self.request(self.route, json.dumps(body).encode())
-
-    def close(self) -> None:
-        self.conn.close()
-
-
-class Hosted(Endpoint):
-    """An OpenRouter decision model. Its revision is known from its first reply, and every later reply must repeat it."""
-
-    def __init__(self, model: str, spend: Spend) -> None:
-        super().__init__()
-        self.model, self.spend, self.revision = model, spend, ""
-        self.headers["Authorization"] = "Bearer " + setting("OPENROUTER_API_KEY")
-        self.route = "/api/alpha/decisions"
-        self.conn = http.client.HTTPSConnection("openrouter.ai", timeout=60)
-
-    def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
-        return {"revision": self.revision, "runtime": "openrouter", "precision": UNSTATED, "device": "hosted"}
-
-    def attempt(self, method: str, route: str, body: bytes | None) -> tuple[int, bytes]:
-        """One request, charged before it goes out. A reply that names no cost stays charged at the most."""
-        most = most_it_costs(body or b"")
-        place = self.spend.hold(self.model, most)
-        status, raw = super().attempt(method, route, body)
-        if status == 200 and len(raw) <= 65536:
-            reply = files.loads(raw)
-            usage = reply.get("usage") if isinstance(reply, dict) else None
-            cost = usage.get("cost") if isinstance(usage, dict) else None
-            if cost is None or not files.is_number(cost) or cost < 0:
-                raise ValueError("invalid cost")
-            self.spend.settle(place, self.model, cost)
-            self.cost += cost
-            if cost > most:
-                raise ValueError("a hosted request cost more than its most: raise MOST_USD_PER_BYTE before the next one")
-        return status, raw
-
-    def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
         if dataset not in PUBLIC_SETS:
             raise ValueError("refused nonpublic set")
-        reply = super().predict(dataset, state, asked)
+        reply = self.request(json.dumps({"model": self.model, "state": state, "questions": dict(asked)}).encode())
         revision = reply.get("model")
         if (
             not isinstance(revision, str)
@@ -254,46 +235,66 @@ class Hosted(Endpoint):
         self.revision = revision
         return reply
 
-
-class Kev(Endpoint):
-    """A `kev.serve` on loopback. It must say it runs the checkpoint the config names: a released size, or a folder of
-    the laya store, whose revision is then its files' digest."""
-
-    def __init__(self, entry: Mapping[str, Any], port: int, base: Path) -> None:
-        super().__init__()
-        self.model, self.route = "kev-latest", "/v1/systemone"
-        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
-        models = self.request("/v1/models").get("models")
-        card = models[0] if isinstance(models, list) and models and isinstance(models[0], dict) else {}
-        run = card.get("run")
-        if "folder" in entry:
-            folder = (base / entry["folder"]).resolve()
-            matches = isinstance(run, str) and Path(run).expanduser().resolve() == folder
-            self.revision = folder_digest(folder) if matches else ""
-        else:
-            self.revision = KEV_RUN.format(size=entry["size"])
-            matches = run == self.revision
-        if not matches:
-            raise ValueError("wrong Kev checkpoint")
-        self.runtime = "kev" if stated(card.get("backend")) == UNSTATED else f"kev-{card['backend']}"
-        self.precision, self.device = stated(card.get("dtype")), stated(card.get("device"))
-
-    def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
-        return {"revision": self.revision, "runtime": self.runtime, "precision": self.precision, "device": self.device}
+    def close(self) -> None:
+        self.conn.close()
 
 
-class Loopback(Voter):
-    """Any other `/v1/systemone` server on this machine. It cannot say what it runs, so its config entry must."""
+class Routed(Voter):
+    """A server on this machine, asked through `infer.EndpointRouter`. What it runs is known when it is opened."""
 
-    def __init__(self, entry: Mapping[str, Any]) -> None:
-        self.stated = {key: entry.get(key, UNSTATED) for key in IDENTITY}
-        self.router = infer.EndpointRouter(entry["url"], model=entry.get("model"))
+    stated: dict[str, str]
+    router: infer.EndpointRouter
 
     def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
         return dict(self.stated)
 
     def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
         return self.router.predict(state, asked)
+
+
+class Kev(Routed):
+    """Kev, started from its pinned checkout for as long as this voter is open, holding the gpu slot
+    (`kev_server.serve`): a released size, or a checkpoint folder of the laya store. A size's revision is its Hub
+    commit; a folder's is its files' digest, because its path says nothing of what is in it."""
+
+    def __init__(self, entry: Mapping[str, str], base: Path) -> None:
+        folder = base / entry["folder"] if "folder" in entry else None
+        revision = folder_digest(folder) if folder else None
+        self.held = contextlib.ExitStack()
+        try:
+            server = self.held.enter_context(kev_server.serve(base, str(folder) if folder else entry["size"]))
+            self.router = server.router()
+            card = self._card(server)
+        except BaseException:
+            self.close()
+            raise
+        self.stated = {
+            "revision": revision or server.run,
+            "runtime": f"kev-{stated(card.get('backend'))}@{kev_server.KEV_COMMIT[:12]}",
+            "precision": stated(card.get("dtype")),
+            "device": stated(card.get("device")),
+        }
+
+    @staticmethod
+    def _card(server: kev_server.KevServer) -> dict[str, Any]:
+        """What the running server says of the run it was started for."""
+        with infer.LOOPBACK_OPENER.open(f"{server.url}/v1/models", timeout=kev_server.READY_REQUEST_S) as reply:
+            found = files.loads(reply.read(REPLY_CAP))
+        cards = found.get("models") if isinstance(found, dict) else None
+        cards = cards if isinstance(cards, list) else []
+        return next((card for card in cards if isinstance(card, dict) and card.get("run") == server.run), {})
+
+    def close(self) -> None:
+        self.held.close()
+
+
+class Loopback(Routed):
+    """Any other `/v1/systemone` server on this machine, started by someone else: it takes no gpu slot, and it cannot say
+    what it runs, so its config entry must."""
+
+    def __init__(self, entry: Mapping[str, Any]) -> None:
+        self.stated = {key: entry.get(key, UNSTATED) for key in IDENTITY}
+        self.router = infer.EndpointRouter(entry["url"], model=entry.get("model"))
 
 
 class Laya(Voter):
@@ -365,15 +366,15 @@ class Rules(Voter):
         return {"answers": {name: {"noul": 1.0 if says else 0.0} for name in asked}}
 
 
-def voter_of(entry: Mapping[str, Any], *, port: int, device: str, base: Path | None = None) -> Voter:
+def voter_of(entry: Mapping[str, Any], *, device: str, base: Path | None = None, hosted_path: str = HOSTED_PATH) -> Voter:
     """The voter a checked config entry names. Opens its connection or its model."""
     base = paths.laya_dir() if base is None else base
     kind = entry["kind"]
     if kind == "hosted":
         model = setting(entry["model_env"]) if "model_env" in entry else entry["model"]
-        return Hosted(model, Spend(spend_path(base)))
+        return Hosted(model, Spend(spend_path(base)), hosted_path)
     if kind == "kev":
-        return Kev(entry, port, base)
+        return Kev(entry, base)
     if kind == "endpoint":
         return Loopback(entry)
     if kind == "laya":

@@ -324,7 +324,6 @@ def add_study(commands: Any) -> None:
         verb.add_argument("--private", action="store_true", help="also the operator's sets; a hosted voter refuses them")
     collect.add_argument("--voter", required=True, help="a voter of the study's config")
     collect.add_argument("--study", help="lab/studies/<name>.json, or a path to a config (default: the run's own, else first)")
-    collect.add_argument("--port", type=int, default=8009, help="where kev.serve answers on loopback (default 8009)")
     collect.add_argument("--device", default="auto", help=DEVICE_HELP)
     report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
     report.add_argument("--json", action="store_true", help="the aggregates as JSON")
