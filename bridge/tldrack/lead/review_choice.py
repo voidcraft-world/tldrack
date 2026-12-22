@@ -103,6 +103,16 @@ def bind_issue(
     return None
 
 
+def end_wait_words(run: Mapping[str, Any]) -> str | None:
+    """What a lead must know before it ends a run that has a final review, or None. NEXT says it when the end is due, so a
+    lead that lost its conversation hears it too."""
+    choice = (run.get("reviews") or {}).get("choice") or {}
+    if not choice.get("final"):
+        return None
+    minutes = math.ceil(choice["wait_seconds"] / 60)
+    return f"the end waits up to {minutes} min for the run's final review, so run it as a background task"
+
+
 def choice_words(choice: Mapping[str, Any]) -> str:
     """The choice in one phrase, for the lead that carries it."""
     steps = f"step{'s' if len(choice['steps']) > 1 else ''} {', '.join(choice['steps'])}" if choice["steps"] else ""

@@ -27,6 +27,7 @@ from tldrack.lead.keys import BIND_VERB, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteE
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversation, own_key, read_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.merge import MERGE_CLI_TIMEOUT
+from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
@@ -37,6 +38,8 @@ from tldrack.plan_import import import_markdown
 
 MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridge)"
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
+#: `lead end` may wait for the run's final review (lead/final_review.py): the longest one, and the readings around it.
+END_TIMEOUT = LEAD_REVIEW_WAIT_SECONDS + 180
 #: `lead wait`: how long one request may block in the bridge (it holds at most `WAIT_SLICE_MAX`), the margin the
 #: socket gets beyond that, and the backoff between asks while the bridge is away (lead/service.py § THE BACKGROUND
 #: WAIT, 4). `sleep` is the module's, so a test waits for nothing.
@@ -656,8 +659,9 @@ def abandon(step_id: str, reason: str) -> None:
 @lead.command()
 @click.option("--report", "report", default="", help="One paragraph: what landed, what is left.")
 def end(report: str) -> None:
-    """End the run (every step closed or abandoned)."""
-    show(post("end", {"report": report}))
+    """End the run (every step closed or abandoned). With a final review the operator chose, this waits for it, up to
+    five minutes: run it as a background task. The review only advises."""
+    show(post("end", {"report": report}, timeout=END_TIMEOUT))
 
 
 @lead.command()

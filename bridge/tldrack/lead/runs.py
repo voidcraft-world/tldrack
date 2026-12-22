@@ -218,7 +218,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from tldrack.inbox import InboxError, flat
-from tldrack.lead.review_choice import bind_issue
+from tldrack.lead.review_choice import bind_issue, end_wait_words
 from tldrack.lead.watcher import brief_typed
 from tldrack import plan_doc
 from tldrack.plan_doc import PLAN_ID
@@ -1685,7 +1685,9 @@ def next_actions(
     if dirty:
         actions = [refused_close(a, dirty[a["step"]], live=live, past=past) if _dirty_close(a, dirty) else a for a in actions]
     if steps and all(s["state"] in FINAL for s in steps):
-        actions.append({"verb": "end", "step": None, "why": "every step is closed or abandoned"})
+        waits = end_wait_words(run)
+        why = "every step is closed or abandoned" + (f"; {waits}" if waits else "")
+        actions.append({"verb": "end", "step": None, "why": why})
     return actions
 
 

@@ -1486,7 +1486,12 @@ _ORDER = {kind: at for at, kind in enumerate(REVIEW_EVIDENCE_KINDS)}
 
 def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
     """One scope of the capture as the wire's packet, and where each item came from. `_TooLarge` when it does not fit."""
-    parts = _parts(capture, scope, revision)
+    return pack(_target(capture.session, scope, revision), capture.tasks, _parts(capture, scope, revision))
+
+
+def pack(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part]) -> tuple[Json, Json]:
+    """Parts as the wire's packet about `target`, and where each item came from. `_TooLarge` when they do not fit. A LEAD
+    run's final review brings its own parts (lead/final_review.py)."""
     items = sorted((item for part in parts for item in part.items), key=lambda item: _ORDER[item.kind])
     if len(items) > REVIEW_EVIDENCE_MAX or any(part.crowded for part in parts):
         raise _TooLarge
@@ -1503,8 +1508,8 @@ def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
         over = len(omissions) - REVIEW_OMISSIONS_MAX + 1
         omissions = [*omissions[: REVIEW_OMISSIONS_MAX - 1], ("change", f"{over} more things left out", "missing")]
     packet = {
-        "target": _target(capture.session, scope, revision),
-        "tasks": [{"id": task, "text": text, "source": source} for task, text in capture.tasks],
+        "target": target,
+        "tasks": [{"id": task, "text": text, "source": source} for task, text in tasks],
         "omissions": [{"kind": kind, "label": label, "reason": reason} for kind, label, reason in omissions],
         "evidence": evidence,
     }
