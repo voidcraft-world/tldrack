@@ -48,7 +48,7 @@ describe('the PLANS page from a sealed rack', () => {
             page.waitForRequest((request) => new URL(request.url()).pathname === '/lead/launch'),
             run_as.getByRole('button', { name: /^Opus/ }).click(),
         ]);
-        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true, model: 'opus', worker_model: 'sonnet' });
+        assert.deepEqual(launch.postDataJSON(), { profile: 'auto', plan: key, runner_trial: true, model: 'opus', worker_model: 'opus' });
         // The sealed rack has no Claude or Codex account (its one profile is a shell), so the bridge starts nothing and the
         // page says so in the bridge's words: the launch reached `verb_launch` whole.
         await page.getByRole('alert').filter({ hasText: 'Coordinator not started: no Claude or Codex account is available right now' }).waitFor();

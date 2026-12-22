@@ -132,7 +132,7 @@ def test_registry_uses_live_defaults_and_explicit_launch_wins(tmp_path):
     registry.launch_settings.save(request("claude", "sonnet", None))
     explicit = shlex.join(registry.spawn_argv("claude", "explicit", tmp_path, model="opus", cli_bin="claude"))
     assert "--model opus" in explicit and "--model sonnet" not in explicit
-    assert "not weaker" in registry.model_refusal("claude", subagent_model="opus")
+    assert "is stronger" in registry.model_refusal("claude", subagent_model="opus")
 
 
 def test_bad_file_blocks_agent_launch_and_saves_but_not_shell(tmp_path):

@@ -137,8 +137,8 @@ export function family_label(family: string, sessions: readonly PlanSessionRow[]
 
 /**
  * What a plan's coordinator can run as: AUTO, then the two strongest Claude families, strongest first. The workers keep the
- * standing worker model while it is weaker than the coordinator's, else take the next family down, because the
- * bridge refuses any other pair. Owned by `bridge/tldrack/lead/models.py` — see the note there.
+ * standing worker model unless it is stronger than the coordinator's, which the bridge refuses: then they run the
+ * coordinator's own family, never a weaker one nobody asked for. Owned by `bridge/tldrack/lead/models.py` — see the note there.
  */
 export function run_as_options(lead: LeadState | null | undefined, sessions: readonly PlanSessionRow[]): RunAs[] {
     const auto: RunAs = { id: 'auto', label: 'Auto', workers: 'your default models' };
@@ -152,8 +152,8 @@ export function run_as_options(lead: LeadState | null | undefined, sessions: rea
         ...strongest.map((family): RunAs => {
             const tier = families.indexOf(family);
             const standing_family = standing === null ? undefined : family_of(standing);
-            const keeps = standing === null || (standing_family !== undefined && families.indexOf(standing_family) < tier);
-            const worker_model = keeps ? standing : families[tier - 1];
+            const keeps = standing === null || (standing_family !== undefined && families.indexOf(standing_family) <= tier);
+            const worker_model = keeps ? standing : family;
             const worker_family = worker_model === null ? undefined : family_of(worker_model);
             return {
                 id: family,

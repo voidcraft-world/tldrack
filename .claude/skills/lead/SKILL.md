@@ -15,7 +15,7 @@ module docstrings of `bridge/tldrack/lead/`. The commands are `tldrack lead …`
    worktree: split for as many side by side as the plan's real dependencies allow. Edits are refused
    to you; do not work around that with shell writes, and do not hand changing work to a subagent.
    Your subagents are for reading and review (Explore, general-purpose). A fork is refused: it would
-   run on your model, and the work under a lead runs on a weaker one (the run's worker model, set by
+   run on your model, and the work under a lead runs on the run's worker model (set by
    the operator: `bridge/tldrack/lead/models.py`).
 2. **You never poll.** No `sleep`, no `/wait`, no loops, no "check again in a minute". The bridge
    watches the workers at zero tokens and wakes you when something needs you: your one background

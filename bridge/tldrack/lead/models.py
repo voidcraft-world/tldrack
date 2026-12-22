@@ -1,10 +1,11 @@
-"""Which model a LEAD runs on, and which weaker one everything under it runs on.
+"""Which model a LEAD runs on, and which one, never a stronger one, everything under it runs on.
 
 The pair applies to Claude. Codex leads and workers keep their own profile's model and effort.
 A run started by Codex takes the standing worker model for its Claude workers at start.
 
-THE RULE (operator, 2026-11-09): a lead coordinates on the strongest model and never does the work, so
-the work runs on a weaker one. "Under it" is two layers, and one pair covers both:
+THE RULE (operator, 2026-11-09, relaxed 2026-12-21): a lead coordinates and never does the work, so the work
+never needs a stronger model than the lead's. It may run on the same one: Opus coordinates Opus workers when
+the operator is saving Fable, rather than dropping the work to Sonnet. "Under it" is two layers, and one pair covers both:
 
 - **Worker sessions** (`lead spawn`, each in its own worktree): a Claude worker launches with
   `--model <worker_model>`, so its own subagents inherit that model too. A Codex worker is unchanged: its
@@ -13,7 +14,7 @@ the work runs on a weaker one. "Under it" is two layers, and one pair covers bot
   its subagent model FORCED to `worker_model`. A fork is the one thing the force does not reach, so
   `LeadService.hook_tool` denies a capped lead's forks.
 
-How a model reaches a spawn, the family order, and the "strictly weaker" check: owned by
+How a model reaches a spawn, the family order, and the "never stronger" check: owned by
 `tldrack/profiles.py` § LAUNCH MODELS — see the note there.
 
 THE DEFAULT IS ON: `DEFAULT_PAIR`, with no file. The operator changes the pair, or turns the split off
@@ -22,7 +23,7 @@ LEAD row; `POST /lead/models` writes this file. A run keeps the pair it STARTED 
 (`lead_runs.lead_model` / `worker_model`), so a change here reaches the next launch, never a run midway,
 and a RESUME brings a lead back on its run's pair.
 
-`model: null` means "the account's own model": the lead launches with no `--model`, and the weaker
+`model: null` means "the account's own model": the lead launches with no `--model`, and that
 check is skipped because the bridge cannot know what that account runs.
 
 `~/.local/state/tldrack/lead-models.json` (env `TLDRACK_LEAD_MODELS_PATH`). Tolerant
@@ -68,8 +69,8 @@ def pair_error(model: object, worker_model: object) -> str | None:
     for label, value in (("lead", model), ("worker", worker_model)):
         if value is not None and clean_launch_model(value) is None:
             return f"unknown {label} model {str(value)[:40]!r} (a family: {', '.join(MODEL_FAMILIES)}, or a claude-… id)"
-    if model is not None and worker_model is not None and model_tier(worker_model) >= model_tier(model):
-        return f"the worker model '{worker_model}' must be weaker than the lead's '{model}'"
+    if model is not None and worker_model is not None and model_tier(worker_model) > model_tier(model):
+        return f"the worker model '{worker_model}' must not be stronger than the lead's '{model}'"
     return None
 
 

@@ -260,18 +260,19 @@ describe('the PLANS page\'s verbs', () => {
         assert.deepEqual(options.map(({ label, workers, pair }) => [label, workers, pair]), [
             ['Auto', 'your default models', undefined],
             ['Fable 5.2', 'workers Opus 5.6', { model: 'fable', worker_model: 'opus' }],
-            // Opus cannot lead Opus, so its workers step down one family; no live session says which Sonnet.
-            ['Opus 5.6', 'workers Sonnet', { model: 'opus', worker_model: 'sonnet' }],
+            ['Opus 5.6', 'workers Opus 5.6', { model: 'opus', worker_model: 'opus' }],
         ]);
         // A weaker standing worker model is kept, a pinned id too, and a split switched off stays off.
         assert.deepEqual(run_as_options(lead('haiku'), []).map((row) => row.pair?.worker_model), [undefined, 'haiku', 'haiku']);
-        assert.deepEqual(run_as_options(lead('claude-opus-5-5'), []).map((row) => row.pair?.worker_model), [undefined, 'claude-opus-5-5', 'sonnet']);
+        assert.deepEqual(run_as_options(lead('claude-opus-5-5'), []).map((row) => row.pair?.worker_model), [undefined, 'claude-opus-5-5', 'claude-opus-5-5']);
+        // A stronger one than Opus may lead becomes Opus, not Sonnet.
+        assert.deepEqual(run_as_options(lead('fable'), []).map((row) => row.pair?.worker_model), [undefined, 'fable', 'opus']);
         assert.deepEqual(run_as_options(lead(null), []).map((row) => row.pair?.worker_model), [undefined, null, null]);
         // A bridge that keeps no pair has nothing to choose from.
         assert.deepEqual(run_as_options({ runs: [] }, rows).map((row) => row.id), ['auto']);
         // The pair survives every hop's schema, and AUTO sends none.
         const request = lead_plan_request(A, false, options[2].pair);
-        assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'sonnet' });
+        assert.deepEqual(request, { profile: 'auto', plan: A, model: 'opus', worker_model: 'opus' });
         assert.deepEqual(parse_lead_launch_request(JSON.stringify(request)), request);
         assert.deepEqual(lead_plan_request(A, false, options[0].pair), { profile: 'auto', plan: A });
     });

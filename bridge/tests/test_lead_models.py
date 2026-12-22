@@ -24,7 +24,7 @@ def test_the_default_is_fable_over_opus_and_a_bad_file_is_the_default(tmp_path):
         "not json",
         "[]",
         '{"model": "fable"}',
-        '{"model": "opus", "worker_model": "opus"}',
+        '{"model": "opus", "worker_model": "fable"}',
         '{"model": "fable", "worker_model": "gpt-5-codex"}',
     ):
         (tmp_path / "lead-models.json").write_text(junk)
@@ -39,7 +39,6 @@ def test_the_operator_can_change_the_pair_or_turn_the_split_off(tmp_path):
     assert json.loads((tmp_path / "lead-models.json").read_text()) == {"model": "fable", "worker_model": None}
     assert models.set({"model": None, "worker_model": "opus"}) == {"model": None, "worker_model": "opus"}
     for bad in (
-        {"worker_model": "fable", "model": "fable"},
         {"model": "opus", "worker_model": "fable"},
         {"worker_model": "best"},
         {"model": 3},
@@ -47,7 +46,7 @@ def test_the_operator_can_change_the_pair_or_turn_the_split_off(tmp_path):
         with pytest.raises(ValueError):
             models.set(bad)
     assert models.pair() == {"model": None, "worker_model": "opus"}, "a refused change stores nothing"
-    assert pair_error("fable", "opus") is None and "weaker" in pair_error("opus", "opus")
+    assert pair_error("opus", "opus") is None and "stronger" in pair_error("opus", "fable")
     assert clean_pair({"model": "fable"}) is None
 
 
@@ -134,10 +133,21 @@ def test_only_the_operator_sets_the_pair_and_a_refusal_reaches_the_caller(tmp_pa
     assert service.handle("models", {"worker_model": None}, lead)[0] == 403
     assert models.pair() == DEFAULT_PAIR
     assert ok(service.handle("models", {"worker_model": "sonnet"}, None))["worker_model"] == "sonnet"
-    status, body = service.handle("models", {"worker_model": "fable"}, None)
-    assert status == 400 and "weaker" in body["error"]
-    status, body = service.handle("launch", {"profile": "auto", "model": "opus", "worker_model": "opus"}, None)
-    assert status == 400 and "weaker" in body["error"]
+    status, body = service.handle("models", {"model": "opus", "worker_model": "fable"}, None)
+    assert status == 400 and "stronger" in body["error"]
+    status, body = service.handle("launch", {"profile": "auto", "model": "opus", "worker_model": "fable"}, None)
+    assert status == 400 and "stronger" in body["error"]
+
+
+def test_opus_can_coordinate_opus_workers_and_still_cannot_fork(tmp_path):
+    models = LeadModels(tmp_path / "lead-models.json")
+    service, fake, _ = build(tmp_path, models=models)
+    lead, run_id = launch_and_start(service, fake, steps=("S1",), model="opus", worker_model="opus")
+    assert (fake.spawned[0]["model"], fake.spawned[0]["subagent_model"]) == ("opus", "opus")
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    assert fake.worktree.creates[0]["model"] == "opus"
+    assert decision(service.hook_tool(lead, FORK)) == "deny"
+    assert models.pair() == DEFAULT_PAIR, "one launch's pair leaves the standing one"
 
 
 def test_a_worktree_plugin_that_would_drop_the_model_stops_the_spawn(tmp_path):
