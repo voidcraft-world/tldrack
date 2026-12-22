@@ -176,9 +176,15 @@ class _Row:
         cost = (review.usage or {}).get("list_usd") if review.sent_at is not None else None
         if review.reason is None:
             counts = dict(review.counts or {})
-            return {**about, "at": at, "state": "finished", "review": review.id, "counts": counts, "list_usd": cost}
+            finished = {"state": "finished", "review": review.id, "counts": counts, "list_usd": cost}
+            return {**about, "at": at, **finished, **self._stale}
         ended = _incomplete(review.reason, review.id, sent=review.sent_at is not None)
-        return {**about, "at": at, **ended, "counts": dict(review.counts) if review.counts else None, "list_usd": cost}
+        found = dict(review.counts) if review.counts else None
+        return {**about, "at": at, **ended, "counts": found, "list_usd": cost, **(self._stale if found else {})}
+
+    @property
+    def _stale(self) -> Json:
+        return {"stale": True} if self.review is not None and self.review.freshness["state"] == "stale" else {}
 
 
 def _incomplete(reason: str | None, review: str | None, *, sent: bool) -> Json:

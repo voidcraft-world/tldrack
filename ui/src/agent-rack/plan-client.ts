@@ -174,8 +174,14 @@ export interface FollowedPlan {
     own_step: string | null;
     /** The tldrack plan, or null when the run's document is not one. */
     plan: SyncedPlan | null;
-    /** The run whose reviews to show when that is not `run`: an ended one, on the PLANS page. */
-    reviewed?: LeadRun | null;
+    /** With no run on the plan, the ended one whose reviews to show (`ended_reviews`). */
+    reviewed?: ReviewedRun | null;
+}
+
+/** An ended run's reports stay on its plan until another run is on it. The bridge sends the newest first. */
+export function ended_reviews(lead: LeadState | null | undefined, plan_key: string): ReviewedRun | null {
+    if (lead?.runs.some((run) => run.state === 'open' && run.plan_key === plan_key)) return null;
+    return lead?.ended_runs?.find((run) => run.plan_key === plan_key) ?? null;
 }
 
 /**
@@ -191,7 +197,7 @@ export function followed_plan(plans: PlansState | null | undefined, lead: LeadSt
     }
     const lineage = row.lineage?.id;
     const plan = lineage ? (plans?.plans.find((candidate) => candidate.followers.includes(lineage)) ?? null) : null;
-    return plan ? { run: null, own_step: null, plan } : null;
+    return plan ? { run: null, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) } : null;
 }
 
 // ── the card ────────────────────────────────────────────────────────────────
@@ -210,7 +216,7 @@ export interface CardRunStep {
 }
 
 /** What `lead-review-view.ts` reads of a run. */
-export type ReviewedRun = Pick<LeadRun, 'id' | 'reviews'>;
+export type ReviewedRun = Pick<LeadRun, 'id' | 'reviews' | 'reviews_unbound'>;
 
 export interface CardStep {
     id: string;
@@ -281,6 +287,7 @@ function card_run_step(step: LeadStep, own_step: string | null): CardRunStep {
 function newest_review(run: ReviewedRun | null, step: string): string | null {
     const newest = run?.reviews?.summaries.find(({ target }) => target.kind === 'step' && target.step === step);
     if (!newest) return null;
+    if ('stale' in newest && newest.stale) return 'about earlier work';
     return newest.state === 'finished' && newest.counts.defects > 0 ? 'found defects' : newest.state;
 }
 

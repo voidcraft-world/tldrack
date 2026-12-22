@@ -577,6 +577,33 @@ def test_a_step_nobody_chose_takes_the_path_it_always_took(steps, monkeypatch, a
     assert steps.launches == [] and steps.rows() == [] and steps.log == []
 
 
+# ── What the operator sees of a report on earlier work ──
+
+
+def stale_of(steps, run_id: str) -> dict[str, bool]:
+    return {one["revision"]: one.get("stale", False) for one in steps.view(run_id)["summaries"]}
+
+
+def test_a_report_on_a_replaced_commit_says_so_on_the_card(delivered):
+    steps, _lead, run_id, worker, first = delivered
+    assert stale_of(steps, run_id) == {first: False}
+    second = steps.commit(run_id, text="another\n")
+    steps.ready(run_id, worker, second)
+    steps.settle()
+    assert stale_of(steps, run_id) == {first: True, second: False}
+
+
+def test_a_report_on_what_was_not_merged_says_so_on_the_card(delivered):
+    steps, _lead, run_id, _worker, head = delivered
+    group = steps.fake.worktree.worker(steps.branch(run_id))
+    group.update(pr_state="merged", pr_head=None)
+    assert stale_of(steps, run_id) == {head: False}, "at an unknown commit: not known to have moved"
+    group.update(pr_head=head)
+    assert stale_of(steps, run_id) == {head: False}
+    group.update(pr_head="f" * 40)
+    assert stale_of(steps, run_id) == {head: True}
+
+
 # ── Merged by somebody else, and a restart ───────────────────────────────────
 
 

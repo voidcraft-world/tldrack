@@ -39,8 +39,11 @@ const frame_url = computed(() =>
 );
 /** Its own chunk: owned by `review-basics.ts` — see the note there. */
 const PlanReviews = defineAsyncComponent(() => import('./PlanReviews.vue'));
-/** With reviews off, only a run that was given some has anything to say about them. */
-const reviewed = computed(() => (props.card.reviewed?.reviews || props.reviews_at !== undefined ? props.card.reviewed : null));
+/** With reviews off, only a run some were chosen for has anything to say about them. */
+const reviewed = computed(() => {
+    const { reviewed: run } = props.card;
+    return run?.reviews || run?.reviews_unbound || props.reviews_at !== undefined ? run : null;
+});
 const percent = computed(() => {
     const [done, total] = props.card.kind === 'plan' ? [props.card.done, props.card.owed] : [props.card.run.closed, props.card.run.total];
     return total > 0 ? Math.round((done / total) * 100) : 0;

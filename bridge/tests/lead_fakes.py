@@ -374,10 +374,13 @@ class CliService(LeadService):
         return read_key(self.keys.directory, self.fake.conversations.get(session or ""))
 
 
-def build(tmp_path: Path, clock: Clock | None = None, models=None) -> tuple[CliService, FakeBridge, Clock]:
+def build(
+    tmp_path: Path, clock: Clock | None = None, models=None, *, fake: FakeBridge | None = None, db: RackDb | None = None
+) -> tuple[CliService, FakeBridge, Clock]:
+    """A bridge's LEAD service. `fake` and `db`: the world and the file an earlier bridge left, for one that starts again."""
     clock = clock or Clock()
-    fake = FakeBridge(tmp_path)
-    db = RackDb(tmp_path / "rack.sqlite")
+    fake = fake or FakeBridge(tmp_path)
+    db = db or RackDb(tmp_path / "rack.sqlite")
     typist = PaneTypist(
         db, capture=lambda s: fake.panes.get(s), clock=clock, send=lambda s, cli, text: fake.typed.append((s, text))
     )

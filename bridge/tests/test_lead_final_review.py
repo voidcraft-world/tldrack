@@ -514,6 +514,8 @@ def test_work_that_moves_during_the_wait_makes_the_report_stale(world):
     freshness = world.reviewer.store.status(body["final_review"]["review"]).freshness
     assert body["state"] == "ended" and (freshness["state"], freshness["moved"]) == ("stale", "revision")
     assert freshness["now"] not in (None, body["final_review"]["revision"]) and world.fetched == [True, True]
+    assert body["final_review"]["stale"] is True and "It is stale" in body["note"], "its lead hears it"
+    assert world.view(run_id)["summaries"][0]["stale"] is True, "and the operator sees it on the plan"
 
 
 def test_what_is_not_this_runs_moves_nothing(world):
@@ -527,6 +529,7 @@ def test_what_is_not_this_runs_moves_nothing(world):
     thread.join()
     body = ok(said[0])
     assert world.reviewer.store.status(body["final_review"]["review"]).freshness["state"] != "stale"
+    assert "stale" not in body["final_review"] and "stale" not in body["note"]
 
 
 def test_the_end_waits_no_longer_than_approved(world):

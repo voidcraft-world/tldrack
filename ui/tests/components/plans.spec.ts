@@ -425,6 +425,18 @@ test('the plan shows each review of its run and links a stored one to the rack; 
     expect(page.get('.plan-reviews').text()).not.toMatch(/manual/i);
 });
 
+test('reviews that were chosen and not bound are said on the card, with reviews switched off too', async () => {
+    const run = { ...RUN, reviews: null, reviews_unbound: 'they were chosen for another plan' } as never;
+    const props = { card: plan_card({ run, own_step: null, plan: null })!, origin: 'http://localhost' };
+    for (const reviews_at of ['', undefined]) {
+        const view = mount(PlanCard, { props: { ...props, reviews_at } });
+        await settle();
+        expect(view.get('.plan-reviews__unbound').text()).toMatch(/do not apply to this run: they were chosen for another plan$/);
+        expect(view.get('.plan-reviews__unbound').classes()).toContain('plan-reviews--warn');
+        expect(view.get('.plan-reviews').text()).not.toMatch(/manual/i);
+    }
+});
+
 test('a run whose document is no tldrack plan has its reviews on its card too', async () => {
     const { reviews } = lead_reviews.states.find(({ note }) => note.startsWith('use past the limit'))!;
     const card = plan_card({ run: { ...RUN, reviews } as never, own_step: null, plan: null })!;

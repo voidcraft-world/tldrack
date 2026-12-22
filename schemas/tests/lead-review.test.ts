@@ -110,6 +110,38 @@ describe('the reviews a run shows', () => {
     });
 });
 
+describe('why a run did not get the reviews its launch chose', () => {
+    const unbound = (more: object) => lead_run_schema.parse({ ...run, reviews: null, ...more }).reviews_unbound;
+
+    it('is the bridge\'s own words, null when there is nothing to say, and absent on an older bridge', () => {
+        assert.equal(unbound({ reviews_unbound: 'they were chosen for another plan' }), 'they were chosen for another plan');
+        assert.equal(unbound({ reviews_unbound: null }), null);
+        assert.equal(unbound({}), undefined);
+    });
+
+    it('is still said when it cannot be read, and never loses the run', () => {
+        for (const odd of ['', 'x'.repeat(201), 7, { why: 'other' }]) assert.match(unbound({ reviews_unbound: odd })!, /cannot read/);
+    });
+});
+
+describe('a report about earlier work', () => {
+    it('is said on a report alone, and one that cannot be read is taken as said', () => {
+        const [finished] = fixture.states.find(({ note }) => note.startsWith('use past the limit'))!.reviews.summaries;
+        const stale = (more: object) => (lead.lead_review_summary_schema.parse({ ...finished, ...more }) as { stale?: true }).stale;
+        assert.deepEqual([stale({}), stale({ stale: true }), stale({ stale: 'yes' })], [undefined, true, true]);
+    });
+});
+
+describe('an ended run', () => {
+    it('is what its reviews need, beside the open runs, and absent on an older bridge', () => {
+        const { reviews } = fixture.states[0]!;
+        const ended = { id: run.id, title: run.title, plan_path: plan.path, plan_key: plan.key, ended_at: 1766400900, reviews, reviews_unbound: null };
+        assert.deepEqual(lead.lead_state_schema.parse({ runs: [run], ended_runs: [{ ...ended, steps: [] }] }).ended_runs, [ended]);
+        assert.equal(lead.lead_state_schema.parse({ runs: [] }).ended_runs, undefined);
+        assert.equal(accepts(lead.lead_ended_run_schema, { ...ended, ended_at: null }), false);
+    });
+});
+
 describe('the answer to a launch', () => {
     it('echoes the choice that was bound', () => {
         for (const { note, choice } of chosen) assert.deepEqual(lead_launch_response_schema.parse({ ...launched, reviews: choice }).reviews, choice, note);

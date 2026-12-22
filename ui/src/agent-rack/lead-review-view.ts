@@ -8,7 +8,8 @@
  *
  * Imported only by that component: `review-basics.ts` owns why. Free of the DOM: it runs under bare `node --test`.
  */
-import type { LeadReviewSummary, LeadRun, LeadRunReviews } from '@tldrack/schemas/lead.ts';
+import type { LeadReviewSummary, LeadRunReviews } from '@tldrack/schemas/lead.ts';
+import type { ReviewedRun } from './plan-client.ts';
 import { plural, review_usd_max, usd } from './review-basics.ts';
 import { CLEAN_WORDS, INCOMPLETE_WORDS, UNAVAILABLE_WORDS, short_revision } from './review-words.ts';
 
@@ -29,9 +30,11 @@ export interface RunReviewLine {
 
 export interface RunReviews {
     run: string;
-    /** `manual`: none was chosen. `not_told`: this page does not know. */
+    /** `manual`: none may run. `not_told`: this page does not know. */
     state: 'manual' | 'not_told' | 'chosen';
     head: string;
+    /** The operator chose reviews at the launch and this run did not get them: that, and why. Null: nothing to say. */
+    unbound: string | null;
     /** More reviews were used than the run was given. */
     over: boolean;
     /** In the order the steps were chosen, the final review last; of one target, the newest first. */
@@ -46,6 +49,12 @@ const SKIP_WORDS: Readonly<Record<Extract<LeadReviewSummary, { state: 'skipped' 
     plan_changed: 'the plan no longer has this step',
     ambiguous_step: 'the delivered work could not be tied to one chosen step',
 };
+
+/** A report on work that is no longer there is never good news about the work that is. */
+function stale_words(summary: LeadReviewSummary, words: Pick<RunReviewLine, 'text' | 'tone'>, newest: boolean): typeof words {
+    if (!('stale' in summary && summary.stale)) return words;
+    return { text: `${words.text} · about earlier work: it has changed since`, tone: words.tone === 'good' && !newest ? 'quiet' : 'warn' };
+}
 
 function summary_words(summary: LeadReviewSummary): Pick<RunReviewLine, 'text' | 'tone'> {
     switch (summary.state) {
@@ -82,11 +91,11 @@ function review_lines({ choice, summaries }: LeadRunReviews): RunReviewLine[] {
             const text = step === null ? 'Waiting for the run’s last step' : 'Waiting for its work';
             return [{ key: `${step ?? 'final'} none`, step, revision: null, text, tone: 'quiet', review: null, has_report: false }];
         }
-        return mine.map((summary) => ({
+        return mine.map((summary, index) => ({
             key: `${step ?? 'final'} ${summary.revision}`,
             step,
             revision: short_revision(summary.revision),
-            ...summary_words(summary),
+            ...stale_words(summary, summary_words(summary), index === 0),
             review: summary.state === 'skipped' ? null : summary.review,
             has_report: (summary.state === 'finished' || summary.state === 'incomplete') && summary.counts !== null,
         }));
@@ -94,18 +103,22 @@ function review_lines({ choice, summaries }: LeadRunReviews): RunReviewLine[] {
 }
 
 /** What a run may review and what came of it. Null reviews are the operator's "manual only"; undefined ones are not told. */
-export function run_reviews(run: Pick<LeadRun, 'id' | 'reviews'>): RunReviews {
-    const { id, reviews } = run;
+export function run_reviews(run: ReviewedRun): RunReviews {
+    const { id, reviews, reviews_unbound } = run;
+    const unbound = reviews_unbound ? `The reviews chosen at the coordinator’s launch do not apply to this run: ${reviews_unbound}` : null;
     if (reviews === undefined) {
         const head = 'This bridge does not say which reviews this run may use';
-        return { run: id, state: 'not_told', head, over: false, lines: [] };
+        return { run: id, state: 'not_told', head, unbound, over: false, lines: [] };
     }
-    if (reviews === null)
-        return { run: id, state: 'manual', head: 'Manual only: the coordinator starts no review', over: false, lines: [] };
+    if (reviews === null) {
+        // After a choice that was not bound, "manual only" would read as what the operator asked for.
+        const head = unbound ? 'None: the coordinator starts no review' : 'Manual only: the coordinator starts no review';
+        return { run: id, state: 'manual', head, unbound, over: false, lines: [] };
+    }
     const { choice, calls_used } = reviews;
     const over = calls_used > choice.calls_max;
     const head = `${calls_used} of ${choice.calls_max} used${over ? ', past the limit' : ''} · ${choice.model} · at most ${usd(review_usd_max(choice))} at list price`;
-    return { run: id, state: 'chosen', head, over, lines: review_lines(reviews) };
+    return { run: id, state: 'chosen', head, unbound, over, lines: review_lines(reviews) };
 }
 
 /** What a line is about: `1.2`, or `final`. */
