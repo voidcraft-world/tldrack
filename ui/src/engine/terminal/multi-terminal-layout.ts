@@ -29,6 +29,7 @@ import {
     type StuckReading,
     type TerminalDisplayState,
     type WorkTree,
+    type PrLink,
 } from './terminal-status-logic.ts';
 
 /** Laya's open-work verdict as a row carries it (`RackSession.open_work`). */
@@ -173,6 +174,9 @@ export interface RackSession {
     /** The progress chip (`2/5`): a plan's steps, else the agent's own task list. Chosen and validated by
      *  `terminal-status-logic.ts::parse_row_progress`. Absent when neither source holds a list. */
     progress?: RowProgress;
+    /** The pull requests this conversation linked, present only at two or more: a session is usually one
+     *  PR, and then its PR button is all the row needs. Owner: `terminal-status-logic.ts::parse_pr_links`. */
+    pr_links?: PrLink[];
     /** What the agent's last classified tool call was (the bridge's PreToolUse
      *  zone), for the OFFICE's screens (`agent-office-logic.ts`). The rack's own
      *  rows draw nothing from it. Absent when nothing is classified. */
@@ -192,6 +196,8 @@ export interface SessionIsland {
     pr?: 'needed' | 'handled' | 'unknown';
     /** Exact PR state, when known; older senders only provide the colour. */
     pr_state?: 'none' | 'open' | 'closed' | 'merged';
+    /** No PR open and nothing in the tree to make one from (`rack-view.ts::island_idle`). */
+    idle?: true;
     /** The branch's work is on the base (`rack-view.ts::work_landed`): its readout says LANDED, not a PR state. */
     landed?: true;
 }
@@ -288,6 +294,8 @@ export interface RackRow {
     exited?: { code: number | null };
     /** Carried from {@link RackSession.island}. */
     island?: SessionIsland;
+    /** Carried from {@link RackSession.pr_links}. */
+    pr_links?: PrLink[];
     /** The row sits in the COMPLETE band: its header, and every session and
      *  note row under it (`complete-sessions.ts` owns the rule). A DOM surface
      *  folds the band on this. */
@@ -661,6 +669,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.stop_failure ? { stop_failure: entry.stop_failure } : {}),
                     ...(entry.fresh ? { fresh: true as const } : {}),
                     ...(entry.lead ? { lead: entry.lead } : {}),
+                    ...(entry.pr_links ? { pr_links: entry.pr_links } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.paused !== undefined ? { paused: entry.paused } : {}),
                     ...(entry.paused && entry.paused_until !== undefined ? { paused_until: entry.paused_until } : {}),

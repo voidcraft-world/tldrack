@@ -76,6 +76,7 @@
     "open_work_repeat": "on a live ⚠️ row that retells an open loop (attention.py § 2)",
     "open_work_graded": "on a live ⚠️ row whose turn a ✓ STILL OPEN or a label graded",
     "open_work_labelled": "on a live row whose ⚠️ / ✅ / 📖 is the operator's label (open_work.py)",
+    "pr_links": "on a live row whose conversation linked two or more pull requests (transcript.py fold_pr_links)",
     "work_tree": "on a live row that works in a linked worktree (work_trees.py); omitted on main",
     "stuck": "on a live busy row circling or silent (stuck.py)",
     "lead": "on a live LEAD row (lead/service.py)",

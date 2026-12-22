@@ -143,6 +143,7 @@ const session_island_schema = z.object({
     pr: z.enum(['needed', 'handled', 'unknown']).optional(),
     pr_state: z.enum(['none', 'open', 'closed', 'merged']).optional(),
     landed: z.literal(true).optional(),
+    idle: z.literal(true).optional(),
 });
 
 const LANDING_HOWS = ['ancestor', 'pr', 'squash', 'commits'] as const;

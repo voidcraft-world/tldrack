@@ -28,7 +28,7 @@ import {
     build_rack_payload,
     cleaning_sessions,
     live_sessions,
-    worktree_button_kind,
+    worktree_button_view,
     worktree_for_session,
     type WorktreeRow,
 } from '../engine/terminal/rack-view.ts';
@@ -700,7 +700,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             if ((action === 'pr' || action === 'cleanup') && session) {
                 const snapshot_row = ingestor.last_snapshot()?.sessions.find((r) => r.session === session);
                 const row = worktree_for_session(snapshot_row ?? { session }, worktrees.state()?.worktrees);
-                if (!row || worktree_button_kind(row) !== action || (value && row.path !== value)) return;
+                // Only a press the button itself would send: a PR found since the arm is opened, never made again.
+                const button = row ? worktree_button_view(row, null) : null;
+                if (!row || button?.kind !== action || button.press !== 'arm' || (value && row.path !== value)) return;
                 if (action === 'pr') void make_pr(row);
                 else void make_cleanup(row, session);
                 return;
