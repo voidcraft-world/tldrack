@@ -17,10 +17,16 @@ import './rack-preview-dialog.css';
  * `AgentRackComponent.vue`, the `<Teleport>` — see the note there.
  */
 import './rack-card.css';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import { plan_page_url, pr_label, step_tooltip, STATUS_MARKS, type CardRunStep, type CardStep, type PlanCard } from './plan-client.ts';
 
-const props = defineProps<{ card: PlanCard; origin: string }>();
+const props = defineProps<{
+    card: PlanCard;
+    origin: string;
+    /** The page whose REVIEWS section opens a report, empty for this one (`review-basics.ts` `review_address`). Absent
+     *  while reviews are off: no report can be read then, so what a run already did is said with no link to it. */
+    reviews_at?: string;
+}>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
 /** The step the page is open at; `''` is the top of the page, null is closed. */
@@ -31,6 +37,10 @@ const page_url = computed(() => (plan.value?.plan.has_page ? plan_page_url(props
 const frame_url = computed(() =>
     plan.value?.plan.has_page && open_at.value !== null ? plan_page_url(props.origin, plan.value.plan, open_at.value || undefined) : null
 );
+/** Its own chunk: owned by `review-basics.ts` — see the note there. */
+const PlanReviews = defineAsyncComponent(() => import('./PlanReviews.vue'));
+/** With reviews off, only a run that was given some has anything to say about them. */
+const reviewed = computed(() => (props.card.reviewed?.reviews || props.reviews_at !== undefined ? props.card.reviewed : null));
 const percent = computed(() => {
     const [done, total] = props.card.kind === 'plan' ? [props.card.done, props.card.owed] : [props.card.run.closed, props.card.run.total];
     return total > 0 ? Math.round((done / total) * 100) : 0;
@@ -200,6 +210,9 @@ function now_words(step: CardStep): string {
                 Not a tldrack plan, so there is no chart. <code>tldrack plan import</code> converts its Markdown.
             </p>
         </template>
+
+        <!-- What the run may have reviewed, and each review's own words and report. It only advises. -->
+        <PlanReviews v-if="reviewed" :run="reviewed" :reviews_at="reviews_at" />
 
         <dialog ref="dialog" class="plan__dialog rack-preview-dialog fui-panel" aria-label="The plan" @close="open_at = null">
             <header>
