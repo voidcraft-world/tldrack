@@ -7,8 +7,8 @@ nothing in memory from the one before. The browser's half, on a real bridge that
 `test_findings.py`'s.
 
 WHAT IS SIMULATED. The step's merge and close are the records `lead/close.py` leaves, written straight to the run: no
-GitHub is asked. Laya is `test_open_work.py`'s fake. No review exists yet, so an empty review result is what one could
-send to the doors there are.
+GitHub is asked. Laya is `test_open_work.py`'s fake. An empty review result is sent to the findings' own doors here; a real
+review that comes back clean is `test_review_acceptance.py`'s.
 """
 
 from __future__ import annotations
