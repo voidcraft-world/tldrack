@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { expect, test } from 'vitest';
 import LeadDecisionsCard from '../../src/agent-rack/LeadDecisionsCard.vue';
+import { read_drafts } from '../../src/agent-rack/answer-drafts.ts';
 import ExpandableText from '../../src/agent-rack/ExpandableText.vue';
 import type { LeadRun, Decision } from '../../src/agent-rack/lead-client.ts';
 
@@ -114,6 +115,39 @@ test('empty and frozen answers are blocked, text is trimmed and defer is a separ
     await view.get('.lead__acts .lead__btn--quiet').trigger('click');
     await view.get('.lead__defer button').trigger('click');
     expect(view.emitted('decide')?.at(-1)?.[0]).toMatchObject({ verb: 'defer', key: 'd1' });
+});
+
+test('an unsent answer survives an unmount, another ANSWER and a refused send, and goes with its decision', async () => {
+    const other = { ...decision, key: 'd2', title: 'Name?' };
+    const both = { run: { ...run, decisions: [decision, other] }, decisions: [decision, other], frozen: false };
+    const field = (view: ReturnType<typeof mount>) => view.get<HTMLInputElement>('.lead__answer input');
+    const answers = (view: ReturnType<typeof mount>) => view.findAll('.lead__acts [aria-expanded]:not(.lead__btn--quiet)');
+
+    const first = mount(LeadDecisionsCard, { props: both });
+    await answers(first)[0].trigger('click');
+    await field(first).setValue('Use files');
+    await answers(first)[1].trigger('click');
+    expect(field(first).element.value).toBe('');
+    expect(answers(first).map((button) => button.text())).toEqual(['ANSWER · DRAFT', 'ANSWER']);
+    await field(first).setValue('Call it ledger');
+    first.unmount();
+
+    const back = mount(LeadDecisionsCard, { props: both });
+    expect(field(back).attributes('aria-label')).toBe('Your answer: Name?');
+    expect(field(back).element.value).toBe('Call it ledger');
+    await answers(back)[0].trigger('click');
+    expect(field(back).element.value).toBe('Use files');
+    await back.get('form').trigger('submit');
+    expect(back.emitted('decide')).toHaveLength(1);
+    await answers(back)[0].trigger('click');
+    expect(field(back).element.value).toBe('Use files');
+
+    await back.setProps({ run: { ...run, decisions: [other] }, decisions: [other] });
+    expect(back.find('.lead__answer').exists()).toBe(false);
+    expect(Object.keys(read_drafts())).toEqual(['d2']);
+    await answers(back)[0].trigger('click');
+    await field(back).setValue('  ');
+    expect(read_drafts()).toEqual({});
 });
 
 test('long detail can be expanded and newly received text starts collapsed', async () => {

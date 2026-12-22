@@ -135,8 +135,8 @@ def build_page(session: str, nonce: str, artifact_host: str = "127.0.0.1:7682", 
         '<main id="vc-canvas"></main>\n'
         '<section id="vc-artifacts" hidden aria-label="Generated artifacts"></section>\n'
         '<div id="vc-skills" hidden></div>\n'
-        # ONE script, still: the skills face, the shelf and the prompt images are defined first and kit.js mounts them.
+        # ONE script, still: the skills face, the shelf, the prompt images and the drafts are defined first and kit.js mounts them.
         f'<script nonce="{nonce}">{_asset("skills.js")}\n{_asset("artifacts.js")}\n{_asset("images.js")}\n'
-        f"{_asset('kit.js')}</script>\n"
+        f"{_asset('drafts.js')}\n{_asset('kit.js')}</script>\n"
         "</body></html>\n"
     )
