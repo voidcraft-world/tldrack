@@ -307,7 +307,10 @@ uv run laya-lab study report --run study1 --private      # --json for the aggreg
 - **The report** follows § The win rule: misses, then skippable turns checked, each with its interval, then AUC and the
   ⚠️ counts. A Laya checkpoint's ✅ is drawn at its own live cut and every other system's at the code's. A row whose cut
   was swept on these turns says so. There is no verdict where NEEDS YOU was never graded. A voter that has not
-  finished is listed with how far it is.
+  finished is listed with how far it is. On private rows each voter is scored without the ones it trained on, from the
+  record beside its folder (`<folder>.data/train.jsonl`), and a comparison uses the rows clean for both sides. A tuned
+  voter with no record gets no private figure. An `endpoint` voter says so itself: `"record": "released"`, or the
+  folder in the laya store that has the record.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.

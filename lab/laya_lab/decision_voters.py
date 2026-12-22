@@ -33,7 +33,7 @@ import platform
 import re
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -48,6 +48,10 @@ WORK = golden.SUITES["agent-open-work"]
 PUBLIC_SETS = ("golden", "long", "intent")
 IDENTITY = ("revision", "runtime", "precision", "device")
 UNSTATED = "unstated"
+#: What a built-in Laya model answers as (`infer.checkpoint_digest`); a fine-tune is a digest of its weights.
+BUILTIN_REVISION = re.compile(r"[a-z-]+\.laya-[0-9][0-9A-Za-z.+-]*")
+#: An endpoint's `record` when it serves a released model, tuned on nothing of the operator's.
+RELEASED = "released"
 
 BUDGET_USD = 5.0
 WIDTH = 256
@@ -397,7 +401,8 @@ class Kev(Routed):
 
 class Loopback(Routed):
     """Any other `/v1/systemone` server on this machine, started by someone else: it takes no gpu slot, and it cannot say
-    what it runs, so its config entry must."""
+    what it runs, so its config entry must. Its `record` says what it trained on: `RELEASED`, or the folder of the laya
+    store its training record is beside. With neither it has no private figure."""
 
     def __init__(self, entry: Mapping[str, Any]) -> None:
         self.stated = {key: entry.get(key, UNSTATED) for key in IDENTITY}
@@ -441,6 +446,11 @@ class Laya(Voter):
         return self.router.predict(state, asked, model=self._asks(dataset))
 
 
+def floor_rows(texts: Sequence[str], labels: Sequence[bool]) -> str:
+    """The identity of the rows the floor was fitted on."""
+    return hashlib.sha256(json.dumps([texts, labels]).encode()).hexdigest()[:16]
+
+
 class Floor(Voter):
     """The TF-IDF floor, fitted on the served checkpoint's own training rows (`floor.py`)."""
 
@@ -453,8 +463,7 @@ class Floor(Voter):
             raise ValueError("no fine-tune served: the floor trains on the served checkpoint's rows")
         texts, labels = floor.checkpoint_rows(base, path.name)
         self.router = floor.FloorRouter(floor.fit(texts, labels, WORK.false_warning_cost))
-        trained = hashlib.sha256(json.dumps([texts, labels]).encode()).hexdigest()
-        self.revision = f"tfidf-logistic:{trained[:16]}:{code_digest(floor, Floor)}"
+        self.revision = f"tfidf-logistic:{floor_rows(texts, labels)}:{code_digest(floor, Floor)}"
 
     def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
         return {"revision": self.revision, "runtime": FITTED_WITH, "precision": "float64", "device": "cpu"}
@@ -485,6 +494,34 @@ class Rules(Voter):
         text = self.reads(dataset, raw)
         says = open_work.asks_question(text) if dataset == "intent" else transcript.ends_on_question(text)
         return {"answers": {name: {"noul": 1.0 if says else 0.0} for name in asked}}
+
+
+def trained_on(entry: Mapping[str, Any], revision: str, base: Path) -> frozenset[str] | None:
+    """The keys of every private row that the voter which answered as `revision` trained on: none for a released model
+    and for the rules. None when that cannot be known, and then no private row may score it."""
+    kind = entry["kind"]
+    if kind == "laya":
+        if BUILTIN_REVISION.fullmatch(revision):
+            return frozenset()
+        # By the revision, not the alias: the alias may name another checkpoint since.
+        found = registry.available_checkpoints(base, WORK.surface).items()
+        return next((_record(path) for name, path in found if infer.checkpoint_digest(name, path) == revision), None)
+    if kind == "kev" and "folder" in entry:
+        folder = base / entry["folder"]
+        return _record(folder) if folder.is_dir() and folder_digest(folder) == revision else None
+    if kind == "endpoint":
+        said = entry.get("record")
+        return frozenset() if said == RELEASED else _record(base / said) if said else None
+    if kind == "floor":
+        _name, path = registry.resolve_model(base, WORK.surface, registry.SERVED)
+        same = path is not None and floor_rows(*floor.checkpoint_rows(base, path.name)) == revision.split(":")[1]
+        return _record(path) if path is not None and same else None
+    return frozenset()
+
+
+def _record(model: Path) -> frozenset[str] | None:
+    """An empty record is no record: a tuned model trained on something."""
+    return rows.record_keys(model) or None
 
 
 def voter_of(entry: Mapping[str, Any], *, device: str, base: Path | None = None, hosted_path: str = HOSTED_PATH) -> Voter:

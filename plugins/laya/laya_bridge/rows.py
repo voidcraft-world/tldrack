@@ -96,7 +96,13 @@ def checkpoint_keys(base: Path, checkpoint: str) -> frozenset[str] | None:
     record. laya-lab's promotion gate reads two of these (candidate, served) to keep rows neither trained on."""
     if not checkpoint or "/" in checkpoint or checkpoint.startswith("."):
         return None
-    folder = base / CHECKPOINTS_DIRNAME / f"{checkpoint}.data"
+    return record_keys(base / CHECKPOINTS_DIRNAME / checkpoint)
+
+
+def record_keys(model: Path) -> frozenset[str] | None:
+    """The keys the tuned model at `model` trained on, from the record beside its folder; None when there is none to
+    read. A tuned model of another kind keeps the same record."""
+    folder = model.with_name(f"{model.name}.data")
     if not files.is_real_dir(folder):
         return None
     code, found = _TRAINED.get(folder / TRAIN_FILE, TRAIN_CAP_BYTES, _train_keys)

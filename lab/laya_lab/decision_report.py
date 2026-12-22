@@ -13,6 +13,11 @@ A FITTED STACK has two readings. Its scores come from the first study's folds, b
 both sides. Its verdict never does: it is read only from `decision_stats.nested_cv`, whose folds keep a conversation
 whole and which picks each cut without the turns it draws (`by_session`).
 
+WHAT A VOTER TRAINED ON never scores it. A private set keeps the same rows for every voter, and each voter's figures are
+read on the ones its own training record does not hold (`decision_voters.trained_on`): `N rows left out`. A combination
+leaves out what any of its members trained on, and a comparison, served Laya's NEEDS YOU misses included, uses the rows
+clean for both. A tuned voter with no readable record has no private figure.
+
 NO VERDICT is given on a set where nobody told NEEDS YOU from RUNNING: half of the limit was not measured. A voter that
 has not answered every row is listed with how far it is, never scored.
 """
@@ -21,15 +26,18 @@ from __future__ import annotations
 
 import json
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from laya_lab import bench, decision_stats, decisions, infer, metrics, registry, stack
+from laya_lab import bench, compare, decision_stats, decisions, infer, metrics, registry, stack
 from laya_lab.latency import spread
 from laya_bridge import agreement, files, paths
+from tldrack import open_work
 
 Columns = dict[str, list[float]]
+#: Whose scores a fitted stack's are (A FITTED STACK of the module note).
+ROW_FOLDS = "row folds"
 SERVED = "laya-served"
 
 
@@ -142,28 +150,86 @@ def by_session(columns: Sequence[Sequence[float]], rows: decision_stats.Rows, se
     }
 
 
+class Part(NamedTuple):
+    """The rows that may score some voters together: the ones none of them trained on."""
+
+    kept: list[int]
+    rows: Sequence[bench.Row]
+
+    def take(self, column: Sequence[float]) -> list[float]:
+        return [column[i] for i in self.kept]
+
+
+def rows_in(rows: Sequence[bench.Row], keys: frozenset[str]) -> frozenset[int]:
+    """Which rows a training record holds: by label key, or by the state each trained as at any question version (a
+    record without label keys holds only that)."""
+    known = decisions.WORK.build_state_at
+    assert known is not None  # `decisions.datasets` refuses a suite without one
+    out = set()
+    for i, ((key, state, _), raw) in enumerate(zip(rows, decisions.raws_of(rows))):
+        states = [state] if raw is None else [state, *(known(raw, version) for version in open_work.STATE_VERSIONS)]
+        if any(compare.was_trained(key, said, keys) for said in states):
+            out.add(i)
+    return frozenset(out)
+
+
 def evaluate(
     rows: Sequence[bench.Row],
     name: str,
     votes: dict[str, Columns],
     cut: float | None = None,
     check_cuts: Mapping[str, Cut] | None = None,
+    trained: Mapping[str, frozenset[int] | None] | None = None,
 ) -> dict[str, Any]:
     """Every voter and combination on one set. `check_cuts` holds the voters' own ✅ cuts; without one, and for a
-    combination, it is the code's."""
-    ids = [i for i, _, _ in rows]
-    expected = [y for _, _, y in rows]
+    combination, it is the code's. `trained` holds the rows each voter trained on (WHAT A VOTER TRAINED ON of the module
+    note), None where that is unknown."""
     suite = decisions.INTENT if name == "intent" else decisions.WORK
     threshold = suite.threshold if name == "intent" or cut is None else decisions.probability(cut)
     results: dict[str, Any] = {}
     singles = {v: c["q"] for v, c in votes.items() if "q" in c}
     code_cut = Cut(suite.done_threshold)
     cuts = check_cuts or {}
-    live = cuts.get(SERVED, code_cut).at
-    served = win_rows(rows, singles[SERVED], live) if SERVED in singles and name != "intent" and live is not None else None
-    graded = sum(y and need is not None for y, need in zip(expected, win_rows(rows, [0.0] * len(rows), 0.0).needs))
+    live = cuts.get(SERVED, code_cut).at if SERVED in singles and name != "intent" else None
 
-    def score(label: str, ps: list[float], reference: Columns | None = None, *, fitted: bool = False) -> None:
+    def part_for(members: Iterable[str]) -> Part | str:
+        """The rows clean for every member, or why there is no figure."""
+        gone: set[int] = set()
+        for member in members:
+            theirs = (trained or {}).get(member, frozenset())
+            if theirs is None:
+                return "training record missing"
+            gone |= theirs
+        index = [i for i in range(len(rows)) if i not in gone]
+        return Part(index, decisions.rows_at(rows, index)) if index else "it trained on every row"
+
+    def served_part(members: Iterable[str]) -> tuple[Part, decision_stats.Rows] | None:
+        """The rows clean for `members` and served Laya both, and its answers there. None when they cannot be compared."""
+        part = part_for([*members, SERVED]) if live is not None else ""
+        if isinstance(part, str) or live is None or not graded_in(part):
+            return None
+        return part, win_rows(part.rows, part.take(singles[SERVED]), live)
+
+    def verdict_of(part: Part, members: Iterable[str], ps: Sequence[float], at: float) -> dict[str, Any]:
+        """The win rule on `part`, its NEEDS YOU half against served Laya on the rows clean for both."""
+        verdict = decision_stats.skip_verdict(win_rows(part.rows, part.take(ps), at)) | {"needs_graded": graded_in(part)}
+        if not verdict["needs_graded"]:
+            return verdict | {"inside_limit": None, "proven": None}
+        if (against := served_part(members)) is not None:
+            both, served = against
+            mine = decision_stats.skip_verdict(win_rows(both.rows, both.take(ps), at), served=served)
+            kept = mine["needs_inside"]
+            verdict |= {
+                "needs_inside": kept,
+                "inside_limit": verdict["inside_limit"] and kept,
+                "proven": verdict["proven"] and kept,
+                "compared_on": len(both.kept),
+            }
+        return verdict
+
+    def score(label: str, part: Part, ps: Sequence[float], reference: Columns | None = None) -> None:
+        """`ps` and the columns of `reference` have one entry per row of `part`."""
+        expected = [y for _, _, y in part.rows]
         at = metrics.at_cut(ps, expected, threshold)
         results[label] = {
             "auc": metrics.auc(ps, expected),
@@ -174,33 +240,51 @@ def evaluate(
             "fn": at["missed_open"],
             "accuracy": at["accuracy"],
             "cost": metrics.pick_cut([at], suite.false_warning_cost)["cost"],
+            "left_out": len(rows) - len(part.kept),
         }
-        cut_at = cuts.get(label, code_cut)
-        if name != "intent" and cut_at.at is None:
-            results[label]["no_verdict"] = cut_at.why
-        elif name != "intent" and cut_at.at is not None and not fitted:
-            verdict = decision_stats.skip_verdict(win_rows(rows, ps, cut_at.at), served=served) | {"needs_graded": graded}
-            if not graded:
-                verdict |= {"inside_limit": None, "proven": None, "needs_inside": None}
-            results[label] |= {"check_at": cut_at.at, "win_rule": verdict, "cut_chosen_here": chosen_here(cut_at, rows)}
         if reference:
             results[label]["paired"] = stack.verdict(ps, reference, expected)
 
-    def fit(label: str, columns: list[list[float]], reference: Columns) -> None:
-        why = stack.check(columns, expected, ids)
+    def judge(label: str, members: Sequence[str], ps: list[float], *, paired: bool = False) -> bool:
+        """Scores one voter's own answers, or answers made of its members' with nothing fitted."""
+        part = part_for(members)
+        if isinstance(part, str):
+            results[label] = {"skipped": part}
+            return False
+        score(label, part, part.take(ps), {v: part.take(singles[v]) for v in members} if paired else None)
+        cut_at = cuts.get(label, code_cut)
+        if name != "intent" and cut_at.at is None:
+            results[label]["no_verdict"] = cut_at.why
+        elif name != "intent" and cut_at.at is not None:
+            verdict = verdict_of(part, members, ps, cut_at.at)
+            results[label] |= {"check_at": cut_at.at, "win_rule": verdict, "cut_chosen_here": chosen_here(cut_at, part.rows)}
+        return True
+
+    def fit(label: str, members: Sequence[str], columns: list[list[float]]) -> None:
+        part = part_for(members)
+        if isinstance(part, str):
+            results[label] = {"skipped": part}
+            return
+        mine = [part.take(column) for column in columns]
+        ids, expected = [i for i, _, _ in part.rows], [y for _, _, y in part.rows]
+        why = stack.check(mine, expected, ids)
         if why:
             results[label] = {"skipped": why}
             return
-        score(label, stack.out_of_fold(columns, expected, ids).probabilities, reference, fitted=True)
-        if graded:
-            results[label]["by_session"] = by_session(columns, win_rows(rows, [0.0] * len(rows), 0.0), served)
-        if name in decisions.PRIVATE_SETS and len(reference) > 1:
+        reference = {v: part.take(singles[v]) for v in members}
+        score(label, part, stack.out_of_fold(mine, expected, ids).probabilities, reference)
+        results[label]["folds"] = ROW_FOLDS
+        if name != "intent" and graded_in(part):
+            both, served = served_part(members) or (part, None)
+            unscored = win_rows(both.rows, [0.0] * len(both.kept), 0.0)
+            results[label]["by_session"] = by_session([both.take(column) for column in columns], unscored, served)
+        if name in decisions.PRIVATE_SETS and len(members) > 1:
             # Change only the fold assignment. This spread measures split sensitivity, not sampling uncertainty.
             aucs = []
             for seed in range(50):
                 split = [f"{seed}:{key}" for key in ids]
-                if stack.check(columns, expected, split) is None:
-                    predicted = stack.out_of_fold(columns, expected, split).probabilities
+                if stack.check(mine, expected, split) is None:
+                    predicted = stack.out_of_fold(mine, expected, split).probabilities
                     if (auc := metrics.auc(predicted, expected)) is not None:
                         aucs.append(auc)
             aucs.sort()
@@ -211,27 +295,33 @@ def evaluate(
 
     for voter, q in singles.items():
         columns = votes[voter]
-        score(voter, q)
-        if name != "intent" and decisions.PANEL.keys() <= columns.keys():
-            reference = {voter: q}
-            score(voter + "/inverse-read", [1 - p for p in columns["read"]], reference)
+        if judge(voter, [voter], q) and name != "intent" and decisions.PANEL.keys() <= columns.keys():
+            judge(voter + "/inverse-read", [voter], [1 - p for p in columns["read"]], paired=True)
             # logit(0.5) is zero. The neutral column lets the same multi-voter solver refit q alone.
-            fit(voter + "/refit", [columns["q"], [0.5] * len(rows)], reference)
-            results[voter]["signal_auc"] = {k: metrics.auc(columns[k], expected) for k in decisions.PANEL}
-            fit(voter + "/six", [columns[k] for k in decisions.PANEL], reference)
-            fit(voter + "/seven", list(columns.values()), reference)
+            fit(voter + "/refit", [voter], [columns["q"], [0.5] * len(rows)])
+            part = part_for([voter])
+            assert isinstance(part, Part)  # it was judged
+            expected = [y for _, _, y in part.rows]
+            results[voter]["signal_auc"] = {k: metrics.auc(part.take(columns[k]), expected) for k in decisions.PANEL}
+            fit(voter + "/six", [voter], [columns[k] for k in decisions.PANEL])
+            fit(voter + "/seven", [voter], list(columns.values()))
 
     laya = "laya-served" if "laya-served" in votes else "laya-base"
     for group in [(laya, "kev-4b"), ("kev-0.8b", laya, "kev-4b"), ("hosted", laya, "kev-4b")]:
         if not all(v in singles for v in group):
             continue
         key = "+".join(group)
-        members = {v: singles[v] for v in group}
-        score(key + "/mean", [statistics.fmean(x) for x in zip(*members.values())], members)
-        fit(key + "/stack", list(members.values()), members)
+        judge(key + "/mean", group, [statistics.fmean(x) for x in zip(*(singles[v] for v in group))], paired=True)
+        fit(key + "/stack", group, [singles[v] for v in group])
         if name != "intent" and all(decisions.PANEL.keys() <= votes[v].keys() for v in group):
-            fit(key + "/panel", [ps for v in group for ps in votes[v].values()], members)
-    return {"n": len(rows), "positive": sum(expected), "threshold": threshold, "scores": results}
+            fit(key + "/panel", group, [ps for v in group for ps in votes[v].values()])
+    return {"n": len(rows), "positive": sum(y for _, _, y in rows), "threshold": threshold, "scores": results}
+
+
+def graded_in(part: Part) -> int:
+    """How many of its open turns somebody told RUNNING from NEEDS YOU."""
+    needs = win_rows(part.rows, [0.0] * len(part.kept), 0.0).needs
+    return sum(is_open and need is not None for (_, _, is_open), need in zip(part.rows, needs))
 
 
 def scored(folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: float | None = None) -> dict[str, Any]:
@@ -248,6 +338,7 @@ def scored(folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: f
             shifts: dict[str, float] = {}
             revisions: dict[str, str] = {}
             unfinished: dict[str, str] = {}
+            trained: dict[str, frozenset[int] | None] = {}
             for entry in config["voters"]:
                 voter = entry["name"]
                 for job in decisions.jobs_of(config, entry, [name]):
@@ -263,12 +354,15 @@ def scored(folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: f
                         votes[voter], times[voter] = found.columns, found.times
                         if name != "intent" and voter not in cuts:
                             cuts[voter] = check_cut(entry, found.revision)
+                        if name in decisions.PRIVATE_SETS:
+                            keys = decisions.voters.trained_on(entry, found.revision, paths.laya_dir())
+                            trained[voter] = None if keys is None else rows_in(rows, keys)
                     elif voter in votes and "q" in job.ids:
                         moved = max(abs(a - b) for a, b in zip(votes[voter]["q"], found.columns["q"]))
                         shifts[voter] = round(max(moved, shifts.get(voter, 0.0)), 4)
             key = name if len(question_sets) == 1 else f"{name}/{chosen}"
             output[key] = {
-                **evaluate(rows, name, votes, cut, cuts),
+                **evaluate(rows, name, votes, cut, cuts, trained),
                 "request_ms": times,
                 "revisions": revisions,
                 "unfinished": unfinished,
@@ -313,7 +407,7 @@ def verdict_cells(scores: Mapping[str, Any]) -> tuple[list[str], str]:
     shares = [
         f"{d['median']:g}/{d['n']} ({d['min']} to {d['max']})" for d in (deals[k] for k in ("misses", "needs_misses", "checked"))
     ]
-    said = f"inside in {deals['inside_limit']} of {deals['repeats']} deals, AUC {deals['auc']:.3f}"
+    said = f"inside in {deals['inside_limit']} of {deals['repeats']} deals, AUC by session {deals['auc']:.3f}"
     said += "" if deals["compared"] else "; served Laya is not here to compare"
     return [*shares[:2], f"{deals['unsplit_misses']:g}", shares[2], "own"], said
 
@@ -328,14 +422,17 @@ def table_lines(name: str, found: Mapping[str, Any]) -> list[str]:
     widths = (29, 29, 10, 29, 10)
     names = ("misses", "NEEDS YOU misses", "ungraded", "skippable turns checked", "✅ under")
     head = "".join(f"{text:<{width}}" for text, width in zip(names, widths)) if win else ""
-    lines.append(f"  {'system':<42}{head}{'AUC':<8}{'PR AUC':<8}{'false':<7}{'missed':<8}" + ("the win rule" if win else ""))
+    lines.append(f"  {'system':<42}{head}{'AUC':<17}{'PR AUC':<8}{'false':<7}{'missed':<8}" + ("the win rule" if win else ""))
     for system, scores in found["scores"].items():
         if "skipped" in scores:
             lines.append(f"  {system:<42}skipped: {scores['skipped']}")
             continue
         cells, said = verdict_cells(scores) if win else ([], "")
         drawn = "".join(f"{text:<{width}}" for text, width in zip(cells, widths))
-        ranked = "".join(f"{'-' if scores[key] is None else format(scores[key], '.3f'):<8}" for key in ("auc", "pr_auc"))
+        auc, pr_auc = ("-" if scores[key] is None else format(scores[key], ".3f") for key in ("auc", "pr_auc"))
+        ranked = f"{(auc + ' ' + scores.get('folds', '')).rstrip():<17}{pr_auc:<8}"
+        if left := scores["left_out"]:
+            said += f" · {left} {'row' if left == 1 else 'rows'} left out: trained on"
         lines.append(f"  {system:<42}{drawn}{ranked}{scores['fp']:<7}{scores['fn']:<8}{said}".rstrip())
     lines += [f"  {voter}: asked again, p moved by up to {moved}" for voter, moved in found.get("repeat_shift", {}).items()]
     if waiting := found.get("unfinished"):
@@ -352,6 +449,7 @@ def study_report(
         report(folder, config, sets, cut)
         return
     print("Per 100 turns with exact 95% intervals. `false` and `missed` are ⚠️ at the ⚠️ cut.")
-    print("A fitted stack's turns: the median, lowest and highest count over deals of whole conversations.")
+    print("A fitted stack's turns: the median, lowest and highest count over deals of whole conversations. Its AUC, PR AUC,")
+    print("false and missed are from row folds, which can split a conversation.")
     for name, found in scored(folder, config, sets, cut).items():
         print("\n".join(table_lines(name, found)))

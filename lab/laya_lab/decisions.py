@@ -90,7 +90,7 @@ VOTER_KEYS: dict[str, tuple[frozenset[str], ...]] = {
     "floor": (frozenset(),),
     "rules": (frozenset(),),
 }
-OPTIONAL_KEYS = {"endpoint": frozenset({"model", "runtime", "precision", "device"})}
+OPTIONAL_KEYS = {"endpoint": frozenset({"model", "runtime", "precision", "device", "record"})}
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,39}")
 SET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RUN = re.compile(r"[A-Za-z0-9]{1,64}")
@@ -135,6 +135,15 @@ class PrivateRows(bench.Rows):
     def __init__(self, rows: Sequence[bench.Row], raws: Sequence[Any], turns: Sequence[Turn]) -> None:
         super().__init__(rows, raws)
         self.turns = list(turns)
+
+
+def rows_at(rows: Sequence[bench.Row], index: Sequence[int]) -> Sequence[bench.Row]:
+    """The rows at `index`, with all that is known beside each."""
+    if len(index) == len(rows):
+        return rows
+    raws, turns = raws_of(rows), getattr(rows, "turns", None)
+    kept, theirs = [rows[i] for i in index], [raws[i] for i in index]
+    return bench.Rows(kept, theirs) if turns is None else PrivateRows(kept, theirs, [turns[i] for i in index])
 
 
 def turns_of(base: Path, rows: Sequence[bench.Row]) -> list[Turn]:
@@ -194,8 +203,9 @@ def check_voter(entry: Any) -> None:
         raise ValueError(f"study config: voter {name!r} is not on this machine")
     if "size" in entry and entry["size"] not in kev_server.SIZES:
         raise ValueError(f"study config: voter {name!r} is not a Kev size: {', '.join(kev_server.SIZES)}")
-    if "folder" in entry and (Path(entry["folder"]).is_absolute() or ".." in Path(entry["folder"]).parts):
-        raise ValueError(f"study config: voter {name!r} names its folder inside the laya store")
+    for key in entry.keys() & {"folder", "record"}:
+        if Path(entry[key]).is_absolute() or ".." in Path(entry[key]).parts:
+            raise ValueError(f"study config: voter {name!r} names its {key} inside the laya store")
 
 
 def check_config(config: Any) -> dict[str, Any]:

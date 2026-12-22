@@ -309,6 +309,10 @@ def test_every_public_config_is_valid_and_names_nothing_of_this_machine():
         ({"voters": [{**KEV, "size": "9b"}]}, "not a Kev size"),
         ({"voters": [{"name": "k", "kind": "kev", "folder": "../x"}]}, "inside the laya store"),
         ({"voters": [{"name": "e", "kind": "endpoint", "url": "http://example.com", "revision": "1"}]}, "this machine"),
+        (
+            {"voters": [{"name": "e", "kind": "endpoint", "url": "http://127.0.0.1:1", "revision": "1", "record": "/x"}]},
+            "inside the laya store",
+        ),
         ({"question_sets": {"q": ["q"]}}, "cannot name"),
         ({"question_sets": {"panel": ["q", "unknown"]}}, "known questions"),
         ({"datasets": ["secret"]}, "datasets"),
@@ -662,6 +666,7 @@ def test_local_cli(monkeypatch, capsys, tmp_path):
         v.Laya("served", "cpu", tmp_path)
     monkeypatch.setattr(v.infer, "checkpoint_digest", lambda name, path: f"digest-{name}")
     monkeypatch.setattr(v.rows, "checkpoint_keys", lambda *a: frozenset())
+    monkeypatch.setattr(v, "trained_on", lambda *a: frozenset())
     calls = []
 
     def predict(state, asked, model):
@@ -1086,3 +1091,130 @@ def test_an_uncommitted_tree_is_named_by_its_changes(monkeypatch, tmp_path):
     second = d.code_commit()
     (tmp_path / "a").write_text("3")
     assert len(clean) == 40 and second.startswith(clean + "+") and d.code_commit() != second
+
+
+# ── what a voter trained on ───────────────────────────────────────────────────
+
+
+def record(folder, rows, **over):
+    """The training record beside a tuned model's `folder`: the states of `rows`."""
+    data = folder.with_name(f"{folder.name}.data")
+    data.mkdir(parents=True)
+    (data / "train.jsonl").write_text("".join(json.dumps({"state": state, **over}) + "\n" for _, state, _ in rows))
+
+
+def private(n=60):
+    """`graded`, each row with a state of its own."""
+    rows = graded(n)
+    return d.PrivateRows([(key, f"state {key}", y) for key, _, y in rows], [None] * n, rows.turns)
+
+
+def test_a_tuned_voter_is_scored_only_on_rows_it_never_trained_on(study, one_deal, monkeypatch, capsys):
+    rows = study.rows = private()
+    monkeypatch.setattr(report, "SERVED", "kev-4b")
+    base = paths.laya_dir()
+    tuned = base / "voters" / "tuned"
+    tuned.mkdir(parents=True)
+    (tuned / "head.pt").write_text("weights")
+    entries = [
+        KEV,
+        {"name": "tuned", "kind": "kev", "folder": "voters/tuned"},
+        {"name": "lost", "kind": "kev", "folder": "voters/lost"},
+    ]
+    lost = base / "voters" / "lost"
+    lost.mkdir()
+    (lost / "head.pt").write_text("other weights")
+    record(tuned, rows[:9])
+    setup = config(KEV, voters=entries, datasets=["heldout"], question_sets={"alone": ["q"]})
+    # The tuned one is right on what it trained on and draws ✅ on every other row, so only the clean ones tell.
+    known = lambda i, y: (0.9 if y else 0.1) if i < 9 else 0.1
+    for entry, p in ((KEV, lambda i, y: 0.9 if y else 0.1), (entries[1], known), (entries[2], known)):
+        study.kev.card, study.kev.run = KEV_CARD, KEV_RUN
+        study.kev.replies = [answer(["q"], p(i, y)) for i, (_, _, y) in enumerate(rows)]
+        d.collect(setup, entry["name"], True, "cpu", study.folder)
+    found = report.scored(study.folder, setup, {"heldout": rows})["heldout"]
+    assert found["n"] == 60, "the set itself stays whole"
+    scores = found["scores"]
+    assert scores["lost"] == {"skipped": "training record missing"}
+    assert scores["kev-4b"]["left_out"] == 0 and scores["kev-4b"]["win_rule"]["misses"]["n"] == 20
+    verdict = scores["tuned"]["win_rule"]
+    assert scores["tuned"]["left_out"] == 9 and verdict["misses"]["count"] == verdict["misses"]["n"] == 17
+    assert verdict["checked"]["n"] == 34 and scores["tuned"]["auc"] == 0.5
+    assert verdict["needs_inside"] is False and verdict["compared_on"] == 51
+    capsys.readouterr()
+    report.study_report(study.folder, setup, private=True)
+    text = capsys.readouterr().out
+    assert "9 rows left out: trained on" in text and "skipped: training record missing" in text
+
+
+def test_a_comparison_and_a_stack_use_only_rows_clean_for_all(one_deal):
+    rows = private(90)
+    sure = [0.9 if y else 0.1 for _, _, y in rows]
+    # Served Laya trained on row 0 and misses row 3; the other trained on row 3 and misses row 0.
+    votes = {"laya-served": {"q": [0.1 if i == 3 else p for i, p in enumerate(sure)]}}
+    votes["kev-4b"] = {"q": [0.1 if i == 0 else p for i, p in enumerate(sure)]}
+    found = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": frozenset({0}), "kev-4b": frozenset({3})})
+    scores = found["scores"]
+    kev, served = scores["kev-4b"]["win_rule"], scores["laya-served"]["win_rule"]
+    assert kev["misses"]["count"] == served["misses"]["count"] == 1 and kev["misses"]["n"] == 29
+    assert kev["needs_inside"] is True and kev["compared_on"] == 88, "row 0 is not clean for served Laya"
+    assert scores["laya-served+kev-4b/mean"]["left_out"] == scores["laya-served+kev-4b/stack"]["left_out"] == 2
+    assert scores["laya-served+kev-4b/stack"]["by_session"]["misses"]["n"] == 28
+    unknown = report.evaluate(rows, "heldout", votes, None, None, {"laya-served": None})["scores"]
+    assert unknown["laya-served"] == unknown["laya-served+kev-4b/mean"] == {"skipped": "training record missing"}
+    assert unknown["kev-4b"]["win_rule"]["needs_inside"] is None, "served Laya has no figure to compare with"
+    every = report.evaluate(rows, "heldout", votes, None, None, {"kev-4b": frozenset(range(90))})["scores"]
+    assert every["kev-4b"] == {"skipped": "it trained on every row"} and every["laya-served"]["left_out"] == 0
+    apart = {"laya-served": frozenset(range(45)), "kev-4b": frozenset(range(45, 90))}
+    assert report.evaluate(rows, "heldout", votes, None, None, apart)["scores"]["kev-4b"]["win_rule"]["needs_inside"] is None
+
+
+def test_each_kind_of_voter_says_what_it_trained_on(lab, monkeypatch):
+    rows = private(6)
+    keys = {row_keys.state_key(state) for _, state, _ in rows[:2]}
+    of = lambda entry, revision: v.trained_on(entry, revision, lab.base)
+    assert of(KEV, KEV_RUN) == of({"name": "rules", "kind": "rules"}, "rules:1") == frozenset()
+    # A server says it in its config, or has no private figure.
+    endpoint = {"name": "e", "kind": "endpoint", "url": "http://127.0.0.1:1", "revision": "1"}
+    record(lab.base / "voters" / "served", rows[:2])
+    assert of(endpoint, "1") is None and of({**endpoint, "record": "released"}, "1") == frozenset()
+    assert of({**endpoint, "record": "voters/served"}, "1") == keys and of({**endpoint, "record": "voters/none"}, "1") is None
+    # A folder that is gone, or that is not the one that answered.
+    assert of({"name": "k", "kind": "kev", "folder": "voters/none"}, "sha256:1") is None
+    (lab.base / "voters" / "served").mkdir()
+    (lab.base / "voters" / "served" / "head.pt").write_text("x")
+    assert of({"name": "k", "kind": "kev", "folder": "voters/served"}, "sha256:1") is None
+    # A Laya checkpoint is found by the revision that answered, wherever its alias points now.
+    laya = {"name": "laya-served", "kind": "laya", "model": "served"}
+    assert of(laya, "english.laya-0.4.19") == frozenset()
+    folders = {"old": lab.base / "checkpoints" / "old", "new": lab.base / "checkpoints" / "new"}
+    monkeypatch.setattr(v.registry, "available_checkpoints", lambda *a: folders)
+    monkeypatch.setattr(v.infer, "checkpoint_digest", lambda name, path: f"sha256:{name}")
+    record(folders["old"], rows[:2])
+    assert of(laya, "sha256:old") == keys and of(laya, "sha256:new") is None and of(laya, "sha256:gone") is None
+    # The floor trained on the served checkpoint's rows, if those are still the ones.
+    monkeypatch.setattr(v.registry, "resolve_model", lambda *a: ("fine", folders["old"]))
+    monkeypatch.setattr(v.floor, "checkpoint_rows", lambda *a: (["a"], [True]))
+    floor = {"name": "tfidf-floor", "kind": "floor"}
+    assert (
+        of(floor, f"tfidf-logistic:{v.floor_rows(['a'], [True])}:code") == keys and of(floor, "tfidf-logistic:other:code") is None
+    )
+    monkeypatch.setattr(v.registry, "resolve_model", lambda *a: ("english", None))
+    assert of(floor, "tfidf-logistic:other:code") is None
+
+
+def test_a_row_is_known_by_its_key_or_by_its_state_at_any_question_version():
+    raw = {"hand_off": "The export works. " * 400 + "Shall I go on?", "request": "Export it"}
+    then = row_keys.state_key(d.WORK.build_state_at(raw, 5))
+    now = d.WORK.build_state_at(raw, d.WORK.question_version)
+    rows = d.PrivateRows([("a" * 16, now, True), ("b" * 16, "s", False)], [raw, None], [d.Turn(None, None, None)] * 2)
+    assert then != row_keys.state_key(now)
+    assert report.rows_in(rows, frozenset({then})) == {0} and report.rows_in(rows, frozenset({"b" * 16})) == {1}
+    assert report.rows_in(rows, frozenset({"c" * 16})) == frozenset()
+
+
+def test_a_stacks_row_fold_figures_are_labelled(one_deal):
+    ps = [0.9 if y else 0.1 for _, _, y in private()]
+    found = report.evaluate(private(), "heldout", {"laya-served": {"q": ps}, "kev-4b": {"q": ps}})
+    lines = report.table_lines("heldout", found)
+    assert [line.split()[0] for line in lines if "row folds" in line] == ["laya-served+kev-4b/stack"]
