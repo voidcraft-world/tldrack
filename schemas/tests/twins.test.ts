@@ -15,6 +15,7 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
+import { REVIEW_LIST_USD_MAX, REVIEW_MODELS, REVIEW_TIMEOUT_SECONDS, REVIEW_TURNS_MAX } from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
 /**
@@ -126,6 +127,16 @@ describe('the Python twins', () => {
     assert.equal(pattern(store, 'MEMORY_KEY_RE'), memory.MEMORY_KEY_RE.source.replaceAll('\\/', '/'));
     assert.equal(pattern(store, 'MEMORY_PREFIX_RE'), memory.MEMORY_PREFIX_RE.source.replaceAll('\\/', '/'));
     assert.deepEqual(numbers(store, 'MEMORY_REFUSALS'), { ...memory.MEMORY_REFUSALS });
+  });
+
+  it('review limits: bridge/tldrack/claude_cli.py models, time and price, and headless.py turns', () => {
+    const cli = python('bridge/tldrack/claude_cli.py');
+    assert.deepEqual(tuple(cli, 'MODEL_ALIASES'), [...REVIEW_MODELS]);
+    assert.equal(integer(cli, 'CALL_TIMEOUT_SECONDS'), REVIEW_TIMEOUT_SECONDS);
+    const price = /^MAX_TURN_BUDGET_USD\s*=\s*([\d.]+)$/m.exec(cli);
+    assert.ok(price, 'MAX_TURN_BUDGET_USD is not a number literal any more: update this pin');
+    assert.equal(Number(price[1]), REVIEW_LIST_USD_MAX);
+    assert.ok(REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
   });
 
   it('findings: bridge/tldrack/findings.py routes, bounds, patterns, transitions and refusals', () => {

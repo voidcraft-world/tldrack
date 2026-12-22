@@ -38,6 +38,7 @@ import {
   memory_record_schema,
   memory_value_bytes,
   query_fields,
+  query_string,
 } from './shared-memory.ts';
 
 /** GET: a page, or one finding with its history. POST: a session's submission. */
@@ -105,7 +106,7 @@ const NOT_BLANK_RE = /[^ \t\r\n]/;
 const LONE_SURROGATE_RE = /\p{Surrogate}/u;
 
 /** Text someone wrote: not blank, valid Unicode, at most `max` UTF-8 bytes. Any other character is allowed, so whoever draws it escapes it. */
-function text_schema(max: number) {
+export function finding_text_schema(max: number) {
   // The length check first: a character is at least one byte, so a huge string is refused before it is encoded.
   return z
     .string()
@@ -118,7 +119,7 @@ function text_schema(max: number) {
 export const finding_id_schema = z.string().regex(FINDING_ID_RE);
 export const finding_submission_id_schema = z.string().regex(FINDING_SUBMISSION_ID_RE);
 export const finding_link_schema = z.string().max(FINDING_LINK_MAX).regex(FINDING_LINK_RE);
-export const finding_reason_schema = text_schema(FINDING_NOTE_MAX_BYTES);
+export const finding_reason_schema = finding_text_schema(FINDING_NOTE_MAX_BYTES);
 
 const lineage_schema = memory_author_schema.shape.lineage;
 const label_schema = memory_author_schema.shape.name;
@@ -153,17 +154,17 @@ export function finding_next_state(state: FindingState, decision: FindingDecisio
 // ── A submission: POST /findings ──────────────────────────────────────────────────────────────────────────────
 
 /** Evidence says what was seen; `link` points at it. */
-const evidence_fields = { text: text_schema(FINDING_EVIDENCE_MAX_BYTES), link: finding_link_schema.optional() };
+const evidence_fields = { text: finding_text_schema(FINDING_EVIDENCE_MAX_BYTES), link: finding_link_schema.optional() };
 export const finding_evidence_schema = z.object(evidence_fields);
 export type FindingEvidence = z.infer<typeof finding_evidence_schema>;
 
 /** What an observer says about a bug. All four are required: a finding someone else can act on has each. */
 const report_fields = {
-  description: text_schema(FINDING_DESCRIPTION_MAX_BYTES),
-  impact: text_schema(FINDING_NOTE_MAX_BYTES),
+  description: finding_text_schema(FINDING_DESCRIPTION_MAX_BYTES),
+  impact: finding_text_schema(FINDING_NOTE_MAX_BYTES),
   evidence: z.array(finding_evidence_schema).min(1).max(FINDING_EVIDENCE_MAX),
   /** The smallest check that would confirm or refute it. */
-  next_check: text_schema(FINDING_NOTE_MAX_BYTES),
+  next_check: finding_text_schema(FINDING_NOTE_MAX_BYTES),
 };
 
 /** An agent's or a reviewer's report. `repeats` names the finding this is another sighting of. */
@@ -261,7 +262,7 @@ function place_issue(observer: FindingObserver, place: { source: { lineage: stri
 export const finding_note_schema = z.object({
   key: memory_key_schema.startsWith(FINDING_NOTE_PREFIX),
   rev: seq_schema,
-  text: text_schema(MEMORY_VALUE_MAX_BYTES),
+  text: finding_text_schema(MEMORY_VALUE_MAX_BYTES),
   updated_at: at_schema,
 });
 export type FindingNote = z.infer<typeof finding_note_schema>;
@@ -396,13 +397,11 @@ export function parse_finding_counts_query(params: URLSearchParams): z.ZodSafePa
 
 /** The query string (no `?`) for any of the three reads. What is undefined is left out. */
 export function findings_query(request: FindingCountsRequest | FindingPageRequestInput | FindingDetailRequest): string {
-  const params = new URLSearchParams();
-  for (const [name, value] of Object.entries(request)) if (value !== undefined) params.set(name, String(value));
-  return params.toString();
+  return query_string(request);
 }
 
-/** Newest first, and a cursor that is exactly the last item: the rule both paged reads share. */
-function paged(numbers: readonly number[], next_before: number | null): boolean {
+/** Newest first, and a cursor that is exactly the last item: the rule every paged read here and in reviews.ts shares. */
+export function finding_paged(numbers: readonly number[], next_before: number | null): boolean {
   return numbers.every((n, i) => i === 0 || n < numbers[i - 1]!) && (next_before === null || next_before === numbers.at(-1));
 }
 
@@ -418,7 +417,7 @@ const progress_schema = plan_progress_schema.nullable().optional();
  */
 export const finding_page_reply_schema = z
   .object({ findings: z.array(finding_record_schema).max(FINDINGS_PAGE_MAX), next_before: seq_schema.nullable(), progress: progress_schema })
-  .refine((reply) => paged(reply.findings.map((finding) => finding.seq), reply.next_before), 'a page is newest first by seq, and its cursor is its last seq');
+  .refine((reply) => finding_paged(reply.findings.map((finding) => finding.seq), reply.next_before), 'a page is newest first by seq, and its cursor is its last seq');
 export type FindingPageReply = z.infer<typeof finding_page_reply_schema>;
 
 /**
@@ -433,7 +432,7 @@ export const finding_detail_reply_schema = z
     next_before: rev_schema.nullable(),
     progress: progress_schema,
   })
-  .refine((reply) => paged(reply.history.map((entry) => entry.rev), reply.next_before), 'a history is newest first by rev, and its cursor is its last rev')
+  .refine((reply) => finding_paged(reply.history.map((entry) => entry.rev), reply.next_before), 'a history is newest first by rev, and its cursor is its last rev')
   .refine((reply) => (reply.history[0]?.rev ?? 0) <= (reply.finding?.rev ?? 0), 'no entry is newer than its finding');
 export type FindingDetailReply = z.infer<typeof finding_detail_reply_schema>;
 
