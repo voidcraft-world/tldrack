@@ -266,6 +266,8 @@ def test_only_the_operators_page_may_name_reviews(tmp_path, monkeypatch):
     rack, httpd = build_rack(tmp_path, monkeypatch, plans=plans)
     try:
         assert rack.handler.lead.reviews._service is rack.handler.reviews, "one reviewer for a press and for a run"
+        plugged = rack.handler.lead.reviews._callbacks
+        assert ReviewCallbacks().ready not in (plugged.ready, plugged.report, plugged.before), "a chosen step is reviewed"
         heard: list[dict] = []
         monkeypatch.setattr(
             rack.handler.lead, "handle", lambda _verb, payload, *_rest: (heard.append(payload), (201, {"ok": True}))[1]

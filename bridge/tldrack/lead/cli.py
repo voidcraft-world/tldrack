@@ -26,7 +26,8 @@ from tldrack.lead import plan_link
 from tldrack.lead.keys import BIND_VERB, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversation, own_key, read_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
-from tldrack.lead.merge import MERGE_CLI_TIMEOUT
+from tldrack.lead.merge import GH_TIMEOUT, MERGE_CLI_TIMEOUT
+from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
@@ -37,6 +38,11 @@ from tldrack.plan_import import import_markdown
 
 MISSING = "this bridge has no LEAD routes yet: restart it (↻ › Restart bridge)"
 TIMEOUT = 60  # a spawn fetches origin and builds a worktree in the bridge
+#: What a chosen step's review may add to its merge or close: the two `gh` reads that say whether it would go on, and the wait.
+REVIEW_CLI_TIMEOUT = 2 * GH_TIMEOUT + LEAD_REVIEW_WAIT_SECONDS
+CLOSE_CLI_TIMEOUT = TIMEOUT + REVIEW_CLI_TIMEOUT
+#: `lead end` may wait for the run's final review (lead/final_review.py): the longest one, and the readings around it.
+END_TIMEOUT = LEAD_REVIEW_WAIT_SECONDS + 180
 #: `lead wait`: how long one request may block in the bridge (it holds at most `WAIT_SLICE_MAX`), the margin the
 #: socket gets beyond that, and the backoff between asks while the bridge is away (lead/service.py § THE BACKGROUND
 #: WAIT, 4). `sleep` is the module's, so a test waits for nothing.
@@ -607,7 +613,7 @@ def close(step_id: str, open_pr: bool) -> None:
     report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand).
     Under AUTO-MERGE a change step closes only once its own PR is verified merged: `lead merge` it first.
     A change step ticks the plan only on that verified merge (lead/close.py § MERGE EVIDENCE)."""
-    show(post("close", {"step": step_id, **({"open_pr": True} if open_pr else {})}))
+    show(post("close", {"step": step_id, **({"open_pr": True} if open_pr else {})}, timeout=CLOSE_CLI_TIMEOUT))
     reconcile_plan()
 
 
@@ -617,11 +623,16 @@ def merge(step_id: str) -> None:
     """Merge a step's reviewed pull request: only under AUTO-MERGE, and only once the bridge has checked it
     (the step's own PR, open, not a draft, mergeable, its head the worker's tested commit, checks passing or
     none). A refusal names what is missing. Then `lead close` the step; the steps after it can spawn at once."""
-    # It waits out GitHub's passing failures, so it may take minutes (lead/merge.py § RETRYING A TRANSIENT FAILURE).
-    result = post("merge", {"step": step_id}, timeout=MERGE_CLI_TIMEOUT)  # a refusal is a ClickException with its reason
+    # It waits out GitHub's passing failures, so it may take minutes (lead/merge.py § RETRYING A TRANSIENT FAILURE), and a
+    # chosen step's review before that (lead/step_review.py).
+    result = post(
+        "merge", {"step": step_id}, timeout=MERGE_CLI_TIMEOUT + REVIEW_CLI_TIMEOUT
+    )  # a refusal is a ClickException with its reason
     retried = ", ".join(str(r) for r in result.get("retried") or [])
     tried = f", after {result['tries']} tries: {retried}" if isinstance(result.get("tries"), int) else ""
     click.echo(f"{result['step']}: PR {result['pr']} merged ({result['method']}{tried}). Next: {result['next']}")
+    if result.get("review"):
+        click.echo(result["review"])
 
 
 @lead.command()
@@ -656,8 +667,9 @@ def abandon(step_id: str, reason: str) -> None:
 @lead.command()
 @click.option("--report", "report", default="", help="One paragraph: what landed, what is left.")
 def end(report: str) -> None:
-    """End the run (every step closed or abandoned)."""
-    show(post("end", {"report": report}))
+    """End the run (every step closed or abandoned). With a final review the operator chose, this waits for it, up to
+    five minutes: run it as a background task. The review only advises."""
+    show(post("end", {"report": report}, timeout=END_TIMEOUT))
 
 
 @lead.command()

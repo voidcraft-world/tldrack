@@ -304,6 +304,9 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
         ):  # the attempt it was bound to ended (service.py § A TELL WHILE ITS WORKER SPAWNS)
             return f"{said}: {d['reason']}"
         return f"{said} (held {_age(d.get('age') or 0)}: {d.get('why') or 'not tried'})"
+    if kind == "reviewed":  # only of a report that found something (lead/step_review.py)
+        unproven = f", {d['unproven']} unproven" if d.get("unproven") else ""
+        return f"{step}'s review at {str(d.get('revision')).removeprefix('sha256:')[:10]}: {d.get('defects')} defects{unproven}, it only advises"
     if kind == "withdrawn":
         return f"{d.get('decision')} withdrawn"
     if kind == "cap":
@@ -419,6 +422,7 @@ def step_line(
     label: str | None = None,
     brief_hold: str | None = None,
     outside_plan: str | None = None,
+    review: str | None = None,
 ) -> str:
     """One step of `lead status`. The worker is printed under the name the OPERATOR reads: its rack label
     (session_names.py), else the step's title. A lead repeats what it is shown, and the operator's page never
@@ -453,6 +457,8 @@ def step_line(
         bits.append(f"after {', '.join(step['after'])}")
     if outside_plan:
         bits.append(f"outside the plan: {outside_plan}")
+    if review:
+        bits.append(review)
     if parked_by:
         bits.append(f"PARKED by {', '.join(parked_by)}")
     if waiting:
