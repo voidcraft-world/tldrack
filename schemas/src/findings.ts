@@ -28,6 +28,7 @@
  */
 import { z } from 'zod';
 
+import { plan_progress_schema } from './plan.ts';
 import {
   MEMORY_REV_MAX,
   MEMORY_VALUE_MAX_BYTES,
@@ -414,12 +415,16 @@ export type FindingPageReply = z.infer<typeof finding_page_reply_schema>;
 /**
  * 200 for one finding, newest entries first. An id that is not there is `finding: null` with no history, not a 404 (a
  * 404 is a bridge from before the route).
+ *
+ * `progress` is the checklist of the session it was seen in (`source.lineage`), as it stands at the read. The bridge
+ * joins it: it is no part of the finding, and a finding never changes it. Null or absent is unknown, never zero.
  */
 export const finding_detail_reply_schema = z
   .object({
     finding: finding_record_schema.nullable(),
     history: z.array(finding_entry_schema).max(FINDING_HISTORY_PAGE),
     next_before: rev_schema.nullable(),
+    progress: plan_progress_schema.nullable().optional(),
   })
   .refine((reply) => paged(reply.history.map((entry) => entry.rev), reply.next_before), 'a history is newest first by rev, and its cursor is its last rev')
   .refine((reply) => (reply.history[0]?.rev ?? 0) <= (reply.finding?.rev ?? 0), 'no entry is newer than its finding');

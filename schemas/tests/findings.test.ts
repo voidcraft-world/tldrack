@@ -280,6 +280,23 @@ describe('reads', () => {
   });
 });
 
+describe("the source session's progress, beside one finding", () => {
+  const detail = step('The lost label with its whole history').reply;
+  const progress = { done: 4, total: 4, current: null, title: 'Ship the import' };
+
+  it('is kept as sent, and unknown when null or left out', () => {
+    for (const reply of [{ ...detail, progress }, { ...detail, progress: null }, detail]) {
+      assert.deepEqual(findings.finding_detail_reply_schema.parse(reply), reply);
+    }
+  });
+
+  it('is a count of something, never a zero that stands for unknown', () => {
+    for (const bad of [{ ...progress, total: 0 }, { ...progress, done: -1 }, { done: 4 }, '4/4', 0]) {
+      assert.equal(accepts(findings.finding_detail_reply_schema, { ...detail, progress: bad }), false);
+    }
+  });
+});
+
 describe('refusals', () => {
   it('bounds the message, reads one without a code, and never quotes the text it refused', () => {
     const { finding_error_reply_schema, FINDING_ERROR_MAX } = findings;

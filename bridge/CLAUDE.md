@@ -331,9 +331,12 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
 - **`GET /memory?scope=&key=`** is one record (`record: null` when absent); `?scope=[&prefix=][&limit=][&before=]` a page, newest first, `next_before` its cursor. **`POST /memory {op: set|rm, scope, key, if_rev, value?}`** is a compare-and-set: `if_rev: 0` creates, a stale rev is 409 with `current`, the record as it stands; nothing is retried for the writer. Refusals carry `code` (`MEMORY_REFUSALS`): 400 `invalid`, 403 `no_writer`, 409 `stale_rev`, 422 `no_scope`, 507 `full`.
 - **Who asks is the pane, never the request.** `X-VC-Pane` → `PaneSessionCache.session_of` → its snapshot row's lineage (the scope id of `session`, and every write's author) and `lead_service.role_of` (the run of `run`). A request that names an author, a scope id or a session is a 400 (requests are strict); a pane header that names no live session is a 403, not a missing pane. The one pane-free door is a read of the `rack` scope: the operator's view. Owned by `main.py` § Shared memory — see the note there.
 - **Values stay on their route**: never in a hook reply, the snapshot, the SSE stream or a log line. Responses are `no-store`.
-- **A finding is not a note**: a reported bug and the operator's decisions, append-only, in tables no memory key reaches (store only, no route yet). Owned by `tldrack/findings.py` — see the note there.
+- **A finding is not a note**: a reported bug and the operator's decisions, append-only, in tables no memory key reaches. Same switch, `no-store`, and text that stays on its route. Wire: `schemas/src/findings.ts`; store: `tldrack/findings.py`; what each route answers: `tldrack/finding_routes.py`.
+  - `POST /findings` is a session's submission, stamped from its pane; the reply is a receipt. A reviewer has no route.
+  - `POST /findings/action` is the operator's: no pane, but the decision secret and an allowed Origin, as an inbox answer.
+  - `GET /findings` is a page, or with `?id=` one finding, its history and its session's checklist `progress` (null: unknown). `GET /findings/counts` opens no finding. An unknown id is never a 404: that is an older bridge.
 
-Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the store), `tests/test_memory_routes.py` (the routes over real HTTP, replaying `schemas/tests/fixtures/shared-memory-exchange.json`).
+Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (the routes over real HTTP, replaying `findings-exchange.json` and `shared-memory-exchange.json` of `schemas/tests/fixtures/`).
 
 ## Agent ops and the session ledger
 

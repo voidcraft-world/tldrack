@@ -11,7 +11,7 @@ A part that reaches off this machine or acts on it with no click is the other wa
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
-only what has proved itself: `shared_memory` (the `/memory` routes; `shared_memory.py` owns what
+only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
@@ -211,8 +211,8 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Experimental. Lets the rack's agents keep small notes under a key (`tldrack memory`), shared by the "
         "whole rack, one LEAD run or one session, and shows the rack's notes in a MEMORY section.",
         "A table in the rack's database, written only when an agent records a note. The open MEMORY section rereads every 5 s.",
-        "`/memory` refuses every read and write and stores nothing; there is no MEMORY section. Notes already "
-        "stored stay on disk for when it is back on.",
+        "`/memory` and `/findings` refuse every read and write and store nothing; there is no MEMORY section. Notes "
+        "and findings already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
     ),
