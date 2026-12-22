@@ -214,6 +214,16 @@ def test_a_crash_says_what_the_server_said_last(lab, fake, monkeypatch, capsys):
     assert infer.GpuGuard.TAKEN == {}
 
 
+def test_an_answer_that_is_no_probability_fails_and_still_stops_it(lab, fake, monkeypatch, capsys):
+    folder = fake("ok")
+    serve = folder / "kev" / "serve.py"
+    serve.write_text(serve.read_text().replace('"noul": 0.9', '"noul": 9'), encoding="utf-8")
+    servers = started(monkeypatch)
+    assert kev_server.run(lab.base, "0.8b") == kev_server.FAILED
+    assert "kev-0.8b answered 9, not a probability" in capsys.readouterr().err
+    assert gone(servers[0].proc.pid)
+
+
 def test_a_server_that_never_answers_is_given_up_on(lab, fake, monkeypatch):
     fake("slow")
     servers = started(monkeypatch)

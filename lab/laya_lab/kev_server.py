@@ -477,13 +477,13 @@ def run(base: Path, which: str) -> int:
         with serve(base, which) as kev:
             began = time.perf_counter()
             state = open_work.decide_state(INVENTED_CASE)
-            [p] = infer.predict_noul(kev.router(), kev.name, [state], open_work.OPEN_WORK_QUESTION)
+            try:
+                [p] = infer.predict_noul(kev.router(), kev.name, [state], open_work.OPEN_WORK_QUESTION)
+            except ValueError as error:  # the router: no answer, or not a probability
+                raise KevError(infer.why_line(error)) from None
             ms = (time.perf_counter() - began) * 1000
     except KevError as error:
         print(f"[laya-lab] kev: {error}", file=sys.stderr)
         return error.code
-    except ValueError as error:  # the router: no answer, or not a probability
-        print(f"[laya-lab] kev: {infer.why_line(error)}", file=sys.stderr)
-        return FAILED
     print(f"[laya-lab] {kev.name} · p(open) {p:.3f} on one invented open case · {ms:.0f} ms · stopped (pid {kev.proc.pid})")
     return 0
