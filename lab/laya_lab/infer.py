@@ -7,13 +7,21 @@ command names (`--model <checkpoint folder>`, `golden --all-checkpoints`).
 
 It also takes the machine's resource lease before a model loads, when one is configured (`hold_slot`): the gpu slot,
 one `ROUTER_TARGET_GB` per target the command loads, so a lab run never lands beside another large model. A scheduled
-command steps aside between predictions while live work or load wants the machine (`yield_point`). With no lease the
-command just runs: owned by `laya_lab/lease.py` — see the note there.
+command steps aside between predictions while live work or load wants the machine (`yield_point`). The protocol:
+owned by `laya_lab/lease.py` — see the note there.
+
+THE GPU GUARD is what the gpu slot is when no lease is configured (`GpuGuard`): one lab GPU job at a time on this
+machine, and it takes turns with the live rack. The lock is `flock` on `<laya store>/gpu.lock`, so the kernel frees it
+however its holder dies, and every worktree that shares the store shares the lock. A second job waits, naming the
+holder; a scheduled one gives up after `SCHEDULED_WAIT_S` and exits LEASE_REFUSED_EXIT. Between rows the holder pauses
+while the live rack is being answered or answered slowly (`latency.LivePressure` reads both). A fit has no rows, so
+`train` holds the lock and never pauses.
 """
 
 from __future__ import annotations
 
 import atexit
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -26,11 +34,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge on sys.path)
 from laya_lab import lease as lease_seam
-from laya_bridge import env_names
+from laya_bridge import env_names, files
 from laya_bridge.files import clip
 from laya_bridge.paths import laya_local_model_id, registry_view
 
@@ -39,6 +47,8 @@ LEASE_REFUSED_EXIT = 75
 #: How long a SCHEDULED command (the lease's `LEASE_SCHEDULED_ENV` is "1", set by its scheduler) queues for its slot; by
 #: hand it never waits.
 SCHEDULED_WAIT_S = 600.0
+#: `should_yield`'s code for a live verdict being answered right now (`latency.LivePressure`).
+IN_FLIGHT = "in_flight"
 #: A torch run on `--device cpu` claims this many cores of the cpu slot.
 LAB_CPU_CORES = 4
 
@@ -57,18 +67,126 @@ def lease_module() -> Any:
     return lease_seam.module()
 
 
+#: Seconds between two tries at a lock another process holds.
+LOCK_POLL_S = 0.5
+#: What a lock file says of its holder is one short JSON line.
+LOCK_NOTE_MAX = 512
+
+
+class FileLock:
+    """An exclusive `flock` on `path`, held until `release` or until this process ends, however it ends. The file stays:
+    unlinking a lock file lets two holders lock two different inodes. Its text names the holder, for whoever waits."""
+
+    def __init__(self, path: Path, fd: int) -> None:
+        self.path, self._fd = path, fd
+
+    @classmethod
+    def take(cls, path: Path, holder: str, *, wait_s: float | None = None) -> FileLock:
+        """Waits up to `wait_s` seconds (None: until it is free), saying once who has it. `lease.LeaseRefused` past that."""
+        fd = files.open_regular(path, os.O_RDWR | os.O_CREAT)
+        try:
+            deadline, told = None if wait_s is None else time.monotonic() + wait_s, False
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    held_by = cls._note(fd)
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise lease_seam.LeaseRefused(f"{path.name} is held by {held_by}")
+                if not told:
+                    print(f"[laya-lab] waiting: {path.name} is held by {held_by}", file=sys.stderr, flush=True)
+                    told = True
+                time.sleep(LOCK_POLL_S)
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, json.dumps({"holder": holder, "pid": os.getpid()}).encode("utf-8")[:LOCK_NOTE_MAX], 0)
+        except BaseException:
+            os.close(fd)
+            raise
+        return cls(path, fd)
+
+    @staticmethod
+    def _note(fd: int) -> str:
+        """`<holder> (pid N)`; a holder between its lock and its note reads as another job."""
+        try:
+            note = json.loads(os.pread(fd, LOCK_NOTE_MAX, 0))
+            return f"{clip(str(note['holder']), WHY_MAX)} (pid {int(note['pid'])})"
+        except (OSError, ValueError, KeyError, TypeError):
+            return "another job"
+
+    def release(self) -> bool:
+        if self._fd < 0:
+            return False
+        os.close(self._fd)
+        self._fd = -1
+        return True
+
+
+class GpuGuard:
+    """The gpu slot with no lease configured, shaped like a lease's `held` (the module note owns what it does)."""
+
+    #: The lock this process holds, by lock file: `flock` would make a second take in one process wait for itself.
+    TAKEN: ClassVar[dict[Path, FileLock]] = {}
+    LOCK_NAME = "gpu.lock"
+    #: Seconds between two looks at the live rack: while running, and while paused. A look costs tens of milliseconds.
+    poll_s = 0.25
+
+    def __init__(self, lock: FileLock, pressure: Callable[[], tuple[str, str] | None], *, reentered: bool) -> None:
+        self.lock, self.reentered = lock, reentered
+        self._pressure = pressure
+        self._next_look = 0.0
+
+    @classmethod
+    def take(cls, holder: str, *, wait_s: float | None) -> GpuGuard:
+        from laya_lab.latency import LivePressure  # latency.py imports this module
+        from laya_lab.registry import base_dir
+
+        base = base_dir()
+        path = base / cls.LOCK_NAME
+        held = cls.TAKEN.get(path)
+        if held is not None:
+            return cls(held, LivePressure(base), reentered=True)
+        try:
+            cls.TAKEN[path] = lock = FileLock.take(path, holder, wait_s=wait_s)
+        except (OSError, files.SourceError) as error:
+            raise SystemExit(f"[laya-lab] cannot lock {path.name} in the laya store ({type(error).__name__})") from None
+        return cls(lock, LivePressure(base), reentered=False)
+
+    def release(self) -> bool:
+        """Frees the slot. Only the first take owns it: a re-entrant one releases nothing."""
+        if self.reentered:
+            return False
+        if self.TAKEN.get(self.lock.path) is self.lock:
+            del self.TAKEN[self.lock.path]
+        return self.lock.release()
+
+    def should_yield(self) -> tuple[str, str] | None:
+        now = time.monotonic()
+        if now < self._next_look:
+            return None
+        reason = self._pressure()
+        if reason is None:
+            self._next_look = now + self.poll_s
+        return reason
+
+
 #: The leases this command holds, by slot (`hold_slot`): `yield_point` asks them between units of work.
 HELD: dict[str, Any] = {}
 
 
 def hold_slot(slot: str, kind: str, units: float, models: Sequence[str] = ()) -> Any:
     """Takes `units` of `slot` for this command until the process ends, or exits LEASE_REFUSED_EXIT saying who holds
-    it. The holder is the command (`laya-lab golden`); a second take in the same command is re-entrant."""
+    it. The holder is the command (`laya-lab golden`); a second take in the same command is re-entrant. With no lease
+    configured the gpu slot is the GPU guard (the module note); every other slot is free."""
     lease = lease_module()
     holder = "laya-lab " + (sys.argv[1] if len(sys.argv) > 1 else "")
     scheduled = env_names.read(os.environ, lease.LEASE_SCHEDULED_ENV) == "1"
+    held: Any
     try:
-        held = lease.take(slot, units, holder, kind=kind, models=list(models), wait_s=SCHEDULED_WAIT_S if scheduled else 0.0)
+        if slot == "gpu" and lease is lease_seam:
+            held = GpuGuard.take(holder, wait_s=SCHEDULED_WAIT_S if scheduled else None)
+        else:
+            held = lease.take(slot, units, holder, kind=kind, models=list(models), wait_s=SCHEDULED_WAIT_S if scheduled else 0.0)
     except lease.LeaseRefused as refused:
         print(f"[laya-lab] {refused} (exit {LEASE_REFUSED_EXIT}: try again once it is free)", file=sys.stderr)
         raise SystemExit(LEASE_REFUSED_EXIT) from None
@@ -79,15 +197,17 @@ def hold_slot(slot: str, kind: str, units: float, models: Sequence[str] = ()) ->
 
 
 def yield_point(sleep: Callable[[float], None] | None = None) -> None:
-    """Between units of a SCHEDULED command's work: wait while live work (a rack verdict, the next-step chip) or load
-    wants the machine back (the held slot's `should_yield`), then carry on. Never aborts; a hand-started command never waits here."""
+    """Between units of a command's work: wait while live work (a rack verdict, the next-step chip) or load wants the
+    machine back (the held slot's `should_yield`), then carry on. Never aborts. A configured lease asks only a SCHEDULED
+    command to wait; the GPU guard asks every command. A pause for a verdict in flight is over in well under a second and
+    comes with every one, so it is not announced."""
     for held in list(HELD.values()):
         told = False
         while (reason := held.should_yield()) is not None:
-            if not told:
+            if not told and reason[0] != IN_FLIGHT:
                 print(f"[laya-lab] paused: {reason[1]}", file=sys.stderr, flush=True)
                 told = True
-            (sleep or time.sleep)(lease_module().WAIT_POLL_S)
+            (sleep or time.sleep)(getattr(held, "poll_s", None) or lease_module().WAIT_POLL_S)
 
 
 def hold_device(device: str, *, targets: int = 1, gb: float | None = None, models: Sequence[str] = ()) -> Any:
@@ -118,6 +238,18 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an HTTPError: a loopback server never gets to name another host."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+#: The one opener for a loopback server. urllib's own reads `http_proxy` and the system's proxy settings, which would
+#: hand the operator's text to the proxy.
+LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
 class EndpointRouter:
     """Any `/v1/systemone` server (another local model, a future fine-tune), shaped like `laya.Router`
     so `predict_noul` — and every command built on it — scores it unchanged. Loopback only.
@@ -140,7 +272,7 @@ class EndpointRouter:
             body["model"] = self.model
         request = urllib.request.Request(self.url, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as reply:
+            with LOOPBACK_OPENER.open(request, timeout=self.timeout) as reply:
                 payload = json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise ValueError(f"{self.url} answered HTTP {error.code}") from None

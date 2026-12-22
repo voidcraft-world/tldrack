@@ -26,6 +26,7 @@ uv run laya-lab gate agent-open-work        # the promotion gate train runs: the
                                             # the served model, paired (gate.py); --prospective after a registration;
                                             # --fixture PATH also writes its evidence trimmed to numbers
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
+uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
 uv run laya-lab bench --dry-run             # the plan: which voters can answer here, on which sets, how many rows
 uv run laya-lab bench                       # every available voter on the public golden set (and the private
                                             # held-out split when the store has one) → bench/results/<date>.json:
@@ -359,17 +360,32 @@ invented lines:
   `bench` refuses to write a results file that holds a line of them. Owned by `laya_lab/open_work_data.py`
   § operator notes — see the note there.
 
-## The resource lease (optional)
+## Kev, a second local decision model (`kev`)
 
-With nothing configured the lab just runs: no lease, no night window, no queue. On a machine that runs other
-heavy jobs, `TLDRACK_LEASE_MODULE=/abs/path/lease.py` names the operator's own lease, and every command that
-loads a model takes a slot from it first (`laya_lab/infer.py` `hold_slot`): `golden`, `review-open-work`,
-`sweep` and `compare` claim 1.6 GB of the gpu slot per router target, `train` claims `TRAIN_GB`,
-`--device cpu` claims 4 cores, and `label-open-work` claims the one `subscription_claude` holder. A slot with
-no room exits **75** naming who holds it (a busy machine, never a failure); a command its scheduler marked
-queues up to 10 minutes first, keeps to the lease's night window, and pauses between predictions while a rack
-verdict or load wants the machine (`infer.yield_point`). The protocol a lease module provides: owned by
-`laya_lab/lease.py` — see the note there.
+Kev (Apache-2.0) is not on PyPI, so laya-lab runs it from its own checkout: one pinned commit in
+`<data>/laya/voters/kev`, with the environment its lockfile names, made on first use. `laya-lab kev` starts Kev-0.8B on
+loopback, asks it one invented case and stops it; `laya-lab kev 4b` or a local checkpoint folder does the same. A lab
+command that scores Kev uses `kev_server.serve(base, "0.8b")` for the length of a block. It refuses, and says how much
+is missing, when a start would leave under 8 GB of disk or the size's memory is not available. Exit 0 · 1 it did not
+start or answer · 3 refused · 75 the gpu slot is held. Owned by `laya_lab/kev_server.py` — see the note there.
+
+## The GPU guard, and the resource lease (optional)
+
+With nothing configured one lab GPU job runs at a time: a second one waits for `<data>/laya/gpu.lock`, naming who holds
+it (a scheduled one gives up after 10 minutes with exit 75). Between rows the job pauses while a live Laya verdict is
+in flight, or while the last three minutes of live verdicts run well past their usual time, and then carries on. A
+fine-tune has no rows, so `train` takes its turn but does not pause. Owned by `laya_lab/infer.py` (the lock) and
+`laya_lab/latency.py` § Live pressure (what is read).
+
+There is no night window and no other queue. On a machine that runs other heavy jobs,
+`TLDRACK_LEASE_MODULE=/abs/path/lease.py` names the operator's own lease, which replaces the guard, and every
+command that loads a model takes a slot from it first (`laya_lab/infer.py` `hold_slot`): `golden`,
+`review-open-work`, `sweep` and `compare` claim 1.6 GB of the gpu slot per router target, `train` claims
+`TRAIN_GB`, `--device cpu` claims 4 cores, and `label-open-work` claims the one `subscription_claude` holder.
+A slot with no room exits **75** naming who holds it (a busy machine, never a failure); a command its
+scheduler marked queues up to 10 minutes first, keeps to the lease's night window, and pauses between
+predictions while a rack verdict or load wants the machine (`infer.yield_point`). The protocol a lease module
+provides: owned by `laya_lab/lease.py` — see the note there.
 
 ## What `train` does
 
