@@ -24,6 +24,10 @@
  * larger (`AgentCanvasPane.vue`), and the DECISIONS window sets a reading size. Under a row,
  * where nothing sets it, the card takes its floor.
  *
+ * WHAT IS TYPED IS KEPT, per decision, until that decision is answered: closing the field, opening another,
+ * a refused send, a reload or a bridge restart loses nothing, and the newest draft is open again when
+ * the card comes back. Where it is stored and when it goes: owned by `answer-drafts.ts` — see the note there.
+ *
  * `reader` is that window's card (`decisions/DecisionsPage.vue`): the detail is never cut, the head
  * carries the run's title, and there is no POP OUT, which would open the window it is already in.
  */
@@ -31,6 +35,7 @@ import './rack-card.css';
 import { computed, nextTick, ref, watch } from 'vue';
 import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
+import { read_drafts, save_draft, settle_drafts } from './answer-drafts.ts';
 import {
     decision_choices,
     decision_stance,
@@ -73,9 +78,12 @@ const lines = computed<CardLine[]>(() =>
     }))
 );
 
+const drafts = ref(read_drafts());
+/** The newest unsent answer among this card's decisions: `drafts` lists the newest first. */
+const unsent = Object.keys(drafts.value).find((key) => props.decisions.some((row) => row.key === key && decision_choices(row).text));
 /** The one disclosure open on the card: a decision's ANSWER field or its DEFER presets. */
-const open = ref<{ key: string; kind: 'answer' | 'defer' } | null>(null);
-const answer_text = ref('');
+const open = ref<{ key: string; kind: 'answer' | 'defer' } | null>(unsent ? { key: unsent, kind: 'answer' } : null);
+const answer_text = ref(unsent ? drafts.value[unsent].text : '');
 const presets = ref<DeferPreset[]>([]);
 let answer_field: HTMLInputElement | null = null;
 
@@ -91,6 +99,10 @@ function option_key(decision: Decision, index: number): string {
 watch(lines, (next) => {
     arm.retain(
         next.flatMap(({ decision, choices }) => [keep_key(decision), ...choices.options.map((_, index) => option_key(decision, index))])
+    );
+    drafts.value = settle_drafts(
+        props.run.id,
+        props.run.decisions.map((decision) => decision.key)
     );
     const current = open.value;
     // The reader can hide a draft's decision while it is still open on the run.
@@ -112,9 +124,18 @@ function toggle(decision: Decision, kind: 'answer' | 'defer'): void {
         presets.value = defer_presets(new Date());
         return;
     }
-    answer_text.value = '';
+    answer_text.value = read_drafts()[decision.key]?.text ?? '';
     // The press asked to type, so this focus is the request. A field never focuses itself only because a card opened.
     void nextTick(() => answer_field?.focus());
+}
+
+function keep_draft(decision: Decision): void {
+    drafts.value = save_draft(props.run.id, decision.key, answer_text.value);
+}
+
+/** An unsent answer behind a closed field: the button says so, or the text would look lost. */
+function has_draft(decision: Decision): boolean {
+    return decision.key in drafts.value && !is_open(decision, 'answer');
 }
 
 function set_answer_field(el: unknown): void {
@@ -231,10 +252,10 @@ function stance_title(line: CardLine): string {
                     class="lead__btn"
                     :disabled="frozen"
                     :aria-expanded="is_open(line.decision, 'answer')"
-                    title="Answer in your own words"
+                    :title="has_draft(line.decision) ? 'Your unsent answer is kept: open it' : 'Answer in your own words'"
                     @click.stop="toggle(line.decision, 'answer')"
                 >
-                    ANSWER
+                    {{ has_draft(line.decision) ? 'ANSWER · DRAFT' : 'ANSWER' }}
                 </button>
                 <button
                     type="button"
@@ -256,6 +277,7 @@ function stance_title(line: CardLine): string {
                     autocomplete="off"
                     :aria-label="`Your answer: ${line.decision.title}`"
                     placeholder="Your answer…"
+                    @input="keep_draft(line.decision)"
                     @keydown.esc.stop="open = null"
                 />
                 <button type="submit" class="lead__btn lead__btn--send" :disabled="frozen || !answer_text.trim()">SEND</button>
