@@ -12,11 +12,14 @@ export function surface_hit(root: Object3D, raycaster: Raycaster) {
     return raycaster.intersectObjects(surfaces, false)[0];
 }
 
-// Reach grows with the stage's half-span, with the original eight office units as a minimum.
-const MIN_REACH = 8;
-const MIN_INCIDENCE = 0.38;
-const FLOOR = { facing: 0.56, reach: 0.35, square: 0.88, extended: 0.95 };
-const WALL = { facing: 0.72, reach: 0.45, square: 0.98, extended: 0.9 };
+// Reach grows with the stage's half-span, with a minimum for small offices. The office is mostly
+// looked down on, so the floor answers from past FIT's distance and at a shallow angle, and only a
+// view near level, or far out, turns in place. A wall has to be faced: it is usually in the way.
+// `facing` is the camera's angle to the face, `incidence` the pointer ray's own: a grazing ray
+// would throw the camera across the room for a few pixels.
+const MIN_REACH = 16;
+const FLOOR = { facing: 0.3, incidence: 0.2, reach: 5, square: 0.88, extended: 7 };
+const WALL = { facing: 0.6, incidence: 0.3, reach: 0.9, square: 0.95, extended: 1.8 };
 
 export interface SurfacePan {
     normal: Vector3;
@@ -42,10 +45,10 @@ export function surface_pan(root: Object3D, raycaster: Raycaster, focused = fals
     const normal = hit.face.normal.clone().applyNormalMatrix(new Matrix3().getNormalMatrix(object.matrixWorld));
     const floor = normal.y > Math.SQRT1_2;
     const incidence = -normal.dot(raycaster.ray.direction);
-    if (normal.y < -Math.SQRT1_2 || incidence < MIN_INCIDENCE) return null;
+    const face = floor ? FLOOR : WALL;
+    if (normal.y < -Math.SQRT1_2 || incidence < face.incidence) return null;
     const aim = -normal.dot(raycaster.camera.getWorldDirection(new Vector3()));
     const continuing = prior && normal.dot(prior.normal) > 0.9999;
-    const face = floor ? FLOOR : WALL;
     const minimum = face.facing - (continuing ? 0.035 : 0);
     const extended = aim >= face.square - (continuing && prior.extended ? 0.012 : 0);
     const reach = extended ? face.extended : face.reach;
@@ -61,7 +64,7 @@ export function surface_pan(root: Object3D, raycaster: Raycaster, focused = fals
     const up = new Vector3(0, 1, 0).projectOnPlane(normal);
     function slide(ray: Ray): Vector3 | null {
         const facing = -normal.dot(ray.direction);
-        if (facing < MIN_INCIDENCE) return null;
+        if (facing < face.incidence) return null;
         delta.copy(previous);
         previous.copy(ray.direction).multiplyScalar(depth / facing);
         delta.sub(previous);

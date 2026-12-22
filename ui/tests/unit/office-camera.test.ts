@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, view_between,
+    OFFICE_CAMERA, OFFICE_DOLLY, OFFICE_FOCUS, clip_planes, dolly_through, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, view_between,
     type CameraView, type Point3,
 } from '../../src/agent-office/office-camera.ts';
 import { OFFICE_GEOMETRY, build_office } from '../../src/engine/terminal/agent-office-logic.ts';
@@ -102,8 +102,11 @@ test('a sent camera keeps its side, comes in to the focus distance, and never ba
     const side = (view: CameraView): Point3 => unit(sub(view.position, view.target));
     assert.ok(dot(side(sent), side(far)) > 1 - 1e-9, 'the direction it looked from');
 
-    const close: CameraView = { position: { x: 0, y: 3, z: 4 }, target: { x: 0, y: 0, z: 0 } };
-    assert.ok(Math.abs(distance(focus_view(close, point, 1.56)) - 5) < 1e-9, 'a closer camera keeps its distance');
+    const close: CameraView = { position: { x: 0, y: 6, z: 8 }, target: { x: 0, y: 0, z: 0 } };
+    assert.ok(Math.abs(distance(focus_view(close, point, 1.56)) - 10) < 1e-9, 'a closer camera keeps its distance');
+    const against: CameraView = { position: { x: 0, y: 0.3, z: 0.4 }, target: { x: 0, y: 0, z: 0 } };
+    assert.ok(Math.abs(distance(focus_view(against, point, 1.56)) - OFFICE_FOCUS.nearest) < 1e-9, 'not one zoomed against a robot');
+    assert.ok(Math.abs(distance(focus_view(far, point, 1.56, 4.5)) - 4.5) < 1e-9, 'F asks for a closer frame and gets it');
 
     // A view half as wide as it is tall stands twice as far back: the same floor either side.
     assert.ok(Math.abs(distance(focus_view(far, point, 0.5)) - OFFICE_FOCUS.distance * 2) < 1e-9);
@@ -111,6 +114,30 @@ test('a sent camera keeps its side, comes in to the focus distance, and never ba
     const nowhere: CameraView = { position: { x: 1, y: 1, z: 1 }, target: { x: 1, y: 1, z: 1 } };
     const fallback = focus_view(nowhere, point, 1);
     assert.ok(Number.isFinite(fallback.position.x) && fallback.position.y > point.y, 'from the overlook, above the floor');
+});
+
+test('a camera left level or looking up still lands looking down, on the heading it had', () => {
+    const point = { x: 12, y: OFFICE_FOCUS.height, z: -7 };
+    const lowest = Math.sin((OFFICE_FOCUS.lowest_pitch_deg * Math.PI) / 180);
+    for (const y of [0, -5]) {
+        const sent = focus_view({ position: { x: 6, y, z: 8 }, target: { x: 0, y: 0, z: 0 } }, point, 1.56);
+        const side = unit(sub(sent.position, sent.target));
+        assert.ok(Math.abs(side.y - lowest) < 1e-9);
+        assert.ok(Math.abs(side.x / side.z - 6 / 8) < 1e-9);
+    }
+    const under = focus_view({ position: { x: 0, y: -5, z: 0 }, target: { x: 0, y: 0, z: 0 } }, point, 1.56);
+    assert.ok(under.position.y > point.y && under.position.z > point.z);
+});
+
+test('a wheel step past the pivot flies on along the view at a steady pace; one short of it is left alone', () => {
+    const from = (z: number): CameraView => ({ position: { x: 0, y: 5, z }, target: { x: 0, y: 5, z: 0 } });
+    assert.equal(dolly_through(from(10), 9.5), null, 'the pivot is still ahead');
+    assert.equal(dolly_through(from(1), 1.05), null, 'a zoom out');
+    const through = dolly_through(from(2), 1.9)!;
+    assert.ok(Math.abs(2 - through.position.z - OFFICE_DOLLY.stride * 0.05) < 1e-9);
+    assert.ok(Math.abs(distance(through) - OFFICE_DOLLY.pivot_min) < 1e-9);
+    const leap = dolly_through(from(10), 0.1)!;
+    assert.ok(Math.abs(leap.position.z - 0.1) < 1e-9 && leap.target.z < 0, 'one big step carries the pivot too');
 });
 
 test('a move is held positions, the first at once and the last the landing; one step lands at once', () => {

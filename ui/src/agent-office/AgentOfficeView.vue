@@ -23,6 +23,7 @@ import {
     OFFICE_CAMERA,
     OFFICE_FOCUS,
     clip_planes,
+    dolly_through,
     fit_view,
     flight_delta,
     screen_distance,
@@ -472,6 +473,23 @@ function stop_coasting(): void {
     place_camera({ position, target });
 }
 
+/** OrbitControls stops a zoom at `minDistance`. Lift that for the wheel's own step, then let
+ *  `dolly_through` (office-camera.ts) say where a step past the pivot really lands. */
+const MIN_DISTANCE = 0.4;
+let wheel_from: CameraView | null = null;
+function before_wheel(): void {
+    if (!camera || !controls) return;
+    wheel_from = { position: camera.position.clone(), target: controls.target.clone() };
+    controls.minDistance = 0;
+}
+function after_wheel(): void {
+    if (!camera || !controls || !wheel_from) return;
+    const through = dolly_through(wheel_from, camera.position.distanceTo(controls.target));
+    wheel_from = null;
+    controls.minDistance = MIN_DISTANCE;
+    if (through) place_camera(through);
+}
+
 function place_camera(view: CameraView): void {
     if (!camera || !controls) return;
     controls.target.set(view.target.x, view.target.y, view.target.z);
@@ -559,8 +577,10 @@ watch(
         const echo = pressed_here;
         pressed_here = null;
         awaited = null;
-        // The first rack to arrive says where the pane already was: nobody pressed a row.
-        if (was === undefined || !now) return;
+        // The first rack to arrive says where the pane already was: nobody pressed a row. Nor did
+        // anyone when the rack restores its focus after a page load or a missed poll (from null),
+        // or picks another session because the one on screen ended.
+        if (!was || !now || !rack.value?.sessions.some((row) => row.session === was && row.live)) return;
         // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
         if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
         if (mode.value === 'office' && !send_camera(now)) awaited = now;
@@ -888,7 +908,7 @@ onMounted(() => {
     // handles embedded one-finger scrolling; the standalone view keeps one-finger orbit.
     if (props.embedded) controls.touches.ONE = null;
     controls.maxPolarAngle = Math.PI - 0.05;
-    controls.minDistance = 0.4;
+    controls.minDistance = MIN_DISTANCE;
     controls.maxDistance = 400;
     controls.addEventListener('change', () => {
         preview_dirty = true;
@@ -951,6 +971,9 @@ onMounted(() => {
     window.addEventListener('blur', () => on_pointer_cancel(), { signal });
     canvas.addEventListener('contextmenu', on_context_menu, { signal });
     canvas.addEventListener('wheel', close_menu, { signal, passive: true });
+    // OrbitControls listens on the canvas between these two: capture runs before it, and this one was added after.
+    canvas.addEventListener('wheel', before_wheel, { signal, passive: true, capture: true });
+    canvas.addEventListener('wheel', after_wheel, { signal, passive: true });
     canvas.addEventListener('blur', stop_flight, { signal });
     document.addEventListener('keydown', on_key_down, { signal });
     document.addEventListener('keyup', on_key_up, { signal });

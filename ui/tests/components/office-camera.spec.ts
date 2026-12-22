@@ -216,7 +216,7 @@ test('right drag switches between a floor grab and looking in place as zoom chan
     };
     right('pointermove', 80, 450);
     tick();
-    expect(hint()).toBeUndefined();
+    expect(hint(), 'the floor answers from FIT').toBe('ready');
     zoom(-1850);
     expect(hint()).toBe('ready');
     expect(page.get<HTMLElement>('.office__stage').element.style.getPropertyValue('--pan-x')).toBe('10%');
@@ -236,7 +236,7 @@ test('right drag switches between a floor grab and looking in place as zoom chan
     expect(view.position.y).toBeCloseTo(near.y);
     expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeLessThan(1e-8);
     right('pointerup', 310, 370);
-    zoom(2700);
+    zoom(7000);
     expect(hint()).toBeUndefined();
     const far = view.position.clone();
     right('pointerdown', 80, 450);
@@ -267,5 +267,68 @@ test('right drag switches between a floor grab and looking in place as zoom chan
     right('pointerup', x + 1, y + 1);
     await page.vm.$nextTick();
     expect(page.get('[role=menu]').text()).toContain('alpha');
+    page.unmount();
+});
+
+const row = (session: string) => ({ session, state: 'busy' as const, live: true });
+const rack_of = (names: string[], focused: string | null) => ({ sessions: names.map(row), focused, reachable: names.length > 0, frozen: false });
+
+test('a focus the rack restores or re-adopts leaves the camera where it was; a pressed row moves it', async () => {
+    const frame = setup_camera();
+    let now = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const land = () => {
+        for (let i = 0; i < 8; i++) frame((now += 50));
+    };
+    // The way back from PLANS loads the rack page: rows and focus both arrive after the office does.
+    const page = mount(AgentOfficeView, { props: { rack: rack_of([], null), embedded: true } });
+    land();
+    await page.setProps({ rack: rack_of(['alpha', 'beta'], 'alpha') });
+    land();
+    const landed = view.position.clone();
+    await page.get('button.office__fit[title]').trigger('click');
+    land();
+    const framed = view.position.clone();
+    expect(landed.distanceTo(framed)).toBeLessThan(1e-6);
+
+    // One poll the bridge missed, then its answer.
+    await page.setProps({ rack: rack_of([], null) });
+    land();
+    await page.setProps({ rack: rack_of(['alpha', 'beta'], 'alpha') });
+    land();
+    expect(view.position.distanceTo(framed)).toBeLessThan(1e-6);
+
+    await page.setProps({ rack: rack_of(['alpha', 'beta'], 'beta') });
+    land();
+    const pressed = view.position.clone();
+    expect(pressed.distanceTo(framed)).toBeGreaterThan(1);
+    // The session on screen ended and the rack picked the next one: nobody pressed a row.
+    await page.setProps({ rack: rack_of(['alpha'], 'alpha') });
+    land();
+    expect(view.position.distanceTo(pressed)).toBeLessThan(1e-6);
+    page.unmount();
+});
+
+test('the wheel carries on through the point the camera orbits, and backs out again', () => {
+    const { page, canvas, tick } = mount_office();
+    const wheel = (deltaY: number) => {
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+        tick();
+    };
+    const facing = view.getWorldDirection(new Vector3());
+    // Rise first, so the floor is not what stops the flight.
+    const start = view.position.clone();
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+    for (let i = 0; i < 40; i++) tick();
+    canvas.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+    const raised = view.position.clone();
+    const pivot_at = start.y / -facing.y;
+    for (let i = 0; i < 60; i++) wheel(-100);
+    const travelled = view.position.clone().sub(raised);
+    expect(travelled.dot(facing)).toBeGreaterThan(pivot_at + 2);
+    expect(travelled.clone().normalize().distanceTo(facing)).toBeLessThan(1e-6);
+    const deep = view.position.clone();
+    wheel(100);
+    expect(view.position.clone().sub(deep).dot(facing)).toBeLessThan(0);
     page.unmount();
 });
