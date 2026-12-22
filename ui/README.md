@@ -71,7 +71,12 @@ Older or stock ttyd pages still get the rack-driven effects.
 
 ## The office
 
-The Canvas strip and `office.html` share one renderer. Wheel or pinch zooms; FIT floats over the scene.
+The Canvas strip and `office.html` share one renderer. FIT floats over the scene.
+The wheel or a pinch travels toward the cursor, slows near a surface and crosses it if you keep going. A left drag
+turns round what it took hold of. W flies toward the cursor and steers near the edges; a released key coasts.
+A right-click focuses a screen or an island. The arrows beside FIT, and the mouse's side buttons, go back and
+forward through the views a row, a focus or FIT left. Pressing a row moves the camera to that agent;
+a focus the rack restores by itself does not.
 Names are perspective-scaled 3D nameplates. They grow by at most 50% or shift a short distance only
 when the projected desks, robots and nearer labels leave room. Farther overlapping names fade gently;
 none are dropped. A short leader appears only when a label moves. The selected session keeps its bright

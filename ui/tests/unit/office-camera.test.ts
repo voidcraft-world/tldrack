@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    OFFICE_CAMERA, OFFICE_FOCUS, clip_planes, fit_view, flight_delta, screen_distance, focus_point, focus_view, move_progress, view_between,
+    OFFICE_CAMERA, OFFICE_FOCUS, OFFICE_WHEEL, clip_planes, fit_view, screen_distance, focus_point, focus_view, move_progress, pivot_at, view_between,
+    wheel_view,
     type CameraView, type Point3,
 } from '../../src/agent-office/office-camera.ts';
 import { OFFICE_GEOMETRY, build_office } from '../../src/engine/terminal/agent-office-logic.ts';
@@ -102,8 +103,11 @@ test('a sent camera keeps its side, comes in to the focus distance, and never ba
     const side = (view: CameraView): Point3 => unit(sub(view.position, view.target));
     assert.ok(dot(side(sent), side(far)) > 1 - 1e-9, 'the direction it looked from');
 
-    const close: CameraView = { position: { x: 0, y: 3, z: 4 }, target: { x: 0, y: 0, z: 0 } };
-    assert.ok(Math.abs(distance(focus_view(close, point, 1.56)) - 5) < 1e-9, 'a closer camera keeps its distance');
+    const close: CameraView = { position: { x: 0, y: 6, z: 8 }, target: { x: 0, y: 0, z: 0 } };
+    assert.ok(Math.abs(distance(focus_view(close, point, 1.56)) - 10) < 1e-9, 'a closer camera keeps its distance');
+    const against: CameraView = { position: { x: 0, y: 0.3, z: 0.4 }, target: { x: 0, y: 0, z: 0 } };
+    assert.ok(Math.abs(distance(focus_view(against, point, 1.56)) - OFFICE_FOCUS.nearest) < 1e-9, 'not one zoomed against a robot');
+    assert.ok(Math.abs(distance(focus_view(far, point, 1.56, 4.5)) - 4.5) < 1e-9, 'F asks for a closer frame and gets it');
 
     // A view half as wide as it is tall stands twice as far back: the same floor either side.
     assert.ok(Math.abs(distance(focus_view(far, point, 0.5)) - OFFICE_FOCUS.distance * 2) < 1e-9);
@@ -111,6 +115,54 @@ test('a sent camera keeps its side, comes in to the focus distance, and never ba
     const nowhere: CameraView = { position: { x: 1, y: 1, z: 1 }, target: { x: 1, y: 1, z: 1 } };
     const fallback = focus_view(nowhere, point, 1);
     assert.ok(Number.isFinite(fallback.position.x) && fallback.position.y > point.y, 'from the overlook, above the floor');
+});
+
+test('a camera left level or looking up still lands looking down, on the heading it had', () => {
+    const point = { x: 12, y: OFFICE_FOCUS.height, z: -7 };
+    const lowest = Math.sin((OFFICE_FOCUS.lowest_pitch_deg * Math.PI) / 180);
+    for (const y of [0, -5]) {
+        const sent = focus_view({ position: { x: 6, y, z: 8 }, target: { x: 0, y: 0, z: 0 } }, point, 1.56);
+        const side = unit(sub(sent.position, sent.target));
+        assert.ok(Math.abs(side.y - lowest) < 1e-9);
+        assert.ok(Math.abs(side.x / side.z - 6 / 8) < 1e-9);
+    }
+    const under = focus_view({ position: { x: 0, y: -5, z: 0 }, target: { x: 0, y: 0, z: 0 } }, point, 1.56);
+    assert.ok(under.position.y > point.y && under.position.z > point.z);
+});
+
+test('the wheel brakes on what is under the cursor, then crosses it, and never turns the view', () => {
+    const { gap_fraction, min_step, standoff, pivot_min } = OFFICE_WHEEL;
+    const ray = unit({ x: 0.3, y: -0.2, z: -1 });
+    let view: CameraView = { position: { x: 0, y: 20, z: 30 }, target: { x: 0, y: 18, z: 10 } };
+    const start = view;
+    const facing = unit(sub(view.target, view.position));
+    const wall = 25;
+    const gone = (): number => dot(sub(view.position, start.position), ray);
+    view = wheel_view(view, ray, wall, -1, 20);
+    assert.ok(Math.abs(gone() - gap_fraction * (wall - standoff)) < 1e-9, 'a share of the way there');
+    let last = gone();
+    while (gone() < wall - standoff - min_step) {
+        view = wheel_view(view, ray, wall - gone(), -1, 20);
+        assert.ok(gone() - last >= min_step - 1e-9);
+        last = gone();
+    }
+    for (let i = 0; i < 5; i++) view = wheel_view(view, ray, wall - gone(), -1, 20);
+    assert.ok(gone() > wall, 'a few more notches carry it through');
+    assert.ok(Math.abs(distance(view) - pivot_min) < 1e-9, 'with the pivot still ahead of the eye');
+    assert.ok(Math.hypot(...Object.values(sub(view.position, start.position))) - gone() < 1e-9, 'along the ray alone');
+    assert.ok(dot(unit(sub(view.target, view.position)), facing) > 1 - 1e-9);
+
+    const out = wheel_view(view, ray, null, 1, 20);
+    assert.ok(dot(sub(out.position, view.position), ray) < 0 && distance(out) > distance(view));
+    const furthest: CameraView = { position: { x: 0, y: 0, z: OFFICE_WHEEL.pivot_max }, target: { x: 0, y: 0, z: 0 } };
+    assert.deepEqual(wheel_view(furthest, { x: 0, y: 0, z: -1 }, null, 3, 20), furthest, 'backing out has an end');
+});
+
+test('a held pivot sits at the depth of what was grabbed, on the line of sight, ahead of the eye', () => {
+    const view: CameraView = { position: { x: 0, y: 5, z: 10 }, target: { x: 0, y: 5, z: 9 } };
+    assert.deepEqual(pivot_at(view, 12), { position: view.position, target: { x: 0, y: 5, z: -2 } });
+    assert.equal(distance(pivot_at(view, 0.01)), OFFICE_WHEEL.pivot_min);
+    assert.equal(pivot_at(view, -3), view);
 });
 
 test('a move is held positions, the first at once and the last the landing; one step lands at once', () => {
@@ -183,26 +235,6 @@ test('a camera in among the desks keeps the near plane at arm’s length', () =>
     const planes = clip_planes({ x: 2, y: 1.5, z: 3 }, unit({ x: 0.3, y: -0.2, z: -1 }), BOX, 1.4);
     assert.equal(planes.near, OFFICE_CAMERA.near_min);
     assert.ok(planes.far > 25, 'and still sees to the far wall');
-});
-
-test('WASD follows yaw, Space and either Shift stay vertical and diagonals keep the same speed', () => {
-    const view = { position: { x: -4, y: 8, z: 0 }, target: { x: 0, y: 0, z: 0 } };
-    const fly = (...keys: string[]) => flight_delta(view, new Set(keys), 16);
-    const speed = fly('KeyW').x;
-    assert.ok(speed > 0);
-    assert.equal(fly('KeyS').x, -speed);
-    assert.equal(fly('KeyD').z, speed);
-    assert.equal(fly('KeyA').z, -speed);
-    assert.equal(fly('Space').y, speed);
-    assert.equal(fly('ShiftLeft').y, -speed);
-    assert.equal(fly('ShiftRight').y, -speed);
-    assert.equal(fly('KeyW', 'KeyS').x, 0);
-    const diagonal = fly('Space', 'KeyW', 'KeyD');
-    assert.ok(Math.abs(Math.hypot(diagonal.x, diagonal.y, diagonal.z) - speed) < 1e-9);
-    const keys = new Set(['KeyW']);
-    assert.equal(flight_delta(view, keys, 32).x, speed * 2);
-    assert.deepEqual(flight_delta(view, keys, 5000), flight_delta(view, keys, 50));
-    assert.equal(flight_delta({position: view.target, target: view.target}, keys, 10).z, -0.02);
 });
 
 test('a focused screen fills the limiting dimension without cropping', () => {
