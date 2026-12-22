@@ -14,6 +14,7 @@ from voidcraft_world_bridge.services import ManagedService, tail
 from laya_bridge import install as installer
 
 from laya_bridge.lab_files import question_versions_view
+from laya_bridge.model_env import MODEL_ENV
 from laya_bridge.paths import IDLE_STOP_SECONDS, RUNTIME_DIR, laya_local_model_id, read_registry_view, serve_bin, thresholds_view
 
 LOOPBACK = "127.0.0.1"
@@ -194,6 +195,7 @@ class LayaRuntime(ManagedService):
         self._served_models = self._extra_models()
         self._spawns += 1  # once per start, under the service lock `ensure_started` holds while it builds this
         env = {
+            **MODEL_ENV,  # Hub kernels off: owned by model_env.py — see the note there.
             "LAYA_HOST": LOOPBACK,
             "LAYA_PORT": str(port),
             "LAYA_API_KEY": key,

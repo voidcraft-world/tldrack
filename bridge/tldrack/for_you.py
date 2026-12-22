@@ -11,11 +11,11 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-import threading
 import time
 from collections.abc import Callable
 
 from tldrack.checklists import BOX, clean_text
+from tldrack.once_per_conversation import OncePerConversation
 from tldrack.rack_db import RackDb
 
 HINT = "If only the operator can do something, end your reply with '### FOR YOU' and one '- [ ] action' line per required task. Omit optional suggestions."
@@ -65,19 +65,13 @@ class OperatorTasks:
         self.db = db
         self.clock = clock
         self._revision = secrets.token_hex(8)
-        self._lock = threading.Lock()
-        self._briefed: dict[str, str] = {}
+        self._hinted = OncePerConversation()
 
     def hint(self, session: str, conversation: str) -> str | None:
-        with self._lock:
-            if self._briefed.get(session) == conversation:
-                return None
-            self._briefed[session] = conversation
-            return HINT
+        return HINT if self._hinted.due(session, conversation) else None
 
     def forget_hint(self, session: str) -> None:
-        with self._lock:
-            self._briefed.pop(session, None)
+        self._hinted.forget(session)
 
     def revision(self) -> str:
         return self._revision + time.strftime("%Y%m%d", time.localtime(self.clock()))

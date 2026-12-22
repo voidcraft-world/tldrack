@@ -99,7 +99,8 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   and CLEANUP and DELETE ABSORBED take two presses. A poll reads. Owner: `ui/src/agent-rack/repo-owner.ts`.
 - **A path written into a prompt is a path in a shell**: the agent reading it runs the command around
   it. Hold it to the allow-list in `bridge/tldrack/plan_ask.py` (`path_for_prompt`) and single-quote it.
-- **A finding is one command** while the operator has Shared memory switched on (off by default): `tldrack memory
+- **A bug outside your task is one command** while the operator has Shared memory switched on (off by default):
+  `tldrack memory finding` (`--help` has the form) records it for the operator to decide. A note is another: `tldrack memory
   observe "the dev rack needs npm ci in a fresh worktree"` stores it under a new key, `observations/<id>`, in the rack
   scope, and prints that key; the operator's MEMORY section lists it with your session's name. Revising a key is
   reread, then write: `tldrack memory get <key>` prints its rev, and `tldrack memory set <key> <json> --if-rev <rev>`

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -54,6 +55,7 @@ from laya_lab.latency import DEFAULT_DAYS as DEFAULT_LATENCY_DAYS
 from laya_lab import metrics
 from laya_lab.metrics import fmt_kappa, fmt_num
 from laya_lab.registry import AS_CHOICES, CHALLENGER, DATA_DIRNAME, base_dir, read_registry, unregister
+from laya_bridge.model_env import MODEL_ENV
 
 DEVICE_HELP = "mps (Apple GPU), cpu, cuda or auto"
 #: A v1 models.json asks nothing of the operator: the next write migrates it (`registry.read_registry`).
@@ -764,6 +766,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    os.environ.update(MODEL_ENV)  # Hub kernels off, here and in every child: owned by model_env.py — see the note there.
     args = build_parser().parse_args(argv)
     args.raw_argv = argv if argv is not None else sys.argv[1:]
     base = base_dir(create=not reads_only(args))  # a read never creates the tree

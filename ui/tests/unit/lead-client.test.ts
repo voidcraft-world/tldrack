@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
     create_decision_secret_cache,
+    create_lead_poller,
     decision_choices,
     decision_notice,
     decision_outcome,
@@ -87,6 +88,30 @@ function fresh_base(): (path: string) => string {
     origin_count += 1;
     return (path) => `http://127.0.0.${origin_count}:7682${path}`;
 }
+
+describe('the lead poller', () => {
+    test('keeps the runs through polls the bridge missed, and clears them only when it has no such route', async () => {
+        const { impl } = fake_fetch([
+            () => json(200, { runs: [run()] }),
+            () => { throw new Error('connection refused'); },
+            () => json(503, {}),
+            () => json(200, { runs: [] }),
+            () => json(200, { runs: [run()] }),
+            () => json(404, {}),
+        ]);
+        let changes = 0;
+        const poller = create_lead_poller({
+            base_url: fresh_base(), fetch_impl: impl, wanted: () => true, on_change: () => { changes += 1; },
+        });
+        const seen: Array<number | null> = [];
+        for (let poll = 0; poll < 6; poll += 1) {
+            await poller.tick();
+            seen.push(poller.state()?.runs.length ?? null);
+        }
+        assert.deepEqual(seen, [1, 1, 1, 0, 1, null]);
+        assert.equal(changes, 4, 'a missed poll repaints nothing');
+    });
+});
 
 describe('parse_lead_state', () => {
     test('anything that is not a lead document is "no capability"', () => {

@@ -15,6 +15,7 @@
   "agent-rack/ClosedSessionButton.vue": 1,
   "agent-rack/ExpandableText.vue": 2,
   "agent-rack/FamilyFoldLine.vue": 3,
+  "agent-rack/FindingsBar.vue": 1,
   "agent-rack/IslandMark.vue": 0,
   "agent-rack/LaunchDirectorySettings.vue": 0,
   "agent-rack/LeadDecisionsCard.vue": 8,
