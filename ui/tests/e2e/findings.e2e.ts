@@ -110,7 +110,7 @@ describe('two bugs outlive the work they were seen beside', () => {
         for (const item of ['1', '2', '3', '4']) await agent(['plan', 'tick', item]);
 
         const label = await agent(['memory', 'finding'], { stdin: report(LABEL_BUG) });
-        const line = await lose_answers();
+        const line = await lose_answers('POST', '/findings');
         const lost = await run_in_pane(SESSION, ['memory', 'finding'], { stdin: report(CLOCK_BUG), status_port: line.port });
         line.close();
         assert.deepEqual([lost.status, lost.stdout, line.lost], [1, '', [200]], 'the bridge stored it and the agent never heard');

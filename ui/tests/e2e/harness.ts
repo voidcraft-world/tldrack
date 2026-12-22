@@ -274,16 +274,22 @@ export async function run_in_pane(session: string, args: string[], { stdin = '',
     return { status: Number(read('exit')), stdout: read('out'), stderr: read('err') };
 }
 
-/** A port that hands every request to the bridge, waits for its answer and hangs up instead of passing it on: the
- *  bridge stored what it was sent, and the caller never hears so. */
-export async function lose_answers(): Promise<{ port: number; lost: number[]; close: () => void }> {
+/** A port that hands each `method` `path` request to the bridge, waits for its answer and hangs up instead of passing it
+ *  on: the bridge stored what it was sent, and the caller never hears so. `lost` holds the status of each answer dropped.
+ *  Where it forwards to is the journey's to name, never the request's: any other request is answered 501 and not sent. */
+export async function lose_answers(method: 'POST', path: string): Promise<{ port: number; lost: number[]; close: () => void }> {
     const lost: number[] = [];
     const server = createServer((request, response) => {
+        if (request.method !== method || request.url !== path) {
+            response.writeHead(501, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ ok: false, error: `this port takes ${method} ${path} alone` }));
+            return;
+        }
         void (async () => {
             const body: Buffer[] = [];
             for await (const chunk of request) body.push(chunk as Buffer);
             const headers = { 'Content-Type': 'application/json', 'X-VC-Pane': String(request.headers['x-vc-pane'] ?? '') };
-            const answer = await bridge(request.url ?? '/', { method: request.method, headers, body: Buffer.concat(body) });
+            const answer = await bridge(path, { method, headers, body: Buffer.concat(body) });
             await answer.arrayBuffer();
             lost.push(answer.status);
         })().catch(() => undefined).finally(() => response.destroy());
