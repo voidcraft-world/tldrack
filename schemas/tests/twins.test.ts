@@ -12,7 +12,7 @@ import {
 } from '../src/decide.ts';
 import * as findings from '../src/findings.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
-import { MAX_RUN_STEPS } from '../src/lead.ts';
+import * as lead from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as reviews from '../src/reviews.ts';
@@ -65,8 +65,8 @@ describe('the Python twins', () => {
   it('one open group can hold every change in the largest LEAD run', () => {
     const runs = python('bridge/tldrack/lead/runs.py');
     const plan_steps = integer(python('bridge/tldrack/plan_doc.py'), 'MAX_PLAN_STEPS');
-    assert.equal(MAX_RUN_STEPS, Math.max(integer(runs, 'BASE_STEP_LIMIT'), plan_steps * integer(runs, 'STEPS_PER_PLAN_STEP')));
-    assert.equal(integer(python('plugins/worktree/worktree/task_groups.py'), 'EACH_MAX_WORKERS'), MAX_RUN_STEPS);
+    assert.equal(lead.MAX_RUN_STEPS, Math.max(integer(runs, 'BASE_STEP_LIMIT'), plan_steps * integer(runs, 'STEPS_PER_PLAN_STEP')));
+    assert.equal(integer(python('plugins/worktree/worktree/task_groups.py'), 'EACH_MAX_WORKERS'), lead.MAX_RUN_STEPS);
   });
 
   it('next-step actions: bridge/tldrack/next_step.py ACTIONS', () => {
@@ -235,5 +235,15 @@ describe('the Python twins', () => {
     assert.deepEqual(Object.fromEntries([...reasons[1]!.matchAll(/"(\w+)": "(\w+)"/g)].map((m) => [m[1]!, m[2]!])), { ...reviews.REVIEW_INCOMPLETE_REASONS });
     const [, unsaved] = reviews.review_save_schema.options;
     assert.deepEqual(tuple(store, 'REVIEW_UNSAVED_REASONS'), [...unsaved.shape.reason.options]);
+  });
+
+  it('a LEAD run\'s reviews: bridge/tldrack/lead/review_choice.py limits, models and fields, and lead/reviews.py reasons', () => {
+    const choice = python('bridge/tldrack/lead/review_choice.py');
+    assert.equal(integer(choice, 'LEAD_REVIEWS_MAX'), lead.LEAD_REVIEWS_MAX);
+    assert.equal(integer(choice, 'LEAD_REVIEW_WAIT_SECONDS'), lead.LEAD_REVIEW_WAIT_SECONDS);
+    assert.deepEqual(tuple(choice, 'LEAD_REVIEW_MODELS'), [...lead.lead_review_model_schema.options]);
+    assert.deepEqual(tuple(choice, 'CHOICE_FIELDS'), Object.keys(lead.lead_review_choice_schema.shape));
+    const own = tuple(python('bridge/tldrack/lead/reviews.py'), 'LEAD_REVIEW_SKIP_REASONS');
+    assert.deepEqual([...reviews.REVIEW_UNAVAILABLE_REASONS, ...own], [...lead.LEAD_REVIEW_SKIP_REASONS]);
   });
 });

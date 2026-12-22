@@ -475,6 +475,42 @@ CREATE TRIGGER review_reports_never_edited BEFORE UPDATE ON review_reports
 BEGIN SELECT RAISE(ABORT, 'a report is never edited'); END;
 """
 
+#: The reviews an operator allowed one LEAD run, and what became of each: owned by lead/review_choice.py (the approval on
+#: the launched lead, then on its run) and lead/reviews.py (one row for each target and revision, and how a row counts
+#: against the approval) — see the notes there. NULL is manual only, which is what every lead and run before this rung was.
+#: A row in state `bound` says the rest through its audit, so the two can never disagree. The triggers hold what must be
+#: true whatever the code above them does: an approval never changes, and a row is settled once and never removed.
+_SCHEMA_V22 = """
+ALTER TABLE lead_sessions ADD COLUMN reviews TEXT;
+ALTER TABLE lead_runs ADD COLUMN reviews TEXT;
+CREATE TABLE lead_reviews (
+    seq INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES lead_runs(id),
+    target TEXT NOT NULL CHECK (target = 'final' OR target GLOB 'step:?*'),
+    revision TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'bound', 'skipped', 'ended')),
+    reason TEXT,
+    audit TEXT REFERENCES review_audits(id),
+    own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1)),
+    at REAL NOT NULL,
+    until REAL NOT NULL,
+    CHECK ((reason IS NOT NULL) = (state IN ('skipped', 'ended'))),
+    CHECK ((audit IS NOT NULL) = (state = 'bound'))
+);
+CREATE UNIQUE INDEX lead_reviews_target ON lead_reviews(run_id, target, revision);
+CREATE UNIQUE INDEX lead_reviews_audit ON lead_reviews(audit) WHERE own = 1;
+CREATE TRIGGER lead_sessions_reviews_once BEFORE UPDATE OF reviews ON lead_sessions
+BEGIN SELECT RAISE(ABORT, 'the reviews of a launch never change'); END;
+CREATE TRIGGER lead_runs_reviews_once BEFORE UPDATE OF reviews ON lead_runs
+BEGIN SELECT RAISE(ABORT, 'the reviews of a run never change'); END;
+CREATE TRIGGER lead_reviews_never_removed BEFORE DELETE ON lead_reviews
+BEGIN SELECT RAISE(ABORT, 'a review of a run is never removed'); END;
+CREATE TRIGGER lead_reviews_settled_once BEFORE UPDATE ON lead_reviews WHEN OLD.state <> 'reserved'
+BEGIN SELECT RAISE(ABORT, 'a review of a run is settled once'); END;
+CREATE TRIGGER lead_reviews_target_fixed BEFORE UPDATE OF seq, run_id, target, revision, until ON lead_reviews
+BEGIN SELECT RAISE(ABORT, 'a review of a run stays what it was reserved for'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -497,6 +533,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V19,
     _SCHEMA_V20,
     _SCHEMA_V21,
+    _SCHEMA_V22,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
